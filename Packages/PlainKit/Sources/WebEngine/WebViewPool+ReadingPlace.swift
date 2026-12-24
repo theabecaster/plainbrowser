@@ -8,21 +8,25 @@ extension WebViewPool {
     /// question is on its way before the web view has its new size, so the page answers from the
     /// layout the reader saw, and the answer puts it back once in the new one. A touch, a wheel or a
     /// key from the question on is the reader's own, and the place is then theirs.
-    public func keepReadingPlace(of tab: Tab) {
-        guard let slot = attachedSlots().first(where: { $0.tab === tab }) else { return }
+    ///
+    /// `isBack` runs once: the page shows its lines at their place in the new width, or cannot say.
+    public func keepReadingPlace(of tab: Tab, isBack: @escaping @MainActor () -> Void) {
+        guard let slot = attachedSlots().first(where: { $0.tab === tab }) else { return isBack() }
         let webView = slot.webView
-        guard let url = webView.url, url.scheme == "http" || url.scheme == "https", !webView.isLoading,
-              webView.scrollView.contentOffset.y > 0 else { return }
+        guard let url = webView.url, url.scheme == "http" || url.scheme == "https", !webView.isLoading else {
+            return isBack()
+        }
         let top = Double(webView.obscuredContentInsets.top / max(webView.scrollView.zoomScale, 0.01))
         webView.callAsyncJavaScript(
             Self.readingPlace, arguments: ["topInset": top], in: nil, in: UserScripts.world
         ) { [weak webView] result in
             guard let webView, webView.url == url, let answer = (try? result.get()) as? [String: Any],
-                  !webView.scrollView.isTracking, !webView.scrollView.isDecelerating else { return }
+                  !webView.scrollView.isTracking, !webView.scrollView.isDecelerating else { return isBack() }
             // The same lines at the same height on screen, whatever covers the page's top then.
             var arguments = ContentModeProbe(answer).restoreArguments(top: top)
             arguments["time"] = answer["time"]
-            webView.callAsyncJavaScript(Self.readingPlaceBack, arguments: arguments, in: nil, in: UserScripts.world) { _ in }
+            arguments["scrolled"] = answer["scrolled"]
+            webView.callAsyncJavaScript(Self.readingPlaceBack, arguments: arguments, in: nil, in: UserScripts.world) { _ in isBack() }
         }
     }
 
@@ -49,10 +53,11 @@ extension WebViewPool {
         for (let frame = 0; frame < 12 && !reading.moved && innerWidth === reading.width; frame++) {
           await new Promise((done) => requestAnimationFrame(done));
         }
-        if (!reading.moved && (innerWidth !== reading.width || innerHeight !== reading.height)) {
+        if (scrolled && !reading.moved && (innerWidth !== reading.width || innerHeight !== reading.height)) {
           scrollTo(Math.min(reading.x, Math.max(0, scroller.scrollWidth - innerWidth)), goal());
         }
         reading.stop();
+        await frames();
         """
 }
 #endif

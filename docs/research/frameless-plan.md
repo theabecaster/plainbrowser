@@ -92,7 +92,7 @@ across its whole width, in every row. The hint sits just above it, in the middle
 
 One owner: `FramelessUIState` on the browser (`BrowserViewController+Frameless.swift`): `tab`, `origin`,
 `phase` (off, entering, on, leaving), a generation, and one `SpringDriver` progress 0 to 1. Views:
-`FramelessButton`, `FramelessCorners`, `FramelessHint`. Values: `FixedChoices+Frameless.swift`.
+`FramelessButton`, `FrameFoldView`, `FramelessCovers`, `FramelessHint`. Values: `FixedChoices+Frameless.swift`.
 Signposts: `frameless.offer`, `frameless.enter`, `frameless.leave(reason)`.
 
 ### Every layout

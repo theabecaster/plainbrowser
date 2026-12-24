@@ -2060,20 +2060,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             if chromeOnTop, Motion.prefersCrossfade { applyCollapse(collapse.progress) }
             return
         }
-        let signposter = Signposts.signposter
-        if collapseInterval == nil { collapseInterval = signposter.beginInterval(Signposts.toolbarCollapse) }
-        if snapInterval == nil { snapInterval = signposter.beginInterval(Signposts.toolbarSnap) }
-        // A rest that waited for a bounce is stale now that the bar moves again. A bar coming back
-        // takes its inset now, so a fixed page footer rises with it, in one motion; a bar going
-        // away keeps the inset until it rests (`snapEnded`).
-        let rest = ChromeRest(progress: target)
-        pageInset.barHeading(to: rest)
-        applyPendingInset()
-        cancelCrossfade()
-        collapse.head(to: rest)
-        if rest != (chromeOnTop ? .pill : .hidden) { framelessBarCameBack() }
-        // The edge takes taps only while the bar rests hidden.
-        revealEdge.isUserInteractionEnabled = false
+        headBar(to: target)
         if animated, Motion.prefersCrossfade {
             // Reduce Motion: the bar crossfades to its place instead of sliding.
             snap.jump(to: target)
@@ -2112,6 +2099,42 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         }, completion: { [weak self] in
             self?.snapEnded(at: target)
         })
+    }
+
+    /// The bar is on its way to `target`: what follows from that before it moves.
+    private func headBar(to target: CGFloat) {
+        let signposter = Signposts.signposter
+        if collapseInterval == nil { collapseInterval = signposter.beginInterval(Signposts.toolbarCollapse) }
+        if snapInterval == nil { snapInterval = signposter.beginInterval(Signposts.toolbarSnap) }
+        // A rest that waited for a bounce is stale now that the bar moves again. A bar coming back
+        // takes its inset now, so a fixed page footer rises with it, in one motion; a bar going
+        // away keeps the inset until it rests (`snapEnded`).
+        let rest = ChromeRest(progress: target)
+        pageInset.barHeading(to: rest)
+        applyPendingInset()
+        cancelCrossfade()
+        collapse.head(to: rest)
+        if rest != (chromeOnTop ? .pill : .hidden) { framelessBarCameBack() }
+        // The edge takes taps only while the bar rests hidden.
+        revealEdge.isUserInteractionEnabled = false
+    }
+
+    /// Frameless moves the bar on its own progress, with its paper, and not on the bar's spring: the bar
+    /// is let go for that, and the caller gets where it stands.
+    func takeBarForFrameless(to target: CGFloat) -> CGFloat {
+        headBar(to: target)
+        snap.stop()
+        return collapse.progress
+    }
+
+    func placeBarForFrameless(at progress: CGFloat) {
+        collapse.place(at: progress)
+        applyCollapse(progress)
+    }
+
+    func barLandedForFrameless(at target: CGFloat) {
+        snap.jump(to: target)
+        snapEnded(at: target)
     }
 
     /// Forgets a running Reduce Motion crossfade, so its completion no longer ends the snap.

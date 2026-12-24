@@ -130,6 +130,9 @@
         "Packages/PlainKit/Sources/PerfSignposts/Signposts+PhoneBar.swift",
         "Packages/PlainKit/Sources/BrowserCore/ControlRules.swift",
         "Packages/PlainKit/Sources/ShellUI/FramelessViews.swift",
+        "Packages/PlainKit/Sources/ShellUI/FramelessCovers.swift",
+        "Packages/PlainKit/Sources/FeatureUI/Frameless/**",
+        "Packages/PlainKit/Sources/BrowserCore/FixedChoices+FramelessMotion.swift",
         "Packages/PlainKit/Sources/ShellUI/BrowserViewController+Frameless.swift",
         "Packages/PlainKit/Sources/BrowserCore/FramelessRules.swift",
         "Packages/PlainKit/Sources/BrowserCore/FixedChoices+Frameless.swift"

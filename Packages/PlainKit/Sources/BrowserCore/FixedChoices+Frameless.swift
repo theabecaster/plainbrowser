@@ -24,6 +24,9 @@ extension FixedChoices {
     /// stays longer or moves further is scrolling, selecting or swiping home.
     public static let framelessEdgeTapTime: Double = 0.35
     public static let framelessEdgeTapReach: Double = 10
+    /// The closed Duo's page shows its new lines after this long at most, in seconds, also where the page
+    /// is too busy to say that they are at their place: longer reads as a page that hangs.
+    public static let framelessPageWait: Double = 0.4
     /// How long the hint stays at least, in seconds, before the next scroll may take it: time to
     /// read seven words twice.
     public static let framelessHintMinimum: Double = 4

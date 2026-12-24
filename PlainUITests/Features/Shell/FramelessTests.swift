@@ -6,11 +6,11 @@ import XCTest
 final class FramelessTests: XCTestCase {
     private var server: TestServer!
 
-    private func launch(_ path: String = "/long", heading: String = "Long Read", _ extra: [String] = []) throws -> XCUIApplication {
+    private func launch(_ path: String = "/long", heading: String = "Long Read", isPrivate: Bool = false, _ extra: [String] = []) throws -> XCUIApplication {
         continueAfterFailure = false
         server = try startTestServer()
         let app = XCUIApplication.isolated()
-        app.launchArguments += ["-PlainIntroSeen", "YES", "-PlainPaneProbe", "-PlainOpen", "http://" + server.address(path)] + extra
+        app.launchArguments += ["-PlainIntroSeen", "YES", "-PlainPaneProbe", isPrivate ? "-PlainOpenPrivate" : "-PlainOpen", "http://" + server.address(path)] + extra
         app.launch()
         XCTAssertTrue(app.webViews.staticTexts[heading].waitFor(timeout: 20), "the page did not load")
         XCTAssertTrue(app.webViews.staticTexts[heading].waitForStableFrame(), "the page settled at its top")
@@ -204,24 +204,50 @@ final class FramelessTests: XCTestCase {
         }
     }
 
-    /// Reduce Motion: the way in left at once, the window turned during the crossfade, in again and out:
-    /// nothing waits for a fade that was cut off, and an ordinary scroll still moves the bar.
+    /// A way in or back that is cut off (turned round at once, the window turned, the app left, a private
+    /// page locked) leaves no paper and no picture on screen and never holds the bar, with the paper and
+    /// under Reduce Motion, and an ordinary scroll still moves the bar.
     func testCutOffCrossfadesNeverHoldTheBar() throws {
-        let app = try launch("/long", heading: "Long Read", ["-PlainReduceMotion"])
         addTeardownBlock { await MainActor.run { XCUIDevice.shared.orientation = .portrait } }
-        for turns in [false, true] {
+        for motion in [["-PlainReduceMotion"], []] {
+            let app = try launch("/long", heading: "Long Read", motion)
+            for cut in ["tap", "turn", "away"] {
+                enterAndCut(app, cut, "\(motion) \(cut)")
+                // The next way in starts from the page's top, however many went before.
+                app.webViews.firstMatch.swipeDown(velocity: .fast)
+            }
             app.webViews.firstMatch.swipeUp(velocity: .fast)
-            let icon = app.buttons["framelessButton"]
-            XCTAssertTrue(icon.waitFor(timeout: 1))
-            icon.tap()
-            if turns { XCUIDevice.shared.orientation = .landscapeLeft; pause(1.5); XCUIDevice.shared.orientation = .portrait; pause(1.5) }
-            tapEdge(app)
-            XCTAssertTrue(waitUntil(timeout: 3) { self.barShows(app) }, "the bar is back")
+            XCTAssertTrue(waitUntil(timeout: 3) { !self.barShows(app) }, "an ordinary scroll still hides the bar")
+            app.webViews.firstMatch.swipeDown(velocity: .fast)
+            XCTAssertTrue(waitUntil(timeout: 3) { self.barShows(app) }, "and brings it back")
+            app.terminate()
         }
+        let locked = try launch("/long", heading: "Long Read", isPrivate: true, ["-PlainPrivateLock", "faceID", "-PlainPrivateLockAnswer", "unlock"])
+        enterAndCut(locked, "away", "under the private shield")
+    }
+
+    private func enterAndCut(_ app: XCUIApplication, _ cut: String, _ what: String) {
         app.webViews.firstMatch.swipeUp(velocity: .fast)
-        XCTAssertTrue(waitUntil(timeout: 3) { !self.barShows(app) }, "an ordinary scroll still hides the bar")
-        app.webViews.firstMatch.swipeDown(velocity: .fast)
-        XCTAssertTrue(waitUntil(timeout: 3) { self.barShows(app) }, "and brings it back")
+        let icon = app.buttons["framelessButton"]
+        XCTAssertTrue(icon.waitFor(timeout: 1), "\(what): the icon")
+        icon.tap()
+        switch cut {
+        case "turn":
+            XCUIDevice.shared.orientation = .landscapeLeft
+            pause(1.5)
+            XCUIDevice.shared.orientation = .portrait
+            pause(1.5)
+        case "away": leaveAppAndReturn(app)
+        default: break
+        }
+        if cut != "tap" { XCTAssertTrue(waitUntil(timeout: 5) { self.motionIsGone(app) }, "\(what): nothing is left of the way in") }
+        tapEdge(app)
+        XCTAssertTrue(waitUntil(timeout: 3) { self.barShows(app) }, "\(what): the bar is back")
+        XCTAssertTrue(waitUntil(timeout: 3) { self.motionIsGone(app) }, "\(what): nothing is left of the way back")
+    }
+
+    private func motionIsGone(_ app: XCUIApplication) -> Bool {
+        (app.descendants(matching: .any)["duo.paneProbe"].firstMatch.value as? String)?.contains("paper=false") == true
     }
 
     /// Turned both ways while frameless, on a screen whose bar stays the same kind: still frameless,

@@ -21413,6 +21413,11 @@ The owner: "that whole UX needs to be reviewed", receiving included.
   frames, none late; the tap's work on the main thread was 0.4 to 0.6 ms, then 0.2. The bars alone and the
   bars with the paper were the same on the main thread. The way back missed two single frames with two
   drawables; it now has three, not yet measured on the phone.
+- **The closed Duo's column slides in a picture.** The system only switches its vertical bar on or off, and
+  the page takes its new width in one step. So a picture of the column moves on the frame's progress, and
+  the page as it was lies over the page until its lines are at their place in the new width, 0.4 s at
+  most, then crossfades (`FramelessCovers`). A touch, a fold, leaving the app or the private shield takes
+  the pictures away at once.
 - **The underside is barely seen.** A side hinged at the window's edge is edge-on, off the screen, before
   its back faces the eye.
 - **Not proven:** how the taps feel, and the Duo's own screen at 120 Hz.

@@ -1,0 +1,157 @@
+#if canImport(UIKit)
+import BrowserCore
+import DesignSystem
+import UIKit
+
+/// The pictures that make one movement of the vertical bar's column going and coming (the closed
+/// Duo). The system draws that bar outside Plain's views and only turns it on or off, and the page
+/// takes its new width in one step. So a picture of the column slides out to the window's edge, or in
+/// from it, and the page as it was stays over the page until its lines are where the reader had them.
+///
+/// They take no touch: a finger anywhere on them takes them away before UIKit picks its view, and
+/// lands on what is under them.
+final class FramelessCovers {
+    /// The window's size they were made for.
+    let size: CGSize
+    /// The page as it was, over the page.
+    private let page: Cover?
+    /// Over the column, in the window: above the system's bar.
+    private let column: Cover
+    /// The column's picture, and how far it goes to be off the screen.
+    private let bar: UIView
+    private let away: CGFloat
+    /// What was beside the page before the column came back.
+    private let margin: UIView?
+    private let entering: Bool
+    private var fades = false
+    private var isPageReady = false
+    private var observer: (any NSObjectProtocol)?
+
+    /// Call it before anything changes: it takes what is on screen. Nil where there is nothing to take.
+    ///
+    /// - Parameters:
+    ///   - columnFrame: the column, in `root`.
+    ///   - barPicture: the column's picture from the way in, for the way back.
+    ///   - page: the page's view, where the page stays the same one.
+    ///   - pageColor: the page's own ground, for what its picture does not cover.
+    ///   - turnsRound: the way in is still under way, its pictures on screen.
+    init?(
+        entering: Bool, root: UIView, over below: UIView, columnFrame: CGRect, barPicture: UIView?, page pageView: UIView?,
+        pageColor: UIColor, turnsRound: Bool
+    ) {
+        guard let window = root.window, columnFrame.width > 0 else { return nil }
+        let inWindow = root.convert(columnFrame, to: window)
+        // A column whose old picture no longer fits (the theme changed meanwhile) comes back in a fade.
+        guard let bar = entering
+            ? window.resizableSnapshotView(from: inWindow, afterScreenUpdates: false, withCapInsets: .zero) : barPicture ?? UIView()
+        else { return nil }
+        self.entering = entering
+        self.bar = bar
+        size = root.bounds.size
+        away = columnFrame.midX > root.bounds.midX ? columnFrame.width : -columnFrame.width
+        if let picture = pageView?.snapshotView(afterScreenUpdates: false), let pageView {
+            let cover = Cover(frame: root.bounds)
+            cover.backgroundColor = pageColor
+            picture.frame = pageView.convert(pageView.bounds, to: root)
+            cover.addSubview(picture)
+            root.insertSubview(cover, aboveSubview: below)
+            page = cover
+        } else {
+            page = nil
+        }
+        column = Cover(frame: inWindow)
+        if entering {
+            margin = nil
+        } else {
+            let ground = UIView(frame: column.bounds)
+            ground.backgroundColor = pageColor
+            // The old lines' ends go with the old page's picture.
+            if page != nil, !turnsRound, let ends = window.resizableSnapshotView(from: inWindow, afterScreenUpdates: false, withCapInsets: .zero) {
+                ends.frame = ground.bounds
+                ground.addSubview(ends)
+            }
+            column.addSubview(ground)
+            margin = ground
+        }
+        // The way in may have left it slid or faded.
+        bar.layer.removeAllAnimations()
+        bar.alpha = 1
+        bar.transform = .identity
+        bar.frame = column.bounds
+        column.addSubview(bar)
+        window.addSubview(column)
+        for cover in [page, column] { cover?.onTouch = { [weak self] in self?.remove() } }
+        observer = NotificationCenter.default.addObserver(
+            forName: UIApplication.willResignActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in MainActor.assumeIsolated { self?.remove() } }
+        apply(entering ? 0 : 1)
+    }
+
+    isolated deinit { remove() }
+
+    /// The column at `progress`, 0 the bars, 1 frameless.
+    func apply(_ progress: CGFloat) {
+        guard !fades else { return }
+        bar.transform = CGAffineTransform(translationX: away * progress, y: 0)
+    }
+
+    /// Where nothing slides, the column fades in its place.
+    func fade() {
+        fades = true
+        bar.transform = .identity
+        bar.alpha = entering ? 1 : 0
+        Motion.animate(Motion.crossfadeAnimation) { self.bar.alpha = self.entering ? 0 : 1 }
+    }
+
+    /// The page's lines are at their place in its new width: its old picture fades over them.
+    func pageIsReady() {
+        guard !isPageReady, let page, page.superview != nil else { return }
+        isPageReady = true
+        Motion.animate(Motion.crossfadeAnimation, changes: {
+            page.alpha = 0
+            self.margin?.subviews.forEach { $0.alpha = 0 }
+        }, completion: { page.removeFromSuperview() })
+    }
+
+    /// The way is over: the system's own bar shows where its picture was. A button may have changed
+    /// since the picture was taken, so it goes in a fade.
+    func columnRests() {
+        guard column.superview != nil else { return }
+        guard !entering else { return column.removeFromSuperview() }
+        let column = column
+        Motion.animate(Motion.crossfadeAnimation, changes: { column.alpha = 0 }, completion: { column.removeFromSuperview() })
+    }
+
+    /// All of it, now.
+    func remove() {
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+        observer = nil
+        page?.removeFromSuperview()
+        column.removeFromSuperview()
+    }
+
+    /// Some of it is on screen.
+    var isShowing: Bool { page?.superview != nil || column.superview != nil }
+
+    /// The column as it was on the way in, for the way back.
+    var barPicture: UIView { bar }
+
+    private final class Cover: UIView {
+        var onTouch: (() -> Void)?
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            clipsToBounds = true
+            accessibilityElementsHidden = true
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError() }
+
+        override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+            if event?.type == .touches, bounds.contains(point) { onTouch?() }
+            return nil
+        }
+    }
+}
+#endif

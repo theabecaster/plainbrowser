@@ -981,7 +981,7 @@ extension BrowserViewController {
             + ",pill=\(Int(pill.frame.minX.rounded()))...\(Int(pill.frame.maxX.rounded()))"
             + ",resizing=\(duo.isResizing),slide=\(sidePaneUI.slideLane != nil)"
             + ",collapse=\(collapseProgress),rest=\(chromeRestProgress),snapping=\(isChromeSnapping)"
-            + ",editing=\(isEditingAddress),mayHide=\(currentRules().chromeMayHide),frameless=\(framelessUI.phase)"
+            + ",editing=\(isEditingAddress),mayHide=\(currentRules().chromeMayHide),frameless=\(framelessUI.phase),paper=\(framelessUI.showsMotion)"
         return (shownPanes.map { index -> String in
             let name = "\(index)\(index == focused ? "*" : "")"
             guard panes.indices.contains(index), let id = panes[index], let tab = session.tabs.existingTab(id),

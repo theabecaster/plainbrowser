@@ -219,7 +219,12 @@ extension BrowserViewController {
         // which later leaves with nothing to settle.
         if look != .locked { settleUnderShield() }
         // No picture of a page moves under it, and the bars take the mode with nothing fading.
-        if privateLockUI.shield == nil { UIView.performWithoutAnimation { dropModeCrossfades() } }
+        if privateLockUI.shield == nil {
+            UIView.performWithoutAnimation {
+                dropModeCrossfades()
+                finishFramelessMotion()
+            }
+        }
         guard let scene = privateLockUI.browserWindow?.windowScene else { return }
         let isNew = privateLockUI.shield == nil
         let shield = privateLockUI.shield ?? makePrivateShield(in: scene)

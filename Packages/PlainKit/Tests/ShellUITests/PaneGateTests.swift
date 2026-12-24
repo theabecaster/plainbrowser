@@ -16,7 +16,7 @@ import WebEngine
 /// (including width / Full Width / drag start) invalidates earlier tickets, a refused `.late`
 /// change touches neither pane state nor gate generation, and content always opens.
 @MainActor
-@Suite(.serialized) struct PaneGateTests {
+@Suite(.serialized, .ownMessages) struct PaneGateTests {
     // MARK: SidePaneUIState cause & gate rules
 
     @Test func lateSetAppliesWithCurrentTicketAndBumpsGate() {

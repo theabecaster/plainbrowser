@@ -907,7 +907,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         } else {
             thawRowMotion()
         }
-        saveDraftNow()
+        // With Messages out of sight the draft was kept as it went (`isSurfaceShown`), and may have
+        // been written elsewhere since (the Duo's other screen): the older text stays here.
+        if isSurfaceShown || draftTask != nil { saveDraftNow() }
         // The person moved on: the first-time line has done its work (once per account).
         endCountdownIntro()
         if isMovingFromParent || isBeingDismissed || navigationController?.isBeingDismissed == true { endLease() }

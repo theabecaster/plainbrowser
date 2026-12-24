@@ -14,8 +14,8 @@ import WebEngine
 /// nowhere: a screen that stayed counted left every later message of that chat unread until Plain
 /// was opened again (owner, 2026-12-23).
 ///
-/// Inside `PaneGateTests`, so they run one at a time: both put a model of their own in
-/// `MessagesEntry`, which the whole process shares.
+/// Inside `PaneGateTests`, so they run one at a time (`.serialized`, `.ownMessages`): both put a
+/// model of their own in `MessagesEntry`, which the whole process shares.
 extension PaneGateTests {
 @MainActor
 @Suite(.serialized) struct MessagesReadingTests {
@@ -531,6 +531,66 @@ extension PaneGateTests {
             url: URL(string: "https://example.com/post")!, platform: nil, authorName: nil, handle: nil, caption: nil, title: "Post",
             imageAspect: nil, isVideo: false, durationSeconds: nil
         ))
+    }
+
+    /// A notification tapped after an unfold, before Messages has followed the layout into the
+    /// pane: what the tap asked for shows, never the chat the folded screen held.
+    @Test(arguments: ["chat", "message", "list", "zoom"], [false, true])
+    func aTapJustAfterAnUnfoldWins(_ ask: String, paneHeldIt: Bool) async throws {
+        let s = try await Screen(wide: paneHeldIt)
+        defer { s.end() }
+        let old = s.model.conversations[0].id, new = s.model.conversations[1].id
+        s.tap(old)
+        await Self.until("the chat on screen") { s.showing(old) == 1 }
+        await s.settle(1.2)
+        if paneHeldIt {
+            s.size(wide: false)
+            await s.settle(1.2)
+            #expect(s.showing(old) == 1, "the fold lost the chat")
+        }
+        let before = await s.said(old)
+        if ask == "zoom" {
+            // A post's zoom holds Messages back longer: the tap comes while it runs.
+            let surface = try #require(s.browser.messagesUI.surface)
+            #expect(s.browser.openPostViewer(Self.post(in: old), from: surface, cause: .user))
+        }
+        s.size(wide: true)
+        #expect(s.browser.messagesSurfaceHoldsMessages, "Messages has followed already: this proves nothing")
+        s.browser.openMessagesFromNotification(
+            conversationID: ask == "list" ? nil : new.uuidString.lowercased(),
+            messageID: ask == "message" ? UUID().uuidString.lowercased() : nil,
+            cause: .late(s.browser.sidePaneTicket(), door: "notification")
+        )
+        await s.settle(1.5)
+        #expect(s.browser.isMessagesInPane, "the pane is not what shows: this proves nothing")
+        #expect(!s.browser.messagesSurfaceHoldsMessages)
+        #expect(s.pane?.openConversation == (ask == "list" ? nil : new), "the old chat came back over what was asked for")
+        #expect(s.showing(old) == 0)
+        #expect(await s.said(old) == before + [false], "the old chat was read again")
+        #expect(s.showing(new) == (ask == "list" ? 0 : 1))
+        if ask != "list" { #expect(!s.noticeShows(for: new)) }
+    }
+
+    /// The pane's chat, out of sight since the fold, goes as another is asked for: its older text
+    /// is never saved over the draft written on the folded screen.
+    @Test(arguments: ["justUnfolded", "settled"]) func aDraftOfTheFoldedScreenStays(_ when: String) async throws {
+        let s = try await Screen(wide: true)
+        defer { s.end() }
+        let chat = s.model.conversations[0].id, other = s.model.conversations[1].id
+        s.tap(chat)
+        await Self.until("the chat on screen") { s.showing(chat) == 1 }
+        await s.settle(1.2)
+        s.size(wide: false)
+        await s.settle(1.2)
+        let screen = try #require(s.browser.messagesUI.surface?.openConversationControllerForTests)
+        #expect(screen.conversationID == chat)
+        screen.composer.setText("newer", mentions: [], people: [])
+        if when == "settled" { s.tap(other); await s.settle(1.2) }
+        s.size(wide: true)
+        if when == "justUnfolded" { s.tap(other) }
+        await s.settle(1.5)
+        #expect(s.browser.isMessagesInPane && s.pane?.openConversation == other, "the other chat is not in the pane: this proves nothing")
+        #expect(s.model.draft(in: chat) == "newer", "the older text was saved over it")
     }
 
     /// Not here: over a sheet (UIKit puts none up in this test's window).

@@ -146,6 +146,8 @@ final class AddressPill: UIView {
     private var hostTrailing: NSLayoutConstraint!
 
     private(set) var isEditing = false
+    /// Laid out open but not drawn there yet: a new tab's start screen is made first.
+    var isStillToOpen: () -> Bool = { false }
     /// The bar is collapsed, or on its way there: only the tap works (and the indicator hides).
     var isCompact = false {
         didSet {
@@ -2530,6 +2532,8 @@ final class AddressPill: UIView {
     /// Reload keeps its 44 pt target on the skinny bar, where the glass it sits in is 36 pt tall:
     /// a touch in the frame's margin above or below it still reaches it.
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        // The sheet under it takes the touch (`SearchSheet.isStillToCome`).
+        if isStillToOpen() { return nil }
         if isSkinny, let reloadButton, reloadButton.isUserInteractionEnabled, reloadButton.alpha > 0.01,
            reloadButton.bounds.contains(reloadButton.convert(point, from: self)),
            !glass.frame.contains(point) {

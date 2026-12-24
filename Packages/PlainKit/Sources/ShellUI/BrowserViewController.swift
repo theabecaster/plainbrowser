@@ -366,6 +366,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         }
         sheet.onBrowse = { [weak self] query in self?.browseForMe(query) }
         sheet.onDismiss = { [weak self] how in self?.dismissSearchSheet(how) }
+        sheet.isStillToCome = { [weak self] in self?.sheetIsStillToCome ?? false }
+        pill.isStillToOpen = { [weak self] in self?.sheetIsStillToCome ?? false }
         sheet.onPan = { [weak self] pan in self?.searchSheetPanned(pan) }
         sheet.passesTouch = { [weak self] point in
             self?.searchSheetPassesTouchToSidePane(at: point) ?? false
@@ -1095,6 +1097,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         hideDarkPagesSuggestion()
         removeDarkPagesFades()
         dropModeCrossfades()
+        // A new tab's start screen is not made for two sizes: its sheet comes now.
+        bringSheetNow()
         tabsUI.closeCovers.removeAll()
         // The bar is laid out again for the new size: no push for a change the resize makes.
         duo.top.pushReading = nil

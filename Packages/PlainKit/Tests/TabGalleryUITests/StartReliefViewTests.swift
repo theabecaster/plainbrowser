@@ -183,7 +183,7 @@ import UIKit
     /// Turned, or gone behind a page, on its way up: whole at once, and no tap comes later.
     @Test(arguments: Ends.allCases) func whatEndsTheMotionEndsItsTaps(_ how: Ends) async throws {
         guard EmptyTabView.imprintPlays else { return }
-        let (window, view, other) = try await Self.live(.day)
+        let (window, view, other) = try await Self.live(.light)
         defer { for w in [window, other] { w.isHidden = true } }
         var felt: [HapticFigure?] = []
         view.imprintFigures = { felt.append($0) }

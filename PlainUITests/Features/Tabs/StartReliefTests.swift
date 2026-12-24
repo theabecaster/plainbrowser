@@ -31,7 +31,8 @@ final class StartReliefTests: XCTestCase {
             before = log(app).count
             search.tap()
             XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 5))
-            let sank = NSPredicate { _, _ in self.log(app).count > before }
+            // The way up of the search just closed may still be written down.
+            let sank = NSPredicate { _, _ in let now = self.log(app); return now.count > before && now.last.hasPrefix("under") }
             if fastWait(for: [XCTNSPredicateExpectation(predicate: sank, object: nil)], timeout: 2) == .completed { break }
             close(app)
         }

@@ -48,6 +48,8 @@ public final class EmptyTabView: UIView {
     /// a crossfade, on screen only (off screen a fade never ends; see `applyButton`).
     public func setOffer(_ offer: Offer?, animated: Bool) {
         guard offer != nil || self.offer != nil else { return }
+        // Another screen than the paper took.
+        loseImprint()
         let changes = {
             self.offer = offer
             self.applyOffer()
@@ -427,6 +429,8 @@ public final class EmptyTabView: UIView {
     /// the row again.
     public func setShortcutBadge(id: String, badge: String?, spoken: String?) {
         for case let item as ShortcutButton in shortcutRow.arrangedSubviews where item.accessibilityIdentifier == id {
+            // A count that comes or goes is not among what the paper took.
+            if item.hasBadge != (badge != nil) { loseImprint() }
             item.setBadge(badge, spoken: spoken)
         }
     }
@@ -466,6 +470,11 @@ public final class EmptyTabView: UIView {
     /// The shortcuts in the row, by identifier.
     var shortcutIDs: [String] { shortcutRow.arrangedSubviews.compactMap(\.accessibilityIdentifier) }
 
+    override public func willMove(toWindow newWindow: UIWindow?) {
+        super.willMove(toWindow: newWindow)
+        if newWindow == nil { endPaperMotion() }
+    }
+
     override public var isHidden: Bool {
         didSet { if isHidden, !oldValue { endPaperMotion() } }
     }
@@ -476,8 +485,11 @@ public final class EmptyTabView: UIView {
         if laidOutSize != bounds.size {
             laidOutSize = bounds.size
             // A fold or a rotation: the motion ends where it was going.
+            // Its pictures lie where the parts were.
             endPaperMotion()
+            loseImprint()
         }
+        endImprintIfFree()
         if glow.frame != bounds {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
@@ -655,10 +667,9 @@ extension EmptyTabView {
     /// (`BrowserViewController.prepareImprints`), at idle.
     public func prepareImprint(from copy: EmptyTabView) {
         guard Self.imprintPlays, let scene = copy.reliefScene() else { return }
-        // The layers wait on this screen; the pictures are the copy's, the same to the pixel.
-        let own = copy.isPrivate == isPrivate && !isImprinted ? reliefScene() : nil
         relief.prepare(scene, placing: false) { [weak self] in
-            guard let self, let own, own.key == scene.key, !isImprinted, !isReceded, !relief.isPlaying else { return }
+            // The layers wait on this screen; the pictures are the copy's, the same to the pixel.
+            guard let self, scene.isPrivate == isPrivate, let own = reliefScene(), own.key == scene.key, !isImprinted, !isReceded, !relief.isPlaying else { return }
             _ = relief.take(own)
         }
     }
@@ -743,6 +754,17 @@ extension EmptyTabView {
         ])
     }
 
+    /// Whole at once, unseen and unfelt: what covers it came first.
+    public func makeUnseen() {
+        guard isImprinted, isMaking else { return }
+        reliefHaptics.cancel()
+        relief.settle(up: true)
+        isMaking = false
+        // The sheet may still follow.
+        sinkFeels = false
+        endImprintIfFree()
+    }
+
     /// A finger has pulled the sheet `share` of its way down: the blank imprints stand under it.
     public func uncover(_ share: CGFloat) {
         guard isImprinted, isReceded else { return }
@@ -760,7 +782,8 @@ extension EmptyTabView {
             return true
         }
         // Turned, folded or dressed otherwise since: these are not its pictures any more.
-        guard let scene = reliefScene(), scene.key == relief.key else {
+        // So may the wish for less motion have come while the sheet was open.
+        guard Self.imprintPlays, let scene = reliefScene(), scene.key == relief.key else {
             loseImprint()
             UIView.performWithoutAnimation { stack.alpha = 0 }
             return false
@@ -788,7 +811,9 @@ extension EmptyTabView {
 
     /// The column is the views' own again, once nothing covers it.
     private func endImprintIfFree() {
-        guard isImprinted, !isReceded, !isSearchFieldActive, !keyboardCovers, !(isMaking && relief.isUnder) else { return }
+        guard isImprinted, !isReceded, !isSearchFieldActive, !(isMaking && relief.isUnder) else { return }
+        // A hardware keyboard's bar covers nothing, but it holds the guide up: the column would move.
+        guard !keyboardCovers, window == nil || bounds.maxY - safeAreaInsets.bottom - keyboardLayoutGuide.layoutFrame.minY < 1 else { return }
         isImprinted = false
         isMaking = false
         holdsPlace(false)
@@ -829,6 +854,8 @@ private final class ShortcutButton: UIButton {
     private var badge: UnreadCountBadge?
     private var badgeX: NSLayoutConstraint?
     private var badgeY: NSLayoutConstraint?
+
+    var hasBadge: Bool { badge?.text != nil }
 
     func setBadge(_ text: String?, spoken: String?) {
         if text != nil, badge == nil {

@@ -51,8 +51,19 @@ extension BrowserViewController {
         guard sheetUI.waitsForMaking else { return }
         sheetUI.waitsForMaking = false
         let now = CACurrentMediaTime()
+        // A page, the switcher, a sheet or the lock came over it first: nobody sees it made.
+        guard !tabsUI.start.isHidden, !isShowingGallery, presentedViewController == nil, privateLockUI.shield == nil else {
+            sheetUI.notBefore = nil
+            return tabsUI.start.makeUnseen()
+        }
         sheetUI.notBefore = isEditingAddress ? now + FixedChoices.newTabSheetDelay : nil
         tabsUI.start.make(at: now)
+    }
+
+    /// A new tab's sheet is still to come: a tap anywhere asks for it, though its views already stand
+    /// where they will be.
+    var sheetIsStillToCome: Bool {
+        isEditingAddress && (sheetUI.waitsForMaking || (sheetUI.notBefore ?? 0) > CACurrentMediaTime())
     }
 
     /// A key, a paste, dictation or a tap: the sheet that waits for a new tab's start screen comes
@@ -60,7 +71,7 @@ extension BrowserViewController {
     @discardableResult
     func bringSheetNow() -> Bool {
         let ui = sheetUI
-        guard ui.waitsForMaking || (ui.notBefore ?? 0) > CACurrentMediaTime() else { return false }
+        guard sheetIsStillToCome else { return false }
         ui.waitsForMaking = false
         ui.notBefore = nil
         startHeldSheet()
@@ -82,7 +93,7 @@ extension BrowserViewController {
 
     private func prepareImprint(private isPrivate: Bool) {
         // Asked for before Plain left the screen: made again when it is back.
-        guard view.window?.windowScene?.activationState != .background else { return }
+        guard EmptyTabView.imprintPlays, view.window?.windowScene?.activationState != .background else { return }
         let profile = session.tabs.activeProfile
         // Everything the pictures show is in the card picture's key.
         let key = startPictureKey(private: isPrivate, profile: profile)

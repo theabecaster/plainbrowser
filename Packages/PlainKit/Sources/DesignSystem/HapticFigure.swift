@@ -84,7 +84,7 @@ public final class HapticFigurePlayer {
             for tap in figure.taps {
                 let due = begin + tap.time
                 try? await Task.sleep(for: .seconds(max(0, due - CACurrentMediaTime())), tolerance: .zero)
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, self != nil else { return }
                 if CACurrentMediaTime() - due <= Self.latest { Haptic.playFigure(tap, in: view) }
             }
             self?.playing = nil

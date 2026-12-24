@@ -186,7 +186,7 @@ extension BrowserViewController {
         if let badge = MessagesUnreadWatch.unread.badge, offersMessages { shortcuts += " \(badge)" }
         return [
             style, traits.preferredContentSizeCategory.rawValue, "\(traits.accessibilityContrast.rawValue)",
-            "\(traits.legibilityWeight.rawValue)", "\(UIAccessibility.isReduceTransparencyEnabled)",
+            "\(traits.legibilityWeight.rawValue)", "\(traits.displayScale)", "\(UIAccessibility.isReduceTransparencyEnabled)",
             "\(Int(size.width))x\(Int(size.height))",
             "\(Int(insets.top)) \(Int(insets.left)) \(Int(insets.bottom)) \(Int(insets.right)) \(Int(startPictureTop))",
             "\(Int(chrome.top)) \(Int(chrome.bottom))",

@@ -119,9 +119,12 @@ import UIKit
         switch asks {
         case .key: Self.type("p", in: browser)
         case .tap:
-            // The finger lands on the sheet that is still to come, and its background takes it.
-            let point = CGPoint(x: browser.view.bounds.midX, y: browser.view.bounds.midY)
-            #expect(browser.view.hitTest(point, with: nil) === browser.sheet)
+            // Wherever the finger lands: where the field, the mark and the card's rows will be too.
+            let field = browser.pill.convert(browser.pill.bounds, to: browser.view)
+            for point in [CGPoint(x: field.midX, y: field.midY), CGPoint(x: field.maxX - 20, y: field.midY),
+                          CGPoint(x: browser.view.bounds.midX, y: browser.view.bounds.midY)] {
+                #expect(browser.view.hitTest(point, with: nil) === browser.sheet, "\(point)")
+            }
             browser.sheet.onDismiss(.outside)
         }
         #expect(browser.sheetUI.driver.startsAt <= CACurrentMediaTime())
@@ -191,6 +194,20 @@ import UIKit
         Self.frame(browser)
         browser.sheetUI.driver.complete()
         #expect(felt.isEmpty, "only the fold is felt: \(felt)")
+    }
+
+    /// A page over the start screen before it is made: nothing is felt there and nothing waits.
+    @Test func whatCoversItFirstLeavesNothingToFeel() async throws {
+        let (browser, window) = try await Self.host(private: false)
+        defer { Walk.tearDown(browser, in: window) }
+        var felt: [String] = []
+        let start = browser.tabsUI.start
+        start.imprintFigures = { if let figure = $0 { felt.append(figure.name) } }
+        browser.openNewTab(private: false)
+        start.isHidden = true
+        Self.frame(browser)
+        #expect(!browser.sheetIsStillToCome && felt.isEmpty && !start.isPaperMoving)
+        start.isHidden = false
     }
 
     /// Coming out of the paper is no card picture.

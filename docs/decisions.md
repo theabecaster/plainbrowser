@@ -20419,8 +20419,8 @@ later." The how-to and the glossary are docs/localization.md.
 - **Plain Team's consent and device cards keep both languages in code** (`TeamWording`): they speak
   the question's language, not the phone's. The device-details line of a report stays English: it is
   exactly what the team receives.
-- **The Spanish legal pages hold drafts** the owner has not approved yet (`legal-es.sha256` says
-  so); they are not deployed before he does.
+- **The Spanish legal pages are approved** (owner, 2026-12-10; the later sentences 2026-12-24).
+  `legal-es.sha256` records it, with the hash of each file.
 
 ## What floats over the page centers on the page, not on the pill (2026-12-22, duo-centering)
 

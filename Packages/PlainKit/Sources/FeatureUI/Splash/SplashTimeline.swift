@@ -291,12 +291,14 @@ nonisolated enum SplashFold {
 
 /// The mark straining up under its paper before it breaks through (owner: "it should make it feel like
 /// crumbling paper and then the burst"). One table for the hand and the eye: every grain is a dry crackle
-/// and one uneven step up, a stronger grain a higher one, so the two cannot drift apart. Set by hand and
-/// the same at every launch. Seconds from the press's start.
+/// and one uneven step up, a stronger grain a higher one, so the two cannot drift apart. The hand has a
+/// scale of its own (`felt`), so its strength is tuned without moving the picture. Set by hand and the
+/// same at every launch. Seconds from the press's start.
 nonisolated enum SplashPress {
     typealias Grain = (time: Double, intensity: Double, sharpness: Double)
 
-    // To tune the crackle, change these. Gaps of 12 to 45 ms, closer and stronger toward the end.
+    // To tune the crackle's rhythm and the picture's steps, change these; how strongly it is felt,
+    // `FixedChoices.splashCrackleHapticIntensity`. Gaps of 12 to 45 ms, closer and stronger toward the end.
     static let grains: [Grain] = [
         (0.000, 0.17, 0.95),
         (0.043, 0.22, 0.70),
@@ -314,9 +316,14 @@ nonisolated enum SplashPress {
     ]
     /// Silence before the mark breaks free, so the hand hears the crackle stop, then the hit.
     static let gap = 0.05
-    /// Breaking free: the strongest so far, fuller and duller than the grains. Then lying down.
-    static let burst = (intensity: 0.9, sharpness: 0.45)
-    static let settle = (intensity: 0.4, sharpness: 0.25)
+    /// The weakest and the strongest grain of the table, which `felt` puts on the hand's scale.
+    static let weakest = 0.15, strongest = 0.45
+
+    /// How strongly a grain is felt: its place in the table's range, on the crackle's own scale.
+    static func felt(_ grain: Grain) -> Double {
+        let scale = FixedChoices.splashCrackleHapticIntensity
+        return scale.from + (scale.to - scale.from) * (grain.intensity - weakest) / (strongest - weakest)
+    }
 
     /// From the first grain to the burst.
     static let length = grains[grains.count - 1].time + gap
@@ -343,7 +350,7 @@ nonisolated enum SplashPress {
     static func flinch(at t: Double) -> Double {
         grains.reduce(0) { most, grain in
             guard t > grain.time else { return most }
-            return max(most, grain.intensity / 0.45 * min((t - grain.time) / snap, 1) * (1 - min(max((t - grain.time - snap) / 0.035, 0), 1)))
+            return max(most, grain.intensity / strongest * min((t - grain.time) / snap, 1) * (1 - min(max((t - grain.time - snap) / 0.035, 0), 1)))
         }
     }
 }
@@ -354,14 +361,14 @@ nonisolated enum SplashHaptics {
     /// The paper crackling as the mark strains under it (`SplashPress`). Whole or not at all: an engine
     /// that is late starts with the burst, not with the end of a crackle.
     static func press(slow k: Double = 1) -> HapticCue {
-        HapticCue("splashPress", taps: SplashPress.grains.map { .init(time: $0.time * k, intensity: $0.intensity, sharpness: $0.sharpness) }, whole: true)
+        HapticCue("splashPress", taps: SplashPress.grains.map { .init(time: $0.time * k, intensity: SplashPress.felt($0), sharpness: $0.sharpness) }, whole: true)
     }
 
     /// The mark breaking free, and lying down. From the press's start, as `press`.
     static func burst(slow k: Double = 1) -> HapticCue {
-        let burst = SplashPress.burst, settle = SplashPress.settle
+        let burst = FixedChoices.splashBurstHaptic, settle = FixedChoices.splashSettleHaptic
         return HapticCue("splashBurst", taps: [
-            .init(time: SplashPress.length * k, intensity: burst.intensity, sharpness: burst.sharpness),
+            .init(time: SplashPress.length * k, intensity: burst.intensity, sharpness: burst.sharpness, body: burst.body),
             .init(time: SplashRise.duration * k, intensity: settle.intensity, sharpness: settle.sharpness),
         ])
     }
@@ -380,11 +387,9 @@ nonisolated enum SplashHaptics {
         let strength = FixedChoices.splashDiveHapticIntensity, sharp = FixedChoices.splashDiveHapticSharpness
         let taps = (0..<n).map { i -> HapticCue.Tap in
             let u = Double(i) / Double(n - 1)
-            // Rising toward the end: the strength builds slowly, then fast, as the zoom does.
-            let rise = u * u
             return HapticCue.Tap(
                 time: (SplashTimeline.diveStart + span * pow(u, FixedChoices.splashDiveHapticSpacing)) * k,
-                intensity: strength.from + (strength.to - strength.from) * rise,
+                intensity: strength.from + (strength.to - strength.from) * u,
                 sharpness: sharp.from + (sharp.to - sharp.from) * u
             )
         }

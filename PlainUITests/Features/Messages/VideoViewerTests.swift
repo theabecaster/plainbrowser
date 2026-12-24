@@ -49,6 +49,92 @@ final class VideoViewerTests: XCTestCase {
         XCTAssertFalse(bubble.label.contains("Sending"), bubble.label)
     }
 
+    /// What waits in the tray opens before it is sent (owner, 2026-12-23): the same viewer, with
+    /// nothing a message has, and the words, the picks and the keyboard as they were after it.
+    func testAPickOpensFromTheTrayBeforeItIsSent() throws {
+        let app = launch(["-PlainPickFiles", "mixed"])
+        let field = app.textViews["chat.composer.field"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText("Look")
+        app.buttons["chat.composer.attach"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Files"].firstMatch.waitForExistence(timeout: 5))
+        app.buttons["Files"].firstMatch.tap()
+        let crosses = app.buttons.matching(identifier: "chat.composer.tray.remove")
+        XCTAssertTrue(crosses.element(boundBy: 4).waitForExistence(timeout: 20), "all five wait in the tray")
+        let film = app.descendants(matching: .any)["chat.composer.tray.open"].firstMatch
+        XCTAssertTrue(film.waitForExistence(timeout: 20))
+        pause(1)
+        shot("tray-five-end")
+        app.descendants(matching: .any)["chat.composer.tray"].firstMatch.swipeRight()
+        pause(1)
+        shot("tray-five-start")
+        field.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        pause(1)
+        shot("tray-five-keyboard")
+        film.tap()
+        let close = app.buttons["viewer.close"].firstMatch
+        XCTAssertTrue(close.waitForExistence(timeout: 5), "a tap opens it")
+        XCTAssertTrue(app.buttons["viewer.playPause"].firstMatch.waitForExistence(timeout: 5), "and it plays")
+        XCTAssertFalse(app.buttons["viewer.save"].firstMatch.exists)
+        XCTAssertFalse(app.buttons["viewer.share"].firstMatch.exists)
+        shot("tray-viewer")
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "the keyboard is back")
+        XCTAssertEqual(field.value as? String, "Look")
+        XCTAssertEqual(crosses.count, 5)
+        pause(1)
+        shot("tray-after")
+        crosses.firstMatch.tap()
+        XCTAssertTrue(crosses.element(boundBy: 4).waitForNonExistence(timeout: 5), "its × takes one out, and opens nothing")
+        XCTAssertFalse(close.exists)
+        // Closed and sent in one breath: all four go, the watched one with them.
+        film.tap()
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        close.tap()
+        app.buttons["chat.composer.send"].firstMatch.tap()
+        XCTAssertTrue(crosses.firstMatch.waitForNonExistence(timeout: 5), "the tray is empty")
+        XCTAssertFalse(close.exists)
+        XCTAssertNotEqual(field.value as? String, "Look")
+    }
+
+    /// Pictures of one pick at a time, upright and on its side, with the keyboard.
+    func testOnePickInTheTray() throws {
+        for what in ["upright", "one", "photo"] {
+            let app = launch(["-PlainPickFiles", what])
+            app.buttons["chat.composer.attach"].firstMatch.tap()
+            XCTAssertTrue(app.buttons["Files"].firstMatch.waitForExistence(timeout: 5))
+            app.buttons["Files"].firstMatch.tap()
+            XCTAssertTrue(app.descendants(matching: .any)["chat.composer.tray.open"].firstMatch.waitForExistence(timeout: 20))
+            pause(1)
+            shot("tray-\(what)")
+            app.textViews["chat.composer.field"].firstMatch.tap()
+            pause(1.5)
+            shot("tray-\(what)-keyboard")
+            XCUIDevice.shared.orientation = .landscapeLeft
+            pause(1.5)
+            shot("tray-\(what)-side")
+            // Down again: the tile takes its other face with the keyboard's own move.
+            XCUIDevice.shared.orientation = .portrait
+            pause(1)
+            // From just above the tile: the open Duo's pane shows little of the history.
+            let tile = app.descendants(matching: .any)["chat.composer.tray.open"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0))
+            // Straight down: across the pane it would be a swipe, not the keyboard's.
+            tile.withOffset(CGVector(dx: 60, dy: -24)).press(forDuration: 0.05, thenDragTo: tile.withOffset(CGVector(dx: 60, dy: 380)))
+            XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+            XCUIDevice.shared.orientation = .landscapeLeft
+            pause(1.5)
+            shot("tray-\(what)-side-down")
+            app.textViews["chat.composer.field"].firstMatch.tap()
+            XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+            pause(1)
+            XCUIDevice.shared.orientation = .portrait
+            pause(1)
+        }
+    }
+
     /// One close button upright and on its side, with the controls shown and hidden.
     func testOneCloseButtonInEveryState() throws {
         for what in ["upright", "one"] {

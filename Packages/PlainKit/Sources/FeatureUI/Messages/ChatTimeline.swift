@@ -49,6 +49,9 @@ nonisolated struct ChatTimeline: Sendable {
         /// An upload that ended above a newer message while the person moved the history: the bar's
         /// row stays, empty, until they let go (`ConversationViewController.mayMove`).
         case keptRow
+        /// Someone's photos or videos not all here: the bar's row stands from the first frame, with
+        /// the bar while they load (`loads`). The row stays, empty, until the chat is next opened.
+        case receiving(loads: Bool)
     }
 
     nonisolated enum Row: Hashable, Sendable {
@@ -205,6 +208,14 @@ nonisolated struct ChatTimeline: Sendable {
                     }
                     if status == nil, !message.isCovered, keepsRow.contains(message.id) { status = .keptRow }
                     if uploads { uploadAhead = true }
+                } else if !message.isOwn, !message.isCovered, !message.media.isEmpty {
+                    if message.media.contains(where: { $0.state == .loading }) {
+                        status = .receiving(loads: true)
+                    } else if message.media.contains(where: { $0.state == .remote }) {
+                        status = .receiving(loads: false)
+                    } else if keepsRow.contains(message.id) {
+                        status = .keptRow
+                    }
                 }
                 rows.append(.bubble(id, Bubble(
                     message: message, startsRun: startsRun, endsRun: endsRun,
@@ -224,6 +235,14 @@ nonisolated struct ChatTimeline: Sendable {
     /// The user's own photos, video or file, still on their way.
     static func uploads(_ message: ChatMessage) -> Bool {
         message.isOwn && message.delivery == .sending && (!message.media.isEmpty || message.file != nil)
+    }
+
+    /// How far someone's photos and videos have come, all of a message's together: those here, and
+    /// `transfer` of the one on its way.
+    static func received(_ message: ChatMessage, transfer: Double?) -> Double {
+        guard !message.media.isEmpty else { return 0 }
+        let here = message.media.count { $0.state == .ready }
+        return min(1, (Double(here) + (transfer ?? 0)) / Double(message.media.count))
     }
 
     /// Whether `next` reads as one run with `message`: the same person, both plain messages,

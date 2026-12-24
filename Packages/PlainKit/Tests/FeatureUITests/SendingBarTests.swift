@@ -50,6 +50,53 @@ import UIKit
         #expect(statuses([video(1, .failed)]) == [.failed])
     }
 
+    /// Someone's video: the bar's row stands from the first frame, with the bar while it loads, and
+    /// stays when it is here, so nothing under it moves. The chat opened again has no such row.
+    @Test func someonesVideoHasTheBarAndItsRowStays() throws {
+        let ana = ChatPerson(id: MessagesFixtureModel.id(1), name: "Ana", handle: "ana"), fonts = ChatFonts(category: .large)
+        func theirs(_ state: ChatMedia.State, edited: Bool = false) -> ChatMessage {
+            var message = ChatMessage(id: MessagesFixtureModel.id(950), sender: ana, isOwn: false, text: "", date: date)
+            message.isEdited = edited
+            message.media = [ChatMedia(id: "950/0", index: 0, kind: .video, aspect: 0.5625, durationSeconds: 22, state: state)]
+            return message
+        }
+        func row(_ state: ChatMedia.State, kept: Bool = false) throws -> ChatRowLayout {
+            let timeline = ChatTimeline(messages: [theirs(state)], isGroup: false, now: date, keepsRow: kept ? [theirs(state).id] : [])
+            return try #require(ChatMeasurer.measure(timeline.rows, width: 390, isGroup: false, fonts: fonts).last)
+        }
+        let waits = try row(.remote), loads = try row(.loading), here = try row(.ready, kept: true), opened = try row(.ready)
+        #expect(waits.footerBar == nil && here.footerBar == nil && loads.footerBar?.width == loads.media?.width && loads.footerBar?.minX == loads.media?.minX)
+        #expect(waits.height == loads.height && here.height == loads.height && opened.height < loads.height)
+        // One that waits for a tap keeps "Edited", the way to its earlier texts, in that row.
+        let edited = ChatTimeline(messages: [theirs(.remote, edited: true)], isGroup: false, now: date)
+        #expect(ChatMeasurer.measure(edited.rows, width: 390, isGroup: false, fonts: fonts).last?.footerIsSendRow == false && waits.footerIsSendRow)
+        // The plan carries it on from one change to the next.
+        #expect(ChatRowsPlan.make(old: [], new: [loads], basis: 0).sending.received == [theirs(.ready).id])
+        #expect(ChatRowsPlan.make(old: [loads], new: [here], basis: 0).sending.received == [theirs(.ready).id])
+
+        let cell = ChatMessageCell(frame: CGRect(x: 0, y: 0, width: 390, height: loads.height))
+        func show(_ layout: ChatRowLayout, _ fraction: Double?) {
+            let media = ChatMediaContext(pictures: ChatMediaPictures(), stackTop: { _ in 0 }, transfer: { _ in fraction })
+            cell.configure(layout, fonts: fonts, pictures: ChatPictures(), media: media)
+        }
+        show(loads, nil)
+        let bar = try #require(cell.sendingBarForTest)
+        #expect(bar.alpha == 1 && bar.progress == 0)
+        cell.setTransfer(0.5)
+        #expect(bar.progress == 0.5)
+        // Failed for the network: the bar goes, never full.
+        show(waits, nil)
+        #expect(bar.alpha == 0 && bar.progress == 0)
+    }
+
+    /// Several of one message share its bar: each that is here counts whole.
+    @Test func severalLoadAsOne() {
+        var message = video(1, .delivered)
+        message.media = (0..<4).map { ChatMedia(id: "1/\($0)", index: $0, kind: .photo, aspect: 1, state: $0 < 2 ? .ready : .loading) }
+        #expect(ChatTimeline.received(message, transfer: nil) == 0.5)
+        #expect(ChatTimeline.received(message, transfer: 0.5) == 0.625)
+    }
+
     /// An upload that ends above a message still waiting leaves its row for a moment; the message
     /// after it says that it waits until it is sent, never nothing in between.
     @Test func whatFollowsAnUploadNeverGoesBlank() throws {
@@ -245,6 +292,28 @@ import UIKit
             }
             cell.removeFromSuperview()
         }
+    }
+
+    /// "Sent" stands where the bar ran, so it comes only once the bar is full and going.
+    @Test func theWordWaitsForTheBar() throws {
+        let fonts = ChatFonts(category: .large), window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.isHidden = false
+        defer { window.isHidden = true }
+        let media = ChatMediaContext(pictures: ChatMediaPictures(), stackTop: { _ in 0 }, transfer: { _ in 0.9 })
+        let sending = try row([video(1, .sending)], fonts: fonts), sent = try row([video(1, .sent)], fonts: fonts)
+        let cell = ChatMessageCell(frame: CGRect(x: 0, y: 0, width: 390, height: sending.height))
+        window.addSubview(cell)
+        func waits(_ view: UIView) -> [CAAnimation] {
+            (view.layer.animation(forKey: ChatMessageCell.wordComes).map { [$0] } ?? []) + view.subviews.flatMap(waits)
+        }
+        cell.configure(sending, fonts: fonts, pictures: ChatPictures(), media: media)
+        #expect(waits(cell).isEmpty)
+        cell.configure(sent, fonts: fonts, pictures: ChatPictures(), media: media)
+        let come = try #require(waits(cell).first)
+        #expect(come.beginTime > CACurrentMediaTime() && come.fillMode == .backwards)
+        // The cell shows another message meanwhile: its own word is there at once.
+        cell.configure(try row([text(2, .sent)], fonts: fonts), fonts: fonts, pictures: ChatPictures(), media: media)
+        #expect(waits(cell).isEmpty)
     }
 
     @Test func aFailedSendShowsNoFullBar() throws {

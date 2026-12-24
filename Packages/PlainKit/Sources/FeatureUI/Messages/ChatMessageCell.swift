@@ -576,10 +576,12 @@ final class ChatMessageCell: UICollectionViewCell {
         transform = .identity
     }
 
-    /// The bar under a photo, a video or a file on its way up, and the message it is of. When the
-    /// row says "Sent" or "Delivered" the bar fills and gives way to the word, in the same place.
+    /// The bar under a photo, a video or a file on its way up, or someone's photo or video on its
+    /// way here, and the message it is of. When the row says "Sent" or "Delivered" the bar fills and
+    /// gives way to the word, in the same place; under what came here it fills and fades.
     private var sendingBar: ProgressBar?
     private var sendingBarMessage: UUID?
+    static let wordComes = "footerWordComes"
     #if DEBUG
     var sendingBarForTest: ProgressBar? { sendingBar }
     #endif
@@ -594,13 +596,14 @@ final class ChatMessageCell: UICollectionViewCell {
             }
             guard sendingBarMessage != nil else { return false }
             // It fills only for a message the server has: one held for an accept, or waiting its
-            // turn again, never went.
-            let left = message.delivery == .sent || message.delivery == .delivered || message.delivery == .read
+            // turn again, never went. Someone's: only once all of it is here.
+            let left = !message.isOwn ? message.media.allSatisfy { $0.state == .ready } : message.delivery == .sent || message.delivery == .delivered || message.delivery == .read
             let gaveWay = sendingBarMessage == message.id && left && window != nil
             sendingBarMessage = nil
             if gaveWay { sendingBar?.finish() } else { sendingBar?.reset() }
             return gaveWay
         }
+        let transfer = message.isOwn ? transfer : ChatTimeline.received(message, transfer: transfer)
         let bar = sendingBar ?? {
             let bar = ProgressBar(track: Palette.paperHairline)
             bar.layer.cornerRadius = CGFloat(FixedChoices.messagesSendingBarHeight) / 2
@@ -638,6 +641,9 @@ final class ChatMessageCell: UICollectionViewCell {
 
     func configure(_ layout: ChatRowLayout, fonts: ChatFonts, pictures: ChatPictures, media: ChatMediaContext = .empty) {
         // The same message, no longer held for an accept: its footer changes in a crossfade.
+        if self.layout?.id != layout.id {
+            for layer in [footerLabel.layer, footerGlyph.layer] { layer.removeAnimation(forKey: Self.wordComes) }
+        }
         let leftWaiting = self.layout?.footerWaits == true && !layout.footerWaits && self.layout?.id == layout.id && window != nil
         self.layout = layout
         let width = bounds.width
@@ -889,7 +895,17 @@ final class ChatMessageCell: UICollectionViewCell {
             footerGlyph.isHidden = true
         }
         let barGaveWay = showSendingBar(message.isCovered || coverPending ? nil : layout.footerBar.map(placed), message: message, transfer: media.transfer(message.id))
-        if leftWaiting || barGaveWay {
+        if barGaveWay {
+            // The word stands in the bar's own row: it waits until the bar is full and half gone, or
+            // the bar would run through it like a line through a struck word.
+            let come = CABasicAnimation(keyPath: "opacity")
+            come.fromValue = 0
+            come.toValue = 1
+            come.duration = Motion.crossfadeDuration
+            come.beginTime = footerLabel.layer.convertTime(CACurrentMediaTime(), from: nil) + Motion.quickSpring.settlingDuration + Motion.crossfadeDuration / 2
+            come.fillMode = .backwards
+            for layer in [footerLabel.layer, footerGlyph.layer] { layer.add(come, forKey: Self.wordComes) }
+        } else if leftWaiting {
             // A new status line in the same place (ui-motion §4.2): a crossfade, nothing moves.
             for layer in [footerLabel.layer, footerGlyph.layer] {
                 let fade = CATransition()
@@ -1803,11 +1819,19 @@ final class ChatMessageCell: UICollectionViewCell {
         replyGlyph.transform = CGAffineTransform(scaleX: scale, y: scale)
     }
 
-    /// The user's upload or a download moved: only the bar or the ring changes, nothing is measured again.
+    /// The user's upload or a download moved: only the bar, or a file's ring, changes, nothing is measured again.
     func setTransfer(_ fraction: Double?) {
-        if sendingBarMessage != nil, sendingBarMessage == message?.id, let fraction { sendingBar?.setProgress(fraction) }
+        if sendingBarMessage != nil, let message, sendingBarMessage == message.id, let fraction {
+            sendingBar?.setProgress(message.isOwn ? fraction : ChatTimeline.received(message, transfer: fraction))
+        }
         guard hasMediaView, !mediaView.isHidden else { return }
         mediaView.setTransfer(fraction)
+    }
+
+    /// `top`: the header's lower edge, in the cell.
+    func keepCancelInSight(below top: CGFloat) {
+        guard hasMediaView, !mediaView.isHidden else { return }
+        mediaView.keepCancelInSight(below: top - mediaView.frame.minY)
     }
 
     /// The caption's bubble, when a message with photos has one (a lifted message shows both).

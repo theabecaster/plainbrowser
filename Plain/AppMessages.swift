@@ -6,6 +6,7 @@ import Observation
 import PlainShared
 import ShellUI
 import UIKit
+import WebEngine
 
 // Messages in the app (docs/architecture.md, "Messages engine"): the one `MessagesService`, and
 // everything that hangs off it: the page sheet's chip and the side pane's section
@@ -212,10 +213,21 @@ extension AppServices {
         center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated {
                 service.setActive(false)
+                // What is being sent goes on for the short time iOS gives, and no longer than it
+                // needs. The rest starts again when Plain is back.
+                let sends = Task { await service.mediaSendsEnd() }
+                let time = BackgroundWork.begin("Plain.sendMedia", onExpire: Self.expiration(cancelling: sends))
+                Task {
+                    await sends.value
+                    time?.end()
+                }
                 // A signed-in phone asks iOS for a wake-up now and then (prekeys, a pending
                 // sign-out); a signed-out one has nothing to keep fresh.
                 if service.account.account != nil { MessagesBackgroundRefresh.schedule() }
             }
+        }
+        Task {
+            for await free in Observations({ NetworkPath.shared.isFree }) { service.setNetworkIsFree(free) }
         }
         for browser in browsers.allObjects { connectMessages(to: browser) }
         if UIApplication.shared.applicationState != .background {

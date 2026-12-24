@@ -308,6 +308,26 @@ import UniformTypeIdentifiers
         #expect(page.freeze() == nil, "only once")
     }
 
+    /// Presented over a keyboard and covered before UIKit is done with that: it goes, it does not
+    /// stay as an unseen screen over the chat.
+    @Test func aViewerCoveredWhileItIsPresentedGoes() async throws {
+        let folder = try Folder()
+        let film = try folder.copy(await FixtureMedia.video(), as: "film.mp4"), source = Source()
+        let media = ChatMedia(id: "v/0", index: 0, kind: .video, aspect: 16.0 / 9, file: film, durationSeconds: 10)
+        let viewer = MediaViewerController(
+            items: [MediaViewerItem(media: media, message: UUID(), sender: "Ana", date: Date())], index: 0, source: source, pictures: ChatMediaPictures()
+        )
+        let chat = UIViewController(), window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.rootViewController = chat
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        viewer.keyboardGoes = true
+        chat.present(viewer, animated: true)
+        viewer.closeNow()
+        try await untilEachTurn("it is gone", seconds: 10) { chat.presentedViewController == nil }
+        #expect(!viewer.isOpeningForTest || viewer.viewIfLoaded?.window == nil)
+    }
+
     /// It plays by itself once open, and not when it was covered on the way there.
     @Test func anOpenedVideoPlaysByItselfUnlessItClosedMeanwhile() async throws {
         let folder = try Folder()

@@ -72,6 +72,8 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
     }
     var showsPicked: Bool { items.first?.isPicked == true }
     private let keyboardSlide = KeyboardSlide()
+    /// Taken away by `closeNow`: a flight back that was under way touches nothing more.
+    private var goneAtOnce = false
     private var loadingMore = false
     private weak var source: (any MediaViewerSource)?
     private let pictures: ChatMediaPictures
@@ -307,6 +309,11 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         super.viewDidAppear(animated)
         guard !didOpen else { return }
         didOpen = true
+        // Covered while UIKit still presented it, which may drop a dismissal: it goes now.
+        guard !closing else {
+            DispatchQueue.main.async { [weak self] in self?.presentingViewController?.dismiss(animated: false) }
+            return
+        }
         zoomIn()
         loadMoreIfNear()
     }
@@ -417,6 +424,7 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
     func closeNow(then closed: (() -> Void)? = nil) {
         let page = pages.cellForItem(at: IndexPath(item: index, section: 0)) as? MediaViewerPage
         page?.stop()
+        goneAtOnce = true
         view.layer.removeAllAnimations()
         view.alpha = 0
         source?.viewerSetChrome(visible: true)
@@ -453,8 +461,10 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         source?.viewerSetChrome(visible: true)
         let finish = { [weak self] in
             guard let self else { return }
-            self.source?.viewerHide(nil)
             Signposts.signposter.endInterval(Signposts.messagesViewerClose, interval)
+            // The conversation may show another viewer by now.
+            guard !self.goneAtOnce else { return }
+            self.source?.viewerHide(nil)
             self.onLeaving?()
             self.dismiss(animated: false, completion: self.onClosed)
         }
@@ -494,6 +504,7 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
                 // Home once the spring's time is up (it settles unseen after that): the tile is
                 // there again, and the frame fades off its first picture and its play sign.
                 DispatchQueue.main.asyncAfter(deadline: .now() + spring.duration) {
+                    guard !self.goneAtOnce else { return finish() }
                     self.source?.viewerHide(nil)
                     UIView.animate(withDuration: Motion.crossfadeDuration, animations: { flight.alpha = 0 }, completion: { _ in
                         flight.removeFromSuperview()

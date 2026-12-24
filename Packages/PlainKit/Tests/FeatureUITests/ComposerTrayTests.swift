@@ -201,6 +201,14 @@ import UIKit
         window.frame.size.height -= 380
         lay()
         #expect(controller.view.subviews.count == before, "no move, no picture")
+        window.frame.size.height += 380
+        lay()
+        CATransaction.flush()
+        UIView.animate(withDuration: 0.2) { window.frame.size.height -= 380; lay() }
+        #expect(controller.view.subviews.count == before + 1)
+        // As a message covers (`revoke`).
+        controller.dropLeavingRows()
+        #expect(controller.view.subviews.count == before, "nothing covered shows in a picture")
     }
 
     /// Play and × stand on the same dark disc, Play's the larger, whatever the tile's size.

@@ -1121,6 +1121,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         updateEdges()
     }
 
+    /// The picture `carryOut` moves, while it does.
+    private weak var ridingRows: UIView?
+
     /// The keyboard leaves the history no room (a phone on its side with a tray): the list drops
     /// its rows at once, a frame into the keyboard's rise. A picture of them rides up with the
     /// composer instead, in the keyboard's own move, and goes under the header.
@@ -1133,7 +1136,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         let was = CGRect(x: list.minX, y: top, width: list.width, height: min(lastBoundsHeight, foot - top)), up = was.height - list.height
         guard up > 0 else { return }
         guard let rows = view.resizableSnapshotView(from: was, afterScreenUpdates: false, withCapInsets: .zero) else { return }
+        ridingRows?.removeFromSuperview()
         let window = UIView(frame: was)
+        ridingRows = window
         window.clipsToBounds = true
         window.isUserInteractionEnabled = false
         window.accessibilityElementsHidden = true
@@ -3732,6 +3737,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     /// They go at once when a message is covered, or the history takes another width or text size.
     func dropLeavingRows() {
+        ridingRows?.removeFromSuperview()
         leavingMove += 1
         for picture in leavingRows.values { picture.view.removeFromSuperview() }
         leavingRows = [:]
@@ -5517,8 +5523,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         viewer.origin = tile.map { $0.convert($0.bounds, to: nil) }
         let field = composer.textView
         let wasTyping = field.isFirstResponder, cursor = field.selectedRange, text = field.text
-        viewer.onLeaving = { [weak self] in
-            guard let self, self.presentedViewController is MediaViewerController else { return }
+        viewer.onLeaving = { [weak self, weak viewer] in
+            guard let self, let viewer, self.presentedViewController === viewer else { return }
             self.viewerLeavesAt = self.collectionView.contentOffset.y
         }
         viewer.onClosed = { [weak self] in

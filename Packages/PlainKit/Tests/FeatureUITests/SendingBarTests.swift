@@ -54,8 +54,9 @@ import UIKit
     /// stays when it is here, so nothing under it moves. The chat opened again has no such row.
     @Test func someonesVideoHasTheBarAndItsRowStays() throws {
         let ana = ChatPerson(id: MessagesFixtureModel.id(1), name: "Ana", handle: "ana"), fonts = ChatFonts(category: .large)
-        func theirs(_ state: ChatMedia.State) -> ChatMessage {
+        func theirs(_ state: ChatMedia.State, edited: Bool = false) -> ChatMessage {
             var message = ChatMessage(id: MessagesFixtureModel.id(950), sender: ana, isOwn: false, text: "", date: date)
+            message.isEdited = edited
             message.media = [ChatMedia(id: "950/0", index: 0, kind: .video, aspect: 0.5625, durationSeconds: 22, state: state)]
             return message
         }
@@ -66,6 +67,9 @@ import UIKit
         let waits = try row(.remote), loads = try row(.loading), here = try row(.ready, kept: true), opened = try row(.ready)
         #expect(waits.footerBar == nil && here.footerBar == nil && loads.footerBar?.width == loads.media?.width && loads.footerBar?.minX == loads.media?.minX)
         #expect(waits.height == loads.height && here.height == loads.height && opened.height < loads.height)
+        // One that waits for a tap keeps "Edited", the way to its earlier texts, in that row.
+        let edited = ChatTimeline(messages: [theirs(.remote, edited: true)], isGroup: false, now: date)
+        #expect(ChatMeasurer.measure(edited.rows, width: 390, isGroup: false, fonts: fonts).last?.footerIsSendRow == false && waits.footerIsSendRow)
         // The plan carries it on from one change to the next.
         #expect(ChatRowsPlan.make(old: [], new: [loads], basis: 0).sending.received == [theirs(.ready).id])
         #expect(ChatRowsPlan.make(old: [loads], new: [here], basis: 0).sending.received == [theirs(.ready).id])

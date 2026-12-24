@@ -1471,7 +1471,9 @@ and the session token are this-device-only Keychain items.
   newest three larger videos of the chat on screen (`messagesOpenChatVideos`) load by themselves too,
   while Plain is in front and the network is free (`NetworkPath.isFree`: no cellular, no hotspot, no
   Low Data Mode). They stop, back to `remote`, when the chat is left, Plain leaves the screen or the
-  network changes; a tap makes a load the person's own, which never stops for that. They ask iOS for
+  network changes; a tap makes a load the person's own, which never stops for that. Their request itself
+  refuses cellular, hotspots and Low Data Mode, for the moment before Plain hears of a change. One that
+  fails tries again on `messagesTransferRetries`, then waits for a tap. They ask iOS for
   its opportunistic room, so a nearly full phone takes none. A load that
   fails for the network goes back to `remote` and, if it loads by itself, retries on
   `messagesTransferRetries`; a tap asks again at any time. Outgoing files live in

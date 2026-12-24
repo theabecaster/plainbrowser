@@ -21260,7 +21260,8 @@ The owner: "that whole UX needs to be reviewed", receiving included.
   person's to spend there.
 - **Leaving Plain:** iOS gives a short time (about 30 s), held only while something goes and given
   back once it has gone. An export or upload cut short waits and starts again when Plain is back. It
-  takes no step of the retries, so leaving can never end in "Not Delivered".
+  takes no step of the retries, so leaving can never end in "Not Delivered". Until then nothing else
+  that Plain does in the background starts it again.
 - **Not built: uploads that go on after that time** (a background `URLSession`):
   1. iOS runs such an upload in its own process, from a file, also while Plain is suspended.
   2. The sealed file is already on disk (`Transfers/`), so the source is ready.

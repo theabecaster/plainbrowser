@@ -1165,7 +1165,7 @@ nonisolated enum ChatMeasurer {
             if showsLine { footerParts.append(line) } else { layout.footerSpoken = (footerParts + [line]).joined(separator: " · ") }
         case .waitingTurn:
             footerParts.append(MessagesWording.waitingToSend)
-        case .keptRow where !footerParts.isEmpty:
+        case .keptRow where !footerParts.isEmpty, .receiving(loads: false) where !footerParts.isEmpty:
             // "Edited" stands in it.
             break
         case .uploading, .keptRow, .receiving:

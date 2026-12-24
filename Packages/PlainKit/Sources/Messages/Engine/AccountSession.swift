@@ -459,6 +459,10 @@ final class AccountSession {
     var openChatLoads: [Int64: ID16] = [:]
     /// Of those, the ones told to stop whose task has not ended yet: none starts again before.
     var stoppingLoads: Set<Int64> = []
+    /// Of those, the ones tapped meanwhile: they start again once their task has ended.
+    var askedLoads: Set<Int64> = []
+    /// Messages whose upload iOS cut short: they wait for Plain's return (`retryLater`).
+    var cutUploads: Set<Int64> = []
     /// The next retry's wake, when one is set.
     var transferWake: Task<Void, Never>?
     var transferWakeAt: UInt64 = .max
@@ -747,6 +751,8 @@ final class AccountSession {
         loadTasks = [:]
         openChatLoads = [:]
         stoppingLoads = []
+        askedLoads = []
+        cutUploads = []
         for entry in cardImageRetries.values { entry.task?.cancel() }
         cardImageRetries = [:]
         pendingAdmissions.retireAll()

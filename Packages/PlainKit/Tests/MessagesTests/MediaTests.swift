@@ -303,6 +303,9 @@ import UniformTypeIdentifiers
             cut.yield()
             try await eventually("the export stopped") { await pair.ana.engine.uploadTasks.isEmpty && left.withLock { $0 } == before - 1 }
             #expect(await item(id, on: pair.ana, in: pair.conversation)?.delivery == .sending)
+            // Something else asks for transfers while Plain is away: the export still waits.
+            await pair.ana.engine.startDueTransfers()
+            #expect(await pair.ana.engine.uploadTasks.isEmpty)
             await pair.ana.engine.setActive(true)
         }
         try await eventually("Ben's video is here", seconds: 30) {
@@ -337,17 +340,9 @@ import UniformTypeIdentifiers
         let pair = try await Pair.make()
         let picks = Picks()
         try await introduce(pair)
-        let large = picks.folder.appending(path: "large.mp4")
-        #expect(FileManager.default.createFile(atPath: large.path, contents: nil))
-        let handle = try FileHandle(forWritingTo: large)
-        try handle.truncate(atOffset: UInt64(FixedChoices.messagesAutoLoadVideoBytes + 1_000_000))
-        try handle.close()
         var ids: [String] = []
         for _ in 0..<(FixedChoices.messagesOpenChatVideos + 1) {
-            let copy = picks.folder.appending(path: "\(UUID().uuidString).mp4")
-            try FileManager.default.copyItem(at: large, to: copy)
-            let video = OutgoingAttachment(kind: .video, file: copy, mimeType: "video/mp4", width: 1280, height: 720, durationMs: 60_000, isPrepared: true)
-            ids.append(await send([video], from: pair.ana, in: pair.conversation))
+            ids.append(await send([try Self.largeVideo(picks)], from: pair.ana, in: pair.conversation))
         }
         let sent = ids
         @Sendable func states() async -> [MessageAttachment.State?] {
@@ -376,6 +371,69 @@ import UniformTypeIdentifiers
         await ben.setVisible(true, conversationID: pair.conversation)
         try await eventually("the newest are here", seconds: 60) { await states().dropFirst().allSatisfy { $0 == .ready } }
         #expect(await states().first == .remote)
+        await pair.stop()
+    }
+
+    /// A video that loads only in an open chat.
+    private static func largeVideo(_ picks: Picks) throws -> OutgoingAttachment {
+        let file = picks.folder.appending(path: "\(UUID().uuidString).mp4")
+        #expect(FileManager.default.createFile(atPath: file.path, contents: nil))
+        let handle = try FileHandle(forWritingTo: file)
+        try handle.truncate(atOffset: UInt64(FixedChoices.messagesAutoLoadVideoBytes + 1_000_000))
+        try handle.close()
+        return OutgoingAttachment(kind: .video, file: file, mimeType: "video/mp4", width: 1280, height: 720, durationMs: 60_000, isPrepared: true)
+    }
+
+    /// Tapped on its way, or in the moment it stops: it loads on, though the chat is left.
+    @Test(.timeLimit(.minutes(3)), arguments: [false, true]) func aTapKeepsAnOpenChatsLoad(afterLeaving: Bool) async throws {
+        let pair = try await Pair.make()
+        let picks = Picks()
+        try await introduce(pair)
+        let id = await send([try Self.largeVideo(picks)], from: pair.ana, in: pair.conversation)
+        @Sendable func state() async -> MessageAttachment.State? {
+            Self.media(await self.item(id, on: pair.ben, in: pair.conversation)).first?.state
+        }
+        try await eventually("Ben has it, not loaded", seconds: 60) { await state() == .remote }
+        let ben = pair.ben.engine
+        await ben.setNetworkIsFree(true)
+        await pair.server.hold("GET /bucket/")
+        await ben.setVisible(true, conversationID: pair.conversation)
+        try await eventually("on its way") { await pair.server.waitingCount("GET /bucket/") == 1 }
+        if afterLeaving { await ben.setVisible(false, conversationID: pair.conversation) }
+        await ben.loadAttachment(messageID: id, index: 0, conversationID: pair.conversation)
+        #expect(await ben.openChatLoads.isEmpty)
+        await ben.setVisible(false, conversationID: pair.conversation)
+        await pair.server.release("GET /bucket/")
+        try await eventually("it is here", seconds: 60) { await state() == .ready }
+        await pair.stop()
+    }
+
+    /// A server that keeps failing is asked on the ladder and no more, until a tap.
+    @Test(.timeLimit(.minutes(3))) func anOpenChatsLoadGivesUp() async throws {
+        let pair = try await Pair.make()
+        let picks = Picks()
+        try await introduce(pair)
+        let id = await send([try Self.largeVideo(picks)], from: pair.ana, in: pair.conversation)
+        @Sendable func state() async -> MessageAttachment.State? {
+            Self.media(await self.item(id, on: pair.ben, in: pair.conversation)).first?.state
+        }
+        try await eventually("Ben has it, not loaded", seconds: 60) { await state() == .remote }
+        let ben = pair.ben.engine, tries = FixedChoices.messagesTransferRetries.count + 1
+        @Sendable func asked() async -> Int { await pair.server.requests.count { $0.contains("GET /bucket/") } }
+        let before = await asked()
+        await pair.server.fail("GET /bucket/", times: tries)
+        await ben.setNetworkIsFree(true)
+        await ben.setVisible(true, conversationID: pair.conversation)
+        try await eventually("every try is spent", seconds: 60) {
+            let count = await asked(), isEnded = await ben.loadTasks.isEmpty
+            return count == before + tries && isEnded
+        }
+        // Another message, or the chat opened again, brings no more tries.
+        await ben.syncOpenChatLoads()
+        #expect(await ben.openChatLoads.isEmpty)
+        #expect(await state() == .remote)
+        await ben.loadAttachment(messageID: id, index: 0, conversationID: pair.conversation)
+        try await eventually("a tap brings it", seconds: 60) { await state() == .ready }
         await pair.stop()
     }
 

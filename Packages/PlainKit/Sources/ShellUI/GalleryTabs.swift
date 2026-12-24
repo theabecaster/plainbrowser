@@ -22,7 +22,7 @@ protocol GalleryHost: AnyObject {
     func galleryReopen(batch: UUID?) -> TabID?
     var galleryLastClosedBatch: UUID? { get }
     /// An empty tab's card picture: its mode's resting start screen.
-    func startPicture(for id: TabID) -> UIImage?
+    func startPictureOnceDrawn(for id: TabID) async -> UIImage?
     /// The revision of that picture, which moves when the look it shows changes.
     func startPictureRevision(for id: TabID) -> Int
     /// Presents `profile`'s archive (the list the gallery shows).
@@ -133,7 +133,7 @@ final class GalleryTabs: TabGalleryDataSource {
 
     func thumbnail(for id: UUID) async -> UIImage? {
         // An empty tab: its mode's resting start screen, the same one its card grows from.
-        if engineTabs.isEmpty(id) { return host?.startPicture(for: id) }
+        if engineTabs.isEmpty(id) { return await host?.startPictureOnceDrawn(for: id) }
         return await engineTabs.pool.thumbnails.thumbnail(for: id)
     }
 

@@ -402,8 +402,13 @@ final class PerfTests: XCTestCase {
         let start = XCTOSSignpostMetric(
             subsystem: Signposts.subsystem, category: Signposts.category, name: Signposts.name(Signposts.urlBarKeyboardStart)
         )
+        // Return until the main thread is free of it: the load handed over, the sheet on its way, the
+        // keyboard let go (not budgeted; docs/perf-log.md, "Return and the start screen's card").
+        let submit = XCTOSSignpostMetric(
+            subsystem: Signposts.subsystem, category: Signposts.category, name: Signposts.name(Signposts.addressSubmit)
+        )
         var toB = true
-        measure(metrics: [metric, start], options: options) {
+        measure(metrics: [metric, start, submit], options: options) {
             XCTAssertTrue(pill.waitForExistence(timeout: 3))
             pill.tap()
             // The keyboard rises; `urlBar.ready` ends inside this wait. No query meanwhile.

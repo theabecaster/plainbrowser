@@ -5335,6 +5335,8 @@ swapped the card's paper and mark for the live start screen at its start.
   switcher is an end of editing other than the user's close, so a New Tab stays (as before).
   Other sheets and alerts still take every key (`presentedViewController`); the search sheet is
   not a presented controller, so it never was what refused the key (the editing rule was).
+- **Off the main thread since 2026-12-24** ("Return, and the start screen's card" below): at idle only
+  the resting copy's layout is the main thread's, about 10 ms; the 70 ms of pixels are not.
 - **Cost.** One off-screen draw per new look (regular and private at most), at idle. Nothing added
   to the switcher's open; the live draw when an empty tab leaves the screen is as before. Known and
   kept: a switcher opened within the idle second after a look change (a rotation, a theme flip)
@@ -21086,8 +21088,9 @@ effect needs to work the same in private tabs too".
   thread, from the resting copy the tab card already uses. `StartRelief` moves only opacity, on the render
   server. The pictures go on a memory warning, and are made again at idle.
 - **After a start the keyboard comes first.** Idle work that holds the main thread waits until the splash
-  has asked for the keyboard (`onceSplashIsGone`), and the relief's pictures wait until it is up, or a
-  second after the splash where none comes (`FixedChoices.launchReliefDelay`). They are made at low
+  has asked for the keyboard (`onceSplashIsGone`). The relief's pictures, the empty tab's card and the
+  kept gallery wait until it is up, or a second after the splash where none comes
+  (`FixedChoices.launchReliefDelay`). They are made at low
   priority, each start anew.
 - **They wait outside Plain's memory** (2026-12-24): 2.6 MB a mode at 3x, both modes always at hand. Their
   bytes lie in a file without a name that is read through memory (`StartReliefArt.onDisk`), so iOS can let
@@ -21427,3 +21430,26 @@ The owner: "that whole UX needs to be reviewed", receiving included.
   viewer closes. A video in picture in picture, or on a TV, has no frame here: its still flies, as before.
 - **On its side with a tray and the keyboard, the history still has no room.** The rows go under the
   header with the keyboard's rise, as a picture: the list itself has no height to draw them in.
+
+## Return, and the start screen's card: what the main thread does (2026-12-24, lane `perf-submit`)
+
+Measured on the test iPhone (docs/perf-log.md, same title). Nothing a person sees was changed.
+
+- **The field gets the page's address after the keyboard has let go.** It got it while the keyboard still
+  held it, and the keyboard worked the new text over, whenever the address differs from what was typed (a
+  search, an address without its scheme). The turn is 13 ms shorter for those: the change itself took
+  30, but the keyboard does part of that work as it leaves in any case.
+- **Tried and dropped: the sheet's motion handed over before the keyboard lets go.** It put the first frame
+  about 20 ms sooner and made the turn no shorter. On film with a keyboard up, the text's selection handles
+  stayed on the moving pill for two frames, and the keyboard's own layout reached into the running motion:
+  the card jumped up behind the pill. `AddressPill.setEditing` ending the editing first is what keeps the
+  close clean.
+- **The card's pixels are worked out off the main thread** (`StartPictureDrawing`). `UIGraphicsImageRenderer`
+  notes down what is drawn and makes the pixels as the drawing ends, on its own thread. So a queue's thread
+  runs it, and goes to the main thread only for the resting copy's layout and `render(in:)`. The picture is
+  the same to the pixel (`FieldCloseAndStartPictureTests`). Whoever can't wait (the switcher opening before
+  it is there) still draws on the spot.
+- **Not taken:** drawing the card at a smaller size (the zoom lands on this picture at full size), and
+  leaving out the second layout of `measureRestingPill` (the sheet's close is played from the open layout).
+- **What is left of Return's turn** is mostly the system's: about 20 ms of the keyboard letting go.
+||||||| fb5826666

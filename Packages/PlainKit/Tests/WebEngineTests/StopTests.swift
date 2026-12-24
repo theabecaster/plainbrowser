@@ -184,6 +184,21 @@ struct StopTests {
         try await harness.load("/b", in: tab)
     }
 
+    /// Another address in the same turn as Stop, on a living site: its load is shown.
+    @Test func aLoadRightAfterStopIsShown() async throws {
+        let harness = try await Self.harness()
+        defer { harness.cleanUp() }
+        let (tab, _) = try await Self.onItsWay(harness, otherSite: true)
+        tab.stopLoading()
+        #expect(!tab.isLoading)
+        tab.load(harness.server.url("/slow"))
+        try await waitUntil("asked for, and shown") {
+            Self.count("/slow", harness) == 2 && tab.isLoading && tab.url == harness.server.url("/slow")
+        }
+        tab.stopLoading()
+        try await waitUntil("stopped") { !tab.isLoading && tab.url == harness.server.url("/field") }
+    }
+
     /// The page moved within itself just before: Stop goes back to where it was, not to before.
     @Test func aStopGoesBackToThePagesOwnMove() async throws {
         let harness = try await Self.harness()

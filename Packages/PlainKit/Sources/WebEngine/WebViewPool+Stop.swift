@@ -121,9 +121,12 @@ extension WebViewPool {
     func stoppedLoadEnded(_ slot: Slot, _ navigation: WKNavigation?) {
         guard slot.stop.isShown else { return }
         if let wayOut = slot.stop.wayOut, let navigation, wayOut !== navigation { return }
+        let isSuperseded = slot.stop.isSuperseded
         slot.stop.ended()
         guard let tab = slot.tab, !tab.showsPostFrame, let url = slot.webView.url else { return }
         tab.set(\.url, url)
+        // The next load is already on its way: the web view never stopped loading between them.
+        if isSuperseded { tab.set(\.isLoading, slot.webView.isLoading) }
     }
 }
 

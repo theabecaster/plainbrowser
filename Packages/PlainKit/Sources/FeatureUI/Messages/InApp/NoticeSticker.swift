@@ -448,6 +448,7 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
                 var u = s.motion.uniforms(phase, age: s.motion.age(at: s.age(at: time), of: whole),
                                           touch: SIMD3(s.touch, Self.deep * give), travel: travel)
                 u.bend.w = 1 - crossing
+                u.made.z = u.sheet.y * Float(s.old.texture.height) / Float(max(s.picture.texture.height, 1))
                 return Frame(uniforms: u, picture: s.picture.texture, old: s.old.texture, isFast: fast, name: name)
             }
             switch s.mode {

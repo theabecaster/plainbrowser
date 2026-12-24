@@ -138,6 +138,7 @@ extension StepView {
         }
         .frame(height: IntroLayout.topRow)
         .padding(.top, wideRowTop)
+        .padding(.trailing, model.wordsRowInset)
         .entrance(step == .promise ? 4 : 0)
         .accessibilitySortPriority(4)
     }
@@ -389,7 +390,7 @@ private struct IntroFeatureRows: View {
     private var rows: [(symbol: String, title: String, detail: String)] {
         [
             ("shield.lefthalf.filled", String(localized: "Blocking Everywhere"), String(localized: "Ads, trackers and cookie banners stay off every site.")),
-            ("archivebox.fill", String(localized: "Tabs Tidy Themselves"), String(localized: "Tabs you leave for a day move to a searchable archive.")),
+            ("archivebox.fill", String(localized: "Tabs Tidy Themselves"), String(localized: "Tabs you leave for a week move to a searchable archive.")),
             (Glyph.privateMark.rawValue, String(localized: "Private Tabs"), String(localized: "No history, and their site data goes when you close them.")),
             ("shippingbox.fill", String(localized: "Packages, Tracked"), String(localized: "Tracking numbers in chats open the carrier's page.")),
         ] + (canUnfold ? [("rectangle.split.2x1.fill", String(localized: "Made for iPhone Duo"), String(localized: "Unfold for two pages side by side."))] : [])

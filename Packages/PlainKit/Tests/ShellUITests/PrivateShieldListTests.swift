@@ -1,7 +1,7 @@
 #if os(iOS)
 import BrowserCore
 @testable import DesignSystem
-import FeatureUI
+@testable import FeatureUI
 import Foundation
 @testable import ShellUI
 import Storage
@@ -13,7 +13,7 @@ import UIKit
 /// Under the private shield, up or fading (`isUnderPrivateShield`), the tab row, the sidebar and
 /// the switcher's cards change at once. Most tests put the shield up by hand, so
 /// none needs a device with a passcode. The screen itself is in `PrivateLockTests.testCaptureLeaveMotion`.
-@MainActor @Suite(.serialized, .timeLimit(.minutes(2)))
+@MainActor @Suite(.serialized, .ownMotion, .timeLimit(.minutes(2)))
 struct PrivateShieldListTests {
     enum WayOut: CaseIterable {
         /// Leave Private on the locked screen: over a private page, over the switcher on a private
@@ -547,10 +547,14 @@ struct PrivateShieldListTests {
         #expect(picture.superview == nil && browser.duo.leavingTabLists.isEmpty)
     }
 
-    /// With no shield, a change of mode keeps its crossfade.
+    /// With no shield and no lock, a change of mode that does not fold keeps its crossfade.
     @Test func withNoShieldTheListsStillCrossfade() async throws {
+        Motion.debugPlaysPaper = false
+        defer { Motion.debugPlaysPaper = nil }
         let (browser, window) = try await Self.makeHost(layout: .above)
         defer { Self.tearDown(browser, in: window) }
+        // Said outright: a simulator may answer as a device with a passcode.
+        browser.privateLock.owner = DeviceOwner(arguments: ["-PlainPrivateLock", "noPasscode"])
         let regular = Self.open(1, private: false, in: browser)
         _ = Self.open(2, private: true, in: browser)
         await Self.settle(browser)

@@ -34,13 +34,13 @@ set -euo pipefail
 source "${0:A:h}/lib/common.zsh"
 source "${0:A:h}/lib/sim.zsh"
 
-swift=all pkg_ios=none plan=Smoke ui=1 retry=1 slow=0
+swift=all pkg_ios=none plan=Smoke ui=1 retry=1 slow=0 planned=0
 only=() skip=() devices=(duo 17)
 while (( $# )); do
   case $1 in
     --swift) swift=$2; shift ;;
     --package-ios) pkg_ios=$2; shift ;;
-    --plan) plan=$2; shift ;;
+    --plan) plan=$2 planned=1; shift ;;
     --only) only+=("-only-testing:$2"); shift ;;
     --skip) skip+=("-skip-testing:$2"); shift ;;
     --devices) devices=(${(s:,:)2}); shift ;;
@@ -52,6 +52,12 @@ while (( $# )); do
   esac
   shift
 done
+# Chosen package tests with nothing said of the UI meant the whole Smoke plan too: twice it held a
+# test Mac for an hour before anyone saw it (2026-12-23).
+if (( ui && ! planned && ! ${#only} )) && [[ $pkg_ios != (none|all) ]]; then
+  print -u2 "test.sh: --package-ios $pkg_ios would also run the whole Smoke plan. Add --no-ui, or name the UI tests (--only, --plan)."
+  exit 2
+fi
 [[ -f PlainUITests/$plan.xctestplan ]] || { print -u2 "test.sh: no plan PlainUITests/$plan.xctestplan"; exit 2; }
 (( slow )) && export PLAIN_SLOW_TESTS=1 TEST_RUNNER_PLAIN_SLOW_TESTS=1
 # Swift Testing starts every test of a target at once by default (no width limit). On the

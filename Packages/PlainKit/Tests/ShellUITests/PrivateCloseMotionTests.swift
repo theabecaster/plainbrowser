@@ -1,6 +1,6 @@
 #if os(iOS)
 import BrowserCore
-import DesignSystem
+@testable import DesignSystem
 import Foundation
 @testable import ShellUI
 import Storage
@@ -14,7 +14,7 @@ import UIKit
 /// the strip and the sidebar play the close instead of swapping their list for the other mode's,
 /// and the page leaves as a card with no mode crossfade over it. A real change of mode still
 /// crossfades.
-@MainActor @Suite(.serialized, .timeLimit(.minutes(2)))
+@MainActor @Suite(.serialized, .ownMotion, .timeLimit(.minutes(2)))
 struct PrivateCloseMotionTests {
     /// What a close did to the screen, compared between the two modes.
     private struct Outcome: Equatable {
@@ -107,9 +107,11 @@ struct PrivateCloseMotionTests {
     }
 
     /// Into private and out of it: the lists swap in their crossfade, once each way, and the page
-    /// area crossfades from its picture.
+    /// area crossfades from its picture, where it does not fold (`ModeFoldTests`).
     @Test(arguments: [TabLayout.above, .left])
     func aRealChangeOfModeStillCrossfades(layout: TabLayout) async throws {
+        Motion.debugPlaysPaper = false
+        defer { Motion.debugPlaysPaper = nil }
         let (browser, window) = try await Self.makeHost(layout: layout)
         defer { Self.tearDown(browser, in: window) }
         let regular = Self.open(2, private: false, in: browser)

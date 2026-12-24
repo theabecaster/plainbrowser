@@ -120,12 +120,19 @@ extension BrowserViewController {
     }
 
     /// The switcher lists `profile`'s tabs; the window keeps its profile until one is opened.
-    private func showProfile(_ profile: ProfileID, tick: Bool = true) {
+    func showProfile(_ profile: ProfileID, tick: Bool = true) {
         guard let galleryTabs = tabsUI.galleryTabs, galleryTabs.shownProfile != profile || galleryTabs.isShowingPrivateTabs
         else { return }
         Signposts.signposter.emitEvent(Signposts.profileShow)
+        // Sideways, by the menu's order; from the private list the cards crossfade.
+        let order = session.tabs.profiles.map(\.id)
+        var step: ProfileStep?
+        if !galleryTabs.isShowingPrivateTabs, let from = order.firstIndex(of: galleryTabs.shownProfile),
+           let to = order.firstIndex(of: profile) {
+            step = ProfileStep(from: galleryTabs.shownProfile, to: profile, isForward: to > from)
+        }
         galleryTabs.setShowingProfile(profile)
-        tabsUI.gallery?.showList(tick: tick)
+        tabsUI.gallery?.showList(tick: tick, turning: step)
     }
 
     // MARK: New, rename, delete

@@ -96,6 +96,23 @@ final class ButtonBar: UIView {
     private var splitConstraints: [NSLayoutConstraint] = []
     private var leadingWidth: NSLayoutConstraint?
     private var trailingWidth: NSLayoutConstraint?
+    /// Where the status items keep to a corner of the row (the Duo's inner screen), Messages and Tabs
+    /// stand as a pair of their own against the pill, on its side away from that corner, so the row
+    /// reads as even pairs around a pill in the middle of the screen: Back and Forward, Messages and
+    /// Tabs, the pill, New Tab and More, the clock (docs/research/duo-bar-composition.md). Nil: they
+    /// are in the trailing group, as on iPad.
+    private(set) var pairSide: PairSide?
+    enum PairSide: Equatable {
+        case leading, trailing
+    }
+    /// The pair's buttons; whoever places the bar ties its inner end to the pill. A plain view, not a
+    /// stack: both buttons always have their slot, and a stack view that takes in a hidden button as
+    /// the fold opens can keep laying it out as hidden after it shows (Messages took the whole pair
+    /// and Tabs stood over the pill, 2026-12-23).
+    let pairGroup = UIView()
+    static let pairKinds: [PageButton] = [.messages, .tabs]
+    /// The pair's buttons in their slots, one at each end of the pair.
+    private var pairSlots: [NSLayoutConstraint] = []
     /// The buttons in the trailing capsule of the split shape.
     /// Messages leads them, by the pill (owner, 2026-12-07: a Messages button in Plain's own bar on
     /// every screen).
@@ -162,6 +179,70 @@ final class ButtonBar: UIView {
         trailingStack.bottomAnchor.constraint(equalTo: trailingGlass.contentView.bottomAnchor).isActive = true
         trailingStack.leadingAnchor.constraint(equalTo: trailingGlass.contentView.leadingAnchor).isActive = true
         trailingStack.trailingAnchor.constraint(equalTo: trailingGlass.contentView.trailingAnchor).isActive = true
+
+        pairGroup.translatesAutoresizingMaskIntoConstraints = false
+        // A little air inside the pair, so the gap before it reads as one of the row's gaps and not
+        // as a missing button. Where the pill needs the room (upright beside the side pane) it goes:
+        // the pill's own width comes first.
+        let slots = Self.slot * CGFloat(Self.pairKinds.count)
+        let airy = pairGroup.widthAnchor.constraint(equalToConstant: slots + CGFloat(FixedChoices.topBarPairGap))
+        airy.priority = .defaultHigh - 5
+        NSLayoutConstraint.activate([airy, pairGroup.widthAnchor.constraint(greaterThanOrEqualToConstant: slots)])
+    }
+
+    /// Takes Messages and Tabs out of the trailing group into the pair by the pill, or puts them
+    /// back. Only in the split shape with Tabs in its usual place (no sidebar toggle).
+    func setPair(_ side: PairSide?) {
+        let side = isSplit && sidebarToggle == nil ? side : nil
+        guard side != pairSide else { return }
+        let had = pairSide != nil
+        pairSide = side
+        if side != nil, !had {
+            addSubview(pairGroup)
+            NSLayoutConstraint.activate([
+                pairGroup.topAnchor.constraint(equalTo: topAnchor),
+                pairGroup.bottomAnchor.constraint(equalTo: bottomAnchor),
+                // Never over the groups at the row's ends.
+                pairGroup.leadingAnchor.constraint(greaterThanOrEqualTo: stack.trailingAnchor),
+                pairGroup.trailingAnchor.constraint(lessThanOrEqualTo: trailingStack.leadingAnchor),
+            ])
+            for kind in Self.pairKinds {
+                trailingStack.removeArrangedSubview(button(kind))
+                pairGroup.addSubview(button(kind))
+            }
+            placePairButtons()
+        } else if side == nil {
+            NSLayoutConstraint.deactivate(pairSlots)
+            pairSlots = []
+            for (index, kind) in Self.pairKinds.enumerated() {
+                trailingStack.insertArrangedSubview(button(kind), at: index)
+            }
+            pairGroup.removeFromSuperview()
+        }
+        updateCapsules()
+    }
+
+    /// Messages at the pair's leading end, Tabs at its trailing end. They start there too: inside an
+    /// animation they would otherwise come from the frames they had in the group they left.
+    private func placePairButtons() {
+        let (messages, tabs) = (button(.messages), button(.tabs))
+        pairSlots = [
+            messages.leadingAnchor.constraint(equalTo: pairGroup.leadingAnchor),
+            tabs.trailingAnchor.constraint(equalTo: pairGroup.trailingAnchor),
+        ] + [messages, tabs].flatMap {
+            [
+                $0.widthAnchor.constraint(equalToConstant: Self.slot),
+                $0.topAnchor.constraint(equalTo: pairGroup.topAnchor),
+                $0.bottomAnchor.constraint(equalTo: pairGroup.bottomAnchor),
+            ]
+        }
+        NSLayoutConstraint.activate(pairSlots)
+        let far = Self.slot + CGFloat(FixedChoices.topBarPairGap)
+        let leftToRight = effectiveUserInterfaceLayoutDirection == .leftToRight
+        UIView.performWithoutAnimation {
+            messages.frame = CGRect(x: leftToRight ? 0 : far, y: 0, width: Self.slot, height: Self.slot)
+            tabs.frame = CGRect(x: leftToRight ? far : 0, y: 0, width: Self.slot, height: Self.slot)
+        }
     }
 
     /// Between the bar under the pill (or beside it) and the top bar's two capsules. The buttons
@@ -170,7 +251,7 @@ final class ButtonBar: UIView {
     /// capsules. Call inside the layout's animation.
     func setSplit(_ split: Bool) {
         guard split != isSplit else { return }
-        if split { setBesidePill(false) }
+        if split { setBesidePill(false) } else { setPair(nil) }
         isSplit = split
         if split {
             addSubview(trailingGlass)
@@ -230,6 +311,19 @@ final class ButtonBar: UIView {
     /// A group of the split shape with no button showing (Back and Forward on a phone's start
     /// screen) leaves no empty glass behind.
     private func updateCapsules() {
+        if pairSide != nil {
+            // Every button keeps its slot, shown or not: nothing beside the pill moves as a tab
+            // opens or closes or a button comes and goes.
+            for button in buttons.values where button.isHidden { button.isHidden = false }
+            let leading = Self.slot * CGFloat(stack.arrangedSubviews.count)
+            if leadingWidth?.constant != leading { leadingWidth?.constant = leading }
+            let trailing = Self.slot * CGFloat(trailingStack.arrangedSubviews.count)
+            if trailingWidth?.constant != trailing { trailingWidth?.constant = trailing }
+            if glass.isHidden { glass.isHidden = false }
+            if trailingGlass.isHidden { trailingGlass.isHidden = false }
+            setNeedsLayout()
+            return
+        }
         let leadingShown = stack.arrangedSubviews.filter { $0.isUserInteractionEnabled }
         if isSplit {
             // Back and Forward: only what shows, packed from Back.
@@ -260,6 +354,7 @@ final class ButtonBar: UIView {
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         guard isSplit else { return super.point(inside: point, with: event) }
         return glass.frame.contains(point) || trailingGlass.frame.contains(point)
+            || (pairSide != nil && pairGroup.frame.contains(point))
     }
 
     @available(*, unavailable)
@@ -298,6 +393,7 @@ final class ButtonBar: UIView {
         if button.accessibilityLabel != label { button.accessibilityLabel = label }
         LargeContent.set(button, title: label, image: UIImage(systemName: symbol))
         guard side != sidebarToggle else { return }
+        if side != nil { setPair(nil) }
         sidebarToggle = side
         placeTabsSlot()
     }
@@ -328,14 +424,29 @@ final class ButtonBar: UIView {
 
     /// The buttons of each group of the split shape that show, in their order on screen (the
     /// whole bar in the leading one outside the split shape), for VoiceOver's reading order.
-    var shownLeadingButtons: [UIView] { stack.arrangedSubviews.filter { !$0.isHidden } }
-    var shownTrailingButtons: [UIView] { isSplit ? trailingStack.arrangedSubviews.filter { !$0.isHidden } : [] }
+    var shownLeadingButtons: [UIView] {
+        shown(stack) + (pairSide == .leading ? shownPair : [])
+    }
+    var shownTrailingButtons: [UIView] {
+        guard isSplit else { return [] }
+        return (pairSide == .trailing ? shownPair : []) + shown(trailingStack)
+    }
+    private var shownPair: [UIView] {
+        Self.pairKinds.map { button($0) }.filter(\.isUserInteractionEnabled)
+    }
+    /// Beside the pair a hidden button keeps its slot, so it is the button that says it shows.
+    private func shown(_ group: UIStackView) -> [UIView] {
+        group.arrangedSubviews.filter { !$0.isHidden && (pairSide == nil || $0.isUserInteractionEnabled) }
+    }
 
     /// The room each group of the split shape takes at most, for the pill's clearance: one slot
     /// per button that can show there (Back and Forward always; the toggle on its side; Tabs, New
     /// Tab and More beside the pill except on the skinny bar).
     func splitReserves(skinny: Bool) -> (leading: CGFloat, trailing: CGFloat) {
-        guard skinny else { return (Self.splitLeadingWidth, Self.splitTrailingWidth) }
+        guard skinny else {
+            let pair = pairSide == .leading ? Self.slot * CGFloat(Self.pairKinds.count) : 0
+            return (Self.splitLeadingWidth + pair, Self.splitTrailingWidth - pair)
+        }
         let toggleLeading = sidebarToggle == .leading
         // Messages by the pill on the trailing side, wherever the app has it.
         let messages: CGFloat = button(.messages).isUserInteractionEnabled ? 1 : 0
@@ -381,7 +492,7 @@ final class ButtonBar: UIView {
         button.isAccessibilityElement = visibility.isVisible
         // Beside the pill and in the split shape a hidden button gives up its slot: the bar is
         // only what it shows.
-        let removed = (isBesidePill || isSplit) && !visibility.isVisible
+        let removed = (isBesidePill || (isSplit && pairSide == nil)) && !visibility.isVisible
         // A button coming back inside an animation starts in the slot it lands in, never from the
         // frame it had when it was last laid out (owner, 2026-12-02: Back and Forward "swapped for
         // a second and misaligned" as Forward joined on the unfold). Placed in the next layout

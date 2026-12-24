@@ -780,3 +780,22 @@ the sticker.
 | iPad (600 × 1376 at 2×) | 0.14 / 0.35 ms | 0.45 / 0.76 ms |
 
 About twice the time, on a Mac's GPU. A frame at 120 a second has 8.3 ms. Not measured on a phone yet.
+
+## Private folds, profiles turn (2026-12-23, lane `mode-motion`)
+
+From the tap to the end of its first commit, in ms on the main thread, fold or turn against the
+crossfade it replaces, taken in turn in one run. Middle / worst of 10 each, simulators.
+
+| | iPhone 17 light | iPhone 17 dark | Open Duo |
+|---|---|---|---|
+| Into private: fold | 19.6 / 37.1 | 13.3 / 21.0 | 28.5 / 48.3 |
+| Into private: crossfade | 37.1 / 58.2 | 27.0 / 38.8 | 41.9 / 49.7 |
+| Out: fold | 19.4 / 27.4 | 13.0 / 27.0 | 32.7 / 41.0 |
+| Out: crossfade | 36.9 / 48.1 | 27.2 / 40.2 | 43.2 / 53.0 |
+| Another profile: turn | 6.7 / 16.2 | 18.1 / 33.8 | 14.5 / 17.2 |
+| Another profile: crossfade | 11.4 / 18.4 | 16.6 / 19.1 | 14.4 / 31.0 |
+
+- The 33.8 is the first tap of its series, and 27 of it is the new list being laid out, which both
+  motions do. The turn's own part (its picture and its layers) was 1.4 at most.
+- One tap into private after 12 s of rest took 53.0 on the dark run, 24 of it the page's picture. The
+  crossfade's slowest on that run was 494.7, and a change between two regular tabs took up to 910.

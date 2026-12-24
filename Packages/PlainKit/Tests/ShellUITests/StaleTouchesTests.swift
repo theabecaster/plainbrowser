@@ -267,17 +267,185 @@ import UIKit.UIGestureRecognizerSubclass
         #expect(alone.gestures == [swipe] && alone.silence == nil)
     }
 
+    /// A swipe on the window with one touch, still active, and the page under the finger.
+    private static func stuckSwipe() -> (UIWindow, UIView, PanProbe) {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 300, height: 300))
+        let page = UIView(), swipe = PanProbe()
+        window.addSubview(page)
+        window.addGestureRecognizer(swipe)
+        swipe.fake = .changed
+        swipe.touches = 1
+        return (window, page, swipe)
+    }
+
+    @discardableResult
+    private static func send(_ touches: Set<UITouch>, to window: UIWindow, _ known: inout WindowTouches) -> (isDown: Bool, begins: Bool) {
+        let event = Fingers(touches, at: 60)
+        let told = known.follow(event, in: window)
+        if told.begins { StaleTouches.touchesBegan(in: event, of: window, known: known) }
+        return told
+    }
+
+    /// The window's touches after a finger came down on `page` and iOS lost it: no end, and the next
+    /// event tells of others only.
+    private static func touchesWithALostFinger(on page: UIView, in window: UIWindow) -> WindowTouches {
+        var known = WindowTouches()
+        _ = known.follow(Fingers([Finger(.began, on: page)], at: 1), in: window)
+        let next = Finger(.began, on: page)
+        _ = known.follow(Fingers([next], at: 2), in: window)
+        next.fakePhase = .ended
+        _ = known.follow(Fingers([next], at: 3), in: window)
+        return known
+    }
+
+    /// Only a finger that comes down alone frees a gesture, and only a swipe, scroll or pinch that is
+    /// active with a touch.
+    @Test func theNextFingerFreesOnlyWhatNoneIsBehind() {
+        let (window, page, swipe) = Self.stuckSwipe()
+        let lost = Self.touchesWithALostFinger(on: page, in: window)
+        let other = Probe()
+        other.fake = .changed
+        other.touches = 1
+        page.addGestureRecognizer(other)
+        for phase: UITouch.Phase in [.stationary, .moved, .ended, .cancelled] {
+            for time: TimeInterval in [30, 59] {
+                var known = lost
+                Self.send([Finger(.began, on: page), Finger(phase, on: page, at: time)], to: window, &known)
+                #expect(swipe.switches.isEmpty, "an older finger: \(phase.rawValue) at \(time)")
+            }
+        }
+        var known = lost
+        swipe.touches = 0
+        Self.send([Finger(.began, on: page)], to: window, &known)
+        #expect(swipe.switches.isEmpty, "a trackpad's own")
+        swipe.touches = 1
+        Self.send([Finger(.began, on: page)], to: window, &known)
+        #expect(swipe.switches == [false, true])
+        #expect(other.switches.isEmpty, "another kind")
+        // UIKit may keep it cancelled, with its touch, until the next one ends: not reset again.
+        swipe.fake = .cancelled
+        Self.send([Finger(.began, on: page)], to: window, &known)
+        #expect(swipe.switches == [false, true])
+    }
+
+    /// Quick scrolls one after the other: each lift was heard, so a scroll UIKit has not ended yet as
+    /// the next finger comes down keeps its glide, with the same touch object or a new one.
+    @Test(arguments: [true, false]) func aScrollWhoseLiftWasHeardIsNeverReset(sameTouch: Bool) {
+        let (window, page, scroll) = Self.stuckSwipe()
+        var known = WindowTouches()
+        var finger = Finger(.began, on: page)
+        for _ in 1 ... 5 {
+            finger.fakePhase = .began
+            var told = Self.send([finger], to: window, &known)
+            #expect(told.isDown && told.begins)
+            finger.fakePhase = .moved
+            told = Self.send([finger], to: window, &known)
+            #expect(told.isDown && !told.begins)
+            finger.fakePhase = .ended
+            told = Self.send([finger], to: window, &known)
+            #expect(!told.isDown && !told.begins)
+            if !sameTouch { finger = Finger(.began, on: page) }
+        }
+        #expect(!known.hasLostFinger)
+        #expect(scroll.switches.isEmpty, "still active, with its touch, at every new finger")
+        // The next one's end never comes: the finger after it frees the scroll.
+        Self.send([Finger(.began, on: page)], to: window, &known)
+        #expect(scroll.switches.isEmpty)
+        Self.send([Finger(.began, on: page)], to: window, &known)
+        #expect(scroll.switches == [false, true])
+    }
+
+    /// A pointer or a Pencil may come in events of its own, so a finger that seems alone may not be:
+    /// nothing is freed while one is down, nor by one, nor while a trackpad scrolls.
+    @Test(arguments: [UITouch.TouchType.pencil, .indirectPointer])
+    func nothingIsFreedWithAPointerOrAPencilAbout(kind: UITouch.TouchType) {
+        let (window, page, swipe) = Self.stuckSwipe()
+        var known = Self.touchesWithALostFinger(on: page, in: window)
+        let held = Finger(.began, on: page, kind: kind)
+        Self.send([held], to: window, &known)
+        #expect(swipe.switches.isEmpty, "it frees nothing itself")
+        #expect(known.hasOthers)
+        Self.send([Finger(.began, on: page)], to: window, &known)
+        #expect(swipe.switches.isEmpty, "a finger while it is down, in an event of its own")
+        held.fakePhase = .ended
+        Self.send([held], to: window, &known)
+        #expect(!known.hasOthers)
+        let scroll = PanProbe(), beside = UIView()
+        window.addSubview(beside)
+        beside.addGestureRecognizer(scroll)
+        scroll.fake = .changed
+        Self.send([Finger(.began, on: page)], to: window, &known)
+        #expect(swipe.switches.isEmpty, "a trackpad scrolls beside it")
+        scroll.fake = .possible
+        Self.send([Finger(.began, on: page)], to: window, &known)
+        #expect(swipe.switches == [false, true], "nothing else about")
+    }
+
+    /// A finger still down is not lost to an event that has only a Pencil's touches.
+    @Test func aPencilsOwnEventLosesNoFinger() {
+        let (window, page, _) = Self.stuckSwipe()
+        var known = WindowTouches()
+        let finger = Finger(.began, on: page), pencil = Finger(.began, on: page, kind: .pencil)
+        Self.send([finger], to: window, &known)
+        Self.send([pencil], to: window, &known)
+        finger.fakePhase = .ended
+        Self.send([finger], to: window, &known)
+        #expect(!known.hasLostFinger)
+        #expect(known.hasOthers)
+    }
+
+    /// A Pencil whose end never came holds the reset back, also when UIKit hands its touch object to a
+    /// later one that does end, until Plain is left.
+    @Test func aLostPencilHoldsTheResetBackUntilPlainIsLeft() {
+        let window = BrowserWindow(frame: CGRect(x: 0, y: 0, width: 300, height: 300))
+        let page = UIView(), swipe = PanProbe()
+        window.addSubview(page)
+        window.addGestureRecognizer(swipe)
+        func down(_ touch: Finger) {
+            touch.fakePhase = .began
+            window.noteTouches(Fingers([touch], at: 60))
+        }
+        let pencil = Finger(.began, on: page, kind: .pencil)
+        down(pencil)
+        down(pencil)
+        pencil.fakePhase = .ended
+        window.noteTouches(Fingers([pencil], at: 60))
+        swipe.fake = .changed
+        swipe.touches = 1
+        down(Finger(.began, on: page))
+        down(Finger(.began, on: page))
+        #expect(swipe.switches.isEmpty, "the lost Pencil's touch may be the one it holds")
+        StaleTouches.drop(in: window)
+        #expect(swipe.switches == [false, true])
+        down(Finger(.began, on: page))
+        #expect(swipe.switches == [false, true], "no finger lost since")
+        down(Finger(.began, on: page))
+        #expect(swipe.switches == [false, true, false, true], "the Pencil is forgotten: the next finger frees it")
+    }
+
+    private final class PanProbe: UIPanGestureRecognizer {
+        var fake: UIGestureRecognizer.State = .possible
+        var switches: [Bool] = []
+        var touches = 0
+        override var numberOfTouches: Int { touches }
+        override var state: UIGestureRecognizer.State { get { fake } set { fake = newValue } }
+        override var isEnabled: Bool { didSet { switches.append(isEnabled) } }
+    }
+
     private final class Finger: UITouch {
-        private let fakePhase: UITouch.Phase
+        var fakePhase: UITouch.Phase
+        private let kind: UITouch.TouchType
         private let fakeView: UIView
         private let time: TimeInterval
-        init(_ phase: UITouch.Phase, on view: UIView, at time: TimeInterval = 60) {
+        init(_ phase: UITouch.Phase, on view: UIView, at time: TimeInterval = 60, kind: UITouch.TouchType = .direct) {
             fakePhase = phase
+            self.kind = kind
             fakeView = view
             self.time = time
             super.init()
         }
         override var phase: UITouch.Phase { fakePhase }
+        override var type: UITouch.TouchType { kind }
         override var view: UIView? { fakeView }
         override var window: UIWindow? { fakeView.window }
         override var timestamp: TimeInterval { time }

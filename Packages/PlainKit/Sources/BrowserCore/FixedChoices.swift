@@ -13,10 +13,11 @@ public enum FixedChoices {
     /// It hides with the bar while reading. Left and Right show a rail of site icons instead, in
     /// both orientations (`sidebarRailMinimumPageWidth`).
     public static let defaultTabLayout = TabLayout.above
-    /// A day keeps the list to what you are using today; the rest waits in the Archive for 30
-    /// days and comes back with one tap (owner's choice, 2026-12-09, after a week in 2026-11-27).
-    /// Someone who picked a value in Settings keeps it.
-    public static let defaultArchiveAfter = ArchiveAfter.oneDay
+    /// A week keeps the tabs people still mean to come back to; the rest waits in the Archive for
+    /// 30 days and comes back with one tap (owner's choice, 2026-12-23, after a day since
+    /// 2026-12-09). Every install made before 1.1 is set to it once, whatever it had chosen
+    /// (the migration `v21.archiveOneWeek`); a choice made after that stays.
+    public static let defaultArchiveAfter = ArchiveAfter.oneWeek
     /// Follow iOS: people set light or dark once for every app, often on a schedule, and Safari,
     /// Chrome and Firefox all start there. Light and Dark are for someone who wants the browser
     /// different from the rest of the phone.
@@ -145,6 +146,17 @@ public enum FixedChoices {
     /// The app starts this much larger under the hole and settles to its size as the hole opens,
     /// so the page comes up toward the viewer instead of sitting flat behind a growing circle.
     public static let splashContentZoom: Double = 1.08
+
+    // MARK: Private's fold, felt (docs/ui-reference.md, "Haptics", signature motions)
+
+    /// The sheet starts to turn (in) or lies flat again (out): the soft generator, low, like paper
+    /// lifted. The same both ways, so the two differ by order and not by strength.
+    public static let paperHapticSoft = 0.35
+    /// The crease lands (in) or opens (out): the rigid generator, the figure's one clear moment, as
+    /// strong as a card dropped in its place and no stronger, since it is felt many times a day.
+    public static let paperHapticCrisp = 0.6
+    /// Turned back within this share of the way, nothing is felt: nothing was seen to turn.
+    public static let paperHapticsMinimumWay = 0.1
 
     // MARK: Launch splash: the fold first (docs/decisions.md, "Launch splash: the fold first")
 
@@ -1304,6 +1316,26 @@ public enum FixedChoices {
     /// The top bar's address pill at its widest: about Safari's address field there. Wider, an
     /// address reads as a sentence across the screen and the buttons drift from it.
     public static let topBarPillMaxWidth: Double = 560
+    /// Beside a status corner (the Duo's inner screen) the address keeps at least this much before the
+    /// row's air goes. Narrower, a name of ten letters loses Reload. Upright and alone it is 217 pt;
+    /// upright beside the side pane the buttons leave it 119.
+    public static let topBarPillCenteredMinWidth: Double = 200
+    /// Between Forward and Messages, and between Messages and Tabs by the pill, in points. With them the
+    /// pill between its neighbours stands in the middle of the Duo's screen. All 32 before Messages looked
+    /// like a missing button (52 pt between the glyphs, against 35 between Back's and Forward's); 20 and
+    /// 12 make 40 and 28 pt between the glyphs. They stay beside a side pane, so no button there moves.
+    public static let topBarPairLead: Double = 20
+    public static let topBarPairGap: Double = 12
+    /// How small the resting placeholder may draw in that pill before it is cut. Upright, "Search or
+    /// enter address" after the private mark draws at about 0.91. Never under 0.9: smaller, the private
+    /// bar would look like another bar (design lead, 2026-12-23).
+    public static let topBarPlaceholderMinScale: Double = 0.9
+    /// `topBarPillCenteredMinWidth` for the open field: at least this wide before the sheet around
+    /// it and Cancel leaves the middle. Only the narrow page feels it (the Duo upright, where the
+    /// centered sheet is 405 pt, a phone's width, and the field 320); on its side the field has its
+    /// full 560. At 440 the upright field alone goes back to growing off the middle. At the
+    /// accessibility text sizes the field's full width comes first instead (`arrangeTopBar`).
+    public static let topBarFieldCenteredMinWidth: Double = 280
     /// The top bar's address while reading, relative to its resting size: the pill's text
     /// (Body, 17 pt by default) shrinks into the collapsed band's host (13 pt, Footnote's size),
     /// about Safari's host on the Duo's inner screen (12 to 13 pt in the owner's recording). The

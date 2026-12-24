@@ -200,6 +200,7 @@ extension BrowserViewController {
             setSidebar(layout.sidebar == .expanded ? .rail : .expanded, flicked: false)
         }
         // The footer: what left the skinny bar (owner, 2026-12-01). Each closes a drawer first.
+        sidebar.onPressPrivate = { [weak self] in self?.modeFoldUI.haptics.prepare(in: self?.view) }
         sidebar.onTogglePrivate = { [weak self] in self?.sidebarTogglePrivate() }
         sidebar.onShowAllTabs = { [weak self] in
             guard let self else { return }
@@ -327,12 +328,7 @@ extension BrowserViewController {
         buttonBar.setSidebarToggle(side, sidebarShown: shown)
         // The skinny bar's pill and field are compact too (owner, 2026-12-01).
         pill.setCompact(skinny)
-        let reserves = buttonBar.splitReserves(skinny: skinny)
-        let gap = ChromeGeometry.gap
-        let between = duo.top.pillBetweenButtons
-        guard between.count == 2 else { return }
-        if between[0].constant != reserves.leading + gap { between[0].constant = reserves.leading + gap }
-        if between[1].constant != -(reserves.trailing + gap) { between[1].constant = -(reserves.trailing + gap) }
+        arrangeTopBar()
     }
 
     /// The Private switch in the sidebar's footer: the other mode, as the switcher's other side
@@ -346,7 +342,10 @@ extension BrowserViewController {
         } else {
             Signposts.signposter.emitEvent(Signposts.privateMode, "sidebar out")
         }
-        Haptic.selection.play(in: view)
+        // The fold is felt by itself, and so is Reduce Motion's crossfade; a locked page plays nothing.
+        defer {
+            if modeFoldUI.fold == nil, !Motion.prefersCrossfade, !isUnderPrivateShield { Haptic.selection.play(in: view) }
+        }
         collapseFloatingSidebar()
         if isEditingAddress { endAddressEditing() }
         if let id = session.tabs.mostRecent(private: toPrivate) {

@@ -52,6 +52,8 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
     public var onToggleTitles: (() -> Void)?
     /// The Private switch was tapped: the host shows the other mode (the switcher's other side).
     public var onTogglePrivate: (() -> Void)?
+    /// A finger came down on it.
+    public var onPressPrivate: (() -> Void)?
     /// All Tabs was tapped: the host opens the switcher.
     public var onShowAllTabs: (() -> Void)?
     /// More was tapped: the host opens the page sheet from this row.
@@ -264,6 +266,7 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
         updateTitlesButton()
         privateButton.accessibilityIdentifier = "sideTabs.private"
         privateButton.addAction(UIAction { [weak self] _ in self?.onTogglePrivate?() }, for: .primaryActionTriggered)
+        privateButton.addAction(UIAction { [weak self] _ in self?.onPressPrivate?() }, for: .touchDown)
         allTabsButton.accessibilityIdentifier = "sideTabs.allTabs"
         allTabsButton.addAction(UIAction { [weak self] _ in self?.onShowAllTabs?() }, for: .primaryActionTriggered)
         moreButton.accessibilityIdentifier = "sideTabs.more"

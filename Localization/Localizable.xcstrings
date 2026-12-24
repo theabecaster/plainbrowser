@@ -14597,12 +14597,12 @@
         }
       }
     },
-    "Tabs you leave for a day move to a searchable archive." : {
+    "Tabs you leave for a week move to a searchable archive." : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Las pestañas que dejas un día pasan a un archivo donde puedes buscarlas."
+            "value" : "Las pestañas que dejas una semana pasan a un archivo donde puedes buscarlas."
           }
         }
       }

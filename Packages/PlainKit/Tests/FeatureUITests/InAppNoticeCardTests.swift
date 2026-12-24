@@ -100,9 +100,11 @@ import simd
 
         sticker.press()
         #expect(go(for: 0.1).first?.began == true)
-        #expect(!sticker.leave(paper, onDry: {}), "not while it is put on")
+        // Asked outside `#expect`, which takes no closure that is Sendable.
+        func leaves() -> Bool { sticker.leave(paper, onDry: {}) }
+        #expect(!leaves(), "not while it is put on")
         _ = go(for: 2)
-        #expect(sticker.leave(paper, onDry: {}))
+        #expect(leaves())
         let drying = go(for: NoticeStickerPaper.dries / 2)
         #expect(!drying.isEmpty && drying.allSatisfy { $0.isAging && $0.onDry == nil })
 
@@ -110,7 +112,7 @@ import simd
         _ = go(for: 0.5)
         #expect(sticker.frame(at: time, pixels: pixels) == nil, "it lies still again")
 
-        #expect(sticker.leave(paper, onDry: {}))
+        #expect(leaves())
         let last = go(for: paper.end + 0.1)
         #expect(last.count { $0.onDry != nil } == 1)
         let dried = try #require(last.firstIndex { $0.onDry != nil })

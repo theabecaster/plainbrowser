@@ -82,14 +82,31 @@ import UIKit
         }
     }
 
-    /// One first asked for inside an animation stands whole at once: nothing flies in from a corner.
-    @Test func anOptionMadeInsideAnAnimationIsWholeAtOnce() {
+    /// One first shown inside an animation stands at its place at once: only its ink arrives,
+    /// nothing flies in from a corner.
+    @Test func anOptionFirstShownInAnAnimationArrivesInItsPlace() throws {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
         let options = FieldOptions()
+        options.frame = CGRect(x: 20, y: 100, width: 340, height: 56)
         options.fieldHeight = 56
-        UIView.animate(withDuration: 1) { _ = options.clearText }
-        #expect(options.clearText.layer.animationKeys() == nil)
-        #expect(options.clearText.subviews.allSatisfy { $0.layer.animationKeys() == nil })
-        #expect(options.clearText.fieldHeight == 56)
+        window.addSubview(options)
+        window.isHidden = false
+        defer { window.isHidden = true }
+        window.layoutIfNeeded()
+        UIView.animate(withDuration: 1) { options.show([.clear, .mic], animated: true) }
+        let shown: [FieldOptions.Option] = [.clear, .mic]
+        for (place, option) in shown.enumerated() {
+            let button = try #require(options.madeButton(option))
+            #expect(button.center == CGPoint(x: 340 - (CGFloat(place) + 0.5) * Metrics.tapTarget, y: 28))
+            #expect(Self.moving(button) == [], "\(option)")
+            #expect(button.layer.animationKeys()?.contains("opacity") == true, "\(option): its ink arrives")
+        }
+    }
+
+    /// What moves or changes size in `view`, itself included.
+    private static func moving(_ view: UIView) -> [String] {
+        let own = (view.layer.animationKeys() ?? []).filter { $0.hasPrefix("position") || $0.hasPrefix("bounds") }
+        return own.map { "\(type(of: view)) \($0)" } + view.subviews.flatMap(moving)
     }
 
     private static func until(_ what: String, _ condition: @MainActor () -> Bool) async throws {

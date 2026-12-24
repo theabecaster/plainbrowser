@@ -73,6 +73,24 @@ final class InAppNoticeDismissTests: XCTestCase {
         XCTAssertTrue(messages.waitForExistence(timeout: 5), "a tap opens the chat")
     }
 
+    /// A message that comes as Plain is back from another app and an address is being typed waits
+    /// for the field to close, then shows.
+    func testOneThatWaitsAsPlainComesBackStillShows() throws {
+        let (server, app, card) = try launch()
+        defer { server.stop() }
+        IsolatedApplication.leaveForAnotherApp()
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10))
+        app.activate()
+        let pill = app.buttons["addressPill"], field = app.textFields["searchField"]
+        XCTAssertTrue(pill.waitForExistence(timeout: 5))
+        pill.tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        arrive(4)
+        XCTAssertFalse(card.waitForExistence(timeout: 2), "it came over the address being typed")
+        app.closeSearchSheet()
+        XCTAssertTrue(card.waitForExistence(timeout: 5), "the one that waited never came")
+    }
+
     /// A finger already down on the page when the sticker comes under it stays the page's.
     func testAFingerAlreadyDownStaysThePages() throws {
         let (server, app, card) = try launch()

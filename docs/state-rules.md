@@ -407,6 +407,10 @@ bottom trailing corner, above the bottom-edge strip. It stays 4 s, whether the p
 not, and comes again only after the bar came back and went again; after two offers nobody took it
 stays away until another page loads.
 
+After Plain itself ended frameless for another site or a field of the page, the icon comes back once
+by itself as soon as the page is ready and the field is left (`FramelessRules.mayOfferAgain`): above
+the bars, wherever the page stands, and outside the two offers.
+
 | Control | Shows when | Hidden when |
 |---|---|---|
 | Hide Controls (the icon) | a loaded web page is on its way to Hidden, or read 120 pt past a top bar's slim band on a page of two screens or more | Start, a load, a failed or crashed page, Editing, Find, a field of the page in use, the reader, any surface of Plain's over the page, a split or side pane, VoiceOver or Switch Control |
@@ -415,7 +419,7 @@ stays away until another page loads.
 | A thin load line at the top edge | a page of the same site loads while frameless | otherwise |
 
 **Back** (`FramelessRules.ending`): one tap on the bottom 44 pt, whatever the page does with
-touches. A scroll, a swipe or a long press that begins there is the page's or the system's. The
+touches; Escape on a keyboard does the same. A scroll, a swipe or a long press that begins there is the page's or the system's. The
 page's top and end, a load on the same site, and turning the phone keep it frameless.
 
 **The bars come back by themselves** for another site (before its first frame), a failed or crashed

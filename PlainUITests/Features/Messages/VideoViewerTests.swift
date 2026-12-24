@@ -121,8 +121,8 @@ final class VideoViewerTests: XCTestCase {
             pause(1)
             // From just above the tile: the open Duo's pane shows little of the history.
             let tile = app.descendants(matching: .any)["chat.composer.tray.open"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0))
-            let foot = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98))
-            tile.withOffset(CGVector(dx: 60, dy: -24)).press(forDuration: 0.05, thenDragTo: foot)
+            // Straight down: across the pane it would be a swipe, not the keyboard's.
+            tile.withOffset(CGVector(dx: 60, dy: -24)).press(forDuration: 0.05, thenDragTo: tile.withOffset(CGVector(dx: 60, dy: 380)))
             XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
             XCUIDevice.shared.orientation = .landscapeLeft
             pause(1.5)

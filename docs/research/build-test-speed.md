@@ -213,6 +213,8 @@ other repository held most of the account's 5 Macs, so the wait is not GitHub's 
 | `LaunchTests` (5 UI tests) on the iPhone 17 | 7.4 | 0.8 | 9, and 8.5 for the simulator | 14, and 12 for the second try | 4 passed, 1 failed twice |
 | All the server's Go tests | 6.6 | 0.4 for Go and Postgres | 4 with the tests | | one package failed |
 
+- **The two tests that failed twice passed on test Mac 2:** `LaunchTests` ran 5 of 5 in 137 s, and the
+  80 package tests passed. A failure there is a filter, not a verdict.
 - **The same build took 9 to 19.5 minutes** on different hosted Macs.
 - **A cache of the build folders pays.** The package's build went from 9.0 minutes to 1.2 on the same
   commit, for 21 s to load and 23 s to save (650 MB). GitHub gives a cache back only to the same

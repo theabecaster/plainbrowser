@@ -119,8 +119,10 @@ final class VideoViewerTests: XCTestCase {
             // Down again: the tile takes its other face with the keyboard's own move.
             XCUIDevice.shared.orientation = .portrait
             pause(1)
-            let field = app.textViews["chat.composer.field"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            field.withOffset(CGVector(dx: 0, dy: -200)).press(forDuration: 0.05, thenDragTo: field.withOffset(CGVector(dx: 0, dy: 380)))
+            // From just above the tile: the open Duo's pane shows little of the history.
+            let tile = app.descendants(matching: .any)["chat.composer.tray.open"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0))
+            let foot = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98))
+            tile.withOffset(CGVector(dx: 60, dy: -24)).press(forDuration: 0.05, thenDragTo: foot)
             XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
             XCUIDevice.shared.orientation = .landscapeLeft
             pause(1.5)

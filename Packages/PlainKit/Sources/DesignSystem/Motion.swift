@@ -304,6 +304,39 @@ public enum Motion {
         }
     }
 
+    /// Makes `changes` at once and draws them on `layers` as layer animations of their own, on
+    /// `spring` from what is on screen: their fill, outline and opacity, where those changed. For
+    /// a cell a collection view reconfigures, inside the update's own animation: a UIKit spring
+    /// started there takes on the update's slower one, and a SwiftUI `Animation` can stay open in
+    /// UIKit's animation state for good (docs/decisions.md, "UI test idle stalls"). Not `animated`,
+    /// or under Reduce Motion, the change shows at once and ends a fade still running.
+    public static func fade(_ layers: [CALayer], on spring: Spring, animated: Bool = true, changes: () -> Void) {
+        let before = layers.map { layer in
+            fadedKeys.map { key in (layer.presentation() ?? layer).value(forKey: key) as AnyObject? }
+        }
+        UIView.performWithoutAnimation(changes)
+        for (layer, old) in zip(layers, before) {
+            for (key, from) in zip(fadedKeys, old) {
+                let to = layer.value(forKey: key) as AnyObject?
+                guard animated, !prefersCrossfade, let from, let to, !from.isEqual(to) else {
+                    layer.removeAnimation(forKey: fadeKey(key))
+                    continue
+                }
+                let animation = CASpringAnimation(perceptualDuration: spring.duration, bounce: spring.bounce)
+                animation.keyPath = key
+                animation.fromValue = from
+                animation.toValue = to
+                animation.duration = animation.settlingDuration
+                layer.add(animation, forKey: fadeKey(key))
+            }
+        }
+    }
+
+    private static let fadedKeys = ["backgroundColor", "borderColor", "borderWidth", "opacity"]
+
+    /// The name of `fade`'s animation of `key` on a layer.
+    static func fadeKey(_ key: String) -> String { "plain.fade.\(key)" }
+
     /// `spring` for `animate(_:)`, in even steps, leaving at a finger's pace. UIKit steps a plain
     /// `Animation.spring` unevenly on a 120 Hz phone, long and short frames in turn; an
     /// interpolating spring of the same curve is even there (iPhone 14 Pro: docs/perf-log.md,

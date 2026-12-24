@@ -33,6 +33,7 @@
 set -euo pipefail
 source "${0:A:h}/lib/common.zsh"
 source "${0:A:h}/lib/sim.zsh"
+source "${0:A:h}/lib/system-stall.zsh"
 
 swift=all pkg_ios=none plan=Smoke ui=1 retry=1 slow=0 planned=0
 only=() skip=() devices=(duo 17)
@@ -305,7 +306,15 @@ run_tests() {
   local label=$1 bundle=$2 log=$3; shift 3
   local rc=0 counts fails again out= crashed=0 began=$(date +%s)
   rm -rf $bundle ${bundle:r}-rerun.xcresult
+  # First run only: a test that waits on SpringBoard every time still gets its whole second try.
+  local watcher= watching=$log.watching
+  rm -f "$log"
+  if [[ $label == "UI "* ]]; then
+    : >"$watching"
+    system_stall_watch "$udid" "$log" "$label" "$watching" & watcher=$!
+  fi
   xcb_idle_guard "$xcb_idle" "$log" "$@" -resultBundlePath "$bundle" || rc=$?
+  [[ -z $watcher ]] || { rm -f "$watching"; wait $watcher || note "$label: the watch for a stuck SpringBoard failed"; }
   # A package test process that died is a CRASH, never a FLAKY test: xcodebuild restarts it and
   # the tests it took read as failures that may pass alone (2026-12-16: ShellUITests' death hid
   # behind eight test names). Named with its report's signature; the .ips is kept in build/test;
@@ -440,6 +449,9 @@ run_tests() {
   local rerun_began=$(date +%s)
   xcb_idle_guard "$xcb_idle" "${log:r}-rerun.log" \
     "${args[@]}" ${^asked/#/-only-testing:} -resultBundlePath "${bundle:r}-rerun.xcresult" || rerun_rc=$?
+  local stalls stalled
+  read -r stalls stalled <<<"$(system_stalls "${log:r}-rerun.log")"
+  (( ! stalls )) || note "SPRINGBOARD STUCK $label (second try): $stalls waits of 60 s on the simulator's SpringBoard, not on Plain, the last in $stalled"
   # A death on the second try is a CRASH too: never FLAKY.
   crash_check "$label (second try)" $rerun_began ${log:r}-rerun.log
   if (( rerun_rc == 124 )); then

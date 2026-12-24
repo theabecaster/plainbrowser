@@ -140,6 +140,18 @@ with a note, so the steps before it still count. They count on this Mac and on a
 They also launch with `-PlainNoLaunchSearch` (isolated Debug runs only), with no launch search and
 no fallback search, so nothing of Plain's raises a keyboard before the press.
 
+## A stuck SpringBoard
+
+XCUITest waits for the simulator's SpringBoard to idle before each tap, as it does for Plain.
+SpringBoard can lose the end of one of its own animations and then never idles again: on 2026-12-23
+an iPad turned back upright at the end of a split test, and every later test waited 60 s a step
+(49 waits, all on SpringBoard; Plain answered each time). `scripts/test.sh` reads the run's log
+(`scripts/lib/system-stall.zsh`): at a 60 s wait on SpringBoard it restarts SpringBoard, writes
+`SPRINGBOARD STUCK` with the test's name in the summary, and the run goes on. The test in progress
+ends there and gets the second try. A 60 s wait on Plain is never touched: it is Plain's until proved
+otherwise (`-PlainIdleProbe`, docs/development.md). The line above the "App animations complete
+notification not received" in the log names the app that was waited for.
+
 ## The feature map
 
 `PlainUITests/features.json`: `feature: {about, paths, classes}`. Paths are globs (`*` inside a

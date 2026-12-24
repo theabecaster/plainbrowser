@@ -870,9 +870,27 @@ The launch comparison, `scripts/perf-ab.sh`, iPhone 17 simulator on test Mac 1, 
 | New Tab to keyboard at rest (ms) | 470.1 | 472.5 | +1.8 (+0.4%) | -7.3 to +10.9 | same |
 | Memory with 10 tabs (MB) | 56.3 | 62.2 | +4.7 (+8.3%) | -0.2 to +9.5 | inconclusive |
 
-- **Memory is really up, by about 6 MB: open, for the final speed pass.** The tool calls it inconclusive
-  for one round of dev at 71 MB; in the other seven the new build is 5 to 11 MB higher every time. The start
-  screen's relief pictures, kept in memory for both modes, are the likely part of it; not measured alone.
+- **Memory was really up, by about 6 MB: closed below.** The tool calls it inconclusive for one round of
+  dev at 71 MB; in the other seven the new build is 5 to 11 MB higher every time.
 - **A new tab's sheet comes 0.5 s later by design** (`FixedChoices.newTabSheetDelay`: the start screen is
   seen being made first). `newTabReady` moves by that much and is no regression. The keyboard, which takes
   typing from the first moment, is where it was (the third row).
+
+### The relief's pictures out of Plain's memory (2026-12-24, lane `relief-memory`)
+
+The start screen's relief pictures, about 2.6 MB a mode at 3x, were all of it: with 4 tabs dev held
+59-60 MB, 54 with no pictures, 56-57 with only the shown mode's. They now lie in nameless files read
+through a mapping (docs/decisions.md). `scripts/perf-ab.sh`, simulator on test Mac 2, dev `1e0b4d552`
+against `d32766bfb`, load 2.0-7.4:
+
+| | dev | new | Difference | 95% interval | Rounds | Verdict |
+|---|---|---|---|---|---|---|
+| Memory with 10 tabs (MB) | 61.1 | 55.8 | -5.3 (-8.7%) | -5.5 to -5.2 | 8 | better |
+| New Tab to keyboard at rest (ms) | 492.4 | 488.5 | -2.9 (-0.6%) | -5.9 to +0.1 | 8 | same |
+| First frame (ms) | 719.3 | 726.3 | +6.6 (+0.9%) | -24.3 to +37.6 | 10 | inconclusive |
+
+- The first frame's margin is 36 ms, so its interval reaches just past it. The pictures are made at idle,
+  after that frame.
+- **Handing the pictures to Core Animation on the main thread, test iPhone (iPhone 14 Pro).** With the
+  pages in memory 0.1-0.5 ms, from ordinary memory 0.3-0.8 ms. After iOS had dropped most pages, with
+  2.4 GB filled: 7.9 ms. That is one sample, of about half a mode's pictures; a whole mode may take longer.

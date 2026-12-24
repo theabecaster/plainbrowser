@@ -27,7 +27,7 @@ final class PostViewerView: UIView, UIGestureRecognizerDelegate {
     private let moreButton = UIButton(configuration: .plain())
     private let titleLabel = UILabel()
     private let hostLabel = UILabel()
-    private let progressBar = ProgressBar()
+    private let progressBar = ProgressBar.pageLoad()
     private var isLoading = false
     private let coverSpinner = UIActivityIndicatorView(style: .medium)
     /// "Open as Tab" with its words, and as its symbol alone where the header is narrow.

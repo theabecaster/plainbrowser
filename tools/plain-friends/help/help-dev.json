@@ -650,12 +650,12 @@
    "kind": "howto",
    "since": 2612091530,
    "answer": {
-    "en": "That's Settings › Archive Tabs. Tabs you haven't opened for a while move to the archive: After 12 Hours, After 1 Day (the default), After 1 Week, or Never.",
-    "es": "Es Settings › Archive Tabs. Las pestañas que no abres desde hace un tiempo pasan al archivo: After 12 Hours, After 1 Day (por defecto), After 1 Week o Never."
+    "en": "That's Settings › Archive Tabs. Tabs you haven't opened for a while move to the archive: After 12 Hours, After 1 Day, After 1 Week (the default), or Never.",
+    "es": "Es Settings › Archive Tabs. Las pestañas que no abres desde hace un tiempo pasan al archivo: After 12 Hours, After 1 Day, After 1 Week (por defecto) o Never."
    },
    "body": {
-    "en": "That's Settings › Archive Tabs. Tabs you haven't opened for a while move to the archive: After 12 Hours, After 1 Day (the default), After 1 Week, or Never.\n\nArchived tabs are deleted after 30 days. To find one, touch and hold More (Tabs on iPad and the unfolded Duo), then Archived Tabs.",
-    "es": "Es Settings › Archive Tabs. Las pestañas que no abres desde hace un tiempo pasan al archivo: After 12 Hours, After 1 Day (por defecto), After 1 Week o Never.\n\nLas pestañas archivadas se borran a los 30 días. Para encontrar una, mantén pulsado More (Tabs en iPad y en el Duo abierto) y toca Archived Tabs."
+    "en": "That's Settings › Archive Tabs. Tabs you haven't opened for a while move to the archive: After 12 Hours, After 1 Day, After 1 Week (the default), or Never.\n\nArchived tabs are deleted after 30 days. To find one, touch and hold More (Tabs on iPad and the unfolded Duo), then Archived Tabs.",
+    "es": "Es Settings › Archive Tabs. Las pestañas que no abres desde hace un tiempo pasan al archivo: After 12 Hours, After 1 Day, After 1 Week (por defecto) o Never.\n\nLas pestañas archivadas se borran a los 30 días. Para encontrar una, mantén pulsado More (Tabs en iPad y en el Duo abierto) y toca Archived Tabs."
    },
    "changed": []
   },
@@ -727,12 +727,12 @@
    "kind": "howto",
    "since": 2612091530,
    "answer": {
-    "en": "Tabs you haven't opened in a day move to the archive (you can pick a longer time). Touch and hold More (Tabs on iPad and the unfolded Duo), then Archived Tabs, and tap one to open it again.",
-    "es": "Las pestañas que no abres en un día pasan al archivo. Mantén pulsado More (Tabs en iPad y en el Duo abierto) y toca Archived Tabs para recuperarlas. En la pantalla de inicio toca Archive. En el archivo, escribe en Search Archive para buscar; mantén pulsada una fila para Open, Copy Link o Delete."
+    "en": "Tabs you haven't opened in a week move to the archive (you can change that). Touch and hold More (Tabs on iPad and the unfolded Duo), then Archived Tabs, and tap one to open it again.",
+    "es": "Las pestañas que no abres en una semana pasan al archivo. Mantén pulsado More (Tabs en iPad y en el Duo abierto) y toca Archived Tabs para recuperarlas. En la pantalla de inicio toca Archive. En el archivo, escribe en Search Archive para buscar; mantén pulsada una fila para Open, Copy Link o Delete."
    },
    "body": {
-    "en": "Tabs you haven't opened in a day move to the archive (you can pick a longer time). Touch and hold More (Tabs on iPad and the unfolded Duo), then Archived Tabs, and tap one to open it again.\n\nThey're also in the tab switcher's More. Archived tabs are deleted after 30 days. To change when tabs move, or turn it off: Settings › Archive Tabs.\n\nOn a new tab's start screen, tap Archive. After tabs move, the tab switcher says how many, like 3 tabs archived, with Show. In the archive, type in Search Archive; touch and hold a row for Open, Copy Link or Delete, or swipe it left to Delete.",
-    "es": "Las pestañas que no abres en un día pasan al archivo. Mantén pulsado More (Tabs en iPad y en el Duo abierto) y toca Archived Tabs para recuperarlas. En la pantalla de inicio toca Archive. En el archivo, escribe en Search Archive para buscar; mantén pulsada una fila para Open, Copy Link o Delete.\n\nTambién están en el More del selector de pestañas. Las pestañas archivadas se borran a los 30 días. Para cambiar cuándo se archivan, o apagarlo: Settings › Archive Tabs.\n\nEn la pantalla de inicio de una pestaña nueva, toca Archive. Cuando pasan pestañas, el selector dice cuántas, como 3 tabs archived, con Show. En el archivo, escribe en Search Archive; mantén pulsada una fila para Open, Copy Link o Delete, o deslízala a la izquierda para Delete."
+    "en": "Tabs you haven't opened in a week move to the archive (you can change that). Touch and hold More (Tabs on iPad and the unfolded Duo), then Archived Tabs, and tap one to open it again.\n\nThey're also in the tab switcher's More. Archived tabs are deleted after 30 days. To change when tabs move, or turn it off: Settings › Archive Tabs.\n\nOn a new tab's start screen, tap Archive. After tabs move, the tab switcher says how many, like 3 tabs archived, with Show. In the archive, type in Search Archive; touch and hold a row for Open, Copy Link or Delete, or swipe it left to Delete.",
+    "es": "Las pestañas que no abres en una semana pasan al archivo. Mantén pulsado More (Tabs en iPad y en el Duo abierto) y toca Archived Tabs para recuperarlas. En la pantalla de inicio toca Archive. En el archivo, escribe en Search Archive para buscar; mantén pulsada una fila para Open, Copy Link o Delete.\n\nTambién están en el More del selector de pestañas. Las pestañas archivadas se borran a los 30 días. Para cambiar cuándo se archivan, o apagarlo: Settings › Archive Tabs.\n\nEn la pantalla de inicio de una pestaña nueva, toca Archive. Cuando pasan pestañas, el selector dice cuántas, como 3 tabs archived, con Show. En el archivo, escribe en Search Archive; mantén pulsada una fila para Open, Copy Link o Delete, o deslízala a la izquierda para Delete."
    },
    "changed": []
   },
@@ -15703,8 +15703,8 @@
    ]
   },
   {
-   "build": 0,
-   "order": 0,
+   "build": 2612231611,
+   "order": 2612231611,
    "version": "1.1.0",
    "lines": [
     {
@@ -15716,7 +15716,14 @@
      "kind": "Fixed",
      "article": "fix-page-wont-load",
      "text": "A page that iOS stops before it starts to show loads again by itself, not left empty."
-    },
+    }
+   ]
+  },
+  {
+   "build": 2612231636,
+   "order": 2612231636,
+   "version": "1.1.0",
+   "lines": [
     {
      "kind": "Changed",
      "article": "private-tabs",
@@ -15726,6 +15733,122 @@
      "kind": "Changed",
      "article": "profiles",
      "text": "Changing profiles in the tab switcher turns the cards sideways, the way the menu lists them."
+    }
+   ]
+  },
+  {
+   "build": 2612231649,
+   "order": 2612231649,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "private-tabs",
+     "text": "Going into private folds the page away like a sheet of paper, and leaving private folds it back."
+    },
+    {
+     "kind": "Changed",
+     "article": "profiles",
+     "text": "Changing profiles in the tab switcher turns the cards sideways, the way the menu lists them."
+    },
+    {
+     "kind": "Fixed",
+     "article": "page-appearance-all",
+     "text": "The question about page appearance is readable beside the side pane, and a message notice never covers it."
+    }
+   ]
+  },
+  {
+   "build": 2612231709,
+   "order": 2612231710,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "archive-tabs",
+     "text": "Tabs move to the archive after 1 week now, for everyone. You can change it in Settings › Archive Tabs."
+    }
+   ]
+  },
+  {
+   "build": 2612231730,
+   "order": 2612231730,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "chat-list",
+     "text": "The number on an unread chat sits in the true middle of its badge, grows with the text size, and reads clearly in dark and private."
+    }
+   ]
+  },
+  {
+   "build": 2612231749,
+   "order": 2612231749,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "address-suggestions",
+     "text": "The address bar's colored border now grows from where you tap, and the address and Cancel fade in cleanly."
+    },
+    {
+     "kind": "Changed",
+     "article": "messages",
+     "text": "A photo, video or file you send shows one progress bar under it, and a message behind it says that it waits."
+    }
+   ]
+  },
+  {
+   "build": 2612231846,
+   "order": 2612231846,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "messages",
+     "text": "What arrives in a chat while a post opened from it fills the screen stays unread and gives its notice, until you are back in the chat."
+    }
+   ]
+  },
+  {
+   "build": 2612231902,
+   "order": 2612231902,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "messages",
+     "text": "What arrives in a chat while a post opened from it fills the screen stays unread and gives its notice, until you are back in the chat."
+    },
+    {
+     "kind": "Fixed",
+     "article": "fix-slow-or-crashed",
+     "text": "If a scroll, swipe or pinch gets stuck, the next touch frees it in most cases."
+    }
+   ]
+  },
+  {
+   "build": 2612231935,
+   "order": 2612231935,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "address-suggestions",
+     "text": "On iPad and the unfolded iPhone Duo, search opens in the middle of the screen."
+    }
+   ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "messages",
+     "text": "A message notification tapped just as the iPhone unfolds opens its own chat, never the one that was open before."
     },
     {
      "kind": "Changed",

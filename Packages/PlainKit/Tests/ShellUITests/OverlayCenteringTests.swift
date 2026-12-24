@@ -54,11 +54,15 @@ struct OverlayCenteringTests {
         let (browser, window) = try Self.host(size, wide: true)
         defer { Self.tearDown(browser, in: window) }
         _ = await browser.session.tabs.restoreSession()
+        // Another suite's test may have run during the wait and put its own corner away or in place.
+        BrowserViewController.debugStatusCorner = CGRect(x: size.width - 124, y: 26, width: 124, height: 44)
         browser.tabsUI.isLaunchDone = true
         let tab = browser.session.tabs.newTab(url: try #require(URL(string: "https://example.invalid/")), isPrivate: false)
         browser.show(tab)
         browser.view.layoutIfNeeded()
         browser.closeTab(tab, offer: .toast)
+        // The launch's field was still closing: a package test gets no frames to end its motion.
+        browser.sheetUI.driver.complete()
         browser.view.setNeedsLayout()
         browser.view.layoutIfNeeded()
         let toast = browser.tabsUI.toast
@@ -66,9 +70,8 @@ struct OverlayCenteringTests {
         #expect(!toast.isHidden && toast.bounds.width > 100, "the offer shows")
         #expect(!browser.tabsUI.start.isHidden)
         #expect(!browser.isEditingAddress, "it rests, with the field closed")
-        if size.width < 800 {
-            #expect(abs(browser.pill.center.x - size.width / 2) > 20, "the pill is off the middle, or this proves nothing")
-        }
+        #expect(!browser.sheetUI.isLaidOutOpen)
+        #expect(abs(browser.pill.center.x - size.width / 2) <= 0.5, "the pill \(browser.pill.center.x) in \(size)")
         #expect(abs(toast.center.x - size.width / 2) <= 0.5, "toast \(toast.center.x) in \(size)")
         #expect(abs(mark.convert(mark.bounds, to: browser.view).midX - toast.center.x) <= 0.5)
     }
@@ -123,7 +126,7 @@ struct OverlayCenteringTests {
             })
             for held in browser.duo.top.pill where held.priority < .required { #expect(link.priority < held.priority, "\(held)") }
             #expect(abs(width(open: false) - rest) <= 0.5, "with the card")
-            #expect(abs(card.bounds.width - min(420, rest)) <= 0.5, "the card \(card.bounds.width), the pill \(rest)")
+            #expect(abs(card.bounds.width - min(420, max(rest, DarkPagesSuggestionView.narrowest))) <= 0.5, "the card \(card.bounds.width), the pill \(rest)")
             #expect(abs(width(open: true) - field) <= 0.5, "the field with the card")
             #expect(abs(width(open: false) - rest) <= 0.5)
             try expectMicrophone("with the card")
@@ -181,8 +184,8 @@ struct OverlayCenteringTests {
         #expect(browser.duo.top.toastLow?.isActive != true, "nothing is tied to the keyboard at rest")
     }
 
-    /// Under a top bar the open search's panel makes room for the status items: the toast is in the
-    /// panel's middle, and in the page's once the search closes.
+    /// Beside the status items the open search's panel is in the page's middle, and the toast in the
+    /// panel's; it stays there once the search closes.
     @Test(arguments: [CGSize(width: 669, height: 951), CGSize(width: 951, height: 669)])
     func inTheMiddleOfTheOpenSearchPanel(_ size: CGSize) throws {
         BrowserViewController.debugStatusCorner = CGRect(x: size.width - 124, y: 26, width: 124, height: 44)
@@ -196,7 +199,7 @@ struct OverlayCenteringTests {
             browser.view.layoutIfNeeded()
         }
         let panel = browser.sheet.card.frame
-        #expect(abs(panel.midX - size.width / 2) > 5, "the panel is off the middle, or this proves nothing")
+        #expect(abs(panel.midX - size.width / 2) <= 0.5, "the panel \(panel) in \(size)")
         #expect(abs(browser.tabsUI.toast.center.x - panel.midX) <= 0.5)
         browser.closeSearchSheet(animated: false)
         browser.view.layoutIfNeeded()

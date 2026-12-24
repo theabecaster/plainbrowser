@@ -146,29 +146,19 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
     public func show(_ new: Content) {
         let old = content
         content = new
-        let apply = { [self] in
-            title.text = new.title
-            title.isHidden = new.title.isEmpty
-            body.text = new.body
-            avatar.isHidden = new.chat == nil
-            glyph.isHidden = new.chat != nil
-            glyph.image = UIImage(systemName: new.symbol)
-            if let chat = new.chat { avatar.show(chat) }
-            setNeedsLayout()
-        }
+        // A newer message in place: the sticker crosses the words over. The still view changes them
+        // at once: a fade of it left the old second line hanging under the shorter sheet.
+        title.text = new.title
+        title.isHidden = new.title.isEmpty
+        body.text = new.body
+        avatar.isHidden = new.chat == nil
+        glyph.isHidden = new.chat != nil
+        glyph.image = UIImage(systemName: new.symbol)
+        if let chat = new.chat { avatar.show(chat) }
         accessibilityLabel = [new.title, new.body].filter { !$0.isEmpty }.joined(separator: ", ")
-        if old != nil, sticker != nil {
-            apply()
-            // Drawn once it has its new size (`layoutSubviews`).
-            drawnSize = .zero
-            return
-        }
-        // A newer message in place: the words cross over, the card stays where it is.
-        if old != nil, window != nil {
-            Motion.crossfade(plate, changes: apply)
-        } else {
-            apply()
-        }
+        // Drawn once it has its new size (`layoutSubviews`).
+        if old != nil { drawnSize = .zero }
+        setNeedsLayout()
     }
 
     private var showsPicture: Bool { !traitCollection.preferredContentSizeCategory.isAccessibilityCategory }

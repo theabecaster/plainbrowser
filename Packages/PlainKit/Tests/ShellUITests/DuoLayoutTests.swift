@@ -765,8 +765,9 @@ struct DuoInnerStatusRowTests {
         landscape, portrait, landscape.with(hugging: true), portrait.with(hugging: true),
     ]
     static let strip = CGFloat(FixedChoices.tabStripHeight)
-    /// Back and Forward; Tabs, Share and More (`ButtonBar.splitLeadingWidth`, `splitTrailingWidth`).
-    static let capsules = (leading: CGFloat(88), trailing: CGFloat(132))
+    /// Back, Forward, Messages and Tabs; New Tab and More (`ButtonBar.splitReserves` with the pair
+    /// by the pill).
+    static let capsules = (leading: CGFloat(176), trailing: CGFloat(88))
 
     /// The corner as `readStatusCorner` finds it: the guide equal to the safe area (no corner of
     /// its own, as the simulator reports), the status items' region in the occlusions.
@@ -825,8 +826,8 @@ struct DuoInnerStatusRowTests {
         for piece in [row.leadingCapsule, row.pill, row.trailingCapsule] {
             #expect(!piece.intersects(screen.items))
         }
-        // The address fills the room between the capsules (up to its cap), 6 pt from each, as
-        // near the lane's center as that leaves it.
+        // The address stands in the middle of the screen, 6 pt from New Tab.
+        #expect(abs(row.pill.midX - screen.size.width / 2) < 0.01)
         #expect(abs(row.pill.maxX - (row.trailingCapsule.minX - ChromeGeometry.gap)) < 0.01)
         #expect(row.pill.minX >= row.leadingCapsule.maxX + ChromeGeometry.gap)
         #expect(row.pill.width <= CGFloat(FixedChoices.topBarPillMaxWidth))
@@ -840,8 +841,8 @@ struct DuoInnerStatusRowTests {
         #expect(row.trailingCapsule.maxX == 819)
         #expect(bar.rowTop == 26, "centered on the items (27–69), 12 pt above the region's bottom")
         #expect(abs(row.trailingCapsule.midY - Self.landscape.items.midY) <= 0.5)
-        // The address takes its full 560 pt (121–681), its end 6 pt before the capsule.
-        #expect(row.pill.width == 560 && row.pill.minX == 121)
+        // The address in the middle (226–725), its end 6 pt before the capsule.
+        #expect(row.pill.width == 499 && row.pill.minX == 226)
         // The strip from 12 at 80, 10 pt under the items' row; the page's first line at 118.
         #expect(bar.stripTop == 80)
         #expect(bar.expandedInset == 118)
@@ -855,9 +856,9 @@ struct DuoInnerStatusRowTests {
     @Test func portraitNumbers() throws {
         let bar = try Self.geometry(Self.portrait)
         let row = bar.rowFrames(lane: 0...669, leadingCapsule: Self.capsules.leading, trailingCapsule: Self.capsules.trailing)
-        // The capsule 405–537; the address fills between the capsules (106–399).
+        // The capsule 449–537; the address in the middle (226–443).
         #expect(row.trailingCapsule.maxX == 537)
-        #expect(row.pill.minX == 106 && row.pill.maxX == 399)
+        #expect(row.pill.minX == 226 && row.pill.maxX == 443)
         #expect(bar.stripFrame(lane: 0...669).maxX == 657)
     }
 

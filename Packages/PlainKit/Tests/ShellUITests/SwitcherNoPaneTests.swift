@@ -12,7 +12,7 @@ import UIKit
 /// While the tab switcher shows nothing stands beside it (owner, 2026-12-22): the side pane is put
 /// away, not closed, and is back as it was when the switcher leaves, however it leaves.
 @MainActor
-@Suite(.serialized) struct SwitcherNoPaneTests {
+@Suite(.serialized, .ownMessages) struct SwitcherNoPaneTests {
     /// The ways out of the switcher that a person has.
     enum WayOut: CaseIterable { case done, card, otherCard, emptySpace, key }
 

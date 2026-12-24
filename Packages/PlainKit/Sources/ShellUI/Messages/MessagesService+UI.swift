@@ -1431,12 +1431,14 @@ final class MessagesServiceModel: MessagesUIModel {
         case .media(let items, let text):
             message.text = text ?? ""
             message.media = items.map { media(item.id, $0) }
+            message.itemsAreUp = item.sender.isMe && items.allSatisfy { $0.state == .ready }
         case .file(let file, let text):
             message.text = text ?? ""
             message.file = ChatFile(
                 name: file.name ?? String(localized: "File"), mimeType: file.mimeType, byteSize: file.byteSize, file: file.file,
                 state: state(file.state)
             )
+            message.itemsAreUp = item.sender.isMe && file.state == .ready
         case .unsent:
             message.kind = .notice
             message.text = item.sender.isMe

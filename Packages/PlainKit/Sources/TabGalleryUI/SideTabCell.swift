@@ -202,9 +202,9 @@ final class SideTabCell: UICollectionViewCell, TabDragHeldCell {
             }
             // The mark fades from the tab left to the tab chosen; nothing moves.
             if sameTab, window != nil {
-                Motion.animate(Motion.quick, changes: changes)
+                Motion.fade([mark.layer], on: Motion.quickSpring, changes: changes)
             } else {
-                UIView.performWithoutAnimation(changes)
+                Motion.fade([mark.layer], on: Motion.quickSpring, animated: false, changes: changes)
             }
         }
         setVisibleWidth(visibleWidth)

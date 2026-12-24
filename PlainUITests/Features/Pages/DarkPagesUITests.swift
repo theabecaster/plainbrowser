@@ -385,6 +385,33 @@ final class DarkPagesUITests: XCTestCase {
         XCTAssertTrue(waitForValue(shown(app), "Light, all sites"))
     }
 
+    /// The question beside a chat in the side pane, where the pill is narrowest: whole words, in
+    /// English and Spanish, at the normal and the largest text. Dark rows only.
+    /// Captures: scripts/matrix.sh --rows duo-inner-portrait-dark -only-testing:PlainUITests/DarkPagesUITests/testCaptureQuestionBesidePane
+    func testCaptureQuestionBesidePane() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        continueAfterFailure = true
+        executionTimeAllowance = 600
+        server = try startTestServer()
+        let languages = [("en", ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]), ("es", ["-AppleLanguages", "(es-419)", "-AppleLocale", "es_MX"])]
+        let sizes = [("large", "UICTContentSizeCategoryL"), ("largest", "UICTContentSizeCategoryAccessibilityXXXL")]
+        for (language, languageArguments) in languages {
+            for (size, category) in sizes {
+                let app = XCUIApplication.introSeen()
+                app.launchArguments += [
+                    "-PlainTestStore", "-PlainResetStore", "-PlainNoLaunchSearch", "-PlainMessagesDesign", "standard",
+                    "-PlainMessagesOpen", "conversation:1", "-PlainOpen", "http://" + server.address("/light-site"),
+                    "-UIPreferredContentSizeCategoryName", category,
+                ] + languageArguments
+                app.launch()
+                XCTAssertTrue(suggestion(app).waitFor(timeout: 15), "the question came, \(language) \(size)")
+                suggestion(app).waitForStableFrame()
+                attachMainScreen("question-\(language)-\(size)")
+                app.terminate()
+            }
+        }
+    }
+
     /// Screenshots for review, before and after, in a light and a dark app: a dark-only site as
     /// made and lightened, a light-only site as made and darkened, the Light suggestion, the menu
     /// and Settings. Runs on request (`TEST_RUNNER_PLAIN_CAPTURE=1`).

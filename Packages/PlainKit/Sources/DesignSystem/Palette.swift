@@ -323,6 +323,9 @@ public enum Palette {
             ? UIColor(rgb: high ? 0xB3CEFF : 0x8DB6FF)
             : UIColor(rgb: high ? 0x1A52D0 : 0x2366F0)
     }
+    /// Words and digits on a fill of `accentOnPaper`: white by day, the paper's own dark by night
+    /// and dark Pine on mint, where white is 2:1 or less.
+    public static let onAccentOnPaper = UIColor(regular: UIColor(light: .white, dark: background), private: pineDeep)
 
     // MARK: Gradients
 

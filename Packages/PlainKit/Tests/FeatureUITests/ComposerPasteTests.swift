@@ -126,7 +126,7 @@ import UniformTypeIdentifiers
         let draft = try await ChatAttachmentPicking.mediaDraft(from: Self.provider(data, .png))
         defer { Self.remove([draft]) }
         let small = try #require(draft.thumb.flatMap { UIImage(data: $0) })
-        #expect(max(small.size.width * small.scale, small.size.height * small.scale) <= 256, "the tray's picture, not the photo")
+        #expect(max(small.size.width * small.scale, small.size.height * small.scale) <= CGFloat(FixedChoices.messagesTrayPixels), "the tray's picture, not the photo")
         #expect(draft.byteSize == Int64(data.count), "the photo itself is kept whole for the engine to size")
     }
 

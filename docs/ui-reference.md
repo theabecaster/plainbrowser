@@ -159,7 +159,10 @@ Every text field lays out on every screen Plain supports with the keyboard up
 - **Photos, videos and files in Messages (2026-12-07, owner: "should feel native to our app").**
   + leads the composer's field (Photos, Camera, Files); what is picked has its place in a tray above the
   field at once, with the sending bar at its foot while it is read, and goes with the text as its caption. A photo or a video pasted into the field (or, on
-  an iPad, dragged onto the composer) joins the same tray, with no words of its own. One photo is a rounded bubble at its own shape; two
+  an iPad, dragged onto the composer) joins the same tray, with no words of its own. **A picked photo or video opens before it is sent**
+  (owner, 2026-12-23): its tile is 112 pt high in the picture's own shape (down to 72 pt where the
+  keyboard leaves little of the chat, and lower on a phone on its side, where the field comes first; under 56 pt play stands at the leading end and × at the other, with no length), with a play sign in its middle and × in its corner, both on the same
+  dark disc; a tap zooms it into the same viewer, and back into the tray. One photo is a rounded bubble at its own shape; two
   or more stack as cards (Messages since iOS 17) that a sideways swipe goes through and a tap
   opens as a grid. A tap on a photo zooms it out of its bubble into the viewer (ui-motion §4.1),
   which pages through the conversation's photos and videos, pinches, double-taps, and swipes down
@@ -169,7 +172,8 @@ Every text field lays out on every screen Plain supports with the keyboard up
   the picture, under it, in the row "Delivered" takes over, so nothing moves when it does. It is one
   bar from Send to the server's answer and only moves forward; it shows only what happened, with no
   creep. A small × in the picture's top left corner cancels, as the message's menu does; on a file the
-  × is its icon. The bubble opens with the tray's picture and keeps its picture when the smaller copy
+  × is its icon. Where the header covers that corner (the closed Duo with its keyboard up), the × stands
+  at the top of what is in sight, so stopping stays one tap. The bubble opens with the tray's picture and keeps its picture when the smaller copy
   takes the picked one's place. A message sent behind an upload says "Waiting to send". An upload that
   ends above a newer message closes its row once, only while nobody touches or scrolls the chat. Files are bubbles with their
   icon, name and size, opened in Quick Look.

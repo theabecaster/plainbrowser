@@ -120,7 +120,7 @@ final class ChatAttachmentPicking: NSObject {
                 do throws(PickRefusal) {
                     var draft = try await read(load)
                     draft.id = id
-                    return (.success(draft), draft.thumb.flatMap { ChatPictures.decodeSmall($0, maxPixels: Int(FixedChoices.messagesTrayThumb * 3)) })
+                    return (.success(draft), draft.thumb.flatMap { ChatPictures.decodeSmall($0, maxPixels: FixedChoices.messagesTrayPixels) })
                 } catch {
                     return (.failure(error), nil)
                 }
@@ -207,7 +207,7 @@ final class ChatAttachmentPicking: NSObject {
         guard let source = CGImageSourceCreateWithURL(file as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
         let options = [
             kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: 256,
+            kCGImageSourceThumbnailMaxPixelSize: FixedChoices.messagesTrayPixels,
         ] as CFDictionary
         guard let small = CGImageSourceCreateThumbnailAtIndex(source, 0, options), small.width > 0, small.height > 0 else { return nil }
         let type = (CGImageSourceGetType(source) as String?) ?? UTType.image.identifier
@@ -226,7 +226,7 @@ final class ChatAttachmentPicking: NSObject {
         let seconds = (try? await asset.load(.duration)).map(CMTimeGetSeconds) ?? 0
         let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true
-        generator.maximumSize = CGSize(width: 256, height: 256)
+        generator.maximumSize = CGSize(width: FixedChoices.messagesTrayPixels, height: FixedChoices.messagesTrayPixels)
         let frame = try? await generator.image(at: .zero).image
         return ChatAttachmentDraft(
             kind: .video, file: file, name: file.lastPathComponent, typeIdentifier: UTType.movie.identifier, thumb: frame.flatMap(jpeg),
@@ -549,7 +549,7 @@ extension ChatAttachmentPicking: UIDocumentPickerDelegate {
     }
 
     #if DEBUG
-    /// `-PlainPickFiles`: Files hands over a video (`upright`: an upright one; `all`: a photo and a PDF too) at once, in place of the
+    /// `-PlainPickFiles`: Files hands over a video (`upright`: an upright one; `photo`: a photo; `all`: a photo and a PDF too; `mixed`: five, both videos among them) at once, in place of the
     /// system's picker, which runs out of process where a test can't pick.
     private static var picksForTests: (() async -> [URL])? {
         let arguments = ProcessInfo.processInfo.arguments
@@ -558,8 +558,17 @@ extension ChatAttachmentPicking: UIDocumentPickerDelegate {
         return {
             await Task.detached {
                 // Copies: a pick is moved into Plain's folder.
-                [await FixtureMedia.video(upright: what == "upright"), FixtureMedia.photo(seed: 3, aspect: 1.5, name: "picked"), FixtureMedia.document(named: "Picked.pdf")]
-                    .prefix(what == "all" ? 3 : 1).compactMap { $0.flatMap { ChatAttachmentPicking.keep($0) } }
+                let photo = FixtureMedia.photo(seed: 3, aspect: 1.5, name: "picked"), document = FixtureMedia.document(named: "Picked.pdf")
+                let picks: [URL?] = switch what {
+                case "photo": [photo]
+                case "all": [await FixtureMedia.video(), photo, document]
+                case "mixed": [
+                    await FixtureMedia.video(upright: true), photo, await FixtureMedia.video(),
+                    FixtureMedia.photo(seed: 1, aspect: 0.75, name: "picked-upright"), document,
+                ]
+                default: [await FixtureMedia.video(upright: what == "upright")]
+                }
+                return picks.compactMap { $0.flatMap { ChatAttachmentPicking.keep($0) } }
             }.value
         }
     }

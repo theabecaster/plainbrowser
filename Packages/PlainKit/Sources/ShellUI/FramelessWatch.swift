@@ -44,7 +44,7 @@ final class FramelessWatch: NSObject {
         frames += 1
         guard seen == nil else { return }
         let bars: [(String, UIView?)] = [
-            ("pill", browser.pill), ("buttons", browser.buttonBar), ("band", browser.duo.top.band),
+            ("pill", browser.pill), ("buttons", browser.buttonBar), ("band", browser.duo.top.band.glass),
             ("sidebar", browser.duo.sidebar?.view), ("column", browser.verticalBarGround),
         ]
         seen = bars.first { $0.1.map { isDrawn($0, in: browser.view) } == true }?.0

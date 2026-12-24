@@ -15858,6 +15858,18 @@
    ]
   },
   {
+   "build": 2612232029,
+   "order": 2612232029,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "private-tabs",
+     "text": "The clock, Wi-Fi and battery stay easy to read on a page after unlocking private tabs."
+    }
+   ]
+  },
+  {
    "build": 0,
    "order": 0,
    "version": "1.1.0",
@@ -15866,11 +15878,6 @@
      "kind": "Changed",
      "article": "messages",
      "text": "A message sticker that leaves by itself dries first: its corners curl, its glue gives up, and it falls off the screen."
-    },
-    {
-     "kind": "Fixed",
-     "article": "private-tabs",
-     "text": "The clock, Wi-Fi and battery stay easy to read on a page after unlocking private tabs."
     }
    ]
   }

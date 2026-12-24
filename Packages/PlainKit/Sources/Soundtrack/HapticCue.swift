@@ -1,6 +1,7 @@
 import BrowserCore
 import Foundation
 import PerfSignposts
+import Synchronization
 #if os(iOS)
 import AVFAudio
 import CoreHaptics
@@ -25,10 +26,20 @@ public struct HapticCue: Sendable, Equatable {
     /// A name for the signpost and the log.
     public var name: String
     public var taps: [Tap]
+    /// Played from its first tap or not at all: a figure that means nothing cut short.
+    public var whole: Bool
 
-    public init(_ name: String, taps: [Tap]) {
+    public init(_ name: String, taps: [Tap], whole: Bool = false) {
         self.name = name
         self.taps = taps
+        self.whole = whole
+    }
+
+    /// What is still played when the engine is `late` seconds past the cue's start. Nothing once the
+    /// owner has stopped.
+    func left(late: Double, stopped: Bool = false) -> HapticPattern {
+        if stopped || (whole && late > 0) { return HapticPattern(touches: []) }
+        return pattern.dropping(before: late)
     }
 
     /// Whether the cue keeps the haptic music's limits: taps at least `introHapticsMinimumGap`
@@ -69,6 +80,9 @@ public final class HapticCuePlayer: @unchecked Sendable {
     private var players: [any CHHapticPatternPlayer] = []
     #endif
     private var stopped = false
+    /// The owner has stopped: set at once, on the caller's thread, so nothing still waiting on `queue`
+    /// (a cue behind an engine that is slow to start) plays after it.
+    private let cancelled = Atomic(false)
     /// The last tap's time on the host clock, for the release.
     private var lastTap = 0.0
     /// The owner has sent its last cue: the engine goes once that has played.
@@ -112,6 +126,7 @@ public final class HapticCuePlayer: @unchecked Sendable {
 
     /// Stops what is scheduled and releases the engine, at once. Any thread.
     public func stop() {
+        cancelled.store(true, ordering: .releasing)
         queue.async { [self] in
             stopped = true
             release()
@@ -164,7 +179,7 @@ public final class HapticCuePlayer: @unchecked Sendable {
         }
         let start = host + (HapticClock.offset(samples) ?? 0)
         let late = engine.currentTime + FixedChoices.introHapticsLead - start
-        let pattern = cue.pattern.dropping(before: late)
+        let pattern = cue.left(late: late, stopped: cancelled.load(ordering: .acquiring))
         let begin = start + max(late, 0)
         let ahead = Int(((begin - engine.currentTime) * 1000).rounded())
         Signposts.signposter.emitEvent(Signposts.hapticCue, "\(cue.name, privacy: .public) \(pattern.touches.count) \(ahead)")

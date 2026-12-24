@@ -270,9 +270,9 @@ public final class MarkView: UIView {
 /// The private mark's window: Pine, lighter at the top, with the closed eye in Pine's ink.
 private final class PrivateWindow {
     let layer = CALayer()
-    private let ground = CAGradientLayer()
-    private let lid = CAShapeLayer()
-    private let lashes = CAShapeLayer()
+    fileprivate let ground = CAGradientLayer()
+    fileprivate let lid = CAShapeLayer()
+    fileprivate let lashes = CAShapeLayer()
 
     init() {
         ground.colors = [Palette.pineUnderside[0].cgColor, Palette.pineDeep.cgColor]
@@ -304,6 +304,59 @@ private final class PrivateWindow {
         }
         lashes.lineWidth = line * 0.72
         lashes.path = strokes
+    }
+}
+
+// MARK: - Pressed into the paper
+
+extension MarkView {
+    /// Standing as drawn: a mark a finger has turned has no imprint of itself.
+    var isUpright: Bool { angle == 0 && link == nil }
+
+    /// What the mark presses into the paper, in its own points (`StartReliefArt`): the window low
+    /// with the dawn in it, the ring over it, the fold highest.
+    var reliefStamps: [StartReliefArt.Stamp] {
+        guard let cut = paper.path, let window = dawnMask.path, let hill = planetMask.path, let flap = foldMask.path else { return [] }
+        func placed(_ path: CGPath, _ origin: CGPoint) -> CGPath {
+            var move = CGAffineTransform(translationX: origin.x, y: origin.y)
+            return path.copy(using: &move) ?? path
+        }
+        let disc = placed(window, dawn.frame.origin)
+        let inner = dawn.bounds.width / 2
+        if isPrivate {
+            // The closed eye, drawn in the window's own points.
+            let strokes = [(eye.lid, CGFloat(0.72)), (eye.lashes, 0.66)].compactMap { line, level in
+                line.path.map { StartReliefArt.Stamp.stroke(placed($0, dawn.frame.origin), width: line.lineWidth, level: level) }
+            }
+            return [.fill(disc, level: 0.30)] + strokes + [.fill(cut, level: 1), .fill(placed(flap, fold.frame.origin), level: 1.42)]
+        }
+        return [
+            .fill(disc, level: 0.30),
+            .dome(
+                center: CGPoint(x: dawn.frame.minX + sun.frame.midX, y: dawn.frame.minY + sun.frame.midY),
+                radius: inner * 0.28, foot: 0.30, rise: 0.34
+            ),
+            .fill(placed(hill, dawn.frame.origin).intersection(disc), level: 0.62),
+            .fill(cut, level: 1),
+            .fill(placed(flap, fold.frame.origin), level: 1.42),
+        ]
+    }
+
+    /// The mark's colors in the order they come through: the fold, the ring, then the dawn from its
+    /// hill up. The shadows come last, as the mark lies flat.
+    var reliefTracks: [StartRelief.Track] {
+        if isPrivate {
+            return [
+                .color(fold, rank: 1), .color(paper, rank: 0.85), .color(eye.lid, rank: 0.75), .color(eye.lashes, rank: 0.7),
+                .color(eye.ground, rank: 0.58),
+                StartRelief.Track(layer: paper, path: "shadowOpacity", full: Double(paper.shadowOpacity)) { $0.settled },
+            ]
+        }
+        return [
+            .color(fold, rank: 1), .color(paper, rank: 0.85), .color(planet, rank: 0.75), .color(atmosphere, rank: 0.75),
+            .color(sun, rank: 0.68), .color(haze, rank: 0.6), .color(sky, rank: 0.58),
+            StartRelief.Track(layer: paper, path: "shadowOpacity", full: Double(paper.shadowOpacity)) { $0.settled },
+        ]
     }
 }
 #endif

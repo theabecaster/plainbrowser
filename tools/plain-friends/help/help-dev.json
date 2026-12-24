@@ -16004,6 +16004,23 @@
      "text": "A photo picked and left unsent for a day still sends."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "about-plain",
+     "text": "Plain opens with its logo pressed into paper. It bursts out, and the opening you know follows."
+    },
+    {
+     "kind": "Changed",
+     "article": "new-tab",
+     "text": "A new tab's start screen comes up out of the paper, and goes back in when search opens."
+    }
+   ]
   }
  ]
 }

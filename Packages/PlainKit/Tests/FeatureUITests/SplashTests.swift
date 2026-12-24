@@ -201,7 +201,7 @@ import Testing
         // The rolled rim never reaches past the ring's band.
         #expect(end.lip.x < Float(StemGeometry.outer * layout.unit))
         // Sixteen-byte rows, as the shader's struct lays them out.
-        #expect(MemoryLayout<SplashUniforms>.stride == 15 * 16)
+        #expect(MemoryLayout<SplashUniforms>.stride == 16 * 16)
     }
 
     /// The counter keeps its shape as its edge turns back (owner, 2026-12-08): the roll is whole

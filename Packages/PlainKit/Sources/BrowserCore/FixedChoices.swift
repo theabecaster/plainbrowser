@@ -57,6 +57,21 @@ public enum FixedChoices {
     /// log line.
     public static let unsendableHistoryRowSealAttempts = 3
 
+    /// A new tab's start screen is made in front of the person, and the search sheet comes over it
+    /// this long after the tap (owner, 2026-12-22: "so people can appreciate that look and feel"):
+    /// the mark and Search have their color by then. The keyboard does not wait, typing counts from
+    /// the first moment, and any key, paste, dictation or tap brings the sheet at once.
+    public static let newTabSheetDelay: TimeInterval = 0.5
+    /// The start screen into the paper, felt (docs/ui-reference.md, "Haptics", signature motions): the
+    /// soft generator as the shortcuts sink, a dull press under the sheet.
+    public static let imprintHapticSoft = 0.45
+    /// The light generator as the last shape breaks through on the way back: the clearer of the two,
+    /// and still softer than a system toggle, since search closes many times a day.
+    public static let imprintHapticLight = 0.5
+    /// Someone who makes tabs in a row wants the field: within this long of the last one made, a
+    /// new tab opens straight to search.
+    public static let startMakingRest: TimeInterval = 10
+
     // MARK: Haptics (docs/ui-reference.md, "Haptics"; docs/research/haptics.md)
 
     /// Two haptics closer than this are one event: the first, synced to the visual, wins. 60 ms is
@@ -143,6 +158,10 @@ public enum FixedChoices {
     /// for, so at 0.6 it started rising ~0.2 s after the dive had cleared, a beat late (captures,
     /// 2026-12-07). Asked for at 0.45, it comes up as the dive's last edge leaves the screen.
     public static let splashKeyboardAt: TimeInterval = 0.45
+    /// The start screen's relief pictures are made once the launch's keyboard is up, or this long after
+    /// it was asked for where none comes (a hardware keyboard): the splash goes 0.3 s after the asking,
+    /// so a second after the splash. A new tab before that opens with the plain motion.
+    public static let launchReliefDelay: TimeInterval = 1.3
     /// The status bar turns from the icon field's text color to the app's this far into the dive,
     /// as the opening's edge passes the top of the screen (captures, 2026-12-07: the hole covers
     /// the status bar from about two thirds of the dive). Left to the splash window's removal,
@@ -186,6 +205,13 @@ public enum FixedChoices {
     /// haptics (owner's Duo, 2026-12-05). The system's launch screen covers the wait; past it
     /// the launch goes on without them, as before.
     public static let splashFirstRunWait: Double = 0.35
+    /// A splash opens with the mark pressed into the icon's paper, and the mark starts to push at it
+    /// (owner, 2026-12-23) this long after the first frame's callback. iOS's fade takes 0.3 s and is
+    /// 0.25 s along by then (Release, iPhone 17 simulator), so the imprint stands whole for about
+    /// 0.15 s; at 0.1 s it did for one frame, and the paper was not seen (design review). The press and the
+    /// burst (`SplashPress`, `SplashRise`, 0.6 s) and today's rest after them (`splashFoldHandoff`) are what
+    /// the dive comes later by: 0.8 s (owner: "the added wait is fine").
+    public static let splashRiseHandoff: TimeInterval = 0.2
     /// The corner's roll over the crease (`SplashFold.curve`): a little quicker than the intro
     /// mark's 0.46 s fold (the splash is the way in, and the intro's mark folds again
     /// soon after). Long enough to read the paper turning over, coral side up.

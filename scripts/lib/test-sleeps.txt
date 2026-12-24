@@ -114,6 +114,7 @@
 7 Packages/PlainKit/Tests/ShellUITests/PrivateShieldListTests.swift
 1 Packages/PlainKit/Tests/ShellUITests/SidebarShadowTests.swift
 1 Packages/PlainKit/Tests/ShellUITests/StaleLayoutTests.swift
+1 Packages/PlainKit/Tests/ShellUITests/StartMakingShellTests.swift
 1 Packages/PlainKit/Tests/ShellUITests/SwitcherEmptySpaceTests.swift
 3 Packages/PlainKit/Tests/SoundtrackTests/HapticCompanionTests.swift
 2 Packages/PlainKit/Tests/SoundtrackTests/SoundtrackPlayerTests.swift
@@ -122,6 +123,7 @@
 1 Packages/PlainKit/Tests/SystemIntegrationTests/SystemSyncTests.swift
 1 Packages/PlainKit/Tests/TabGalleryUITests/GalleryBarTextFitTests.swift
 2 Packages/PlainKit/Tests/TabGalleryUITests/SideTabsViewTests.swift
+2 Packages/PlainKit/Tests/TabGalleryUITests/StartReliefViewTests.swift
 5 Packages/PlainKit/Tests/TabGalleryUITests/TabGalleryFeelTests.swift
 17 Packages/PlainKit/Tests/TabGalleryUITests/TabGalleryViewTests.swift
 8 Packages/PlainKit/Tests/WebEngineTests/AppLinkEngineTests.swift

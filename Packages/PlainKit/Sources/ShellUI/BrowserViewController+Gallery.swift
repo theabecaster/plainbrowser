@@ -61,6 +61,10 @@ final class TabsUIState: Observable {
     let swipe = TabSwipe()
     /// Leaving-page snapshots in flight after a tab on screen closes (`PageCloseCovers`).
     let closeCovers = PageCloseCovers()
+    /// When a start screen was last made in front of the person (media time; `+StartMaking`).
+    var lastStartMaking: TimeInterval?
+    /// What the relief's pictures at hand show, by private (`prepareImprints`).
+    var imprintKeys: [Bool: String] = [:]
     /// The window's mode while a close has taken the tab on screen away and the next one is not
     /// there yet (`showsPrivateMode`). Set only inside a close, in one turn; nil at every other
     /// time (`endClosingMode`).
@@ -325,8 +329,19 @@ extension BrowserViewController: GalleryHost {
         tabsUI.isPrewarmScheduled = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
             RunLoop.main.perform(inModes: [.default]) { [weak self] in
-                MainActor.assumeIsolated { self?.prewarmWhenQuiet() }
+                MainActor.assumeIsolated { self?.onceSplashIsGone { $0.prewarmWhenQuiet() } }
             }
+        }
+    }
+
+    /// Idle work that holds the main thread runs once the splash's keyboard is on its way, at the end
+    /// of the dive: before it, the keyboard would come late.
+    func onceSplashIsGone(waited: Bool = false, _ work: @escaping (BrowserViewController) -> Void) {
+        let holds = launchUI.keyboardHolds.contains(.splash)
+        guard holds || waited else { return work(self) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + (holds ? 0.05 : 0.25)) { [weak self] in
+            guard let self else { return }
+            holds ? onceSplashIsGone(waited: true, work) : work(self)
         }
     }
 
@@ -729,7 +744,7 @@ extension BrowserViewController: GalleryHost {
         showPicked(tab, pickingProfile: true)
         // Straight to the search field: it rises over the fading gallery.
         dismissGalleryFading()
-        beginAddressEditing()
+        openField(on: .newTab)
         if let fallback { dropEmptyTab(fallback) }
         return tab.id
     }
@@ -813,6 +828,7 @@ extension BrowserViewController: GalleryHost {
         // tabs, at rest, as the last close anywhere else (owner, 2026-12-07).
         if let current = currentTab, session.tabs.isFallback(current.id), current.isPrivate == wasPrivate {
             dismissGalleryFading()
+            makeStartScreen(.lastTabClosed)
             if let batch { offerReopen(batch) }
             return
         }
@@ -897,12 +913,16 @@ extension BrowserViewController: GalleryHost {
         }
         // The last tab's picture stands in for its page until the restored session is in.
         let showsStart = currentTab.map { session.tabs.isEmpty($0.id) } ?? (launchUI.placeholder == nil)
+        let arrives = start.isHidden
         start.isHidden = !showsStart
+        // A page over a new tab's start screen: its sheet waits for nothing.
+        if !showsStart { bringSheetNow() }
         // Its wash under the Duo's vertical bar comes and goes with it.
         updateVerticalBarWash()
         // Back on an idle start screen with the field closed (a load stopped before it
         // committed): the mark and its company return.
-        if showsStart, !isEditingAddress, start.isReceded { start.setReceded(false, animated: true) }
+        // One that sank before a page came is whole when it shows again, in this or another tab.
+        if showsStart, !isEditingAddress, start.isReceded { start.setReceded(false, animated: !(arrives && start.isImprinted)) }
         if showsStart {
             applyStartShortcuts()
             // An empty private tab says what it is, on Pine; with profiles, the
@@ -989,7 +1009,8 @@ extension BrowserViewController: GalleryHost {
         // than bringing the mark back for a moment. The next empty field brings it back.
         if !recedes, !isEditingAddress, let tab = currentTab,
            !session.tabs.isEmpty(tab.id) || engineUI.typedVisitTabs.contains(tab.id) { return }
-        start.setReceded(recedes, animated: true)
+        // The switcher took the field away with no motion: the start screen it zooms from is whole.
+        start.setReceded(recedes, animated: recedes || !start.isImprinted || sheetUI.isLaidOutOpen)
         updateStatusBarForStart()
     }
 

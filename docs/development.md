@@ -497,7 +497,7 @@ terminal). Screenshots per screen: `xcrun simctl io <udid> enumerate`, then
 Pro 13"; run it by hand on an iPad mini too (a split in landscape and in portrait).
 The launch splash: an isolated run plays it only with `-PlainSplash` (any build; the perf launch
 tests pass it). Debug builds also take `-PlainSplashIcon Dawn|Night|Coral|Paper` (that icon's
-world, without changing the Home Screen icon), `-PlainSplashSlow <factor>` (the dive that many
+world, without changing the Home Screen icon), `-PlainSplashSlow <factor>` (the rise, the fold and the dive that many
 times slower, for frame strips), `-PlainSplashHold <seconds>` (the still splash that much longer)
 and `-PlainSplashPath iris` (Core Animation's iris instead of the GPU dive). Debug builds also take `-PlainIntroSplashHold`: the intro's own splash waits for a tap instead of ending when the mark has assembled, so a UI test can tell the tap's work from the clock's. How it ended is in
 the `launch.splash` signpost's message and, in an isolated run, in the value of the

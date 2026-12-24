@@ -309,7 +309,7 @@ every step.
 - Haptics that report something stay, timed with the crossfade: `success`, `failed`, `close`,
   `nothingThere`, `threshold`, a celebration's outcome. They carry the meaning the motion no
   longer shows.
-- Haptics scored to a motion go with the motion. The splash's fold and dive taps are the
+- Haptics scored to a motion go with the motion. The splash's rise, fold and dive taps are the
   motion's own felt figure, frame by frame (Plain's haptic music, not UI feedback). With no fold
   and no dive there is nothing for them to describe, and a figure felt with nothing seen is
   decoration (§4.5). Someone who turned on Reduce Motion asked for less movement, felt or seen.
@@ -332,6 +332,7 @@ The rules are `docs/ui-reference.md`, "Haptics". For motion, in short:
 | The notice's sticker put on | its own two taps, as its first edge touches and as its last corner sticks (`NoticeStickerHaptics`) |
 | The notice's sticker ages, comes off and falls | nothing: nobody did it |
 | A round button turned on or off by a tap (`OnCircle`) | `tap` on, `selection` off, as the circle's edge passes the glyph's (`Motion.optionTurnFelt`, 0.09 s) |
+| The start screen going into the paper, and coming back | one soft tap as the shortcuts' color goes; one light tap as it breaks through (`HapticFigure` "startIn", "startOut"). A new tab made of paper: soft as the mark comes up, light as the shortcuts do ("startMade"), none as it goes under the sheet |
 | System controls (menus, swipe actions, pickers, toggles) | theirs; never a second |
 | Private's fold, in | a soft low tap as the sheet starts to turn, a crisp one as the crease lands (`PaperHaptics`) |
 | Private's fold, out | the crisp tap as the crease opens, the soft one as the sheet lies flat |

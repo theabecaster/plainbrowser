@@ -21,13 +21,13 @@ extension BrowserViewController {
     /// `EngineChoices.thumbnailPixelsPerPoint`), leaving out the strip a floating bar covers (the
     /// tab's `obscuredTop`). At rest it becomes its mode's card picture, so the zoom lands on
     /// exactly what moved. Nil when the start screen is not on screen at rest (under the open
-    /// field, or stepped back for its rows, the resting picture stays).
+    /// field, stepped back for its rows, or coming out of the paper, the resting picture stays).
     @discardableResult
     func startScreenPicture() -> UIImage? {
         let start = tabsUI.start
         let size = start.bounds.size
         guard !start.isHidden, start.window != nil, size.width > 0, size.height > 0,
-              !isEditingAddress, !start.isReceded, !start.isSearchFieldActive else { return nil }
+              !isEditingAddress, !start.isReceded, !start.isSearchFieldActive, !start.isPaperMoving else { return nil }
         // What it shows must be the look it is filed under: leaving for another profile's tab
         // the window's profile has already changed while this screen still shows the old one.
         let profile = session.tabs.activeProfile
@@ -127,6 +127,7 @@ extension BrowserViewController {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.scheduleStartLookRefresh() }
         }
+        observeImprints()
     }
 
     /// Something a start picture shows may have changed (the tabs, a profile's name, the
@@ -138,7 +139,7 @@ extension BrowserViewController {
         tabsUI.isStartPrewarmScheduled = true
         DispatchQueue.main.asyncAfter(deadline: .now() + FixedChoices.startPictureIdleDelay) { [weak self] in
             RunLoop.main.perform(inModes: [.default]) { [weak self] in
-                MainActor.assumeIsolated { self?.refreshStartLook() }
+                MainActor.assumeIsolated { self?.onceSplashIsGone { $0.refreshStartLook() } }
             }
         }
     }
@@ -163,6 +164,7 @@ extension BrowserViewController {
             return
         }
         prewarmStartPictures()
+        prepareImprints()
         if tabsUI.refreshesPageThumbnail {
             tabsUI.refreshesPageThumbnail = false
             if !isShowingGallery, let tab = currentTab, !session.tabs.isEmpty(tab.id) { session.pool.captureThumbnail(of: tab) }
@@ -184,7 +186,7 @@ extension BrowserViewController {
         if let badge = MessagesUnreadWatch.unread.badge, offersMessages { shortcuts += " \(badge)" }
         return [
             style, traits.preferredContentSizeCategory.rawValue, "\(traits.accessibilityContrast.rawValue)",
-            "\(traits.legibilityWeight.rawValue)", "\(UIAccessibility.isReduceTransparencyEnabled)",
+            "\(traits.legibilityWeight.rawValue)", "\(traits.displayScale)", "\(UIAccessibility.isReduceTransparencyEnabled)",
             "\(Int(size.width))x\(Int(size.height))",
             "\(Int(insets.top)) \(Int(insets.left)) \(Int(insets.bottom)) \(Int(insets.right)) \(Int(startPictureTop))",
             "\(Int(chrome.top)) \(Int(chrome.bottom))",
@@ -223,13 +225,23 @@ extension BrowserViewController {
     /// The resting copy laid out as the live start screen would be at rest in that mode, drawn
     /// with Core Animation's own renderer (no window, no screen update to wait for).
     private func drawRestingStartScreen(private isPrivate: Bool, profile: ProfileID) -> UIImage? {
+        guard let copy = restingStartCopy(private: isPrivate, profile: profile) else { return nil }
+        let top = startPictureTop
+        return startPictureRenderer(size: copy.bounds.size, top: top).image { context in
+            context.cgContext.translateBy(x: 0, y: -top)
+            copy.layer.render(in: context.cgContext)
+        }
+    }
+
+    /// The start screen of that mode and profile at rest, as the live one would lay it out.
+    func restingStartCopy(private isPrivate: Bool, profile: ProfileID) -> EmptyTabView? {
         let live = tabsUI.start
         let size = live.bounds.size
         guard live.superview != nil, size.width > 0, size.height > 0 else { return nil }
         let message = startScreenMessage(private: isPrivate, profile: profile)
         let shortcuts = startShortcuts(private: isPrivate, profile: profile).map(startShortcutItem)
         let offer = startShowsOffer(private: isPrivate, profile: profile) ? startOffer() : nil
-        let copy = Self.restingStartCopy(private: isPrivate, traits: view.traitCollection, size: size) { copy in
+        return Self.restingStartCopy(private: isPrivate, traits: view.traitCollection, size: size) { copy in
             copy.restingInsets = live.safeAreaInsets
             copy.chromeInsets = live.chromeInsets
             copy.bottomReserve = live.bottomReserve
@@ -237,11 +249,6 @@ extension BrowserViewController {
             copy.message = message
             copy.setShortcuts(shortcuts)
             copy.setOffer(offer, animated: false)
-        }
-        let top = startPictureTop
-        return startPictureRenderer(size: size, top: top).image { context in
-            context.cgContext.translateBy(x: 0, y: -top)
-            copy.layer.render(in: context.cgContext)
         }
     }
 

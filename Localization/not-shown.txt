@@ -144,6 +144,8 @@ Packages/PlainKit/Sources/FeatureUI/Splash/PaperCard.swift	no texture	renderer e
 Packages/PlainKit/Sources/FeatureUI/Splash/PaperMetal.swift	no depth state	renderer errors for logs, never shown
 Packages/PlainKit/Sources/FeatureUI/Splash/PaperMetal.swift	no sampler	renderer errors for logs, never shown
 Packages/PlainKit/Sources/FeatureUI/Splash/PaperMetal.swift	no texture	renderer errors for logs, never shown
+Packages/PlainKit/Sources/FeatureUI/Splash/SplashImprint.swift	imprint-\(…)-\(…)x	the name of a shipped file, never shown
+Packages/PlainKit/Sources/FeatureUI/Splash/SplashImprint.swift	mark-\(…)@\(…)x.png	the name of a shipped file, never shown
 Packages/PlainKit/Sources/FeatureUI/Splash/SplashRenderer.swift	*	renderer errors and frame stats for logs and the test report, never shown
 Packages/PlainKit/Sources/Intelligence/SummaryPrompt.swift	Search: \(…)\n\nSources:	the model's prompt, never shown
 Packages/PlainKit/Sources/Intelligence/SummaryRun.swift	too long	signpost reason, never shown

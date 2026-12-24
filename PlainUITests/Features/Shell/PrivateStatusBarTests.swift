@@ -73,6 +73,42 @@ final class PrivateStatusBarTests: XCTestCase {
         app.terminate()
     }
 
+    /// For a film of a wide window: Messages' pane in and out in private, and the page folding out of
+    /// private and into it beside the open pane.
+    func testCaptureThePaneInPrivate() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        let server = try startTestServer()
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainMessagesDesign", "empty", "-PlainPrivate", "-PlainOpen", "http://" + server.address("/a")]
+        app.launch()
+        XCTAssertTrue(app.waitForFirstScreen(timeout: 15))
+        try XCTSkipUnless(app.chromeOnTop, "needs a pane beside the page")
+        let field = app.textFields["searchField"].firstMatch
+        if field.waitFor(timeout: 3), field.hasKeyboardFocus { app.closeSearchSheet() }
+        pause(2)
+        for _ in 1...2 {
+            messages(app).tap()
+            pause(2)
+            attachShowingScreen("private-pane-open")
+            messages(app).tap()
+            pause(2)
+        }
+        messages(app).tap()
+        pause(2)
+        app.buttons["more"].firstMatch.tap()
+        let leave = app.buttons["more.leavePrivate"].firstMatch
+        XCTAssertTrue(leave.waitFor(timeout: 5) && leave.waitForStableFrame())
+        leave.tap()
+        pause(2)
+        attachShowingScreen("private-pane-left")
+        app.closeSearchSheet()
+        pause(1.5)
+        app.pickInTabsMenu("menu.newPrivateTab")
+        pause(2)
+        attachShowingScreen("private-pane-back")
+        app.terminate()
+    }
+
     private func messages(_ app: XCUIApplication) -> XCUIElement {
         let button = app.buttons["bar.messages"].firstMatch
         XCTAssertTrue(button.waitFor(timeout: 10), "Messages is on the bar")

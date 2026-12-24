@@ -141,6 +141,8 @@ final class FramelessTests: XCTestCase {
         XCTAssertEqual(app.noted("framelessHintRead") ?? 0, 0, "before the hint could be read")
 
         let shown = app.noted("framelessHint") ?? 0
+        // The bar is at rest: a scroll that begins while it still comes back leaves it there.
+        pause(0.7)
         enter(app)
         XCTAssertTrue(app.waitForNote("framelessHint", after: shown, timeout: 3), "the hint comes again")
         XCTAssertTrue(hint.waitFor(timeout: 1) && hint.isHittable, "and is on screen")
@@ -150,6 +152,7 @@ final class FramelessTests: XCTestCase {
         tapEdge(app)
         XCTAssertTrue(waitUntil(timeout: 3) { self.barShows(app) }, "the edge brings the bar back")
 
+        pause(0.7)
         enter(app)
         pause(1.5)
         XCTAssertFalse(hint.exists, "read and used: it is done")
@@ -211,8 +214,11 @@ final class FramelessTests: XCTestCase {
     }
 
     private func pinchForSummary(_ app: XCUIApplication) {
-        let area = app.webViews.images["Pinch area"].firstMatch
-        XCTAssertTrue(area.waitFor(timeout: 3))
+        // One that is whole on the screen, clear of both ends.
+        let room = app.windows.firstMatch.frame.insetBy(dx: 0, dy: 50)
+        guard let area = app.webViews.images.matching(identifier: "Pinch area").allElementsBoundByIndex.first(where: { room.contains($0.frame) }) else {
+            return XCTFail("no block to pinch on screen")
+        }
         area.pinch(withScale: 0.4, velocity: -1)
         XCTAssertTrue(app.staticTexts["Summary"].waitFor(timeout: 4), "the pinch summarizes the page")
     }

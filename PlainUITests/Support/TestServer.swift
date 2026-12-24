@@ -800,15 +800,15 @@ final class TestServer: @unchecked Sendable {
         case "/frameless-article", "/frameless-article-leaves":
             // An article to pinch wherever it is scrolled; the second one goes to another site by itself
             // a while after two fingers touched it.
-            let paragraphs = (1...80).map {
+            let paragraphs = (1...40).map {
                 "<p>Paragraph \($0) of the article. Reading on a phone should feel calm: the text sets the pace, the "
                     + "margins give it room, and nothing moves unless you ask it to.</p>"
+                    + "<div role=\"img\" aria-label=\"Pinch area\" style=\"width:80%;height:160px;margin:12px auto;background:#E8EEF9\"></div>"
             }
             let leaves = path.hasSuffix("leaves")
                 ? "<script>let gone=0;addEventListener('touchstart',(e)=>{if(e.touches.length>1&&!gone++)setTimeout(()=>{location='http://127.0.0.1:\(port)/b'},3000)},{passive:true})</script>" : ""
-            let area = "<div role=\"img\" aria-label=\"Pinch area\" style=\"position:fixed;left:10%;width:80%;top:25%;height:40%;background:rgba(60,110,230,.12)\"></div>"
             return ("200 OK", html("Frameless Article", "<article><h1>Frameless Article</h1><p class=\"byline\">By Plain Tester</p>"
-                + paragraphs.joined() + "</article>" + area + leaves))
+                + paragraphs.joined() + "</article>" + leaves))
         case "/frameless-field":
             return ("200 OK", html("Field", "<input aria-label=\"Framed field\" style=\"width:100px;height:30px;font-size:17px\">"))
         case "/ground-dark", "/ground-grey", "/ground-busy":

@@ -349,9 +349,10 @@ import UniformTypeIdentifiers
             let video = OutgoingAttachment(kind: .video, file: copy, mimeType: "video/mp4", width: 1280, height: 720, durationMs: 60_000, isPrepared: true)
             ids.append(await send([video], from: pair.ana, in: pair.conversation))
         }
-        func states() async -> [MessageAttachment.State?] {
+        let sent = ids
+        @Sendable func states() async -> [MessageAttachment.State?] {
             var out: [MessageAttachment.State?] = []
-            for id in ids { out.append(Self.media(await item(id, on: pair.ben, in: pair.conversation)).first?.state) }
+            for id in sent { out.append(Self.media(await item(id, on: pair.ben, in: pair.conversation)).first?.state) }
             return out
         }
         try await eventually("Ben has them all, none loaded", seconds: 60) { await states().allSatisfy { $0 == .remote } }

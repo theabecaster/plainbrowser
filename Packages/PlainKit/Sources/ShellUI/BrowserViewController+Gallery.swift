@@ -898,6 +898,8 @@ extension BrowserViewController: GalleryHost {
         let showsStart = currentTab.map { session.tabs.isEmpty($0.id) } ?? (launchUI.placeholder == nil)
         let arrives = start.isHidden
         start.isHidden = !showsStart
+        // A page over a new tab's start screen: its sheet waits for nothing.
+        if !showsStart { bringSheetNow() }
         // Its wash under the Duo's vertical bar comes and goes with it.
         updateVerticalBarWash()
         // Back on an idle start screen with the field closed (a load stopped before it

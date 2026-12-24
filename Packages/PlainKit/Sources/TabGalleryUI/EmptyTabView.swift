@@ -48,6 +48,8 @@ public final class EmptyTabView: UIView {
     /// a crossfade, on screen only (off screen a fade never ends; see `applyButton`).
     public func setOffer(_ offer: Offer?, animated: Bool) {
         guard offer != nil || self.offer != nil else { return }
+        // Another screen than the paper took.
+        loseImprint()
         let changes = {
             self.offer = offer
             self.applyOffer()
@@ -195,6 +197,8 @@ public final class EmptyTabView: UIView {
     private var imprintFeels = true
     /// Going under is felt (`sinksUnfelt`).
     private var sinkFeels = true
+    /// When a new tab's start screen has said all it says (`make(at:)`).
+    private var madeFelt: TimeInterval?
     private var laidOutSize = CGSize.zero
     private let glow = CAGradientLayer()
 
@@ -425,6 +429,8 @@ public final class EmptyTabView: UIView {
     /// the row again.
     public func setShortcutBadge(id: String, badge: String?, spoken: String?) {
         for case let item as ShortcutButton in shortcutRow.arrangedSubviews where item.accessibilityIdentifier == id {
+            // A count that comes or goes is not among what the paper took.
+            if item.hasBadge != (badge != nil) { loseImprint() }
             item.setBadge(badge, spoken: spoken)
         }
     }
@@ -464,14 +470,26 @@ public final class EmptyTabView: UIView {
     /// The shortcuts in the row, by identifier.
     var shortcutIDs: [String] { shortcutRow.arrangedSubviews.compactMap(\.accessibilityIdentifier) }
 
+    override public func willMove(toWindow newWindow: UIWindow?) {
+        super.willMove(toWindow: newWindow)
+        if newWindow == nil { endPaperMotion() }
+    }
+
+    override public var isHidden: Bool {
+        didSet { if isHidden, !oldValue { endPaperMotion() } }
+    }
+
     override public func layoutSubviews() {
         super.layoutSubviews()
         followKeyboard()
         if laidOutSize != bounds.size {
             laidOutSize = bounds.size
             // A fold or a rotation: the motion ends where it was going.
-            if !isRestingCopy { relief.finish() }
+            // Its pictures lie where the parts were.
+            endPaperMotion()
+            loseImprint()
         }
+        endImprintIfFree()
         if glow.frame != bounds {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
@@ -649,10 +667,9 @@ extension EmptyTabView {
     /// (`BrowserViewController.prepareImprints`), at idle.
     public func prepareImprint(from copy: EmptyTabView) {
         guard Self.imprintPlays, let scene = copy.reliefScene() else { return }
-        // The layers wait on this screen; the pictures are the copy's, the same to the pixel.
-        let own = copy.isPrivate == isPrivate && !isImprinted ? reliefScene() : nil
         relief.prepare(scene, placing: false) { [weak self] in
-            guard let self, let own, own.key == scene.key, !isImprinted, !isReceded, !relief.isPlaying else { return }
+            // The layers wait on this screen; the pictures are the copy's, the same to the pixel.
+            guard let self, scene.isPrivate == isPrivate, let own = reliefScene(), own.key == scene.key, !isImprinted, !isReceded, !relief.isPlaying else { return }
             _ = relief.take(own)
         }
     }
@@ -682,6 +699,7 @@ extension EmptyTabView {
         }
         isImprinted = true
         isMaking = blank
+        madeFelt = nil
         imprintFeels = !Haptic.isSuppressed
         sinkFeels = true
         if blank { relief.settle(up: false) }
@@ -693,16 +711,32 @@ extension EmptyTabView {
     /// with another start, the last one counts.
     public func sink(at start: TimeInterval) {
         guard isImprinted else { return }
+        guard !isHidden else { return sinkAtOnce() }
         // A start screen just made has been felt twice; its going under is the sheet's. Asked under
         // before it was all there (a key), what it has not said yet is off.
-        if isMaking, let last = relief.felt(.shortcuts), start < last { reliefHaptics.cancel() }
+        if isMaking, let madeFelt, start < madeFelt { reliefHaptics.cancel() }
         relief.play(up: false, from: start)
         guard !isMaking, sinkFeels else { return }
         feel("startIn", [(relief.felt(.shortcuts), .soft, FixedChoices.imprintHapticSoft)])
     }
 
     /// This time it goes under without a tap: another motion has just been felt.
-    public func sinksUnfelt() { sinkFeels = false }
+    public func sinksUnfelt() {
+        guard isImprinted else { return }
+        sinkFeels = false
+        if !isMaking { reliefHaptics.cancel() }
+    }
+
+    /// The parts are on their way into the paper or out of it: no picture of the screen at rest.
+    public var isPaperMoving: Bool { relief.isPlaying }
+
+    /// Out of sight, or laid out anew: the motion ends where it was going, and nothing is felt later.
+    private func endPaperMotion() {
+        guard !isRestingCopy, relief.isPlaying else { return }
+        reliefHaptics.cancel()
+        relief.finish()
+    }
+
 
     /// Under the paper at once: a sheet that opens without a motion.
     public func sinkAtOnce() {
@@ -715,9 +749,21 @@ extension EmptyTabView {
     public func make(at start: TimeInterval) {
         guard isImprinted, isMaking else { return }
         relief.play(up: true, from: start, pace: StartReliefMotion.making)
+        madeFelt = relief.felt(.shortcuts)
         feel("startMade", [
             (relief.felt(.mark), .soft, FixedChoices.imprintHapticSoft), (relief.felt(.shortcuts), .light, FixedChoices.imprintHapticLight),
         ])
+    }
+
+    /// Whole at once, unseen and unfelt: what covers it came first.
+    public func makeUnseen() {
+        guard isImprinted, isMaking else { return }
+        reliefHaptics.cancel()
+        relief.settle(up: true)
+        isMaking = false
+        // The sheet may still follow.
+        sinkFeels = false
+        endImprintIfFree()
     }
 
     /// A finger has pulled the sheet `share` of its way down: the blank imprints stand under it.
@@ -737,7 +783,8 @@ extension EmptyTabView {
             return true
         }
         // Turned, folded or dressed otherwise since: these are not its pictures any more.
-        guard let scene = reliefScene(), scene.key == relief.key else {
+        // So may the wish for less motion have come while the sheet was open.
+        guard Self.imprintPlays, let scene = reliefScene(), scene.key == relief.key else {
             loseImprint()
             UIView.performWithoutAnimation { stack.alpha = 0 }
             return false
@@ -765,7 +812,9 @@ extension EmptyTabView {
 
     /// The column is the views' own again, once nothing covers it.
     private func endImprintIfFree() {
-        guard isImprinted, !isReceded, !isSearchFieldActive, !keyboardCovers, !(isMaking && relief.isUnder) else { return }
+        guard isImprinted, !isReceded, !isSearchFieldActive, !(isMaking && relief.isUnder) else { return }
+        // A hardware keyboard's bar covers nothing, but it holds the guide up: the column would move.
+        guard !keyboardCovers, window == nil || bounds.maxY - safeAreaInsets.bottom - keyboardLayoutGuide.layoutFrame.minY < 1 else { return }
         isImprinted = false
         isMaking = false
         holdsPlace(false)
@@ -806,6 +855,8 @@ private final class ShortcutButton: UIButton {
     private var badge: UnreadCountBadge?
     private var badgeX: NSLayoutConstraint?
     private var badgeY: NSLayoutConstraint?
+
+    var hasBadge: Bool { badge?.text != nil }
 
     func setBadge(_ text: String?, spoken: String?) {
         if text != nil, badge == nil {

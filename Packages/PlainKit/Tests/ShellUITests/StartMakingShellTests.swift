@@ -118,7 +118,14 @@ import UIKit
         #expect(browser.sheetUI.driver.startsAt > CACurrentMediaTime())
         switch asks {
         case .key: Self.type("p", in: browser)
-        case .tap: browser.sheet.onDismiss(.outside)
+        case .tap:
+            // Wherever the finger lands: where the field, the mark and the card's rows will be too.
+            let field = browser.pill.convert(browser.pill.bounds, to: browser.view)
+            for point in [CGPoint(x: field.midX, y: field.midY), CGPoint(x: field.maxX - 20, y: field.midY),
+                          CGPoint(x: browser.view.bounds.midX, y: browser.view.bounds.midY)] {
+                #expect(browser.view.hitTest(point, with: nil) === browser.sheet, "\(point)")
+            }
+            browser.sheet.onDismiss(.outside)
         }
         #expect(browser.sheetUI.driver.startsAt <= CACurrentMediaTime())
         #expect(browser.isEditingAddress)
@@ -154,7 +161,67 @@ import UIKit
         #expect(start.showsButtons && start.takesTouches)
     }
 
-    /// Tabs in a row, a wide screen whose card covers it, Reduce Motion: today's order, no wait.
+    /// Another new tab while the first one's sheet still waits: its sheet comes at once.
+    @Test func aSecondNewTabDoesNotWait() async throws {
+        let (browser, window) = try await Self.host(private: false)
+        defer { Walk.tearDown(browser, in: window) }
+        browser.openNewTab(private: false)
+        Self.frame(browser)
+        try #require(browser.sheetUI.driver.startsAt > CACurrentMediaTime())
+        browser.openNewTab(private: false)
+        #expect(!browser.sheetUI.waitsForMaking && browser.sheetUI.notBefore == nil && browser.isEditingAddress)
+        #expect(browser.sheetUI.driver.startsAt <= CACurrentMediaTime())
+    }
+
+    /// Reduce Motion, Low Power Mode, a hot phone: nothing is pressed and nothing waits.
+    @Test func withoutPaperMotionNothingWaits() async throws {
+        let (browser, window) = try await Self.host(private: false)
+        defer { Walk.tearDown(browser, in: window) }
+        Motion.debugPlaysPaper = false
+        browser.openNewTab(private: false)
+        #expect(!browser.sheetUI.waitsForMaking && browser.sheetUI.notBefore == nil && browser.isEditingAddress)
+        #expect(!browser.tabsUI.start.isImprinted && browser.tabsUI.lastStartMaking == nil)
+    }
+
+    /// On a wide screen the sheet does not wait, and the other mode's fold is still the only thing felt.
+    @Test func theFoldIsFeltAloneOnAWideScreen() async throws {
+        let (browser, window) = try await Self.host(private: false, width: .wide)
+        defer { Walk.tearDown(browser, in: window) }
+        var felt: [String] = []
+        browser.tabsUI.start.imprintFigures = { if let figure = $0 { felt.append(figure.name) } }
+        browser.openNewTab(private: true)
+        try #require(browser.modeFoldUI.fold != nil)
+        Self.frame(browser)
+        browser.sheetUI.driver.complete()
+        #expect(felt.isEmpty, "only the fold is felt: \(felt)")
+    }
+
+    /// A page over the start screen before it is made: nothing is felt there and nothing waits.
+    @Test func whatCoversItFirstLeavesNothingToFeel() async throws {
+        let (browser, window) = try await Self.host(private: false)
+        defer { Walk.tearDown(browser, in: window) }
+        var felt: [String] = []
+        let start = browser.tabsUI.start
+        start.imprintFigures = { if let figure = $0 { felt.append(figure.name) } }
+        browser.openNewTab(private: false)
+        start.isHidden = true
+        Self.frame(browser)
+        #expect(!browser.sheetIsStillToCome && felt.isEmpty && !start.isPaperMoving)
+        start.isHidden = false
+    }
+
+    /// Coming out of the paper is no card picture.
+    @Test func aMovingStartScreenIsNotTheCardsPicture() async throws {
+        let (browser, window) = try await Self.host(private: false)
+        defer { Walk.tearDown(browser, in: window) }
+        let start = browser.tabsUI.start
+        #expect(browser.startScreenPicture() != nil)
+        try #require(start.takeImprint(blank: true))
+        start.make(at: CACurrentMediaTime())
+        #expect(start.isPaperMoving && browser.startScreenPicture() == nil)
+    }
+
+    /// Tabs in a row, a wide screen whose card covers it: today's order, no wait.
     @Test func whereItIsNotMadeTheSheetDoesNotWait() async throws {
         let (browser, window) = try await Self.host(private: false)
         browser.openNewTab(private: false)

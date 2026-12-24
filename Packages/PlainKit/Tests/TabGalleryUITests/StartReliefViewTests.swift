@@ -141,7 +141,9 @@ import UIKit
         let (window, view, other) = try await Self.live(sheet)
         defer { for w in [window, other] { w.isHidden = true } }
         var felt: [HapticFigure] = []
-        view.imprintFigures = { if let figure = $0 { felt.append(figure) } }
+        view.imprintFigures = { figure in
+            if let figure { felt.append(figure) } else if !felt.isEmpty { Issue.record("silenced") }
+        }
         #expect(view.takeImprint(blank: true))
         #expect(view.reliefForTests.isUnder)
         view.isSearchFieldActive = true
@@ -154,10 +156,14 @@ import UIKit
         #expect(view.reliefForTests.share(of: .button, at: now + 0.499) > 0.5)
         #expect(view.reliefForTests.share(of: .mark, at: now + 0.499) == 1)
         #expect(view.reliefForTests.share(of: .mark, at: now + 0.7) == 0)
+        // The keyboard's word and a layout ask again for the same start: that silences nothing.
+        view.sink(at: now + FixedChoices.newTabSheetDelay)
         // Two taps as it is made, none as it goes under.
         #expect(felt.map(\.name) == ["startMade"])
         #expect(felt.first?.taps.map(\.style) == [.soft, .light])
         #expect(felt.allSatisfy { $0.keepsLimits() })
+        // Its window going, as the test ends, does cancel.
+        view.imprintFigures = nil
     }
 
     /// A key at once: the taps of a start screen that never came up are off.
@@ -172,6 +178,28 @@ import UIKit
         view.make(at: now)
         view.sink(at: now + 0.05)
         #expect(felt.count == 2 && felt.last == .some(nil), "cancelled: \(felt.map { $0?.name })")
+    }
+
+    enum Ends: CaseIterable { case turned, hidden }
+
+    /// Turned, or gone behind a page, on its way up: whole at once, and no tap comes later.
+    @Test(arguments: Ends.allCases) func whatEndsTheMotionEndsItsTaps(_ how: Ends) async throws {
+        guard EmptyTabView.imprintPlays else { return }
+        let (window, view, other) = try await Self.live(.light)
+        defer { for w in [window, other] { w.isHidden = true } }
+        var felt: [HapticFigure?] = []
+        view.imprintFigures = { felt.append($0) }
+        #expect(view.takeImprint(blank: true))
+        view.make(at: CACurrentMediaTime())
+        #expect(view.isPaperMoving && felt.last??.name == "startMade")
+        switch how {
+        case .turned:
+            view.frame.size = CGSize(width: view.bounds.height, height: view.bounds.width)
+            view.layoutIfNeeded()
+        case .hidden: view.isHidden = true
+        }
+        #expect(felt.last == .some(nil) && !view.isPaperMoving)
+        #expect(view.reliefForTests.share(of: .mark) == 1)
     }
 
     /// Its pictures gone while it is under the sheet, or its shortcuts changed: nothing shows there,

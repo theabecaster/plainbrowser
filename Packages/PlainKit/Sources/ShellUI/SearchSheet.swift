@@ -113,6 +113,9 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
     var onPick: (SearchPick) -> Void = { _ in }
     /// A tap on the dimmed page outside the card, the grabber or Cancel: close the sheet.
     var onDismiss: (Dismissal) -> Void = { _ in }
+    /// Laid out open but not seen yet (a new tab's start screen is made first): every touch is the
+    /// background's.
+    var isStillToCome: () -> Bool = { false }
     /// A drag on the card (`.sheet`): the shell moves the progress with the finger.
     var onPan: (UIPanGestureRecognizer) -> Void = { _ in }
     /// Browse for Me for what is typed (the row under the field).
@@ -639,6 +642,7 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
     /// While the card is on its way (`RenderedMotion`) it already stands at the end: a touch
     /// takes what is drawn under it, and the page around the card is still the page.
     private func hitAsDrawn(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        if isStillToCome() { return isUserInteractionEnabled && !isHidden && bounds.contains(point) ? self : nil }
         guard let drawn = RenderedMotion.drawnFrame(of: card.layer) else { return super.hitTest(point, with: event) }
         if drawn.contains(point) {
             let end = card.frame

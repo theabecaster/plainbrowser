@@ -73,8 +73,8 @@ import Testing
                 var color = look.paper
                 for image in [made.shade, made.sheen] {
                     let p = pixel(image, x, y).map { Float($0) / 255 }
-                    // Premultiplied, in the order of the picture's bytes: red first.
-                    color = SIMD3(p[0], p[1], p[2]) + color * (1 - p[3])
+                    // Premultiplied, in the order of the picture's bytes: blue first.
+                    color = SIMD3(p[2], p[1], p[0]) + color * (1 - p[3])
                 }
                 return light(color)
             }

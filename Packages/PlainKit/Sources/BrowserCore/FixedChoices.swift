@@ -191,8 +191,26 @@ public enum FixedChoices {
     public static let splashFolds = true
     /// Every splash is felt: a tap as the corner lands and a build-up through the dive (owner,
     /// 2026-12-07). The haptic music's rules still apply (`HapticCuePlayer`: the music glyph,
-    /// Low Power Mode, a hot phone, another app's audio); Reduce Motion has none.
+    /// Low Power Mode, a hot phone) but one: another app's audio or a call does not silence the
+    /// opening (owner, 2026-12-24, for the opening only). Reduce Motion has none.
     public static let splashHaptics = true
+    /// The opening's haptic engine is replaced this often when it fails: a call can refuse or reset
+    /// it. Once, as in the haptic music (`introHapticsEngineRestarts`): the opening lasts two seconds.
+    public static let splashHapticsEngineRestarts = 1
+    /// The wait before that: long enough for the haptic server to be back from a reset, short enough
+    /// that the burst, 0.55 s after the first frame, is still felt.
+    public static let splashHapticsRestartDelay: TimeInterval = 0.05
+    /// The opening's strengths. Owner, 2026-12-24: "haptics feel weak on that intro". A phone held
+    /// in the hand takes the edge off a short tap, and below about half strength little is left.
+    ///
+    /// The crackle: from clearly there to strong, and always under the burst.
+    public static let splashCrackleHapticIntensity: (from: Double, to: Double) = (0.55, 0.8)
+    /// The burst: the motor's full strength and, because a tap alone is over in an instant, a tail
+    /// that dies away within `body` seconds. Shorter is a click again; longer is heard as a buzz.
+    /// The length of the music's bass notes (`introHapticsBassDuration`). Duller than the grains.
+    public static let splashBurstHaptic: (intensity: Double, sharpness: Double, body: Double) = (1.0, 0.45, 0.06)
+    /// The mark lying down after it: about the crackle's middle, so it is noticed and stays an echo.
+    public static let splashSettleHaptic: (intensity: Double, sharpness: Double) = (0.65, 0.35)
     /// A splash that folds starts turning the corner this long after its first frame, against
     /// `splashHandoff`'s 0.3 s for the dive: iOS's fade from the launch screen to the first frame
     /// took 4 to 5 frames (0.13 to 0.17 s) in the simulator strips, and the turn starts slowly
@@ -220,17 +238,19 @@ public enum FixedChoices {
     /// one event and the dive as the next. The renderer swaps in here (it needs
     /// `splashRendererLead`), so this is never shorter than that. Fold and beat add 0.46 s.
     public static let splashFoldSettle: TimeInterval = 0.1
-    /// The fold lands as one crisp tap: strong and defined, but under the dive's peak, which is
-    /// the moment the app arrives.
-    public static let splashFoldHaptic: (intensity: Double, sharpness: Double) = (0.8, 0.7)
+    /// The fold lands as one crisp tap: nearly the full motor, a touch under the dive's peak, which
+    /// is the moment the app arrives. 0.8 until 2026-12-24 (owner: the opening felt weak).
+    public static let splashFoldHaptic: (intensity: Double, sharpness: Double) = (0.95, 0.7)
     /// The dive is felt as a build-up: this many taps from the camera's first movement to the
     /// opening clearing the screen, closer together each time (their times go as
     /// `(i / (n - 1))^spacing`, so the gaps shrink from about 0.15 s to 0.07 s, never under
     /// `hapticMinimumGap`), rising in strength and sharpness, the last and strongest one as the
     /// zoom completes. Then nothing: the intro's mark lands with its own tap a second later.
+    /// The strength rises in even steps from half: from 0.3 and by the square, the first half of the
+    /// dive was hardly felt (owner, 2026-12-24).
     public static let splashDiveHapticTaps = 7
     public static let splashDiveHapticSpacing: Double = 0.75
-    public static let splashDiveHapticIntensity: (from: Double, to: Double) = (0.3, 1.0)
+    public static let splashDiveHapticIntensity: (from: Double, to: Double) = (0.5, 1.0)
     public static let splashDiveHapticSharpness: (from: Double, to: Double) = (0.3, 0.9)
 
     // MARK: First run

@@ -292,6 +292,7 @@ Packages/PlainKit/Sources/ShellUI/TabSwipe.swift	bar swipe	name of a gesture in 
 Packages/PlainKit/Sources/ShellUI/TabSwipe.swift	no switcher	log reason, never shown
 Packages/PlainKit/Sources/ShellUI/TabsMenuTip.swift	Tips	test isolation folder name, never shown
 Packages/PlainKit/Sources/Soundtrack/HapticCompanionPlayer.swift	*	trace log lines, never shown
+Packages/PlainKit/Sources/Soundtrack/HapticCue.swift	*	cue names and reasons in the log line of a silent opening, never shown
 Packages/PlainKit/Sources/Soundtrack/HapticScore.swift	*	Core Haptics AHAP dictionary keys, never shown
 Packages/PlainKit/Sources/Soundtrack/SoundtrackPlayer.swift	*	trace log lines, never shown
 Packages/PlainKit/Sources/Soundtrack/SoundtrackSessionWatch.swift	*	trace log lines, never shown

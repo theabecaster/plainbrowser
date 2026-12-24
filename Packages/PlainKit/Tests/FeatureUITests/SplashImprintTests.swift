@@ -236,6 +236,15 @@ import UniformTypeIdentifiers
         }
         #expect(ups.count == grains.count && zip(ups, grains).allSatisfy { abs($0 - $1.time) <= tick }, "\(ups)")
         #expect(SplashHaptics.press().taps.map(\.time) == grains.map(\.time))
+        // The hand's scale is its own: the picture's curves are what they were before it had one.
+        let curves: [(t: Double, strain: Double, flinch: Double)] = [
+            (0.02, 0.038852, 0.251852), (0.1, 0.133289, 0.136508), (0.15, 0.264315, 0.385185), (0.2, 0.408501, 0.446984),
+            (0.25, 0.570147, 0.432593), (0.35, 0.958333, 0),
+        ]
+        for at in curves {
+            #expect(abs(SplashPress.strain(at: at.t) - at.strain) < 1e-6 && abs(SplashPress.flinch(at: at.t) - at.flinch) < 1e-6, "\(at.t)")
+        }
+        #expect(grains.map(\.intensity).min() == SplashPress.weakest && grains.map(\.intensity).max() == SplashPress.strongest)
         #expect(SplashPress.strain(at: 0) == 0 && (0.9 ... 1).contains(SplashPress.strain(at: SplashPress.length)))
     }
 
@@ -314,21 +323,29 @@ import UniformTypeIdentifiers
     /// The crackle, silence, the burst, the settle; then today's taps, in today's order and gaps.
     @Test func theCrackleThenTheBurstThenTodays() throws {
         let press = SplashHaptics.press().taps, burst = SplashHaptics.burst().taps
-        #expect(burst.count == 2)
+        #expect(burst.count == 2 && SplashHaptics.press().whole)
         #expect((0.04 ... 0.06).contains(burst[0].time - press.last!.time), "the hand hears the crackle stop")
         #expect(burst[0].time == SplashRise.burst && burst[1].time == SplashRise.duration, "on the picture's own times")
-        #expect(burst[0].intensity > press.map(\.intensity).max()! * 1.5 && burst[0].intensity > burst[1].intensity * 1.5)
+        // Strong enough for a hand that holds a phone, in the grains' own order, and under the burst,
+        // which alone has a body.
+        #expect(press.allSatisfy { (0.549 ... 0.801).contains($0.intensity) && $0.body == 0 })
+        for (a, b) in zip(zip(press, press.dropFirst()), zip(SplashPress.grains, SplashPress.grains.dropFirst())) {
+            #expect((a.0.intensity < a.1.intensity) == (b.0.intensity < b.1.intensity))
+        }
+        #expect(burst[0].intensity == 1 && burst[0].intensity > press.map(\.intensity).max()! * 1.2)
+        #expect((0.04 ... 0.07).contains(burst[0].body) && burst[1].body == 0)
+        #expect(burst[1].intensity > 0.5 && burst[0].intensity > burst[1].intensity * 1.5)
         #expect(burst[0].sharpness < press.map(\.sharpness).min()!)
         // The rest keeps the music's limits; the crackle alone is let off them.
         func moved(_ cue: HapticCue, by time: Double) -> [HapticCue.Tap] { cue.taps.map { var tap = $0; tap.time += time; return tap } }
         let starts = SplashPlan.starts(elapsed: 0.5, folds: true, rises: true), rise = try #require(starts.rise), fold = try #require(starts.fold)
         let after = HapticCue("after", taps: moved(SplashHaptics.burst(), by: rise) + moved(SplashHaptics.fold(), by: fold) + moved(SplashHaptics.dive(), by: starts.dive))
         #expect(after.taps.map(\.time) == after.taps.map(\.time).sorted() && after.keepsLimits())
-        // The old taps as 1.0 plays them: the fold's one, and the dive's seven from its own start.
+        // The old taps at 1.0's times, stronger since: the fold's one, and the dive's seven from its own start.
         let old = SplashHaptics.dive().taps
         #expect(SplashHaptics.fold().taps.count == 1 && abs(SplashHaptics.fold().taps[0].time - SplashFold.landTime) < 1e-9)
         let gaps = (0 ... 6).map { i in SplashTimeline.diveStart + (0.66 - SplashTimeline.diveStart) * pow(Double(i) / 6, 0.75) }
-        #expect(old.count == 7 && zip(old, gaps).allSatisfy { abs($0.time - $1) < 1e-9 } && old[0].intensity == 0.3 && old[6].intensity == 1)
+        #expect(old.count == 7 && zip(old, gaps).allSatisfy { abs($0.time - $1) < 1e-9 } && old[0].intensity == 0.5 && old[6].intensity == 1)
         #expect(SplashHaptics.press(slow: 6).taps.last!.time == press.last!.time * 6)
         #expect(SplashHaptics.burst(slow: 6).taps[0].time == SplashRise.burst * 6)
     }

@@ -35,7 +35,7 @@ nonisolated struct SplashPlan: Sendable, Equatable {
     /// not drawn in time mean no splash (or no fold) that launch.
     var firstFrameWait: Double
     /// The fold's and the dive's taps are asked for. `HapticCuePlayer` applies the rest of the
-    /// haptic music's rules (the music glyph, Low Power Mode, a hot phone, another app's audio).
+    /// rules (the music glyph, Low Power Mode, a hot phone); they play over other audio and in a call.
     var haptics: Bool
 
     /// - Parameters:

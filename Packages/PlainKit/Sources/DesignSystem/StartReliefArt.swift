@@ -323,7 +323,7 @@ package nonisolated enum StartReliefArt {
         let whole = bytes.withUnsafeBytes { all in
             var at = 0
             while at < count {
-                let wrote = write(file, all.baseAddress! + at, count - at)
+                let wrote = Darwin.write(file, all.baseAddress! + at, count - at)
                 if wrote < 0, errno == EINTR { continue }
                 guard wrote > 0 else { return false }
                 at += wrote

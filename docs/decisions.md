@@ -21168,3 +21168,31 @@ item was read, and a video over about eight minutes was prepared for minutes and
 - **No guess about slow sites.** Nothing happens without a Stop, and a Stop that WebKit can do asks for
   nothing. No private process id is read; the tests read one to end the right process.
 - Tests: `StopTests`.
+
+## Frameless: the frame opens (2026-12-24, frameless-motion)
+
+- **The idea.** The page is a picture in a paper frame. Going frameless, the frame's four sides fold
+  outward on hinges at the window's edges and are gone; on the way back they fold in and the bars
+  settle. The page itself never moves, scales or becomes a picture, and takes touches throughout.
+- **One number drives it,** 0 for the bars and 1 for frameless: the paper, the bars and the taps read
+  it, so it can be dragged, interrupted and turned round from where it is drawn.
+- **Metal, not Core Animation.** Stiff paper gives a little along its length before it turns. Flat
+  layers would crack at the corners; one small grid of points bends. It is built from the parts the
+  Passport card uses (`PaperMetal`), under the same one light, where flat paper is exactly the app's
+  flat paper color, with the app's own grain laid on the sheet.
+- **Its own thread.** The renderer and the main thread's `SpringDriver` each work out the same spring,
+  so a busy main thread delays the bars, not the paper.
+- **Nothing at rest.** The view is hidden and empty: no layer, thread or display link. The paper is made
+  off the main thread when the icon shows (`prepare`) and given back when it leaves (`discard`).
+- **Not ready is no wait.** A tap before the paper is made, or while another paper figure is on screen
+  (`PaperStage`: one at a time), moves the bars alone, with one tap felt.
+- **One fallback:** `Motion.playsPaper`. Reduce Motion, Low Power Mode or a hot phone gets the 0.2 s
+  crossfade and one tap.
+- **A change on every frame.** In the simulator the paper's display link falls silent when nothing else
+  on screen changes, so each frame of a move also changes the layer's opacity by a thousandth.
+- **No pipeline archive.** The first use after an install compiles the shaders; the splash's archive was
+  not to be shared while its own work was unmerged.
+- **The underside is barely seen.** A side hinged at the window's edge is edge-on, off the screen, before
+  its back faces the eye.
+- **Not proven:** the simulator says nothing about 120 Hz or how the taps feel.
+- Tests: `FrameFoldTests`.

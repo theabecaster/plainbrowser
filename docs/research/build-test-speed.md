@@ -202,7 +202,24 @@ The workflow measured above (one job per test shard and matrix row, started by a
 queue's `actions` host runs one command on one hosted Mac: `docs/testing.md`, "CI". The numbers of
 2.1 and 2.2 still say what to expect there.
 
-@@TIMES@@
+Measured that evening, in minutes (Xcode 27.2, iOS 27.2 simulators, 42 GB of disk free). The owner's
+other repository held most of the account's 5 Macs, so the wait is not GitHub's own.
+
+| Job | Wait for a Mac | Set up | Build | Tests | Result |
+|---|---|---|---|---|---|
+| `swift test`, one target of 16 tests, first job | 10.9 | 0.4 | 19.5 | 0.5 | passed |
+| The same, second job of the lane, one test file added | 6.6 | 1.7 | 2.0 with the tests, run twice | | the new test failed, as it should |
+| PlainKit on an iPhone 17 simulator, one target of 80 tests | 12.8 | 0.2 | 13.5, after 4.2 for the simulator | 4, and 5 for the second try | 78 passed, 1 failed twice |
+| `LaunchTests` (5 UI tests) on the iPhone 17 | 7.4 | 0.8 | 9, and 8.5 for the simulator | 14, and 12 for the second try | 4 passed, 1 failed twice |
+| All the server's Go tests | 6.6 | 0.4 for Go and Postgres | 4 with the tests | | one package failed |
+
+- **The same build took 9 to 19.5 minutes** on different hosted Macs.
+- **A cache of the build folders pays.** The package's build went from 9.0 minutes to 1.2 on the same
+  commit, for 21 s to load and 23 s to save (650 MB). GitHub gives a cache back only to the same
+  branch name or from `main`, so it helps a lane's second job, not its first.
+- **A UI test takes 1 to 2.5 minutes there.** Send a class or two, not a plan.
+- **An iPhone Duo simulator can be made there** (runtime `iOS-27-2-iPhone19-4`) and boots in 1.5
+  minutes. Device Hub cannot be driven, so it stays folded.
 
 ## 3. What changed
 

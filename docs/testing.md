@@ -467,14 +467,16 @@ git commit ...    # the job runs the commit it was queued with, never uncommitte
 The job waits here for one of 4 slots, runs the command on a fresh Mac, prints its output and ends
 with its exit status. `build/test`, `build/check` and `build/*.log` come back to
 `build/actions/<lane>/`.
-Every job builds from nothing.
+
+A lane's first job there builds everything (10 to 20 minutes), the next ones only what changed. Put a
+round's tests in one job, and send it when the line at the test Macs is longer than that.
 
 - **Good for:** package tests (`--swift`, `--package-ios`), builds, lint, the server's Go tests, and
   small UI runs on the iPhone 17 (`--only PlainUITests/<Class> --devices 17 --swift none`).
 - **Not for:** speed measurements, films and frame strips, Device Hub folds, signing, TestFlight, the
   phone, anything with a secret.
 - **A pass is a pass.** Check a failure once on a test Mac before it blocks a lane or is called a bug,
-  unless it is a compile error: the hosted Macs are slow (3 cores).
+  unless it is a compile error: the hosted Macs are slow (3 cores, 1 to 2.5 minutes a UI test).
 - **Exit 75: nothing ran** (no Mac within 15 minutes, or few API calls left). Queue it on a test Mac.
 - **Everything there is public:** the commit's files, the command, the log and the results. The queue
   refuses the lanes named in `PLAIN_ACTIONS_DENY` and any with "private" in its name.

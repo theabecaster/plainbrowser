@@ -172,8 +172,15 @@ final class LaunchSplashTests: XCTestCase {
 
     /// A touch while the mark comes up out of the paper ends the splash at once, before any fold.
     func testATouchDuringTheImprintEndsIt() {
+        // The relief is kept from one start to the next: a debug build takes most of a second to make it.
+        var app = launch(["-PlainTestStore", "-PlainResetStore"], splash: false)
+        XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 5))
+        app.terminate()
+        app = launch(["-PlainTestStore"])
+        _ = ending(app)
+        app.terminate()
         // Twenty times slower: the rise starts about 0.2 s after the first frame and lasts 4 s.
-        let app = launch(["-PlainSplashSlow", "20"])
+        app = launch(["-PlainTestStore", "-PlainSplashSlow", "20"])
         // Nothing on screen marks the rise's start.
         pause(1)
         app.tapInWindow(CGVector(dx: 0.5, dy: 0.5))

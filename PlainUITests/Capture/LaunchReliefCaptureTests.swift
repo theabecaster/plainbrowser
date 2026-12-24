@@ -8,7 +8,7 @@ final class LaunchReliefCaptureTests: XCTestCase {
     private var log: [String] = []
 
     private func film(_ name: String, _ app: XCUIApplication, _ arguments: [String], rests seconds: TimeInterval) {
-        app.launchArguments += ["-PlainSplash"] + arguments
+        app.launchArguments += ["-PlainSplash", "-PlainTestStore"] + arguments
         log.append(String(format: "%@ at=%.3f", name, Date().timeIntervalSince1970))
         app.launch()
         let report = app.descendants(matching: .any).matching(identifier: "plainLaunchSplash").firstMatch
@@ -41,6 +41,8 @@ final class LaunchReliefCaptureTests: XCTestCase {
     func testCaptureIcons() throws {
         try start()
         for icon in ["Dawn", "Night", "Coral", "Paper"] {
+            // Kept from here on, as from the moment a person picks the icon.
+            film("warm-\(icon)", .introSeen(), ["-PlainSplashIcon", icon], rests: 1)
             film("icon-\(icon)", .introSeen(), ["-PlainSplashIcon", icon], rests: 1)
             film("slow-\(icon)", .introSeen(), ["-PlainSplashIcon", icon, "-PlainSplashSlow", "6"], rests: 1)
         }

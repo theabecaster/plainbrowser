@@ -12661,8 +12661,8 @@
    "row": "Settings › About: Show Update Intro",
    "name": "Show Update Intro",
    "where": "Settings, About (Plain Dev only)",
-   "does": "replays this version's what's-new screen",
-   "shows": "in About only in Plain Dev, when this version has a what's-new screen; never in the app people install (by design)",
+   "does": "replays the newest what's-new screen",
+   "shows": "in About only in Plain Dev; never in the app people install (by design)",
    "article": ""
   },
   {

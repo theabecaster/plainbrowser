@@ -29,7 +29,7 @@ doc for its slides, eligibility and strings. Instances:
 
 ### Frameless (`frameless-2026-12`, sequence 4)
 
-One informational slide, closed by Done: the headline, the icon to look for, one line. For everyone who
+One informational slide, closed by Done: the headline, a small page that does it, one line. For everyone who
 finished the intro before it; it waits while VoiceOver or Switch Control runs, where the icon never comes
 up. Words approved by the owner, 2026-12-24.
 
@@ -37,6 +37,11 @@ up. Words approved by the owner, 2026-12-24.
 |---|---|---|
 | Headline | Just the *page* | Solo la *página* |
 | Line | Scroll down and tap the button in the corner: the clock and every control go away. Tap the bottom edge to bring them back. | Baja y toca el botón de la esquina: se van la hora y todos los controles. Toca el borde inferior para que vuelvan. |
+
+The picture (`FramelessDemo`) is the page with its clock and bar: the icon comes up and is pressed, the frame
+opens and only the page is left, a tap on the bottom edge brings the rest back, it rests and begins again
+(owner, 2026-12-24). The app's own frame, glyphs and paper; lines for text. It runs only while on screen and
+Plain is in front. Reduce Motion: the page alone, still.
 
 Tests: `UpdateIntrosHistoryTests` (`FeatureUITests`), `UpdateIntroTests/testFramelessDoneEndsInTheSearch`.
 

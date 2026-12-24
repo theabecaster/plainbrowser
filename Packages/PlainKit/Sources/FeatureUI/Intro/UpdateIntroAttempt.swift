@@ -476,13 +476,16 @@ public nonisolated enum UpdateIntroReplay {
 
     /// Whether the row shows: Plain Dev (the `.dev` bundle id) or a Debug build, with an intro.
     public static var isAvailable: Bool {
-        guard UpdateIntros.current != nil else { return false }
+        guard intro != nil else { return false }
         #if DEBUG
         return true
         #else
         return Bundle.main.bundleIdentifier?.hasSuffix(".dev") == true
         #endif
     }
+
+    /// The intro due next, or the newest once all were seen: the owner looks at one more than once.
+    public static var intro: UpdateIntro? { UpdateIntros.current ?? UpdateIntros.declared.last }
 
     public static func request() {
         NotificationCenter.default.post(name: requested, object: nil)

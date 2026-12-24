@@ -3,7 +3,7 @@ import DesignSystem
 import SwiftUI
 
 // The update intro for hiding the controls (docs/research/frameless-plan.md). Informational: the
-// headline, the button to look for, and one line. Done is the way out.
+// headline, a small page that does it (`FramelessDemo`), and one line. Done is the way out.
 
 /// The phone's step: near the window, scrolling where it can't fit, like Packages'.
 struct FramelessStep: View {
@@ -28,8 +28,10 @@ struct FramelessStep: View {
         FramelessHeading()
             .padding(.top, 10)
             .entrance(1)
-        FramelessPicture()
-            .padding(.vertical, 28)
+        FramelessDemo()
+            .layoutPriority(1)
+            .padding(.top, 24)
+            .padding(.bottom, 14)
             .entrance(2)
         FramelessLine()
             .entrance(3)
@@ -51,21 +53,6 @@ struct FramelessLine: View {
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: 360)
             .padding(.top, 14)
-    }
-}
-
-/// The button to look for (`FramelessButton`), larger, on the intro's paper.
-struct FramelessPicture: View {
-    var body: some View {
-        Image(systemName: Glyph.frameless.rawValue)
-            .font(.system(size: 40, weight: .medium))
-            .foregroundStyle(Color(uiColor: Palette.ink))
-            .frame(width: 104, height: 104)
-            .background {
-                Circle().fill(Color(uiColor: Palette.paperCard))
-                    .overlay { Circle().strokeBorder(Color(uiColor: Palette.paperHairline), lineWidth: 0.5) }
-            }
-            .accessibilityHidden(true)
     }
 }
 #endif

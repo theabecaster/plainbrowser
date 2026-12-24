@@ -387,7 +387,7 @@ struct IntroStepPicture: View {
             PackagesDemo(model: model)
                 .entrance(2)
         case .frameless:
-            FramelessPicture()
+            FramelessDemo()
                 .entrance(2)
         }
     }

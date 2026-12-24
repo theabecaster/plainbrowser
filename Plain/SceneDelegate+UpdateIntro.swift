@@ -237,7 +237,7 @@ extension SceneDelegate: UpdateIntroHost {
     // MARK: Replay (Plain Dev and Debug)
 
     /// Settings > About's "Show Update Intro": the window in front closes its sheets and shows
-    /// the current update intro now.
+    /// the update intro due next, or the newest, now.
     func observeUpdateIntroReplay(in windowScene: UIWindowScene) {
         guard UpdateIntroReplay.isAvailable, replayObserver == nil else { return }
         replayObserver = NotificationCenter.default.addObserver(
@@ -245,7 +245,7 @@ extension SceneDelegate: UpdateIntroHost {
         ) { [weak self, weak windowScene] _ in
             MainActor.assumeIsolated {
                 guard let self, let windowScene, windowScene.activationState == .foregroundActive,
-                      let current = UpdateIntros.current, let browser = self.browser else { return }
+                      let current = UpdateIntroReplay.intro, let browser = self.browser else { return }
                 // The keyboard draws above every window: a focused field gives it up first.
                 let show = {
                     browser.view.window?.endEditing(true)

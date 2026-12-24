@@ -26,10 +26,17 @@ extension FixedChoices {
     public static let framelessFoldPress: Double = 0.2
     /// The way in is over for the hand here: the last side has left the screen.
     public static let framelessFoldClears: Double = 0.86
-    /// The paper lets go: low and soft, as private's sheet does.
-    public static let framelessHapticLift = 0.4
-    /// The last side clears the screen: crisp and light, an end and not a knock.
-    public static let framelessHapticClear = 0.5
-    /// The way back's one tap: the frame lies down, softer than anything that answers a button.
-    public static let framelessHapticLand = 0.6
+    /// The frame's strengths. Owner, 2026-12-24: too weak. They were soft taps at 0.4 to 0.6, and a phone
+    /// held for reading takes the edge off a tap: below about half strength little is left, and the soft
+    /// generator is the dullest of all. So a firmer style and most of its strength.
+    ///
+    /// The paper lets go: the medium generator, a push and not a click. Above a gesture's threshold
+    /// (0.7), which answers a finger that is still down.
+    public static let framelessHapticLift = 0.85
+    /// The last side clears the screen: the rigid generator, whose edge tells it from the lift. As strong
+    /// as the lift, since a crisp tap alone is over in an instant.
+    public static let framelessHapticClear = 0.9
+    /// The way back's one tap, the frame lying down: medium at its full strength, because it has to say
+    /// alone what the way in says in two.
+    public static let framelessHapticLand = 1.0
 }

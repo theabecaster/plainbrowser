@@ -100,14 +100,14 @@ nonisolated enum FrameFold {
 
     // MARK: Felt
 
-    /// In: a soft lift as the first side lets go, a crisp end as the last one clears the screen. Back:
-    /// one soft landing. The moments are the motion's own; one it has behind it is not played.
+    /// In: a full lift as the first side lets go, a crisp end as the last one clears the screen. Back:
+    /// one full landing. The moments are the motion's own; one it has behind it is not played.
     @MainActor static func figure(for move: Move) -> HapticFigure? {
         guard abs(move.to - move.from) > FixedChoices.paperHapticsMinimumWay else { return nil }
         let moments: [(Double, HapticFigure.Style, Double)] = move.to > move.from
-            ? [(FixedChoices.framelessFoldLifts, .soft, FixedChoices.framelessHapticLift),
+            ? [(FixedChoices.framelessFoldLifts, .medium, FixedChoices.framelessHapticLift),
                (FixedChoices.framelessFoldClears, .rigid, FixedChoices.framelessHapticClear)]
-            : [(FixedChoices.framelessFoldLifts, .soft, FixedChoices.framelessHapticLand)]
+            : [(FixedChoices.framelessFoldLifts, .medium, FixedChoices.framelessHapticLand)]
         return HapticFigure(move.to > move.from ? "framelessIn" : "framelessBack", taps: moments.compactMap { at, style, intensity in
             // A press has brought the paper to its lift already: the tap that lets it go is that moment.
             let isPressed = move.to > move.from && at <= move.from && move.from <= FixedChoices.framelessFoldPressed
@@ -118,7 +118,7 @@ nonisolated enum FrameFold {
     /// Where nothing folds (Reduce Motion, Low Power Mode, a hot phone): the one tap that says it.
     @MainActor static func crossfadeFigure(in entering: Bool) -> HapticFigure {
         HapticFigure(entering ? "framelessIn" : "framelessBack", taps: [
-            .init(time: 0, style: .soft, intensity: entering ? FixedChoices.framelessHapticLift : FixedChoices.framelessHapticLand),
+            .init(time: 0, style: .medium, intensity: entering ? FixedChoices.framelessHapticLift : FixedChoices.framelessHapticLand),
         ])
     }
 }

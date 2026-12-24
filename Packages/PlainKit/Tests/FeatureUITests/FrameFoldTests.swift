@@ -95,8 +95,8 @@ import Testing
     @Test func theFiguresKeepTheLimits() throws {
         let into = try #require(FrameFold.figure(for: move(to: 1))), back = try #require(FrameFold.figure(for: move(from: 1, to: 0)))
         #expect(into.keepsLimits() && back.keepsLimits())
-        #expect(into.taps.map(\.style) == [.soft, .rigid])
-        #expect(back.taps.map(\.style) == [.soft])
+        #expect(into.taps.map(\.style) == [.medium, .rigid])
+        #expect(back.taps.map(\.style) == [.medium])
         for figure in [FrameFold.crossfadeFigure(in: true), FrameFold.crossfadeFigure(in: false)] {
             #expect(figure.taps.count == 1 && figure.keepsLimits())
         }

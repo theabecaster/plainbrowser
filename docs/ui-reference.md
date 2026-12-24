@@ -398,6 +398,9 @@ Every text field's Return says what it does and does it, as iOS users expect:
 - Frameless leaves only the page: no bar, sidebar, status items or home indicator. A load on the same site
   shows a thin line at the top edge.
 - A tap on the bottom 44 pt brings everything back; Escape does the same on a keyboard.
+- Felt clearly while reading, on the frame's own moments: a full tap and a crisp one on the way in, one
+  full tap on the way back (medium 0.85, rigid 0.9; medium 1.0). Owner, 2026-12-24: the soft taps before
+  them were too weak in the hand.
 - The words: "Hide Controls" (the icon, for VoiceOver's rotor and the large content viewer) and "Tap the
   bottom edge to show controls" (the hint, Plain's one toast with an ×, until the edge was used once).
 

@@ -76,7 +76,7 @@ public final class FrameFoldView: UIView, PaperFigure {
     /// with `move` or `hold`, or `pressCancelled` if it was no tap: the sides slide out again.
     public func pressBegan() {
         guard Motion.playsPaper, window != nil, !isMoving else { return }
-        haptics.prepare([.soft, .rigid], in: self)
+        haptics.prepare([.medium, .rigid], in: self)
         currentMove = nil
         guard progress == 0 else {
             _ = draw(.held(Double(progress)))

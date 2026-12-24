@@ -339,8 +339,8 @@ The rules are `docs/ui-reference.md`, "Haptics". For motion, in short:
 | System controls (menus, swipe actions, pickers, toggles) | theirs; never a second |
 | Private's fold, in | a soft low tap as the sheet starts to turn, a crisp one as the crease lands (`PaperHaptics`) |
 | Private's fold, out | the crisp tap as the crease opens, the soft one as the sheet lies flat |
-| The frame opens, into frameless mode | a soft tap as the first side lets go, a light crisp one as the last side clears the screen (`FrameFold.figure`) |
-| The frame closes | one soft tap as the sides lie flat |
+| The frame opens, into frameless mode | a full tap as the first side lets go, a crisp one as the last side clears the screen (`FrameFold.figure`) |
+| The frame closes | one full tap as the sides lie flat |
 | Another profile's cards turn in | `selection`, once, as the turn passes its middle |
 
 Never decorative: no haptic for a crossfade, a scroll, a symbol effect or a list insert.

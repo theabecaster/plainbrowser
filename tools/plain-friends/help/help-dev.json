@@ -16134,6 +16134,28 @@
    ]
   },
   {
+   "build": 2612241138,
+   "order": 2612241138,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "messages",
+     "text": "On an upright iPhone, the keyboard now slides away as a photo or video opens. It comes back with your text and cursor as you left them."
+    },
+    {
+     "kind": "Fixed",
+     "article": "messages",
+     "text": "Closing a playing video no longer jumps back to its first picture."
+    },
+    {
+     "kind": "Fixed",
+     "article": "messages",
+     "text": "With your iPhone on its side, the messages no longer vanish as the keyboard comes up."
+    }
+   ]
+  },
+  {
    "build": 0,
    "order": 0,
    "version": "1.1.0",

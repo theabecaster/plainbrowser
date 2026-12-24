@@ -84,7 +84,6 @@ extension BrowserViewController {
     /// other one is made of paper too. One copy laid out a turn, the pictures off the main thread.
     func prepareImprints() {
         guard EmptyTabView.imprintPlays, view.window != nil else { return }
-        guard !launchUI.imprintsWait else { return launchUI.imprintsAsked = true }
         let shown = showsPrivateMode
         prepareImprint(private: shown)
         RunLoop.main.perform(inModes: [.default]) { [weak self] in

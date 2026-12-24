@@ -313,10 +313,12 @@ extension BrowserViewController {
         ui.movesPageTop = chromeOnTop && (ui.insetsEdge ? (pageScrollView?.contentOffset.y ?? 1) <= 0.5 : ui.movesPageTop)
         ui.owesOffer = reason == .origin || reason == .field
         TestIsolation.note("framelessEnded.\(reason)")
-        updateFramelessSystemBars()
         insetFramelessEdgeIfSettled()
         if animated { coverForFrameless(showsSamePage: [.edge, .escape, .bar, .screen, .field].contains(reason)) }
         layOutPageForFrameless(now: animated)
+        // After the column is back: asked before it, the clock shows for a moment where a window without
+        // one has it.
+        updateFramelessSystemBars()
         guard animated else { return completeFramelessReturn() }
         if Motion.playsPaper, ui.fold.progress > 0 {
             takeBar(to: ChromeRest.expanded.progress)

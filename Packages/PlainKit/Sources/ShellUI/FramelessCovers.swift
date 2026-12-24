@@ -63,14 +63,16 @@ final class FramelessCovers {
         if entering {
             margin = nil
         } else {
-            let ground = UIView(frame: column.bounds)
+            // Over the system's bar, which is there at once; the paper's top and bottom sides show past it.
+            let ground = UIView(frame: column.bounds.insetBy(dx: 0, dy: CGFloat(FixedChoices.framelessFoldWidths.upperBound)))
+            ground.clipsToBounds = true
+            column.addSubview(ground)
             ground.backgroundColor = pageColor
             // The old lines' ends go with the old page's picture.
             if page != nil, !turnsRound, let ends = window.resizableSnapshotView(from: inWindow, afterScreenUpdates: false, withCapInsets: .zero) {
-                ends.frame = ground.bounds
+                ends.frame = ground.convert(column.bounds, from: column)
                 ground.addSubview(ends)
             }
-            column.addSubview(ground)
             margin = ground
         }
         // The way in may have left it slid or faded.

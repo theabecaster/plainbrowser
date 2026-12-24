@@ -441,6 +441,7 @@ final class TabGalleryViewTests: XCTestCase {
         let opening = run(from: .page)
         XCTAssertTrue(gallery.bottomBar.isHeld)
         opening.run()
+        // The interval of a bounded poll: the first moved frame has no event to await.
         for _ in 0..<300 where gallery.bottomBar.isHeld { try await Task.sleep(for: .milliseconds(5)) }
         XCTAssertFalse(gallery.bottomBar.isHeld)
         XCTAssertNil(ended, "drawn while the page still moves")

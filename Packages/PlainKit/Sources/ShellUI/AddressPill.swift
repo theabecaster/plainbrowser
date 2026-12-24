@@ -2522,7 +2522,10 @@ final class AddressPill: UIView {
             hostLabel.alpha = editing ? 0 : 1
             textField.alpha = editing ? 1 : 0
         }
-        textField.isUserInteractionEnabled = editing
+        // Turned off, UIKit ends the field's editing there and then, about 20 ms of keyboard work on a
+        // phone: a field that still has the keyboard waits (`fieldDidEndEditing`), so the sheet's close
+        // is on its way first.
+        if editing || !textField.isFirstResponder { textField.isUserInteractionEnabled = editing }
         progressBar.isHidden = editing
         if !editing, leavingHostRoom != nil {
             leavingHostRoom = nil
@@ -2533,6 +2536,11 @@ final class AddressPill: UIView {
         applyGlyphFades()
         // At once, with the host: the field takes the pill's whole width.
         updateLeadingGlyphs(animated: false)
+    }
+
+    /// The keyboard has let go of the field: the resting pill takes the touches.
+    func fieldDidEndEditing() {
+        textField.isUserInteractionEnabled = isEditing
     }
 
     // MARK: Compact (the skinny bar)

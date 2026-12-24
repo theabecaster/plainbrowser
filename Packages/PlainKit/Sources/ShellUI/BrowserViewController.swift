@@ -1282,6 +1282,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         updateFieldAccessory()
         updateStartForTyping(query: "")
         applyEditingLayout(false, animated: true)
+        pill.fieldDidEndEditing()
         claimKeyFocusIfFree()
     }
 
@@ -1711,8 +1712,10 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         }
         tab.load(url)
         displayAddress(url, notSecure: false)
-        pill.textField.text = url.absoluteString
         if isEditingAddress { endEditing() }
+        // Once the keyboard has let go of the field: in an open one it works the new text over first,
+        // 20 to 35 ms on a phone.
+        pill.textField.text = url.absoluteString
     }
 
     // MARK: Buttons

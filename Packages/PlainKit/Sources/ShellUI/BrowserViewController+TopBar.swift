@@ -950,13 +950,14 @@ extension BrowserViewController {
         let bandBottom = geometry.pageObscuredTop(reading: driver, strip: strip)
         // Frameless takes the band, the host and the strip off the top as one piece.
         let lift = bandBottom * top.away
+        let bandLift = lift + CGFloat(FixedChoices.framelessBandClearance) * top.away
         defer {
             pushPageTop(by: bandBottom - lift - (top.pageObscuredTop ?? 0))
             followBandWithPages(bandBottom - lift, geometry: geometry)
         }
         top.band.apply(
-            progress: reading, translation: geometry.bandTranslation(reading: driver, strip: strip) - lift,
-            pillSize: pill.drawnSize, pillCenterOffset: pillCenter - geometry.hostCenterY - lift,
+            progress: reading, translation: geometry.bandTranslation(reading: driver, strip: strip) - bandLift,
+            pillSize: pill.drawnSize, pillCenterOffset: pillCenter - geometry.hostCenterY - bandLift,
             pillText: (CGPoint(x: text.offset.x * pillMove.scale, y: text.offset.y * pillMove.scale), text.fontSize)
         )
         guard let stripView = duo.strip?.view else { return }

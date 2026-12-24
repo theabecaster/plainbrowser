@@ -195,6 +195,7 @@
         "GalleryFeelCaptureTests",
         "StartReliefCaptureTests",
         "StartReliefTests",
+        "SwitcherBarCaptureTests",
         "TabCloseCaptureTests",
         "TabCloseTests",
         "BarWhilePageSettlesTests",

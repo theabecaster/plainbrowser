@@ -100,7 +100,8 @@ extension BrowserViewController {
     /// screen in the same turn, not at the next look, and without a fade.
     func inAppNoticeScreenChanged() {
         let ui = inAppNoticeUI
-        if showsPrivateContent || view.window?.traitCollection.sceneCaptureState == .active { dropLeavingInAppNotices() }
+        // Asked as the scene comes forward too, before the view is made: never the one to make it.
+        if showsPrivateContent || viewIfLoaded?.window?.traitCollection.sceneCaptureState == .active { dropLeavingInAppNotices() }
         guard ui.card != nil, ui.form == .full, let notice = ui.queue.shown, inAppNoticeForm(notice) != .full else { return }
         leaveInAppNotice(.atOnce, why: "screen")
     }

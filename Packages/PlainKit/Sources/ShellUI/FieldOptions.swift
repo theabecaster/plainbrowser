@@ -22,42 +22,68 @@ final class FieldOptions: UIView {
     static let most = 2
     static let size = CGSize(width: CGFloat(most) * Metrics.tapTarget, height: Metrics.tapTarget)
 
-    let copyLink = FieldOptionButton(face: Face(symbol: "link", isAccent: true))
-    let clearText = FieldOptionButton(face: Face(symbol: "xmark.circle.fill"))
-    let browse = FieldOptionButton(face: Face(symbol: "binoculars"), turnsOn: true)
-    let mic = FieldOptionButton(face: Face(symbol: "mic"), turnsOn: true)
+    var copyLink: FieldOptionButton { button(.copy) }
+    var clearText: FieldOptionButton { button(.clear) }
+    var browse: FieldOptionButton { button(.browse) }
+    var mic: FieldOptionButton { button(.mic) }
+    /// Each is made the first time it is asked for: one that the launch's first frame doesn't show
+    /// would only hold that frame up. `makeTheRest` has them all there before anyone can tap.
+    private var made: [Option: FieldOptionButton] = [:]
+    /// Gives a new button its name and what it does (`AddressPill`).
+    private let setUp: (Option, FieldOptionButton) -> Void
     /// What shows, from the trailing end inward.
     private(set) var shown: [Option] = []
     /// The field's height: the discs keep the same room inside its round end at every height.
     var fieldHeight: CGFloat = Metrics.tapTarget {
         didSet {
             guard fieldHeight != oldValue else { return }
-            for option in Option.allCases { button(option).fieldHeight = fieldHeight }
+            for button in made.values { button.fieldHeight = fieldHeight }
         }
     }
     /// The room the options take from the field's text.
     var room: CGFloat { CGFloat(shown.count) * Metrics.tapTarget }
 
-    init() {
+    init(setUp: @escaping (Option, FieldOptionButton) -> Void = { _, _ in }) {
+        self.setUp = setUp
         super.init(frame: CGRect(origin: .zero, size: Self.size))
-        for option in Option.allCases {
-            let button = button(option)
-            button.frame.size = CGSize(width: Metrics.tapTarget, height: Metrics.tapTarget)
-            Self.setInk(button, shown: false)
-            addSubview(button)
-        }
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
     func button(_ option: Option) -> FieldOptionButton {
-        switch option {
-        case .copy: copyLink
-        case .clear: clearText
-        case .browse: browse
-        case .mic: mic
+        made[option] ?? make(option)
+    }
+
+    /// The button if it is there already: one that was never made has nothing to turn off.
+    func madeButton(_ option: Option) -> FieldOptionButton? { made[option] }
+
+    private func make(_ option: Option) -> FieldOptionButton {
+        let button = switch option {
+        case .copy: FieldOptionButton(face: Face(symbol: "link", isAccent: true))
+        case .clear: FieldOptionButton(face: Face(symbol: "xmark.circle.fill"))
+        case .browse: FieldOptionButton(face: Face(symbol: "binoculars"), turnsOn: true)
+        case .mic: FieldOptionButton(face: Face(symbol: "mic"), turnsOn: true)
         }
+        made[option] = button
+        // Whole at once, also when it is first asked for inside an animation.
+        UIView.performWithoutAnimation {
+            button.frame.size = CGSize(width: Metrics.tapTarget, height: Metrics.tapTarget)
+            button.fieldHeight = fieldHeight
+            button.isUserInteractionEnabled = false
+            Self.setInk(button, shown: false)
+            setUp(option, button)
+            addSubview(button)
+            button.layoutIfNeeded()
+        }
+        return button
+    }
+
+    /// Makes the buttons that are still missing, one a turn of the main thread.
+    func makeTheRest() {
+        guard let next = Option.allCases.first(where: { made[$0] == nil }) else { return }
+        _ = button(next)
+        DispatchQueue.main.async { [weak self] in self?.makeTheRest() }
     }
 
     /// Only a button that is seen takes a touch, where it is seen: during a change one that is
@@ -106,7 +132,8 @@ final class FieldOptions: UIView {
         let arriving = next.filter { !shown.contains($0) }
         let sliding = next.enumerated().filter { shown.contains($0.element) && button($0.element).center != center(at: $0.offset) }
         shown = next
-        for option in Option.allCases { button(option).isUserInteractionEnabled = next.contains(option) }
+        arriving.forEach { _ = button($0) }
+        for (option, button) in made { button.isUserInteractionEnabled = next.contains(option) }
         let place = {
             for (offset, option) in sliding { self.button(option).center = self.center(at: offset) }
         }

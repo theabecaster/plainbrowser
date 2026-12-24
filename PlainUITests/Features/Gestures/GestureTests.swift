@@ -120,6 +120,20 @@ final class GestureTests: XCTestCase {
         XCTAssertEqual(app.noted("keysClaimedByPage"), 1, "the page did not take the keys")
     }
 
+    /// A keyboard connected before Plain starts: the last tab's page has the keys as soon as it is
+    /// there, with nothing touched. The app looks for a keyboard only after its first frame.
+    func testAKeyboardConnectedBeforeTheLaunchGivesTheLastPageTheKeys() throws {
+        let first = try launch(["-PlainTestStore", "-PlainResetStore"])
+        first.go(to: server.address("/tally"), heading: "Key Count Two")
+        first.terminateKeepingLastTab()
+
+        let app = XCUIApplication.isolated()
+        app.launchArguments += ["-PlainTestStore", "-PlainTestHardwareKeyboard"]
+        app.launch()
+        XCTAssertTrue(app.webViews.staticTexts["Key Count Two"].waitFor(timeout: 10), "the last tab did not come back")
+        XCTAssertTrue(app.waitForNote("keysClaimedByPage", after: 0, timeout: 5), "the page did not take the keys")
+    }
+
     /// The same keyboard while an address is typed: the field keeps the keys and what was typed.
     func testAKeyboardConnectedWhileTypingLeavesTheFieldTheKeys() throws {
         let app = try launch(["-PlainTestKeyboardConnects"])

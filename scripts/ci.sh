@@ -130,6 +130,10 @@ jq -r 'def t: sub("\\.[0-9]+"; "") | fromdateiso8601;
   def s($n): [.steps[]? | select(.name == $n and .completed_at != null and .started_at != null)][0] | if . then (.completed_at | t) - (.started_at | t) else 0 end;
   "ci: waited for a Mac \((.started_at | t) - (.created_at | t))s, set up \(((.completed_at | t) - (.started_at | t)) - s("Command") - s("Results"))s, command \(s("Command"))s, results \(s("Results"))s"' <<<$job >&2 2>/dev/null
 [[ -f $out/output.log ]] && say "results in $out"
+# The lane's builds of its earlier jobs: the newest is the one its next job starts from.
+for id in $(actions "caches?ref=refs/heads/$branch&sort=created_at&direction=desc" -q '.actions_caches[1:][].id' 2>/dev/null); do
+  actions caches/$id -X DELETE >/dev/null 2>&1
+done
 if [[ $result == success && $rc == 0 ]]; then
   drop_branch $branch $commit
   actions runs/$run -X DELETE >/dev/null 2>&1 || say "could not delete the run; the next job does"

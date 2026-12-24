@@ -213,7 +213,9 @@ extension BrowserViewController {
             // Reduce Motion: the sheet crossfades to its place instead of growing.
             let crossfade = ui.crossfades
             ui.driver.jump(to: target)
-            Motion.crossfade(view, changes: { self.applyFocusProgress(target) }, completion: {
+            // At once inside the fade: a transition animates what its changes move, and the sheet
+            // rode up after all.
+            Motion.crossfade(view, changes: { UIView.performWithoutAnimation { self.applyFocusProgress(target) } }, completion: {
                 guard crossfade == ui.crossfades else { return }
                 finish()
             })
@@ -448,7 +450,7 @@ extension BrowserViewController {
         #endif
         sheet.setProgress(p)
         launchUI.frost.alpha = p
-        pill.setFocusProgress(p)
+        pill.setFocusProgress(p, moving: moving)
         pill.alpha = 1
         pill.isCompact = false
         let barAlpha = SearchSheetGeometry.barAlpha(progress: p)
@@ -467,7 +469,7 @@ extension BrowserViewController {
             // The bar's buttons ride up with the sheet and fade (Arc Search).
             buttonBar.transform = CGAffineTransform(translationX: 0, y: -ui.travel * p)
             buttonBar.alpha = barAlpha
-            pill.grabber.setFade(barAlpha)
+            pill.grabber.setFade(SearchSheetGeometry.handles(progress: p).bar)
         }
     }
 

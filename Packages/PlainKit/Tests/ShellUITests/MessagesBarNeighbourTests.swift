@@ -12,7 +12,7 @@ import UIKit
 /// 2026-12-22): at every point of the open and close it has its neighbours' alpha, place in the
 /// row and layer, and nothing else in the window offers Messages.
 @MainActor
-@Suite(.serialized)
+@Suite(.serialized, .ownMessages)
 struct MessagesBarNeighbourTests {
     @Test(arguments: [
         CGSize(width: 375, height: 667), CGSize(width: 402, height: 874), CGSize(width: 440, height: 956),

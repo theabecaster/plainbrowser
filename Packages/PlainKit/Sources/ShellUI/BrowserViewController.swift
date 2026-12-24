@@ -388,6 +388,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // What is open at the side is one state: the bar's Messages button and Messages'
         // full-screen surface are drawn from it whenever it changes.
         sidePaneUI.onChange = { [weak self] in self?.sideRequestDidChange() }
+        messagesUI.viewer.onCoverChange = { [weak self] in self?.updateWhichMessagesShows() }
         // A mention row's tap waiting for the window takes its mark in the turn it is ready.
         messagesUI.onZoomEnd = { [weak self] in self?.noteCommentMentionReadiness() }
         installGestures()
@@ -878,9 +879,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // The phone bar: two capsules at the bottom row's ends, the pill between them.
         buttonBar.setSplit((onTop || singleRow) && hasBar)
         buttonBar.setBare(onTop && hasBar)
+        arrangeTopBar()
         updateSingleRowPillInsets()
-        // Only the phone bar's pill is narrow enough to need its fitting rules.
-        pill.fitsNarrowRow = usesSingleRow
         buttonBar.keepsDimmedGlyphReadable = usesSingleRow
         buttonBar.setBesidePill(beside)
         if singleRow, !open {
@@ -1656,6 +1656,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // Editing is a mode: the bar's controls and gestures follow the rules for it, and the start
         // screen's button and shortcuts step aside for the field.
         isApplyingEditingLayout = true
+        if editing { pill.willOpen() }
         updateButtons()
         isApplyingEditingLayout = false
         tabsUI.start.isSearchFieldActive = editing

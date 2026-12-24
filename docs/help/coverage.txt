@@ -278,7 +278,10 @@ control Messages: the interface | Send - a chat works as in any messaging app; n
 control Messages: the interface | + = photos-files
 control Messages: the interface | Paste and a drop = photos-files
 control Messages: the interface | Tray = photos-files
-control Messages: the interface | Upload ring on a photo, video or file = photos-files
+control Messages: the interface | Sending bar under a photo, video or file = photos-files
+control Messages: the interface | "Waiting to send" = photos-files
+control Messages: the interface | The row of an upload that ended above a newer message = photos-files
+control Messages: the interface | × on a photo, video or file on its way = photos-files
 control Messages: the interface | "↓ Tap to load" on a photo or video, "↓" before a file's siz = photos-files
 control Messages: the interface | "No longer available" = photos-files
 control Messages: the interface | A stack of photos = photos-files

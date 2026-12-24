@@ -1091,7 +1091,7 @@ final class MediaViewerPage: UICollectionViewCell, UIScrollViewDelegate {
         let video = item.media.kind == .video
         playButton.isHidden = !video || item.media.file == nil
         imageView.accessibilityLabel = "\(video ? MessagesWording.video : MessagesWording.photo), \(item.sender)"
-        let key = ChatMediaPictures.key(item.media)
+        let key = ChatMediaPictures.key(item.media) + (item.media.file?.lastPathComponent ?? "")
         if !(pictures.mayStart?(item.media.id) ?? true) {
             pictures.invalidateTickets(for: item.media.id)
             clearCovered()

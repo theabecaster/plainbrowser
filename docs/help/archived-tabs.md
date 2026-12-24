@@ -9,13 +9,13 @@ kind: howto
 since: 2612091530
 changed: {}
 ---
-Tabs you haven't opened in a day move to the archive (you can pick a longer time). Touch and hold More (Tabs on iPad and the unfolded Duo), then Archived Tabs, and tap one to open it again.
+Tabs you haven't opened in a week move to the archive (you can change that). Touch and hold More (Tabs on iPad and the unfolded Duo), then Archived Tabs, and tap one to open it again.
 
 They're also in the tab switcher's More. Archived tabs are deleted after 30 days. To change when tabs move, or turn it off: Settings › Archive Tabs.
 
 On a new tab's start screen, tap Archive. After tabs move, the tab switcher says how many, like 3 tabs archived, with Show. In the archive, type in Search Archive; touch and hold a row for Open, Copy Link or Delete, or swipe it left to Delete.
 <!-- es -->
-Las pestañas que no abres en un día pasan al archivo. Mantén pulsado More (Tabs en iPad y en el Duo abierto) y toca Archived Tabs para recuperarlas. En la pantalla de inicio toca Archive. En el archivo, escribe en Search Archive para buscar; mantén pulsada una fila para Open, Copy Link o Delete.
+Las pestañas que no abres en una semana pasan al archivo. Mantén pulsado More (Tabs en iPad y en el Duo abierto) y toca Archived Tabs para recuperarlas. En la pantalla de inicio toca Archive. En el archivo, escribe en Search Archive para buscar; mantén pulsada una fila para Open, Copy Link o Delete.
 
 También están en el More del selector de pestañas. Las pestañas archivadas se borran a los 30 días. Para cambiar cuándo se archivan, o apagarlo: Settings › Archive Tabs.
 

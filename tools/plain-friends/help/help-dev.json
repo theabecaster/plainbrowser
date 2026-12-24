@@ -15966,6 +15966,11 @@
      "kind": "Fixed",
      "article": "messages",
      "text": "A video still being made ready when you leave Plain goes on when you are back."
+    },
+    {
+     "kind": "Fixed",
+     "article": "messages",
+     "text": "A photo picked and left unsent for a day still sends."
     }
    ]
   }

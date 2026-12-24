@@ -176,7 +176,7 @@ review new reasons by hand against Apple's list.
 
 | Target | Required-reason APIs and reasons |
 |---|---|
-| Plain | UserDefaults `CA92.1`; File timestamp `C617.1` (own and App Group files), `3B52.1` (a file picked for import); System boot time `35F9.1` (the intro music's clock, Nearby's timers); Active keyboards `54BD.1` (the reaction field opens the emoji keyboard, 2026-12-19) |
+| Plain | UserDefaults `CA92.1`; File timestamp `C617.1` (own and App Group files), `3B52.1` (a file picked for import); System boot time `35F9.1` (the intro music's clock, Nearby's timers); Active keyboards `54BD.1` (the reaction field opens the emoji keyboard, 2026-12-19); Disk space `E174.1` (room for an open chat's large videos before they load by themselves, 2026-12-24) |
 | PlainNotifications | UserDefaults `CA92.1`; File timestamp `C617.1` |
 | PlainShare | UserDefaults `CA92.1`; File timestamp `C617.1` |
 | PlainWidgets | UserDefaults `CA92.1` |

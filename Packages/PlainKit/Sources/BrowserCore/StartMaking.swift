@@ -30,8 +30,9 @@ public enum StartMaking: Equatable, Sendable {
     }
 
     /// - Parameters:
-    ///   - canPlay: the pictures are ready for exactly this look and nothing asks for less motion
-    ///     (Reduce Motion, Low Power Mode, a hot phone, VoiceOver, flat paper, large text).
+    ///   - canPlay: nothing asks for less motion (Reduce Motion, Low Power Mode, a hot phone,
+    ///     VoiceOver). Whether the paper can have this look (its pictures made, no flat paper, large
+    ///     text or offer) is known only as it takes it: where it can't, the sheet waits for nothing.
     ///   - searchCoversIt: the open search covers the place from its first frame whatever the order:
     ///     the Duo's inner screen and the iPad, where the field's card hangs from the top bar.
     ///   - folds: the page of the mode left is folding away as paper (`PaperFold`), or back over it.

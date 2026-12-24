@@ -191,6 +191,8 @@ public final class EmptyTabView: UIView {
     /// The paper has the column (`takeImprint`): the opacities are the relief's, and the column keeps
     /// its place.
     public private(set) var isImprinted = false
+    /// The paper let go of the column before its time (`loseImprint`): what waited for it waits no more.
+    public var onPaperLost: (() -> Void)?
     /// Blank paper, about to be made or on the way (`takeImprint(blank:)`).
     private var isMaking = false
     /// The tap that began this was one to answer by feel (`Haptic.isSuppressed`).
@@ -819,6 +821,7 @@ extension EmptyTabView {
             holdsPlace(false)
         }
         applyButton()
+        onPaperLost?()
     }
 
     /// The column is the views' own again, once nothing covers it.

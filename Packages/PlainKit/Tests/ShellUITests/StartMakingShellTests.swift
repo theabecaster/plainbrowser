@@ -123,6 +123,40 @@ import UIKit
         #expect(felt == ["startOut"] && start.showsButtons)
     }
 
+    /// No pictures (not made yet, large text, flat paper): the start screen steps back at once, so no
+    /// sheet waits over bare paper, through no door.
+    @Test(arguments: [false, true], [false, true])
+    func withoutPicturesTheSheetComesAtOnce(fromPrivate: Bool, toPrivate: Bool) async throws {
+        let (browser, window) = try await Self.host(private: fromPrivate)
+        defer { Walk.tearDown(browser, in: window) }
+        let start = browser.tabsUI.start
+        start.dropImprints()
+        browser.openNewTab(private: toPrivate)
+        #expect((browser.modeFoldUI.fold != nil) == (fromPrivate != toPrivate))
+        #expect(!start.isImprinted && browser.isEditingAddress && browser.pill.textField.isFirstResponder)
+        #expect(!browser.sheetUI.waitsForMaking && browser.sheetUI.notBefore == nil && !browser.sheetIsStillToCome)
+        Self.frame(browser)
+        // The longest wait is the keyboard's, as for a tap on the field.
+        #expect(browser.sheetUI.driver.startsAt - CACurrentMediaTime() <= Motion.searchSheetLongestWait)
+        browser.sheetUI.driver.complete()
+        #expect(browser.sheetUI.driver.value == 1)
+    }
+
+    /// The pictures go while the sheet still waits (a memory warning): the sheet comes then.
+    @Test(arguments: [false, true], [false, true])
+    func picturesLostWhileTheSheetWaitsBringIt(toPrivate: Bool, afterAFrame: Bool) async throws {
+        let (browser, window) = try await Self.host(private: false)
+        defer { Walk.tearDown(browser, in: window) }
+        browser.openNewTab(private: toPrivate)
+        if afterAFrame { Self.frame(browser) }
+        try #require(browser.sheetIsStillToCome)
+        NotificationCenter.default.post(name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
+        #expect(!browser.sheetIsStillToCome && !browser.sheetUI.driver.isHeld)
+        #expect(browser.sheetUI.driver.startsAt <= CACurrentMediaTime())
+        browser.sheetUI.driver.complete()
+        #expect(browser.sheetUI.driver.value == 1 && browser.isEditingAddress)
+    }
+
     enum Asks: CaseIterable { case key, tap }
 
     @Test(arguments: Asks.allCases, [false, true])

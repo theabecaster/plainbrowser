@@ -905,6 +905,7 @@ extension BrowserViewController: GalleryHost {
             start.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             start.buttonTitle = String(localized: "Search")
             start.onAction = { [weak self] in self?.beginAddressEditing() }
+            start.onPaperLost = { [weak self] in self?.bringSheetNow() }
             start.onPressShortcut = { [weak self] id in
                 if id == "start.privateTab" || id == "start.regularTab" { self?.modeFoldUI.haptics.prepare(in: self?.view) }
             }

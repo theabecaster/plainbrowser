@@ -95,6 +95,10 @@ extension BrowserViewController {
     private func prepareImprint(private isPrivate: Bool) {
         // Asked for before Plain left the screen: made again when it is back.
         guard EmptyTabView.imprintPlays, view.window?.windowScene?.activationState != .background else { return }
+        #if DEBUG
+        // For films and tests of a start screen the paper can't take.
+        if ProcessInfo.processInfo.arguments.contains("-PlainNoReliefPictures") { return }
+        #endif
         let profile = session.tabs.activeProfile
         // Everything the pictures show is in the card picture's key.
         let key = startPictureKey(private: isPrivate, profile: profile)

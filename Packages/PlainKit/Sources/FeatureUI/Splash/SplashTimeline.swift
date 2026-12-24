@@ -338,6 +338,14 @@ nonisolated enum SplashPress {
         }
         return level
     }
+
+    /// How sharply the paper moves now, 0 to 1: there with a grain, as strong as it, and gone in 35 ms.
+    static func flinch(at t: Double) -> Double {
+        grains.reduce(0) { most, grain in
+            guard t > grain.time else { return most }
+            return max(most, grain.intensity / 0.45 * min((t - grain.time) / snap, 1) * (1 - min(max((t - grain.time - snap) / 0.035, 0), 1)))
+        }
+    }
 }
 
 /// What is felt with the fold and the dive (docs/decisions.md, "Launch splash: the fold first").

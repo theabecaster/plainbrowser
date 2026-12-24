@@ -88,6 +88,8 @@ final class LaunchSplashView: UIView {
     /// The renderer's layer, put in before the landing and seen from then on.
     private weak var waiting: CALayer?
     private let mark = CALayer()
+    /// The imprint's two pictures once more, for the light as the paper is pulled (`SplashRise.pull`).
+    private let pulled = (shade: CALayer(), sheen: CALayer())
     /// The shadow of the mark while it is up (`SplashRise.shadow`).
     private let cast = CALayer()
     private let castOutside = CAShapeLayer()
@@ -235,6 +237,12 @@ final class LaunchSplashView: UIView {
             self.fold?.back.opacity = 0
             cover.addSublayer(imprint.shade)
             cover.addSublayer(imprint.sheen)
+            for (again, first) in [(pulled.shade, imprint.shade), (pulled.sheen, imprint.sheen)] {
+                again.contents = first.contents
+                again.contentsScale = first.contentsScale
+                again.contentsGravity = first.contentsGravity
+                cover.addSublayer(again)
+            }
             for track in riseTracks { track.layer.opacity = Float(track.value(0)) }
         }
         layer.addSublayer(cover)
@@ -267,6 +275,8 @@ final class LaunchSplashView: UIView {
             let frame = imprint.frame.offsetBy(dx: next.markRect.minX, dy: next.markRect.minY)
             imprint.shade.frame = frame
             imprint.sheen.frame = frame
+            pulled.shade.frame = frame
+            pulled.sheen.frame = frame
             // Room for the shadow at its widest.
             let room: CGFloat = 48
             cast.frame = next.markRect.insetBy(dx: -room, dy: -room)
@@ -303,7 +313,7 @@ final class LaunchSplashView: UIView {
     /// What comes nearer as the mark comes up, the light on its edges too.
     private var lifted: [CALayer] {
         guard let imprint, let fold else { return [] }
-        return [cast, dawn, fold.whole, imprint.shade, imprint.sheen]
+        return [cast, dawn, fold.whole, imprint.shade, imprint.sheen, pulled.shade, pulled.sheen]
     }
 
     /// The opacities that change as the mark comes up, by the seconds since its start.
@@ -313,6 +323,8 @@ final class LaunchSplashView: UIView {
         return [
             (imprint.shade, { SplashRise.relief(at: $0) }),
             (imprint.sheen, { SplashRise.relief(at: $0) * (1 - leaves * SplashRise.ring(at: $0)) }),
+            (pulled.shade, { SplashRise.pull(at: $0) }),
+            (pulled.sheen, { SplashRise.pull(at: $0) }),
             // The ring and its flat corner as one picture: faded each by itself, their shared edge
             // showed as a line where the fold will be.
             (fold.whole, { SplashRise.ring(at: $0) }),

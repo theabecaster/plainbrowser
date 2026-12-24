@@ -333,7 +333,7 @@ nonisolated enum SplashLaunchImage {
     static let side: CGFloat = 200
     static let files: [(sheet: PaperTexture.Sheet, scale: Int)] = SplashImprintMap.files
 
-    static func fileName(_ sheet: PaperTexture.Sheet, scale: Int) -> String { (sheet == .day ? "mark-day@" : "mark-dark@") + "\(scale)x.png" }
+    static func fileName(_ sheet: PaperTexture.Sheet, scale: Int) -> String { "mark-\(sheet == .day ? "day" : "dark")@\(scale)x.png" }
 
     /// `Palette.background`, which is the launch screen's color.
     static func paper(_ sheet: PaperTexture.Sheet) -> SIMD3<Float> {
@@ -417,10 +417,23 @@ nonisolated enum SplashRise {
         return (blank + (1 - blank) * min(SplashPress.strain(at: min(t, burst)), 1)) * (1 - StartReliefMotion.ramp(t, burst + 0.02, burst + 0.2))
     }
 
+    /// The same light once more on top of `relief`, while the paper is pulled: the edges deepen step by
+    /// step and flinch with every grain, so the eye sees at real size what the hand feels (the size alone
+    /// was not seen). None on the imprint at rest, and gone as the ring covers the paper.
+    static func pull(at t: Double) -> Double {
+        let p = min(t, burst)
+        return min(0.6 * SplashPress.strain(at: p) + 0.4 * SplashPress.flinch(at: p), 1) * (1 - StartReliefMotion.ramp(t, burst, burst + 0.05))
+    }
+
     /// What the mark throws on the paper round it while it is up, on top of its own shadow at rest: down
-    /// and to the right, away from the light, wider and softer the higher it stands. Points.
+    /// and to the right, away from the light, wider and softer the higher it stands. Points. Under the
+    /// strained paper it is already most of what it is at the top: it says how hard the mark pushes.
     static func shadow(at t: Double) -> (offset: CGSize, radius: CGFloat, opacity: Double) {
-        let h = height(at: t)
-        return (CGSize(width: 4 * h, height: 11 * h), 2 + 8 * h, 0.5 * h)
+        func thrown(_ height: Double, _ opacity: Double) -> (CGSize, CGFloat, Double) {
+            (CGSize(width: 4 * height, height: 11 * height), 2 + 8 * height, opacity)
+        }
+        guard t < top else { return thrown(height(at: t), 0.5 * height(at: t)) }
+        let pulled = SplashPress.strain(at: min(t, burst)), up = t <= burst ? 0 : sin(.pi / 2 * (t - burst) / (top - burst))
+        return thrown(0.6 * pulled + (1 - 0.6 * pulled) * up, 0.42 * pulled + (0.5 - 0.42 * pulled) * up)
     }
 }

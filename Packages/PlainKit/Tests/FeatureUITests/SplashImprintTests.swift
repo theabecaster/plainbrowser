@@ -270,6 +270,16 @@ import UniformTypeIdentifiers
     /// The light, and the fibres it shows on the mark, leave little by little: nothing is left to go in
     /// the landing's own frame.
     @Test func theLightLeavesLittleByLittle() {
+        // The light flinches with every grain, clearly, and is gone before the mark is.
+        for grain in SplashPress.grains {
+            #expect(SplashRise.pull(at: grain.time + 1.0 / 120) - SplashRise.pull(at: grain.time) > 0.03)
+        }
+        #expect(SplashRise.pull(at: 0) == 0 && SplashRise.pull(at: SplashRise.burst) > 0.5 && SplashRise.pull(at: SplashRise.burst + 0.05) == 0)
+        // The shadow goes on from where the strain left it: no jump at the break or at the top.
+        for t in [SplashRise.burst, SplashRise.top] {
+            let a = SplashRise.shadow(at: t - 1e-6), b = SplashRise.shadow(at: t + 1e-6)
+            #expect(abs(a.opacity - b.opacity) < 1e-3 && abs(a.radius - b.radius) < 1e-2 && abs(a.offset.height - b.offset.height) < 1e-2)
+        }
         #expect(SplashRise.relief(at: 0) > 0.75 && SplashRise.relief(at: SplashRise.duration) == 0)
         #expect(SplashRise.relief(at: SplashRise.burst) > SplashRise.relief(at: 0))
         #expect(SplashRise.relief(at: SplashRise.duration - 1.0 / 60) < 0.05)

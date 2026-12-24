@@ -28,7 +28,7 @@ public final class NetworkPath {
         monitor.pathUpdateHandler = { @Sendable [weak self] path in
             let state: State = path.status == .satisfied ? .online
                 : path.unsatisfiedReason == .cellularDenied ? .cellularOff : .offline
-            let free = state == .online && !path.isExpensive && !path.isConstrained
+            let free = path.status == .satisfied && !path.isExpensive && !path.isConstrained
             Task { @MainActor in self?.update(state, free: free) }
         }
         monitor.start(queue: DispatchQueue(label: "Plain.path", qos: .utility))

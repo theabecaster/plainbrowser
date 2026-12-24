@@ -100,16 +100,19 @@ final class PrivateStatusBarTests: XCTestCase {
     private func check(_ name: String, _ app: XCUIApplication) {
         attachShowingScreen("private-clock-\(name)")
         guard !isDuoDevice else { return }
-        XCTAssertTrue(waitUntil(timeout: 4) { Self.clockContrast(app) > 0.5 }, "\(name): the clock reads on what is behind it")
+        XCTAssertTrue(waitUntil(timeout: 4) { Self.contrast(app) > 0.5 }, "\(name): the clock reads on what is behind it")
+        guard app.windows.firstMatch.frame.width > 600 else { return }
+        XCTAssertTrue(waitUntil(timeout: 4) { Self.contrast(app, battery: true) > 0.5 }, "\(name): so does the battery, over the pane")
     }
 
-    /// How far the clock's ink stands from its ground, 0 to 1: the top leading corner of an iPhone or iPad.
-    private static func clockContrast(_ app: XCUIApplication) -> Double {
+    /// How far the ink stands from its ground, 0 to 1: the clock's, in the top leading corner of an iPhone or
+    /// iPad, or an iPad's Wi-Fi and battery in the trailing one.
+    private static func contrast(_ app: XCUIApplication, battery: Bool = false) -> Double {
         guard let image = XCUIScreen.main.screenshot().image.cgImage else { return 0 }
         let width = app.windows.firstMatch.frame.width
         guard width > 0 else { return 0 }
         let scale = CGFloat(image.width) / width
-        let clock = width > 600 ? CGRect(x: 14, y: 5, width: 60, height: 16) : CGRect(x: 36, y: 16, width: 70, height: 30)
+        let clock = battery ? CGRect(x: width - 92, y: 5, width: 26, height: 20) : width > 600 ? CGRect(x: 30, y: 8, width: 60, height: 16) : CGRect(x: 36, y: 16, width: 70, height: 30)
         guard let cut = image.cropping(to: clock.applying(CGAffineTransform(scaleX: scale, y: scale)).integral) else { return 0 }
         var bytes = [UInt8](repeating: 0, count: cut.width * cut.height)
         CGContext(

@@ -583,8 +583,12 @@ extension BrowserViewController {
     /// them, whatever its header does (beside them, under them, or under the bar's row while the
     /// pane has the whole width: the pane sits over the bar's band, under its controls).
     func sidePaneCoversStatusItems(_ column: CGRect) -> Bool {
-        guard let corner = makeTopGeometry(stripHeight: 0).corner else { return false }
         let shown = sidePaneScreenRect(column)
+        guard let corner = makeTopGeometry(stripHeight: 0).corner else {
+            // An iPad's battery stands at the end the pane comes from, its clock at the other: over both,
+            // the system's style reads each end's own ground.
+            return duo.topGeometry != nil && view.safeAreaInsets.top > 0 && shown.width > 0 && shown.intersects(view.bounds)
+        }
         return corner.maxX > shown.minX && corner.minX < shown.maxX
     }
 

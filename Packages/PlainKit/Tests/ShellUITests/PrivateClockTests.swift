@@ -10,7 +10,7 @@ import UIKit
 
 /// The clock's color after unlocking private tabs: from the moment the locked screen starts to leave,
 /// it is the color of the screen under it, never the locked screen's own.
-@MainActor @Suite(.serialized, .timeLimit(.minutes(2)))
+@MainActor @Suite(.serialized, .ownMessages, .timeLimit(.minutes(2)))
 struct PrivateClockTests {
     private typealias Walk = PrivateFlowWalkTests
 
@@ -52,6 +52,13 @@ struct PrivateClockTests {
     /// edge reaches the clock, and light on the empty private screen again once it has left.
     @Test(arguments: [false, true])
     func messagesOverTheEmptyPrivateScreenHasItsOwnClock(reduceMotion: Bool) async throws {
+        let (model, service) = (MessagesEntry.debugModelOverride, MessagesEntry.service)
+        MessagesEntry.debugModelOverride = MessagesFixtureModel(.standard)
+        MessagesEntry.service = nil
+        defer {
+            MessagesEntry.debugModelOverride = model
+            MessagesEntry.service = service
+        }
         let (browser, window) = try await Walk.makeHost(width: .phone, layout: .above)
         defer { Walk.tearDown(browser, in: window) }
         browser.openNewTab(private: true)

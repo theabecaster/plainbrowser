@@ -20891,6 +20891,22 @@ By day a private tab's column is Pine, and the system's capsule stood pale on it
   works too, but every screen under it would have to follow the app's style by hand.
 - Test: `SideCapsuleColorTests`, a fold included.
 
+## The clock over a private window is the color for what covers it (2026-12-24, private-small)
+
+In the light app, Messages over an empty private tab had a white clock and battery on its paper: the
+private start screen asked for a light clock and kept it, whatever came over it.
+
+- **Messages filling the window takes the clock** (`setMessagesHoldsClock`): the system's own style from
+  the moment its edge passes the clock's middle, light on Pine again as it leaves. Under Reduce Motion it
+  turns once, halfway through the fade.
+- **An iPad's battery stands over the side pane while its clock stands on Pine.** Both were kept light.
+  With the pane open both are left to the system, which reads each end's own ground.
+- **The search field that opens with a change of mode has the new color from its first frame**
+  (`AddressPill.coverWithMode`). Its glass eases to the new tint in 0.15 s, and set at once it vanished on
+  the way up, so the light app's pale field stood on Pine for about 0.1 s, and the private one on paper.
+  The color lies on the glass until the glass has it.
+- Tests: `PrivateStatusBarTests`, `PrivateClockTests`.
+
 ## A chat on screen is read every time it opens (2026-12-23, unread-stuck)
 
 A chat opened many times stayed unread until Plain was opened again (owner, 2026-12-23).

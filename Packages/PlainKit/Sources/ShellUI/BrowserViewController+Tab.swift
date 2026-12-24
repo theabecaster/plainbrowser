@@ -521,6 +521,7 @@ extension BrowserViewController {
         tab.onProgress = { [weak self, weak tab] progress in
             guard let self, let tab, tab.isLoading, tab === self.currentTab else { return }
             self.pill.progressBar.setProgress(progress)
+            self.showFramelessProgress(progress)
         }
         tab.onVisit = { [weak self, weak tab] url, title in
             guard let self, let tab else { return }
@@ -1012,15 +1013,20 @@ extension BrowserViewController {
             // The page went somewhere else under the reader: the article no longer belongs to it.
             closeReader(animated: true)
         }
+        if old == nil { framelessUI.offers.pageChanged() }
         if old?.isLoading != new.isLoading {
             if new.isLoading {
+                framelessUI.offers.pageChanged()
                 // A new load brings the bar back. Same-document URL changes (pushState) do not.
                 if old != nil { expandForNewPage() }
                 pill.progressBar.begin()
+                beginFramelessProgress()
+                showFramelessProgress(currentTab?.progress ?? 0)
                 pill.progressBar.setProgress(max(0.1, currentTab?.progress ?? 0))
                 if let tab = currentTab { engineUI.crashedTabs.remove(tab.id) }
             } else if old != nil {
                 pill.progressBar.finish()
+                finishFramelessProgress()
                 pullIndicator.endRefreshing()
                 pullIndicator.prepareColors()
                 // A typed load that ended without a new page (it failed): later visits are links.
@@ -1155,10 +1161,10 @@ extension BrowserViewController {
         if let tab = currentTab {
             session.pool.setInsets(for: tab, obscured: obscured, minimumViewport: minimum, maximumViewport: maximum)
             session.pool.scrollView(for: tab)?.followObscuredBottom(obscuredBottom)
-            session.pool.scrollView(for: tab)?.showStatusEdgeEffect(top > 0)
+            session.pool.scrollView(for: tab)?.showStatusEdgeEffect(showsStatusEdgeEffect)
         }
         engineUI.reader.setInsets(obscured: obscured, minimumViewport: minimum, maximumViewport: maximum)
-        engineUI.reader.webView?.scrollView.showStatusEdgeEffect(top > 0)
+        engineUI.reader.webView?.scrollView.showStatusEdgeEffect(showsStatusEdgeEffect)
         updateStatusGround()
     }
 
@@ -1217,7 +1223,7 @@ extension BrowserViewController {
     /// page's first line starts under the status bar too: that is the scroll view's safe-area
     /// adjustment (`setPageTopStart(0)`), the same height, so WebKit's own top and the scroll
     /// range's start agree and nothing needs moving after a load.
-    var pageStatusInset: CGFloat { view.safeAreaInsets.top }
+    var pageStatusInset: CGFloat { framelessUI.safeTop ?? view.safeAreaInsets.top }
 
     // MARK: Page commands
 

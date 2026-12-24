@@ -1,0 +1,557 @@
+#if canImport(UIKit)
+import BrowserCore
+import DesignSystem
+import PerfSignposts
+import SwiftUI
+import UIKit
+import UIKit.UIGestureRecognizerSubclass
+import WebEngine
+import os
+
+/// Frameless mode (docs/research/frameless-plan.md): the page alone on screen. The one owner of its
+/// state in this window. From the tap on the icon until the return has settled, only frameless moves
+/// the chrome: the page's scroll, a load and a snap leave it alone.
+final class FramelessUIState {
+    enum Phase { case off, entering, on, leaving }
+
+    fileprivate(set) var phase = Phase.off
+    /// The site the person went frameless on.
+    fileprivate var origin: FramelessOrigin?
+    /// Counts entries and ends, so a crossfade's completion acts only for its own.
+    fileprivate var generation = 0
+    /// 0 the bars, 1 frameless.
+    fileprivate let motion = SpringDriver(spring: Motion.toolbarHide, restDistance: 0.001)
+    fileprivate var crossfades = false
+    fileprivate var enterInterval: OSSignpostIntervalState?
+    fileprivate var leaveInterval: OSSignpostIntervalState?
+    fileprivate let haptics = HapticFigurePlayer()
+
+    let button = FramelessButton()
+    fileprivate let corners = FramelessCorners()
+    /// The page's load, a thin line along the top edge while there is no pill to show it.
+    fileprivate let progressLine = ProgressBar.pageLoad()
+    /// The way back: a tap on the strip along the bottom edge.
+    fileprivate let edgeTap = FramelessEdgeTap()
+    /// How often the icon has come up on this page, and the wait that takes it away again.
+    var offers = FramelessOffers()
+    fileprivate var stay: Task<Void, Never>?
+    /// A field of the page has the keys.
+    fileprivate var isPageFieldFocused = false
+
+    /// The page's bottom inset is the strip's height (`insetFramelessEdgeIfSettled`).
+    fileprivate(set) var insetsEdge = false
+
+    /// The safe area's top as it was with the status items: a hidden status bar may shorten the
+    /// system's, and nothing laid out from it may move. Nil while the system's is right.
+    fileprivate(set) var safeTop: CGFloat?
+    /// The window's size `safeTop` belongs to.
+    fileprivate var safeTopSize = CGSize.zero
+    /// Which bar the window had at the way in: another one ends frameless.
+    fileprivate var barKind: FramelessBarKind?
+    /// The window's size where the system's vertical bar was on at the way in. Off, the system no
+    /// longer says that this screen has one, so Plain remembers it for this screen, either way up,
+    /// until the bar is back.
+    fileprivate(set) var verticalBarSize: CGSize?
+    /// The way back began with the page at its top, which then comes down with a top bar.
+    fileprivate(set) var returnsPageTop = false
+    /// The hint shows, at least until then.
+    fileprivate var hintUntil: ContinuousClock.Instant?
+    /// How far the page was read under the slim band of a top bar.
+    fileprivate var readPastBand: CGFloat = 0
+
+    /// Frameless, or on its way there.
+    var isOn: Bool { phase == .entering || phase == .on }
+    /// Nothing but frameless moves the chrome.
+    var ownsChrome: Bool { phase != .off }
+}
+
+struct FramelessBarKind: Equatable {
+    var onTop: Bool
+    var vertical: Bool
+}
+
+extension BrowserViewController {
+    /// Adds the icon and the brackets over the page, under the bar, and the way back's tap.
+    func installFrameless() {
+        let ui = framelessUI
+        for subview in [ui.corners, ui.progressLine, ui.button] as [UIView] {
+            subview.translatesAutoresizingMaskIntoConstraints = false
+            view.insertSubview(subview, belowSubview: sheet)
+        }
+        // Just above the strip a tap comes back by: clear of the home indicator and a window's
+        // resize handle, and where the hint sits too.
+        NSLayoutConstraint.activate([
+            ui.button.trailingAnchor.constraint(equalTo: duo.chromeLane.trailingAnchor, constant: -Spacing.l),
+            ui.button.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -CGFloat(FixedChoices.framelessEdgeHeight) - Spacing.s),
+            ui.corners.topAnchor.constraint(equalTo: view.topAnchor),
+            ui.corners.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            ui.corners.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            ui.corners.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            ui.progressLine.topAnchor.constraint(equalTo: view.topAnchor),
+            ui.progressLine.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            ui.progressLine.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            ui.progressLine.heightAnchor.constraint(equalToConstant: 2.5),
+        ])
+        ui.progressLine.isHidden = true
+        ui.button.addTarget(self, action: #selector(framelessButtonTapped), for: .touchUpInside)
+        // On the root view, outside every web view, so no page can hold it back; and a recognizer
+        // rather than a view over the page, so everything but a tap stays the page's.
+        ui.edgeTap.onTap = { [weak self] in self?.endFrameless(.edge) }
+        ui.edgeTap.isEnabled = false
+        view.addGestureRecognizer(ui.edgeTap)
+    }
+
+    // MARK: The icon
+
+    /// The window as the rules see it. `rules` is the cached state, so a scroll may ask.
+    private var framelessState: FramelessState {
+        FramelessState(
+            url: currentTab?.url, condition: rules.state.condition,
+            isPageFieldFocused: framelessUI.isPageFieldFocused,
+            isCovered: isEditingAddress || rules.state.isFindOpen || isHidingItems || isShowingGallery
+                || isMessagesSurfaceOpen || isShowingPostViewer || isShowingReader || currentTab?.showsPostFrame == true,
+            hasOtherPane: duo.layout?.splitShown == true || isSidePaneShown,
+            usesAssistiveTech: rules.state.usesAssistiveTech,
+            isBarAway: isBarAwayForFrameless
+        )
+    }
+
+    /// The bar is where reading leaves it, or on its way there: hidden at the bottom, or a top
+    /// bar's slim band on a page read some way past it.
+    private var isBarAwayForFrameless: Bool {
+        guard chromeOnTop else { return chromeRest == .hidden }
+        guard collapseProgress >= ChromeRest.pill.progress, let scrollView = pageScrollView else { return false }
+        return FramelessRules.hasReadEnough(
+            pastBand: framelessUI.readPastBand, pageHeight: scrollView.contentSize.height, screenHeight: view.bounds.height
+        )
+    }
+
+    private var framelessBarKind: FramelessBarKind { FramelessBarKind(onTop: chromeOnTop, vertical: usesVerticalBar) }
+
+    private var mayOfferFrameless: Bool {
+        presentedViewController == nil && !framelessUI.ownsChrome && FramelessRules.mayOffer(framelessState)
+    }
+
+    /// The bar goes away while reading: the icon comes up with it.
+    func offerFrameless() {
+        let ui = framelessUI
+        guard ui.offers.mayOffer, !ui.button.isShowing, mayOfferFrameless else { return }
+        ui.offers.offered()
+        Signposts.signposter.emitEvent(Signposts.framelessOffer)
+        ui.button.setPrivate(currentTab?.isPrivate == true)
+        ui.button.applyFlight(0)
+        ui.button.setShowing(true)
+        ui.stay?.cancel()
+        ui.stay = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(FixedChoices.framelessButtonStay))
+            if !Task.isCancelled { self?.framelessUI.button.setShowing(false) }
+        }
+    }
+
+    /// The person scrolled the page by `delta` with the chrome under the shell's own rules.
+    func framelessPageScrolled(by delta: CGFloat) {
+        if chromeOnTop {
+            if collapseProgress < ChromeRest.pill.progress {
+                framelessUI.readPastBand = 0
+                return framelessBarCameBack()
+            }
+            framelessUI.readPastBand += max(0, delta)
+        }
+        // The bar went away where the icon could not come yet (a page still loading).
+        if delta > 0, framelessUI.offers.mayOffer, isBarAwayForFrameless { offerFrameless() }
+    }
+
+    /// The bar is back, or on its way: the icon goes, and may come again with the next hide.
+    func framelessBarCameBack() {
+        framelessUI.offers.barCameBack()
+        withdrawFramelessButton()
+    }
+
+    func withdrawFramelessButton() {
+        framelessUI.stay?.cancel()
+        framelessUI.button.setShowing(false)
+    }
+
+    // MARK: In
+
+    @objc private func framelessButtonTapped() { enterFrameless() }
+
+    private func enterFrameless() {
+        let ui = framelessUI
+        guard mayOfferFrameless, let origin = FramelessOrigin(currentTab?.url) else { return withdrawFramelessButton() }
+        ui.generation += 1
+        ui.phase = .entering
+        ui.origin = origin
+        ui.barKind = framelessBarKind
+        if usesVerticalBar { ui.verticalBarSize = view.bounds.size }
+        if ui.safeTop == nil { (ui.safeTop, ui.safeTopSize) = (layoutSafeTop, view.bounds.size) }
+        ui.stay?.cancel()
+        ui.offers.taken()
+        ui.enterInterval = Signposts.signposter.beginInterval(Signposts.framelessEnter)
+        dropPendingChromeMoves()
+        updateFramelessEdge()
+        let glyph = ui.button.glyphFrame(in: view)
+        ui.button.isUserInteractionEnabled = false
+        let crossfades = Motion.prefersCrossfade
+        // The press answers at once, and the brackets are felt as they reach the corners; one tap
+        // where nothing flies.
+        let landing = HapticFigure.Tap(time: 0.25, style: .soft, intensity: 0.7)
+        ui.haptics.play(
+            HapticFigure("framelessIn", taps: [.init(time: 0, style: .light, intensity: 1)] + (crossfades ? [] : [landing])),
+            in: view, from: CACurrentMediaTime()
+        )
+        if !crossfades { ui.corners.begin(from: glyph) }
+        updatePageInsets()
+        updateFramelessSystemBars()
+        moveFrameless(to: 1, spring: Motion.toolbarHide)
+        layOutPageForFrameless()
+    }
+
+    // MARK: Out
+
+    /// Something asks for the bars, or the page is no longer the one the person went frameless on.
+    /// Nothing happens when frameless is not on.
+    func endFrameless(_ reason: FramelessEnd, animated: Bool = true) {
+        let ui = framelessUI
+        guard ui.isOn else { return }
+        ui.generation += 1
+        // The way in may still be fading; its own end no longer counts.
+        ui.crossfades = false
+        ui.phase = .leaving
+        if let interval = ui.enterInterval { Signposts.signposter.endInterval(Signposts.framelessEnter, interval, "reversed") }
+        ui.enterInterval = nil
+        ui.leaveInterval = Signposts.signposter.beginInterval(Signposts.framelessLeave, "\(reason.rawValue, privacy: .public)")
+        ui.haptics.cancel()
+        if reason == .edge || reason == .escape {
+            ui.haptics.play(HapticFigure("framelessOut", taps: [.init(time: 0, style: .rigid, intensity: 0.8)]), in: view, from: CACurrentMediaTime())
+        }
+        ui.progressLine.isHidden = true
+        ui.button.setShowing(false)
+        hideFramelessHint()
+        if reason == .edge { FramelessHintRecord.cameBackByEdge(in: TestIsolation.defaults) }
+        ui.returnsPageTop = chromeOnTop && ui.insetsEdge && (pageScrollView?.contentOffset.y ?? 1) <= 0.5
+        updateFramelessSystemBars()
+        insetFramelessEdgeIfSettled()
+        layOutPageForFrameless(now: animated)
+        // Before the bar's own snap: whichever rests last ends it (`framelessMayHaveSettled`).
+        if animated {
+            moveFrameless(to: 0, spring: Motion.toolbarSnap)
+        } else {
+            ui.motion.jump(to: 0)
+            applyFrameless(0)
+        }
+        bringBarBackFromFrameless(animated: animated)
+        framelessMayHaveSettled()
+    }
+
+    /// The window's bar became another one (a fold, an unfold, a resize across it).
+    func checkFramelessBarKind() {
+        // A rotation has a safe area of its own.
+        if framelessUI.safeTop != nil, framelessUI.safeTopSize != view.bounds.size { framelessUI.safeTop = nil }
+        let size = view.bounds.size
+        if let kept = framelessUI.verticalBarSize, kept != size, kept != CGSize(width: size.height, height: size.width) {
+            framelessUI.verticalBarSize = nil
+            if barModeIsStale { updateBarMode() }
+        }
+        guard framelessUI.isOn, framelessUI.barKind != framelessBarKind else { return }
+        endFrameless(.barKind, animated: false)
+    }
+
+    /// Asks the rules again, for a change that is no reason by itself (a load, the tab's state).
+    func checkFrameless() {
+        let ui = framelessUI
+        if ui.isOn, let origin = ui.origin {
+            if let reason = FramelessRules.ending(framelessState, origin: origin) { endFrameless(reason) }
+        } else if ui.button.isShowing, !mayOfferFrameless {
+            withdrawFramelessButton()
+        }
+    }
+
+    /// The page of `url` is about to replace the one on screen: on another site the bars and its address
+    /// are there before its first frame, so they do not take their time.
+    func framelessPageArriving(_ url: URL?) {
+        framelessUI.isPageFieldFocused = false
+        guard framelessUI.isOn, let origin = framelessUI.origin, !origin.covers(url) else { return }
+        endFrameless(.origin, animated: false)
+    }
+
+    /// Nothing waits for a motion the system may have dropped while the window was away.
+    func finishFramelessMotion() {
+        let ui = framelessUI
+        guard ui.phase == .entering || ui.phase == .leaving else { return }
+        ui.generation += 1
+        ui.crossfades = false
+        let end: CGFloat = ui.isOn ? 1 : 0
+        ui.motion.jump(to: end)
+        applyFrameless(end)
+        framelessMayHaveSettled()
+    }
+
+    /// The keyboard is up for a field of the page, or gone.
+    func framelessFieldFocus(_ focused: Bool) {
+        framelessUI.isPageFieldFocused = focused
+        checkFrameless()
+    }
+
+    // MARK: The hint
+
+    /// The words wait for the owner's yes; this is their one place.
+    private static var framelessHint: String { String(localized: "Tap the bottom edge to show controls") }
+    private static let framelessHintID = "framelessHint"
+
+    /// Where the way back is, on each entry until it has been used once.
+    private func showFramelessHint() {
+        guard FramelessHintRecord.mayShow(in: TestIsolation.defaults) else { return }
+        framelessUI.hintUntil = .now + .seconds(FixedChoices.framelessHintMinimum)
+        tabsUI.toast.show(Toast(
+            Self.framelessHint,
+            button: Toast.Button(String(), symbol: "xmark", accessibilityLabel: String(localized: "Close"), identifier: "framelessHint.close"),
+            stay: .untilTouched, id: Self.framelessHintID
+        ))
+    }
+
+    private func hideFramelessHint() {
+        guard framelessUI.hintUntil != nil else { return }
+        framelessUI.hintUntil = nil
+        tabsUI.toast.remove(Self.framelessHintID)
+    }
+
+    /// The page scrolls while frameless: a hint that had its time goes, and an inset that waited for a
+    /// bounce is applied.
+    func framelessPageScrolledUnderIt() {
+        if let until = framelessUI.hintUntil, until <= .now { hideFramelessHint() }
+        insetFramelessEdgeIfSettled()
+    }
+
+    // MARK: The motion
+
+    private func moveFrameless(to target: CGFloat, spring: Spring) {
+        let ui = framelessUI
+        let generation = ui.generation
+        guard Motion.prefersCrossfade else {
+            return ui.motion.animate(to: target, spring: spring, in: view, onFrame: { [weak self] in
+                self?.applyFrameless($0)
+            }, completion: { [weak self] in self?.framelessMayHaveSettled() })
+        }
+        ui.crossfades = true
+        if chromeOnTop { Motion.crossfade(duo.top.band, changes: {}) }
+        Motion.crossfade(ui.button, changes: {
+            ui.motion.jump(to: target)
+            self.applyFrameless(target)
+        }, completion: { [weak self] in
+            guard let self, framelessUI.generation == generation else { return }
+            framelessUI.crossfades = false
+            framelessMayHaveSettled()
+        })
+    }
+
+    /// The system's vertical bar and the sidebar give their columns to the page, or take them back.
+    /// `now`: in this turn; else with the next layout pass (the caller is inside one).
+    private func layOutPageForFrameless(now: Bool = true) {
+        let hasColumn = usesVerticalBar
+        let hasSidebar = duo.layout?.showsSidebar == true && duo.sidebarRequest != .hidden
+        // Asked on each way in and out: off while frameless, on again after, on whichever screen.
+        setNeedsUpdateOfVerticalBarConfiguration()
+        guard hasColumn || hasSidebar else { return }
+        if let tab = currentTab { session.pool.keepReadingPlace(of: tab) }
+        if hasColumn {
+            updateBarMode()
+            if now { view.layoutIfNeeded() }
+        }
+        if hasSidebar { springSidebar(to: framelessUI.isOn ? .hidden : duo.sidebarRequest, flicked: false) }
+    }
+
+    /// Draws the way in or back at `progress`, 0 the bars, 1 frameless.
+    private func applyFrameless(_ progress: CGFloat) {
+        let away = chromeOnTop ? progress : 0
+        if duo.top.away != away {
+            duo.top.away = away
+            applyCollapse(collapseProgress)
+        }
+        framelessUI.button.applyFlight(progress)
+        framelessUI.corners.apply(progress)
+    }
+
+    /// The motion or the bar's snap came to rest: the phase ends once both have.
+    func framelessMayHaveSettled() {
+        let ui = framelessUI
+        guard !ui.motion.isRunning, !ui.crossfades, !isChromeSnapping else { return }
+        switch ui.phase {
+        case .off, .on: return
+        case .entering:
+            ui.phase = .on
+            if let interval = ui.enterInterval { Signposts.signposter.endInterval(Signposts.framelessEnter, interval, "on") }
+            ui.enterInterval = nil
+            ui.progressLine.isHidden = false
+            showFramelessHint()
+            if currentTab?.isLoading == true { showFramelessProgress(currentTab?.progress ?? 0) }
+        case .leaving:
+            ui.phase = .off
+            ui.origin = nil
+            ui.barKind = nil
+            ui.returnsPageTop = false
+            ui.readPastBand = 0
+            followSystemBarsAgain()
+            if let interval = ui.leaveInterval { Signposts.signposter.endInterval(Signposts.framelessLeave, interval) }
+            ui.leaveInterval = nil
+            updateFramelessEdge()
+        }
+        ui.corners.isHidden = true
+        ui.button.setShowing(false, animated: false)
+        insetFramelessEdgeIfSettled()
+    }
+
+    /// The strip's height joins the page's bottom inset once the way in is over, and leaves it once
+    /// the bar is back; never during a bounce, which an inset change would cut short.
+    func insetFramelessEdgeIfSettled() {
+        let ui = framelessUI
+        let wanted = ui.phase == .on
+        guard ui.insetsEdge != wanted, ui.phase != .entering, !wanted || isPageWithinItsRange else { return }
+        ui.insetsEdge = wanted
+        view.setNeedsLayout()
+    }
+
+    /// The status items are back once their fade is over, and the system's safe area and vertical bar
+    /// with them.
+    private func followSystemBarsAgain() {
+        let generation = framelessUI.generation
+        DispatchQueue.main.asyncAfter(deadline: .now() + Motion.statusItemsFade * 3) { [weak self] in
+            guard let self, framelessUI.generation == generation else { return }
+            framelessUI.safeTop = nil
+            framelessUI.verticalBarSize = nil
+            view.setNeedsLayout()
+        }
+    }
+
+    // MARK: What frameless holds away
+
+    private func updateFramelessSystemBars() {
+        let update = {
+            self.setNeedsStatusBarAppearanceUpdate()
+            self.navigationController?.setNeedsStatusBarAppearanceUpdate()
+        }
+        if Motion.prefersCrossfade || view.window == nil {
+            update()
+        } else {
+            UIView.animate(
+                withDuration: Motion.statusItemsFade, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction], animations: update
+            )
+        }
+        setNeedsUpdateOfHomeIndicatorAutoHidden()
+        navigationController?.setNeedsUpdateOfHomeIndicatorAutoHidden()
+        // The blur that keeps the clock readable goes with the clock.
+        if let tab = currentTab { session.pool.scrollView(for: tab)?.showStatusEdgeEffect(showsStatusEdgeEffect) }
+    }
+
+    /// The system's blur under the status items shows: there are status items, over the page.
+    var showsStatusEdgeEffect: Bool { pageStatusInset > 0 && !framelessUI.isOn }
+
+    private func updateFramelessEdge() {
+        framelessUI.edgeTap.isEnabled = framelessUI.ownsChrome
+        updateRevealEdge()
+    }
+
+    // MARK: A load
+
+    func beginFramelessProgress() { framelessUI.progressLine.begin() }
+
+    func showFramelessProgress(_ progress: Double) {
+        guard framelessUI.isOn else { return }
+        framelessUI.progressLine.setProgress(max(0.1, progress))
+    }
+
+    func finishFramelessProgress() { framelessUI.progressLine.finish() }
+}
+
+extension FramelessEnd {
+    /// What asked for the bar, as an end of frameless.
+    init(_ reason: ChromeRevealReason) {
+        self = switch reason {
+        case .keyboard: .field
+        case .find, .alert, .postViewer: .screen
+        case .newTab: .tab
+        case .accessibility: .accessibility
+        default: .bar
+        }
+    }
+}
+
+/// The way back's tap: one finger, put down on the strip and lifted soon, nearly where it came down.
+/// Anything else there (a scroll, a swipe home or between apps, a long press, a selection's handle) is
+/// the page's or the system's, and nothing waits for this one but the page's own taps.
+///
+/// It acts as the finger lifts, whatever else has a say in the touch: a page that takes every touch
+/// (`preventDefault`) holds back every recognizer around its web view, this one's own recognition too.
+final class FramelessEdgeTap: UITapGestureRecognizer, UIGestureRecognizerDelegate {
+    var onTap: (() -> Void)?
+    private var down: (touch: UITouch, point: CGPoint, time: TimeInterval)?
+
+    init() {
+        super.init(target: nil, action: nil)
+        delegate = self
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        guard let view else { return false }
+        return Self.strip(in: view).contains(touch.location(in: view))
+    }
+
+    override func canBePrevented(by preventingGestureRecognizer: UIGestureRecognizer) -> Bool { false }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        // A second finger makes it something else.
+        if down == nil, touches.count == 1, let touch = touches.first {
+            down = (touch, touch.location(in: view), touch.timestamp)
+        } else {
+            down = nil
+        }
+        super.touchesBegan(touches, with: event)
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        let isTap = isTap(touches)
+        // Recognized or failed for the page's own taps, which wait for it.
+        super.touchesEnded(touches, with: event)
+        down = nil
+        if isTap { onTap?() }
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        down = nil
+        super.touchesCancelled(touches, with: event)
+    }
+
+    override func reset() {
+        down = nil
+        super.reset()
+    }
+
+    private func isTap(_ touches: Set<UITouch>) -> Bool {
+        guard let down, touches.contains(down.touch) else { return false }
+        let point = down.touch.location(in: view)
+        return down.touch.timestamp - down.time <= FixedChoices.framelessEdgeTapTime
+            && hypot(point.x - down.point.x, point.y - down.point.y) <= CGFloat(FixedChoices.framelessEdgeTapReach)
+    }
+
+    /// A tap too slow or too far is the page's after all.
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool { down.map { isTap([$0.touch]) } ?? false }
+
+    /// A link under the strip is not followed by the tap that brings the bars back.
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+        other is UITapGestureRecognizer
+    }
+
+    /// The bottom of the window between its safe sides; between its corners too where the system keeps
+    /// something in one of them (an iPad window's resize handle).
+    static func strip(in view: UIView) -> CGRect {
+        var sides = view.safeAreaInsets
+        if view.edgeInsets(for: .safeArea(cornerAdaptation: .vertical)).bottom > sides.bottom + 0.5 {
+            sides = view.edgeInsets(for: .safeArea(cornerAdaptation: .horizontal))
+        }
+        let height = CGFloat(FixedChoices.framelessEdgeHeight)
+        return CGRect(
+            x: sides.left, y: view.bounds.height - height, width: view.bounds.width - sides.left - sides.right, height: height
+        )
+    }
+}
+#endif

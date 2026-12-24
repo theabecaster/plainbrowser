@@ -179,7 +179,8 @@ extension BrowserViewController {
             isRegularWidth: regularWidth,
             isRegularHeight: traitCollection.verticalSizeClass == .regular,
             tabLayout: duo.tabLayout,
-            requestedSidebar: duo.sidebarRequest,
+            // Frameless holds the sidebar away without touching what the person chose.
+            requestedSidebar: framelessUI.isOn ? .hidden : duo.sidebarRequest,
             paneCount: session.tabs.panes.count,
             tabCount: duo.listsTabs ? max(2, duo.pageTabCount) : duo.pageTabCount,
             focusedPane: session.tabs.focusedPane,
@@ -364,6 +365,7 @@ extension BrowserViewController {
     func relayOutOnReturn() {
         guard isViewLoaded, view.window != nil else { return }
         if barModeIsStale { updateBarMode() }
+        finishFramelessMotion()
         view.setNeedsLayout()
         view.layoutIfNeeded()
     }
@@ -978,6 +980,8 @@ extension BrowserViewController {
             + ",wants=\(Int(wanted.lowerBound.rounded()))+\(Int((wanted.upperBound - wanted.lowerBound).rounded()))"
             + ",pill=\(Int(pill.frame.minX.rounded()))...\(Int(pill.frame.maxX.rounded()))"
             + ",resizing=\(duo.isResizing),slide=\(sidePaneUI.slideLane != nil)"
+            + ",collapse=\(collapseProgress),rest=\(chromeRestProgress),snapping=\(isChromeSnapping)"
+            + ",editing=\(isEditingAddress),mayHide=\(currentRules().chromeMayHide),frameless=\(framelessUI.phase)"
         return (shownPanes.map { index -> String in
             let name = "\(index)\(index == focused ? "*" : "")"
             guard panes.indices.contains(index), let id = panes[index], let tab = session.tabs.existingTab(id),

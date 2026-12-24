@@ -373,7 +373,7 @@ extension BrowserViewController {
     var sidebarEdgeSwipeMayBegin: Bool {
         guard let layout = duo.layout, layout.showsSidebar, layout.sidebar == .hidden else { return false }
         guard !isEditingAddress, !isShowingGallery, presentedViewController == nil, !duo.isDraggingSidebar,
-              !sidePaneUI.isAnimating, !isMessagesSurfaceOpen, !isShowingPostViewer else { return false }
+              !framelessUI.ownsChrome, !sidePaneUI.isAnimating, !isMessagesSurfaceOpen, !isShowingPostViewer else { return false }
         return !sidebarEdgeHasHistory(onRight: layout.sidebarOnRight)
     }
 
@@ -422,6 +422,11 @@ extension BrowserViewController {
         duo.sidebarRequest = state
         if state != .hidden { duo.lastShownSidebar = state }
         saveSidebarState()
+        springSidebar(to: state, flicked: flicked)
+    }
+
+    /// The sidebar's spring to where the layout puts it now, `state` for the signpost.
+    func springSidebar(to state: SidebarState, flicked: Bool) {
         let signposter = Signposts.signposter
         if let interval = duo.sidebarInterval { signposter.endInterval(Signposts.sidebarState, interval, "replaced") }
         let interval = signposter.beginInterval(Signposts.sidebarState, id: signposter.makeSignpostID(), "\(state.rawValue)")

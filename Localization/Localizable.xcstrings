@@ -7056,6 +7056,16 @@
         }
       }
     },
+    "Hide Controls" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ocultar controles"
+          }
+        }
+      }
+    },
     "Hide Distracting Items" : {
       "localizations" : {
         "es" : {
@@ -14673,6 +14683,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Toca un número de rastreo para abrir la página de la paquetería, o guárdalo con un nombre."
+          }
+        }
+      }
+    },
+    "Tap the bottom edge to show controls" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toca el borde inferior para ver los controles"
           }
         }
       }

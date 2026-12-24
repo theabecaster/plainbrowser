@@ -111,6 +111,8 @@ final class TabsUIState: Observable {
     /// The resting start screen of each look an empty tab has (`startPictureKey`): every empty tab
     /// of a mode and profile shows the same card (`+StartPicture`).
     var startPictures: [String: UIImage] = [:]
+    /// The ones being drawn off the main thread now (`drawStartPictureAside`).
+    var startPictureWork: [String: Task<Void, Never>] = [:]
     /// Bumped when the live start screen redraws a look's picture, so that look's cards take it.
     var startPictureGenerations: [String: Int] = [:]
     /// Start pictures are waiting for an idle moment to be drawn again.
@@ -364,8 +366,10 @@ extension BrowserViewController: GalleryHost {
         moment.run { [weak self] in self?.prewarmGallery() }
     }
 
-    private func prewarmGallery() {
+    func prewarmGallery() {
         tabsUI.isPrewarmScheduled = false
+        // Its cards draw the start screen's pictures: the launch's keyboard first (`letImprintsIn`).
+        guard !launchUI.imprintsWait else { return launchUI.imprintsAsked = true }
         // What the switcher's More shows for On Other Devices, read before its first open.
         refreshOtherDevices()
         // The empty tabs' cards first, so the gallery built next decodes them with the rest.

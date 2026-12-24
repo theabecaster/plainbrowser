@@ -56,7 +56,8 @@ final class LaunchUIState {
     var keyboardHolds: Set<LaunchKeyboardHold> = []
     /// The field's keyboard bar items while the keyboard is held (`holdLaunchKeyboard`).
     var heldBarGroups: (leading: [UIBarButtonItemGroup], trailing: [UIBarButtonItemGroup])?
-    /// The start screen's relief pictures wait for the launch's keyboard (`letImprintsIn`).
+    /// The start screen's pictures, its card's and the relief's, wait for the launch's keyboard
+    /// (`letImprintsIn`).
     var imprintsWait = false
     /// Someone asked for them meanwhile.
     var imprintsAsked = false
@@ -140,8 +141,8 @@ extension BrowserViewController {
         noteDefaultAskInSight()
     }
 
-    /// The keyboard of the launch comes first; the relief's pictures are made once it is up. Never on
-    /// the notification alone: with a hardware keyboard none comes.
+    /// The keyboard of the launch comes first; the start screen's pictures are made once it is up.
+    /// Never on the notification alone: with a hardware keyboard none comes.
     private func letImprintsInAfterKeyboard() {
         launchUI.keyboardShown = NotificationCenter.default.addObserver(
             forName: UIResponder.keyboardDidShowNotification, object: nil, queue: .main
@@ -156,8 +157,11 @@ extension BrowserViewController {
         launchUI.imprintsWait = false
         if let shown = launchUI.keyboardShown { NotificationCenter.default.removeObserver(shown) }
         launchUI.keyboardShown = nil
-        if launchUI.imprintsAsked { prepareImprints() }
+        let asked = launchUI.imprintsAsked
         launchUI.imprintsAsked = false
+        guard asked else { return }
+        refreshStartLook()
+        scheduleGalleryPrewarm()
     }
 
     // MARK: Update intros (docs/research/update-intro.md §3.4, §3.5)

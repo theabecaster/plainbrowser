@@ -5569,7 +5569,9 @@ keyboard as they were.
   time: three starts and no stop from `TabStripCell.configure`, a SwiftUI animation
   (`Motion.animate(Motion.quick)`) started while the collection view reconfigures the cell, inside
   the update's own animation. What makes UIKit lose the stop is not known: a package test of the
-  row alone (pages opened in one turn, the row hidden or taken out mid-fade) never lost one. Now
+  row alone (pages opened in one turn, the row hidden or taken out mid-fade) never lost one. It
+  was a stop XCUITest never heard, not an animation that ran for ever: while it waited, Plain used
+  under 1% of a processor. Now
   the row's plate and the sidebar's mark, which started the same way, change at once and fade as
   layer animations (`Motion.fade`, the same spring), so no UIKit state waits for a stop. Rejected:
   a UIKit spring (`Motion.animate(spring:)`), which inside the update takes on the update's curve:

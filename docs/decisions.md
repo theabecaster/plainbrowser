@@ -21455,7 +21455,6 @@ Measured on the test iPhone (docs/perf-log.md, same title). Nothing a person see
 - **Not taken:** drawing the card at a smaller size (the zoom lands on this picture at full size), and
   leaving out the second layout of `measureRestingPill` (the sheet's close is played from the open layout).
 - **What is left of Return's turn** is mostly the system's: about 20 ms of the keyboard letting go.
-||||||| fb5826666
 
 ## The opening is felt whatever is heard, and stronger (2026-12-24, splash-haptics)
 
@@ -21479,4 +21478,3 @@ isn't available? Only for this intro." And: "haptics feel weak on that intro".
   tail that dies away, a thump (was a 0.9 tap); the settle 0.65 (0.4); the fold 0.95 (0.8); the dive from
   0.5 to 1.0 in even steps (from 0.3, by the square). The crackle's strength was also the picture's
   curve, so the hand has its own scale now (`SplashPress.felt`) and nothing on screen changed.
-||||||| fb5826666

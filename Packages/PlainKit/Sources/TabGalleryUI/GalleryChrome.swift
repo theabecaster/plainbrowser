@@ -50,12 +50,16 @@ final class GalleryBottomBar: UIView {
     private let leading = Piece()
     private let middle = Piece()
     private let trailing = Piece()
+    /// The trailing glass's place, for the tests.
+    var trailingFrame: CGRect { trailing.glass.frame }
     /// The three pieces' glass is drawn as one surface; they stand too far apart to merge.
     private let container = Glass.makeContainer(spacing: 0)
     /// Which of the optional controls show (the private toggle follows `showsPrivateButton`).
     private(set) var showsMenu = true
     private(set) var showsNewTab = true
     private(set) var showsDone = true
+    /// What the trailing glass is as wide as: what it holds, or held last while it fades out.
+    private var trailingHolds = (newTab: true, done: true)
 
     private static let height: CGFloat = 52
     private static let padding: CGFloat = 4
@@ -117,6 +121,7 @@ final class GalleryBottomBar: UIView {
         showsMenu = menu
         showsNewTab = newTab
         showsDone = done
+        if newTab || done { trailingHolds = (newTab, done) }
         return true
     }
 
@@ -310,9 +315,8 @@ final class GalleryBottomBar: UIView {
         middle.place(CGRect(x: form.isCentered ? centered : aside, y: 0, width: width, height: bounds.height))
         modeSwitch.frame = CGRect(x: padding, y: y, width: max(0, width - padding * 2), height: side)
 
-        // With neither it is on its way out, as it was.
-        let start = showsNewTab || !showsDone ? 0 : side
-        let end = showsDone || !showsNewTab ? Self.trailingWidth : Self.trailingWidth - side
+        let start = trailingHolds.newTab ? 0 : side
+        let end = trailingHolds.done ? Self.trailingWidth : Self.trailingWidth - side
         trailing.place(CGRect(x: trailingX + start, y: 0, width: end - start, height: bounds.height))
         newTabButton.frame = CGRect(x: padding - start, y: y, width: side, height: side)
         doneButton.frame = CGRect(x: padding + side - start, y: y, width: side, height: side)

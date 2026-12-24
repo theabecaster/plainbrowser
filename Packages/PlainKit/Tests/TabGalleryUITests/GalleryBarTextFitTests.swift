@@ -40,7 +40,7 @@ struct GalleryBarTextFitTests {
                 #expect(menu.minX == bar.bounds.maxX - done.maxX, "both ends alike")
                 #expect(menu.maxX + Spacing.s < toggle.minX && toggle.maxX + Spacing.s < newTab.minX && newTab.maxX <= done.minX)
                 let plus = try #require(bar.newTabButton.imageView), check = try #require(bar.doneButton.imageView)
-                bar.setNeedsLayout()
+                Self.show(bar, Self.states[0], width: width)
                 bar.layoutIfNeeded()
                 let between = check.convert(check.bounds, to: bar).minX - plus.convert(plus.bounds, to: bar).maxX
                 #expect(between >= Spacing.s, "\(between) pt between the two glyphs at \(category.rawValue)")
@@ -93,6 +93,19 @@ struct GalleryBarTextFitTests {
                 #expect(bar.modeSwitch.convert(bar.modeSwitch.bounds, to: bar) == toggle)
             }
             #expect(bar.doneButton.convert(bar.doneButton.bounds, to: bar) == done)
+        }
+    }
+
+    /// The trailing glass is as wide as the buttons it holds, and fades out at the width it had.
+    @Test func theTrailingGlassLeavesAsWideAsItWas() throws {
+        try Self.withBar { bar in
+            var widths: [CGFloat] = []
+            for state in [(true, true, true), (true, true, false), (false, false, false), (true, false, true), (false, false, false)] {
+                Self.show(bar, state, width: 378)
+                widths.append(bar.trailingFrame.width)
+            }
+            #expect(widths == [96, 52, 52, 52, 52])
+            #expect(bar.trailingFrame.maxX == bar.bounds.maxX, "it stays round the place Done had")
         }
     }
 

@@ -1319,11 +1319,11 @@ import UIKit
         #expect(list.visibleCells.allSatisfy { $0.transform.isIdentity }, "the rows never went on to their places")
     }
 
-    /// "Sent" comes under the user's message and the chat glides up by its line, or the line leaves
-    /// their earlier message and the rows between close up; a finger comes down before they are
+    /// "Sent" comes under the user's message and the chat glides up by its line, or a request is
+    /// accepted and the rows whose clocks leave close up; a finger comes down before they are
     /// there: every row stops where the eye sees it, and the chat goes on to its end after the lift.
     @Test(arguments: [false, true])
-    func aStillFingerStopsTheRowsAsSentGlidesIn(lineAbove: Bool) async throws {
+    func aStillFingerStopsTheRowsAsSentGlidesIn(accepted: Bool) async throws {
         try #require(UIView.areAnimationsEnabled && !UIAccessibility.isReduceMotionEnabled, "the line glides")
         func own(_ number: Int, _ delivery: ChatDelivery) -> ChatMessage {
             ChatMessage(
@@ -1331,8 +1331,8 @@ import UIKit
                 date: Date().addingTimeInterval(Double(number)), delivery: delivery
             )
         }
-        let past = history(40) + (lineAbove ? [own(1, .sent), incoming(2)] : [])
-        let screen = try await open(past + [own(3, .sending)])
+        let past = history(40)
+        let screen = try await open(past + (accepted ? (1...3).map { own($0, .waitingForAccept) } : [own(3, .sending)]))
         let controller = screen.controller, list = screen.list
         screen.window.layer.speed = 0.1
         defer { screen.window.layer.speed = 1 }
@@ -1350,7 +1350,7 @@ import UIKit
             let going = tops(drawn: false)
             return tops(drawn: true).contains { id, top in going[id].map { abs($0 - top) > 1 } ?? false }
         }
-        screen.model.replaceHistory(past + [own(3, .sent)], in: conversation)
+        screen.model.replaceHistory(past + (accepted ? 1...3 : 3...3).map { own($0, .sent) }, in: conversation)
         try await settle(screen) {
             $0.controller.rows.last?.footerText == MessagesWording.sent && onTheirWay()
         }
@@ -1367,7 +1367,7 @@ import UIKit
         #expect(left.isEmpty, "rows went on under the still finger: \(left)")
         let frozen = list.visibleCells.filter { !$0.transform.isIdentity }.flatMap { $0.layer.animationKeys() ?? [] }
         #expect(!frozen.contains { $0.hasPrefix("position") || $0.hasPrefix("bounds") }, "a stopped row went on: \(frozen)")
-        #expect(lineAbove != controller.frozenRowsForTests.isEmpty, "the rows between did not stop in their places")
+        #expect(accepted != controller.frozenRowsForTests.isEmpty, "the rows did not stop short of their places: \(controller.frozenRowsForTests)")
         controller.fingerUp()
         landGlide(screen)
         #expect(abs(list.contentOffset.y - (controller.layout.contentHeight - list.bounds.height)) < 0.6, "the chat never went on to its end")

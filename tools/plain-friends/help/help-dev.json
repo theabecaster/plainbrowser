@@ -15837,6 +15837,16 @@
      "kind": "Changed",
      "article": "address-suggestions",
      "text": "On iPad and the unfolded iPhone Duo, search opens in the middle of the screen."
+    },
+    {
+     "kind": "Fixed",
+     "article": "address-suggestions",
+     "text": "On iPad and the unfolded iPhone Duo, the address bar keeps its round ends all the way as search opens and closes."
+    },
+    {
+     "kind": "Changed",
+     "article": "address-suggestions",
+     "text": "The colored border runs out from your finger as search opens, slow enough to see."
     }
    ]
   },

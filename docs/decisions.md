@@ -21049,8 +21049,10 @@ round the field, a soft bloom, and a glint running along the border.
 - **The glass has its real size at every step** (owner, 2026-12-23: "the corners look weird and then it
   settles and boom it gets rounded nicely", on the open Duo and iPad). The pill was scaled between the
   open field and the resting pill. Where the two differ much in width, the round ends were squeezed
-  into ovals and jumped round as the pill landed. The pill now only moves. `RenderedMotion` reads every
-  layer of the glass, the border and the ground at each step, so the render server still draws it all.
+  into ovals and jumped round as the pill landed. The pill now only moves. Its
+  glass is laid out once at each end, and UIKit's animator plays it between them on the sheet's own
+  spring; one of its private layers takes no keyframes. The border and the ground play through
+  `RenderedMotion`. So the render server still draws it all.
 
 ## Sending a photo or a video, smooth from Send to Delivered (2026-12-22, media-send-feel, part A)
 

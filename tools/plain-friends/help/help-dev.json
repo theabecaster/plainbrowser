@@ -16043,6 +16043,11 @@
      "kind": "Fixed",
      "article": "bar-shrinks",
      "text": "A quick flick down a page that just opened shrinks the bar every time."
+    },
+    {
+     "kind": "Fixed",
+     "article": "new-tab",
+     "text": "A new tab no longer shows an empty screen for a moment before search opens."
     }
    ]
   }

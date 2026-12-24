@@ -45,6 +45,28 @@ import Testing
         }
     }
 
+    /// The pictures live in a file without a name: the same bytes, and nothing left in the folder. Where
+    /// it cannot be made they stay in memory.
+    @Test func thePicturesWaitOutsideMemoryByteForByte() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "relief-\(UUID().uuidString)").path()
+        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: folder) }
+        let bytes = (0 ..< 100_003).map { UInt8(truncatingIfNeeded: $0 &* 31 >> 3) }
+        do {
+            let provider = try #require(StartReliefArt.onDisk(bytes, in: folder))
+            #expect(try FileManager.default.contentsOfDirectory(atPath: folder).isEmpty)
+            #expect([UInt8](try #require(provider.data) as Data) == bytes)
+        }
+        let gone = folder + "/gone"
+        #expect(StartReliefArt.onDisk(bytes, in: gone) == nil)
+        let small = [UInt8](repeating: 7, count: 4 * 4 * 4)
+        for place in [folder, gone] {
+            let made = try #require(StartReliefArt.image(small, 4, 4, in: place))
+            #expect(made.isOnDisk == (place == folder))
+            #expect([UInt8](try #require(made.image.dataProvider?.data) as Data) == small)
+        }
+    }
+
     /// Colors never exceed their opacity: Core Animation takes them as premultiplied.
     @Test func thePicturesArePremultiplied() throws {
         for look in [StartReliefArt.Look.day, .night, .pine] {

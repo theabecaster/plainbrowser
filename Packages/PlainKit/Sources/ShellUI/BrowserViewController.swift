@@ -1700,7 +1700,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         updateButtons()
         isApplyingEditingLayout = false
         // The paper takes the start screen before its buttons step aside: they sink with the sheet.
-        if editing, animated { tabsUI.start.takeImprint() }
+        // Where the paper can't have it the start screen steps back at once: its sheet waits for nothing.
+        if editing, !(animated && tabsUI.start.takeImprint()) { sheetUI.waitsForMaking = false }
         tabsUI.start.isSearchFieldActive = editing
         pill.setEditing(editing)
         if editing {

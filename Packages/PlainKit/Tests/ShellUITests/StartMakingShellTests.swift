@@ -48,6 +48,22 @@ import UIKit
         try #require(done(), "line \(line): \(what)")
     }
 
+    /// The pictures lie outside Plain's memory: the background keeps them, and a return makes none.
+    @Test func theBackgroundKeepsThePicturesAndAWarningLetsThemGo() async throws {
+        let (browser, window) = try await Self.host(private: false)
+        defer { Walk.tearDown(browser, in: window) }
+        let start = browser.tabsUI.start, relief = start.reliefForTests, keys = browser.tabsUI.imprintKeys
+        // Under an open sheet the start screen is in the paper: away from the screen it comes out of it.
+        browser.openNewTab(private: false)
+        try #require(start.isImprinted)
+        NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
+        #expect(relief.isMade(private: false) && relief.isMade(private: true) && !start.isImprinted)
+        browser.prepareImprints()
+        #expect(browser.tabsUI.imprintKeys == keys && relief.isOnDisk, "nothing is made anew")
+        NotificationCenter.default.post(name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
+        #expect(!relief.isMade(private: false) && !relief.isMade(private: true) && browser.tabsUI.imprintKeys.isEmpty)
+    }
+
     @Test(arguments: [false, true])
     func aNewTabIsMadeAndTheSheetComesAfterIt(isPrivate: Bool) async throws {
         let (browser, window) = try await Self.host(private: isPrivate)
@@ -105,6 +121,63 @@ import UIKit
         browser.sheetUI.driver.complete()
         try await Self.until("out of the paper") { !start.reliefForTests.isPlaying }
         #expect(felt == ["startOut"] && start.showsButtons)
+    }
+
+    /// No pictures (not made yet, large text, flat paper): the start screen steps back at once, so no
+    /// sheet waits over bare paper, through no door.
+    @Test(arguments: [false, true], [false, true])
+    func withoutPicturesTheSheetComesAtOnce(fromPrivate: Bool, toPrivate: Bool) async throws {
+        let (browser, window) = try await Self.host(private: fromPrivate)
+        defer { Walk.tearDown(browser, in: window) }
+        let start = browser.tabsUI.start
+        start.dropImprints()
+        browser.openNewTab(private: toPrivate)
+        #expect((browser.modeFoldUI.fold != nil) == (fromPrivate != toPrivate))
+        #expect(!start.isImprinted && browser.isEditingAddress && browser.pill.textField.isFirstResponder)
+        #expect(!browser.sheetUI.waitsForMaking && browser.sheetUI.notBefore == nil && !browser.sheetIsStillToCome)
+        Self.frame(browser)
+        // The longest wait is the keyboard's, as for a tap on the field.
+        #expect(browser.sheetUI.driver.startsAt - CACurrentMediaTime() <= Motion.searchSheetLongestWait)
+        browser.sheetUI.driver.complete()
+        #expect(browser.sheetUI.driver.value == 1)
+    }
+
+    /// The pictures go while the sheet still waits (a memory warning): the sheet comes then.
+    @Test(arguments: [false, true], [false, true])
+    func picturesLostWhileTheSheetWaitsBringIt(toPrivate: Bool, afterAFrame: Bool) async throws {
+        let (browser, window) = try await Self.host(private: false)
+        defer { Walk.tearDown(browser, in: window) }
+        browser.openNewTab(private: toPrivate)
+        if afterAFrame { Self.frame(browser) }
+        try #require(browser.sheetIsStillToCome)
+        NotificationCenter.default.post(name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
+        #expect(!browser.sheetIsStillToCome && !browser.sheetUI.driver.isHeld)
+        #expect(browser.sheetUI.driver.startsAt <= CACurrentMediaTime())
+        browser.sheetUI.driver.complete()
+        #expect(browser.sheetUI.driver.value == 1 && browser.isEditingAddress)
+    }
+
+    /// A new tab while the last search's sheet still shrinks: it turns around at once, and the first tap
+    /// after it is not taken for one that asks for a waiting sheet.
+    @Test func aNewTabOverAClosingSheetWaitsForNothing() async throws {
+        let (browser, window) = try await Self.host(private: false)
+        defer { Walk.tearDown(browser, in: window) }
+        browser.openNewTab(private: false)
+        browser.sheetUI.driver.complete()
+        browser.dismissSearchSheet(.escape)
+        browser.sheetUI.driver.stepForTesting(by: 0.05)
+        let share = browser.sheetUI.driver.value
+        try #require(browser.closingSearchSheet && share > 0 && share < 1)
+        browser.tabsUI.lastStartMaking = nil
+        browser.openNewTab(private: false)
+        #expect(browser.isEditingAddress && !browser.sheetUI.driver.isHeld && !browser.sheetIsStillToCome)
+        browser.sheetUI.driver.complete()
+        #expect(browser.sheetUI.driver.value == 1)
+        browser.dismissSearchSheet(.escape)
+        browser.sheetUI.driver.complete()
+        let start = browser.tabsUI.start
+        try await Self.until("whole") { !start.reliefForTests.isPlaying && !start.reliefForTests.isUnder }
+        #expect(start.showsButtons)
     }
 
     enum Asks: CaseIterable { case key, tap }

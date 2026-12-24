@@ -525,6 +525,7 @@ extension BrowserViewController {
             controller.show(sidePaneUI.section)
         }
         controller.view.isHidden = false
+        updateSidePaneStatusGround()
         if let span = sidePaneUI.divider?.activeSpan, sidePaneUI.dragColumn != nil {
             // The divider is moving: the pane is a card as wide as the pages, laid out once and slid
             // into the column by a transform (`SidePaneDividerController.apply`); its header and
@@ -583,13 +584,18 @@ extension BrowserViewController {
     /// them, whatever its header does (beside them, under them, or under the bar's row while the
     /// pane has the whole width: the pane sits over the bar's band, under its controls).
     func sidePaneCoversStatusItems(_ column: CGRect) -> Bool {
+        guard let corner = makeTopGeometry(stripHeight: 0).corner else { return false }
         let shown = sidePaneScreenRect(column)
-        guard let corner = makeTopGeometry(stripHeight: 0).corner else {
-            // An iPad's battery stands at the end the pane comes from, its clock at the other: over both,
-            // the system's style reads each end's own ground.
-            return duo.topGeometry != nil && view.safeAreaInsets.top > 0 && shown.width > 0 && shown.intersects(view.bounds)
-        }
         return corner.maxX > shown.minX && corner.minX < shown.maxX
+    }
+
+    /// An iPad's status bar runs over the page's end and the pane's, in one color. In private it is light on
+    /// Pine, so Pine runs on across the pane's top (left to the system, which reads each end's ground, the
+    /// clock often turned black on Pine). The Duo's stands whole over one of the two.
+    func updateSidePaneStatusGround() {
+        guard let pane = sidePaneUI.controller else { return }
+        let shows = pill.isPrivateTint && duo.topGeometry != nil && makeTopGeometry(stripHeight: 0).corner == nil
+        pane.setStatusGround(height: view.safeAreaInsets.top, shown: shows)
     }
 
     /// The clock and battery over the pane's paper take the system's style (dark on Paper in light

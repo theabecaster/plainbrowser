@@ -974,6 +974,7 @@ extension BrowserViewController {
             self.duo.sidebarScrim?.setPrivateAccent(isPrivate)
             self.verticalBarGround.setPrivate(isPrivate)
             self.updateVerticalBarStyle()
+            self.updateSidePaneStatusGround()
             self.buttonBar.setPrivate(isPrivate)
             for slot in self.panes.slots { slot.setPrivate(isPrivate) }
             self.tabsUI.toast.setPrivate(isPrivate)

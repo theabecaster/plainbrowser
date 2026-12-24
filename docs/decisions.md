@@ -20898,8 +20898,10 @@ private start screen asked for a light clock and kept it, whatever came over it.
 - **Messages filling the window takes the clock** (`setMessagesHoldsClock`): the system's own style from
   the moment its edge passes the clock's middle, light on Pine again as it leaves. Under Reduce Motion it
   turns once, halfway through the fade.
-- **An iPad's battery stands over the side pane while its clock stands on Pine.** Both were kept light.
-  With the pane open both are left to the system, which reads each end's own ground.
+- **An iPad's battery stands over the side pane while its clock stands on Pine,** in one color: light, so
+  the battery was lost on the pane's paper. In private, Pine runs on across the pane's top, as high as the
+  status bar (`updateSidePaneStatusGround`). Not chosen: the system's own style, which reads each end's
+  ground. It left the clock black on Pine in three of four pictures.
 - **The search field that opens with a change of mode has the new color from its first frame**
   (`AddressPill.coverWithMode`). Its glass eases to the new tint in 0.15 s, and set at once it vanished on
   the way up, so the light app's pale field stood on Pine for about 0.1 s, and the private one on paper.

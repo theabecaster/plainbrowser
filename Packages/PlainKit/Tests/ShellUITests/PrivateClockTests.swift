@@ -69,10 +69,12 @@ struct PrivateClockTests {
         for _ in 1...2 {
             #expect(browser.setMessagesOpen(true, motion: .animated, cause: .user))
             #expect(browser.preferredStatusBarStyle == .lightContent, "not before it is there")
-            await Self.waitFor(.default, in: browser)
+            await Self.messagesRests(in: browser)
+            #expect(browser.preferredStatusBarStyle == .default)
             #expect(browser.setMessagesOpen(false, motion: .animated, cause: .user))
             #expect(browser.preferredStatusBarStyle == .default, "not before it has left")
-            await Self.waitFor(.lightContent, in: browser)
+            await Self.messagesRests(in: browser)
+            #expect(browser.preferredStatusBarStyle == .lightContent)
         }
         // At once, without a motion.
         browser.setMessagesOpen(true, motion: .instant, cause: .user)
@@ -97,10 +99,11 @@ struct PrivateClockTests {
         while !over.isHidden { await Task.yield() }
     }
 
-    private static func waitFor(_ style: UIStatusBarStyle, in browser: BrowserViewController) async {
-        let end = ContinuousClock.now + .seconds(20)
-        while browser.preferredStatusBarStyle != style, ContinuousClock.now < end { await Task.yield() }
-        #expect(browser.preferredStatusBarStyle == style)
+    /// Frames draw the move: a loop of yields would leave them no turn.
+    private static func messagesRests(in browser: BrowserViewController) async {
+        await withCheckedContinuation { continuation in
+            browser.messagesUI.afterSurfaceRest.append { continuation.resume() }
+        }
     }
 
     private static func makeHost(_ style: UIUserInterfaceStyle) async throws -> (BrowserViewController, UIWindow) {

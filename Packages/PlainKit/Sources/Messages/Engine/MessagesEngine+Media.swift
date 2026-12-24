@@ -1322,9 +1322,10 @@ extension MessagesEngine {
     }
 
     /// What iOS lets go to things nobody asked for: on a full phone, nothing loads by itself.
-    private func roomForOpenChatLoads(in store: MessagesStore) -> Int64 {
+    private func roomForOpenChatLoads(in store: SessionStore) -> Int64 {
         guard let folder = store.directory else { return .max }
-        #if os(iOS)
+        // A simulator's disk is the Mac's, which has no such figure.
+        #if os(iOS) && !targetEnvironment(simulator)
         let values = try? folder.resourceValues(forKeys: [.volumeAvailableCapacityForOpportunisticUsageKey])
         return values?.volumeAvailableCapacityForOpportunisticUsage ?? 0
         #else

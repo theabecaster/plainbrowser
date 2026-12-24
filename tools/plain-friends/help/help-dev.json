@@ -16035,6 +16035,18 @@
    ]
   },
   {
+   "build": 2612240700,
+   "order": 2612240700,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "new-tab",
+     "text": "A new tab no longer shows an empty screen for a moment before search opens."
+    }
+   ]
+  },
+  {
    "build": 0,
    "order": 0,
    "version": "1.1.0",
@@ -16043,11 +16055,6 @@
      "kind": "Fixed",
      "article": "bar-shrinks",
      "text": "A quick flick down a page that just opened shrinks the bar every time."
-    },
-    {
-     "kind": "Fixed",
-     "article": "new-tab",
-     "text": "A new tab no longer shows an empty screen for a moment before search opens."
     }
    ]
   }

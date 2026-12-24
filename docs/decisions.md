@@ -21452,4 +21452,3 @@ Measured on the test iPhone (docs/perf-log.md, same title). Nothing a person see
 - **Not taken:** drawing the card at a smaller size (the zoom lands on this picture at full size), and
   leaving out the second layout of `measureRestingPill` (the sheet's close is played from the open layout).
 - **What is left of Return's turn** is mostly the system's: about 20 ms of the keyboard letting go.
-||||||| fb5826666

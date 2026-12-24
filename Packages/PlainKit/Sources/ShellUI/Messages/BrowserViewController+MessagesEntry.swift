@@ -98,6 +98,7 @@ extension BrowserViewController {
     /// a change.
     func applyMessagesEntry() {
         if let item = barItems[.messages] { applyVerticalMessages(item) }
+        updateVerticalBarStyle()
         // Under the full-screen Messages surface Plain's own bar is out of sight: its glyph and
         // dots change at once. Animated there, the fades never ended (a conversation read on a
         // phone: UIKit kept their animation states open, and a UI test waited 60 s a step for

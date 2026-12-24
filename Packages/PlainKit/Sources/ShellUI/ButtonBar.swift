@@ -752,6 +752,8 @@ final class BarButton: MenuReportingButton {
     var turnsOn = false
     /// In the system's vertical bar (`forVerticalBar`).
     fileprivate var isInSystemBar = false
+    /// Called as the button comes into a window: the system makes its vertical bar anew after a fold.
+    var onJoiningWindow: (() -> Void)?
     /// Messages' symbol size.
     fileprivate var glyphSize: CGFloat = 17 {
         didSet {
@@ -774,6 +776,11 @@ final class BarButton: MenuReportingButton {
 
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         super.point(inside: point, with: event) || target.contains(point)
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil { onJoiningWindow?() }
     }
 
     override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {

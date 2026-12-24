@@ -15941,6 +15941,18 @@
      "text": "Stop always ends a load, also when the page on its way has crashed. What you typed on the page you were on stays."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "private-tabs",
+     "text": "On the closed iPhone Duo, the buttons beside a private page are light on dark, like the address bar."
+    }
+   ]
   }
  ]
 }

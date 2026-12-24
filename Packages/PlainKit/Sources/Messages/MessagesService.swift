@@ -959,6 +959,7 @@ public final class MessagesService {
     /// visible, what arrives is read at once and the server holds its pushes.
     public func setVisible(_ visible: Bool, conversationID: String) {
         if visible { visibleConversations.insert(conversationID.lowercased()) } else { visibleConversations.remove(conversationID.lowercased()) }
+        if visible { visibleConversationID = conversationID } else if visibleConversationID == conversationID { visibleConversationID = visibleConversations.first }
         visibleOrder += 1
         Task { [visibleOrder] in await backend.setVisible(visible, conversationID: conversationID, order: visibleOrder) }
     }
@@ -966,6 +967,9 @@ public final class MessagesService {
     /// Moves with every change of messages: the countdowns' reminder pass observes it.
     public private(set) var countdownRevision = 0
 
+    /// The conversation shown last of those on screen, if any: the app gives it to the countdowns'
+    /// effects (`Plain/AppMessages.swift`). Whether one chat is on screen: `isVisible`.
+    @ObservationIgnored public private(set) var visibleConversationID: String?
     @ObservationIgnored private var visibleOrder = 0
     /// Every conversation on screen, one a window.
     @ObservationIgnored private var visibleConversations: Set<String> = []

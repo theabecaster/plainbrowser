@@ -57,9 +57,12 @@ import Testing
             #expect(try FileManager.default.contentsOfDirectory(atPath: folder).isEmpty)
             #expect([UInt8](try #require(provider.data) as Data) == bytes)
         }
-        #expect(StartReliefArt.onDisk(bytes, in: folder + "/gone") == nil)
+        let gone = folder + "/gone"
+        #expect(StartReliefArt.onDisk(bytes, in: gone) == nil)
         let small = [UInt8](repeating: 7, count: 4 * 4 * 4)
-        #expect([UInt8](try #require(StartReliefArt.image(small, 4, 4)?.dataProvider?.data) as Data) == small)
+        for place in [folder, gone] {
+            #expect([UInt8](try #require(StartReliefArt.image(small, 4, 4, in: place)?.dataProvider?.data) as Data) == small)
+        }
     }
 
     /// Colors never exceed their opacity: Core Animation takes them as premultiplied.

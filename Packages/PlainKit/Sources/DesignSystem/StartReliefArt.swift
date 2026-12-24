@@ -286,8 +286,8 @@ package nonisolated enum StartReliefArt {
         bytes.withUnsafeMutableBufferPointer { write($0, index, color: color, alpha: alpha) }
     }
 
-    package static func image(_ bytes: [UInt8], _ width: Int, _ height: Int) -> CGImage? {
-        guard let provider = onDisk(bytes) ?? CGDataProvider(data: Data(bytes) as CFData) else { return nil }
+    package static func image(_ bytes: [UInt8], _ width: Int, _ height: Int, in folder: String = NSTemporaryDirectory()) -> CGImage? {
+        guard let provider = onDisk(bytes, in: folder) ?? CGDataProvider(data: Data(bytes) as CFData) else { return nil }
         return CGImage(
             width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
             space: CGColorSpace(name: CGColorSpace.sRGB)!,
@@ -299,15 +299,15 @@ package nonisolated enum StartReliefArt {
 
     /// The same bytes in a nameless file, read through memory: iOS may let these pages go and read
     /// them back, so the pictures of both papers wait for their tab without counting as Plain's
-    /// memory (5 MB at 3x). The file has no name from the moment it is open, so nothing is left behind
+    /// memory (5 MB at 3x). The file loses its name before anything is written, so none is left behind
     /// however Plain ends. Nil where it cannot be written (a full disk): then they stay in memory.
     package static func onDisk(_ bytes: [UInt8], in folder: String = NSTemporaryDirectory()) -> CGDataProvider? {
         guard !bytes.isEmpty else { return nil }
         var name = Array((folder + "/relief.XXXXXX").utf8CString)
         let file = mkstemp(&name)
         guard file >= 0 else { return nil }
-        unlink(name)
         defer { close(file) }
+        guard unlink(name) == 0 else { return nil }
         #if os(iOS)
         // Readable while the phone is locked: a page read back then must never fail. Class D, no protection.
         guard fcntl(file, F_SETPROTECTIONCLASS, 4) == 0 || onSimulator else { return nil }

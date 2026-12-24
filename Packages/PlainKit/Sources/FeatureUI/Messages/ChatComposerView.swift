@@ -67,6 +67,15 @@ final class ChatComposerView: UIView, UITextViewDelegate {
     private let tray = ComposerAttachmentTray()
     /// The tray's picture of a picked item, for its bubble's first frame.
     func trayPicture(of draft: UUID) -> UIImage? { tray.picture(of: draft) }
+    /// A picked photo or video was tapped: it opens as a sent one does.
+    var onOpenPicked: (UUID) -> Void = { _ in }
+    func trayTile(of draft: UUID) -> ChatMediaTile? { tray.tile(of: draft) }
+    func hideInTray(_ draft: UUID?) { tray.hide(draft) }
+    /// The room from the header's foot to the composer's: it decides how large the tray is.
+    func setRoom(_ room: CGFloat) {
+        let line = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traitCollection).lineHeight
+        tray.setTileHeight(ComposerTraySize.height(room: room, line: line))
+    }
     /// What the next message carries besides its text, in the order picked.
     private(set) var attachments: [ChatAttachmentDraft] = [] {
         didSet {
@@ -235,6 +244,7 @@ final class ChatComposerView: UIView, UITextViewDelegate {
         inputRow.addArrangedSubview(field)
         tray.isHidden = true
         tray.onRemove = { [weak self] draft in self?.removeAttachment(draft.id) }
+        tray.onOpen = { [weak self] draft in self?.onOpenPicked(draft) }
 
         stack.axis = .vertical
         stack.spacing = Spacing.s
@@ -771,14 +781,18 @@ final class ChatComposerView: UIView, UITextViewDelegate {
     func fillAttachment(_ draft: ChatAttachmentDraft, picture: UIImage?) {
         guard let index = attachments.firstIndex(where: { $0.id == draft.id }) else { return }
         attachments[index] = draft
-        tray.fill(draft, picture: picture)
-        guard sendsWhenRead, !attachments.contains(where: \.isReading) else { return }
+        let goes = sendsWhenRead && !attachments.contains(where: \.isReading)
+        // A message that goes now takes the tray with it: its last tile does not start to grow.
+        tray.fill(draft, picture: picture, grows: !goes)
+        guard goes else { return }
         sendsWhenRead = false
         send()
     }
 
     /// How far an item on its way in has come.
     func setReadProgress(_ value: Double, of id: UUID) { tray.setProgress(value, of: id) }
+
+    static let trayComes = "trayComes"
 
     private func setTray(shown: Bool) {
         guard tray.isHidden == shown else { return }
@@ -787,6 +801,18 @@ final class ChatComposerView: UIView, UITextViewDelegate {
             _ = self.superview?.layoutIfNeeded()
         }
         guard shown else { return Motion.animate(Motion.reveal, crossfading: self, changes: changes) }
+        // It has its full size from the first frame and the chat moves up from under it: it comes up
+        // with that move, never as grey places over the last picture. An animation with its own
+        // start: a view's `alpha` set to 0 in this same turn is not on screen yet, and one that
+        // begins from what is on screen ran from 1 to 1 (seen on film, 2026-12-23).
+        if window != nil, !Motion.prefersCrossfade {
+            let comes = CABasicAnimation(keyPath: "opacity")
+            comes.fromValue = 0
+            comes.toValue = 1
+            comes.duration = Motion.revealSpring.duration
+            comes.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            tray.layer.add(comes, forKey: Self.trayComes)
+        }
         // The keyboard may come up in the same moment (a paste, a drop, a quick picker). UIKit steps
         // a SwiftUI animation itself, and the composer then sat under the keyboard until both ended.
         Motion.animate(spring: Motion.revealSpring, crossfading: self, changes: changes)
@@ -975,13 +1001,58 @@ private final class SendGate {
 /// Where the + menu adds from.
 public enum ComposerAttachSource: String, Sendable { case photos, camera, files }
 
-/// The picked items above the field, before Send: photos and videos as small squares (a video
-/// with its length), files as chips with their icon, name and size, each with ×. Scrolls sideways.
+/// How large a picked photo or video stands in the tray (`FixedChoices.messagesTrayHeight`).
+nonisolated enum ComposerTraySize {
+    static let tall = CGFloat(FixedChoices.messagesTrayHeight)
+    private static let short = CGFloat(FixedChoices.messagesTrayShortHeight)
+
+    /// `room`: from the header's foot to the composer's, whatever takes the rest (the keyboard, a
+    /// phone on its side, a small window). `line`: the text's line height. The composer's own rows
+    /// are inside `room`, so a longer draft never changes a tile.
+    @MainActor static func height(room: CGFloat, line: CGFloat) -> CGFloat {
+        let left = room - CGFloat(FixedChoices.messagesTrayLeaves) - line * CGFloat(FixedChoices.messagesTrayLeavesLines)
+        // Where even the smallest does not fit over the field, the field goes first.
+        let fits = room - rows - max(ChatComposerView.fieldMinHeight, line.rounded(.up) + 2 * ChatComposerView.textVerticalInset)
+        return max(min(max(left.rounded(), short), tall, fits.rounded(.down)), least)
+    }
+
+    /// Whether a tile this high has its low face.
+    static func isLow(_ height: CGFloat) -> Bool { height < CGFloat(FixedChoices.messagesTrayLowFace) }
+
+    /// No lower than this.
+    private static let least = CGFloat(FixedChoices.messagesTrayLeast)
+    /// What the composer has besides a tile and the field: its two edges, the space between the
+    /// two rows, and the tray's own room around a tile.
+    @MainActor private static let rows = 3 * Spacing.s + ComposerAttachmentTray.above + ComposerAttachmentTray.below
+
+    /// The picture's own shape within the widths for this height; one whose shape is not known yet
+    /// (still read) stands as the narrowest.
+    static func width(aspect: Double?, height: CGFloat) -> CGFloat {
+        let from = FixedChoices.messagesTrayShortWidths, to = FixedChoices.messagesTrayWidths
+        let share = max(0, Double((height - short) / (tall - short))), low = FixedChoices.messagesTrayLowWidths
+        let narrowest = isLow(height) ? low.lowerBound : from.lowerBound + (to.lowerBound - from.lowerBound) * share
+        let widest = isLow(height) ? low.upperBound : from.upperBound + (to.upperBound - from.upperBound) * share
+        guard let aspect, aspect.isFinite, aspect > 0 else { return CGFloat(narrowest).rounded() }
+        return CGFloat(min(max(Double(height) * aspect, narrowest), widest)).rounded()
+    }
+}
+
+/// The picked items above the field, before Send: photos and videos in their own shape (a video
+/// with its play sign and length), files as chips with their icon, name and size, each with ×.
+/// A tap on a photo or a video opens it (owner, 2026-12-23). Scrolls sideways.
 final class ComposerAttachmentTray: UIView {
     var onRemove: (ChatAttachmentDraft) -> Void = { _ in }
+    var onOpen: (UUID) -> Void = { _ in }
     private let scroll = UIScrollView()
-    private let row = UIStackView()
+    private let row = ComposerTrayRow()
     private var shown: [UUID] = []
+    private var tileHeight = ComposerTraySize.tall
+    /// Room over the row, where a tile's × reaches past its corner.
+    fileprivate static let above: CGFloat = 8
+    fileprivate static let below: CGFloat = 4
+    private lazy var rowHeight = row.heightAnchor.constraint(equalToConstant: CGFloat(FixedChoices.messagesTrayFile))
+    private lazy var rowTop = row.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 4)
+    private lazy var trayHeight = scroll.heightAnchor.constraint(equalToConstant: CGFloat(FixedChoices.messagesTrayFile) + 8)
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -995,18 +1066,17 @@ final class ComposerAttachmentTray: UIView {
         for view in [scroll, row] { view.translatesAutoresizingMaskIntoConstraints = false }
         addSubview(scroll)
         scroll.addSubview(row)
-        let side = CGFloat(FixedChoices.messagesTrayThumb)
         NSLayoutConstraint.activate([
             scroll.topAnchor.constraint(equalTo: topAnchor),
             scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
-            scroll.heightAnchor.constraint(equalToConstant: side + 8),
-            row.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 4),
+            trayHeight,
+            rowTop,
             row.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -4),
             row.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: 2),
             row.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -2),
-            row.heightAnchor.constraint(equalToConstant: side),
+            rowHeight,
         ])
         accessibilityIdentifier = "chat.composer.tray"
     }
@@ -1024,53 +1094,159 @@ final class ComposerAttachmentTray: UIView {
         for (index, draft) in drafts.enumerated() {
             row.insertArrangedSubview(kept.first { $0.draft.id == draft.id } ?? item(draft), at: index)
         }
+        // An emptied tray keeps its height: it closes from the size it had.
+        if !drafts.isEmpty { fitHeight() }
         if added {
             layoutIfNeeded()
-            // The newest in view.
-            let end = max(0, scroll.contentSize.width - scroll.bounds.width)
-            scroll.setContentOffset(CGPoint(x: end, y: 0), animated: !Motion.prefersCrossfade && window != nil)
+            scrollToEnd(animated: !Motion.prefersCrossfade && window != nil)
         }
     }
+
+    private func fitHeight() {
+        let media = items.contains { $0.draft.kind != .file }
+        let height = media ? tileHeight : CGFloat(FixedChoices.messagesTrayFile)
+        let above = media ? Self.above : 4
+        guard rowHeight.constant != height || rowTop.constant != above else { return }
+        rowHeight.constant = height
+        rowTop.constant = above
+        trayHeight.constant = height + above + Self.below
+    }
+
+    /// The newest in view.
+    private func scrollToEnd(animated: Bool) {
+        scroll.setContentOffset(CGPoint(x: end, y: 0), animated: animated)
+    }
+
+    /// Where the newest is: the row's trailing end.
+    private var end: CGFloat {
+        effectiveUserInterfaceLayoutDirection == .rightToLeft ? 0 : max(0, scroll.contentSize.width - scroll.bounds.width)
+    }
+
+    private var isAtEnd: Bool { abs(scroll.contentOffset.x - end) <= 1 }
 }
 
 extension ComposerAttachmentTray {
     private var items: [ComposerTrayItem] { row.arrangedSubviews.compactMap { $0 as? ComposerTrayItem } }
 
     private func item(_ draft: ChatAttachmentDraft, picture: UIImage? = nil) -> ComposerTrayItem {
-        let item = ComposerTrayItem(draft, picture: picture)
+        let item = ComposerTrayItem(draft, picture: picture, tileHeight: tileHeight)
         item.onRemove = { [weak self] in self?.onRemove(draft) }
+        item.onOpen = { [weak self] in self?.onOpen(draft.id) }
         return item
     }
 
     /// The picture the tray shows of a picked item, nil while it is still read.
     func picture(of draft: UUID) -> UIImage? { items.first { $0.draft.id == draft }?.picture }
 
-    /// An item that was read takes its place's place.
-    func fill(_ draft: ChatAttachmentDraft, picture: UIImage?) {
+    /// An item that was read takes its place's place, and grows into its picture's shape.
+    func fill(_ draft: ChatAttachmentDraft, picture: UIImage?, grows: Bool = true) {
         guard let index = items.firstIndex(where: { $0.draft.id == draft.id }) else { return }
         let old = items[index], new = item(draft, picture: picture)
+        let atEnd = isAtEnd
         old.removeFromSuperview()
         row.insertArrangedSubview(new, at: index)
+        fitHeight()
+        guard grows else { return }
         new.appear()
+        guard window != nil, new.begin(width: old.bounds.width) else { return }
+        layoutIfNeeded()
+        Motion.animate(spring: Motion.revealSpring, crossfading: self) {
+            new.fitSize()
+            self.layoutIfNeeded()
+            if atEnd { self.scrollToEnd(animated: false) }
+        }
     }
 
     func setProgress(_ value: Double, of draft: UUID) { items.first { $0.draft.id == draft }?.setProgress(value) }
+
+    /// The tiles' height where the chat has less room; inside the keyboard's own move, they change
+    /// with it.
+    func setTileHeight(_ height: CGFloat) {
+        guard tileHeight != height else { return }
+        tileHeight = height
+        for item in items { item.tileHeight = height }
+        if !items.isEmpty { fitHeight() }
+    }
+
+    /// The tile of a picked photo or video, for the viewer to come from and go back to. One the
+    /// row has scrolled away (the viewer paged to it) comes back in view first.
+    func tile(of draft: UUID) -> ChatMediaTile? {
+        guard let item = items.first(where: { $0.draft.id == draft }), let tile = item.tile, window != nil else { return nil }
+        layoutIfNeeded()
+        let frame = item.convert(item.bounds, to: scroll)
+        if !scroll.bounds.intersects(frame) { scroll.scrollRectToVisible(frame.insetBy(dx: -Spacing.s, dy: 0), animated: false) }
+        return tile
+    }
+
+    /// The viewer has this one's picture: its tile and its × are away meanwhile (nil: all here).
+    func hide(_ draft: UUID?) {
+        for item in items { item.alpha = item.draft.id == draft ? 0 : 1 }
+    }
+}
+
+/// The tray's row. The last item's × reaches past the row's own end (`ComposerTrayItem`), where a
+/// stack takes no touches by itself.
+private final class ComposerTrayRow: UIStackView {
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        super.point(inside: point, with: event) || arrangedSubviews.contains { $0.point(inside: convert(point, to: $0), with: event) }
+    }
 }
 
 /// One picked item in the tray.
 private final class ComposerTrayItem: UIView {
     var onRemove: () -> Void = {}
+    var onOpen: () -> Void = {}
     let draft: ChatAttachmentDraft
     /// Its picture as shown, once decoded.
     private(set) var picture: UIImage?
-    private weak var pictureView: UIImageView?
+    /// A photo's or a video's picture, drawn as a sent one's is. Nil for a file.
+    private(set) var tile: ChatMediaTile?
+    var tileHeight: CGFloat { didSet { if tileHeight != oldValue { fitSize() } } }
+    private var width: NSLayoutConstraint?
+    private var height: NSLayoutConstraint?
+    private var remove: UIButton?
+    /// Where the × stands: on the corner, or on a low tile's trailing end, as high as the tile.
+    private var removeOnCorner: [NSLayoutConstraint] = []
+    private var removeAtEnd: [NSLayoutConstraint] = []
+    private var barTrailing: NSLayoutConstraint?
+
+    /// Starts as wide as the place it takes; false when that is its own width.
+    func begin(width start: CGFloat) -> Bool {
+        guard tile != nil, let width, start > 0, width.constant != start else { return false }
+        width.constant = start
+        return true
+    }
+
+    func fitSize() {
+        guard tile != nil else { return }
+        width?.constant = ComposerTraySize.width(aspect: draft.aspect, height: tileHeight)
+        height?.constant = tileHeight
+        fitFace()
+    }
+
+    private func fitFace() {
+        guard let tile else { return }
+        let low = ComposerTraySize.isLow(tileHeight)
+        tile.isLow = low
+        NSLayoutConstraint.deactivate(low ? removeOnCorner : removeAtEnd)
+        NSLayoutConstraint.activate(low ? removeAtEnd : removeOnCorner)
+        // A low tile's × reaches its foot: the bar ends before it.
+        barTrailing?.constant = low ? -Metrics.tapTarget : -Spacing.s
+    }
+
+    /// The ×'s target reaches past the tile's corner, so it stays off the play sign's middle.
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        super.point(inside: point, with: event) || (tile != nil && remove?.frame.contains(point) == true)
+    }
+
+    @objc private func tapped() { onOpen() }
     private weak var bar: ProgressBar?
 
     /// The picture comes up on the place that waited for it.
     func appear() {
-        guard window != nil, let pictureView else { return }
-        pictureView.alpha = 0
-        UIView.animate(withDuration: Motion.crossfadeDuration, delay: 0, options: [.allowUserInteraction]) { pictureView.alpha = 1 }
+        guard window != nil, let image = tile?.imageView else { return }
+        image.alpha = 0
+        UIView.animate(withDuration: Motion.crossfadeDuration, delay: 0, options: [.allowUserInteraction]) { image.alpha = 1 }
     }
 
     func setProgress(_ value: Double) { bar?.setProgress(value) }
@@ -1090,9 +1266,11 @@ private final class ComposerTrayItem: UIView {
         bar.layer.cornerRadius = height / 2
         bar.translatesAutoresizingMaskIntoConstraints = false
         addSubview(bar)
+        let end = bar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Spacing.s)
+        barTrailing = end
         NSLayoutConstraint.activate([
             bar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Spacing.s),
-            bar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Spacing.s),
+            end,
             bar.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -Spacing.s),
             bar.heightAnchor.constraint(equalToConstant: height),
         ])
@@ -1102,17 +1280,19 @@ private final class ComposerTrayItem: UIView {
         showBarIfStillWaiting()
     }
 
-    init(_ draft: ChatAttachmentDraft, picture: UIImage? = nil) {
+    init(_ draft: ChatAttachmentDraft, picture: UIImage? = nil, tileHeight: CGFloat) {
         self.draft = draft
         self.picture = picture
+        self.tileHeight = tileHeight
         super.init(frame: .zero)
-        let side = CGFloat(FixedChoices.messagesTrayThumb)
-        layer.cornerRadius = 12
-        layer.cornerCurve = .continuous
-        clipsToBounds = true
         translatesAutoresizingMaskIntoConstraints = false
-        heightAnchor.constraint(equalToConstant: side).isActive = true
+        let height = heightAnchor.constraint(equalToConstant: CGFloat(FixedChoices.messagesTrayFile))
+        height.isActive = true
+        self.height = height
         if draft.kind == .file {
+            layer.cornerRadius = 12
+            layer.cornerCurve = .continuous
+            clipsToBounds = true
             backgroundColor = Palette.paperCard
             layer.borderWidth = 0.5
             layer.borderColor = Palette.paperHairline.cgColor
@@ -1148,68 +1328,101 @@ private final class ComposerTrayItem: UIView {
                 icon.widthAnchor.constraint(equalToConstant: 28),
             ])
         } else {
-            widthAnchor.constraint(equalToConstant: side).isActive = true
-            backgroundColor = Palette.iconLetterFill
-            let image = UIImageView()
-            image.contentMode = .scaleAspectFill
-            image.clipsToBounds = true
-            // Pinned to the square: a frame with flexible sides grew to twice the square once the
-            // item got its size (it starts at zero), and showed only the picture's top leading quarter.
-            image.translatesAutoresizingMaskIntoConstraints = false
-            addSubview(image)
+            let tile = ChatMediaTile()
+            tile.showPicked(draft, picture: picture, radius: 12)
+            tile.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(tile)
+            let width = widthAnchor.constraint(equalToConstant: 0)
             NSLayoutConstraint.activate([
-                image.topAnchor.constraint(equalTo: topAnchor), image.bottomAnchor.constraint(equalTo: bottomAnchor),
-                image.leadingAnchor.constraint(equalTo: leadingAnchor), image.trailingAnchor.constraint(equalTo: trailingAnchor),
+                width,
+                tile.topAnchor.constraint(equalTo: topAnchor), tile.bottomAnchor.constraint(equalTo: bottomAnchor),
+                tile.leadingAnchor.constraint(equalTo: leadingAnchor), tile.trailingAnchor.constraint(equalTo: trailingAnchor),
             ])
-            pictureView = image
-            image.image = picture
+            self.width = width
+            self.tile = tile
+            fitSize()
+            if !draft.isReading {
+                tile.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped)))
+                // What it is, and that it plays or opens.
+                tile.isAccessibilityElement = true
+                tile.accessibilityTraits = draft.kind == .video ? [.button, .startsMediaSession] : [.button, .image]
+                tile.accessibilityLabel = draft.kind == .video ? MessagesWording.playVideo : MessagesWording.photo
+                tile.accessibilityValue = draft.durationSeconds.map(MessagesWording.duration)
+                tile.accessibilityIdentifier = "chat.composer.tray.open"
+            }
             if picture == nil, let data = draft.thumb {
-                Task { [weak self, weak image] in
-                    let decoded = await Task.detached { ChatPictures.decodeSmall(data, maxPixels: Int(side * 3)) }.value
-                    image?.image = decoded
+                Task { [weak self, weak tile] in
+                    let decoded = await Task.detached { ChatPictures.decodeSmall(data, maxPixels: FixedChoices.messagesTrayPixels) }.value
+                    tile?.imageView.image = decoded
                     self?.picture = decoded
                 }
             }
-            if draft.kind == .video, !draft.isReading {
-                let length = PaddedLabel()
-                length.font = UIFontMetrics(forTextStyle: .caption2).scaledFont(for: .monospacedDigitSystemFont(ofSize: 10, weight: .semibold), maximumPointSize: 14)
-                length.textColor = .white
-                length.backgroundColor = UIColor.black.withAlphaComponent(0.45)
-                length.insets = UIEdgeInsets(top: 1, left: 4, bottom: 1, right: 4)
-                length.text = draft.durationSeconds.map(MessagesWording.duration) ?? MessagesWording.video
-                length.layer.cornerRadius = 4
-                length.clipsToBounds = true
-                length.translatesAutoresizingMaskIntoConstraints = false
-                addSubview(length)
-                NSLayoutConstraint.activate([
-                    length.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
-                    length.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
-                ])
-            }
         }
         if draft.isReading { addBar() }
-        var close = UIButton.Configuration.plain()
-        close.image = UIImage(glyph: .dismiss)
-        close.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 18, weight: .regular)
-            .applying(UIImage.SymbolConfiguration(hierarchicalColor: draft.kind == .file || draft.isReading ? Palette.inkSecondary : .white))
-        close.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 0, bottom: 0, trailing: 4)
-        let remove = UIButton(configuration: close)
-        // A 44 pt target in the item's corner; the × stays small in its top trailing corner.
-        remove.contentHorizontalAlignment = .trailing
-        remove.contentVerticalAlignment = .top
+        let remove = draft.kind == .file ? fileRemove() : mediaRemove()
         remove.accessibilityLabel = draft.kind == .file ? MessagesWording.removeNamed(draft.name) : draft.kind == .video ? MessagesWording.removeVideo : MessagesWording.removePhoto
         remove.accessibilityIdentifier = "chat.composer.tray.remove"
         remove.addAction(UIAction { [weak self] _ in self?.onRemove() }, for: .primaryActionTriggered)
-        remove.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(remove)
-        NSLayoutConstraint.activate([
-            remove.topAnchor.constraint(equalTo: topAnchor),
-            remove.trailingAnchor.constraint(equalTo: trailingAnchor),
-            remove.widthAnchor.constraint(equalToConstant: Metrics.tapTarget),
-            remove.heightAnchor.constraint(equalToConstant: Metrics.tapTarget),
-        ])
+        self.remove = remove
         isAccessibilityElement = false
         accessibilityIdentifier = "chat.composer.tray.item"
+    }
+
+    /// A file's ×: small in its row's top trailing corner, a 44 pt target around it.
+    private func fileRemove() -> UIButton {
+        var close = UIButton.Configuration.plain()
+        close.image = UIImage(glyph: .dismiss)
+        close.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 18, weight: .regular)
+            .applying(UIImage.SymbolConfiguration(hierarchicalColor: Palette.inkSecondary))
+        close.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 0, bottom: 0, trailing: 4)
+        let button = UIButton(configuration: close)
+        button.contentHorizontalAlignment = .trailing
+        button.contentVerticalAlignment = .top
+        button.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(button)
+        NSLayoutConstraint.activate([
+            button.topAnchor.constraint(equalTo: topAnchor),
+            button.trailingAnchor.constraint(equalTo: trailingAnchor),
+            button.widthAnchor.constraint(equalToConstant: Metrics.tapTarget),
+            button.heightAnchor.constraint(equalToConstant: Metrics.tapTarget),
+        ])
+        return button
+    }
+
+    /// A photo's or a video's ×: the disc a sending picture's × has, in the top trailing corner,
+    /// in the middle of its 44 pt target.
+    private func mediaRemove() -> UIButton {
+        let side = CGFloat(FixedChoices.messagesSendingCancel), inset: CGFloat = 3
+        let disc = UIImageView(image: UIImage(glyph: .close))
+        disc.backgroundColor = UIColor.black.withAlphaComponent(FixedChoices.messagesSendingCancelShade)
+        disc.tintColor = .white
+        disc.contentMode = .center
+        disc.preferredSymbolConfiguration = GlyphSize.plate(diameter: Double(side)).configuration
+        disc.layer.cornerRadius = side / 2
+        disc.clipsToBounds = true
+        let button = UIButton(type: .custom)
+        for view in [button, disc] { view.translatesAutoresizingMaskIntoConstraints = false }
+        addSubview(button)
+        button.addSubview(disc)
+        NSLayoutConstraint.activate([
+            button.widthAnchor.constraint(equalToConstant: Metrics.tapTarget),
+            disc.widthAnchor.constraint(equalToConstant: side),
+            disc.heightAnchor.constraint(equalToConstant: side),
+            disc.centerXAnchor.constraint(equalTo: button.centerXAnchor),
+            disc.centerYAnchor.constraint(equalTo: button.centerYAnchor),
+        ])
+        removeOnCorner = [
+            button.heightAnchor.constraint(equalToConstant: Metrics.tapTarget),
+            button.centerXAnchor.constraint(equalTo: trailingAnchor, constant: -(inset + side / 2)),
+            button.centerYAnchor.constraint(equalTo: topAnchor, constant: inset + side / 2),
+        ]
+        removeAtEnd = [
+            button.trailingAnchor.constraint(equalTo: trailingAnchor),
+            button.topAnchor.constraint(equalTo: topAnchor),
+            button.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ]
+        fitFace()
+        return button
     }
 
     @available(*, unavailable)

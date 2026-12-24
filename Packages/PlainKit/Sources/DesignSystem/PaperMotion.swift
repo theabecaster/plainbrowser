@@ -49,20 +49,42 @@ public protocol PaperFigure: UIView {
     func yieldPaper()
 }
 
+/// Paper that moves on a screen of its own (the start screen's parts going under and coming up).
+/// It never waits for a figure: a figure goes for it.
+@MainActor
+public protocol PaperMover: AnyObject {
+    /// On its way, or bound to start.
+    var isPaperMoving: Bool { get }
+}
+
 @MainActor
 public enum PaperStage {
     private static weak var figure: PaperFigure?
     private static weak var motion: PaperMotion?
+    private static weak var mover: PaperMover?
+    /// The launch splash, for as long as it lives: Plain's start is a paper figure too.
+    public static weak var opening: AnyObject?
 
-    /// Whether `figure` may draw its paper now; false while a fold or a turn is on screen.
+    /// Whether `figure` may draw its paper now; false while a fold or a turn is on screen, the start
+    /// screen's paper moves, or Plain is still opening.
     public static func take(_ figure: PaperFigure) -> Bool {
-        guard motion?.superview == nil else { return false }
+        guard motion?.superview == nil, mover?.isPaperMoving != true, opening == nil else { return false }
         self.figure = figure
         return true
     }
 
     static func take(_ motion: PaperMotion) {
         self.motion = motion
+        clear()
+    }
+
+    /// `mover` starts to move.
+    public static func take(_ mover: PaperMover) {
+        self.mover = mover
+        clear()
+    }
+
+    private static func clear() {
         figure?.yieldPaper()
         figure = nil
     }

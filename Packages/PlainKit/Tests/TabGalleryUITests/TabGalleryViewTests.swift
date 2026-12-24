@@ -426,6 +426,41 @@ final class TabGalleryViewTests: XCTestCase {
         XCTAssertNil(gallery.siteFace(for: data.tabs[1].id, size: size, top: 0))
     }
 
+    /// The bar is drawn once the page has moved, never in the frame that starts the zoom (it cost a
+    /// frame there); a run that ends early draws it too, and a run from a card never takes it away.
+    func testTheBarIsDrawnOnceThePageMoves() async throws {
+        let data = TabGalleryDemoData(count: 6, selectedIndex: 2)
+        let gallery = show(data)
+        var ended: TabGalleryTransition.End?
+        func run(from start: TabGalleryTransition.End) -> TabGalleryTransition {
+            TabGalleryTransition(
+                tabID: data.tabs[2].id, gallery: gallery, container: gallery.view, snapshot: UIView(frame: gallery.view.bounds),
+                pageFrame: gallery.view.bounds, from: start, crossfades: false
+            ) { ended = $0 }
+        }
+        let opening = run(from: .page)
+        XCTAssertTrue(gallery.bottomBar.isHeld)
+        opening.run()
+        XCTAssertTrue(gallery.bottomBar.isHeld, "the zoom starts without it")
+        // The interval of a bounded poll: the first moved frame has no event to await.
+        for _ in 0..<300 where gallery.bottomBar.isHeld { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertFalse(gallery.bottomBar.isHeld)
+        XCTAssertNil(ended, "drawn while the page still moves")
+        opening.cancel()
+
+        let dropped = run(from: .page)
+        dropped.cancel()
+        XCTAssertFalse(gallery.bottomBar.isHeld)
+
+        gallery.setControlsHeld(true)
+        gallery.prepareToShow()
+        XCTAssertFalse(gallery.bottomBar.isHeld, "a new showing starts with its bar")
+
+        let leaving = run(from: .gallery)
+        XCTAssertFalse(gallery.bottomBar.isHeld)
+        leaving.cancel()
+    }
+
     /// The card's edge has one owner while a page moves over it: the page. The card under it draws
     /// none (drawn by both, the card's edge showed through the page's edge as a sliver that
     /// flickered with every move of the finger); the page's edge depends on the progress alone,

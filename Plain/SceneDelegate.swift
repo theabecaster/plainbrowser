@@ -342,6 +342,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             scene: windowScene, arguments: arguments, launchedForCommand: !pendingCommands.isEmpty || pendingImportToken != nil,
             isNewWindow: newWindowRequest != nil, firstRun: showsIntro
         )
+        // No other paper figure beside the start; it goes with the splash.
+        FrameFoldView.waits(for: launchSplash)
         launchSplash?.onEnd = { [weak self] ending in
             self?.launchSplash = nil
             // The update intro comes in as the splash goes (§3.4).
@@ -745,6 +747,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         // Also a scene that goes to the background without ever becoming active (a launch the
         // system made in the background): its splash never played, and never will.
         launchSplash?.sceneDidLeave()
+        if let scene = scene as? UIWindowScene { LaunchSplash.prepareNextStart(in: scene) }
         updateIntroSceneLeft()
         updateIntroSceneEnteredBackground()
         // Nothing to save while the intro is up: the browser (and its engine) is not built yet.

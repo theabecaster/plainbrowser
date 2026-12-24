@@ -5,7 +5,8 @@ import XCTest
 /// An isolated run plays it only with `-PlainSplash`. When it has ended, the app's window carries
 /// an element (`plainLaunchSplash`) whose value says how: "metal" (the GPU dive), "iris" (Core
 /// Animation), "crossfade" (Reduce Motion), "skipped" (a touch, a link) or "left", then who
-/// drew the fold that every splash plays first ("fold gpu", "fold ca") or "fold missed" (its
+/// whether the mark rose out of its imprint ("imprint", "imprint missed") and who
+/// drew the fold that every splash plays after it ("fold gpu", "fold ca") or "fold missed" (its
 /// pictures were not drawn by the first frame, which never waits for them on a normal launch).
 @MainActor
 final class LaunchSplashTests: XCTestCase {
@@ -60,7 +61,12 @@ final class LaunchSplashTests: XCTestCase {
     /// first run's. A normal launch's first frame never waits for the fold's pictures, so on a
     /// loaded test Mac they may miss it ("fold missed": the dive alone); a splash that was not
     /// to fold says nothing of a fold. The frame strips show the fold itself.
-    private func assertFolded(_ how: String, file: StaticString = #filePath, line: UInt = #line) {
+    private func assertFolded(_ how: String, needsImprint: Bool = false, file: StaticString = #filePath, line: UInt = #line) {
+        // Before the fold the mark comes out of the paper, unless a picture was late for the first frame.
+        // "imprint missed": it opened with the mark, as a normal launch may on a loaded test Mac.
+        let parts = how.components(separatedBy: "; ")
+        XCTAssertTrue(parts.contains("imprint") || (!needsImprint && parts.contains("imprint missed")) || how.contains("fold missed"),
+                      "the splash did not open with the imprint: \(how)", file: file, line: line)
         XCTAssertTrue(how.contains("fold gpu") || how.contains("fold ca") || how.contains("fold missed"),
                       "the splash was not to fold: \(how)", file: file, line: line)
         if how.contains("fold missed") {
@@ -167,14 +173,41 @@ final class LaunchSplashTests: XCTestCase {
         XCTAssertTrue(app.keyboards.firstMatch.waitFor(timeout: 10), "the keyboard did not come once the splash ended")
     }
 
+    /// The relief is kept from one start to the next: a debug build takes most of a second to make it, too
+    /// late for the first one's first frame.
+    private func keepThePictures() {
+        var app = launch(["-PlainTestStore", "-PlainResetStore"], splash: false)
+        XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 5))
+        app.terminate()
+        app = launch(["-PlainTestStore"])
+        _ = ending(app)
+        app.terminate()
+    }
+
+    /// A touch while the mark comes up out of the paper ends the splash at once, before any fold.
+    func testATouchDuringTheImprintEndsIt() {
+        keepThePictures()
+        // Twenty times slower: the rise starts 0.2 s after the first frame and lasts 12 s.
+        let app = launch(["-PlainTestStore", "-PlainSplashSlow", "20"])
+        // Nothing on screen marks the rise's start.
+        pause(1)
+        app.tapInWindow(CGVector(dx: 0.5, dy: 0.5))
+        let how = ending(app, within: 2)
+        XCTAssertTrue(how.hasPrefix("skipped; imprint;"), how)
+        XCTAssertFalse(how.contains("fold gpu") || how.contains("fold ca"), "the touch came after the rise: \(how)")
+        XCTAssertTrue(app.textFields["searchField"].hasKeyboardFocus, "the tap that ended the splash acted on the app")
+        XCTAssertTrue(app.keyboards.firstMatch.waitFor(timeout: 10), "the keyboard did not come once the splash ended")
+    }
+
     /// A touch while the corner turns over ends the splash at once, as it does the dive: the app
     /// underneath is untouched and the keyboard comes.
     func testATouchDuringTheFoldEndsIt() {
-        // Twenty times slower: the turn starts about 0.2 s after the first frame and lasts 7.2 s,
-        // then a 2 s beat before the dive.
-        let app = launch(["-PlainSplashSlow", "20"])
+        keepThePictures()
+        // Ten times slower: the mark rises for 6 s, then the turn lasts 3.6 s, then a 1 s beat
+        // before the dive.
+        let app = launch(["-PlainTestStore", "-PlainSplashSlow", "10"])
         // The turn has begun (it is chosen just before it starts); nothing on screen marks it.
-        pause(1.5)
+        pause(8.5)
         XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "plainLaunchSplash").firstMatch.exists, "the splash ended by itself")
         app.tapInWindow(CGVector(dx: 0.5, dy: 0.5))
         let how = ending(app, within: 2)
@@ -192,7 +225,8 @@ final class LaunchSplashTests: XCTestCase {
         app.launch()
         let how = ending(app)
         XCTAssertTrue(how.hasPrefix("metal") || how.hasPrefix("iris"), how)
-        assertFolded(how)
+        // Its first frame waits for the pictures, the imprint too.
+        assertFolded(how, needsImprint: true)
         XCTAssertTrue(app.buttons["introSkip"].waitFor(timeout: 5), "the intro is not under the splash")
     }
     #endif

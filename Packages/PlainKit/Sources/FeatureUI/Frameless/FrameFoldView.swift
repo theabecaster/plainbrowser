@@ -47,6 +47,9 @@ public final class FrameFoldView: UIView, PaperFigure {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
+    /// Plain's start is a paper figure too: no frame opens for as long as `opening` lives (kept weakly).
+    public static func waits(for opening: AnyObject?) { PaperStage.opening = opening }
+
     // MARK: Ready
 
     /// The icon shows: the paper is made, off the main thread. Cheap to repeat.

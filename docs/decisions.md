@@ -46,6 +46,8 @@ Each entry: what was chosen, and why. Newest last.
 - **Still so with the launch splash** (2026-11-27, "Launch splash: through the P"): the launch
   screen cannot follow the chosen icon, so it stays this plain color and iOS's own crossfade
   brings the icon's world in.
+- **With the mark pressed into it** (2026-12-23, "Launch splash: out of the paper"): the color is
+  the same, and the splash's own imprint lies on it.
 
 ## Signpost names in their own module (2026-11-26)
 
@@ -2602,7 +2604,7 @@ bar above every page. Research: docs/research/inset-fill.md.
 ## Tab switcher UX audit fixes (2026-11-27)
 
 From docs/research/ux-audit.md, items 6, 10, 11, 12 (gallery part) and 25.
-- **The gallery bar re-centres** when More, Done or "+" leaves (one card; the regular list while
+- (Replaced 2026-12-23, "The switcher's bar stands still".) **The gallery bar re-centres** when More, Done or "+" leaves (one card; the regular list while
   a private tab shows). Lead's call over hide-in-place: the empty slot read as a misaligned bar.
   The change waits for a bar at rest (no scroll, lift or reorder under a finger): the leaving
   control fades (`Motion.quick`), then the rest glide to the centred row (`Motion.barGlide`,
@@ -4190,7 +4192,8 @@ Focus (its brand), Brave, and the gradient-violet look the owner calls AI slop. 
   capsules stay filled. Not taken: one symbol only (Browse for Me keeps its binoculars, Leave
   Private keeps `hand.raised.slash`, the phone's design); a smaller start screen (the phone's
   design, unchanged); the pale capsule on the outer screen's private page is the system's own
-  vertical bar, which Plain can't tint (its panel behind it is Night).
+  vertical bar, which Plain could not tint (its panel behind it is Night; dark since 2026-12-23,
+  private-side-capsule).
 - **Design review round 2: "Ship."** Taken: no hand on each strip tab (the strip lists one mode;
   the marks cost the titles their room), and a private tab's title off screen is white at 78%
   (`privateInactiveTitle`). Not taken: the start screen's sentence ("Plain keeps no history of
@@ -20418,8 +20421,8 @@ later." The how-to and the glossary are docs/localization.md.
 - **Plain Team's consent and device cards keep both languages in code** (`TeamWording`): they speak
   the question's language, not the phone's. The device-details line of a report stays English: it is
   exactly what the team receives.
-- **The Spanish legal pages are left out** until the owner approves their text: one commit of its own
-  (branch `spanish-legal`). The app's Spanish links get the English pages meanwhile.
+- **The Spanish legal pages are approved** (owner, 2026-12-24).
+  `legal-es.sha256` records it, with the hash of each file.
 
 ## What floats over the page centers on the page, not on the pill (2026-12-22, duo-centering)
 
@@ -20590,9 +20593,8 @@ hidden, its constraints still on.
 - **The header's host shrinks to 80% before its front is cut** (`FixedChoices.pageSheetHostScale`):
   the popover's header cut "en.wikipedia.org" by a few points.
 - **The switcher's bar gives way in a fixed order** when it is wider than its room
-  (`GalleryBottomBar.Squeeze`): the counts go, Done becomes a check mark (still "Done" to VoiceOver
-  and on a long press), the glyphs close up, then the switch's words take a smaller size, and the
-  smallest on a phone zoomed to 320 pt.
+  (`GalleryBottomBar.Form`; changed 2026-12-23, "The switcher's bar stands still"): the counts go,
+  then the switch's words take a smaller size.
 - **A short name's 44 pt target in Site Comments takes no room**, so the gap to the age is the same
   after every name. The room above each comment stays: it is the name's touch target.
 - **Reading List keeps the eyeglasses**, as Read Later does: it is Safari's symbol for the list, and
@@ -20868,8 +20870,27 @@ and More, until the bar was next filled.
 - **Now the bar is given only the buttons that show** (`shownBarItems`, `applyToolbarItems`), and
   `isHidden` is not used.
 - **Not chosen:** a tint of Plain's own on the items. The system picks the ink that suits its glass
-  (black on the pale capsule of a private tab too), and a fixed color would lose that.
+  by day and by night, and a fixed color would lose that.
 - Test: `SideCapsuleColorTests`.
+
+## The Duo's side capsule is dark in private (2026-12-23, private-side-capsule)
+
+By day a private tab's column is Pine, and the system's capsule stood pale on it with black glyphs.
+
+- **Now the capsule is dark with light glyphs,** as the pill beside it and as it already was in the dark
+  app. It turns in the same step as the column (`setChromeLook`), and is regular while Messages fills
+  the window, whose paper covers the column.
+- **How: the bar's own view takes the dark style** (`updateVerticalBarStyle`). The toolbar's
+  `overrideUserInterfaceStyle` and all four of its appearances change nothing: the system draws the
+  vertical bar beside the toolbar. Plain's Messages button stands in the bar, so the bar is found above
+  it, with public API and no class name: the last view above the button that does not hold the page too.
+  A later iOS may build it otherwise. With no such view the capsule is pale again; a larger one would take
+  the dark style whole, so the closed Duo in private is looked at with each new iOS.
+- **Contrast** on the capsule's middle: white glyphs 7.2 to 7.4 to 1 (black on the pale one had 8.2). The
+  dimmed Back and Forward have 2.1 to 1, the system's own dimming, the same as in the dark app (2.9 before).
+- **Not chosen:** the dark style on the navigation controller with the page set back to the app's. It
+  works too, but every screen under it would have to follow the app's style by hand.
+- Test: `SideCapsuleColorTests`, a fold included.
 
 ## A chat on screen is read every time it opens (2026-12-23, unread-stuck)
 
@@ -20943,7 +20964,7 @@ would look good in it too"; then "all of these animations should get proper hapt
 - **The outline is never swapped.** A bar button whose image changed was rebuilt by the system and
   lost every second fast tap (2026-12-09), so the circle lies over it.
 - **In a private tab the top bars' circle is Pine's mint; the vertical bar's stays blue.** There it is
-  on only while Messages fills the window, on Paper, and the capsule is light with it.
+  on only while Messages fills the window, on Paper, and the capsule is the regular one there.
 - **A turn survives the bar.** The system's bar is ranked again as Messages opens and closes (its items
   go out and come back), which takes a view's animations away: the circle goes on from where it was.
 - **Messages' disc is its whole 44 pt target,** and its bubbles shrink to 0.8 as they turn on. They
@@ -21017,6 +21038,135 @@ Horizon's sideways turn for profiles.
   (`HapticCue`) stays with the splash and the intro: Apple documents no effect of that switch on it.
   Turned back, dropped or covered, the taps still ahead are cancelled; one the main thread is too late
   for is dropped.
+
+## The start screen, pressed into the paper (owner, 2026-12-23, start-relief)
+
+Owner: "I like C", "build it", "also show it when a new tab is added or created", and "the imprint paper
+effect needs to work the same in private tabs too".
+
+- **What it is.** When search opens, the start screen's mark, Search button and shortcuts lose their color
+  and sink into the paper as blank imprints. When it closes the imprints stand first, then the color
+  breaks through from the top, and the words come last. The sheet's own motion is untouched.
+- **A new tab is made the same way,** 1.6 times slower: paper, then the start screen, then the sheet 0.5 s
+  later (`FixedChoices.newTabSheetDelay`). The field has the keyboard from the first moment, so a key
+  typed in that time lands in it. A key, a paste, dictation or a tap brings the sheet at once.
+- **Never twice in a row.** Tabs opened within 10 s of the last one made come the plain way
+  (`FixedChoices.startMakingRest`; the rule is `StartMaking`). So do the swipe past the last tab, whose
+  card already showed the start screen, and the wide layouts, whose search card covers the mark.
+- **One motion at a time.** A new tab of the other mode comes with the fold ("Private folds, profiles
+  turn"), which plays alone with its own taps: the start screen is at rest under it. The keyboard comes
+  at once and the sheet after the same 0.5 s, or at the first key or tap (`StartMaking.restsThenSearch`).
+- **Private is no variant.** Same motion, times, depth, light, haptics and moments, on Pine, with the
+  closed-eye P. Only the strength of light and shadow is Pine's own, because the paper is dark.
+- **Two pictures, no filters.** `StartReliefArt` draws a part's shade and its light once, off the main
+  thread, from the resting copy the tab card already uses. `StartRelief` moves only opacity, on the render
+  server. The pictures go on a memory warning and in the background, and are made again at idle.
+- **After a start the keyboard comes first.** Idle work that holds the main thread waits until the splash
+  has asked for the keyboard (`onceSplashIsGone`), and the relief's pictures wait until it is up, or a
+  second after the splash where none comes (`FixedChoices.launchReliefDelay`). They are kept in memory only
+  and made at low priority. A new tab in that first moment opens with the plain motion.
+- **Where it does not play** (Reduce Motion, VoiceOver for a new tab's wait, Low Power Mode, a hot phone,
+  Increase Contrast, Reduce Transparency, accessibility text sizes, the default-browser card, a spun mark,
+  pictures not ready) today's motion plays, whole and with no delay. It never changes halfway.
+
+## Launch splash: out of the paper (owner, 2026-12-23, launch-relief)
+
+Owner: "It opens as it does now, and it doesn't need to look like plain paper. It just needs to look
+like a paper the color of the chosen icon ... It should just start like that, look like paper, and then
+the logo imprinted, then the logo bursts through and then we keep going with the rest". And: "the
+background is now that paper texture the whole time. It just never changes." Code: `SplashImprint.swift`
+in `FeatureUI/Splash`; the relief is the start screen's (`StartReliefArt`, `StartReliefMotion`, now in
+`DesignSystem`).
+
+- **The launch screen has the imprint too** (owner: "it should load in from the splash screen, I don't
+  want a white screen before"). iOS's launch screen is plain paper, and what its fade led to had become
+  a faint relief, so the paper read as an empty screen. Now the same mark is pressed into it, as large
+  and in the same place (`SplashLaunchImage`, `LaunchMark`; day and dark), and the fade only brings the
+  icon's color in under it. It is one picture for every screen: the mark is 152 pt wide everywhere and
+  both are centered; where a screen's pixels are odd they are half a pixel apart at most (a test holds
+  every screen we have to that). A start by a link or a widget has no splash, and by its URL scheme gets
+  the launch screen without the mark (`UILaunchScreens`). iOS offers no such choice for a Home Screen
+  quick action, a notification or Handoff: there the pressed mark shows until the page does.
+- **What is new is one piece in front of today's splash.** The first frame is the icon's own field with
+  paper grain and the mark pressed up from under it: light only, no color, no line. The mark strains at the paper,
+  then bursts up off it (`SplashPress`, `SplashRise`: the paper gives in 13 small uneven steps over 0.3 s,
+  holds for 0.05 s, and in the last 0.25 s the mark stands 8% nearer at its highest, over a wider and softer
+  shadow, then lies down, once), its colors coming with the first part of the way up, and it ends where the
+  splash's first frame had it. As a fade in place, which it was first, it did not read as an object (design
+  review). The fold and the dive are the same code and the same times.
+- **The field never changes.** Its grain stays through the fold and is carried by the dive, tied to the
+  mark's corner, so it neither jumps nor swims; it thins out as the camera comes close (1.2 to 3.5
+  times), where a grain that big would be a pattern. Only the mark moves.
+- **The grain is light, not gray.** `SplashGrain` turns `PaperTexture` into one 256-pixel tile that adds
+  the field's own light tone or takes some of the field away. Where fibres cross, the strongest flecks
+  are held down, and the tile's broad light and dark patches are taken out: the eye finds both again one
+  tile over. Night takes the night paper's quiet
+  grain.
+- **The relief is as deep on every icon.** The light from the top left is the start screen's. The shade
+  takes the field's weakest channel first, so a shadow keeps the field's hue; the lit edge is the
+  field's light tone; its strength is worked out so that the step from shade to light is as large to the
+  eye (CIE L*) as on the start screen's cream (`SplashImprintLook`). A test holds the four together.
+  On the paler three the window lies deeper and its sun and horizon stand higher than on the start
+  screen, where they were nearly lost; the ring stays the strongest line.
+- **The relief ships in the app.** Making it takes longer than a first start leaves. So what the light
+  does to the mark is made ahead without any color (`SplashImprintMap`, one file for each grain and
+  screen scale, about 1 MB in all, `scripts/make-splash-imprint.sh`), and a start only colors it, off the
+  main thread. One set serves all icons and only the chosen one's is read. A test fails when the files
+  and the code drift apart. The renderer's shaders cannot ship the same way: a binary archive fits one
+  GPU and one iOS version.
+- **Kept between starts.** The colored relief and the grain are kept beside the splash's other pictures
+  (`SplashDiskCache`) for the icon and the screen, and made anew when the icon is changed
+  (`LaunchSplash.prepare`), or when the app leaves the screen with a window of another size than its
+  splash had: folded, turned, resized (`prepareNextStart`). So a start only reads them. The splash's own pictures never wait for either:
+  the grain once sat on their way, and in a debug build a normal start then had no splash at all.
+- **The dive comes 0.8 s later** (owner: "the added wait is fine, as long as it's at its most
+  performant"): 0.6 s of press and burst, and then the still mark rests for 0.2 s, as it always has, before
+  its corner turns. From the moment the mark lies flat every time is what it was (owner: "make sure that
+  the rest of the sequence stays how the old one was"); `SplashPlan.starts` is that rule and a test holds
+  it. iOS's launch screen and its fade already show the imprint, which stands whole for 0.15 s after them
+  (`splashRiseHandoff`). The keyboard of a
+  search-first start is seen that much later, on a start nobody touches. The field has focus, and takes
+  typing, when it did before, and a touch or a key ends the opening at once, in the rise too.
+- **Nothing waits for it.** Not drawn by the first frame: the splash opens as it did before, to the
+  millisecond (`SplashPlan.stillHold(rises: false)`). Low Power Mode and a hot phone get no imprint;
+  Reduce Motion keeps its still splash and crossfade; Increase Contrast and Reduce Transparency get no
+  grain. When a splash shows is unchanged (`SplashGate`).
+- **Felt: paper crumpling, then the burst, then today's** (owner, 2026-12-23: "the haptics should make it
+  feel like crumbling paper and then the burst and then the old haptics"). `SplashPress.grains` is one
+  table for hand and eye: each grain is a short sharp tap, uneven in gap, strength and sharpness, and one
+  step the paper gives, a stronger grain a higher one. Set by hand and the same every time, because a
+  random one can come out badly. The burst is fuller and duller than the grains and twice their strength;
+  the settle is soft. The crackle plays whole or not at all (`HapticCue.whole`): a late engine starts with
+  the burst. No rumble under it: it blurs the grains.
+- **Core Animation plays the rise.** It is opacity, size and a shadow on pictures that are already there, so it
+  needs no renderer; the GPU renderer takes over at the landing or before the fold, as it did.
+- **Not done:** the field opening out of cream paper (the lead's first plan; the owner: nothing fills
+  in), any other part of the start screen in the opening (owner: "Don't add any components").
+
+## The switcher's bar stands still (2026-12-23, switcher-bar-still)
+
+Private | Tabs moved sideways whenever More, "+" or Done came or went, because the row was centered
+again each time. Chosen by the lead from drawings of three layouts.
+
+- **Three pieces of glass, today's order:** More at the leading end, Private | Tabs on the bar's
+  middle, "+" and Done at the trailing end. Every control has one place in every state. One that is
+  left out goes with its glass, so no piece has a hole; "+" keeps its own place when Done is gone.
+- **Done is a check mark,** the system's symbol for it. As a word it left no room for the switch on
+  the middle of an iPhone 17. VoiceOver and a long press still say "Done".
+- **"+" stays on the right.** Beside More it would have left Done its word, and moved the most used
+  button of the bar away from the thumb.
+- **A count moves nothing.** Each side of the switch has room for two digits, whatever it shows. From
+  100 tabs a side is one digit wider.
+- **Less room:** the counts go first, then the words are smaller. Where the switch has no room on the
+  middle even so (Spanish on the narrowest phones, a phone zoomed to 320 pt), it stands beside the
+  middle, at one place in every state.
+- **The same on every screen.** The open Duo's and the iPad's switcher had the same moving row.
+- The three pieces are one glass container, drawn as one surface.
+- **The page moves first.** Three pieces of glass cost more to bring on screen than one: the opening
+  ended a frame later. The bar is clear as the zoom starts, so it is drawn from the page's first moved
+  frame on (`setControlsHeld`).
+- **8 pt between two pieces, at least,** and glyphs no larger than the page's bar draws them (21 pt).
+- Tests: `GalleryBarTextFitTests`; pictures of every state: `SwitcherBarCaptureTests`.
 
 ## The search field's border comes in from the finger (owner, 2026-12-22; field-focus-motion)
 
@@ -21180,14 +21330,15 @@ item was read, and a video over about eight minutes was prepared for minutes and
   it, so it can be dragged, interrupted and turned round from where it is drawn.
 - **Metal, not Core Animation.** Stiff paper gives a little along its length before it turns. Flat
   layers would crack at the corners; one small grid of points bends. It is built from the parts the
-  Passport card uses (`PaperMetal`), under the same one light, where flat paper is exactly the app's
+  Passport card uses (`PaperMetal`), under the one light (`PaperLight`), where flat paper is exactly the app's
   flat paper color, with the app's own grain laid on the sheet.
 - **Its own thread.** The renderer and the main thread's `SpringDriver` each work out the same spring,
   so a busy main thread delays the bars, not the paper.
 - **Nothing at rest.** The view is hidden and empty: no layer, thread or display link. The paper is made
   off the main thread when the icon shows (`prepare`) and given back when it leaves (`discard`).
 - **Not ready is no wait.** A tap before the paper is made, or while another paper figure is on screen
-  (`PaperStage`: one at a time), moves the bars alone, with one tap felt.
+  (`PaperStage`: one at a time; the launch splash and the start screen's moving paper count too),
+  moves the bars alone, with one tap felt.
 - **One fallback:** `Motion.playsPaper`. Reduce Motion, Low Power Mode or a hot phone gets the 0.2 s
   crossfade and one tap.
 - **A change on every frame.** In the simulator the paper's display link falls silent when nothing else
@@ -21205,3 +21356,65 @@ item was read, and a video over about eight minutes was prepared for minutes and
   its back faces the eye.
 - **Not proven:** how the taps feel, and the Duo's own screen at 120 Hz.
 - Tests: `FrameFoldTests`.
+
+## What is picked opens before it is sent (2026-12-23, media-send-feel, part C)
+
+The owner: "there should be a way to view the videos once I've picked them and haven't sent yet,
+tapping on the preview above the textfield should play them the same way it does when you tap the
+message bubble with the preview, maybe making the present preview a bit bigger to properly show and
+access the x and play functions in that tile".
+
+- **One viewer.** The tile opens the viewer a sent picture opens in, on the picked file itself, and
+  the picture goes back into the tile. A photo opens the same way: one tile never behaves
+  differently from the next. The tile is the bubble's own (`ChatMediaTile`) with its play sign, on a
+  34 pt disc as dark as the ×'s: at a bubble's darkness then it was lost on a busy picture this small.
+  Since 2026-12-24 a bubble's play sign is as dark, at its own size, for the same reason.
+- **What a message has is not there:** title, Save, Share, picture in picture (docs/state-rules.md).
+- **The tile is 112 pt high in the picture's shape**, 84 to 150 pt wide, also with the keyboard up on
+  an upright phone: that is when the owner looks at it. The closed Duo has 316 pt from the header to
+  the keyboard (measured), so the full tile leaves the chat about 136 pt, three lines. With less room
+  the height follows it down to 72 pt, so that two messages stay readable above: the larger text
+  sizes, a small window. A phone on its side with the keyboard up has 120 pt, less than a 72 pt tile and the
+  field need: there the tile goes down to 40 pt and the field stays whole. Under 56 pt it has a low face: play at the
+  leading end, × at the other, both in the middle of the height, no length, at least 96 pt wide. Before, the history list pushed
+  the field half under the keyboard, with the old 64 pt tray too. Decided by that room, never by the device, and the draft's own lines are not
+  part of it, so typing never moves a tile.
+- **The ×'s 44 pt target reaches 7 pt past the tile's corner**, so on the smallest tile it still
+  leaves the middle to Play.
+- **A Send that waits ends when a pick is opened.** Else the message could go from under the viewer,
+  and its file with it.
+- **The keyboard comes back after the picture has landed**, not before: the tray rises with the
+  keyboard, and a picture flying to it would miss.
+- **The × of an upload keeps to the top of what is in sight.** On the closed Duo with its keyboard up an
+  upright video is taller than the chat's room, and its × was under the header the moment it landed.
+  Stopping an upload stays one tap (owner's lead, 2026-12-23). Only a message that is still going up is
+  looked at, so a scroll with none costs nothing.
+
+## Receiving photos and videos, and leaving Plain while one goes (2026-12-23, media-send-feel, part D)
+
+The owner: "that whole UX needs to be reviewed", receiving included.
+
+- **The bar that sends is the bar that loads.** Someone's photo or video had a ring in its middle,
+  where Play stands. Now it has the bar the owner chose for sending ("C"), under the picture.
+- **Its row stays until the chat is next opened.** Closing it would move what the person reads, for a
+  thing that ended by itself.
+- **A photo that loads by itself never says "Tap to load" first.** It said so until its turn came.
+- **Large videos load in the open chat on a free network,** the newest three, and stop when the chat
+  is left. Plain has no limit on kept media, so the bound is that number and iOS's own opportunistic
+  room, not a cache size. Not on cellular, a hotspot or in Low Data Mode: up to 100 MB each is the
+  person's to spend there.
+- **Leaving Plain:** iOS gives a short time (about 30 s), held only while something goes and given
+  back once it has gone. An export or upload cut short waits and starts again when Plain is back. It
+  takes no step of the retries, so leaving can never end in "Not Delivered". Until then nothing else
+  that Plain does in the background starts it again.
+- **Not built: uploads that go on after that time** (a background `URLSession`):
+  1. iOS runs such an upload in its own process, from a file, also while Plain is suspended.
+  2. The sealed file is already on disk (`Transfers/`), so the source is ready.
+  3. The upload address is signed for 5 minutes. iOS may start later, and then the store refuses it.
+  4. So the server would have to sign for hours (a longer-lived right to write one object).
+  5. The upload is one PUT with no resume: a dropped connection starts 100 MB again.
+  6. Resuming needs a multipart upload: a server change, and one signed address a part.
+  7. The message itself is posted after the upload, by the engine, with keys the app holds.
+  8. Plain would be woken for that, and would need the store open while the phone may be locked.
+  9. The export can't go on in the background at all: iOS takes the encoder.
+  10. Worth it only for long uploads on slow networks. First step if wanted: 4 and 6, on the server.

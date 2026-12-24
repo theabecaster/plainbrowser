@@ -106,6 +106,8 @@ import Testing
         await pair.stop()
     }
 
+    // The app's notification delegate is iOS only.
+    #if os(iOS)
     /// A reply typed on a notification reads the message it answers and what came before it, from
     /// the moment it is stored: never what came after, and never a mark set by hand while more waits.
     @MainActor @Test(arguments: [false, true]) func aReplyFromANotificationReadsUpToItsMessage(offline: Bool) async throws {
@@ -288,6 +290,7 @@ import Testing
             }
         }
     }
+    #endif
 
     private actor Turned {
         private(set) var done = false

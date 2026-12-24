@@ -7,6 +7,22 @@ import Testing
 /// Messages' notifications and the Share extension's records, without iOS
 /// (docs/research/messages-notifications.md §11 "Deterministic (NSE and app)").
 @Suite struct NotificationsTests {
+    /// A chat read by a reply in the background keeps its rows until the engine has caught up: one
+    /// of a newer message may be among them, not counted yet.
+    @Test func rowsOfAChatReadBehindTheServerWait() {
+        var owed: Set<String> = []
+        func cleared(_ read: [String], _ unread: [String: Int], connected: Bool, visible: String? = nil) -> [String] {
+            NotificationRows.cleared(read: read, owed: &owed, unread: unread, connected: connected) { $0 == visible }.sorted()
+        }
+        #expect(cleared(["a", "b"], ["a": 0, "b": 0], connected: false) == [])
+        #expect(cleared([], ["a": 0, "b": 0], connected: false) == [])
+        #expect(cleared([], ["a": 0, "b": 1], connected: true) == ["a"], "a newer message came to b")
+        #expect(cleared([], ["a": 0, "b": 0], connected: true) == [], "once")
+        // Opened, or read while all is caught up: at once, as before.
+        #expect(cleared(["a"], ["a": 0], connected: false, visible: "a") == ["a"])
+        #expect(cleared(["a"], ["a": 0], connected: true) == ["a"])
+    }
+
     static let now: UInt64 = 1_796_342_400_000
 
     struct Account {

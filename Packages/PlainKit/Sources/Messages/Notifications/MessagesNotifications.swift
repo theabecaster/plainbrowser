@@ -60,6 +60,8 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     private var registeredFor: String?
     private var asked = false
     private var lastUnread: [String: Int] = [:]
+    /// Chats read while the engine had not caught up: their rows wait (`NotificationRows.cleared`).
+    private var readOwed: Set<String> = []
     /// What each chat hid at the last sweep: the published list's, and with this device's
     /// changes still on their way to the store. In memory only: a launch sweeps once anyway.
     private var sweptListed: [ID16: NotificationRows.Hiding]?
@@ -317,7 +319,9 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             }
             sendToken(for: account.id)
             importHandoff()
-            clear(conversations: read)
+            clear(conversations: NotificationRows.cleared(
+                read: read, owed: &readOwed, unread: counts, connected: service.connection == .connected, isVisible: service.isVisible
+            ))
             followHiding()
             reconcileRequests()
             if !wasSignedInForCountdowns {
@@ -341,6 +345,7 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             asked = false
             registeredFor = nil
             clearedRequests = nil
+            readOwed = []
             // Its countdowns' reminders and cards go with it (chat-timer-plan §14 P11).
             if wasSignedInForCountdowns {
                 wasSignedInForCountdowns = false

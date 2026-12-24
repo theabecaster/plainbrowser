@@ -1152,7 +1152,7 @@ extension MessagesEngine {
                     guard s.live else { return .stale }
                     let deadline = ContinuousClock.now + .seconds(seconds)
                     guard await sendDueNow(within: seconds) else { return .queued }
-                    if hasRead, s.live, let conversation = ID16(uuidString: found) {
+                    if hasRead, s.live, ContinuousClock.now < deadline, let conversation = ID16(uuidString: found) {
                         // In the time the reply left over; not told, the next connect says it.
                         let told = Task { await sendReadPosition(conversation) }
                         let limit = Task {

@@ -20897,8 +20897,9 @@ A chat opened many times stayed unread until Plain was opened again (owner, 2026
   notification extension verified, and its place is the one stored there. The place in the notification is
   never used: a rebuilt row takes it from the sender, who could make unseen messages count as read.
   So a reply reads nothing when Plain does not have the message yet, or when its row names none
-  ("New message", a row rebuilt after an unsend, a row from an earlier build): it stays unread
-  until the chat is opened.
+  ("New message", a reaction, a row rebuilt after an unsend, a row from an earlier build): it stays unread
+  until the chat is opened. A chat read this way in the background keeps its other rows until Plain has
+  caught up: one may be of a newer message this phone has not read from the server.
 - **A window's return counts by its scene,** also while a fold has the chat in no window.
 - Tests: `OnScreenReadTests`, `MessagesReadingTests`, `ChatOnScreenTests` (the real app, folded).
 

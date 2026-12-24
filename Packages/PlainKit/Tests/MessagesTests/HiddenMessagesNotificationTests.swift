@@ -143,6 +143,20 @@ import Testing
         #expect(try sweep() == ["row0", "row1"])
     }
 
+    /// A row says who sent its message only when it shows one: a reply to a reaction's row reads
+    /// nothing, since its id names no message and a later one could be given the same.
+    @Test func onlyAMessagesRowSaysWhatAReplyReads() async throws {
+        let w = try World()
+        let text = NotificationRows.Made(try await plan(w, Data(NotificationsTests.text("hello").utf8)))
+        #expect(text.messageID != nil && text.sender == w.ana.id)
+        let photo = NotificationRows.Made(try await plan(w, BodyEncoder.media([Pictures.ref()], text: nil)))
+        #expect(photo.messageID != nil && photo.sender == w.ana.id)
+        let body = #"{"t":"reaction","target":""# + ID16.random().uuidString + #"","target_author":""# + w.ana.id.uuidString
+            + #"","emoji":"👍","remove":false}"#
+        let reaction = NotificationRows.Made(try await plan(w, Data(body.utf8)))
+        #expect(reaction.messageID != nil && reaction.sender == nil)
+    }
+
     /// Codex code round 10: signed in with no snapshot to read (the app took it away when it
     /// could not write one), the extension's sweep takes every row that shows a message, keeps a
     /// row that shows none, and the push itself shows only "New message".

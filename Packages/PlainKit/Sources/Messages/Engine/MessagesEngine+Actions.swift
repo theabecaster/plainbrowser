@@ -1477,6 +1477,7 @@ extension MessagesEngine {
                     """
                     SELECT m.seq FROM message m JOIN contact c ON c.id = m.author_id
                     WHERE m.conversation_id = ? AND m.client_id = ? AND c.account_id = ? AND m.seq IS NOT NULL
+                      AND m.kind IN (0, 1, 2, 6)
                     """,
                     [id, upTo.message.bytes, upTo.sender.uuidString]
                 )

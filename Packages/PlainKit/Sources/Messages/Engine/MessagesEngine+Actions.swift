@@ -1446,19 +1446,20 @@ extension MessagesEngine {
         }
     }
 
-    /// Read up to `seq` and no further (a reply from a notification): what came after stays
-    /// unread. The server is told by the caller (`sendReadPosition`). Not stored, the chat stays
-    /// unread, as shown. A place past what this phone knows of the chat reads nothing: a rebuilt
-    /// notification's place comes from its sender, and a false one would hide all that comes.
-    func markRead(conversationID: String, through seq: UInt64) async {
-        guard let seq = Int64(exactly: seq) else { return }
-        await withSession(orElse: ()) {
-            await performMarkRead(conversationID: conversationID, through: seq)
+    /// Read up to one message and no further (a reply from a notification): what came after stays
+    /// unread. Its place is the one stored here, never one the notification says: a rebuilt
+    /// notification's comes from the sender. A message that is not here, not in this chat or not
+    /// from `sender` reads nothing. True when something was read: the caller tells the server
+    /// (`sendReadPosition`). Not stored, the chat stays unread, as shown.
+    func markRead(conversationID: String, through message: ID16, from sender: ID16) async -> Bool {
+        await withSession(orElse: false) {
+            await performMarkRead(conversationID: conversationID, upTo: (message, sender))
         }
     }
 
-    private func performMarkRead(conversationID: String, through: Int64? = nil) async {
-        guard let store, let conversation = ID16(uuidString: conversationID) else { return }
+    @discardableResult
+    private func performMarkRead(conversationID: String, upTo: (message: ID16, sender: ID16)? = nil) async -> Bool {
+        guard let store, let conversation = ID16(uuidString: conversationID) else { return false }
         let now = nowMs
         // Refused, the conversation stays unread, as shown, and is marked again while it shows
         // (`startVisibleSignal`) and when next opened.
@@ -1466,14 +1467,25 @@ extension MessagesEngine {
         let session = scope
         let changed = await store.attempt("messages.markRead") { db -> Bool? in
             guard let row = try Row.fetchOne(
-                db, sql: "SELECT id, state, kind, read_seq, last_seq, ingest_seq, unread_count, marked_unread FROM conversation WHERE server_id = ?", arguments: [conversationID]
+                db, sql: "SELECT id, state, kind, read_seq, last_seq, unread_count, marked_unread FROM conversation WHERE server_id = ?", arguments: [conversationID]
             ) else { return nil }
             let id: Int64 = row["id"]
             let readSeq: Int64 = row["read_seq"], lastSeq: Int64 = row["last_seq"]
+            var through: Int64?
+            if let upTo {
+                through = try db.int(
+                    """
+                    SELECT m.seq FROM message m JOIN contact c ON c.id = m.author_id
+                    WHERE m.conversation_id = ? AND m.client_id = ? AND c.account_id = ? AND m.seq IS NOT NULL
+                    """,
+                    [id, upTo.message.bytes, upTo.sender.uuidString]
+                )
+                if through == nil { return nil }
+            }
             // A mark set by hand stands for the whole chat: a read that stops before its end leaves it.
             let isMarked = (row["marked_unread"] as Int64) == 1, readsAll = through.map { $0 >= lastSeq } ?? true
             if let through {
-                guard through <= max(lastSeq, row["ingest_seq"] as Int64), through > readSeq || (isMarked && readsAll) else { return nil }
+                guard through > readSeq || (isMarked && readsAll) else { return nil }
             } else {
                 guard lastSeq > readSeq || (row["unread_count"] as Int64) > 0 || isMarked else { return nil }
             }
@@ -1525,14 +1537,15 @@ extension MessagesEngine {
             return isMarked
         }
         // Owed is the whole chat's read: one up to a message neither owes nor pays it.
-        if through == nil {
+        if upTo == nil {
             if changed == nil { session?.readOwed.insert(conversation) } else { session?.readOwed.remove(conversation) }
         }
-        guard let wasMarked = changed ?? nil else { return }
+        guard let wasMarked = changed ?? nil else { return false }
         if wasMarked { Task { await self.syncSettings() } }
         await publishAll()
-        if through == nil { await sendReadPosition(conversation) }
+        if upTo == nil { await sendReadPosition(conversation) }
         wakeOutbox()
+        return true
     }
 
     /// Tells the server this account's read position (api §7), which moves the badge and the

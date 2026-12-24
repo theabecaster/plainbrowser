@@ -343,13 +343,19 @@ public enum NotificationRows {
     public struct Made: Equatable, Sendable {
         public static let key = "h"
         public var messageID: ID16?
+        /// Who sent that message. Nil on a row from before this build.
+        public var sender: ID16?
         public var carriesMedia = false
         public var hidingMedia = false
         public var hidden = false
         public var rebuilt = false
 
-        public init(messageID: ID16? = nil, carriesMedia: Bool = false, hidingMedia: Bool = false, hidden: Bool = false, rebuilt: Bool = false) {
+        public init(
+            messageID: ID16? = nil, sender: ID16? = nil, carriesMedia: Bool = false, hidingMedia: Bool = false, hidden: Bool = false,
+            rebuilt: Bool = false
+        ) {
             self.messageID = messageID
+            self.sender = sender
             self.carriesMedia = carriesMedia
             self.hidingMedia = hidingMedia
             self.hidden = hidden
@@ -358,7 +364,7 @@ public enum NotificationRows {
 
         public init(_ plan: NotificationPlan) {
             self.init(
-                messageID: plan.messageID, carriesMedia: plan.carriesMedia, hidingMedia: plan.madeHidingMedia,
+                messageID: plan.messageID, sender: plan.sender?.accountID, carriesMedia: plan.carriesMedia, hidingMedia: plan.madeHidingMedia,
                 hidden: plan.madeHidden, rebuilt: plan.shownSeq != nil
             )
         }
@@ -367,6 +373,7 @@ public enum NotificationRows {
         public var userInfo: [String: Any] {
             var d: [String: Any] = ["c": carriesMedia, "hm": hidingMedia, "hd": hidden, "rb": rebuilt]
             if let messageID { d["m"] = messageID.uuidString }
+            if let sender { d["s"] = sender.uuidString }
             return d
         }
 
@@ -380,7 +387,10 @@ public enum NotificationRows {
                 guard let s = m as? String, let parsed = ID16(uuidString: s.lowercased()) else { return nil }
                 id = parsed
             }
-            self.init(messageID: id, carriesMedia: c, hidingMedia: hm, hidden: hd, rebuilt: rb)
+            self.init(
+                messageID: id, sender: (d["s"] as? String).flatMap { ID16(uuidString: $0.lowercased()) },
+                carriesMedia: c, hidingMedia: hm, hidden: hd, rebuilt: rb
+            )
         }
     }
 

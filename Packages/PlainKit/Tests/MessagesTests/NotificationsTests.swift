@@ -467,7 +467,7 @@ import Testing
     /// the same; a row without it, or with a broken one, says nothing (judged as unknown).
     @Test func aRowSaysWhatItWasMadeWith() throws {
         typealias Made = NotificationRows.Made
-        for made in [Made(messageID: ID16.random(), carriesMedia: true, hidingMedia: true, hidden: true), Made(rebuilt: true), Made()] {
+        for made in [Made(messageID: ID16.random(), sender: ID16.random()), Made(messageID: ID16.random(), carriesMedia: true, hidingMedia: true, hidden: true), Made(rebuilt: true), Made()] {
             let info: [AnyHashable: Any] = [Made.key: made.userInfo]
             #expect(PropertyListSerialization.propertyList(made.userInfo, isValidFor: .binary))
             #expect(Made(userInfo: info) == made)

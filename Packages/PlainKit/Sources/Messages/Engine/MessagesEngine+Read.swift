@@ -1119,7 +1119,7 @@ extension MessagesEngine {
     /// one live session from start to finish. A notification carrying no origin account, or made
     /// for another account, returns `.stale` at once without sending or keeping a draft.
     func replyFromNotification(
-        _ text: String, conversationID direct: String?, pushThread: String, originAccount: String?, answering seq: UInt64? = nil,
+        _ text: String, conversationID direct: String?, pushThread: String, originAccount: String?, answering: NotificationRows.Made? = nil,
         within seconds: TimeInterval
     ) async -> NotificationReplyOutcome {
         await boot()
@@ -1144,14 +1144,15 @@ extension MessagesEngine {
                     guard s.live else { return .stale }
                     // The reply is stored, whether it leaves now or later: what it answers is read,
                     // and what came after that is not.
-                    if let seq { await markRead(conversationID: found, through: seq) }
+                    let hasRead = if let id = answering?.messageID, let sender = answering?.sender {
+                        await markRead(conversationID: found, through: id, from: sender)
+                    } else {
+                        false
+                    }
                     guard s.live else { return .stale }
                     let deadline = ContinuousClock.now + .seconds(seconds)
                     guard await sendDueNow(within: seconds) else { return .queued }
-                    if let seq, s.live, let conversation = ID16(uuidString: found) {
-                        // Again, for a message this phone has not read from the server yet: the
-                        // reply's own place now says that the one it answers is real.
-                        await markRead(conversationID: found, through: seq)
+                    if hasRead, s.live, let conversation = ID16(uuidString: found) {
                         // In the time the reply left over; not told, the next connect says it.
                         let told = Task { await sendReadPosition(conversation) }
                         let limit = Task {

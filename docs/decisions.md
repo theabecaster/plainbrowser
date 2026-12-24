@@ -20892,9 +20892,13 @@ A chat opened many times stayed unread until Plain was opened again (owner, 2026
   chat is left, and the draft stays. Beside a post, in the side pane, the chat is on screen as before.
 - **A reply from a notification reads up to the message it answers** (2026-12-23), from the moment the reply
   is stored, sent or not. What came after it stays unread, and so does a chat marked unread by hand
-  while more waits. An answered message that this phone has not read from the server yet counts as read once
-  the reply has left, but its sender gets no Read: the reply says it. A place past the chat's end reads
-  nothing: a rebuilt notification takes it from the sender, and a false one would hide all that comes.
+  while more waits.
+  The message is found by its id in this phone's own store, in this chat and from the sender the
+  notification extension verified, and its place is the one stored there. The place in the notification is
+  never used: a rebuilt row takes it from the sender, who could make unseen messages count as read.
+  So a reply reads nothing when Plain does not have the message yet, or when its row names none
+  ("New message", a row rebuilt after an unsend, a row from an earlier build): it stays unread
+  until the chat is opened.
 - **A window's return counts by its scene,** also while a fold has the chat in no window.
 - Tests: `OnScreenReadTests`, `MessagesReadingTests`, `ChatOnScreenTests` (the real app, folded).
 

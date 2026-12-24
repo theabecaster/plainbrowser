@@ -267,11 +267,11 @@ protocol MessagesBackend: Sendable {
     /// for a conversation not found yet, kept until a connection finds it. False: nothing kept it.
     func keepNotificationReply(_ text: String, conversationID: String?, pushThread: String) async -> Bool
     /// Handles an inline notification reply inside one live session, refusing replies whose
-    /// `originAccount` is missing or belongs to another account with `.stale`. `answering`: the
-    /// place in the chat of the message the notification was about; stored, the reply reads the
-    /// chat up to there and no further.
+    /// `originAccount` is missing or belongs to another account with `.stale`. `answering`: what the
+    /// notification was made with; stored, the reply reads the chat up to that message, if this
+    /// device has it, and no further.
     func replyFromNotification(
-        _ text: String, conversationID: String?, pushThread: String, originAccount: String?, answering seq: UInt64?,
+        _ text: String, conversationID: String?, pushThread: String, originAccount: String?, answering: NotificationRows.Made?,
         within seconds: TimeInterval
     ) async -> NotificationReplyOutcome
     func retry(messageID: String, conversationID: String) async

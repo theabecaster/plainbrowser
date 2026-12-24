@@ -878,7 +878,7 @@ actor PreviewBackend: MessagesBackend {
     func keepNotificationReply(_ text: String, conversationID: String?, pushThread: String) -> Bool { false }
 
     func replyFromNotification(
-        _ text: String, conversationID: String?, pushThread: String, originAccount: String?, answering seq: UInt64?,
+        _ text: String, conversationID: String?, pushThread: String, originAccount: String?, answering: NotificationRows.Made?,
         within seconds: TimeInterval
     ) -> NotificationReplyOutcome { .notKept }
 

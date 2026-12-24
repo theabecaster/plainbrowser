@@ -623,15 +623,15 @@ public final class MessagesService {
     /// message is stored, then the outbox runs until it has left or `seconds` pass. A reply that
     /// cannot be stored is kept as a draft, so nothing typed is lost without notice. A reply
     /// whose notification came from another account (or carries no origin) returns `.stale`.
-    /// `answering`: the place in the chat of the message replied to. The chat is read up to there.
+    /// `answering`: what the notification was made with. The chat is read up to its message.
     public func replyFromNotification(
-        _ text: String, conversationID direct: String?, pushThread: String, originAccount: String?, answering seq: UInt64? = nil,
+        _ text: String, conversationID direct: String?, pushThread: String, originAccount: String?, answering: NotificationRows.Made? = nil,
         within seconds: TimeInterval
     ) async -> NotificationReply {
         // The store's own change reloads an open thread: no optimistic bubble that could be
         // left on "Sending" with nothing behind it.
         switch await backend.replyFromNotification(
-            text, conversationID: direct, pushThread: pushThread, originAccount: originAccount, answering: seq, within: seconds
+            text, conversationID: direct, pushThread: pushThread, originAccount: originAccount, answering: answering, within: seconds
         ) {
         case .sent: .sent
         case .queued: .queued

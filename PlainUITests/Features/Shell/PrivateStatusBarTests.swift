@@ -34,7 +34,7 @@ final class PrivateStatusBarTests: XCTestCase {
         let screen = app.windows.firstMatch.frame.insetBy(dx: 0, dy: 110)
         for _ in 1...2 where !close.exists {
             guard let stack = photos.allElementsBoundByIndex.last(where: { screen.contains(CGPoint(x: $0.frame.midX, y: $0.frame.midY)) }) else { break }
-            stack.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.6)).tap()
+            stack.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.6)).tap()
             pause(1.5)
         }
         XCTAssertTrue(close.waitFor(timeout: 5), "the viewer opens")

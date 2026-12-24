@@ -41,6 +41,33 @@ extension Motion {
     #endif
 }
 
+/// One paper figure at a time: the private fold and the cards' turn say what changed, so the frame
+/// that opens for frameless mode never starts beside one, and goes when one starts.
+@MainActor
+public protocol PaperFigure: UIView {
+    /// Another figure starts: no paper of this one is drawn any more. What moves with it goes on.
+    func yieldPaper()
+}
+
+@MainActor
+public enum PaperStage {
+    private static weak var figure: PaperFigure?
+    private static weak var motion: PaperMotion?
+
+    /// Whether `figure` may draw its paper now; false while a fold or a turn is on screen.
+    public static func take(_ figure: PaperFigure) -> Bool {
+        guard motion?.superview == nil else { return false }
+        self.figure = figure
+        return true
+    }
+
+    static func take(_ motion: PaperMotion) {
+        self.motion = motion
+        figure?.yieldPaper()
+        figure = nil
+    }
+}
+
 /// A picture of what was there, moving as a sheet of paper over what is there now: `PaperFold`
 /// (into private and out of it) and `CardsTurn` (another profile's cards). Core Animation only:
 /// transforms and opacities sampled once and run by the render server, so a busy main thread
@@ -80,6 +107,7 @@ public class PaperMotion: UIView {
             removeFromSuperview()
             return finished()
         }
+        PaperStage.take(self)
         duration = Motion.paperDuration * Double(max(0.3, abs(end - start)).squareRoot())
         shares = (0...60).map { start + (end - start) * Self.eased(CGFloat($0) / 60) }
         CATransaction.begin()

@@ -21319,6 +21319,49 @@ item was read, and a video over about eight minutes was prepared for minutes and
   nothing. No private process id is read; the tests read one to end the right process.
 - Tests: `StopTests`.
 
+## Frameless: the frame opens (2026-12-24, frameless-motion)
+
+- **The idea.** The page is a picture in a paper frame. Going frameless, the frame's four sides fold
+  outward on hinges at the window's edges and are gone; on the way back they fold in and the bars
+  settle. The sides slide in from the window's edges as the finger goes down, already lifting, and on the
+  way back they slide out again: a movement at both ends, never a fade or a pop. They are 10 to 12 pt
+  wide on a phone and at most 16 elsewhere, inside a page's margin. The page itself never moves, scales or becomes a picture, and takes touches throughout.
+- **One number drives it,** 0 for the bars and 1 for frameless: the paper, the bars and the taps read
+  it, so it can be dragged, interrupted and turned round from where it is drawn.
+- **Metal, not Core Animation.** Stiff paper gives a little along its length before it turns. Flat
+  layers would crack at the corners; one small grid of points bends. It is built from the parts the
+  Passport card uses (`PaperMetal`), under the one light (`PaperLight`), where flat paper is exactly the app's
+  flat paper color, with the app's own grain laid on the sheet.
+- **Its own thread.** The renderer and the main thread's `SpringDriver` each work out the same spring,
+  so a busy main thread delays the bars, not the paper.
+- **Nothing at rest.** The view is hidden and empty: no layer, thread or display link. The paper is made
+  off the main thread when the icon shows (`prepare`) and given back when it leaves (`discard`).
+- **Not ready is no wait.** A tap before the paper is made, or while another paper figure is on screen
+  (`PaperStage`: one at a time; the launch splash and the start screen's moving paper count too),
+  moves the bars alone, with one tap felt.
+- **One fallback:** `Motion.playsPaper`. Reduce Motion, Low Power Mode or a hot phone gets the 0.2 s
+  crossfade and one tap.
+- **A change on every frame.** In the simulator the paper's display link falls silent when nothing else
+  on screen changes, so each frame of a move also changes the layer's opacity by a thousandth.
+- **Dark paper stays paper.** Under light, night's and Pine's sheets brighten in their own hue; going to
+  white made them look like plastic. Their grain shows three times as strongly, and the cut edge is lit.
+- **No pipeline archive.** On the test iPhone the paper takes 379 ms to make the first time after an
+  install, 319 of it compiling the shader's text, and 43 ms or less later. An archive holds pipelines (29 ms
+  of it), not that compile. Shaders compiled at build time would save it.
+- **On the test iPhone (120 Hz, 2026-12-24, optimized Debug):** the first way in after a cold start showed 51
+  frames, none late; the tap's work on the main thread was 0.4 to 0.6 ms, then 0.2. The bars alone and the
+  bars with the paper were the same on the main thread. The way back missed two single frames with two
+  drawables; it now has three, not yet measured on the phone.
+- **The closed Duo's column slides in a picture.** The system only switches its vertical bar on or off, and
+  the page takes its new width in one step. So a picture of the column moves on the frame's progress, and
+  the page as it was lies over the page until its lines are at their place in the new width, 0.4 s at
+  most, then crossfades (`FramelessCovers`). A touch, a fold, leaving the app or the private shield takes
+  the pictures away at once.
+- **The underside is barely seen.** A side hinged at the window's edge is edge-on, off the screen, before
+  its back faces the eye.
+- **Not proven:** how the taps feel, and the Duo's own screen at 120 Hz.
+- Tests: `FrameFoldTests`.
+
 ## What is picked opens before it is sent (2026-12-23, media-send-feel, part C)
 
 The owner: "there should be a way to view the videos once I've picked them and haven't sent yet,
@@ -21380,45 +21423,3 @@ The owner: "that whole UX needs to be reviewed", receiving included.
   8. Plain would be woken for that, and would need the store open while the phone may be locked.
   9. The export can't go on in the background at all: iOS takes the encoder.
   10. Worth it only for long uploads on slow networks. First step if wanted: 4 and 6, on the server.
-
-## Frameless: the frame opens (2026-12-24, frameless-motion)
-
-- **The idea.** The page is a picture in a paper frame. Going frameless, the frame's four sides fold
-  outward on hinges at the window's edges and are gone; on the way back they fold in and the bars
-  settle. The sides slide in from the window's edges as the finger goes down, already lifting, and on the
-  way back they slide out again: a movement at both ends, never a fade or a pop. They are 10 to 12 pt
-  wide on a phone and at most 16 elsewhere, inside a page's margin. The page itself never moves, scales or becomes a picture, and takes touches throughout.
-- **One number drives it,** 0 for the bars and 1 for frameless: the paper, the bars and the taps read
-  it, so it can be dragged, interrupted and turned round from where it is drawn.
-- **Metal, not Core Animation.** Stiff paper gives a little along its length before it turns. Flat
-  layers would crack at the corners; one small grid of points bends. It is built from the parts the
-  Passport card uses (`PaperMetal`), under the same one light, where flat paper is exactly the app's
-  flat paper color, with the app's own grain laid on the sheet.
-- **Its own thread.** The renderer and the main thread's `SpringDriver` each work out the same spring,
-  so a busy main thread delays the bars, not the paper.
-- **Nothing at rest.** The view is hidden and empty: no layer, thread or display link. The paper is made
-  off the main thread when the icon shows (`prepare`) and given back when it leaves (`discard`).
-- **Not ready is no wait.** A tap before the paper is made, or while another paper figure is on screen
-  (`PaperStage`: one at a time), moves the bars alone, with one tap felt.
-- **One fallback:** `Motion.playsPaper`. Reduce Motion, Low Power Mode or a hot phone gets the 0.2 s
-  crossfade and one tap.
-- **A change on every frame.** In the simulator the paper's display link falls silent when nothing else
-  on screen changes, so each frame of a move also changes the layer's opacity by a thousandth.
-- **Dark paper stays paper.** Under light, night's and Pine's sheets brighten in their own hue; going to
-  white made them look like plastic. Their grain shows three times as strongly, and the cut edge is lit.
-- **No pipeline archive.** On the test iPhone the paper takes 379 ms to make the first time after an
-  install, 319 of it compiling the shader's text, and 43 ms or less later. An archive holds pipelines (29 ms
-  of it), not that compile. Shaders compiled at build time would save it.
-- **On the test iPhone (120 Hz, 2026-12-24, optimized Debug):** the first way in after a cold start showed 51
-  frames, none late; the tap's work on the main thread was 0.4 to 0.6 ms, then 0.2. The bars alone and the
-  bars with the paper were the same on the main thread. The way back missed two single frames with two
-  drawables; it now has three, not yet measured on the phone.
-- **The closed Duo's column slides in a picture.** The system only switches its vertical bar on or off, and
-  the page takes its new width in one step. So a picture of the column moves on the frame's progress, and
-  the page as it was lies over the page until its lines are at their place in the new width, 0.4 s at
-  most, then crossfades (`FramelessCovers`). A touch, a fold, leaving the app or the private shield takes
-  the pictures away at once.
-- **The underside is barely seen.** A side hinged at the window's edge is edge-on, off the screen, before
-  its back faces the eye.
-- **Not proven:** how the taps feel, and the Duo's own screen at 120 Hz.
-- Tests: `FrameFoldTests`.

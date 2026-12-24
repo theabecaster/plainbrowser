@@ -8,7 +8,7 @@ import UIKit
 /// nothing but opacities moving. Every value on the layers is the motion's end, so a motion that is
 /// taken off, or never played, leaves the screen as it should be. At rest its layers are clear.
 @MainActor
-final class StartRelief {
+final class StartRelief: PaperMover {
     typealias Part = StartReliefMotion.Part
 
     /// One opacity (or shadow opacity) that follows a part's share.
@@ -221,6 +221,8 @@ final class StartRelief {
         return ways.values.contains { $0.leg.ends > now }
     }
 
+    var isPaperMoving: Bool { isPlaying }
+
     /// Every part is under the paper and none is on its way.
     var isUnder: Bool { !ways.isEmpty && !isPlaying && ways.values.allSatisfy { $0.leg.to == 0 } }
 
@@ -228,6 +230,7 @@ final class StartRelief {
     /// then. A motion under way plays on until that moment. One transaction, no layout, nothing drawn.
     func play(up: Bool, from start: TimeInterval, pace: Double = 1) {
         guard key != nil else { return }
+        PaperStage.take(self)
         let now = CACurrentMediaTime()
         CATransaction.begin()
         CATransaction.setDisableActions(true)

@@ -342,6 +342,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             scene: windowScene, arguments: arguments, launchedForCommand: !pendingCommands.isEmpty || pendingImportToken != nil,
             isNewWindow: newWindowRequest != nil, firstRun: showsIntro
         )
+        // No other paper figure beside the start; it goes with the splash.
+        FrameFoldView.waits(for: launchSplash)
         launchSplash?.onEnd = { [weak self] ending in
             self?.launchSplash = nil
             // The update intro comes in as the splash goes (§3.4).

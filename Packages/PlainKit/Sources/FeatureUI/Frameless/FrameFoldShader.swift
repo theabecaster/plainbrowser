@@ -1,3 +1,4 @@
+import DesignSystem
 import simd
 
 /// Mirrors `Uniforms` in `frameFoldShaderSource`, field for field.
@@ -33,7 +34,7 @@ nonisolated enum FrameFoldMesh {
 /// The paper frame: four sides mitred at the corners, each turning about the window's own edge, on
 /// one grid (instances 0 to 3 the sheets, 4 to 7 their cut edges), and each side's shadow on the
 /// page (drawn first). The page is never read: the shadow is black over it and the rest is clear.
-/// The light is Plain's one light (`PaperMetal.lightSource`), under which flat paper is exactly its
+/// The light is Plain's one light (`PaperLight.source`), under which flat paper is exactly its
 /// own color, and the grain is the app's paper tile, laid on the sheet, so it turns with it.
 nonisolated let frameFoldShaderSource = """
 #include <metal_stdlib>
@@ -156,7 +157,7 @@ fragment float4 paper_fragment(PaperOut in [[stage_in]], texture2d<float> grain 
     float turn = sin(M_PI_F * open);
     bool isUnder = in.isEdge < 0.5 && dot(n, in.toEye) < 0.0;
     if (isUnder) { n = -n; }
-\(PaperMetal.lightSource)
+\(PaperLight.source)
     float3 base = in.isEdge > 0.5 ? u.edge.rgb : isUnder ? u.under.rgb : u.ground.rgb;
     float3 tooth = grain.sample(tiled, in.flat * u.view.w / float(grain.get_width()), level(0.0)).rgb - u.ground.rgb;
     // Light that rakes over paper brings its grain out; flat, it is the app's own tile.
@@ -189,7 +190,7 @@ vertex ShadeOut shade_vertex(uint vid [[vertex_id]], uint side [[instance_id]], 
     Frame f = frameOf(side, u);
     float4 pose = u.sides[side];
     float3 n = float3(0.0, 0.0, 1.0);
-\(PaperMetal.lightSource)
+\(PaperLight.source)
     float w = u.paper.x;
     float up = w * sin(pose.x), in = w * cos(pose.x);
     // The inner edge's height, thrown away from the light.

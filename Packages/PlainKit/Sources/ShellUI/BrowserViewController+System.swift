@@ -51,7 +51,7 @@ extension BrowserViewController {
         default:
             break
         }
-        clearScreen { [weak self] in self?.performOnClearScreen(command, cause: cause) }
+        whenClear { [weak self] in self?.performOnClearScreen(command, cause: cause) }
     }
 
     /// Something covers the whole window (a camera, a scanner): UIKit keeps the browser's view out
@@ -66,6 +66,12 @@ extension BrowserViewController {
         waitingForClearScreen.append(act)
         closeSheetAtOnce()
         runWaitingForClearScreen()
+    }
+
+    /// `clearScreen` for a browser that runs commands already: with nothing over it, `act` runs now.
+    private func whenClear(_ act: @escaping () -> Void) {
+        let isCovered = (navigationController ?? self).presentedViewController != nil
+        if isCovered || !waitingForClearScreen.isEmpty { clearScreen(then: act) } else { act() }
     }
 
     /// Runs `act` now, or after the commands that still wait for a sheet to close: a page asked for
@@ -154,7 +160,7 @@ extension BrowserViewController {
         let ticket = showTabsTicket ?? sidePaneUI.ticket()
         showTabsAwaitingSession = false
         showTabsTicket = nil
-        clearScreen { [weak self] in self?.performShowTabs(cause: .late(ticket, door: "system.showTabs")) }
+        whenClear { [weak self] in self?.performShowTabs(cause: .late(ticket, door: "system.showTabs")) }
     }
 }
 

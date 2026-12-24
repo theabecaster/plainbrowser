@@ -37,10 +37,11 @@ import WebKit
             }
             browser.show(over)
         }
-        if way != .combined { #expect(tabs.pair(left.id, right.id, focused: 1, show: way == .unfolded)) }
+        if way != .combined { #expect(tabs.pair(left.id, right.id, focused: 1, show: false)) }
         if way == .unfolded {
-            browser.settlePanesWithStore()
+            browser.showPicked(right)
             world.layout()
+            #expect(browser.duo.layout?.splitShown == true)
             world.fold()
             browser.show(over)
         }
@@ -80,6 +81,8 @@ import WebKit
             let pane = tab === left ? 0 : 1
             #expect(web.superview === browser.panes.slots[pane].container && !web.isHidden, "\(way): in its own pane")
             #expect(web.bounds.width > 200 && web.bounds.height > 200, "\(way): \(web.frame)")
+            // A split's card holds each half's face until its page has drawn.
+            await world.spin { browser.tabsUI.cardFaces.isEmpty && browser.panes.slots[pane].container.subviews.last { !$0.isHidden && $0.alpha > 0.01 } === web }
             let cover = browser.panes.slots[pane].container.subviews.last { !$0.isHidden && $0.alpha > 0.01 }
             #expect(cover === web, "\(way): nothing lies over it")
         }

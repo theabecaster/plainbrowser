@@ -1282,7 +1282,6 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         updateFieldAccessory()
         updateStartForTyping(query: "")
         applyEditingLayout(false, animated: true)
-        pill.fieldDidEndEditing()
         claimKeyFocusIfFree()
     }
 

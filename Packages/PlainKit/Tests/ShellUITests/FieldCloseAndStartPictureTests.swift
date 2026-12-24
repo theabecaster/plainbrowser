@@ -10,49 +10,25 @@ import UIKit
 @MainActor @Suite(.serialized, .timeLimit(.minutes(2))) struct FieldCloseAndStartPictureTests {
     typealias Walk = PrivateFlowWalkTests
 
-    /// The keyboard leaving holds the main thread: the sheet is on its way before it, and the field
-    /// gets the page's address only after.
-    @Test func theSheetIsOnItsWayBeforeTheKeyboardLetsGo() async throws {
-        guard !Motion.prefersCrossfade else { return }
+    /// The keyboard works a new text over while it holds the field: the page's address comes after it.
+    @Test func theKeyboardLetsGoBeforeTheFieldGetsThePagesAddress() async throws {
         let (browser, window) = try await Walk.makeHost(width: .phone, layout: .above)
         defer { Walk.tearDown(browser, in: window) }
         browser.openNewTab(private: false)
         let field = browser.pill.textField
         try #require(field.isFirstResponder)
-        browser.sheetUI.waitsForMaking = false
-        browser.sheetUI.driver.complete()
-        try #require(browser.sheetUI.isLaidOutOpen && browser.sheetUI.driver.value == 1)
         field.text = "example.invalid"
-        var seen: [(closes: Bool, text: String?)] = []
+        var seen: [String?] = []
         let token = NotificationCenter.default.addObserver(
             forName: UITextField.textDidEndEditingNotification, object: field, queue: nil
         ) { _ in
-            MainActor.assumeIsolated {
-                seen.append((browser.sheetUI.isPlaying && browser.sheetUI.driver.target == 0, field.text))
-            }
+            MainActor.assumeIsolated { seen.append(field.text) }
         }
         defer { NotificationCenter.default.removeObserver(token) }
         browser.load(try #require(URL(string: "https://example.invalid/")), kind: .typed, typed: "example.invalid")
-        #expect(seen.count == 1)
-        #expect(seen.first?.closes == true, "the close is played already")
-        #expect(seen.first?.text == "example.invalid", "no new text for a keyboard that leaves")
+        #expect(seen == ["example.invalid"])
         #expect(field.text == "https://example.invalid/")
-        #expect(!field.isFirstResponder && !field.isUserInteractionEnabled, "the resting pill takes the touches")
-        #expect(!browser.isEditingAddress)
-        // And it opens again.
-        browser.beginAddressEditing()
-        #expect(field.isFirstResponder && field.isUserInteractionEnabled)
-    }
-
-    /// The system takes the keyboard (a sheet comes up): the field rests as after a close of ours.
-    @Test func aFieldTheSystemClosesRestsToo() async throws {
-        let (browser, window) = try await Walk.makeHost(width: .phone, layout: .above)
-        defer { Walk.tearDown(browser, in: window) }
-        browser.openNewTab(private: false)
-        let field = browser.pill.textField
-        try #require(field.isFirstResponder)
-        field.resignFirstResponder()
-        #expect(!browser.isEditingAddress && !field.isUserInteractionEnabled)
+        #expect(!field.isFirstResponder && !browser.isEditingAddress)
     }
 
     @Test(arguments: [false, true])

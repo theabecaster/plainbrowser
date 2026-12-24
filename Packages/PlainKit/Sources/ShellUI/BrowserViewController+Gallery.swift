@@ -329,7 +329,15 @@ extension BrowserViewController: GalleryHost {
         tabsUI.isPrewarmScheduled = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
             RunLoop.main.perform(inModes: [.default]) { [weak self] in
-                MainActor.assumeIsolated { self?.prewarmWhenQuiet() }
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    // Never under the splash: its keyboard would come late.
+                    if MainThreadQuiet.holds > 0 {
+                        self.tabsUI.isPrewarmScheduled = false
+                        return self.scheduleGalleryPrewarm()
+                    }
+                    self.prewarmWhenQuiet()
+                }
             }
         }
     }

@@ -231,6 +231,7 @@ nonisolated struct SplashImprintArt: Sendable {
     static func draw(theme: SplashTheme, layout: SplashLayout, in directory: URL?, reads: Bool = true, writeSynchronously: Bool = false) -> SplashImprintArt? {
         let frame = SplashImprintMap.part(SplashGrain.sheet(for: theme)).pictureFrame(scale: layout.scale)
         let size = (width: Int((frame.width * layout.scale).rounded()), height: Int((frame.height * layout.scale).rounded()))
+        _ = flat
         return SplashDiskCache.kept(
             "imprint", theme: theme, layout: layout, recipeVersion: cacheRecipeVersion, sizes: [size, size], in: directory, reads: reads,
             writeSynchronously: writeSynchronously
@@ -238,6 +239,13 @@ nonisolated struct SplashImprintArt: Sendable {
             draw(theme: theme, layout: layout)?.bitmaps
         }.map { SplashImprintArt(frame: frame, bitmaps: $0) }
     }
+
+    /// The mark with its corner flat, in the icon's canvas: what throws the rise's shadow. Made with the
+    /// pictures, off the main thread.
+    nonisolated(unsafe) static let flat: CGPath = {
+        let stem = StemGeometry()
+        return stem.paper.union(stem.cap)
+    }()
 
     private let bitmaps: [SplashBitmap]
 
@@ -325,7 +333,7 @@ nonisolated enum SplashLaunchImage {
     static let side: CGFloat = 200
     static let files: [(sheet: PaperTexture.Sheet, scale: Int)] = SplashImprintMap.files
 
-    static func fileName(_ sheet: PaperTexture.Sheet, scale: Int) -> String { "mark-\(sheet == .day ? "day" : "dark")@\(scale)x.png" }
+    static func fileName(_ sheet: PaperTexture.Sheet, scale: Int) -> String { (sheet == .day ? "mark-day@" : "mark-dark@") + "\(scale)x.png" }
 
     /// `Palette.background`, which is the launch screen's color.
     static func paper(_ sheet: PaperTexture.Sheet) -> SIMD3<Float> {

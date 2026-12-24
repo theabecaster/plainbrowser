@@ -347,7 +347,8 @@ public final class LaunchSplash {
         // and their cache is cold anyway: skip disk reads so no filesystem latency enters the
         // first-frame critical path, while still persisting in the background for warm launches.
         let readBitmapCache = cacheEnabled && !firstRun
-        if cacheEnabled { Self.keptFor = (debug.icon ?? AppIcons.current, layout) }
+        // A start that left pictures out (Low Power Mode, less motion, more contrast) kept only some.
+        if cacheEnabled, plan.folds, plan.presses, textured, sized { Self.keptFor = (debug.icon ?? AppIcons.current, layout) }
         DispatchQueue.global(qos: .userInitiated).async {
             let dir = cacheEnabled ? SplashDiskCache.directory() : nil
             art.fulfill(SplashArt.draw(theme: theme, scale: scale, cacheDirectory: dir, readCache: readBitmapCache))
@@ -413,14 +414,18 @@ public final class LaunchSplash {
     /// next start only reads them.
     static func prepare(for icon: AppIconChoice, layout: SplashLayout?) {
         guard let layout, SplashDiskCache.isEnabled(arguments: ProcessInfo.processInfo.arguments) else { return }
-        keptFor = (icon, layout)
         let theme = SplashTheme.theme(for: icon)
-        DispatchQueue.global(qos: .utility).async {
-            guard let dir = SplashDiskCache.directory() else { return }
-            _ = SplashArt.draw(theme: theme, scale: layout.scale, cacheDirectory: dir)
-            _ = SplashFoldArt.draw(theme: theme, scale: layout.scale, cacheDirectory: dir)
-            _ = SplashGrain.tile(theme: theme, layout: layout, in: dir)
-            _ = SplashImprintArt.draw(theme: theme, layout: layout, in: dir)
+        // Asked for as the app leaves the screen: iOS lets it finish before it stops the process.
+        ProcessInfo.processInfo.performExpiringActivity(withReason: "Splash pictures") { expired in
+            guard !expired else { return }
+            DispatchQueue.global(qos: .utility).sync {
+                guard let dir = SplashDiskCache.directory() else { return }
+                _ = SplashArt.draw(theme: theme, scale: layout.scale, cacheDirectory: dir, writeSynchronously: true)
+                _ = SplashFoldArt.draw(theme: theme, scale: layout.scale, cacheDirectory: dir, writeSynchronously: true)
+                _ = SplashGrain.tile(theme: theme, layout: layout, in: dir, writeSynchronously: true)
+                _ = SplashImprintArt.draw(theme: theme, layout: layout, in: dir, writeSynchronously: true)
+                Task { @MainActor in keptFor = (icon, layout) }
+            }
         }
     }
 

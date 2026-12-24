@@ -207,7 +207,7 @@ final class LaunchSplashTests: XCTestCase {
         // before the dive.
         let app = launch(["-PlainTestStore", "-PlainSplashSlow", "10"])
         // The turn has begun (it is chosen just before it starts); nothing on screen marks it.
-        pause(7)
+        pause(8.5)
         XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "plainLaunchSplash").firstMatch.exists, "the splash ended by itself")
         app.tapInWindow(CGVector(dx: 0.5, dy: 0.5))
         let how = ending(app, within: 2)

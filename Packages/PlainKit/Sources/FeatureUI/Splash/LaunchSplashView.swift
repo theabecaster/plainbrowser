@@ -231,6 +231,8 @@ final class LaunchSplashView: UIView {
         mark.contentsGravity = .resize
         cover.addSublayer(mark)
         if let imprint = self.imprint {
+            // Under the corner's paper side, and coral: not there until the corner turns (`playFold`).
+            self.fold?.back.opacity = 0
             cover.addSublayer(imprint.shade)
             cover.addSublayer(imprint.sheen)
             for track in riseTracks { track.layer.opacity = Float(track.value(0)) }
@@ -270,12 +272,12 @@ final class LaunchSplashView: UIView {
             cast.frame = next.markRect.insetBy(dx: -room, dy: -room)
             var place = CGAffineTransform(translationX: room, y: room).scaledBy(x: next.unit, y: next.unit)
                 .translatedBy(x: -StemGeometry.box.minX, y: -StemGeometry.box.minY)
-            let stem = StemGeometry(), flat = stem.paper.union(stem.cap)
-            cast.shadowPath = flat.copy(using: &place)
+            cast.shadowPath = SplashImprintArt.flat.copy(using: &place)
             let outside = CGMutablePath()
             outside.addRect(cast.bounds)
             if let shape = cast.shadowPath { outside.addPath(shape) }
             castOutside.frame = cast.bounds
+            castOutside.contentsScale = art.scale
             castOutside.path = outside
             castOutside.fillRule = .evenOdd
             // What comes up grows about the ring's centre.
@@ -316,8 +318,6 @@ final class LaunchSplashView: UIView {
             (fold.whole, { SplashRise.ring(at: $0) }),
             (dawn, { SplashRise.dawn(at: $0) }),
             (cast, { SplashRise.shadow(at: $0).opacity }),
-            // Under the corner's paper side, and coral: not there until that covers it.
-            (fold.back, { $0 >= SplashRise.duration ? 1 : 0 }),
         ]
     }
 
@@ -375,6 +375,10 @@ final class LaunchSplashView: UIView {
         turn.preferredFrameRateRange = Self.frameRate
         fold.flap.add(turn, forKey: "fold")
         fold.flap.transform = FoldLayers.turn(.pi)
+        if fold.back.opacity == 0 {
+            fold.back.add(hold("opacity", 0, from: CACurrentMediaTime(), until: start), forKey: "fold")
+            fold.back.opacity = 1
+        }
 
         let shadow = CAKeyframeAnimation(keyPath: "opacity")
         shadow.values = [0, 0, 1, 1]

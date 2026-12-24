@@ -158,8 +158,9 @@ extension BrowserViewController {
 
     private func refreshStartLook() {
         tabsUI.isStartPrewarmScheduled = false
-        // Never under a transition or a finger: the next idle moment.
-        if tabsUI.galleryTransition != nil || tabsUI.swipe.isActive {
+        // Never under the splash (its keyboard would come late), a transition or a finger: the next
+        // idle moment.
+        if MainThreadQuiet.holds > 0 || tabsUI.galleryTransition != nil || tabsUI.swipe.isActive {
             scheduleStartLookRefresh()
             return
         }

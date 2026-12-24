@@ -231,7 +231,7 @@ import UniformTypeIdentifiers
         var ups: [Double] = [], climbing = false
         for i in 0 ..< Int(SplashPress.length / tick) {
             let t = Double(i) * tick, climbs = SplashPress.strain(at: t + tick) > SplashPress.strain(at: t) + 1e-9
-            if climbs, !climbing || grains.contains(where: { abs($0.time - t) < tick / 2 && $0.time > 0 }) { ups.append(t) }
+            if climbs, !climbing { ups.append(t) }
             climbing = climbs
         }
         #expect(ups.count == grains.count && zip(ups, grains).allSatisfy { abs($0 - $1.time) <= tick }, "\(ups)")
@@ -314,6 +314,11 @@ import UniformTypeIdentifiers
         let starts = SplashPlan.starts(elapsed: 0.5, folds: true, rises: true), rise = try #require(starts.rise), fold = try #require(starts.fold)
         let after = HapticCue("after", taps: moved(SplashHaptics.burst(), by: rise) + moved(SplashHaptics.fold(), by: fold) + moved(SplashHaptics.dive(), by: starts.dive))
         #expect(after.taps.map(\.time) == after.taps.map(\.time).sorted() && after.keepsLimits())
+        // The old taps as 1.0 plays them: the fold's one, and the dive's seven from its own start.
+        let old = SplashHaptics.dive().taps
+        #expect(SplashHaptics.fold().taps.count == 1 && abs(SplashHaptics.fold().taps[0].time - SplashFold.landTime) < 1e-9)
+        let gaps = (0 ... 6).map { i in SplashTimeline.diveStart + (0.66 - SplashTimeline.diveStart) * pow(Double(i) / 6, 0.75) }
+        #expect(old.count == 7 && zip(old, gaps).allSatisfy { abs($0.time - $1) < 1e-9 } && old[0].intensity == 0.3 && old[6].intensity == 1)
         #expect(SplashHaptics.press(slow: 6).taps.last!.time == press.last!.time * 6)
         #expect(SplashHaptics.burst(slow: 6).taps[0].time == SplashRise.burst * 6)
     }

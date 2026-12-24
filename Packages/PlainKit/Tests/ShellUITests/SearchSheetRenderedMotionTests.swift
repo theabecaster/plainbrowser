@@ -85,22 +85,84 @@ extension PaneGateTests {
 
         // The border comes in with it, in the render server too.
         let rim = browser.pill.rimViewForTest
-        let grows = "plain.rendered.bounds"
+        let grows = FocusRim.growthKey
         if rim.entrance == .bloom { #expect(rim.veil.animation(forKey: grows) != nil) }
+        // The glass has its real size on the way, so its ends stay round: no scale anywhere.
+        for layer in browser.pill.movingLayers {
+            let steps = (layer.animation(forKey: key) as? CAKeyframeAnimation)?.values as? [NSValue] ?? []
+            #expect(steps.allSatisfy { $0.caTransform3DValue.m11 == 1 && $0.caTransform3DValue.m22 == 1 })
+        }
+        if rest.width != browser.sheetUI.open.width {
+            #expect(browser.pill.playsMorph)
+        }
 
         // Turned around: a new motion from where it is, to the resting pill.
         browser.applyEditingLayout(false, animated: true)
         #expect(browser.sheetUI.driver.target == 0)
         if rim.entrance == .bloom {
-            #expect(rim.veil.animation(forKey: grows) != nil, "it goes back the way it came")
-            #expect(rim.layer.mask === rim.veil, "and is seen through the veil until it has")
+            #expect(rim.layer.animation(forKey: "plain.rendered.opacity") != nil, "it fades with the field")
         }
         browser.sheetUI.driver.complete()
         #expect(!browser.sheetUI.isPlaying)
         #expect(!browser.sheetUI.isLaidOutOpen)
         #expect(browser.pill.transform == .identity)
-        #expect(browser.pill.layer.animation(forKey: key) == nil)
+        #expect(browser.pill.layer.animation(forKey: key) == nil && !browser.pill.playsMorph)
         #expect(rim.layer.mask == nil && rim.alpha == 0)
+    }
+
+    /// The glass is UIKit's animation and the border Plain's own: at every moment, both ways, they
+    /// are one size. The glass once began some milliseconds later, and closing, the border stood
+    /// inside its end.
+    @Test func theGlassAndTheBorderAreOneSizeAllTheWay() async throws {
+        guard !Motion.prefersCrossfade else { return }
+        let size = CGSize(width: 669, height: 951)
+        let (browser, window) = try Self.host(size: size)
+        defer { Self.close(browser, in: window) }
+        _ = await browser.session.tabs.restoreSession()
+        window.frame = CGRect(origin: .zero, size: size)
+        browser.tabsUI.isLaunchDone = true
+        let tab = browser.session.tabs.newTab(url: try #require(URL(string: "https://example.invalid/")), isPrivate: false)
+        browser.show(tab)
+        browser.view.setNeedsLayout()
+        browser.view.layoutIfNeeded()
+        let border = browser.pill.rimViewForTest
+        let glass = try #require(browser.pill.subviews.first { $0 is UIVisualEffectView })
+        let driver = browser.sheetUI.driver
+        // Opened as the keyboard comes, closed, opened with no keyboard (it starts a little later).
+        for (opens, keyboard) in [(true, true), (false, false), (true, false), (false, false)] {
+            browser.applyEditingLayout(opens, animated: true)
+            if keyboard { NotificationCenter.default.post(name: UIResponder.keyboardWillShowNotification, object: nil) }
+            if driver.isHeld { driver.stepForTesting(by: 0) }
+            CATransaction.flush()
+            try #require(browser.pill.playsMorph)
+            var widths: Set<Int> = []
+            let end = CACurrentMediaTime() + 0.25
+            while CACurrentMediaTime() < end {
+                let sizes = [glass, border].map { $0.layer.presentation()?.bounds.size ?? .zero }
+                widths.insert(Int(sizes[0].width))
+                #expect(abs(sizes[0].width - sizes[1].width) < 1 && abs(sizes[0].height - sizes[1].height) < 0.5, "\(sizes)")
+                await Task.yield()
+            }
+            #expect(widths.count > 5, "it was seen on its way")
+            driver.complete()
+        }
+        // The main thread is held up before the render server gets it: whoever takes it over then
+        // finds it where it is drawn, and not where it would have been.
+        browser.applyEditingLayout(true, animated: true)
+        NotificationCenter.default.post(name: UIResponder.keyboardWillShowNotification, object: nil)
+        Self.holdMainThread(0.1)
+        CATransaction.flush()
+        Self.holdMainThread(0.05)
+        let drawn = glass.layer.presentation()?.bounds.width ?? 0
+        driver.catchUp()
+        let ui = browser.sheetUI, rest = try #require(ui.rest)
+        let taken = ui.open.width * SearchSheetGeometry.scale(open: ui.open, rest: rest, progress: driver.value).width
+        try #require(drawn > rest.width + 10 && drawn < ui.open.width - 10, "half way: \(drawn)")
+        #expect(abs(taken - drawn) < 5, "taken over at \(taken), drawn at \(drawn)")
+        // Past the glass's end there is no field yet to touch.
+        let pill = browser.pill
+        #expect(!pill.point(inside: CGPoint(x: pill.bounds.maxX - 2, y: pill.bounds.midY), with: nil))
+        #expect(pill.point(inside: CGPoint(x: 20, y: pill.bounds.midY), with: nil))
     }
 
     /// The rules for the open field hide Reload before the field opens: its room, free at once, let
@@ -158,8 +220,22 @@ extension PaneGateTests {
         browser.applyEditingLayout(true, animated: true)
         browser.focusUI.microphoneWaits = true
         #expect(ui.driver.isHeld)
+        // The start is committed once on the way, to learn when the glass begins: the border may not
+        // show whole in that picture.
+        let rim = browser.pill.rimViewForTest
+        let probe = CommitProbe(frame: .zero)
+        var commits = 0, whole = 0
+        probe.onCommit = {
+            commits += 1
+            if rim.entrance == .bloom, rim.alpha > 0, rim.layer.mask == nil { whole += 1 }
+        }
+        window.addSubview(probe)
+        window.layoutIfNeeded()
+        commits = 0
+        probe.setNeedsLayout()
         let before = CACurrentMediaTime()
         ui.driver.stepForTesting(by: 0)
+        #expect(commits == 1 && whole == 0, "the border stood whole before it ran")
         #expect(!ui.driver.isHeld && ui.isPlaying, "the first frame gives it its start")
         #expect(ui.driver.startsAt >= before + Motion.searchSheetLongestWait)
         #expect(ui.driver.startsAt <= CACurrentMediaTime() + Motion.searchSheetLongestWait)
@@ -169,6 +245,18 @@ extension PaneGateTests {
         #expect(!browser.focusUI.microphoneWaits, "what waited for the end of the motion comes")
         let left = (browser.sheet.movingLayers + browser.pill.movingLayers).flatMap { $0.animationKeys() ?? [] }
         #expect(!left.contains { $0.hasPrefix("plain.rendered.") })
+    }
+
+    /// Laid out in the next commit: sees the views as that picture has them.
+    private final class CommitProbe: UIView {
+        var onCommit: () -> Void = {}
+        override func layoutSubviews() { onCommit() }
+    }
+
+    /// What a keyboard starting does to it.
+    private static func holdMainThread(_ seconds: TimeInterval) {
+        let end = CACurrentMediaTime() + seconds
+        while CACurrentMediaTime() < end {}
     }
 
     private static func host(size: CGSize) throws -> (BrowserViewController, UIWindow) {

@@ -57,7 +57,8 @@ From `git diff dev...HEAD` plus uncommitted and untracked files:
 - **Nothing.** Docs, scripts, tools and CI files select nothing (Plain Team's retrieval gate is the
   one exception: a change in `tools/plain-friends/` or `docs/help/` runs it, "Plain Team's eval"). A change to the job queue
   (`scripts/lib/plain-remote.zsh`) runs its own tests with `scripts/check.sh --lint`
-  (`scripts/lib/plain-remote-test.zsh`: fake hosts in a temp folder, no test Mac, no real slot).
+  (`scripts/lib/plain-remote-test.zsh`: fake hosts in a temp folder, no test Mac, no real slot; its
+  tests run 12 at a time, about 40 s on a quiet Mac).
 
 ## Waiting in the queue
 
@@ -189,6 +190,9 @@ never answers another cut. A normal Plain Dev goes back on the phone after, read
 number; its account is never touched. The gate's self-test (`scripts/lib/phone-gate-test.zsh`)
 runs in `check.sh --lint`.
 
+Never record the test iPhone with Instruments (`xctrace`): 60 s filled it, 3 GB (2026-12-23). Use the
+app's own frame timing instead.
+
 ## Flaky tests
 
 - A failed test runs once more, alone. If it passes, it is **FLAKY**: the summary says so, and it
@@ -241,9 +245,10 @@ An idle guard (`xcb_idle_guard` in `scripts/lib/sim.zsh`) watches each simulator
 and stops it (`TERM`, then `KILL` after 30 s) if it writes nothing to its log for too long,
 covering stalls before XCTest's execution time allowance starts. The default limit is 600 s in
 `scripts/test.sh` and 900 s in `scripts/matrix.sh`; set `PLAIN_XCODEBUILD_IDLE` (greater than each
-runner's maximum test allowance: 300 s for `test.sh`, 600 s for `matrix.sh`) to change it. A run
-stopped by the idle guard is a FAIL and is never retried. The retry run in `scripts/test.sh` is
-guarded too, a stopped warm-up in `scripts/matrix.sh` fails its row, and `scripts/check.sh`
+runner's maximum test allowance: 300 s for `test.sh`, 600 s for `matrix.sh`) to change it. GitHub's
+Macs have 1800 s (`.github/workflows/ci.yml`): compiling MessagesTests there is silent for 10
+minutes. A run stopped by the idle guard is a FAIL and is never retried. The retry run in
+`scripts/test.sh` is guarded too, a stopped warm-up in `scripts/matrix.sh` fails its row, and `scripts/check.sh`
 forwards `PLAIN_XCODEBUILD_IDLE`.
 
 ## The switcher and the tabs menu in UI tests
@@ -485,6 +490,11 @@ with its exit status. `build/test`, `build/check` and `build/*.log` come back to
 
 A lane's first job there builds everything (10 to 20 minutes), the next ones only what changed. Put a
 round's tests in one job, and send it when the line at the test Macs is longer than that.
+
+**A simulator job is slow there; send one only when the line at the test Macs is longer than half an
+hour.** A `--package-ios` job takes about 30 minutes for a lane's first one (6 to 9 to prepare the
+simulator, about 20 to compile every test target, whichever suite was asked for) and about 15 for the
+next ones, plus the wait for a Mac. Prefer `--swift` for every suite that runs on macOS.
 
 - **Good for:** package tests (`--swift`, `--package-ios`), builds, lint, the server's Go tests, and
   small UI runs on the iPhone 17 (`--only PlainUITests/<Class> --devices 17 --swift none`).

@@ -166,6 +166,7 @@ kind fits, add one here with a reason, and a test in `MotionKindsTests` for the 
 | A group member's seen face moving to the newer message they read / a face arriving or leaving | `Motion.content` (a copy glides from the old place to the new over the history, the real face waits hidden under it) / `Motion.crossfadeDuration` fade in place | spring 0.32 s; 0.2 s | The person moved on, so their face travels; one that comes from off screen or goes has no path to show. Reduce Motion: the history crossfades, nothing glides |
 | Reflowing many items (cards, Nearby's list) | `Motion.reflow` | snappy 0.3 s | The existing reflow |
 | A part opening in place in a form | `Motion.reveal` | spring 0.36 s, bounce 0 | Field and keyboard arrive together |
+| The composer's tray opening with picked items | `Motion.revealSpring` (`animate(spring:)`) | the same curve, drawn by the render server | The keyboard may come up in the same moment; a SwiftUI animation held the composer under it until both ended |
 | A screen rising over the page (Messages, a page from under the pane) | `Motion.surfaceArrive` | spring 0.38 s, bounce 0 | Covers the whole window: a touch longer than a sheet |
 | That screen going | `Motion.surfaceLeave` | spring 0.32 s, bounce 0 | Leaving never keeps the user waiting |
 | System sheets and their detents | UIKit's own | system | Never re-timed |
@@ -179,6 +180,7 @@ kind fits, add one here with a reason, and a test in `MotionKindsTests` for the 
 | A pinned chat carried (the finger moves off its menu's hold) | the face up `messagesPinCarryScale` on its shadow over `Motion.quickSpring`, then 1:1 under the finger; the others make room on `Motion.cardReflow`; on let-go the same tile springs into its place (or back home) on `cardReflow` | spring 0.15 s, bounce 0.15; spring 0.3 s, bounce 0.1 | The tile itself moves from hold to place; the system drag's picture is clear, so nothing fades and no place is empty at the let-go (fix-pinned-drop-fade, 2026-12-18) |
 | A press on something that answers on release | `Motion.pressScale` on `quick` | 0.97 | Feedback, not a bounce |
 | A pulse on the thing the screen jumped to | `Motion.pulseScale`, out on `quick`, back on `zoomReturn` | 1.04 | Once, never a loop |
+| "Sent" or "Not sent" arriving under a message that had no line (`lineArrives`) | The chat rises by the line on `content`; under a row that is there already (the bar, "Delivered") the words change in place | the spring 0.32 s | It stepped up in one frame; Reduce Motion: there at once, nothing fades |
 | A Plain Team report card after Send to the Team (`TeamReportCard`) | Edit and Send out and the "Sending…" capsule in over `crossfadeDuration`; the card and the rows below close up on `content` (`teamFolds`); "Sent" and its check replace "Sending…" in place | 0.2 s; the spring 0.32 s | The device card's fold, so a done card has one look; Reduce Motion: the chat crossfades it all |
 | Plain Team's picture in an empty chat | in over `crossfadeDuration`, out on `stepFadeOut` as the first message comes, in place | 0.2 s; 0.08 s | Nothing moved to make it; it marks whose chat this is until the first message |
 | A Plain Team device card after Share or Not Now (`TeamDeviceCardView`) | the rows and buttons out on `stepFadeOut`, then the capsule in over `crossfadeDuration`; the bubble and the rows below close up on `content` | 0.08 s, then 0.2 s; the spring 0.32 s | The card folds where it is, nothing slides; Reduce Motion: the chat crossfades it all (`Motion.crossfade`) |
@@ -226,7 +228,8 @@ For a thing that becomes its full view: a photo bubble into the viewer, a post c
    progress from a finger, `Motion.galleryZoomSpring` from a tap, turned around with it. The
    moving page goes under the pane. Reduce Motion: the pane fades in place (2026-12-22).
    A card with no picture zooms with its own face (icon, title, host on paper), never as an empty
-   sheet (2026-12-23).
+   sheet. Over a page that was asleep the face stays until the page has drawn, then fades on
+   `Motion.quick` (2026-12-23).
 7. Swipe down to dismiss: the view follows the finger 1:1, shrinking to at most 0.8 and fading
    the backdrop with distance. Release past 28% of the height or faster than 500 pt/s down
    commits, flying back into the source with the release velocity (`Motion.zoom`); else
@@ -265,9 +268,10 @@ at the smallest), always 4 pt or more inside the field's edge, and the glyphs ar
 
 **Opening the field, what takes another's place comes once it is gone** (`SearchSheetGeometry`): the
 site's name fades out and then the address fades in, and under a top bar the bar's buttons fade out
-and then Cancel fades in. Its border grows from the finger with the sheet's progress (`FocusRim`).
-Closing runs the border, the bar and Cancel
-backwards; the site's name is back at once.
+and then Cancel fades in. Its border runs from the finger to both ends in 0.58 s, its own time
+(`FocusRim`, `Motion.fieldBorder`). Closing runs the bar and Cancel backwards, the border fades and is
+gone after about 130 ms, and the site's name is back at once. The glass is never scaled: its ends are round at
+every step.
 
 ### 4.3 Interruptions
 
@@ -322,6 +326,7 @@ The rules are `docs/ui-reference.md`, "Haptics". For motion, in short:
 | A held item dragged among others (tab gallery cards, pinned chats) | the system's lift; `selection` per new place; `drop` on landing in a new place, none back home |
 | A celebration | the outcome's haptic (`success`; a stamp pressed in is a `tap`), once, on the frame it lands |
 | The notice's sticker put on | its own two taps, as its first edge touches and as its last corner sticks (`NoticeStickerHaptics`) |
+| The notice's sticker ages, comes off and falls | nothing: nobody did it |
 | A round button turned on or off by a tap (`OnCircle`) | `tap` on, `selection` off, as the circle's edge passes the glyph's (`Motion.optionTurnFelt`, 0.09 s) |
 | The start screen going into the paper, and coming back | one soft tap as the shortcuts' color goes; one light tap as it breaks through (`HapticFigure` "startIn", "startOut"). A new tab made of paper: soft as the mark comes up, light as the shortcuts do ("startMade"), none as it goes under the sheet |
 | System controls (menus, swipe actions, pickers, toggles) | theirs; never a second |

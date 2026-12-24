@@ -499,6 +499,7 @@ extension BrowserViewController {
         if needsPaneLayout { updateDuoLayout() }
         if session.tabs.focusedPane != focusBefore { focusDidChange() }
         if tab.id != launchUI.plan.hint?.tabID { dropLaunchCover(animated: false) }
+        dropCardFace()
         session.pool.attach(tab, to: webContainer)
         updateStatusGround()
         record(tab.id, inSlot: session.tabs.focusedPane)
@@ -973,6 +974,7 @@ extension BrowserViewController {
             self.duo.sidebar?.setPrivate(isPrivate)
             self.duo.sidebarScrim?.setPrivateAccent(isPrivate)
             self.verticalBarGround.setPrivate(isPrivate)
+            self.updateVerticalBarStyle()
             self.buttonBar.setPrivate(isPrivate)
             for slot in self.panes.slots { slot.setPrivate(isPrivate) }
             self.tabsUI.toast.setPrivate(isPrivate)

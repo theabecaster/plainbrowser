@@ -24,6 +24,13 @@ public enum Motion {
     /// to 126 ms after it on an iPhone 14 Pro, where the sheet's first step used to show after 57 to
     /// 85 ms.
     public static let searchSheetLongestWait: TimeInterval = 0.012
+    /// The search field's border running from the finger to both ends (`FocusRim`). Its own time: the
+    /// field is most of the way in 100 ms, too soon to see where the border comes from. About 0.36 s of
+    /// it are seen: it starts and ends very softly.
+    public static let fieldBorder: TimeInterval = 0.58
+    /// `fieldBorder`'s curve: it gathers for its first tenth of a second, while the glass
+    /// still springs back from the finger and stands a little outside it, and slows as it arrives.
+    public static let fieldBorderCurve: (CGFloat, CGFloat, CGFloat, CGFloat) = (0.4, 0.1, 0.6, 0.95)
     /// Small state changes: a row highlight, an armed indicator.
     public static let quick = Animation.snappy(duration: 0.15)
     /// An option of the search field turning on or off (`FieldOptions`): its circle growing out of
@@ -151,6 +158,9 @@ public enum Motion {
     /// opens and the part fades in, no bounce, quick enough that the field and the keyboard
     /// arrive together (docs/research/messages-signin-flow.md, "One page that reveals itself").
     public static let reveal = Animation.spring(duration: 0.36, bounce: 0)
+    /// `reveal`'s curve as a Core Animation spring (`animate(spring:)`), for a part that opens
+    /// while the keyboard comes up: the two moves add up on the render server.
+    public static let revealSpring = Spring(duration: 0.36, bounce: 0)
     /// The start screen stepping back for typed suggestions (`EmptyTabView.setReceded`, with
     /// `reflow`): the mark, sentence and shortcuts fade, shrink to this share of their size and
     /// drift up this far, in points. Enough to read as making room under the rows, not a zoom.

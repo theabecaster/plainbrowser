@@ -623,13 +623,15 @@ public final class MessagesService {
     /// message is stored, then the outbox runs until it has left or `seconds` pass. A reply that
     /// cannot be stored is kept as a draft, so nothing typed is lost without notice. A reply
     /// whose notification came from another account (or carries no origin) returns `.stale`.
+    /// `answering`: what the notification was made with. The chat is read up to its message.
     public func replyFromNotification(
-        _ text: String, conversationID direct: String?, pushThread: String, originAccount: String?, within seconds: TimeInterval
+        _ text: String, conversationID direct: String?, pushThread: String, originAccount: String?, answering: NotificationRows.Made? = nil,
+        within seconds: TimeInterval
     ) async -> NotificationReply {
         // The store's own change reloads an open thread: no optimistic bubble that could be
         // left on "Sending" with nothing behind it.
         switch await backend.replyFromNotification(
-            text, conversationID: direct, pushThread: pushThread, originAccount: originAccount, within: seconds
+            text, conversationID: direct, pushThread: pushThread, originAccount: originAccount, answering: answering, within: seconds
         ) {
         case .sent: .sent
         case .queued: .queued
@@ -965,8 +967,8 @@ public final class MessagesService {
     /// Moves with every change of messages: the countdowns' reminder pass observes it.
     public private(set) var countdownRevision = 0
 
-    /// The conversation on screen now, if any: a countdown's reminder is not shown over its own chat
-    /// (chat-timer-plan §5.2), where the bubble's "Now" says it.
+    /// The conversation shown last of those on screen, if any: the app gives it to the countdowns'
+    /// effects (`Plain/AppMessages.swift`). Whether one chat is on screen: `isVisible`.
     @ObservationIgnored public private(set) var visibleConversationID: String?
     @ObservationIgnored private var visibleOrder = 0
     /// Every conversation on screen, one a window.

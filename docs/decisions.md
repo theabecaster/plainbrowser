@@ -4192,7 +4192,8 @@ Focus (its brand), Brave, and the gradient-violet look the owner calls AI slop. 
   capsules stay filled. Not taken: one symbol only (Browse for Me keeps its binoculars, Leave
   Private keeps `hand.raised.slash`, the phone's design); a smaller start screen (the phone's
   design, unchanged); the pale capsule on the outer screen's private page is the system's own
-  vertical bar, which Plain can't tint (its panel behind it is Night).
+  vertical bar, which Plain could not tint (its panel behind it is Night; dark since 2026-12-23,
+  private-side-capsule).
 - **Design review round 2: "Ship."** Taken: no hand on each strip tab (the strip lists one mode;
   the marks cost the titles their room), and a private tab's title off screen is white at 78%
   (`privateInactiveTitle`). Not taken: the start screen's sentence ("Plain keeps no history of
@@ -20513,6 +20514,10 @@ show to the user within the app".
   films and chose the sticker, then asked for an arrival more like one: it comes bent from its sheet and
   is smoothed on. A bent sheet needs `PaperMetal`'s shading, so it has a renderer, which draws only while
   something moves and is let go when memory is short.
+- **It leaves as paper, by a simulation.** Three eased exits were drawn and turned down: "it feels
+  machine-like how it lifts and goes down [...] it ages and then it falls off" (owner, 2026-12-23). So the
+  last 1.3 s of its time dries it, its glue fails and it falls (`NoticeStickerPaper`). Keyframes would have been the
+  same every time; a solver frame by frame would have cost the main thread or the GPU. Solved once, read per frame.
 - **The held chat is a child of the browser**, presented only over a sheet: presenting made iOS
   lay out the Duo's status items again, and the top band moved.
 - **No setting.** Mute, Show Previews, Focus and Plain's own notifications switch already say it.
@@ -20866,8 +20871,27 @@ and More, until the bar was next filled.
 - **Now the bar is given only the buttons that show** (`shownBarItems`, `applyToolbarItems`), and
   `isHidden` is not used.
 - **Not chosen:** a tint of Plain's own on the items. The system picks the ink that suits its glass
-  (black on the pale capsule of a private tab too), and a fixed color would lose that.
+  by day and by night, and a fixed color would lose that.
 - Test: `SideCapsuleColorTests`.
+
+## The Duo's side capsule is dark in private (2026-12-23, private-side-capsule)
+
+By day a private tab's column is Pine, and the system's capsule stood pale on it with black glyphs.
+
+- **Now the capsule is dark with light glyphs,** as the pill beside it and as it already was in the dark
+  app. It turns in the same step as the column (`setChromeLook`), and is regular while Messages fills
+  the window, whose paper covers the column.
+- **How: the bar's own view takes the dark style** (`updateVerticalBarStyle`). The toolbar's
+  `overrideUserInterfaceStyle` and all four of its appearances change nothing: the system draws the
+  vertical bar beside the toolbar. Plain's Messages button stands in the bar, so the bar is found above
+  it, with public API and no class name: the last view above the button that does not hold the page too.
+  A later iOS may build it otherwise. With no such view the capsule is pale again; a larger one would take
+  the dark style whole, so the closed Duo in private is looked at with each new iOS.
+- **Contrast** on the capsule's middle: white glyphs 7.2 to 7.4 to 1 (black on the pale one had 8.2). The
+  dimmed Back and Forward have 2.1 to 1, the system's own dimming, the same as in the dark app (2.9 before).
+- **Not chosen:** the dark style on the navigation controller with the page set back to the app's. It
+  works too, but every screen under it would have to follow the app's style by hand.
+- Test: `SideCapsuleColorTests`, a fold included.
 
 ## A chat on screen is read every time it opens (2026-12-23, unread-stuck)
 
@@ -20892,20 +20916,38 @@ A chat opened many times stayed unread until Plain was opened again (owner, 2026
 - **Covered is not left** (2026-12-23): under a post that fills the window the chat reads nothing and lets
   its notices through (`isCovered`), but the visit goes on: hidden messages shown stay shown until the
   chat is left, and the draft stays. Beside a post, in the side pane, the chat is on screen as before.
+- **A reply from a notification reads up to the message it answers** (2026-12-23), from the moment the reply
+  is stored, sent or not. What came after it stays unread, and so does a chat marked unread by hand
+  while more waits.
+  The message is found by its id in this phone's own store, in this chat and from the sender the
+  notification extension verified, and its place is the one stored there. The place in the notification is
+  never used: a rebuilt row takes it from the sender, who could make unseen messages count as read.
+  So a reply reads nothing when Plain does not have the message yet, or when its row names none
+  ("New message", a reaction, a row rebuilt after an unsend, a row from an earlier build): it stays unread
+  until the chat is opened. A chat read this way in the background keeps its other rows until Plain has
+  caught up: one may be of a newer message this phone has not read from the server.
+  Two limits are accepted. The server's own word on what is read is trusted, in a push as in the
+  event stream. And a row left from a chat deleted since names its message by id alone: if that id is
+  used again, a reply to the old row reads up to the new message.
 - **A window's return counts by its scene,** also while a fold has the chat in no window.
 - Tests: `OnScreenReadTests`, `MessagesReadingTests`, `ChatOnScreenTests` (the real app, folded).
 
 ## A tab opens with its card's own face (2026-12-23, switcher-card-face)
 
 A card with no picture shows the site's icon, title and host. Picked, it turned into an empty white
-sheet for the zoom.
+sheet for the zoom, and a tab that had been asleep stayed white until its page drew.
 
 - **One face.** `SiteFaceView` draws it for the card and for the zoom, so the two cannot differ.
+- **Held until the page draws.** Over a page that was asleep, the face stays after the landing and
+  leaves at the page's first paint (`CardFaceHold`, built on the launch picture's `PictureHold`).
+  The page loads under it from the first moment: the face delays nothing.
+- **Never in the way.** The face goes at the first touch, and after `FixedChoices.cardFaceMaxHold`
+  for a page that never paints.
 - **The backdrop leaves late.** A tap set the backdrop's end value inside the zoom's spring, so the
   page showed through as a gray second copy. It has its own token now
   (`Motion.galleryBackdropLeave`).
 - Rejected: a snapshot of the card, which blurs when it grows to the page's size.
-- Open: a tab that was asleep still lands blank until its page draws (`docs/polish-backlog.md`).
+- Open: a split of two sleeping pages still lands blank (`docs/polish-backlog.md`).
 
 ## One circle for every button that turns on (2026-12-22, on-circle)
 
@@ -20923,7 +20965,7 @@ would look good in it too"; then "all of these animations should get proper hapt
 - **The outline is never swapped.** A bar button whose image changed was rebuilt by the system and
   lost every second fast tap (2026-12-09), so the circle lies over it.
 - **In a private tab the top bars' circle is Pine's mint; the vertical bar's stays blue.** There it is
-  on only while Messages fills the window, on Paper, and the capsule is light with it.
+  on only while Messages fills the window, on Paper, and the capsule is the regular one there.
 - **A turn survives the bar.** The system's bar is ranked again as Messages opens and closes (its items
   go out and come back), which takes a view's animations away: the circle goes on from where it was.
 - **Messages' disc is its whole 44 pt target,** and its bubbles shrink to 0.8 as they turn on. They
@@ -21104,13 +21146,16 @@ Owner: he likes the gradient border and wants it to animate in like the "nice pr
 borders". Three were filmed on iPhone 17 and both Duo screens, light, dark and private: a line drawn
 round the field, a soft bloom, and a glint running along the border.
 
-- **The bloom.** It comes out of the place touched, softly, to both ends, and is whole as the field
-  arrives. The drawn line's open gap catches the eye every time, and the glint is a hard white bar on
-  dark. This is seen many times a day, so the quiet one wins. No loop, no haptic, and at rest it is the
-  same plain stroke as before.
+- **The bloom.** It comes out of the place touched, softly, to both ends. The drawn line's open gap
+  catches the eye every time, and the glint is a hard white bar on dark. This is seen many times a day,
+  so the quiet one wins. No loop, no haptic, and at rest it is the same plain stroke as before.
+- **It runs in its own time, 0.58 s, of which about 0.36 s are seen** (owner, 2026-12-23, on build b150: "I don't see the border doing
+  anything different"). Tied to the sheet it was whole in about 100 ms, before the eye found it. Now
+  it starts with the field and arrives after it. Typing waits for nothing.
+- **Closing, it fades and is gone after about 130 ms.** Run backwards it left two short ticks at the finger's
+  place, and it was still drawn on the outline as that landed.
 - **It costs the opening nothing on the main thread.** The border is masked by a stretched one-row
-  picture made with the bar. `RenderedMotion` plays that mask with the sheet's own progress, so
-  closing runs it backwards from wherever it is. The mask is off at rest.
+  picture made with the bar, and the render server plays it. The mask is off at rest.
 - **Reduce Motion and Low Power:** the plain fade. **Increase Contrast:** the whole border at once.
 - **The words take turns.** The site's name goes, then the address comes; under a top bar the bar's
   buttons go, then Cancel comes. Before, the address jumped in before anything moved, and Cancel
@@ -21123,6 +21168,13 @@ round the field, a soft bloom, and a glint running along the border.
   at once, let the phone's "⚠ host" become "Not Secure — host" for a few pictures.
 - **One handle.** The bar's goes before the sheet's comes, and back. The two stood over each other.
 - **Reduce Motion really fades.** The crossfade also animated the sheet's move, so it still rode up.
+- **The glass has its real size at every step** (owner, 2026-12-23: "the corners look weird and then it
+  settles and boom it gets rounded nicely", on the open Duo and iPad). The pill was scaled between the
+  open field and the resting pill. Where the two differ much in width, the round ends were squeezed
+  into ovals and jumped round as the pill landed. The pill now only moves. Its
+  glass is laid out once at each end, and UIKit's animator plays it between them on the sheet's own
+  spring; one of its private layers takes no keyframes. The border and the ground play through
+  `RenderedMotion`, from the moment UIKit gives the glass: 4 ms apart the border stood 5 pt off its end. So the render server still draws it all.
 
 ## Sending a photo or a video, smooth from Send to Delivered (2026-12-22, media-send-feel, part A)
 
@@ -21194,3 +21246,47 @@ and to decide on data. The lead chose B2 (docs/research/duo-bar-composition.md h
   smaller where the private mark leaves them short (`FixedChoices.topBarPlaceholderMinScale`).
 - **The toast** over the open search needs no shift now: the sheet's middle is the page's.
 - Tests: `TopBarPairsTests`, `DuoLayoutTests`.
+
+
+## Picking a photo or a video, and long videos (2026-12-23, media-send-feel, part B)
+
+The first half of the same complaint: "from when I picked it". A pick showed nothing until its last
+item was read, and a video over about eight minutes was prepared for minutes and then refused.
+
+- **Every item has its place in the tray in the same step as the pick,** in the order picked. Each is
+  read on its own, with the sending bar at its foot, and its picture is ready before it shows.
+- **Send tapped while an item is still read counts.** The message goes when the last item is here,
+  because its bubble must arrive in its final shape and an item not read has none. Send stays lit and
+  held in, and VoiceOver says "Waiting to send".
+- **Any change ends that wait and lights Send again:** typing, an item added, taken off or failed, a
+  reply begun or ended, and leaving the chat, from the moment it begins to slide away. Nothing goes later
+  from a chat the person left. Who heard "Waiting to send" hears "Not sent".
+- **Nothing shows for the first 250 ms** (`messagesReadingLookDelay`; a 12 MP photo on the phone took 90 to 200 ms, and a bar at 100 ms flickered): a photo on the phone is mostly
+  here sooner, and a look that comes and goes is a flicker.
+- **A long video's size and bitrate come from its length** (`VideoFit`). The system's exporter does not
+  keep to a limit: asked for 99 MB, eight minutes came out at 111. Most videos still go at 720p.
+- **A video that can't fit, past about 14 minutes, is refused at the pick** with the line for files.
+  One already under the limit is never refused for its length.
+- **An export iOS interrupted is tried again,** then "Not Delivered" with Retry. Only a finished file over
+  the limit, or a length no size fits, is too large. A cancelled message stops its export.
+- **Not chosen:** a bubble in a guessed shape while an item is read. It would jump, and the message
+  would be lost if iOS closed Plain meanwhile.
+
+## Stop always stops (2026-12-23)
+
+- **The fault.** A page of another site gets a new WebKit process. When that process dies before the
+  page begins, WebKit tells the app nothing: the web view says it is loading for good, the load bar
+  stands at about a third, and `stopLoading()` does nothing (measured on iOS 27.2). The page on screen
+  and its process are fine.
+- **What the person sees ends with the tap.** `WebViewPool.stopAsked` ends the bar and brings the
+  shown page's address back in the same turn, for every Stop, and does not wait for WebKit.
+- **Then WebKit is made to let go**, only if it still says it is loading a second later
+  (`EngineChoices.stopSettle`). Measured ways out: a reload and a jump to the same history entry both
+  work and both lose typed text. A load of the shown address that is stopped as it starts works and keeps the
+  text, the scripts' state and the scroll place, so that is the one. It costs one request that is cut off.
+- **A form's result gets no such load**, not even a cut-off one, and neither does a private tab while the
+  private tabs are locked. The tab shows the load as ended, and the
+  next load, link or Back gets WebKit out by itself.
+- **No guess about slow sites.** Nothing happens without a Stop, and a Stop that WebKit can do asks for
+  nothing. No private process id is read; the tests read one to end the right process.
+- Tests: `StopTests`.

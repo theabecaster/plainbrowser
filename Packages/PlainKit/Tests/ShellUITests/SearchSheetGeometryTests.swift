@@ -53,8 +53,11 @@ struct SearchSheetGeometryTests {
         let open = CGRect(x: 12, y: 143, width: 358, height: 48)
         let rest = CGRect(x: 12, y: 570, width: 304, height: 48)
         let closed = SearchSheetGeometry.transform(open: open, rest: rest, progress: 0)
-        let shown = CGRect(x: -open.width / 2, y: -open.height / 2, width: open.width, height: open.height)
-            .applying(closed).offsetBy(dx: open.midX, dy: open.midY)
+        let size = SearchSheetGeometry.scale(open: open, rest: rest, progress: 0)
+        // The glass is drawn at its size from the pill's corner, and the pill moves.
+        let width = open.width * size.width, height = open.height * size.height
+        let shown = CGRect(x: open.minX, y: open.minY, width: width, height: height).applying(closed)
+        #expect(closed.a == 1 && closed.d == 1, "a move, never a scale")
         #expect(abs(shown.minX - rest.minX) < 0.001 && abs(shown.minY - rest.minY) < 0.001)
         #expect(abs(shown.width - rest.width) < 0.001 && abs(shown.height - rest.height) < 0.001)
         #expect(SearchSheetGeometry.transform(open: open, rest: rest, progress: 1) == .identity)

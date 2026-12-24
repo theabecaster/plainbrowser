@@ -96,6 +96,18 @@ import UIKit
         }
     }
 
+    /// "Sent" under a text that had no line lifts the chat in the thread's own motion; in a row
+    /// that is there already it changes in place.
+    @Test func sentGlidesInWhereThereWasNoLine() throws {
+        let fonts = ChatFonts(category: .large)
+        func plan(_ old: ChatMessage, _ new: ChatMessage) throws -> ChatRowsPlan {
+            ChatRowsPlan.make(old: [try row([old], fonts: fonts)], new: [try row([new], fonts: fonts)], basis: 0)
+        }
+        #expect(try plan(text(1, .sending), text(1, .sent)).lineArrives)
+        #expect(try !plan(text(1, .sent), text(1, .delivered)).lineArrives)
+        #expect(try !plan(video(1, .sending), video(1, .sent)).lineArrives)
+    }
+
     /// Only a row that can be kept waits for the finger: with no line of its own.
     @Test func onlyARowWithNothingToSayWaitsToClose() throws {
         let fonts = ChatFonts(category: .large)

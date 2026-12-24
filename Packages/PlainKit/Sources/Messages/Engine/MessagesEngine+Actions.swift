@@ -1446,8 +1446,20 @@ extension MessagesEngine {
         }
     }
 
-    private func performMarkRead(conversationID: String) async {
-        guard let store, let conversation = ID16(uuidString: conversationID) else { return }
+    /// Read up to one message and no further (a reply from a notification): what came after stays
+    /// unread. Its place is the one stored here, never one the notification says: a rebuilt
+    /// notification's comes from the sender. A message that is not here, not in this chat or not
+    /// from `sender` reads nothing. True when something was read: the caller tells the server
+    /// (`sendReadPosition`). Not stored, the chat stays unread, as shown.
+    func markRead(conversationID: String, through message: ID16, from sender: ID16) async -> Bool {
+        await withSession(orElse: false) {
+            await performMarkRead(conversationID: conversationID, upTo: (message, sender))
+        }
+    }
+
+    @discardableResult
+    private func performMarkRead(conversationID: String, upTo: (message: ID16, sender: ID16)? = nil) async -> Bool {
+        guard let store, let conversation = ID16(uuidString: conversationID) else { return false }
         let now = nowMs
         // Refused, the conversation stays unread, as shown, and is marked again while it shows
         // (`startVisibleSignal`) and when next opened.
@@ -1459,7 +1471,25 @@ extension MessagesEngine {
             ) else { return nil }
             let id: Int64 = row["id"]
             let readSeq: Int64 = row["read_seq"], lastSeq: Int64 = row["last_seq"]
-            guard lastSeq > readSeq || (row["unread_count"] as Int64) > 0 || (row["marked_unread"] as Int64) == 1 else { return nil }
+            var through: Int64?
+            if let upTo {
+                through = try db.int(
+                    """
+                    SELECT m.seq FROM message m JOIN contact c ON c.id = m.author_id
+                    WHERE m.conversation_id = ? AND m.client_id = ? AND c.account_id = ? AND m.seq IS NOT NULL
+                      AND m.kind IN (0, 1, 2, 6)
+                    """,
+                    [id, upTo.message.bytes, upTo.sender.uuidString]
+                )
+                if through == nil { return nil }
+            }
+            // A mark set by hand stands for the whole chat: a read that stops before its end leaves it.
+            let isMarked = (row["marked_unread"] as Int64) == 1, readsAll = through.map { $0 >= lastSeq } ?? true
+            if let through {
+                guard through > readSeq || (isMarked && readsAll) else { return nil }
+            } else {
+                guard lastSeq > readSeq || (row["unread_count"] as Int64) > 0 || isMarked else { return nil }
+            }
             // Read receipts go only with the switch On and once this device knows the account's
             // choice (protocol §9B, M18).
             let receipts = try Self.readReceiptsOn(db)
@@ -1470,9 +1500,9 @@ extension MessagesEngine {
                     db,
                     sql: """
                         SELECT m.client_id, m.seq, c.account_id FROM message m JOIN contact c ON c.id = m.author_id
-                        WHERE m.conversation_id = ? AND m.state = 3 AND m.kind != 3 AND m.seq > ? ORDER BY m.seq DESC LIMIT 100
+                        WHERE m.conversation_id = ? AND m.state = 3 AND m.kind != 3 AND m.seq > ? AND m.seq <= ? ORDER BY m.seq DESC LIMIT 100
                         """,
-                    arguments: [id, readSeq]
+                    arguments: [id, readSeq, through ?? .max]
                 )
                 if (row["kind"] as Int64) == 1 {
                     let read = unread.compactMap { r in ID16(blob: r["client_id"] as Data).map { (client: $0, seq: r["seq"] as Int64) } }
@@ -1494,19 +1524,29 @@ extension MessagesEngine {
                     }
                 }
             }
-            try db.execute(sql: "UPDATE conversation SET read_seq = max(read_seq, last_seq), unread_count = 0, marked_unread = 0 WHERE id = ?", arguments: [id])
+            if let through {
+                try db.execute(sql: "UPDATE conversation SET read_seq = max(read_seq, ?) WHERE id = ?", arguments: [through, id])
+                try Self.recountUnread(id, in: db)
+                guard readsAll else { return false }
+                try db.execute(sql: "UPDATE conversation SET marked_unread = 0 WHERE id = ?", arguments: [id])
+            } else {
+                try db.execute(sql: "UPDATE conversation SET read_seq = max(read_seq, last_seq), unread_count = 0, marked_unread = 0 WHERE id = ?", arguments: [id])
+            }
             // "Marked unread" ends on the account too, in this transaction: the account's record
             // never brings the mark back over a read that stuck here.
-            let wasMarked = (row["marked_unread"] as Int64) == 1
-            if wasMarked { try Self.keepSettings([.mark(conversationID, false)], in: db) }
-            return wasMarked
+            if isMarked { try Self.keepSettings([.mark(conversationID, false)], in: db) }
+            return isMarked
         }
-        if changed == nil { session?.readOwed.insert(conversation) } else { session?.readOwed.remove(conversation) }
-        guard let wasMarked = changed ?? nil else { return }
+        // Owed is the whole chat's read: one up to a message neither owes nor pays it.
+        if upTo == nil {
+            if changed == nil { session?.readOwed.insert(conversation) } else { session?.readOwed.remove(conversation) }
+        }
+        guard let wasMarked = changed ?? nil else { return false }
         if wasMarked { Task { await self.syncSettings() } }
         await publishAll()
-        await sendReadPosition(conversation)
+        if upTo == nil { await sendReadPosition(conversation) }
         wakeOutbox()
+        return true
     }
 
     /// Tells the server this account's read position (api §7), which moves the badge and the

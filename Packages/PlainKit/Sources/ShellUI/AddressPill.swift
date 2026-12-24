@@ -446,7 +446,8 @@ final class AddressPill: UIView {
         // The collapse moves the glass alone, every frame, and UIKit then lays the pill out
         // again: the glyphs' room and the host's fit do not change with it, so while the bar is
         // collapsed they wait for a new size or a change that asked for them.
-        if collapseOutset > 0, !contentLayoutPending, bounds.size == contentLaidOutSize { return }
+        // The search sheet's morph the same: its steps are placed by hand (`setMorphScale`).
+        if collapseOutset > 0 || isPlacingMorph, !contentLayoutPending, bounds.size == contentLaidOutSize { return }
         contentLayoutPending = false
         contentLaidOutSize = bounds.size
         #if DEBUG
@@ -478,15 +479,20 @@ final class AddressPill: UIView {
         // Framed in the same pass as the glass: a field bound to a hand-framed glass by
         // constraints lags a pass behind it, and a layout forced in between (the keyboard's) once
         // left its text off-centre for good.
-        let contentBounds = CGRect(origin: .zero, size: drawn.size)
+        // The search sheet's morph changes the glass, not the field: it keeps the open size, held at
+        // its leading end, and the glass clips it.
+        let contentBounds = CGRect(
+            origin: .zero, size: morphShare == nil ? drawn.size : CGSize(width: bounds.width, height: max(0, bounds.height - 2 * drawnInset))
+        )
         let leading = Spacing.l + Spacing.xs
         // The options' last target is centred on the glass's round end, so a disc in it is
         // concentric with the pill.
         let trailing = max(0, (contentBounds.height - Metrics.tapTarget) / 2)
         fieldOptions.fieldHeight = contentBounds.height
         let x = effectiveUserInterfaceLayoutDirection == .rightToLeft ? trailing : leading
+        let isRightToLeft = effectiveUserInterfaceLayoutDirection == .rightToLeft
         let fieldFrame = CGRect(
-            x: x, y: 0,
+            x: x + (isRightToLeft ? drawn.width - contentBounds.width : 0), y: (drawn.height - contentBounds.height) / 2,
             width: max(0, contentBounds.width - leading - trailing),
             height: max(0, contentBounds.height)
         )
@@ -498,9 +504,12 @@ final class AddressPill: UIView {
             if textField.bounds != fieldBounds { textField.bounds = fieldBounds }
             if textField.center != fieldCenter { textField.center = fieldCenter }
         }
-        if rim.frame != drawn { rim.frame = drawn }
-        rim.drawStroke()
-        scrim.shapes = [drawnBounds]
+        // Never in the glass's animation (`playMorph`): they have steps of their own.
+        UIView.performWithoutAnimation {
+            if rim.frame != drawn { rim.frame = drawn }
+            rim.drawStroke()
+            scrim.shapes = [drawnBounds]
+        }
         addressElement.accessibilityFrameInContainerSpace = drawnBounds
     }
 
@@ -527,7 +536,14 @@ final class AddressPill: UIView {
     private lazy var hostCollapseRoom: NSLayoutConstraint = hostLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 0)
 
     /// The pill's frame widened by the collapse's outset: what is drawn, and what takes a tap.
-    private var drawnBounds: CGRect { bounds.insetBy(dx: -collapseOutset, dy: 0) }
+    private var drawnBounds: CGRect {
+        morphShare.map(drawnBounds) ?? bounds.insetBy(dx: -collapseOutset, dy: 0)
+    }
+    private func drawnBounds(_ share: CGSize) -> CGRect {
+        // From the pill's corner, which `SearchSheetGeometry.transform` moves: in an animation UIKit's
+        // glass draws from its own left edge, so one that shrank about its middle stood to the left.
+        CGRect(x: bounds.minX, y: bounds.minY, width: share.width * bounds.width, height: share.height * bounds.height)
+    }
 
     /// The phone bar's collapse widens the glass past the pill's frame, the same on both sides
     /// (`ChromeGeometry.phoneBarPill`), frame by frame with the bar's transform. The frame stays
@@ -1132,7 +1148,11 @@ final class AddressPill: UIView {
 
     /// The widened glass takes taps too: the collapsed pill is a tap anywhere on it.
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        collapseOutset > 0 ? drawnBounds.contains(point) : super.point(inside: point, with: event)
+        if collapseOutset > 0 { return drawnBounds.contains(point) }
+        guard morphShare != nil else { return super.point(inside: point, with: event) }
+        // Laid out open, drawn narrower on its way: past the glass's end is the page.
+        let drawn = (playsMorph ? glass.layer.presentation()?.frame : nil) ?? drawnBounds
+        return point.x >= drawn.minX && point.x < drawn.maxX && super.point(inside: point, with: event)
     }
 
     /// VoiceOver's frame for the collapsed pill is the glass it sees, not the narrower frame.
@@ -2797,15 +2817,31 @@ final class AddressPill: UIView {
         onReloadFromOrigin()
     }
 
+    /// The search sheet starts to open, or to close from `progress`: the border's part (`FocusRim`).
+    func borderComes() { rim.comes() }
+    /// `held`: a finger has it, and may take it to either end and back.
+    func borderLeaves(from progress: CGFloat, held: Bool = false) { rim.leaves(from: progress, held: held) }
+    /// The opening is on its way from `start`, in media time.
+    /// Its glass has not begun yet: then it begins with the glass. `withGlass` false: the glass's
+    /// start is not known before the coming commit; asked again after it, the border takes it.
+    func growBorder(at start: CFTimeInterval, withGlass: Bool = true) {
+        let drawn = withGlass ? glassStart : nil
+        rim.grow(at: drawn.flatMap { $0 == 0 ? nil : $0 } ?? start, atCommit: drawn == 0)
+    }
+
     /// What the search sheet's progress moves and fades of the pill, for the render server
     /// (`RenderedMotion`).
-    var movingLayers: [CALayer] { [layer] + rim.movingLayers + glass.contentView.subviews.filter { $0 !== rim }.map(\.layer) }
+    /// The glass's size is not among them (`playMorph`).
+    var movingLayers: [CALayer] { [layer, scrim.layer] + borderLayers + glass.contentView.subviews.map(\.layer) }
+    /// Those whose place and size follow the glass's (`RenderedMotion.play`).
+    var borderLayers: [CALayer] { rim.movingLayers }
 
     /// The focus rim and the words follow the sheet's progress (0 resting, 1 open).
     /// Opening, the site's name goes, then the address comes, never both: over each other they read
     /// as doubled text. Closing, the name is back at once with the page's glyphs (`setEditing`): the
     /// address would run under them.
     func setFocusProgress(_ progress: CGFloat, moving: Bool = false) {
+        rim.openWidth = bounds.width
         rim.setProgress(progress, moving: moving)
         guard isEditing else { return }
         let words = SearchSheetGeometry.words(progress: progress)
@@ -2835,27 +2871,42 @@ final class AddressPill: UIView {
     private(set) var isSheetMorphing = false
     #endif
 
+    /// The glass's size as a share of the pill's while the search sheet's morph draws it between the
+    /// open field and the resting pill (`setMorphScale`).
+    private var morphShare: CGSize?
+    private var morphAnimator: UIViewPropertyAnimator?
+    private var glassStandsAway = false
+    /// The glass is on its way (`playMorph`).
+    var playsMorph: Bool { morphAnimator?.state == .active }
+    /// A step of the morph is being placed: a layout pass has nothing of the content to fit again.
+    private var isPlacingMorph = false
+
     private lazy var hostMorphRoom: NSLayoutConstraint = hostLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 0)
 
-    /// The search sheet's morph scales the whole pill between the open field and the resting pill
-    /// (`SearchSheetGeometry.transform`, transform only). Scaled with it, the host's text, the
-    /// field's text and the glyphs stretched (the inner screen upright: the field is much wider
-    /// than the resting pill; owner, 2026-12-07: "looks stretched weird for a slight second").
-    /// Each is drawn back at its own size here, by the inverse scale, and kept at the edge it is
-    /// pinned to (the field and the leading glyphs at the leading end, Reload at the trailing
-    /// end, the host at the middle), so only the glass changes size. While the scale is not 1 the
-    /// content is clipped to the glass, so a long address never draws outside it. `restWidth`:
-    /// the resting pill's width, for the host's room. Transform only: no layout per frame.
-    /// `landing`: the pill is on its way to rest (the field closed), from its first frame, when
-    /// the scale is still 1: the host is laid out as it will rest from then on.
-    func setMorphScale(x sx: CGFloat, y sy: CGFloat, restWidth: CGFloat?, landing: Bool = false) {
+    /// The search sheet's morph takes the pill between the open field and the resting pill. The pill
+    /// is laid out open and only moves (`SearchSheetGeometry.transform`); its glass, border and ground
+    /// are drawn at their real size for each step, `sx` and `sy` of the open one from its corner.
+    /// Scaled instead, the round ends were squeezed into ovals and jumped round as the pill landed
+    /// (owner, 2026-12-23: "then it settles and boom it gets rounded"). The render server
+    /// draws them all (`playMorph`, `RenderedMotion`).
+    ///
+    /// The field keeps its open size; the glyphs follow the ends they are pinned to; the host stands
+    /// where it will rest. While the pill is between the two the content is clipped to the glass, so
+    /// a long address never draws outside it. `restWidth`: the resting pill's width, for the host's
+    /// room. `landing`: the pill is on its way to rest (the field closed), from its first frame, when
+    /// the size is still the open one: the host is laid out as it will rest from then on.
+    /// `animated`: inside the animation that plays it (`playMorph`).
+    func setMorphScale(x sx: CGFloat, y sy: CGFloat, restWidth: CGFloat?, landing: Bool = false, animated: Bool = false) {
         let morphing = abs(sx - 1) > 0.001 || abs(sy - 1) > 0.001 || (landing && restWidth != nil)
         #if DEBUG
         isSheetMorphing = morphing
         #endif
         let content = glass.contentView
         if content.clipsToBounds != morphing { content.clipsToBounds = morphing }
-        // The completion sits over the glass, outside the content's counter-scale and clip: it
+        // The clip has the glass's round ends: what leaves at an end never shows past them.
+        let radius = morphing ? sy * (bounds.height - 2 * drawnInset) / 2 : 0
+        if content.layer.cornerRadius != radius { content.layer.cornerRadius = radius }
+        // The completion sits over the glass, outside the content's clip: it
         // steps out while the sheet morphs the pill and is back at rest (the field keeps it).
         if addressField.completionPaused != morphing { addressField.completionPaused = morphing }
         // The glyphs yield as they will at rest, from the morph's first frame (a quick fade).
@@ -2887,42 +2938,75 @@ final class AddressPill: UIView {
             hostMorphRoom.isActive = false
             setNeedsLayout()
         }
-        let bounds = content.bounds
-        // Physical sides: the leading end is the right one in right-to-left.
-        let rightToLeft = effectiveUserInterfaceLayoutDirection == .rightToLeft
-        for view in content.subviews where view !== progressBar {
-            guard morphing, sx > 0, sy > 0 else {
-                if view.transform != .identity { view.transform = .identity }
-                continue
+        let share = morphing && sx > 0 && sy > 0 ? CGSize(width: sx, height: sy) : nil
+        if share != morphShare || glassStandsAway {
+            morphShare = share
+            glassStandsAway = false
+            isPlacingMorph = true
+            let place = {
+                self.placeGlass()
+                self.placeGrabber()
+                self.glass.layoutIfNeeded()
             }
-            // Out of sight (most of the resting pill's glyphs): nothing to draw back.
-            if view.isHidden { continue }
-            let x = view.center.x
-            let shift: CGFloat
-            if view === hostLabel, let restWidth {
-                // Where the host will rest from the pill's middle: centered, unless the glyphs or
-                // Reload push it (`hostLeading`, `hostTrailing`), so it lands without a shift.
-                let w = view.bounds.width
-                let glyphs = (showsDarkPages ? Metrics.tapTarget : 0) + leadingReserve
-                let lead = leavingHostRoom != nil && hostClearsGlyphs.isActive ? hostClearsGlyphs.constant
-                    : glyphs > 0 ? Spacing.xxs + glyphs : hostLeading.constant
-                let rest = min(max(restWidth / 2, lead + w / 2), restWidth + hostTrailing.constant - w / 2)
-                let offset = (rest - restWidth / 2) * (rightToLeft ? -1 : 1)
-                shift = (offset - (x - bounds.midX) * sx) / sx
-            } else if view === grabber {
-                // In the middle all the way: pinned to an end it jumped there as the pill landed.
-                shift = 0
-            } else {
-                // Pinned to its edge: the leading or trailing end it sits at.
-                let edge = view === textField ? (rightToLeft ? bounds.maxX : bounds.minX) : x < bounds.midX ? bounds.minX : bounds.maxX
-                shift = (x - edge) * (1 - sx) / sx
+            if animated { place() } else { UIView.performWithoutAnimation(place) }
+            isPlacingMorph = false
+        }
+        let label = hostLabel
+        guard morphing, let restWidth else {
+            if label.transform != .identity { label.transform = .identity }
+            if !morphing, reloadWaits {
+                reloadWaits = false
+                fadeReloadIn()
             }
-            view.transform = CGAffineTransform(translationX: shift, y: 0).scaledBy(x: 1 / sx, y: 1 / sy)
+            return
         }
-        if !morphing, reloadWaits {
-            reloadWaits = false
-            fadeReloadIn()
-        }
+        // Where the host will rest from the pill's middle: centered, unless the glyphs or Reload push
+        // it (`hostLeading`, `hostTrailing`), so it lands without a shift.
+        let w = label.bounds.width
+        let glyphs = (showsDarkPages ? Metrics.tapTarget : 0) + leadingReserve
+        let lead = leavingHostRoom != nil && hostClearsGlyphs.isActive ? hostClearsGlyphs.constant
+            : glyphs > 0 ? Spacing.xxs + glyphs : hostLeading.constant
+        let rest = min(max(restWidth / 2, lead + w / 2), restWidth + hostTrailing.constant - w / 2)
+        let offset = (rest - restWidth / 2) * (effectiveUserInterfaceLayoutDirection == .rightToLeft ? -1 : 1)
+        label.transform = CGAffineTransform(translationX: content.bounds.midX + offset - label.center.x, y: 0)
+    }
+
+    /// Plays the glass from `from` to `to` (`setMorphScale`'s sizes) on `spring`, `delay` from now.
+    /// UIKit's own animation: the glass is private layers that match one another's size, and one of
+    /// them takes no keyframes. The render server draws it, from one layout.
+    func playMorph(from: CGSize, to: CGSize, restWidth: CGFloat, spring: UISpringTimingParameters, after delay: TimeInterval) {
+        endMorph()
+        UIView.performWithoutAnimation { setMorphScale(x: from.width, y: from.height, restWidth: restWidth, landing: true) }
+        let animator = UIViewPropertyAnimator(duration: 0, timingParameters: spring)
+        animator.addAnimations { self.setMorphScale(x: to.width, y: to.height, restWidth: restWidth, landing: true, animated: true) }
+        animator.startAnimation(afterDelay: delay)
+        morphAnimator = animator
+    }
+
+    /// The glass's animation as UIKit made it (`playMorph`), and its layer: when it starts.
+    var glassMotion: (CAAnimation, CALayer)? {
+        guard playsMorph, let motion = glass.layer.animation(forKey: "bounds.size") else { return nil }
+        return (motion, glass.layer)
+    }
+    /// When that animation began, in media time: 0 until it is committed, nil without one.
+    var glassStart: CFTimeInterval? {
+        glassMotion.map { motion, layer in motion.beginTime == 0 ? 0 : layer.convertTime(motion.beginTime, to: nil) }
+    }
+
+    /// Takes the glass's animation off, wherever it is; the next `setMorphScale` places it.
+    func endMorph() {
+        guard let animator = morphAnimator else { return }
+        morphAnimator = nil
+        guard animator.state == .active else { return }
+        animator.stopAnimation(true)
+        // It stands where it was seen: the next size is set even where it is the one asked for last.
+        glassStandsAway = true
+    }
+
+    /// The soft ground under the glass alone, for a step of the morph: its shape is a path, which has
+    /// no size to draw between.
+    func setMorphGround(_ share: CGSize) {
+        scrim.shapes = [drawnBounds(share)]
     }
 
     /// Shows `accessory` at the field's trailing end. No layout outside the field: its text area

@@ -9,12 +9,12 @@ nonisolated struct NoticeStickerUniforms {
     var sheet: SIMD4<Float>
     /// The lift: the way it points, where its line lies from the centre, how tightly it rolls.
     var curl: SIMD4<Float>
-    /// The most the lift turns, how much tighter one end of it rolls, age 0 to 1, gloss 0 to 1.
+    /// The most the lift turns, how much tighter one end of it rolls, nothing, gloss 0 to 1.
     var curl2: SIMD4<Float>
     /// The whole sheet's bend: its direction, its curvature; how much of the old words still shows.
     var bend: SIMD4<Float>
     /// How long the lift takes to reach its even roll, how much its line shades as the sheet is
-    /// smoothed on, and how tall the sheet was with its old words.
+    /// smoothed on, how dry the paper is, and how tall the sheet was with its old words.
     var made: SIMD4<Float>
     /// A finger on it: where, and how deep it gives.
     var touch: SIMD4<Float>
@@ -41,6 +41,9 @@ using namespace metal;
 
 constant uint COLUMNS = \(NoticeStickerMesh.columns);
 constant uint ROWS = \(NoticeStickerMesh.rows);
+
+constant int POINTS_X = \(NoticeStickerPaper.columns);
+constant int POINTS_Y = \(NoticeStickerPaper.rows);
 
 struct Uniforms {
     float4 view, sheet, curl, curl2, bend, made, touch, row0, row1, row2, light;
@@ -153,6 +156,67 @@ fragment float4 shade_fragment(Shade in [[stage_in]], constant Uniforms &u [[buf
     return float4(0.0, 0.0, 0.0, a * u.light.z * u.light.w);
 }
 
+// MARK: Leaving by itself: the sheet the paper's points make
+
+// Four weights of a smooth curve through the points round `x`, and of its slope. Past the last
+// point the sheet carries on straight.
+static int weights(float x, int count, thread float4 &w, thread float4 &d) {
+    int i = clamp(int(floor(x)), 0, count - 2);
+    float t = x - float(i), r = 1.0 - t;
+    w = float4(r * r * r, 3.0 * t * t * t - 6.0 * t * t + 4.0, 3.0 * r * r * r - 6.0 * r * r + 4.0, t * t * t) / 6.0;
+    d = float4(-r * r, 3.0 * t * t - 4.0 * t, -3.0 * r * r + 4.0 * r, t * t) * 0.5;
+    if (t < 0.0) { w = float4(0.0, r, t, 0.0); d = float4(0.0, -1.0, 1.0, 0.0); }
+    if (t > 1.0) { w = float4(0.0, r, t, 0.0); d = float4(0.0, -1.0, 1.0, 0.0); }
+    if (i == 0) { w += float4(-w.x, 2.0 * w.x, -w.x, 0.0); d += float4(-d.x, 2.0 * d.x, -d.x, 0.0); }
+    if (i == count - 2) { w += float4(0.0, -w.w, 2.0 * w.w, -w.w); d += float4(0.0, -d.w, 2.0 * d.w, -d.w); }
+    return i;
+}
+
+static float3 paper(float2 q, constant Uniforms &u, constant float4 *points, thread float3 &dx, thread float3 &dy) {
+    float2 n = float2(POINTS_X - 1, POINTS_Y - 1), g = (q / u.sheet.xy + 0.5) * n;
+    float4 wx, sx, wy, sy;
+    int i = weights(g.x, POINTS_X, wx, sx), j = weights(g.y, POINTS_Y, wy, sy);
+    float3 p = 0.0;
+    dx = 0.0;
+    dy = 0.0;
+    for (int b = 0; b < 4; b++) {
+        int row = clamp(j - 1 + b, 0, POINTS_Y - 1) * POINTS_X;
+        float3 along = 0.0, slope = 0.0;
+        for (int a = 0; a < 4; a++) {
+            float3 at = points[row + clamp(i - 1 + a, 0, POINTS_X - 1)].xyz;
+            along += wx[a] * at;
+            slope += sx[a] * at;
+        }
+        p += wy[b] * along;
+        dx += wy[b] * slope;
+        dy += sy[b] * along;
+    }
+    // A finger's give.
+    float2 f = q - u.touch.xy;
+    float give = u.touch.z * exp(-dot(f, f) / 1500.0);
+    p.z -= give;
+    dx.z += give * f.x / 750.0 * u.sheet.x / n.x;
+    dy.z += give * f.y / 750.0 * u.sheet.y / n.y;
+    float3x3 turn = transpose(float3x3(u.row0.xyz, u.row1.xyz, u.row2.xyz));
+    dx = turn * dx * n.x / u.sheet.x;
+    dy = turn * dy * n.y / u.sheet.y;
+    return turn * p + float3(u.row0.w, u.row1.w, u.row2.w);
+}
+
+vertex Shade paper_shade_vertex(uint vid [[vertex_id]], constant Uniforms &u [[buffer(0)]], constant float4 *points [[buffer(1)]]) {
+    float2 q = onSheet(vid, u.sheet.w, u);
+    float2 half_ = 0.5 * u.sheet.xy - u.sheet.z;
+    float2 c = clamp(q, -half_, half_), out = q - c;
+    float2 near = c + out * min(1.0, u.sheet.z / max(length(out), 1e-3)), rest = q - near;
+    float3 dx, dy, p = paper(near, u, points, dx, dy);
+    const float3 L = float3(-0.35, -0.55, 0.75);
+    float z = max(p.z, 0.0);
+    float2 at = p.xy - L.xy / L.z * z + dx.xy * rest.x + dy.xy * rest.y;
+    // Never softer than there is room for past the outline, and gone before the drawn area ends.
+    float most = (u.sheet.w / 1.7 - 0.7) / 0.36;
+    return { float4(at.x * 2.0 / u.view.x, -at.y * 2.0 / u.view.y, 0.999, 1.0), q, min(z, max(most, 0.0)), 0.5 * u.view.y - at.y };
+}
+
 // MARK: The sheet
 
 struct Sheet {
@@ -176,6 +240,15 @@ vertex Sheet sheet_vertex(uint vid [[vertex_id]], constant Uniforms &u [[buffer(
     return { float4(ndc.x, -ndc.y, (0.5 - p.z / 2000.0) * w, w), q, p, normalize(cross(dx, dy)), turn };
 }
 
+vertex Sheet paper_vertex(uint vid [[vertex_id]], constant Uniforms &u [[buffer(0)]], constant float4 *points [[buffer(1)]]) {
+    float2 q = onSheet(vid, 1.0, u);
+    float3 dx, dy, p = paper(q, u, points, dx, dy);
+    float D = u.view.z, w = (D - p.z) / D;
+    float2 ndc = p.xy * 2.0 / u.view.xy;
+    float3 n = normalize(cross(dx, dy));
+    return { float4(ndc.x, -ndc.y, (0.5 - p.z / 2000.0) * w, w), q, p, n, acos(clamp(n.z, -1.0, 1.0)) };
+}
+
 fragment float4 sheet_fragment(Sheet in [[stage_in]], bool facing_ [[front_facing]], texture2d<float> picture [[texture(0)]],
                                texture2d<float> grain [[texture(1)]], texture2d<float> before [[texture(2)]],
                                sampler s [[sampler(0)]], sampler tiled [[sampler(1)]], constant Uniforms &u [[buffer(0)]]) {
@@ -184,14 +257,13 @@ fragment float4 sheet_fragment(Sheet in [[stage_in]], bool facing_ [[front_facin
     if (a <= 0.004) { discard_fragment(); }
     // The grid runs backwards when one of its ways does.
     bool front = facing_ == ((u.curl.x < 0.0) == (u.curl.y < 0.0));
-    float age = u.curl2.z;
     // Real scale: fibers a fraction of a point wide, and the slow unevenness of a hand-pressed sheet.
     // Both belong to the sheet, so they bend and fall with it.
     float4 fiber = grain.sample(tiled, in.q / 128.0);
     float4 swell = grain.sample(tiled, in.q / 900.0 + 0.37);
     float3 base = normalize(in.n);
     if (base.z < 0.0) { base = -base; }
-    float2 ripple = (swell.ba - 0.5) * (0.02 + 0.03 * age) + (fiber.ba - 0.5) * 0.05;
+    float2 ripple = (swell.ba - 0.5) * 0.02 + (fiber.ba - 0.5) * 0.05;
 
     float3 n = normalize(base + float3(ripple, 0.0));
 \(PaperMetal.lightSource)
@@ -205,14 +277,17 @@ fragment float4 sheet_fragment(Sheet in [[stage_in]], bool facing_ [[front_facin
         // longer has room for ends with the last line it has, never cut through its letters.
         float y = in.q.y + 0.5 * u.sheet.y;
         if (u.bend.w > 0.0 && abs(in.q.x) < 0.5 * u.sheet.x - 16.0) {
-            float4 old = before.sample(s, float2(uv.x, min(y, u.made.z - 8.0) / u.made.z), level(0.0));
+            float4 old = before.sample(s, float2(uv.x, min(y, u.made.w - 8.0) / u.made.w), level(0.0));
             ink = mix(ink, old, u.bend.w * (1.0 - smoothstep(u.sheet.y - 15.0, u.sheet.y - 12.0, y)));
         }
         color = ink.rgb;
-        // The paper alone dries and warms, never the words.
+        // The paper alone has a grain and dries, never the words.
         float bare = ink.a;
-        color *= mix(float3(1.0), float3(0.992, 0.968, 0.915), age * bare);
         color *= 1.0 + (fiber.r - 0.5) * 0.05 * bare;
+        // Dry: a breath less warmth. Not yellow, not grey.
+        color = mix(color, float3(dot(color, float3(0.30, 0.59, 0.11))) * float3(1.012, 1.0, 0.978), 0.30 * u.made.z * bare);
+        // The white rim dulls with it.
+        color *= 1.0 - 0.055 * u.made.z * smoothstep(-5.0, -3.0, e);
         // Less light, not another color: what the lamp loses the room gives back, a little cool, so
         // cream never turns khaki. More light goes toward white, or cream clips to yellow.
         float dim = 1.0 - min(lit, 1.0);
@@ -238,7 +313,7 @@ fragment float4 sheet_fragment(Sheet in [[stage_in]], bool facing_ [[front_facin
         float2 w = r.xy - u.light.xy + in.p.xy * float2(0.0011, 0.0045);
         float window = exp(-dot(w * float2(1.5, 2.3), w * float2(1.5, 2.3)) * 5.0);
         float graze = pow(1.0 - saturate(n.z), 3.0);
-        color += (1.0 - color) * (0.10 * window * mix(0.25, 1.0, bare) + 0.45 * graze) * u.curl2.w * (1.0 - 0.55 * age);
+        color += (1.0 - color) * (0.10 * window * mix(0.25, 1.0, bare) + 0.45 * graze) * u.curl2.w;
     } else {
         // The back: matte, greyer, the glue mottled on it; darkest inside the roll.
         float glue = 0.6 * swell.r + 0.4 * fiber.g;

@@ -2,4 +2,4 @@
 version: 1.1.0
 ---
 
-- Fixed messages: A message notification tapped just as the iPhone unfolds opens its own chat, never the one that was open before.
+- Changed private-tabs: On the closed iPhone Duo, the buttons beside a private page are light on dark, like the address bar.

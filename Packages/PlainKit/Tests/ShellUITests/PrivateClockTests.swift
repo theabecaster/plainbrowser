@@ -1,0 +1,101 @@
+#if os(iOS)
+import BrowserCore
+@testable import DesignSystem
+@testable import FeatureUI
+import Foundation
+@testable import ShellUI
+import Testing
+import UIKit
+@testable import WebEngine
+
+/// The clock's color after unlocking private tabs: from the moment the locked screen starts to leave,
+/// it is the color of the screen under it, never the locked screen's own.
+@MainActor @Suite(.serialized, .timeLimit(.minutes(2)))
+struct PrivateClockTests {
+    private typealias Walk = PrivateFlowWalkTests
+
+    /// A page leaves the color to the system (dark on a light page, light on a dark one). The locked
+    /// screen's own is light, also when it comes back.
+    @Test(arguments: [UIUserInterfaceStyle.light, .dark])
+    func aPageTakesItsClockBack(style: UIUserInterfaceStyle) async throws {
+        let (browser, window) = try await Self.makeHost(style)
+        defer { Walk.tearDown(browser, in: window) }
+        let regular = try #require(browser.currentTab)
+        let page = Self.privatePage(in: browser)
+        for round in 1...2 {
+            let locked = try await Self.lock(browser, from: regular, to: page)
+            #expect(locked.preferredStatusBarStyle == .lightContent, "locked, round \(round)")
+            await Self.unlock(browser)
+            #expect(browser.privateLockUI.shield == nil)
+            // The page is what shows: its address never loads here.
+            browser.tabsUI.prefersLightStatusBar = false
+            #expect(locked.preferredStatusBarStyle == .default, "unlocked, round \(round)")
+        }
+    }
+
+    /// The empty private screen is drawn dark in either mode: the clock stays light all the way.
+    @Test(arguments: [UIUserInterfaceStyle.light, .dark])
+    func theEmptyPrivateScreenKeepsItLight(style: UIUserInterfaceStyle) async throws {
+        let (browser, window) = try await Self.makeHost(style)
+        defer { Walk.tearDown(browser, in: window) }
+        let regular = try #require(browser.currentTab)
+        _ = Self.privatePage(in: browser)
+        let empty = browser.session.tabs.newTab(isPrivate: true)
+        let locked = try await Self.lock(browser, from: regular, to: empty)
+        await Self.unlock(browser)
+        #expect(browser.privateLockUI.shield == nil)
+        #expect(locked.leavesFor === browser && browser.preferredStatusBarStyle == .lightContent)
+        #expect(locked.preferredStatusBarStyle == .lightContent)
+    }
+
+    /// Reduce Motion: the locked screen is gone at once, and its clear window lets touches through
+    /// until the system has seen the page.
+    @Test func withReduceMotionTheClearWindowStaysAMoment() async throws {
+        let (browser, window) = try await Self.makeHost(.light)
+        defer { Walk.tearDown(browser, in: window) }
+        let regular = try #require(browser.currentTab)
+        let locked = try await Self.lock(browser, from: regular, to: Self.privatePage(in: browser))
+        let over = try #require(browser.privateLockUI.window)
+        Motion.debugReducesMotion = true
+        defer { Motion.debugReducesMotion = false }
+        await Self.unlock(browser)
+        #expect(browser.privateLockUI.shield == nil && locked.shield.alpha == 0)
+        #expect(!over.isHidden && !over.isUserInteractionEnabled)
+        while !over.isHidden { await Task.yield() }
+    }
+
+    private static func makeHost(_ style: UIUserInterfaceStyle) async throws -> (BrowserViewController, UIWindow) {
+        let (browser, window) = try await Walk.makeHost(width: .phone, layout: .above)
+        window.overrideUserInterfaceStyle = style
+        browser.privateLock.owner = DeviceOwner(arguments: ["-PlainPrivateLock", "faceID"])
+        browser.openNewTab(private: false)
+        await Walk.rest(browser)
+        return (browser, window)
+    }
+
+    private static func privatePage(in browser: BrowserViewController) -> Tab {
+        browser.session.tabs.newTab(url: URL(string: "https://example.invalid/1")!, isPrivate: true)
+    }
+
+    /// Private is shown, left (that locks it) and shown again: the locked screen's controller.
+    private static func lock(
+        _ browser: BrowserViewController, from regular: Tab, to tab: Tab
+    ) async throws -> PrivateShieldController {
+        if !browser.privateLock.isLocked {
+            browser.show(tab)
+            await Walk.rest(browser)
+            browser.show(regular)
+            await Walk.rest(browser)
+        }
+        try #require(browser.privateLock.isLocked)
+        browser.show(tab)
+        return try #require(browser.privateLockUI.window?.rootViewController as? PrivateShieldController)
+    }
+
+    /// The locked screen may be asking by itself already: that answer unlocks too.
+    private static func unlock(_ browser: BrowserViewController) async {
+        _ = await browser.privateLock.unlock()
+        while browser.privateLock.isUnlocking { await Task.yield() }
+    }
+}
+#endif

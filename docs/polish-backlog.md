@@ -671,10 +671,6 @@ Kept for the record, not to pick up: nothing here can be done with what the plat
   Fix if wanted: a bar that ends a few points lower there. Proof:
   build/private-look-proof/round3-duo/pl-10-sidebar-private.png.
 
-- **A video whose preparation failed is called too large** (files-video, 2026-12-23, open; read in
-  the code, not reproduced): `MediaPreparer.prepareVideo` drops an export's error, tries the next
-  size and ends as `tooLarge`. An export iOS interrupts in the background would read as a size
-  refusal. Fix: keep the last export's error, and offer Retry for it. Lane: media-send-feel.
 - **A chat's "on screen" said just before an account switch can reach the next account** (unread-stuck
   review, 2026-12-23, open; the same before that change): the word goes to the engine on a task of its
   own, and one that runs after the switch counts for the new account. It matters only for a group both
@@ -711,10 +707,6 @@ Kept for the record, not to pick up: nothing here can be done with what the plat
   system's text size as the image is made, not from the button. Fix: a point size from the capped traits,
   as `SidePanePicker` does, set again when the text size changes. Proof:
   build/duo-centering-proof/b2/review-side-pane-split.png, the middle row.
-- **A pick left unsent in a chat for a day can lose its file** (media-send-feel review, 2026-12-23, open; the
-  same before that change; read in the code, not reproduced): the next pick in any chat or window clears picked
-  copies older than a day (`ChatAttachmentPicking.sweepOldCopies`), also one that still waits in a tray Plain
-  holds. Fix: leave the folders of the trays that are open.
 - **A photo or a video opened with the keyboard up: the keyboard is gone in one frame** (media-send-feel film,
   2026-12-23, open; a sent picture and a pick in the tray alike): the picture flies from where it stood, but the
   keyboard under it does not slide. Look at how the viewer's presentation takes the first responder away.

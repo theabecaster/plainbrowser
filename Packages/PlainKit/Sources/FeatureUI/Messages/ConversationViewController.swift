@@ -1413,7 +1413,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         let acceptName = acceptName
         let takesRetries = takesRetries
         // Nothing closes under the person's finger, nor while the history moves: `runWaiting`.
-        let keepsRow = mayMove ? [] : sending.rows, waited = sending.waiting
+        let keepsRow = keptBarRows, waited = sending.waiting
         let firstWindow = FixedChoices.messagesMeasureWindow
         let expanded = expandedStacks, editsShown = editsShown
         pickCountdownIntro(in: messages, patches: patches)
@@ -1756,7 +1756,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         let suffix = Self.withCountdownIntro(HiddenPatch.apply(patches, to: messages[contextStart..<messages.count]), on: countdownIntroMessage)
         let timeline = ChatTimeline(
             messages: suffix, isGroup: isGroup, now: now, retrying: retrying, failedAgain: failedAgain, acceptName: acceptName,
-            takesRetries: takesRetries, uploadAhead: uploadAhead, keepsRow: mayMove ? [] : sending.rows, waited: sending.waiting
+            takesRetries: takesRetries, uploadAhead: uploadAhead, keepsRow: keptBarRows, waited: sending.waiting
         )
         let firstTailMessage = messages[tailStart].id
         guard let timelineStart = timeline.rows.firstIndex(where: { $0.id.message == firstTailMessage }) else { return nil }
@@ -2726,7 +2726,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         transferWatch.ids.remove(id)
     }
 
-    /// The bars of messages on their way up and the rings of those on their way down follow `transfer(of:)`. Reads each watched
+    /// The messages whose bar's row stays when their photos or video are up or here.
+    private var keptBarRows: Set<UUID> { mayMove ? sending.received : sending.rows.union(sending.received) }
+
+    /// The bars of messages on their way up or down, and a file's ring, follow `transfer(of:)`. Reads each watched
     /// message's (so a change to any of them, or to which are watched, runs this again), and
     /// touches only visible cells.
     private func updateTransfers() {
@@ -5260,7 +5263,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         measure(shownMessages(), width: columnWidth)
     }
 
-    private func tappedMedia(_ part: ChatMediaView.Part, of message: ChatMessage, cell: ChatMessageCell) {
+    func tappedMedia(_ part: ChatMediaView.Part, of message: ChatMessage, cell: ChatMessageCell) {
         switch part {
         case .cancel:
             cancelUpload(message.id)
@@ -5301,8 +5304,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             case .ready:
                 openViewer(message: message, index: index)
             case .loading:
-                // Its ring shows the way; it opens once here.
+                // Its bar shows the way; it opens once here. One that loads by itself is the
+                // person's own from now on: leaving the chat no longer stops it.
                 openWhenHere = (message.id, index, true)
+                model.load(message.id, item: index, in: conversationID)
             }
         case .none:
             break

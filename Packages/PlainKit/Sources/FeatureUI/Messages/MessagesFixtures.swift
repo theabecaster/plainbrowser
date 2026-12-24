@@ -1182,8 +1182,14 @@ public final class MessagesFixtureModel: MessagesUIModel {
 
     public func transfer(of message: UUID) -> Double? { transfers[message] }
 
+    /// The messages whose item was asked for, in order.
+    @ObservationIgnored private(set) var loadsForTests: [UUID] = []
+
     public func load(_ message: UUID, item index: Int, in conversation: UUID) {
-        // A made-up download: loading with its ring, then here.
+        loadsForTests.append(message)
+        // On its way already.
+        guard transfers[message] == nil else { return }
+        // A made-up download: loading with its bar or ring, then here.
         func set(_ state: ChatMedia.State) {
             change(message, in: conversation) {
                 if $0.media.indices.contains(index) { $0.media[index].state = state }

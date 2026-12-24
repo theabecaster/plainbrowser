@@ -393,6 +393,14 @@ public final class MessagesService {
         Task { await backend.setActive(active) }
     }
 
+    /// Whether the network costs nothing (`NetworkPath.isFree`): the open chat's large videos load.
+    public func setNetworkIsFree(_ free: Bool) {
+        Task { await (backend as? MessagesEngine)?.setNetworkIsFree(free) }
+    }
+
+    /// Returns when no photo, video or file is on its way up any more.
+    public func mediaSendsEnd() async { await (backend as? MessagesEngine)?.mediaSendsEnd() }
+
     /// The APNs device token, from `application(_:didRegisterForRemoteNotificationsWithDeviceToken:)`.
     public func registerPushToken(_ token: Data, sandbox: Bool) {
         Task { await backend.registerPushToken(token, sandbox: sandbox) }

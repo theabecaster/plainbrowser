@@ -175,7 +175,11 @@ Every text field lays out on every screen Plain supports with the keyboard up
   × is its icon. Where the header covers that corner (the closed Duo with its keyboard up), the × stands
   at the top of what is in sight, so stopping stays one tap. The bubble opens with the tray's picture and keeps its picture when the smaller copy
   takes the picked one's place. A message sent behind an upload says "Waiting to send". An upload that
-  ends above a newer message closes its row once, only while nobody touches or scrolls the chat. Files are bubbles with their
+  ends above a newer message closes its row once, only while nobody touches or scrolls the chat.
+  **Someone's photo or video has the same bar** while it loads, from its first frame, one for all of a
+  message's items; the bubble has its final shape and the blurred picture meanwhile, with nothing over it. When
+  it is here the bar fills and fades, and its row stays, empty, until the chat is next opened: nothing
+  a person reads moves for it. Files are bubbles with their
   icon, name and size, opened in Quick Look.
 - **A photo or video picked in Files goes as what it is** (2026-12-22): by its content, the photo
   picker's way. What Plain can't show, an animated GIF, a picture of several pages, RAW and

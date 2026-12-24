@@ -1082,6 +1082,7 @@ extension MessagesEngine {
         if let metFrom = result.metFrom, let n = metN { await noteScan(n: n, from: metFrom, conversation: fields.conversationID) }
         if let messageID = result.image { fetchCardImage(messageID: messageID, conversation: fields.conversationID) }
         if !result.loads.isEmpty { startLoads(result.loads, conversation: fields.conversationID) }
+        if result.landed, s.visibleConversations.contains(fields.conversationID) { await syncOpenChatLoads() }
         // A held message released outside a queue batch (an Accept) is read now.
         if readNow, heldID != nil { await flushReceipts() }
         if result.wake { wakeOutbox() }

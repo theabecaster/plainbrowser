@@ -21223,7 +21223,8 @@ access the x and play functions in that tile".
 - **One viewer.** The tile opens the viewer a sent picture opens in, on the picked file itself, and
   the picture goes back into the tile. A photo opens the same way: one tile never behaves
   differently from the next. The tile is the bubble's own (`ChatMediaTile`) with its play sign, on a
-  34 pt disc as dark as the ×'s: at a bubble's darkness it was lost on a busy picture this small.
+  34 pt disc as dark as the ×'s: at a bubble's darkness then it was lost on a busy picture this small.
+  Since 2026-12-24 a bubble's play sign is as dark, at its own size, for the same reason.
 - **What a message has is not there:** title, Save, Share, picture in picture (docs/state-rules.md).
 - **The tile is 112 pt high in the picture's shape**, 84 to 150 pt wide, also with the keyboard up on
   an upright phone: that is when the owner looks at it. The closed Duo has 316 pt from the header to
@@ -21244,3 +21245,32 @@ access the x and play functions in that tile".
   upright video is taller than the chat's room, and its × was under the header the moment it landed.
   Stopping an upload stays one tap (owner's lead, 2026-12-23). Only a message that is still going up is
   looked at, so a scroll with none costs nothing.
+
+## Receiving photos and videos, and leaving Plain while one goes (2026-12-23, media-send-feel, part D)
+
+The owner: "that whole UX needs to be reviewed", receiving included.
+
+- **The bar that sends is the bar that loads.** Someone's photo or video had a ring in its middle,
+  where Play stands. Now it has the bar the owner chose for sending ("C"), under the picture.
+- **Its row stays until the chat is next opened.** Closing it would move what the person reads, for a
+  thing that ended by itself.
+- **A photo that loads by itself never says "Tap to load" first.** It said so until its turn came.
+- **Large videos load in the open chat on a free network,** the newest three, and stop when the chat
+  is left. Plain has no limit on kept media, so the bound is that number and iOS's own opportunistic
+  room, not a cache size. Not on cellular, a hotspot or in Low Data Mode: up to 100 MB each is the
+  person's to spend there.
+- **Leaving Plain:** iOS gives a short time (about 30 s), held only while something goes and given
+  back once it has gone. An export or upload cut short waits and starts again when Plain is back. It
+  takes no step of the retries, so leaving can never end in "Not Delivered". Until then nothing else
+  that Plain does in the background starts it again.
+- **Not built: uploads that go on after that time** (a background `URLSession`):
+  1. iOS runs such an upload in its own process, from a file, also while Plain is suspended.
+  2. The sealed file is already on disk (`Transfers/`), so the source is ready.
+  3. The upload address is signed for 5 minutes. iOS may start later, and then the store refuses it.
+  4. So the server would have to sign for hours (a longer-lived right to write one object).
+  5. The upload is one PUT with no resume: a dropped connection starts 100 MB again.
+  6. Resuming needs a multipart upload: a server change, and one signed address a part.
+  7. The message itself is posted after the upload, by the engine, with keys the app holds.
+  8. Plain would be woken for that, and would need the store open while the phone may be locked.
+  9. The export can't go on in the background at all: iOS takes the encoder.
+  10. Worth it only for long uploads on slow networks. First step if wanted: 4 and 6, on the server.

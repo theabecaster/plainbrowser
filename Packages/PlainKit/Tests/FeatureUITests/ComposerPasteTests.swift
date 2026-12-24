@@ -113,6 +113,16 @@ import UniformTypeIdentifiers
         #expect(made.drafts.map { ($0.aspect ?? 0) < 1 ? "tall" : ($0.aspect ?? 0) > 1 ? "wide" : "square" } == ["tall", "wide", "square"])
     }
 
+    /// A pick can wait in a tray for days; only copies of a run that is over are cleared.
+    @Test func aPickThatWaitsKeepsItsFile() {
+        let now = Date(), day = 86_400.0
+        func goes(_ made: Double, _ firstPick: Double) -> Bool {
+            ChatAttachmentPicking.isLeftOver(now - made * day, now: now, firstPick: now - firstPick * day)
+        }
+        #expect(!goes(2, 3), "picked in this run")
+        #expect(goes(2, 1) && !goes(0.5, 0.1), "from an earlier run: after a day")
+    }
+
     @Test func aGIFIsKeptAsPasted() async throws {
         let draft = try await ChatAttachmentPicking.mediaDraft(from: Self.provider(try Self.gif(), .gif))
         defer { Self.remove([draft]) }

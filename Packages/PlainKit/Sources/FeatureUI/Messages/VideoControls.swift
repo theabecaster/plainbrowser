@@ -120,7 +120,12 @@ final class VideoPlayback: NSObject, AVPictureInPictureControllerDelegate {
         pip.isPictureInPictureActive ? pip.stopPictureInPicture() : pip.startPictureInPicture()
     }
 
-    func end() {
+    /// Its picture is on this screen now: not before its first frame, nor while it is in picture in
+    /// picture or on another screen.
+    var showsFrame: Bool { surface.playerLayer.isReadyForDisplay && !isInPicture && !player.isExternalPlaybackActive }
+
+    /// `keepsFrame`: the surface stays where it is, with the frame it stopped on.
+    func end(keepsFrame: Bool = false) {
         changed = nil
         if let ticks { player.removeTimeObserver(ticks) }
         ticks = nil
@@ -132,8 +137,10 @@ final class VideoPlayback: NSObject, AVPictureInPictureControllerDelegate {
         pip = nil
         wantsToPlay = false
         player.pause()
-        surface.playerLayer.player = nil
-        surface.removeFromSuperview()
+        if !keepsFrame {
+            surface.playerLayer.player = nil
+            surface.removeFromSuperview()
+        }
         if hasStarted { VideoSound.release() }
         hasStarted = false
     }
@@ -149,6 +156,36 @@ final class VideoPlayback: NSObject, AVPictureInPictureControllerDelegate {
 final class VideoSurface: UIView {
     override static var layerClass: AnyClass { AVPlayerLayer.self }
     var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
+}
+
+/// A video's last frame on its way back into its tile: the surface it played on, never a copy, cut
+/// to the flight's shape as a tile cuts its picture. Only the scale moves, so nothing is laid out
+/// again on the way.
+final class VideoFlight: UIView {
+    private let surface: VideoSurface
+    private let picture: CGSize
+
+    /// `start`: where the picture stands, in the flight's superview.
+    init(_ surface: VideoSurface, from start: CGRect) {
+        self.surface = surface
+        let shown = surface.playerLayer.videoRect.size
+        picture = shown.width > 0 && shown.height > 0 ? shown : start.size
+        super.init(frame: start)
+        clipsToBounds = true
+        surface.removeFromSuperview()
+        addSubview(surface)
+        go(to: start)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    func go(to target: CGRect) {
+        frame = target
+        let scale = max(target.width / max(1, picture.width), target.height / max(1, picture.height))
+        surface.center = CGPoint(x: target.width / 2, y: target.height / 2)
+        surface.transform = CGAffineTransform(scaleX: scale, y: scale)
+    }
 }
 
 /// The sound of a chat's video: heard whatever the ring switch says, and what else was playing

@@ -62,7 +62,16 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
     var origin: CGRect?
     /// Called once it closed by itself (never when it was taken down).
     var onClosed: (() -> Void)?
+    /// Called right before that takes it off the screen.
+    var onLeaving: (() -> Void)?
+    /// The keyboard leaves as the viewer opens. UIKit takes it away with a presentation, in one
+    /// frame when that is not animated: this one is, by a transition that shows the viewer at once
+    /// and lasts only as the length of the keyboard's slide.
+    var keyboardGoes = false {
+        didSet { transitioningDelegate = keyboardGoes ? keyboardSlide : nil }
+    }
     var showsPicked: Bool { items.first?.isPicked == true }
+    private let keyboardSlide = KeyboardSlide()
     private var loadingMore = false
     private weak var source: (any MediaViewerSource)?
     private let pictures: ChatMediaPictures
@@ -432,7 +441,13 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         let interval = Signposts.signposter.beginInterval(Signposts.messagesViewerClose)
         let item = current
         let page = pages.cellForItem(at: IndexPath(item: index, section: 0)) as? MediaViewerPage
-        page?.stop()
+        chromeLeaves?.cancel()
+        // The frame on screen is the one that goes back; its controls leave with the top bar.
+        let video = page?.freeze()
+        if video != nil {
+            playingPage = nil
+            videoRow?.isUserInteractionEnabled = false
+        }
         let tile = item.flatMap { source?.viewerTile(for: $0) }
         // The conversation's chrome comes back as the viewer's goes.
         source?.viewerSetChrome(visible: true)
@@ -440,17 +455,19 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
             guard let self else { return }
             self.source?.viewerHide(nil)
             Signposts.signposter.endInterval(Signposts.messagesViewerClose, interval)
+            self.onLeaving?()
             self.dismiss(animated: false, completion: self.onClosed)
         }
         let image = page?.image ?? tile?.imageView.image
-        guard !Motion.prefersCrossfade, let page, let image else {
+        guard !Motion.prefersCrossfade, let page, video != nil || image != nil else {
             UIView.animate(withDuration: Motion.crossfadeDuration, animations: {
                 self.view.alpha = 0
             }, completion: { _ in finish() })
             return
         }
         let start = page.shownFrame(in: view)
-        let flight = UIImageView(image: image)
+        let film = video.map { VideoFlight($0, from: start) }
+        let flight = film ?? UIImageView(image: image)
         flight.contentMode = .scaleAspectFill
         flight.clipsToBounds = true
         flight.layer.cornerCurve = .continuous
@@ -464,12 +481,25 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
             source?.viewerHide(item)
             let target = tile.convert(tile.bounds, to: view)
             let land = {
-                flight.frame = target
+                if let film { film.go(to: target) } else { flight.frame = target }
                 flight.layer.cornerRadius = tile.layer.cornerRadius
             }
             let done = {
+                // A video's frame gives way below.
+                guard film == nil else { return }
                 flight.removeFromSuperview()
                 finish()
+            }
+            if film != nil {
+                // Home once the spring's time is up (it settles unseen after that): the tile is
+                // there again, and the frame fades off its first picture and its play sign.
+                DispatchQueue.main.asyncAfter(deadline: .now() + spring.duration) {
+                    self.source?.viewerHide(nil)
+                    UIView.animate(withDuration: Motion.crossfadeDuration, animations: { flight.alpha = 0 }, completion: { _ in
+                        flight.removeFromSuperview()
+                        finish()
+                    })
+                }
             }
             if velocity != 0 {
                 // A swipe's release: the finger's speed carries into the flight, as a share of
@@ -1089,6 +1119,7 @@ final class MediaViewerPage: UICollectionViewCell, UIScrollViewDelegate {
         return "item \(player.currentItem?.status.rawValue ?? -1), player \(player.status.rawValue), control \(player.timeControlStatus.rawValue), \(player.currentItem?.error.map { "\($0)" } ?? "no error")"
     }
     var playedForTest: Double { playback?.player.currentTime().seconds ?? 0 }
+    var showsFrameForTest: Bool { playback?.showsFrame == true }
     #endif
 
     /// Clears any retained image and invalidates full decode when a kept cell redisplays after the
@@ -1328,6 +1359,19 @@ final class MediaViewerPage: UICollectionViewCell, UIScrollViewDelegate {
         stop()
     }
 
+    /// Ends the video and keeps the frame it shows, where it shows it (the viewer closing). Nil,
+    /// and stopped, when none is on this screen.
+    func freeze() -> VideoSurface? {
+        guard let playback, !isCovered, playback.showsFrame else {
+            stop()
+            return nil
+        }
+        watching?.cancel()
+        playback.end(keepsFrame: true)
+        self.playback = nil
+        return playback.surface
+    }
+
     func stop() {
         guard let playback else {
             if isCovered { playButton.isHidden = true }
@@ -1338,6 +1382,24 @@ final class MediaViewerPage: UICollectionViewCell, UIScrollViewDelegate {
         self.playback = nil
         playButton.isHidden = isCovered || item?.media.kind != .video || item?.media.file == nil
         (host as? MediaViewerController)?.playbackChanged(of: self)
+    }
+}
+
+/// The viewer's opening beside a keyboard that leaves (`keyboardGoes`): the viewer is there at once
+/// and zooms by itself; UIKit slides the keyboard away in the time this says.
+private final class KeyboardSlide: NSObject, UIViewControllerTransitioningDelegate, UIViewControllerAnimatedTransitioning {
+    func animationController(
+        forPresented presented: UIViewController, presenting: UIViewController, source: UIViewController
+    ) -> (any UIViewControllerAnimatedTransitioning)? { self }
+
+    func transitionDuration(using context: (any UIViewControllerContextTransitioning)?) -> TimeInterval { Motion.zoomSpring.duration }
+
+    func animateTransition(using context: any UIViewControllerContextTransitioning) {
+        if let viewer = context.view(forKey: .to) {
+            viewer.frame = context.containerView.bounds
+            context.containerView.addSubview(viewer)
+        }
+        context.completeTransition(true)
     }
 }
 

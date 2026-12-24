@@ -283,6 +283,31 @@ import UniformTypeIdentifiers
         try page(viewer).stop()
     }
 
+    /// The viewer closing: the video ends, and the frame it stopped on is still there to fly back.
+    /// A page whose video never started has none.
+    @Test func aClosingVideoKeepsTheFrameOnScreen() async throws {
+        let folder = try Folder()
+        let film = try folder.copy(await FixtureMedia.video(), as: "film.mp4"), source = Source()
+        source.now = film
+        let (viewer, window) = viewer(film, source: source)
+        defer { window.isHidden = true }
+        try page(viewer).stop()
+        #expect(try page(viewer).freeze() == nil, "nothing plays yet")
+        try page(viewer).playForTest()
+        // Its state before its picture: the first frame may come after the clock starts.
+        try await wait("it shows a frame", viewer) { (try? page(viewer).showsFrameForTest) == true && ((try? page(viewer).playedForTest) ?? 0) > 0.2 }
+        let page = try page(viewer), surface = try #require(page.freeze())
+        #expect(!page.isPlaying && surface.isDescendant(of: page) && surface.playerLayer.player?.rate == 0)
+        let start = page.shownFrame(in: viewer.view), flight = VideoFlight(surface, from: start)
+        viewer.view.addSubview(flight)
+        // As a tile cuts its picture: it fills the square, its middle in the middle.
+        flight.go(to: CGRect(x: 20, y: 40, width: 100, height: 100))
+        let shown = surface.convert(surface.playerLayer.videoRect, to: flight)
+        #expect(abs(shown.height - 100) < 1 && shown.width > 150 && abs(shown.midX - 50) < 1 && abs(shown.midY - 50) < 1, "\(shown)")
+        #expect(surface.playerLayer.isReadyForDisplay && surface.playerLayer.player != nil)
+        #expect(page.freeze() == nil, "only once")
+    }
+
     /// It plays by itself once open, and not when it was covered on the way there.
     @Test func anOpenedVideoPlaysByItselfUnlessItClosedMeanwhile() async throws {
         let folder = try Folder()

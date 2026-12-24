@@ -16043,6 +16043,21 @@
      "kind": "Fixed",
      "article": "new-tab",
      "text": "A new tab no longer shows an empty screen for a moment before search opens."
+    },
+    {
+     "kind": "Fixed",
+     "article": "messages",
+     "text": "The keyboard now slides away as a photo or video opens, and comes back with your text and your place in it."
+    },
+    {
+     "kind": "Fixed",
+     "article": "messages",
+     "text": "Closing a playing video no longer jumps back to its first picture."
+    },
+    {
+     "kind": "Fixed",
+     "article": "messages",
+     "text": "With your iPhone on its side, the messages no longer vanish as the keyboard comes up."
     }
    ]
   }

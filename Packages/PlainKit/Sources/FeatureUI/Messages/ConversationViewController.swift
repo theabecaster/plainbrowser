@@ -1073,6 +1073,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         // Nothing took or gave room: the rows' own changes place the view (`apply`). Otherwise the
         // keyboard, the composer growing or emptying, the suggestions or a reply's line did.
         var paused: Glide?
+        if taken > 0 { carryOut() }
         #if DEBUG
         if taken != 0 { noteStill("h\(Int(lastBoundsHeight.rounded()))>\(Int(height.rounded()))") }
         #endif
@@ -1081,7 +1082,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             let maxOffset = max(0, layout.contentHeight - height)
             // Each is set where it belongs, not moved by the change: UIKit may already have pulled
             // the offset in as the room grew.
-            if hold?.dragging == true, lastSeenDistance < CGFloat(FixedChoices.messagesFollowDistance) {
+            if let viewerLeavesAt, !followsNewest {
+                setOffset(min(maxOffset, viewerLeavesAt))
+            } else if hold?.dragging == true, lastSeenDistance < CGFloat(FixedChoices.messagesFollowDistance) {
                 // The keyboard dragged down with the finger near the end, springing back: the
                 // newest message rides the composer as far under it as it was.
                 setOffset(min(maxOffset, max(0, layout.contentHeight - height - lastSeenDistance)))
@@ -1116,6 +1119,33 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         if let glide, taken != 0 { startGlide(glide) }
         if taken != 0 { endSendIntervalIfShown() }
         updateEdges()
+    }
+
+    /// The keyboard leaves the history no room (a phone on its side with a tray): the list drops
+    /// its rows at once, a frame into the keyboard's rise. A picture of them rides up with the
+    /// composer instead, in the keyboard's own move, and goes under the header.
+    private func carryOut() {
+        guard hasShownFirstRows, UIView.inheritedAnimationDuration > 0, collectionView.bounds.height < Metrics.tapTarget else { return }
+        let list = collectionView.frame, top = header.frame.maxY
+        // Down to the composer as it stands on screen: a tray that just grew has taken room the
+        // list has not told of yet.
+        let foot = composer.layer.presentation()?.frame.minY ?? top + lastBoundsHeight
+        let was = CGRect(x: list.minX, y: top, width: list.width, height: min(lastBoundsHeight, foot - top)), up = was.height - list.height
+        guard up > 0 else { return }
+        guard let rows = view.resizableSnapshotView(from: was, afterScreenUpdates: false, withCapInsets: .zero) else { return }
+        let window = UIView(frame: was)
+        window.clipsToBounds = true
+        window.isUserInteractionEnabled = false
+        window.accessibilityElementsHidden = true
+        UIView.performWithoutAnimation {
+            rows.frame = window.bounds
+            window.addSubview(rows)
+            view.insertSubview(window, aboveSubview: collectionView)
+        }
+        UIView.animate(withDuration: UIView.inheritedAnimationDuration, animations: {
+            window.frame.size.height = list.height
+            if Motion.prefersCrossfade { rows.alpha = 0 } else { rows.frame.origin.y = -up }
+        }, completion: { _ in window.removeFromSuperview() })
     }
 
     /// Sets the offset only when it differs (a set re-lays the visible cells).
@@ -5470,11 +5500,36 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     private func present(_ items: [MediaViewerItem], at start: Int) {
         openWhenHere = nil
-        view.endEditing(true)
         // The viewer closes when any message it can page to covers.
         openedHidden.formUnion(items.map(\.message))
         let viewer = MediaViewerController(items: items, index: start, source: self, pictures: mediaPictures)
-        present(viewer, animated: false)
+        openViewer(viewer, from: viewerTile(for: items[start]))
+    }
+
+    /// Where the history stood as the viewer was taken away: for one layout UIKit's keyboard guide
+    /// then says the old keyboard is up, and the history went after it and never came back.
+    private var viewerLeavesAt: CGFloat?
+
+    /// The keyboard goes with the opening and takes the history or the tray down with it: the
+    /// picture leaves from where it was tapped. Once the picture is back in its place, the keyboard
+    /// is too, with the cursor where it was.
+    private func openViewer(_ viewer: MediaViewerController, from tile: ChatMediaTile?, closed: (() -> Void)? = nil) {
+        viewer.origin = tile.map { $0.convert($0.bounds, to: nil) }
+        let field = composer.textView
+        let wasTyping = field.isFirstResponder, cursor = field.selectedRange, text = field.text
+        viewer.onLeaving = { [weak self] in
+            guard let self, self.presentedViewController is MediaViewerController else { return }
+            self.viewerLeavesAt = self.collectionView.contentOffset.y
+        }
+        viewer.onClosed = { [weak self] in
+            guard let self else { return }
+            self.viewerLeavesAt = nil
+            if wasTyping, self.isShowing, field.isEditable, field.becomeFirstResponder(), field.text == text { field.selectedRange = cursor }
+            closed?()
+        }
+        view.endEditing(true)
+        viewer.keyboardGoes = wasTyping
+        present(viewer, animated: wasTyping)
     }
 
     /// The photos and videos in the composer's tray, in its order, at the tapped one: the viewer a
@@ -5498,17 +5553,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             )
         }
         let viewer = MediaViewerController(items: items, index: start, source: self, pictures: mediaPictures)
-        // The keyboard goes and takes the tray down with it: the picture leaves from where it was
-        // tapped, and the keyboard is back once the picture is.
-        viewer.origin = tile.convert(tile.bounds, to: nil)
-        let wasTyping = composer.textView.isFirstResponder
-        view.endEditing(true)
-        viewer.onClosed = { [weak self, weak viewer] in
-            guard let self else { return }
-            if wasTyping, self.isShowing, self.composer.textView.isEditable { self.composer.textView.becomeFirstResponder() }
-            UIAccessibility.post(notification: .layoutChanged, argument: self.composer.trayTile(of: viewer?.currentMessage ?? id))
+        openViewer(viewer, from: tile) { [weak self, weak viewer] in
+            UIAccessibility.post(notification: .layoutChanged, argument: self?.composer.trayTile(of: viewer?.currentMessage ?? id))
         }
-        present(viewer, animated: false)
     }
 
     /// A picked photo or video is open over the chat.

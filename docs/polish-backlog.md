@@ -707,8 +707,3 @@ Kept for the record, not to pick up: nothing here can be done with what the plat
   system's text size as the image is made, not from the button. Fix: a point size from the capped traits,
   as `SidePanePicker` does, set again when the text size changes. Proof:
   build/duo-centering-proof/b2/review-side-pane-split.png, the middle row.
-- **A photo or a video opened with the keyboard up: the keyboard is gone in one frame** (media-send-feel film,
-  2026-12-23, open; a sent picture and a pick in the tray alike): the picture flies from where it stood, but the
-  keyboard under it does not slide. Look at how the viewer's presentation takes the first responder away.
-- **A playing video that closes goes back to its first picture in one frame** (the same film, open; sent and in the
-  tray alike): the zoom back uses the still, not the frame that was playing.

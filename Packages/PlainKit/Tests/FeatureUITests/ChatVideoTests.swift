@@ -72,6 +72,25 @@ import UniformTypeIdentifiers
 
     // MARK: Picks from Files
 
+    private func drafts(ofFiles urls: [URL]) async -> (drafts: [ChatAttachmentDraft], refused: String?) {
+        var drafts: [ChatAttachmentDraft] = []
+        var refused: String?
+        for url in urls {
+            do throws(PickRefusal) { drafts.append(try await ChatAttachmentPicking.draft(ofFile: url)) } catch { refused = error.line }
+        }
+        return (drafts, refused)
+    }
+
+    /// A video no size could make fit is refused at the pick; hours in a small file go.
+    @Test func aVideoThatCanNotFitIsRefusedWhereItIsPicked() throws {
+        func video(_ seconds: Double, bytes: Int64) -> ChatAttachmentDraft {
+            ChatAttachmentDraft(kind: .video, file: URL(filePath: "/nowhere/film.mp4"), name: "film.mp4", durationSeconds: seconds, byteSize: bytes)
+        }
+        #expect(throws: PickRefusal(line: MessagesWording.fileTooLarge)) { try ChatAttachmentPicking.sendable(video(3600, bytes: 2_000_000_000)) }
+        #expect(throws: Never.self) { try ChatAttachmentPicking.sendable(video(600, bytes: 2_000_000_000)) }
+        #expect(throws: Never.self) { try ChatAttachmentPicking.sendable(video(3600, bytes: 50_000_000)) }
+    }
+
     @Test func aPickFromFilesIsWhatItsContentSays() async throws {
         let folder = try Folder()
         let video = await FixtureMedia.video()
@@ -81,7 +100,7 @@ import UniformTypeIdentifiers
             try folder.copy(FixtureMedia.document(named: "Doc.pdf"), as: "Doc.pdf"), try folder.copy(FixtureMedia.document(named: "Doc.pdf"), as: "pdf.png"),
             try folder.soundOnly("sound.mov"), try folder.write("clip.mkv", Data([0x1A, 0x45, 0xDF, 0xA3])),
         ]
-        let made = await ChatAttachmentPicking.drafts(ofFiles: picks)
+        let made = await drafts(ofFiles: picks)
         defer { ChatAttachmentPicking.discard(made.drafts) }
         #expect(made.refused == nil)
         #expect(made.drafts.map(\.kind) == [.video, .file, .photo, .video, .file, .file, .file, .file, .file])
@@ -103,7 +122,7 @@ import UniformTypeIdentifiers
         try handle.truncate(atOffset: end + big)
         try handle.close()
         let picks = [video, try folder.hollow("disk.bin", bytes: big), try folder.hollow("broken.mp4", bytes: big)]
-        let made = await ChatAttachmentPicking.drafts(ofFiles: picks)
+        let made = await drafts(ofFiles: picks)
         defer { ChatAttachmentPicking.discard(made.drafts) }
         #expect(made.drafts.map(\.name) == ["big.mp4"] && made.drafts.first?.kind == .video)
         #expect(made.refused == MessagesWording.fileTooLarge)

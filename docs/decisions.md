@@ -21110,3 +21110,28 @@ and to decide on data. The lead chose B2 (docs/research/duo-bar-composition.md h
   smaller where the private mark leaves them short (`FixedChoices.topBarPlaceholderMinScale`).
 - **The toast** over the open search needs no shift now: the sheet's middle is the page's.
 - Tests: `TopBarPairsTests`, `DuoLayoutTests`.
+
+
+## Picking a photo or a video, and long videos (2026-12-23, media-send-feel, part B)
+
+The first half of the same complaint: "from when I picked it". A pick showed nothing until its last
+item was read, and a video over about eight minutes was prepared for minutes and then refused.
+
+- **Every item has its place in the tray in the same step as the pick,** in the order picked. Each is
+  read on its own, with the sending bar at its foot, and its picture is ready before it shows.
+- **Send tapped while an item is still read counts.** The message goes when the last item is here,
+  because its bubble must arrive in its final shape and an item not read has none. Send stays lit and
+  held in, and VoiceOver says "Waiting to send".
+- **Any change ends that wait and lights Send again:** typing, an item added, taken off or failed, a
+  reply begun or ended, and leaving the chat, from the moment it begins to slide away. Nothing goes later
+  from a chat the person left. Who heard "Waiting to send" hears "Not sent".
+- **Nothing shows for the first 250 ms** (`messagesReadingLookDelay`; a 12 MP photo on the phone took 90 to 200 ms, and a bar at 100 ms flickered): a photo on the phone is mostly
+  here sooner, and a look that comes and goes is a flicker.
+- **A long video's size and bitrate come from its length** (`VideoFit`). The system's exporter does not
+  keep to a limit: asked for 99 MB, eight minutes came out at 111. Most videos still go at 720p.
+- **A video that can't fit, past about 14 minutes, is refused at the pick** with the line for files.
+  One already under the limit is never refused for its length.
+- **An export iOS interrupted is tried again,** then "Not Delivered" with Retry. Only a finished file over
+  the limit, or a length no size fits, is too large. A cancelled message stops its export.
+- **Not chosen:** a bubble in a guessed shape while an item is read. It would jump, and the message
+  would be lost if iOS closed Plain meanwhile.

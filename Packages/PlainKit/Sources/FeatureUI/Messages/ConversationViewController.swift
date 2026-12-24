@@ -744,27 +744,27 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         }
         composer.onMedia = { [weak self] providers, source in
             guard let self else { return }
-            let message = self.composer.messageCount
-            self.picking.take(providers, limit: self.composer.mediaSlotsLeft, source: source) { [weak self] in
-                guard let self else { return false }
-                return self.composer.takesMedia && self.composer.messageCount == message
-            }
+            self.picking.take(providers, limit: self.composer.mediaSlotsLeft, source: source)
         }
-        composer.onRemoveAttachment = { draft in
+        composer.onRemoveAttachment = { [weak self] draft in
+            self?.picking.cancel(draft.id)
             Task.detached(priority: .background) { try? FileManager.default.removeItem(at: draft.file.deletingLastPathComponent()) }
         }
-        picking.onPicked = { [weak self] drafts in
+        picking.onPlaces = { [weak self] places in
             guard let self else { return }
-            let before = self.composer.attachments.count
-            self.composer.addAttachments(drafts)
-            if self.composer.attachments.count - before < drafts.filter({ $0.kind != .file }).count + drafts.filter({ $0.kind == .file }).count {
-                self.host?.conversation(self, say: MessagesWording.tooMany)
-            }
-            // What the tray did not take (full, or nothing can be sent here now) is not kept.
+            self.composer.addAttachments(places)
+            // What the tray did not take (full, or nothing can be sent here now) is not read.
             let kept = Set(self.composer.attachments.map(\.id))
-            ChatAttachmentPicking.discard(drafts.filter { !kept.contains($0.id) })
-            // A long video may be ready only once the chat is out of sight (the tab switcher).
-            if self.isSurfaceShown { self.composer.textView.becomeFirstResponder() }
+            let out = places.filter { !kept.contains($0.id) }
+            for place in out { self.picking.cancel(place.id) }
+            if !out.isEmpty, !self.composer.isReadOnly, !self.composer.isEditingMessage { self.host?.conversation(self, say: MessagesWording.tooMany) }
+        }
+        picking.onProgress = { [weak self] id, done in self?.composer.setReadProgress(done, of: id) }
+        picking.onRead = { [weak self] draft, picture in self?.composer.fillAttachment(draft, picture: picture) }
+        picking.onLeftOut = { [weak self] id in self?.composer.removeAttachment(id) }
+        picking.onClosed = { [weak self] in
+            guard let self, self.isSurfaceShown, !self.composer.attachments.isEmpty else { return }
+            self.composer.textView.becomeFirstResponder()
         }
         picking.onRefused = { [weak self] line in
             guard let self else { return }
@@ -882,6 +882,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        // Not only once it is gone: an item could come in while the chat slides away.
+        composer.endWaitingSend()
         openWhenHere = nil
         openingFile = nil
         teamActions += 1
@@ -1032,7 +1034,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         tellVisible()
         // Off screen, a scroll is over (UIKit may never report its end). Back on screen, one whose
         // end UIKit never reported is over too. Where it rests decides the place.
-        if !visible { fingerOn = false }
+        if !visible {
+            fingerOn = false
+            composer.endWaitingSend()
+        }
         if hold != nil, !visible || (!collectionView.isDragging && !collectionView.isDecelerating && !fingerOn) {
             dropHold()
             place = isNearEnd ? .newest(shown: nil) : .reading
@@ -2087,7 +2092,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             // A key change accepted: its card folds into one line and what is below follows it.
             // The same for an accepted request: what waited goes, its clocks leave and the rows
             // close up.
-            let settles = plan.settles || animates || seenMoved || coverMovesRunning > 0
+            // "Sent" arriving lifts the chat by its line the same way, not in one frame. With Reduce
+            // Motion it is there at once: a crossfade of the history for every message is no better.
+            let lineGlides = plan.lineArrives && !Motion.prefersCrossfade
+            let settles = plan.settles || animates || seenMoved || coverMovesRunning > 0 || lineGlides
             // A reconfigure lays every visible row out in its new place at once, so a move does
             // it after its own layout pass (Hide Again jumped in one frame, docs/research/hidden-rework.md).
             if !settles || Motion.prefersCrossfade { reconfigureKept(reshaped) }

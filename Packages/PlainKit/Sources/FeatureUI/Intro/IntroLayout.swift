@@ -130,7 +130,7 @@ enum IntroLayout {
 
     /// `typing`: a field of the Messages step is open on the phone's layout (the keyboard is up).
     static func isBand(_ step: IntroModel.Step, typing: Bool = false) -> Bool {
-        step == .inside || step == .icon || step == .blocking || step == .browseForMe || step == .packages
+        step == .inside || step == .icon || step == .blocking || step == .browseForMe || step == .packages || step == .frameless
             || (step == .messages && typing)
     }
 
@@ -160,7 +160,7 @@ enum IntroLayout {
         case .messages: clamp(safeHeight * 0.2, 120, 220)
         // Packages: a band, so the chat and the status card keep their room on the Duo's outer
         // screen.
-        case .inside, .icon, .blocking, .browseForMe, .packages: clamp(safeHeight * 0.085, 56, 76)
+        case .inside, .icon, .blocking, .browseForMe, .packages, .frameless: clamp(safeHeight * 0.085, 56, 76)
         }
     }
 
@@ -173,8 +173,8 @@ enum IntroLayout {
         case .blocking: 0.75
         case .browseForMe: 0.88
         case .defaultBrowser: 0.94
-        // An update intro's slide: a sun well up, as on the later steps it sits among.
-        case .packages: 0.94
+        // Update intros' slides: a sun well up, as on the later steps they sit among.
+        case .packages, .frameless: 0.94
         case .messages: 1
         }
     }

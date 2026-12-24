@@ -1,5 +1,8 @@
 import BrowserCore
 import Foundation
+#if canImport(UIKit)
+import UIKit
+#endif
 
 // Update intros (docs/research/update-intro.md): a short "what's new" screen for one feature the
 // owner chose, shown once per device to people who finished the intro before it. Declared here,
@@ -44,6 +47,8 @@ public nonisolated enum UpdateIntroSlide: String, Sendable, CaseIterable {
     /// Packages: a tracking code in a chat, its strip's glyph filling in, and the saved package
     /// (packages-update-intro.md §2). Informational: no buttons of its own.
     case packages
+    /// Hiding the controls: the button to look for and the way back. Informational, as Packages'.
+    case frameless
     /// "What's inside": an informational step with no buttons of its own. In no declared intro;
     /// the fixtures use it (`-PlainUpdateIntroFixture`).
     case inside
@@ -86,13 +91,34 @@ public nonisolated struct AlwaysEligible: UpdateIntroEligibility {
     public func stillDue() -> Bool { true }
 }
 
+/// Hiding the controls waits while VoiceOver or Switch Control runs: its button never comes up there
+/// (docs/state-rules.md, "Frameless").
+public nonisolated struct FramelessUpdateEligibility: UpdateIntroEligibility {
+    private let usesAssistiveTech: @MainActor @Sendable () -> Bool
+
+    /// - Parameter usesAssistiveTech: tests' double.
+    init(usesAssistiveTech: @escaping @MainActor @Sendable () -> Bool = {
+        #if canImport(UIKit)
+        UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning
+        #else
+        false
+        #endif
+    }) {
+        self.usesAssistiveTech = usesAssistiveTech
+    }
+
+    public func mightShow() -> Bool { !usesAssistiveTech() }
+    public nonisolated func check() async -> UpdateIntroCheck { .show }
+    public func stillDue() -> Bool { !usesAssistiveTech() }
+}
+
 /// The one current intro. Adding the next one: update-intro.md §13 (owner's order only; replace,
 /// never add; never reuse an id or sequence).
 public nonisolated enum UpdateIntros {
     /// Every declared intro, in sequence order. Each shows once, in turn: the current one is
     /// the oldest this device hasn't seen, so a newer intro never retires an older one someone
     /// hasn't met yet (lead, 2026-12-18: Packages' does not replace Messages').
-    public static let declared: [UpdateIntro] = [.messages, .packages, .setup]
+    public static let declared: [UpdateIntro] = [.messages, .packages, .setup, .frameless]
 
     /// The intro due next on this device; nil when every declared one is seen.
     public static var current: UpdateIntro? { current(defaults: TestIsolation.defaults) }
@@ -106,9 +132,10 @@ public nonisolated enum UpdateIntros {
         ("messages-2026-12", 1),
         ("packages-2026-12", 2),
         ("setup-2026-12", 3),
+        ("frameless-2026-12", 4),
     ]
 
-    /// Debug, isolated runs only: `-PlainUpdateIntroFixture one|two|messages|packages` swaps the
+    /// Debug, isolated runs only: `-PlainUpdateIntroFixture one|two|messages|packages|frameless` swaps the
     /// presented slides for a fixture, so the matrix and the tests see the top row with one slide
     /// and with two, and each declared intro's slide whichever is current. Never changes what is
     /// current, seen or marked.
@@ -121,6 +148,7 @@ public nonisolated enum UpdateIntros {
         case "two": return [.inside, .messages]
         case "messages": return [.messages]
         case "packages": return [.packages]
+        case "frameless": return [.frameless]
         default: return slides
         }
         #else
@@ -160,5 +188,14 @@ nonisolated extension UpdateIntro {
         slides: [.defaultBrowser, .messages],
         ships: true,
         eligibility: SetupUpdateEligibility()
+    )
+
+    /// The fourth: hiding the controls while reading (owner, 2026-12-23; words approved 2026-12-24).
+    public static let frameless = UpdateIntro(
+        id: "frameless-2026-12",
+        sequence: 4,
+        slides: [.frameless],
+        ships: true,
+        eligibility: FramelessUpdateEligibility()
     )
 }

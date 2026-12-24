@@ -7438,6 +7438,16 @@
         }
       }
     },
+    "It's too late to change that message" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ya no se puede cambiar ese mensaje"
+          }
+        }
+      }
+    },
     "Its %lld open tabs, archived tabs, history, favorites, logins and site data go too. This can't be undone." : {
       "localizations" : {
         "en" : {
@@ -7508,16 +7518,6 @@
         }
       }
     },
-    "It's too late to change that message" : {
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ya no se puede cambiar ese mensaje"
-          }
-        }
-      }
-    },
     "Join" : {
       "localizations" : {
         "es" : {
@@ -7545,6 +7545,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Te uniste"
+          }
+        }
+      }
+    },
+    "Just the *page*" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Solo la *página*"
           }
         }
       }
@@ -12651,6 +12661,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Pantalla"
+          }
+        }
+      }
+    },
+    "Scroll down and tap the button in the corner: the clock and every control go away. Tap the bottom edge to bring them back." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Baja y toca el botón de la esquina: se van la hora y todos los controles. Toca el borde inferior para que vuelvan."
           }
         }
       }

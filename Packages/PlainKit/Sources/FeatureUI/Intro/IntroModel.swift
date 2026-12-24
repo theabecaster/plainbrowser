@@ -15,6 +15,8 @@ final class IntroModel {
         case promise, inside, icon, blocking, browseForMe, defaultBrowser, messages
         /// Packages (an update intro's slide, never onboarding's): packages-update-intro.md §2.
         case packages
+        /// Hiding the controls (an update intro's slide, never onboarding's).
+        case frameless
 
         /// The pages after the tour that set something up: Plain as the default browser, then the
         /// account. Skip leads to them, and Not Now is each one's own way on.
@@ -191,8 +193,8 @@ final class IntroModel {
             case .messages: messagesStep
             case .defaultBrowser: defaultBrowserStep
             case .promise, .inside, .blocking: true
-            // An update intro's slide only: onboarding lists Packages among its rows (`InsideStep`).
-            case .packages: false
+            // Update intros' slides only: onboarding lists Packages among its rows (`InsideStep`).
+            case .packages, .frameless: false
             }
         }
     }
@@ -527,6 +529,7 @@ extension UpdateIntroSlide {
         case .defaultBrowser: .defaultBrowser
         case .inside: .inside
         case .packages: .packages
+        case .frameless: .frameless
         }
     }
 }

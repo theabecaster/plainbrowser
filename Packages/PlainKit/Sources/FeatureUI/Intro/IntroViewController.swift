@@ -573,7 +573,7 @@ public final class IntroViewController: UIViewController {
         // The band is whole on the last page, whichever that is.
         case .messages, .defaultBrowser: model.isLastStep ? .defaultBrowser : .messages
         // Never in onboarding (an update intro's slide, which plays its rung above).
-        case .packages: .update(slide: 0, of: 1)
+        case .packages, .frameless: .update(slide: 0, of: 1)
         }
     }
 

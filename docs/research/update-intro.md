@@ -25,6 +25,20 @@ doc for its slides, eligibility and strings. Instances:
 | `messages-2026-12` | Messages | `messages-update-intro.md` |
 | `packages-2026-12` | Packages | `packages-update-intro.md` |
 | `setup-2026-12` | The intro's setup pages | "Setup", below |
+| `frameless-2026-12` | Hiding the controls while reading | "Frameless", below |
+
+### Frameless (`frameless-2026-12`, sequence 4)
+
+One informational slide, closed by Done: the headline, the icon to look for, one line. For everyone who
+finished the intro before it; it waits while VoiceOver or Switch Control runs, where the icon never comes
+up. Words approved by the owner, 2026-12-24.
+
+| Where | English | Spanish |
+|---|---|---|
+| Headline | Just the *page* | Solo la *página* |
+| Line | Scroll down and tap the button in the corner: the clock and every control go away. Tap the bottom edge to bring them back. | Baja y toca el botón de la esquina: se van la hora y todos los controles. Toca el borde inferior para que vuelvan. |
+
+Tests: `UpdateIntrosHistoryTests` (`FeatureUITests`), `UpdateIntroTests/testFramelessDoneEndsInTheSearch`.
 
 ### Setup (`setup-2026-12`, sequence 3)
 

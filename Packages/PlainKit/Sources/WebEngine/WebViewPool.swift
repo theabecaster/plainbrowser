@@ -2796,7 +2796,8 @@ extension WebViewPool {
         /// How often WebKit was asked: only the newest question's answer counts.
         private var mediaQuestions = 0
         /// A player the scripts can't see sounds, as WebKit said while no other played. A muted video that
-        /// starts beside it says nothing about it: it lasts until WebKit says that nothing plays.
+        /// starts beside it says nothing about it, nor does a tab leaving the screen: it lasts until WebKit
+        /// says that nothing plays, or a new document.
         private var hearsUnseenPlayer = false
 
         /// A frame's media script reported (`UserScripts.mediaSource`).
@@ -2901,6 +2902,7 @@ extension WebViewPool {
             mediaGeneration += 1
             frameMedia = [:]
             media = .idle
+            hearsUnseenPlayer = false
             publishMedia()
         }
 
@@ -2915,7 +2917,7 @@ extension WebViewPool {
             // had begun to sound.
             let scriptsSeePlaying = frameMedia.values.contains { $0.playing }
             let maybeUnseen = media == .playing && !scriptsSeePlaying
-            if media != .playing { hearsUnseenPlayer = false } else if maybeUnseen, mediaAnsweredReport == mediaReports { hearsUnseenPlayer = true }
+            if maybeUnseen, mediaAnsweredReport == mediaReports { hearsUnseenPlayer = true }
             let audible = frameMedia.values.contains { $0.audible } || hearsUnseenPlayer || (maybeUnseen && tab.isPlayingAudibly)
             // The session is the page's from here: the intro's music, if any is still ringing, goes.
             if audible, !tab.isPlayingAudibly { NotificationCenter.default.post(name: PageAudio.began, object: nil) }
@@ -3082,10 +3084,10 @@ extension WebViewPool {
         func refreshMediaPlayback() async {
             let webView = self.webView
             let asked = askAboutMedia()
-            let state = await withWebKitTimeout(fallback: WKMediaPlaybackState.none) { done in
-                webView.requestMediaPlaybackState(completionHandler: done)
+            let (state, isAnswer) = await withWebKitTimeout(fallback: (WKMediaPlaybackState.none, false)) { done in
+                webView.requestMediaPlaybackState { done(($0, true)) }
             }
-            receiveMediaAnswer(state, to: asked)
+            receiveMediaAnswer(state, to: asked, isAnswer: isAnswer)
         }
 
         typealias MediaQuestion = (generation: Int, report: Int, number: Int)
@@ -3099,9 +3101,11 @@ extension WebViewPool {
         }
 
         /// WebKit's answer. One that a newer report or question has overtaken is dropped: it was asked again.
-        func receiveMediaAnswer(_ state: WKMediaPlaybackState, to asked: MediaQuestion) {
+        /// Without an answer in time (`isAnswer`) an unseen player may still sound.
+        func receiveMediaAnswer(_ state: WKMediaPlaybackState, to asked: MediaQuestion, isAnswer: Bool = true) {
             guard asked == mediaQuestion else { return }
             media = state == .playing ? .playing : .idle
+            if media == .idle, isAnswer { hearsUnseenPlayer = false }
             mediaAnsweredReport = asked.report
             publishMedia()
         }

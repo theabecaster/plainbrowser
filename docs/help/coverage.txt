@@ -82,6 +82,7 @@ control 4. The page sheet | Other Windows = windows
 control 4. The page sheet | Leave Private = private-tabs
 control 4. The page sheet | New Private Tab, Reopen Closed Tab, Archived Tabs = private-tabs, reopen-tab, archived-tabs
 control 4. The page sheet | Downloads = downloads
+control 4. The page sheet | Hide Controls = hide-controls
 control 4. The page sheet | Reading List = reading-list
 control 4. The page sheet | Packages = packages
 control 4. The page sheet | History, Favorites, Settings = add-favorite

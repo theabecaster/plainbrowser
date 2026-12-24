@@ -67,6 +67,7 @@ More menu	Chip: Send	Send	More › Send	dev	send-page	covered
 More menu	Chip: Comments	Comments | Site Comments	More › Comments	dev	site-comments	covered	
 More menu	Row: Listen to Page	Listen to Page	More › Listen to Page	dev	listen	covered	
 More menu	Row: Site Settings	Site Settings	More › Site Settings	dev	site-settings	covered	
+More menu	Row: Hide Controls	Hide Controls	More › Hide Controls	dev	hide-controls	covered	
 More menu	Row: Save PDF to Files	Save PDF to Files	More › Save PDF to Files (PDF pages)	dev	share	covered	
 More menu	Row: Leave Private	Leave Private	More › Leave Private (private tabs)	dev	leave-private	covered	
 More menu	Row: Downloads	Downloads	More › Downloads (while a download is listed)	dev	downloads	covered	

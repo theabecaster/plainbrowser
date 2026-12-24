@@ -86,10 +86,12 @@ public struct FramelessState: Equatable, Sendable {
     /// The bar is where reading leaves it, or on its way there: hidden at the bottom, the slim band
     /// at the top.
     public var isBarAway = false
+    /// The window is active, and no other window of Plain's lies over it (the private lock, an update intro).
+    public var isInFront = true
 
     public init(
         url: URL? = nil, condition: PageCondition = .loaded, isPageFieldFocused: Bool = false, isCovered: Bool = false,
-        hasOtherPane: Bool = false, usesAssistiveTech: Bool = false, isBarAway: Bool = false
+        hasOtherPane: Bool = false, usesAssistiveTech: Bool = false, isBarAway: Bool = false, isInFront: Bool = true
     ) {
         self.url = url
         self.condition = condition
@@ -98,13 +100,14 @@ public struct FramelessState: Equatable, Sendable {
         self.hasOtherPane = hasOtherPane
         self.usesAssistiveTech = usesAssistiveTech
         self.isBarAway = isBarAway
+        self.isInFront = isInFront
     }
 }
 
 public enum FramelessRules {
     /// Whether the icon may come up by itself as the bar goes away.
     public static func mayOffer(_ state: FramelessState) -> Bool {
-        guard state.isBarAway, state.condition == .loaded, let origin = FramelessOrigin(state.url) else { return false }
+        guard state.isInFront, state.isBarAway, state.condition == .loaded, let origin = FramelessOrigin(state.url) else { return false }
         return ending(state, origin: origin) == nil
     }
 
@@ -183,6 +186,38 @@ public struct FramelessOffers {
     }
 
     public mutating func privateSessionEnded() { privately = [] }
+}
+
+/// The icon's one return, owed after Plain ended frameless itself: for another site, a field, or a page that
+/// failed or crashed.
+public struct FramelessReturn: Equatable, Sendable {
+    private var isOwed = false
+    /// After a failure or a crash: only on the same site, once it has loaded again.
+    private var origin: FramelessOrigin?
+    private var waitsForLoad = false
+
+    public init() {}
+
+    public mutating func ended(_ reason: FramelessEnd, on origin: FramelessOrigin?) {
+        self = FramelessReturn()
+        isOwed = [.origin, .field, .page].contains(reason)
+        guard reason == .page else { return }
+        self.origin = origin
+        waitsForLoad = true
+    }
+
+    /// Used, or no longer owed: nothing is kept of where it was.
+    public mutating func drop() { self = FramelessReturn() }
+
+    /// Whether the icon comes back now, which uses the return up. A page that died still says "loaded"
+    /// until its reload begins.
+    public mutating func comesBack(_ state: FramelessState) -> Bool {
+        guard isOwed else { return false }
+        if state.condition != .loaded { waitsForLoad = false }
+        guard !waitsForLoad, FramelessRules.mayHide(state) else { return false }
+        defer { drop() }
+        return origin?.covers(state.url) != false
+    }
 }
 
 /// Whether the icon still comes by itself on this device: no more once it was passed over

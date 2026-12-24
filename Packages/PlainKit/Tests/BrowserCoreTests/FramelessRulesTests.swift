@@ -11,6 +11,7 @@ import Testing
     @Test func offeredWhileReadingAWebPage() {
         #expect(FramelessRules.mayOffer(reading))
         #expect(!FramelessRules.mayOffer(with { $0.isBarAway = false }))
+        #expect(!FramelessRules.mayOffer(with { $0.isInFront = false }), "nobody sees it")
         #expect(!FramelessRules.mayOffer(with { $0.url = nil }))
         #expect(!FramelessRules.mayOffer(with { $0.url = url("about:blank") }))
         #expect(!FramelessRules.mayOffer(with { $0.url = url("file:///a.html") }))
@@ -144,6 +145,36 @@ import Testing
         defaults.removePersistentDomain(forName: suite)
         for _ in 1...FixedChoices.framelessIgnoredLimit { record.ignored(record.shown()) }
         #expect(!record.mayShow, "someone who never took it")
+    }
+
+    @Test func theIconComesBackOnceWhereItIsOwed() {
+        var owed = FramelessReturn()
+        func comesBack(_ state: FramelessState) -> Bool { owed.comesBack(state) }
+        #expect(!comesBack(reading), "nothing is owed")
+        for end in FramelessEnd.allCases where ![.origin, .field, .page].contains(end) {
+            owed.ended(end, on: FramelessOrigin(reading.url))
+            #expect(owed == FramelessReturn(), "the person's own end, \(end)")
+        }
+        // On another site: once its page is there and seen, wherever the bar is.
+        owed.ended(.origin, on: FramelessOrigin(reading.url))
+        let other = with { $0.url = url("https://other.example/"); $0.isBarAway = false }
+        #expect(!comesBack(with { $0.condition = .loading }))
+        #expect(!comesBack(with { $0.isInFront = false }), "it waits for a window that is seen")
+        #expect(comesBack(other))
+        #expect(!comesBack(other), "once")
+        // A page that died still says that it is loaded: the return waits for its reload.
+        owed.ended(.page, on: FramelessOrigin(reading.url))
+        #expect(!comesBack(reading))
+        #expect(!comesBack(with { $0.condition = .loading }))
+        #expect(comesBack(reading))
+        #expect(owed == FramelessReturn(), "where it was is forgotten with it")
+        owed.ended(.page, on: FramelessOrigin(reading.url))
+        #expect(!comesBack(with { $0.condition = .failed }))
+        #expect(!comesBack(other), "after a failure only the same site's page")
+        #expect(owed == FramelessReturn())
+        owed.ended(.page, on: FramelessOrigin(reading.url))
+        owed.drop()
+        #expect(owed == FramelessReturn())
     }
 
     @Test func hintShowsUntilItWasReadAndTheEdgeUsed() throws {

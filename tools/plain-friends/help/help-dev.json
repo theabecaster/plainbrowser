@@ -11773,6 +11773,14 @@
    "article": "site-settings"
   },
   {
+   "row": "More menu › Row: Hide Controls",
+   "name": "Hide Controls",
+   "where": "More › Hide Controls",
+   "does": "leaves only the page on screen; a tap on the bottom edge brings the controls back",
+   "shows": "on a web page that finished loading; not on the start screen or a failed page, in Reader, Find or Post View, with a split or the side pane, or while VoiceOver or Switch Control is on",
+   "article": "hide-controls"
+  },
+  {
    "row": "More menu › Row: Save PDF to Files",
    "name": "Save PDF to Files",
    "where": "More, Save PDF to Files (PDF pages)",

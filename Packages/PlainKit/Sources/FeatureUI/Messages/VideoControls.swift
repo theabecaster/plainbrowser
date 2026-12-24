@@ -21,12 +21,9 @@ final class VideoPlayback: NSObject, AVPictureInPictureControllerDelegate {
     private var onOtherScreen: NSKeyValueObservation?
     /// Where a run of skips or a drag is heading; the player gets there a moment later.
     private var target: Double?
-    /// Asked to play: false again when a pause comes before the sound was ready.
-    private var wantsToPlay = false
     private var hasStarted = false
-    /// This video's claim on the sound.
-    private let sound = UUID()
-    private var claimsSound = false
+    /// The sound is this video's, or about to be: from play until a pause, a failure or the end.
+    private var sound: VideoSound.Claim?
     private var failure: NSKeyValueObservation?
 
     init(file: URL, seconds: Double?, pictureInPicture: Bool) {
@@ -63,7 +60,6 @@ final class VideoPlayback: NSObject, AVPictureInPictureControllerDelegate {
     private func rateChanged() {
         if player.rate == 0, hasStarted {
             hasStarted = false
-            wantsToPlay = false
             letGoOfSound()
         } else if player.rate != 0 {
             hasStarted = true
@@ -71,11 +67,9 @@ final class VideoPlayback: NSObject, AVPictureInPictureControllerDelegate {
         changed?()
     }
 
-    /// Once for each claim, whether or not the video ever began to play.
     private func letGoOfSound() {
-        guard claimsSound else { return }
-        claimsSound = false
-        VideoSound.release(by: sound)
+        sound?.release()
+        sound = nil
     }
 
     var item: AVPlayerItem? { player.currentItem }
@@ -93,18 +87,14 @@ final class VideoPlayback: NSObject, AVPictureInPictureControllerDelegate {
 
     func play() {
         if duration > 0, time >= duration - 0.1 { seek(to: 0) }
-        wantsToPlay = true
         // Heard with the ring switch off, as a video opened in Messages is; set off the main
         // thread, and before the player starts (a session set later cuts its first sound).
-        claimsSound = true
-        VideoSound.claim(by: sound) { [weak self, sound] in
-            guard let self else { return VideoSound.release(by: sound) }
-            if wantsToPlay { player.play() }
-        }
+        let claim = sound ?? VideoSound.Claim()
+        sound = claim
+        claim.hold { [weak self] in self?.player.play() }
     }
 
     func pause() {
-        wantsToPlay = false
         player.pause()
         letGoOfSound()
     }
@@ -153,7 +143,6 @@ final class VideoPlayback: NSObject, AVPictureInPictureControllerDelegate {
         onOtherScreen = nil
         pip?.stopPictureInPicture()
         pip = nil
-        wantsToPlay = false
         player.pause()
         if !keepsFrame {
             surface.playerLayer.player = nil
@@ -211,27 +200,40 @@ final class VideoFlight: UIView {
 nonisolated enum VideoSound {
     private static let queue = DispatchQueue(label: "dev.plain.video-sound", qos: .userInitiated)
 
-    /// - Parameter source: the video's own: its late release never ends another video's claim.
-    @MainActor static func claim(by source: UUID, _ ready: @escaping @MainActor @Sendable () -> Void) {
-        PageAudio.setSounding(true, by: source)
-        // Listen to Page pauses, as it does for a page's sound.
-        NotificationCenter.default.post(name: PageAudio.began, object: nil)
-        queue.async {
-            let session = AVAudioSession.sharedInstance()
-            try? session.setCategory(.playback, mode: .moviePlayback)
-            try? session.setActive(true)
-            Task { @MainActor in ready() }
-        }
-    }
+    /// One claim on the sound. It is given back once, by whoever comes first: a second release would
+    /// silence the video that plays by then.
+    @MainActor final class Claim {
+        private let id = UUID()
+        private var isReleased = false
 
-    static func release(by source: UUID) {
-        PageAudio.setSounding(false, by: source)
-        queue.async {
-            let session = AVAudioSession.sharedInstance()
-            // Listen or dictation has taken it over: it is theirs to end.
-            guard session.category == .playback, session.mode == .moviePlayback else { return }
-            try? session.setActive(false, options: .notifyOthersOnDeactivation)
+        /// `ready`: the sound is there, unless the claim was given back meanwhile.
+        func hold(_ ready: @escaping @MainActor @Sendable () -> Void) {
+            PageAudio.setSounding(true, by: id)
+            // Listen to Page pauses, as it does for a page's sound.
+            NotificationCenter.default.post(name: PageAudio.began, object: nil)
+            queue.async { [weak self] in
+                let session = AVAudioSession.sharedInstance()
+                try? session.setCategory(.playback, mode: .moviePlayback)
+                try? session.setActive(true)
+                Task { @MainActor in
+                    if self?.isReleased == false { ready() }
+                }
+            }
         }
+
+        func release() {
+            guard !isReleased else { return }
+            isReleased = true
+            PageAudio.setSounding(false, by: id)
+            queue.async {
+                let session = AVAudioSession.sharedInstance()
+                // Listen or dictation has taken it over: it is theirs to end.
+                guard session.category == .playback, session.mode == .moviePlayback else { return }
+                try? session.setActive(false, options: .notifyOthersOnDeactivation)
+            }
+        }
+
+        isolated deinit { release() }
     }
 }
 

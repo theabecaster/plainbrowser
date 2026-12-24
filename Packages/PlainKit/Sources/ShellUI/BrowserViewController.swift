@@ -448,6 +448,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         session.privateSessionDidEnd = { [weak self] in
             self?.engineUI.privateAccessNotices = SystemAccessNoticeMemory()
             self?.framelessUI.offers.privateSessionEnded()
+            self?.framelessUI.owed.drop()
         }
         session.summaries.onAvailabilityChange = { [weak self] in self?.summaryAvailabilityChanged() }
         wireListen()

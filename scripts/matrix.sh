@@ -76,6 +76,7 @@ ROWS=(
   "17-land|iPhone-17|landscape|large|light|normal|"
   "max-land|iPhone-18-Pro-Max|landscape|large|light|normal|"
   "duo-outer|iPhone-Duo|Closed|large|light|normal|quick"
+  "duo-outer-land|iPhone-Duo|Closed+Rotate Right|large|light|normal|"
   "duo-inner|iPhone-Duo|Open|large|light|normal|quick"
   "duo-inner-portrait|iPhone-Duo|Open+Rotate Right|large|light|normal|"
   "17-xxxl|iPhone-17|portrait|extra-extra-extra-large|light|normal|"

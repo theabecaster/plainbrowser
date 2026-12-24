@@ -78,7 +78,9 @@ import WebKit
         let needles = title == "First" ? "<p>needle</p>" : "<p>needle</p><p>needle</p>"
         let html = "<html><head><title>\(title)</title></head><body><article><h1>\(title)</h1>\(body)\(needles)</article></body></html>"
         // The tab's own load of its address may still end after this one began.
-        for _ in 0..<5 where session.reader.isAvailable(in: page) != true || !(await words(page)).contains(title) {
+        for _ in 0..<5 {
+            let shown = await words(page)
+            if session.reader.isAvailable(in: page) == true, shown.contains(title) { break }
             page.loadHTMLString(html, baseURL: URL(string: "https://example.com/\(title)"))
             await until(5) { session.reader.isAvailable(in: page) == true && !page.isLoading }
         }

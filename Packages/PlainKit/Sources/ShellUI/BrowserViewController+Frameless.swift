@@ -275,7 +275,9 @@ extension BrowserViewController {
     }
 
     @objc private func framelessSceneLeft(_ note: Notification) {
-        if note.object as? UIScene === view.window?.windowScene { withdrawFramelessButton() }
+        guard note.object as? UIScene === view.window?.windowScene else { return }
+        withdrawFramelessButton()
+        stopReadingFramelessHint()
     }
 
     /// The person scrolled the page by `delta` with the chrome under the shell's own rules.
@@ -566,6 +568,13 @@ extension BrowserViewController {
             stay: .untilTouched, id: Self.framelessHintID
         ))
         TestIsolation.note("framelessHint")
+        readFramelessHint()
+    }
+
+    /// The hint can be seen from now: its reading time starts, from the beginning, whenever it comes back
+    /// from under a sheet, another message or another app. What covers it stops the time.
+    func readFramelessHint() {
+        guard framelessUI.isOn, !framelessUI.hintWasRead, tabsUI.toast.message == Self.framelessHint, isInFront else { return }
         framelessUI.hintReading?.cancel()
         framelessUI.hintReading = Task { [weak self] in
             try? await Task.sleep(for: .seconds(FixedChoices.framelessHintRead))
@@ -575,6 +584,8 @@ extension BrowserViewController {
             TestIsolation.note("framelessHintRead")
         }
     }
+
+    func stopReadingFramelessHint() { framelessUI.hintReading?.cancel() }
 
     /// Nothing over the page, and Plain in front.
     private var isInFront: Bool {

@@ -26,6 +26,8 @@ final class VideoPlayback: NSObject, AVPictureInPictureControllerDelegate {
     private var hasStarted = false
     /// This video's claim on the sound.
     private let sound = UUID()
+    private var claimsSound = false
+    private var failure: NSKeyValueObservation?
 
     init(file: URL, seconds: Double?, pictureInPicture: Bool) {
         player = AVPlayer(playerItem: AVPlayerItem(url: file))
@@ -45,6 +47,10 @@ final class VideoPlayback: NSObject, AVPictureInPictureControllerDelegate {
         onOtherScreen = player.observe(\.isExternalPlaybackActive) { [weak self] _, _ in
             Task { @MainActor in self?.changed?() }
         }
+        failure = player.currentItem?.observe(\.status) { [weak self] item, _ in
+            guard item.status == .failed else { return }
+            Task { @MainActor in self?.letGoOfSound() }
+        }
         ticks = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 4), queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.changed?() }
         }
@@ -58,11 +64,18 @@ final class VideoPlayback: NSObject, AVPictureInPictureControllerDelegate {
         if player.rate == 0, hasStarted {
             hasStarted = false
             wantsToPlay = false
-            VideoSound.release(by: sound)
+            letGoOfSound()
         } else if player.rate != 0 {
             hasStarted = true
         }
         changed?()
+    }
+
+    /// Once for each claim, whether or not the video ever began to play.
+    private func letGoOfSound() {
+        guard claimsSound else { return }
+        claimsSound = false
+        VideoSound.release(by: sound)
     }
 
     var item: AVPlayerItem? { player.currentItem }
@@ -83,15 +96,17 @@ final class VideoPlayback: NSObject, AVPictureInPictureControllerDelegate {
         wantsToPlay = true
         // Heard with the ring switch off, as a video opened in Messages is; set off the main
         // thread, and before the player starts (a session set later cuts its first sound).
+        claimsSound = true
         VideoSound.claim(by: sound) { [weak self, sound] in
-            guard let self, wantsToPlay else { return VideoSound.release(by: sound) }
-            player.play()
+            guard let self else { return VideoSound.release(by: sound) }
+            if wantsToPlay { player.play() }
         }
     }
 
     func pause() {
         wantsToPlay = false
         player.pause()
+        letGoOfSound()
     }
 
     func toggle() { isRunning ? pause() : play() }
@@ -134,6 +149,7 @@ final class VideoPlayback: NSObject, AVPictureInPictureControllerDelegate {
         observers.forEach(NotificationCenter.default.removeObserver)
         observers = []
         pipReady = nil
+        failure = nil
         onOtherScreen = nil
         pip?.stopPictureInPicture()
         pip = nil
@@ -143,7 +159,7 @@ final class VideoPlayback: NSObject, AVPictureInPictureControllerDelegate {
             surface.playerLayer.player = nil
             surface.removeFromSuperview()
         }
-        if hasStarted { VideoSound.release(by: sound) }
+        letGoOfSound()
         hasStarted = false
     }
 

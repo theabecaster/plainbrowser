@@ -1106,6 +1106,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         hideDarkPagesSuggestion()
         // Frameless stays under it, as the page does.
         withdrawFramelessButton()
+        stopReadingFramelessHint()
         #if DEBUG
         FramelessWatch.begin(over: self)
         #endif

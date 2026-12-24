@@ -368,6 +368,7 @@ extension BrowserViewController {
         finishFramelessMotion()
         view.setNeedsLayout()
         view.layoutIfNeeded()
+        readFramelessHint()
     }
 
     private static func slideGeometryChanged(

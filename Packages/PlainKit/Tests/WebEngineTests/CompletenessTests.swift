@@ -439,6 +439,32 @@ struct CompletenessTests {
         #expect(began.withLock { $0 } == 1)
     }
 
+    /// A sound the scripts can't see (`new Audio()`) goes on beside a muted video that starts, and only
+    /// WebKit's newest answer counts.
+    @Test func aMutedVideoDoesNotHideAnUnseenSound() async throws {
+        let harness = try await Harness(route: M4Pages.route)
+        defer { harness.cleanUp() }
+        let tab = try await harness.loadedTab("/media")
+        let slot = try #require(harness.pool.slot(for: tab))
+        // All in one turn: nothing of the real page's own answers comes between.
+        slot.receiveMediaAnswer(.playing, to: slot.askAboutMedia())
+        #expect(tab.isPlayingAudibly, "nothing else plays, so it is a player nobody sees")
+        slot.receiveMediaReport(frame: "video", playing: true, audible: false, pictureInPicture: false)
+        #expect(tab.isPlayingAudibly, "the muted video says nothing about it")
+        slot.receiveMediaAnswer(.playing, to: slot.askAboutMedia())
+        #expect(tab.isPlayingAudibly)
+        let late = slot.askAboutMedia()
+        slot.receiveMediaAnswer(.none, to: slot.askAboutMedia())
+        #expect(!tab.isPlayingAudibly, "WebKit says that nothing plays")
+        slot.receiveMediaReport(frame: "video", playing: false, audible: false, pictureInPicture: false)
+        slot.receiveMediaAnswer(.playing, to: late)
+        #expect(!tab.isPlayingMedia, "an older question's answer")
+        let first = slot.askAboutMedia(), second = slot.askAboutMedia()
+        slot.receiveMediaAnswer(.none, to: second)
+        slot.receiveMediaAnswer(.playing, to: first)
+        #expect(!tab.isPlayingMedia, "the same moment, asked twice")
+    }
+
     @Test func playingMediaIsReportedAndKeepsTheTabFromBeingDiscarded() async throws {
         let harness = try await Harness(route: M4Pages.route)
         defer { harness.cleanUp() }

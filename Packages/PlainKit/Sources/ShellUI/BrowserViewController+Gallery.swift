@@ -885,6 +885,7 @@ extension BrowserViewController: GalleryHost {
         while !tabsUI.toast.isBusy, let show = tabsUI.waitingToasts.next() { show() }
         // One that stays never comes back over the search: its close asks again.
         if !sheetUI.isLaidOutOpen { tabsUI.toast.resume() }
+        readFramelessHint()
     }
 
     /// The system's share sheet tells no presentation delegate that it is gone.

@@ -17,6 +17,10 @@ extension BrowserViewController {
     /// `fromOutside`: the command brought Plain forward (the scene's links, intents and
     /// activities): a page it opens hides Messages in every form (`PageAsk.linkFromOutside`).
     public func perform(_ command: PlainCommand, fromOutside: Bool = false, cause: PaneCause) {
+        inOrder { [weak self] in self?.performNow(command, fromOutside: fromOutside, cause: cause) }
+    }
+
+    private func performNow(_ command: PlainCommand, fromOutside: Bool, cause: PaneCause) {
         Signposts.signposter.emitEvent(Signposts.systemCommand, "\(command.signpostName, privacy: .public)")
         // A later command supersedes a Show Tabs still waiting for the saved tabs: the gallery
         // must not pop up over what the user asked for next.
@@ -47,8 +51,51 @@ extension BrowserViewController {
         default:
             break
         }
-        // Not animated: the app is coming forward, and the gallery checks for a sheet at once.
+        clearScreen { [weak self] in self?.performOnClearScreen(command, cause: cause) }
+    }
+
+    /// Something covers the whole window (a camera, a scanner): UIKit keeps the browser's view out
+    /// of its window meanwhile, and nothing can open in it.
+    public var isOutOfItsWindow: Bool { viewIfLoaded?.window == nil }
+
+    /// Closes what covers the browser and then runs `act`: at once when nothing does. Not animated:
+    /// the app is coming forward. A sheet may still count as presented for a while after its
+    /// dismissal, and the field and the switcher never open under one: a command that did not wait
+    /// closed the sheet and did nothing else (until 2026-12-24).
+    public func clearScreen(then act: @escaping () -> Void) {
+        waitingForClearScreen.append(act)
         closeSheetAtOnce()
+        runWaitingForClearScreen()
+    }
+
+    /// Runs `act` now, or after the commands that still wait for a sheet to close: a page asked for
+    /// after New Private Tab opens in that window's private mode, never before it.
+    public func inOrder(_ act: @escaping () -> Void) {
+        if waitingForClearScreen.isEmpty { act() } else { clearScreen(then: act) }
+    }
+
+    /// A sheet `closeSheetAtOnce` closed is gone. One that opened meanwhile goes too, for a command.
+    func sheetIsGone() {
+        guard !waitingForClearScreen.isEmpty else { return }
+        closeSheetAtOnce()
+        runWaitingForClearScreen()
+    }
+
+    private func runWaitingForClearScreen() {
+        guard !waitingForClearScreen.isEmpty else { return }
+        // Still closing: `finishClosing` asks until it is gone, and calls `sheetIsGone`.
+        guard (navigationController ?? self).presentedViewController == nil else { return }
+        guard !isOutOfItsWindow else {
+            // The full screen is gone, and the view comes back with the next layout.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in self?.runWaitingForClearScreen() }
+            return
+        }
+        let waiting = waitingForClearScreen
+        waitingForClearScreen = []
+        for act in waiting { act() }
+    }
+
+    private func performOnClearScreen(_ command: PlainCommand, cause: PaneCause) {
         switch command {
         case .focusSearch, .newTab, .newPrivateTab:
             // New Tab and Search from outside act on the browser: Messages over it goes, at once,
@@ -107,8 +154,7 @@ extension BrowserViewController {
         let ticket = showTabsTicket ?? sidePaneUI.ticket()
         showTabsAwaitingSession = false
         showTabsTicket = nil
-        closeSheetAtOnce()
-        performShowTabs(cause: .late(ticket, door: "system.showTabs"))
+        clearScreen { [weak self] in self?.performShowTabs(cause: .late(ticket, door: "system.showTabs")) }
     }
 }
 

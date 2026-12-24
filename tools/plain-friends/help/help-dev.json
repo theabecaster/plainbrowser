@@ -15837,16 +15837,6 @@
      "kind": "Changed",
      "article": "address-suggestions",
      "text": "On iPad and the unfolded iPhone Duo, search opens in the middle of the screen."
-    },
-    {
-     "kind": "Fixed",
-     "article": "address-suggestions",
-     "text": "On iPad and the unfolded iPhone Duo, the address bar keeps its round ends all the way as search opens and closes."
-    },
-    {
-     "kind": "Changed",
-     "article": "address-suggestions",
-     "text": "The colored border runs out from your finger as search opens, slow enough to see."
     }
    ]
   },
@@ -15880,26 +15870,19 @@
    ]
   },
   {
-   "build": 2612232138,
-   "order": 2612232138,
-   "version": "1.1.0",
-   "lines": [
-    {
-     "kind": "Fixed",
-     "article": "tab-switcher",
-     "text": "A tab that was asleep shows its card's icon and title until its page appears, not a white page."
-    }
-   ]
-  },
-  {
    "build": 0,
    "order": 0,
    "version": "1.1.0",
    "lines": [
     {
+     "kind": "Fixed",
+     "article": "address-suggestions",
+     "text": "On iPad and the unfolded iPhone Duo, the address bar keeps its round ends all the way as search opens and closes."
+    },
+    {
      "kind": "Changed",
-     "article": "messages",
-     "text": "A message sticker that leaves by itself dries first: its corners curl, its glue gives up, and it falls off the screen."
+     "article": "address-suggestions",
+     "text": "The colored border runs out from your finger as search opens, slow enough to see."
     }
    ]
   }

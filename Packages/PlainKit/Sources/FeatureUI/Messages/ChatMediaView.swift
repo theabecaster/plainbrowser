@@ -865,7 +865,8 @@ final class ChatMediaTile: UIView {
         super.layoutSubviews()
         imageView.frame = bounds
         if let playPlate, let playGlyph {
-            let plate = plateSide ?? min(44, bounds.width * 0.36)
+            // In the tray's lowest tile it keeps a rim of picture around it.
+            let plate = plateSide.map { min($0, bounds.height * 0.7) } ?? min(44, bounds.width * 0.36)
             playPlate.frame = CGRect(x: bounds.midX - plate / 2, y: bounds.midY - plate / 2, width: plate, height: plate)
             playPlate.layer.cornerRadius = plate / 2
             playGlyph.frame = playPlate.bounds
@@ -876,6 +877,8 @@ final class ChatMediaTile: UIView {
             let atLeft = lengthLeads && effectiveUserInterfaceLayoutDirection == .leftToRight
             duration.frame.origin = CGPoint(x: atLeft ? 8 : bounds.maxX - duration.bounds.width - 8, y: bounds.maxY - duration.bounds.height - 8)
             duration.layer.cornerRadius = duration.bounds.height / 2
+            // In the tray's lowest tile it would stand on the play sign; VoiceOver still says it.
+            if plateSide != nil, let playPlate { duration.alpha = duration.frame.intersects(playPlate.frame) ? 0 : 1 }
         }
         if let badge {
             badge.sizeToFit()

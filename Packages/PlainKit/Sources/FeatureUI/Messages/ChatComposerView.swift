@@ -792,17 +792,27 @@ final class ChatComposerView: UIView, UITextViewDelegate {
     /// How far an item on its way in has come.
     func setReadProgress(_ value: Double, of id: UUID) { tray.setProgress(value, of: id) }
 
+    static let trayComes = "trayComes"
+
     private func setTray(shown: Bool) {
         guard tray.isHidden == shown else { return }
         let changes = {
             self.tray.isHidden = !shown
-            if shown { self.tray.alpha = 1 }
             _ = self.superview?.layoutIfNeeded()
         }
         guard shown else { return Motion.animate(Motion.reveal, crossfading: self, changes: changes) }
         // It has its full size from the first frame and the chat moves up from under it: it comes up
-        // with that move, never as grey places over the last picture.
-        tray.alpha = 0
+        // with that move, never as grey places over the last picture. An animation with its own
+        // start: a view's `alpha` set to 0 in this same turn is not on screen yet, and one that
+        // begins from what is on screen ran from 1 to 1 (seen on film, 2026-12-23).
+        if window != nil, !Motion.prefersCrossfade {
+            let comes = CABasicAnimation(keyPath: "opacity")
+            comes.fromValue = 0
+            comes.toValue = 1
+            comes.duration = Motion.revealSpring.duration
+            comes.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            tray.layer.add(comes, forKey: Self.trayComes)
+        }
         // The keyboard may come up in the same moment (a paste, a drop, a quick picker). UIKit steps
         // a SwiftUI animation itself, and the composer then sat under the keyboard until both ended.
         Motion.animate(spring: Motion.revealSpring, crossfading: self, changes: changes)
@@ -1001,14 +1011,22 @@ nonisolated enum ComposerTraySize {
     /// are inside `room`, so a longer draft never changes a tile.
     static func height(room: CGFloat, line: CGFloat) -> CGFloat {
         let left = room - CGFloat(FixedChoices.messagesTrayLeaves) - line * CGFloat(FixedChoices.messagesTrayLeavesLines)
-        return min(max(left, short), tall).rounded()
+        // Where even the smallest does not fit over the field, the field goes first.
+        let fits = room - rows - max(ChatComposerView.fieldMinHeight, line.rounded(.up) + 2 * ChatComposerView.textVerticalInset)
+        return max(min(max(left.rounded(), short), tall, fits.rounded(.down)), least)
     }
+
+    /// No lower than this: the × and the play sign still stand beside each other.
+    private static let least = CGFloat(FixedChoices.messagesTrayLeast)
+    /// What the composer has besides a tile and the field: its two edges, the space between the
+    /// two rows, and the tray's own room around a tile.
+    private static let rows = 3 * Spacing.s + ComposerAttachmentTray.above + ComposerAttachmentTray.below
 
     /// The picture's own shape within the widths for this height; one whose shape is not known yet
     /// (still read) stands as the narrowest.
     static func width(aspect: Double?, height: CGFloat) -> CGFloat {
         let from = FixedChoices.messagesTrayShortWidths, to = FixedChoices.messagesTrayWidths
-        let share = Double((height - short) / (tall - short))
+        let share = max(0, Double((height - short) / (tall - short)))
         let narrowest = from.lowerBound + (to.lowerBound - from.lowerBound) * share
         let widest = from.upperBound + (to.upperBound - from.upperBound) * share
         guard let aspect, aspect.isFinite, aspect > 0 else { return CGFloat(narrowest).rounded() }
@@ -1027,7 +1045,8 @@ final class ComposerAttachmentTray: UIView {
     private var shown: [UUID] = []
     private var tileHeight = ComposerTraySize.tall
     /// Room over the row, where a tile's × reaches past its corner.
-    private static let above: CGFloat = 8
+    fileprivate static let above: CGFloat = 8
+    fileprivate static let below: CGFloat = 4
     private lazy var rowHeight = row.heightAnchor.constraint(equalToConstant: CGFloat(FixedChoices.messagesTrayFile))
     private lazy var rowTop = row.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 4)
     private lazy var trayHeight = scroll.heightAnchor.constraint(equalToConstant: CGFloat(FixedChoices.messagesTrayFile) + 8)
@@ -1087,7 +1106,7 @@ final class ComposerAttachmentTray: UIView {
         guard rowHeight.constant != height || rowTop.constant != above else { return }
         rowHeight.constant = height
         rowTop.constant = above
-        trayHeight.constant = height + above + 4
+        trayHeight.constant = height + above + Self.below
     }
 
     /// The newest in view.

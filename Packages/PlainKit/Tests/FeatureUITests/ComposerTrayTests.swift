@@ -58,8 +58,36 @@ import UIKit
         func height(_ room: CGFloat) -> CGFloat { ComposerTraySize.height(room: room, line: 20.3) }
         #expect(height(426) == 112 && height(316) == 112)
         #expect(height(240) == 93)
-        #expect(height(150) == 72 && height(0) == 72)
+        #expect(height(150) == 72)
+        #expect((40..<56).contains(height(120)), "an iPhone 17 on its side: the field first")
+        #expect(height(0) == 40)
         #expect(ComposerTraySize.height(room: 316, line: 47.7) == 101, "larger text needs more of it for the chat")
+    }
+
+    /// On a phone on its side with the keyboard up: the field was half under the keyboard
+    /// (seen in pictures, 2026-12-23).
+    @Test func theFieldStaysInSight() async throws {
+        let (controller, window) = try await chat(room: 120)
+        defer { window.isHidden = true }
+        let foot = controller.composer.frame.maxY
+        controller.composer.addAttachments([draft(.video)])
+        for _ in 0..<2 { controller.view.setNeedsLayout(); controller.view.layoutIfNeeded() }
+        #expect(abs(controller.composer.frame.maxY - foot) < 1)
+        #expect(controller.composer.frame.minY >= controller.header.frame.maxY - 1, "and all of the tray is under the header")
+        controller.composer.text = "one\ntwo\nthree\nfour"
+        for _ in 0..<2 { controller.view.setNeedsLayout(); controller.view.layoutIfNeeded() }
+        #expect(abs(controller.composer.frame.maxY - foot) < 1, "a long draft too")
+    }
+
+    /// The places come up with the chat's move, never at once over the last picture.
+    @Test func theTrayFadesIn() async throws {
+        let (controller, window) = try await chat()
+        defer { window.isHidden = true }
+        controller.composer.addAttachments([draft(.video)])
+        let tray = try #require(all(controller.composer, "chat.composer.tray").first)
+        let comes = try #require(tray.layer.animation(forKey: ChatComposerView.trayComes) as? CABasicAnimation)
+        #expect(comes.fromValue as? Int == 0)
+        #expect(tray.alpha == 1)
     }
 
     /// Lines added to the draft take room from the chat, never from the tile.
@@ -79,7 +107,7 @@ import UIKit
     /// The × keeps its 44 pt, some of it past the corner, and never takes a tap on the play sign's
     /// middle, on any tile.
     @Test func theCrossStaysOffTheMiddle() async throws {
-        for room in [500, 240, 150] as [CGFloat] {
+        for room in [500, 240, 150, 120] as [CGFloat] {
             for aspect in [0.3, 0.5625, 1, 1.78, 4] {
                 let (controller, window) = try await chat(room: room)
                 defer { window.isHidden = true }
@@ -88,7 +116,7 @@ import UIKit
                 controller.view.layoutIfNeeded()
                 controller.view.layoutIfNeeded()
                 let tile = try #require(composer.trayTile(of: item.id)), cross = try #require(all(composer, "chat.composer.tray.remove").first)
-                #expect(room == 500 ? tile.bounds.height == 112 : room == 150 ? tile.bounds.height == 72 : (73..<112).contains(tile.bounds.height), "\(room), \(aspect): \(tile.bounds)")
+                #expect(room == 500 ? tile.bounds.height == 112 : room == 150 ? tile.bounds.height == 72 : room == 120 ? (40..<56).contains(tile.bounds.height) : (73..<112).contains(tile.bounds.height), "\(room), \(aspect): \(tile.bounds)")
                 #expect(cross.bounds.size == CGSize(width: 44, height: 44))
                 let frame = composer.convert(cross.bounds, from: cross), middle = composer.convert(CGPoint(x: tile.bounds.midX, y: tile.bounds.midY), from: tile)
                 #expect(!frame.contains(middle), "\(room), \(aspect): \(frame), \(middle)")

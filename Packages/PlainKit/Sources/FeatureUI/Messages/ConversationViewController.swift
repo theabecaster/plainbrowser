@@ -796,11 +796,16 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         (view as? ConversationRootView)?.readLast = composer
         let composerWidth = composer.widthAnchor.constraint(equalTo: view.widthAnchor)
         composerWidth.priority = .defaultHigh
+        // On a phone on its side with the keyboard up, the header and a tray leave the history no
+        // room. A list is never less than nothing high, and a required top pushed the composer
+        // under the keyboard: the list gives way, and the field stays in sight.
+        let listTop = collectionView.topAnchor.constraint(equalTo: header.bottomAnchor)
+        listTop.priority = .required - 1
         NSLayoutConstraint.activate([
             header.topAnchor.constraint(equalTo: view.topAnchor),
             header.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             header.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            collectionView.topAnchor.constraint(equalTo: header.bottomAnchor),
+            listTop,
             collectionView.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
             collectionView.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
             collectionView.bottomAnchor.constraint(equalTo: composer.topAnchor),

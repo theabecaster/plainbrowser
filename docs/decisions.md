@@ -21133,8 +21133,10 @@ access the x and play functions in that tile".
 - **The tile is 112 pt high in the picture's shape**, 84 to 150 pt wide, also with the keyboard up on
   an upright phone: that is when the owner looks at it. The closed Duo has 316 pt from the header to
   the keyboard (measured), so the full tile leaves the chat about 136 pt, three lines. With less room
-  the height follows it down to 72 pt, so that two messages stay readable above: a phone on its side,
-  the larger text sizes. Decided by that room, never by the device, and the draft's own lines are not
+  the height follows it down to 72 pt, so that two messages stay readable above: the larger text
+  sizes, a small window. A phone on its side with the keyboard up has 120 pt, less than a 72 pt tile and the
+  field need: there the tile goes down to 40 pt and the field stays whole. Before, the history list pushed
+  the field half under the keyboard, with the old 64 pt tray too. Decided by that room, never by the device, and the draft's own lines are not
   part of it, so typing never moves a tile.
 - **The ×'s 44 pt target reaches 7 pt past the tile's corner**, so on the smallest tile it still
   leaves the middle to Play.

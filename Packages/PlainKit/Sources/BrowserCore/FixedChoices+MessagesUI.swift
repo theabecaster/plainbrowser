@@ -298,6 +298,9 @@ extension FixedChoices {
     /// keeps the ×'s 44 pt target off the play sign's middle.
     public static let messagesTrayShortHeight = 72.0
     public static let messagesTrayShortWidths = 76.0...112.0
+    /// Lower still where the field would not fit under it: an iPhone 17 on its side has 120 pt from
+    /// the header to the keyboard (measured 2026-12-23). The ×'s disc and the play sign's still fit.
+    public static let messagesTrayLeast = 40.0
     /// Between the two the height follows the room from the header's foot to the composer's, less
     /// the field's row and two messages of one line: these points, and this many lines of text.
     /// The closed Duo upright has 316 pt with the keyboard up and keeps the full tile, with over

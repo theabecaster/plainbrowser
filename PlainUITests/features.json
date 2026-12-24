@@ -612,6 +612,7 @@
       ],
       "classes": [
         "SystemTests",
+        "CommandOverCoverTests",
         "PlainTests"
       ]
     },

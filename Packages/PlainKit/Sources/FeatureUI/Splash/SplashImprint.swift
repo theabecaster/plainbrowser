@@ -386,7 +386,7 @@ nonisolated enum SplashRise {
     /// How much larger the mark is at the top: it is nearer.
     static let scale = 1.08
     /// How much of that height the paper gives before it breaks.
-    static let strained = 0.3
+    static let strained = 0.4
 
     /// How high the mark stands: 0 on the paper, 1 at the top.
     static func height(at t: Double) -> Double {

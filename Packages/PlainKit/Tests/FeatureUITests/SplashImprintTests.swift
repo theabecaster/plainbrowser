@@ -243,7 +243,7 @@ import UniformTypeIdentifiers
     @Test func theMarkRisesOffThePaperOnce() {
         #expect(SplashRise.duration <= 0.61)
         let start = SplashRise.height(at: SplashRise.burst)
-        #expect(start < 0.35 && abs(SplashRise.height(at: SplashRise.burst - 1e-6) - start) < 0.001, "from where it strained to")
+        #expect(start < 0.45 && abs(SplashRise.height(at: SplashRise.burst - 1e-6) - start) < 0.001, "from where it strained to")
         let fine = stride(from: SplashRise.burst, through: SplashRise.duration + 0.05, by: 0.001).map { SplashRise.height(at: $0) }
         #expect(SplashRise.height(at: 0) == 0 && fine.last == 0 && SplashRise.height(at: SplashRise.duration) == 0)
         #expect(abs(fine.max()! - 1) < 0.001 && (1.06 ... 1.08).contains(SplashRise.scale))

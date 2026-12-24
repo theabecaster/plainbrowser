@@ -908,6 +908,18 @@ spans, and a stack every millisecond. Dev `ce52ba0a7` against the lane. Medians 
 | The card's picture at launch, main thread | 83.1, while the keyboard rises | 7.9, once it is up |
 | The card's picture for a new look, main thread | 86.7 (64.3-104.6), 5 draws | 7.5 (3.8-12.4), 5 draws |
 
+`scripts/perf-ab.sh`, simulator on test Mac 1, dev's code (`6e075c1c6`) against `16c07f7e4`, load 1.7-7.8:
+
+| | dev | new | Difference | 95% interval | Rounds | Verdict |
+|---|---|---|---|---|---|---|
+| Return to a free main thread (ms, not budgeted) | 39.5 | 32.9 | -6.5 (-16.5%) | -8.0 to -5.0 | 8 | better |
+| First frame (ms) | 449.1 | 448.1 | -13.1 (-2.9%) | -39.0 to +12.9 | 12 | inconclusive |
+| Search field ready (ms) | 261.4 | 261.9 | +1.7 (+0.7%) | -1.3 to +4.8 | 8 | same |
+| Address bar tap to keyboard at rest (ms) | 466.9 | 466.7 | -0.1 (-0.0%) | -2.8 to +2.6 | 8 | same |
+| New Tab to keyboard at rest (ms) | 469.8 | 470.0 | +0.6 (+0.1%) | -1.6 to +2.8 | 8 | same |
+| Memory with 10 tabs (MB) | 60.7 | 62.3 | +1.3 (+2.2%) | -0.4 to +3.0 | 10 | same |
+
+- The first frame's interval ends at +12.9, inside its margin of 22.5: not slower. It is wide the other way.
 - **The 0.3 s after Return was not seen.** One turn held the thread for 63 to 80 ms, all of it 89 to 114 ms
   in the first half second. The simulator on a busy Mac came up to 196.
 - **Where Return's turn went on dev:** the keyboard working over the field's new text 33 (only when it

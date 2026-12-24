@@ -235,6 +235,81 @@ import UniformTypeIdentifiers
         await pair.stop()
     }
 
+    /// AVError.operationInterrupted, which has no name on the Mac.
+    private static let interrupted = NSError(domain: AVFoundationErrorDomain, code: -11847)
+
+    /// iOS took the encoder away in the middle: the video is made again by itself and goes.
+    @Test func anInterruptedExportIsTriedAgain() async throws {
+        let pair = try await Pair.make()
+        let picks = Picks()
+        try await introduce(pair)
+        let tries = Mutex(0)
+        await pair.ana.engine.setPrepareVideoForTest { source, staging in
+            if tries.withLock({ $0 += 1; return $0 }) == 1 { throw Self.interrupted }
+            return try Self.prepared(source, in: staging)
+        }
+        let id = await send([OutgoingAttachment(kind: .video, file: picks.file("clip.mov", bytes: 90_000))], from: pair.ana, in: pair.conversation)
+        try await eventually("Ben's video is here", seconds: 30) {
+            Self.media(await self.item(id, on: pair.ben, in: pair.conversation)).first?.state == .ready
+        }
+        #expect(tries.withLock { $0 } == 2)
+        #expect(await item(id, on: pair.ana, in: pair.conversation)?.delivery != .failed)
+        await pair.stop()
+    }
+
+    /// Interrupted every time: "Not Delivered", the video kept, and Retry sends it.
+    @Test func anExportInterruptedForGoodCanBeRetried() async throws {
+        let pair = try await Pair.make()
+        let picks = Picks()
+        try await introduce(pair)
+        let works = Mutex(false)
+        await pair.ana.engine.setPrepareVideoForTest { source, staging in
+            guard works.withLock({ $0 }) else { throw Self.interrupted }
+            return try Self.prepared(source, in: staging)
+        }
+        let id = await send([OutgoingAttachment(kind: .video, file: picks.file("clip.mov", bytes: 90_000))], from: pair.ana, in: pair.conversation)
+        try await eventually("Not Delivered", seconds: 30) { await self.item(id, on: pair.ana, in: pair.conversation)?.delivery == .failed }
+        works.withLock { $0 = true }
+        await pair.ana.engine.retry(messageID: id, conversationID: pair.conversation)
+        try await eventually("sent after Retry", seconds: 30) {
+            Self.media(await self.item(id, on: pair.ben, in: pair.conversation)).first?.state == .ready
+        }
+        await pair.stop()
+    }
+
+    /// The × while a video is being made smaller: that work stops, and nothing is sent or left.
+    @Test func cancelStopsTheExport() async throws {
+        let pair = try await Pair.make()
+        let picks = Picks()
+        try await introduce(pair)
+        let (events, tell) = AsyncStream.makeStream(of: String.self)
+        await pair.ana.engine.setPrepareVideoForTest { _, _ in
+            tell.yield("started")
+            // A stream with nothing in it ends only when its reader is cancelled.
+            let (never, open) = AsyncStream.makeStream(of: Void.self)
+            for await _ in never {}
+            withExtendedLifetime(open) {}
+            tell.yield("stopped")
+            throw CancellationError()
+        }
+        let id = await send([OutgoingAttachment(kind: .video, file: picks.file("clip.mov", bytes: 90_000))], from: pair.ana, in: pair.conversation)
+        var heard = events.makeAsyncIterator()
+        #expect(await heard.next() == "started")
+        await pair.ana.engine.deleteLocally(messageID: id, conversationID: pair.conversation)
+        #expect(await heard.next() == "stopped")
+        #expect(await item(id, on: pair.ana, in: pair.conversation) == nil)
+        #expect(await pair.server.reservedKinds.isEmpty)
+        let store = try #require(await pair.ana.engine.store)
+        #expect(try await store.read { db in try Int.fetchOne(db, sql: "SELECT count(*) FROM attachment") } == 0)
+        await pair.stop()
+    }
+
+    private static func prepared(_ source: URL, in staging: URL) throws -> MediaPreparer.Prepared {
+        let out = staging.appending(path: MediaPreparer.name("mp4"))
+        try FileManager.default.copyItem(at: source, to: out)
+        return MediaPreparer.Prepared(file: out, mimeType: "video/mp4", width: 640, height: 360, durationMs: 2_000, thumb: nil, byteSize: MediaPreparer.size(of: out))
+    }
+
     @Test func cancelStopsTheUpload() async throws {
         let pair = try await Pair.make()
         let picks = Picks()

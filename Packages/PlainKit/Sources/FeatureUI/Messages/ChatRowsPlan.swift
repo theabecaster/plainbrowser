@@ -36,6 +36,8 @@ nonisolated struct ChatRowsPlan: @unchecked Sendable {
     var seenMoved = false
     /// `.same`: a key change accepted or a request's wait over: the rows close up in a glide.
     var settles = false
+    /// "Sent" (or "Not sent") came under an own message that had no line: the chat makes its room.
+    var lineArrives = false
     /// Messages that came in below the first row that stayed: how many, the newest, and the
     /// newest of the user's own among them.
     var freshCount = 0
@@ -151,6 +153,7 @@ nonisolated struct ChatRowsPlan: @unchecked Sendable {
                 let footerMoved = (a.footerBar == nil) != (b.footerBar == nil) || a.footerText != b.footerText
                 if a.height != b.height || a.cover != b.cover || seen || footerMoved { plan.changedInPlace.append(i) }
                 if seen { plan.seenMoved = true }
+                if a.footer == nil, b.footer != nil, case .bubble(_, let bubble) = b.row, bubble.message.isOwn { plan.lineArrives = true }
                 if (a.keyChange?.isPending == true && b.keyChange?.isPending == false) || (a.footerWaits && !b.footerWaits) {
                     plan.settles = true
                 }

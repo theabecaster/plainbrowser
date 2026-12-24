@@ -1191,6 +1191,9 @@ actor MessagesEngine: MessagesBackend {
     /// Tests only: called when a download that reached decryption finishes (after post-decryption handling).
     var decryptAfterFinishForTest: (@Sendable () -> Void)?
     func setDecryptAfterFinishForTest(_ hook: (@Sendable () -> Void)?) { decryptAfterFinishForTest = hook }
+    /// Tests only: stands in for `MediaPreparer.prepareVideo` (source, staging folder).
+    var prepareVideoForTest: (@Sendable (URL, URL) async throws -> MediaPreparer.Prepared)? // test seam
+    func setPrepareVideoForTest(_ work: (@Sendable (URL, URL) async throws -> MediaPreparer.Prepared)?) { prepareVideoForTest = work } // test seam
     /// Tests only: called inside `MediaPreparer.preparePhoto` after decoding pixels and before creating its destination.
     var prepareBeforeCreateHook: (@Sendable () -> Void)? // test seam
     func setPrepareBeforeCreateHook(_ hook: (@Sendable () -> Void)?) { prepareBeforeCreateHook = hook } // test seam

@@ -95,6 +95,11 @@ public enum FixedChoices {
     /// the bar shows the load. Until 2026-12-16 the picture simply went at this point, often to a
     /// white page (fix-relaunch-white).
     public static let launchPictureMaxHold: Duration = .seconds(3)
+    /// The longest a picked card's face stays over its page while the page has drawn nothing (a
+    /// tab that was asleep). The launch picture waits on, eased back; a pick is a page the person
+    /// asked for a moment ago, so past the first moments its own state is the answer, blank or
+    /// not. 3 s, as `launchPictureMaxHold`: the same moment a held picture stops passing for the page.
+    public static let cardFaceMaxHold: Duration = .seconds(3)
     /// Content-rule compiles after the priority list (a first install, a format change) wait
     /// until no touch came for this long (`MainThreadQuiet`): WebKit parses each list on the main
     /// thread for 6 to 40 ms (simulator), two to five frames at 120 Hz. One second covers a tap,

@@ -157,8 +157,8 @@ Every text field lays out on every screen Plain supports with the keyboard up
   and never says only "Link". A person's or a page's own address (a profile, not a post) shows its picture as a small square beside the words. Words that only repeat the first line are left out. In the composer the card's row shows as soon as a link settles,
   with a spinner where the picture goes; Send waits for it 1.5 s at most.
 - **Photos, videos and files in Messages (2026-12-07, owner: "should feel native to our app").**
-  + leads the composer's field (Photos, Camera, Files); what is picked waits in a tray above the
-  field and goes with the text as its caption. A photo or a video pasted into the field (or, on
+  + leads the composer's field (Photos, Camera, Files); what is picked has its place in a tray above the
+  field at once, with the sending bar at its foot while it is read, and goes with the text as its caption. A photo or a video pasted into the field (or, on
   an iPad, dragged onto the composer) joins the same tray, with no words of its own. One photo is a rounded bubble at its own shape; two
   or more stack as cards (Messages since iOS 17) that a sideways swipe goes through and a tap
   opens as a grid. A tap on a photo zooms it out of its bubble into the viewer (ui-motion §4.1),

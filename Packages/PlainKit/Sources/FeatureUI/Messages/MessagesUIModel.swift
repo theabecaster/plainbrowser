@@ -312,11 +312,14 @@ nonisolated public struct ChatAttachmentDraft: Identifiable, Hashable, Sendable 
     public var aspect: Double?
     public var durationSeconds: Double?
     public var byteSize: Int64
+    /// Only its place in the tray so far: `file` is not there yet.
+    public var isReading: Bool
 
     public init(
         id: UUID = UUID(), kind: Kind, file: URL, name: String, typeIdentifier: String? = nil, thumb: Data? = nil, aspect: Double? = nil,
-        durationSeconds: Double? = nil, byteSize: Int64 = 0
+        durationSeconds: Double? = nil, byteSize: Int64 = 0, isReading: Bool = false
     ) {
+        self.isReading = isReading
         self.id = id
         self.kind = kind
         self.file = file

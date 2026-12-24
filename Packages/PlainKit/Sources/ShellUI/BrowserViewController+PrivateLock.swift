@@ -68,8 +68,14 @@ final class PrivateLockUIState: Observable {
 }
 
 /// Holds the shield; the status bar reads light on its Pine.
-private final class PrivateShieldController: UIViewController {
+final class PrivateShieldController: UIViewController {
     let shield: PrivateShield
+    /// What the shield leaves for, from the start of its fade: the clock is that screen's from then
+    /// on. The system picks a clock's color from what is under it, but not again when a window with
+    /// a color of its own goes: the clock stayed white on a light page.
+    weak var leavesFor: UIViewController? {
+        didSet { setNeedsStatusBarAppearanceUpdate() }
+    }
     init(shield: PrivateShield) {
         self.shield = shield
         super.init(nibName: nil, bundle: nil)
@@ -79,7 +85,7 @@ private final class PrivateShieldController: UIViewController {
     required init?(coder: NSCoder) { fatalError() }
 
     override func loadView() { view = shield }
-    override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
+    override var preferredStatusBarStyle: UIStatusBarStyle { leavesFor?.preferredStatusBarStyle ?? .lightContent }
 }
 
 extension BrowserViewController {
@@ -344,6 +350,7 @@ extension BrowserViewController {
         privateLockUI.shield = nil
         privateLockUI.window = nil
         if window.isKeyWindow { privateLockUI.browserWindow?.makeKey() }
+        (window.rootViewController as? PrivateShieldController)?.leavesFor = self
         let clearCover = { [weak self] in
             guard let coveredScene else { return }
             if let self {
@@ -362,12 +369,25 @@ extension BrowserViewController {
             clearCover()
             return
         }
-        // The private tabs come back where they were: the shield fades, nothing moves.
         shield.isUserInteractionEnabled = false
-        Motion.animate(Motion.privateUncover, changes: { shield.alpha = 0 }, completion: Motion.ensured(within: Motion.privateUncoverDuration) {
+        let leave = {
             window.isHidden = true
             clearCover()
-        })
+        }
+        // Reduce Motion: the shield is gone at once, and its clear window stays as long as the fade
+        // would take, out of touch. Without it the system had no time to see the page and kept the
+        // wrong color for the clock.
+        guard !Motion.prefersCrossfade else {
+            UIView.performWithoutAnimation { shield.alpha = 0 }
+            window.isUserInteractionEnabled = false
+            DispatchQueue.main.asyncAfter(deadline: .now() + Motion.privateUncoverDuration) { leave() }
+            return
+        }
+        // The private tabs come back where they were: the shield fades, nothing moves.
+        Motion.animate(
+            Motion.privateUncover, changes: { shield.alpha = 0 },
+            completion: Motion.ensured(within: Motion.privateUncoverDuration) { leave() }
+        )
     }
 
     /// The locked screen's Unlock: Face ID, Touch ID or Optic ID, else the passcode.

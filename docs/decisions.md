@@ -20889,20 +20889,38 @@ A chat opened many times stayed unread until Plain was opened again (owner, 2026
 - **Covered is not left** (2026-12-23): under a post that fills the window the chat reads nothing and lets
   its notices through (`isCovered`), but the visit goes on: hidden messages shown stay shown until the
   chat is left, and the draft stays. Beside a post, in the side pane, the chat is on screen as before.
+- **A reply from a notification reads up to the message it answers** (2026-12-23), from the moment the reply
+  is stored, sent or not. What came after it stays unread, and so does a chat marked unread by hand
+  while more waits.
+  The message is found by its id in this phone's own store, in this chat and from the sender the
+  notification extension verified, and its place is the one stored there. The place in the notification is
+  never used: a rebuilt row takes it from the sender, who could make unseen messages count as read.
+  So a reply reads nothing when Plain does not have the message yet, or when its row names none
+  ("New message", a reaction, a row rebuilt after an unsend, a row from an earlier build): it stays unread
+  until the chat is opened. A chat read this way in the background keeps its other rows until Plain has
+  caught up: one may be of a newer message this phone has not read from the server.
+  Two limits are accepted. The server's own word on what is read is trusted, in a push as in the
+  event stream. And a row left from a chat deleted since names its message by id alone: if that id is
+  used again, a reply to the old row reads up to the new message.
 - **A window's return counts by its scene,** also while a fold has the chat in no window.
 - Tests: `OnScreenReadTests`, `MessagesReadingTests`, `ChatOnScreenTests` (the real app, folded).
 
 ## A tab opens with its card's own face (2026-12-23, switcher-card-face)
 
 A card with no picture shows the site's icon, title and host. Picked, it turned into an empty white
-sheet for the zoom.
+sheet for the zoom, and a tab that had been asleep stayed white until its page drew.
 
 - **One face.** `SiteFaceView` draws it for the card and for the zoom, so the two cannot differ.
+- **Held until the page draws.** Over a page that was asleep, the face stays after the landing and
+  leaves at the page's first paint (`CardFaceHold`, built on the launch picture's `PictureHold`).
+  The page loads under it from the first moment: the face delays nothing.
+- **Never in the way.** The face goes at the first touch, and after `FixedChoices.cardFaceMaxHold`
+  for a page that never paints.
 - **The backdrop leaves late.** A tap set the backdrop's end value inside the zoom's spring, so the
   page showed through as a gray second copy. It has its own token now
   (`Motion.galleryBackdropLeave`).
 - Rejected: a snapshot of the card, which blurs when it grows to the page's size.
-- Open: a tab that was asleep still lands blank until its page draws (`docs/polish-backlog.md`).
+- Open: a split of two sleeping pages still lands blank (`docs/polish-backlog.md`).
 
 ## One circle for every button that turns on (2026-12-22, on-circle)
 
@@ -21112,3 +21130,28 @@ and to decide on data. The lead chose B2 (docs/research/duo-bar-composition.md h
   smaller where the private mark leaves them short (`FixedChoices.topBarPlaceholderMinScale`).
 - **The toast** over the open search needs no shift now: the sheet's middle is the page's.
 - Tests: `TopBarPairsTests`, `DuoLayoutTests`.
+
+
+## Picking a photo or a video, and long videos (2026-12-23, media-send-feel, part B)
+
+The first half of the same complaint: "from when I picked it". A pick showed nothing until its last
+item was read, and a video over about eight minutes was prepared for minutes and then refused.
+
+- **Every item has its place in the tray in the same step as the pick,** in the order picked. Each is
+  read on its own, with the sending bar at its foot, and its picture is ready before it shows.
+- **Send tapped while an item is still read counts.** The message goes when the last item is here,
+  because its bubble must arrive in its final shape and an item not read has none. Send stays lit and
+  held in, and VoiceOver says "Waiting to send".
+- **Any change ends that wait and lights Send again:** typing, an item added, taken off or failed, a
+  reply begun or ended, and leaving the chat, from the moment it begins to slide away. Nothing goes later
+  from a chat the person left. Who heard "Waiting to send" hears "Not sent".
+- **Nothing shows for the first 250 ms** (`messagesReadingLookDelay`; a 12 MP photo on the phone took 90 to 200 ms, and a bar at 100 ms flickered): a photo on the phone is mostly
+  here sooner, and a look that comes and goes is a flicker.
+- **A long video's size and bitrate come from its length** (`VideoFit`). The system's exporter does not
+  keep to a limit: asked for 99 MB, eight minutes came out at 111. Most videos still go at 720p.
+- **A video that can't fit, past about 14 minutes, is refused at the pick** with the line for files.
+  One already under the limit is never refused for its length.
+- **An export iOS interrupted is tried again,** then "Not Delivered" with Retry. Only a finished file over
+  the limit, or a length no size fits, is too large. A cancelled message stops its export.
+- **Not chosen:** a bubble in a guessed shape while an item is read. It would jump, and the message
+  would be lost if iOS closed Plain meanwhile.

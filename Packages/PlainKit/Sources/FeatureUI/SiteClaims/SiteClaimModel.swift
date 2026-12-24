@@ -246,7 +246,9 @@ nonisolated enum SiteClaimWording {
     }
 
     /// What Send to Someone shares. It names no account.
-    static func message(host: String, record: SiteClaim.Record, by end: Date?) -> String {
+    static func message(
+        host: String, record: SiteClaim.Record, by end: Date?, language: String? = FixedChoices.appLanguage
+    ) -> String {
         var lines = [
             String(localized: "Please add this DNS record for \(host)."),
             String(localized: "Type: \(record.type)"),
@@ -255,7 +257,7 @@ nonisolated enum SiteClaimWording {
         ]
         lines.append(end.map { String(localized: "Add it by \(day($0)). It lets me manage \(host)'s comments in the Plain browser.") }
             ?? String(localized: "It lets me manage \(host)'s comments in the Plain browser."))
-        lines.append("https://plainbrowser.com/site")
+        lines.append(FixedChoices.sitePageURL(language: language).absoluteString)
         return lines.joined(separator: "\n")
     }
 }

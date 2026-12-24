@@ -25,11 +25,6 @@ New items go under "Open" or "New".
 
 ## New
 
-### Tab switcher zoom (2026-12-22, switcher-card-face)
-
-- **A split picked while both its pages sleep** still lands on blank pages until they paint: the held
-  face (`CardFaceHold`) covers one page, not a split's two halves.
-
 ### Motion (2026-12-21, motion-audit)
 
 - **One still frame after a release:** a page let go in a swipe stands still for one frame (8 ms at

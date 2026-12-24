@@ -20967,7 +20967,9 @@ sheet for the zoom, and a tab that had been asleep stayed white until its page d
   page showed through as a gray second copy. It has its own token now
   (`Motion.galleryBackdropLeave`).
 - Rejected: a snapshot of the card, which blurs when it grows to the page's size.
-- Open: a split of two sleeping pages still lands blank (`docs/polish-backlog.md`).
+- **A split's halves each hold their own** (2026-12-24, lost-doors): until then a split of two
+  sleeping pages landed blank. Each half's face leaves at its own page's paint, and stays while the
+  other half takes the focus.
 
 ## One circle for every button that turns on (2026-12-22, on-circle)
 

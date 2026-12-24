@@ -101,7 +101,8 @@ final class StartRelief {
             art[part] = own
         }
         let look = scene.look, scale = scene.scale, key = scene.key
-        let task = Task { [weak self, art] in
+        // Below the launch's own work and what the person asks for: nothing waits for these pictures.
+        let task = Task(priority: .utility) { [weak self, art] in
             let pictures = await Self.make(art, look: look, scale: scale)
             guard !Task.isCancelled, let self, self.making[kind]?.key == key else { return }
             self.making[kind] = nil

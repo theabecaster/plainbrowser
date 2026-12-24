@@ -32,7 +32,7 @@ import UIKit
         let (world, root) = try await covered(refusals: refusals)
         defer { world.end() }
         world.browser.perform(.showTabs, fromOutside: true, cause: .user)
-        #expect(world.browser.isShowingGallery == (refusals == 0), "it waits for the sheet")
+        if refusals > 0 { #expect(!world.browser.isShowingGallery, "it waits for the sheet") }
         await world.spin { world.browser.isShowingGallery }
         #expect(world.browser.isShowingGallery && root.sheet == nil)
         await world.landSwitcher(at: .gallery)

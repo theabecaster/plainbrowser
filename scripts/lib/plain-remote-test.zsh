@@ -37,6 +37,8 @@ for d in ${T:h}/plain-remote-test.*(N/); do
   [[ -n $(find $d -maxdepth 0 -mmin +10 2>/dev/null) ]] || continue
   chmod -R u+w $d 2>/dev/null; rm -rf $d
 done
+# Every loop a test starts ends with $T/stop, and with $T itself: the folder may go before a loop
+# nobody waits for looks again.
 pids=() holds=()
 fails=0 checks=0 current=""
 
@@ -191,7 +193,7 @@ job() {
     case $1 in QUEUE=*) q=${1#QUEUE=} ;; DIR=*) d=${1#DIR=} ;; PRE=*) pre=${1#PRE=} ;; BG=*) bg="sleep 300 & echo \$! >$T/child.$name; echo \$\$ >$T/cmdpid.$name; "
       [[ $1 == BG=2 ]] && bg="perl -e '\$SIG{TERM} = \"IGNORE\"; setpgrp(0, 0); sleep 300' & echo \$! >$T/child.$name; echo \$\$ >$T/cmdpid.$name; " ;; esac; shift
   done
-  local cmd="$bg echo start:$name >>$T/events; while [ ! -e $T/go.$name ] && [ ! -e $T/stop ]; do sleep 0.1; done; echo end:$name >>$T/events; $pre; exit \$(cat $T/exit.$name 2>/dev/null || echo 0)"
+  local cmd="$bg echo start:$name >>$T/events; while [ ! -e $T/go.$name ] && [ ! -e $T/stop ] && [ -d $T ]; do sleep 0.1; done; echo end:$name >>$T/events; $pre; exit \$(cat $T/exit.$name 2>/dev/null || echo 0)"
   # wait also returns (145, SIGSTOP) when the job is stopped (stopped_waiter): then its status at its end.
   ( cd $d && env "$@" zsh $q $h ${name%%+*} $cmd >$T/out.$name 2>&1 & local p=$! r; print $p >$T/pid.$name
     wait $p; r=$?; while kill -0 $p 2>/dev/null; do sleep 0.1; done; (( r == 145 )) && { wait $p; r=$?; }; print $r >$T/rc.$name ) &
@@ -201,7 +203,7 @@ job() {
 go() { local n; for n; do touch $T/go.$n; done; }
 # hold <host> <lock>: takes a slot's lock directly (as a running job would) until free <host> <lock>.
 hold() {
-  /usr/bin/lockf -k $T/hosts/$1/tmp/$2 /bin/sh -c "while [ ! -e $T/free.$1-$2 ] && [ ! -e $T/stop ]; do sleep 0.1; done" &
+  /usr/bin/lockf -k $T/hosts/$1/tmp/$2 /bin/sh -c "while [ ! -e $T/free.$1-$2 ] && [ ! -e $T/stop ] && [ -d $T ]; do sleep 0.1; done" &
   pids+=($!); : >$T/hold.$1-$2
   wait_for "! /usr/bin/lockf -s -t 0 -k $T/hosts/$1/tmp/$2 true" 30 || bad "hold $1 $2"
 }
@@ -356,10 +358,10 @@ test_hung_host() {
 test_undercount() {
   local q=$T/hosts/fake1/tmp/plain-queue a=1.1000.1.$one.a b=1.1001.1.$one.b toucher
   mkdir -p $q; : >$q/$a; : >$q/$b
-  ( while [ ! -e $T/b-dead ] && [ ! -e $T/stop ]; do touch $q/$b; sleep 0.5; done ) &
+  ( while [ ! -e $T/b-dead ] && [ ! -e $T/stop ] && [ -d $T ]; do touch $q/$b; sleep 0.5; done ) &
   toucher=$!; pids+=($toucher)
   export PLAIN_REMOTE_GATE_HOOK="[ -e $T/hooked ] && exit 0; : >$T/hooked; : >$T/hold.fake1-plain-sim-1.lock
-    /usr/bin/lockf -k $T/hosts/fake1/tmp/plain-sim-1.lock /bin/sh -c 'while [ ! -e $T/free.fake1-plain-sim-1.lock ] && [ ! -e $T/stop ]; do sleep 0.1; done' </dev/null >/dev/null 2>&1 &
+    /usr/bin/lockf -k $T/hosts/fake1/tmp/plain-sim-1.lock /bin/sh -c 'while [ ! -e $T/free.fake1-plain-sim-1.lock ] && [ ! -e $T/stop ] && [ -d $T ]; do sleep 0.1; done' </dev/null >/dev/null 2>&1 &
     while /usr/bin/lockf -s -t 0 -k $T/hosts/fake1/tmp/plain-sim-1.lock true; do sleep 0.05; done; rm -f $q/$a"
   go c
   job c mac1
@@ -377,7 +379,7 @@ test_late_older() {
   local q=$T/hosts/fake1/tmp/plain-queue b=1.1000.1.$one.older toucher
   hold fake1 plain-sim-2.lock
   export PLAIN_REMOTE_GATE_HOOK="[ \"\$1\" = go ] || exit 0; [ -e $T/hooked ] && exit 0; : >$T/hooked; mkdir -p $q; : >$q/$b"
-  ( while [ ! -e $T/b-dead ] && [ ! -e $T/stop ]; do [ -e $T/hooked ] && touch $q/$b; sleep 0.5; done ) &
+  ( while [ ! -e $T/b-dead ] && [ ! -e $T/stop ] && [ -d $T ]; do [ -e $T/hooked ] && touch $q/$b; sleep 0.5; done ) &
   toucher=$!; pids+=($toucher)
   go lo
   job lo mac1
@@ -437,7 +439,7 @@ test_late_older_whole() {
   export PLAIN_SIM_SLOTS="mac2=1"
   local q=$T/hosts/fake2/tmp/plain-queue b=1.1000.1.$one.older toucher
   export PLAIN_REMOTE_GATE_HOOK="[ \"\$1\" = go ] || exit 0; [ -e $T/hooked ] && exit 0; : >$T/hooked; mkdir -p $q; : >$q/$b"
-  ( while [ ! -e $T/b-dead ] && [ ! -e $T/stop ]; do [ -e $T/hooked ] && touch $q/$b; sleep 0.5; done ) &
+  ( while [ ! -e $T/b-dead ] && [ ! -e $T/stop ] && [ -d $T ]; do [ -e $T/hooked ] && touch $q/$b; sleep 0.5; done ) &
   toucher=$!; pids+=($toucher)
   go lw
   job lw mac2 PLAIN_REMOTE_SLOTS=2

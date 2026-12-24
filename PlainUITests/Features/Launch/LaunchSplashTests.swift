@@ -173,17 +173,22 @@ final class LaunchSplashTests: XCTestCase {
         XCTAssertTrue(app.keyboards.firstMatch.waitFor(timeout: 10), "the keyboard did not come once the splash ended")
     }
 
-    /// A touch while the mark comes up out of the paper ends the splash at once, before any fold.
-    func testATouchDuringTheImprintEndsIt() {
-        // The relief is kept from one start to the next: a debug build takes most of a second to make it.
+    /// The relief is kept from one start to the next: a debug build takes most of a second to make it, too
+    /// late for the first one's first frame.
+    private func keepThePictures() {
         var app = launch(["-PlainTestStore", "-PlainResetStore"], splash: false)
         XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 5))
         app.terminate()
         app = launch(["-PlainTestStore"])
         _ = ending(app)
         app.terminate()
+    }
+
+    /// A touch while the mark comes up out of the paper ends the splash at once, before any fold.
+    func testATouchDuringTheImprintEndsIt() {
+        keepThePictures()
         // Twenty times slower: the rise starts 0.2 s after the first frame and lasts 12 s.
-        app = launch(["-PlainTestStore", "-PlainSplashSlow", "20"])
+        let app = launch(["-PlainTestStore", "-PlainSplashSlow", "20"])
         // Nothing on screen marks the rise's start.
         pause(1)
         app.tapInWindow(CGVector(dx: 0.5, dy: 0.5))
@@ -197,9 +202,10 @@ final class LaunchSplashTests: XCTestCase {
     /// A touch while the corner turns over ends the splash at once, as it does the dive: the app
     /// underneath is untouched and the keyboard comes.
     func testATouchDuringTheFoldEndsIt() {
+        keepThePictures()
         // Ten times slower: the mark rises for 6 s, then the turn lasts 3.6 s, then a 1 s beat
         // before the dive.
-        let app = launch(["-PlainSplashSlow", "10"])
+        let app = launch(["-PlainTestStore", "-PlainSplashSlow", "10"])
         // The turn has begun (it is chosen just before it starts); nothing on screen marks it.
         pause(7)
         XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "plainLaunchSplash").firstMatch.exists, "the splash ended by itself")

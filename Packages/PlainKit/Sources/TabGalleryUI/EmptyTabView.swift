@@ -711,6 +711,7 @@ extension EmptyTabView {
     /// with another start, the last one counts.
     public func sink(at start: TimeInterval) {
         guard isImprinted else { return }
+        guard !isHidden else { return sinkAtOnce() }
         // A start screen just made has been felt twice; its going under is the sheet's. Asked under
         // before it was all there (a key), what it has not said yet is off.
         if isMaking, let madeFelt, start < madeFelt { reliefHaptics.cancel() }

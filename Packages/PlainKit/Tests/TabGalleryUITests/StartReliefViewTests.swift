@@ -162,6 +162,8 @@ import UIKit
         #expect(felt.map(\.name) == ["startMade"])
         #expect(felt.first?.taps.map(\.style) == [.soft, .light])
         #expect(felt.allSatisfy { $0.keepsLimits() })
+        // Its window going, as the test ends, does cancel.
+        view.imprintFigures = nil
     }
 
     /// A key at once: the taps of a start screen that never came up are off.

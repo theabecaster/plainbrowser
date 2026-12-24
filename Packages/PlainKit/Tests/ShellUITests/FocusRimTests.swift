@@ -24,7 +24,7 @@ import UIKit
         let start = CACurrentMediaTime() + 0.05
         rim.grow(at: start)
         let growth = try #require(rim.veil.animation(forKey: FocusRim.growthKey) as? CABasicAnimation)
-        #expect(growth.duration >= 0.35 && growth.duration <= 0.45, "long enough to follow")
+        #expect(growth.duration >= 0.45 && growth.duration <= 0.65, "long enough to follow: its soft ends are not seen")
         #expect(rim.layer.mask === rim.veil && rim.alpha == 1)
         #expect(rim.veil.position.x == origin * 360, "its middle stays under the finger")
         let reach = rim.veil.bounds.width / 2

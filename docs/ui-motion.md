@@ -268,7 +268,7 @@ at the smallest), always 4 pt or more inside the field's edge, and the glyphs ar
 
 **Opening the field, what takes another's place comes once it is gone** (`SearchSheetGeometry`): the
 site's name fades out and then the address fades in, and under a top bar the bar's buttons fade out
-and then Cancel fades in. Its border runs from the finger to both ends in 0.45 s, its own time
+and then Cancel fades in. Its border runs from the finger to both ends in 0.58 s, its own time
 (`FocusRim`, `Motion.fieldBorder`). Closing runs the bar and Cancel backwards, the border fades and is
 gone after about 130 ms, and the site's name is back at once. The glass is never scaled: its ends are round at
 every step.

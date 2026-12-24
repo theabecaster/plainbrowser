@@ -21027,7 +21027,7 @@ round the field, a soft bloom, and a glint running along the border.
 - **The bloom.** It comes out of the place touched, softly, to both ends. The drawn line's open gap
   catches the eye every time, and the glint is a hard white bar on dark. This is seen many times a day,
   so the quiet one wins. No loop, no haptic, and at rest it is the same plain stroke as before.
-- **It runs in its own time, 0.45 s** (owner, 2026-12-23, on build b150: "I don't see the border doing
+- **It runs in its own time, 0.58 s, of which about 0.36 s are seen** (owner, 2026-12-23, on build b150: "I don't see the border doing
   anything different"). Tied to the sheet it was whole in about 100 ms, before the eye found it. Now
   it starts with the field and arrives after it. Typing waits for nothing.
 - **Closing, it fades and is gone after about 130 ms.** Run backwards it left two short ticks at the finger's

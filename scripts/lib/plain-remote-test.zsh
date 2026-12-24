@@ -773,6 +773,7 @@ test_host_down() {
   go dn
   job dn auto:mac1
   check "the job runs here while a test Mac is down" wait_for "finished dn && [[ \$(rc_of dn) == 0 ]]" 40
+  check "in this Mac's slot" grep -q 'ran on local' $T/out.dn
   check "no ticket left on the hosts that answer" eval "[[ \$(tickets local)\$(tickets fake1) == 00 ]]"
 }
 

@@ -57,7 +57,8 @@ From `git diff dev...HEAD` plus uncommitted and untracked files:
 - **Nothing.** Docs, scripts, tools and CI files select nothing (Plain Team's retrieval gate is the
   one exception: a change in `tools/plain-friends/` or `docs/help/` runs it, "Plain Team's eval"). A change to the job queue
   (`scripts/lib/plain-remote.zsh`) runs its own tests with `scripts/check.sh --lint`
-  (`scripts/lib/plain-remote-test.zsh`: fake hosts in a temp folder, no test Mac, no real slot).
+  (`scripts/lib/plain-remote-test.zsh`: fake hosts in a temp folder, no test Mac, no real slot; its
+  tests run 12 at a time, about 40 s on a test Mac).
 
 ## Waiting in the queue
 

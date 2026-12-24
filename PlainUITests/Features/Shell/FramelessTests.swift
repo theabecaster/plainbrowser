@@ -19,7 +19,11 @@ final class FramelessTests: XCTestCase {
 
     private func barShows(_ app: XCUIApplication) -> Bool {
         let pill = app.buttons["addressPill"].firstMatch
-        return pill.exists && pill.isHittable
+        guard pill.exists else { return false }
+        // On its way off the screen it has no point to tap, and asking for one fails the test.
+        let frame = pill.frame
+        guard app.windows.firstMatch.frame.contains(CGPoint(x: frame.midX, y: frame.midY)) else { return false }
+        return pill.isHittable
     }
 
     private func tapEdge(_ app: XCUIApplication) {
@@ -38,9 +42,9 @@ final class FramelessTests: XCTestCase {
     }
 
     /// The first paragraph with its top on screen, and where.
-    private func readingLine(_ app: XCUIApplication) -> (label: String, y: CGFloat)? {
+    private func readingLine(_ app: XCUIApplication, below top: CGFloat = 200) -> (label: String, y: CGFloat)? {
         app.webViews.firstMatch.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Paragraph'"))
-            .allElementsBoundByIndex.prefix(60).map { (label: $0.label, y: $0.frame.minY) }.first { $0.y > 200 }
+            .allElementsBoundByIndex.prefix(60).map { (label: $0.label, y: $0.frame.minY) }.first { $0.y > top }
     }
 
     /// The paragraph by its start: a query takes no more than 128 characters.
@@ -79,7 +83,8 @@ final class FramelessTests: XCTestCase {
         shot("top")
         page.swipeUp(velocity: .slow)
         pause(1.5)
-        let before = try XCTUnwrap(readingLine(app))
+        // The topmost one: each paragraph above another adds its own new lines to that one's way.
+        let before = try XCTUnwrap(readingLine(app, below: 40))
         let width = page.frame.width
         tapEdge(app)
         XCTAssertTrue(waitUntil(timeout: 3) { self.barShows(app) }, "a tap on the bottom edge brings the bar back")
@@ -88,14 +93,14 @@ final class FramelessTests: XCTestCase {
         let after = line(before.label, in: app).frame.minY
         // Where the page gives a column back (the Duo's outer screen) its lines wrap again: the line
         // read stays on screen near its place. Elsewhere nothing moves.
-        let accuracy: CGFloat = abs(page.frame.width - width) > 1 ? 60 : 1
+        let accuracy: CGFloat = abs(page.frame.width - width) > 1 ? 35 : 1
         XCTAssertEqual(after, before.y, accuracy: accuracy, "the lines being read stay where they were")
     }
 
     /// Only a clean tap on the bottom edge is the way back: a scroll that begins there, a long press
     /// and a swipe along it leave Plain frameless, and one tap after them brings the bar back.
     func testOnlyATapOnTheEdgeComesBack() throws {
-        let app = try launch()
+        let app = try launch("/long", heading: "Long Read", ["-PlainTestHardwareKeyboard"])
         enter(app)
         pause(1.5)
         let window = app.windows.firstMatch
@@ -120,8 +125,8 @@ final class FramelessTests: XCTestCase {
         edge(0.4).tap()
         XCTAssertTrue(waitUntil(timeout: 2) { self.barShows(app) }, "the first tap brings the bar back")
         enter(app)
-        app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
-        XCTAssertTrue(waitUntil(timeout: 2) { self.barShows(app) }, "and so does Escape")
+        try app.typeKeyReachingPlain(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
+        XCTAssertTrue(app.waitForNote("framelessEnded.escape", after: 0, timeout: 2), "and so does Escape")
     }
 
     /// The bars are back, with the site's own address, for another site, a question of the page's and a
@@ -132,19 +137,21 @@ final class FramelessTests: XCTestCase {
         enter(app)
         page.buttons["Ask"].firstMatch.tap()
         XCTAssertTrue(app.alerts.firstMatch.waitFor(timeout: 3))
-        XCTAssertTrue(app.buttons["addressPill"].firstMatch.exists, "the bar is back under the question")
+        XCTAssertTrue(app.waitForNote("framelessEnded.screen", after: 0, timeout: 1), "the bar is back under the question")
         shot("question")
         app.alerts.buttons["OK"].firstMatch.tap()
 
         // The keys went into a component that shows nothing of its inside: it may be a field.
         enter(app)
         page.buttons["Component"].firstMatch.tap()
-        XCTAssertTrue(waitUntil(timeout: 3) { app.buttons["addressPill"].firstMatch.exists }, "a closed component brings the bar back")
+        XCTAssertTrue(app.waitForNote("framelessEnded.field", after: 0, timeout: 3), "a closed component brings the bar back")
         page.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Taps'")).firstMatch.tap()
 
         enter(app)
         page.textFields["Framed field"].firstMatch.tap()
-        XCTAssertTrue(waitUntil(timeout: 3) { app.buttons["addressPill"].firstMatch.exists }, "a field brings the bar back")
+        XCTAssertTrue(app.waitForNote("framelessEnded.field", after: 1, timeout: 3), "a field brings the bar back")
+        // The page moves for the keyboard: a tap before that lands somewhere else.
+        if app.keyboards.firstMatch.waitFor(timeout: 3) { pause(0.7) }
         shot("field")
         page.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Taps'")).firstMatch.tap()
 

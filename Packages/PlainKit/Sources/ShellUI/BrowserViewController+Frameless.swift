@@ -284,6 +284,7 @@ extension BrowserViewController {
         // On its way out with the bar still, a page at its top turns around with it.
         ui.movesPageTop = chromeOnTop && (ui.insetsEdge ? (pageScrollView?.contentOffset.y ?? 1) <= 0.5 : ui.movesPageTop)
         ui.owesOffer = reason == .origin || reason == .field
+        TestIsolation.note("framelessEnded.\(reason)")
         updateFramelessSystemBars()
         insetFramelessEdgeIfSettled()
         layOutPageForFrameless(now: animated)

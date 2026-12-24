@@ -722,7 +722,9 @@ final class ChatMediaTile: UIView {
     private func ensurePlayPlate() -> UIView {
         if let playPlate { return playPlate }
         let plate = UIView()
-        plate.backgroundColor = UIColor.black.withAlphaComponent(0.38)
+        // The ×'s darkness: sent, received and picked videos have one play sign, and it stays in
+        // sight on a busy picture.
+        plate.backgroundColor = UIColor.black.withAlphaComponent(FixedChoices.messagesSendingCancelShade)
         plate.isUserInteractionEnabled = false
         let glyph = UIImageView()
         glyph.image = Self.playImage
@@ -848,11 +850,9 @@ final class ChatMediaTile: UIView {
         lengthLeads = true
         imageView.image = picture
         guard draft.kind == .video, !draft.isReading else { return }
-        // One family with the × beside it: its disc's darkness, a size up.
+        // One family with the × beside it: a size up.
         plateSide = CGFloat(FixedChoices.messagesTrayPlay)
-        let plate = ensurePlayPlate()
-        plate.isHidden = false
-        plate.backgroundColor = UIColor.black.withAlphaComponent(FixedChoices.messagesSendingCancelShade)
+        ensurePlayPlate().isHidden = false
         let label = ensureDuration()
         label.isHidden = false
         label.text = draft.durationSeconds.map(MessagesWording.duration) ?? MessagesWording.video
@@ -1287,15 +1287,16 @@ final class ChatMediaView: UIView {
 
     // MARK: Transfers
 
-    /// A download shows the ring with its fraction (nil hides it). The user's own message on its way
-    /// shows only the × that cancels it: how far it is stands in the bar under it
+    /// A file, or the user's own photo loading again on this phone, shows the ring with its
+    /// fraction (nil hides it). What moves under a bar has none: the user's own message on its way,
+    /// which shows the × that cancels it, and someone's photos and videos
     /// (`ChatMessageCell.showSendingBar`).
     func setTransfer(_ fraction: Double?) {
         guard let message, let layout else { return }
         let uploading = message.isOwn && message.delivery == .sending
         let loading = message.media.contains { $0.state == .loading } || message.file?.state == .loading
-        let shows = loading && !uploading && fraction != nil
         let isFile = layout.style == .file
+        let shows = loading && !uploading && fraction != nil && (isFile || message.isOwn)
         showCancel(uploading ? isFile ? .null : cancelPlace : nil, file: isFile)
         ring.isHidden = isFile || !shows
         fileRing.isHidden = !isFile || !shows

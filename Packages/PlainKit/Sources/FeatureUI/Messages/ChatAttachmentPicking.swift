@@ -173,14 +173,24 @@ final class ChatAttachmentPicking: NSObject {
         return (try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)) == nil ? nil : url
     }
 
-    /// Copies from earlier picks that were never sent (a day old) go.
+    /// Before this run's first pick: the sweep comes ahead of the pick it runs for.
+    nonisolated private static let firstPick = Date()
+
+    /// A day old, and from a run that is over: what this run picked may still wait in a tray, in
+    /// any chat or window, however long ago it was.
+    nonisolated static func isLeftOver(_ date: Date, now: Date = Date(), firstPick: Date) -> Bool {
+        date < firstPick && now.timeIntervalSince(date) > 86_400
+    }
+
+    /// Copies from earlier picks that were never sent go.
     nonisolated static func sweepOldCopies() {
+        let firstPick = firstPick
         Task.detached(priority: .background) {
             let fm = FileManager.default
             for name in (try? fm.contentsOfDirectory(atPath: folder.path)) ?? [] {
                 let url = folder.appending(path: name)
                 let date = (try? fm.attributesOfItem(atPath: url.path)[.modificationDate] as? Date) ?? .distantPast
-                if Date().timeIntervalSince(date) > 86_400 { try? fm.removeItem(at: url) }
+                if isLeftOver(date, firstPick: firstPick) { try? fm.removeItem(at: url) }
             }
         }
     }

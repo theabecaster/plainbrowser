@@ -1019,7 +1019,7 @@ final class ComposerAttachmentTray: UIView {
     var onRemove: (ChatAttachmentDraft) -> Void = { _ in }
     var onOpen: (UUID) -> Void = { _ in }
     private let scroll = UIScrollView()
-    private let row = UIStackView()
+    private let row = ComposerTrayRow()
     private var shown: [UUID] = []
     private var tileHeight = ComposerTraySize.tall
     /// Room over the row, where a tile's × reaches past its corner.
@@ -1149,6 +1149,14 @@ extension ComposerAttachmentTray {
     /// The viewer has this one's picture: its tile and its × are away meanwhile (nil: all here).
     func hide(_ draft: UUID?) {
         for item in items { item.alpha = item.draft.id == draft ? 0 : 1 }
+    }
+}
+
+/// The tray's row. The last item's × reaches past the row's own end (`ComposerTrayItem`), where a
+/// stack takes no touches by itself.
+private final class ComposerTrayRow: UIStackView {
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        super.point(inside: point, with: event) || arrangedSubviews.contains { $0.point(inside: convert(point, to: $0), with: event) }
     }
 }
 

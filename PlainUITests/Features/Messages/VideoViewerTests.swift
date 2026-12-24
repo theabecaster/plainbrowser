@@ -90,6 +90,14 @@ final class VideoViewerTests: XCTestCase {
         crosses.firstMatch.tap()
         XCTAssertTrue(crosses.element(boundBy: 4).waitForNonExistence(timeout: 5), "its × takes one out, and opens nothing")
         XCTAssertFalse(close.exists)
+        // Closed and sent in one breath: all four go, the watched one with them.
+        film.tap()
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        close.tap()
+        app.buttons["chat.composer.send"].firstMatch.tap()
+        XCTAssertTrue(crosses.firstMatch.waitForNonExistence(timeout: 5), "the tray is empty")
+        XCTAssertFalse(close.exists)
+        XCTAssertNotEqual(field.value as? String, "Look")
     }
 
     /// Pictures of one pick at a time, upright and on its side, with the keyboard.

@@ -153,24 +153,22 @@ import UIKit
 
     // MARK: The viewer
 
-    private func until(_ what: String, _ done: () -> Bool) async throws {
-        let deadline = ContinuousClock.now + .seconds(30)
-        while !done(), ContinuousClock.now < deadline { await waitDisplayFrames(1) }
-        #expect(done(), "\(what)")
-    }
+    // In a package test UIKit never finishes a presentation (`ConversationPinTests`), so what the
+    // viewer is given and what stays behind it are tested here; that it opens, plays, closes and
+    // that Send goes right after is `VideoViewerTests`' (PlainUITests).
 
-    private func opened(_ controller: ConversationViewController, _ id: UUID) async throws -> MediaViewerController {
+    private func opened(_ controller: ConversationViewController, _ id: UUID) throws -> MediaViewerController {
         controller.composer.onOpenPicked(id)
         let viewer = try #require(controller.presentedViewController as? MediaViewerController)
-        try await until("it opened") { !viewer.isOpeningForTest }
+        viewer.loadViewIfNeeded()
         return viewer
     }
 
     /// The same viewer, on the picked file itself, with nothing a message has: no title, no Save,
     /// no Share. The words and the tray are as they were after it.
-    @Test func aPickedVideoOpensAndPlaysAndLeavesTheDraftAlone() async throws {
+    @Test func aPickedVideoOpensAsItIsAndLeavesTheDraftAlone() async throws {
         let folder = try ChatVideoTests.Folder()
-        let file = try folder.copy(await FixtureMedia.video(), as: "clip.mp4")
+        let file = try folder.write("clip.mp4", Data([1]))
         let (controller, window) = try await chat()
         defer { window.isHidden = true }
         let film = draft(.video, file, aspect: 16.0 / 9), photo = draft(.photo, try folder.picture("still.jpg", .jpeg), aspect: 1.5)
@@ -178,32 +176,15 @@ import UIKit
         controller.composer.addAttachments([film, draft(.file, aspect: nil), photo, draft(.video, aspect: nil, isReading: true)])
         controller.view.layoutIfNeeded()
         let before = controller.composer.attachments
-        let viewer = try await opened(controller, film.id)
+        let viewer = try opened(controller, film.id)
         #expect(viewer.showsPicked && viewer.messages == [film.id, photo.id], "a file and one still read are not in it")
         #expect(viewer.barForTest == ["viewer.close"])
-        let page = try #require(viewer.pagesView.cellForItem(at: IndexPath(item: 0, section: 0)) as? MediaViewerPage)
-        try await until("it plays") { page.playback != nil }
         #expect(viewer.file(of: MediaViewerItem(media: ChatMedia(id: "", index: 0, kind: .video, aspect: 1), message: film.id, sender: "", date: Date(), isPicked: true)) == file, "no copy")
-        viewer.close()
-        try await until("it closed") { controller.presentedViewController == nil }
+        viewer.closeNow()
         #expect(controller.composer.text == "Look" && controller.composer.attachments == before)
         #expect(controller.composer.alpha == 1)
         #expect(controller.composer.trayTile(of: film.id)?.superview?.alpha == 1, "its tile is back")
-    }
-
-    /// Close and Send in one breath: the viewer lets go, and the message has the file.
-    @Test func sendRightAfterClosingGoes() async throws {
-        let folder = try ChatVideoTests.Folder()
-        let film = draft(.video, try folder.copy(await FixtureMedia.video(), as: "clip.mp4"), aspect: 16.0 / 9)
-        let (controller, window) = try await chat()
-        defer { window.isHidden = true }
-        controller.composer.addAttachments([film])
-        let viewer = try await opened(controller, film.id)
-        viewer.close()
-        controller.composer.send()
-        #expect(controller.composer.attachments.isEmpty)
-        try await until("it closed") { controller.presentedViewController == nil }
-        #expect(FileManager.default.fileExists(atPath: film.file.path))
+        withExtendedLifetime(folder) {}
     }
 
     /// A Send that waits for an item still read never goes from under the viewer.
@@ -215,11 +196,12 @@ import UIKit
         defer { window.isHidden = true }
         controller.composer.addAttachments([photo, late])
         controller.composer.send()
-        let viewer = try await opened(controller, photo.id)
+        let viewer = try opened(controller, photo.id)
         late.isReading = false
         controller.composer.fillAttachment(late, picture: nil)
         #expect(controller.composer.attachments.count == 2, "still there")
         viewer.closeNow()
+        withExtendedLifetime(folder) {}
     }
 
     /// One still read, one that is gone, and a second tap open nothing.

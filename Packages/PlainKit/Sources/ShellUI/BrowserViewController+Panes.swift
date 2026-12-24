@@ -342,6 +342,11 @@ extension BrowserViewController {
         if previous?.sidePaneColumn != nil, layout.sidePaneColumn == nil {
             sidePaneUI.controller?.paneWillHide(underSwitcher: isShowingGallery)
         }
+        // It is back with the layout (an unfold) on the section it had, which it does not show
+        // anew: that section reads the page that shows now. An opening pane does this at its rest.
+        if let previous, !previous.sidePaneAvailable, layout.sidePaneColumn != nil {
+            sidePaneUI.controller?.pageDidChange()
+        }
         // A pane or a sidebar that a new size brought beside the page under the switcher at rest.
         if isShowingGallery, chromeGlass.isHidden { placeSwitcherGround(1) }
     }

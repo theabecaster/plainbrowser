@@ -20890,6 +20890,19 @@ A chat opened many times stayed unread until Plain was opened again (owner, 2026
 - **Covered is not left** (2026-12-23): under a post that fills the window the chat reads nothing and lets
   its notices through (`isCovered`), but the visit goes on: hidden messages shown stay shown until the
   chat is left, and the draft stays. Beside a post, in the side pane, the chat is on screen as before.
+- **A reply from a notification reads up to the message it answers** (2026-12-23), from the moment the reply
+  is stored, sent or not. What came after it stays unread, and so does a chat marked unread by hand
+  while more waits.
+  The message is found by its id in this phone's own store, in this chat and from the sender the
+  notification extension verified, and its place is the one stored there. The place in the notification is
+  never used: a rebuilt row takes it from the sender, who could make unseen messages count as read.
+  So a reply reads nothing when Plain does not have the message yet, or when its row names none
+  ("New message", a reaction, a row rebuilt after an unsend, a row from an earlier build): it stays unread
+  until the chat is opened. A chat read this way in the background keeps its other rows until Plain has
+  caught up: one may be of a newer message this phone has not read from the server.
+  Two limits are accepted. The server's own word on what is read is trusted, in a push as in the
+  event stream. And a row left from a chat deleted since names its message by id alone: if that id is
+  used again, a reply to the old row reads up to the new message.
 - **A window's return counts by its scene,** also while a fold has the chat in no window.
 - Tests: `OnScreenReadTests`, `MessagesReadingTests`, `ChatOnScreenTests` (the real app, folded).
 

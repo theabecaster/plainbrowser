@@ -754,6 +754,9 @@ final class SidePaneFind: UIViewController, SidePaneContent, UITableViewDataSour
         field.text = query
         search()
     }
+
+    /// How many matches are listed, and the page they are of.
+    var matchesForTests: (count: Int, page: WKWebView?) { (result.matches.count, searchedPage) }
     #endif
 
     /// The marks come off the page; the list is searched again when Find shows next.

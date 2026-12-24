@@ -103,9 +103,11 @@ final class SideCapsuleColorTests: XCTestCase {
         fold(3, "O")
         app.buttons["more"].firstMatch.tap()
         let leave = app.buttons["more.leavePrivate"].firstMatch
-        XCTAssertTrue(leave.waitFor(timeout: 5))
+        // More opens as a list that grows here: a tap while it still moves does not reach the row.
+        XCTAssertTrue(leave.waitFor(timeout: 5) && leave.waitForStableFrame())
+        attachEveryScreen("side-capsule-more-open")
         leave.tap()
-        XCTAssertTrue(app.textFields["searchField"].firstMatch.waitFor(timeout: 5))
+        XCTAssertTrue(app.textFields["searchField"].firstMatch.waitFor(timeout: 5), "out of private, in a new tab's search")
         app.closeSearchSheet()
         fold(4, "C")
         XCTAssertTrue(waitUntil(timeout: 5) { (light(of: app, in: place, at: 0.5) > 0.5) == isDay }, "regular after a fold out of private")

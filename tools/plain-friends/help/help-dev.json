@@ -15870,6 +15870,18 @@
    ]
   },
   {
+   "build": 2612232138,
+   "order": 2612232138,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "tab-switcher",
+     "text": "A tab that was asleep shows its card's icon and title until its page appears, not a white page."
+    }
+   ]
+  },
+  {
    "build": 0,
    "order": 0,
    "version": "1.1.0",

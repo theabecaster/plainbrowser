@@ -153,9 +153,11 @@ of the English page recorded beside the Spanish one.
   replace those lines.
 - Serving: `/privacy?lang=es` and `/terms?lang=es` serve Spanish; any other `lang` serves English.
   The app adds `?lang=es` when its own language is Spanish (`FixedChoices.legalURL`).
-- Approval: the owner approved the Spanish text on 2026-12-10. legal-es.sha256 records the
-  sha256 of each Spanish file, and the lint fails when one changes. The sentences added on
-  2026-12-22 are drafts until he approves them, and that file says so. A new English
+  `/site?lang=es` serves Spanish too, and `/support?lang=es` has its line about `/site` in Spanish
+  (owner, 2026-12-24); their words are in `web.go`.
+- Approval: the owner approved the Spanish text on 2026-12-10, and the later sentences on
+  2026-12-24. legal-es.sha256 records the sha256 of each Spanish file, and the lint fails when
+  one changes. A new English
   sentence gets its Spanish at merge; the lead shows the owner only the new Spanish sentences,
   beside their English, and the new hashes go in with that approval's date.
 - Words: the app's own terms (Reportar, Comentarios del sitio, Passport, nombre de usuario). A ban is

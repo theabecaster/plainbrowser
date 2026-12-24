@@ -2,7 +2,7 @@
 
 Esta es una traducción de cortesía. Si hay alguna diferencia, rige la versión en inglés: https://plainbrowser.com/terms
 
-Actualizado el 12 de diciembre de 2026.
+Actualizado el 22 de diciembre de 2026.
 
 Estos términos se aplican cuando usas Mensajes y Comentarios del sitio de Plain. Navegar con Plain no requiere una cuenta ni ningún acuerdo más allá de la licencia de la app. Al crear o usar una cuenta, aceptas estos términos.
 
@@ -35,9 +35,16 @@ Plain no tolera contenido objetable ni usuarios abusivos. En Mensajes y en Comen
 
 ## Si lo ves
 
-- **Repórtalo**: en Mensajes, mantén presionado el mensaje (o abre el menú del chat) y elige Reportar; en Comentarios del sitio, abre el menú del comentario y elige Reportar. **Bloquea** a la persona desde el menú del chat o el menú del comentario: ya no podrá escribirte, y sus comentarios desaparecen de tu vista.
+- **Repórtalo**: en Mensajes, mantén presionado el mensaje (o abre el menú del chat) y elige Reportar; en Comentarios del sitio, abre el menú del comentario y elige Reportar. **Bloquea** a la persona desde el menú del chat o el menú del comentario: ya no podrá escribirte, y sus comentarios desaparecen de tu vista. En un sitio que administra su dueño, el dueño puede ocultar un comentario; Reportar sigue llegando a Plain.
 - Plain lee cada reporte y actúa en un plazo de 24 horas: elimina el contenido que infringe estas reglas y cierra las cuentas de quienes lo publican. Plain no lee tus mensajes: solo ve lo que envía un reporte y lo que le envías a Plain Team (tu elección sobre las respuestas de IA, las preguntas que aceptas enviar para recibir respuestas con IA, lo que envías con Enviar al equipo, y los mensajes escritos a Plain Team desde una versión anterior de Plain).
 - Los mensajes están cifrados de extremo a extremo, así que Plain no puede filtrarlos; las solicitudes de personas que no aceptaste traen un solo mensaje hasta que aceptes. Los comentarios del sitio son públicos: Plain rechaza los comentarios con palabras y enlaces que no permite, y limita qué tan rápido puede publicar cualquiera.
+
+## Si tienes un sitio
+
+- Puedes administrar los comentarios de tu sitio en Plain agregando un registro a su dominio. Hazlo solo con sitios que controlas. El registro debe seguir ahí; cuando Plain ya no lo encuentra, tu control termina.
+- Puedes ocultar comentarios, anclar uno, poner la conversación en modo lento o desactivarla. Los comentarios no pasan a ser tuyos: siguen siendo comentarios públicos de personas que usan Plain, y Plain decide qué se elimina.
+- No uses estos controles para acosar a nadie. Plain puede terminar tu control de un sitio en cualquier momento.
+- Tus propios comentarios siguen las reglas de Plain y se pueden reportar como los de cualquiera.
 
 ## Tu contenido
 

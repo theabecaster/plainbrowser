@@ -132,7 +132,7 @@ const pageScript = `(function(){` +
 func Script() string { return pageScript }
 
 var pageTemplate = template.Must(template.New("page").Parse(`<!doctype html>
-<html lang="en">
+<html lang="{{.Lang}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -150,11 +150,13 @@ var pageTemplate = template.Must(template.New("page").Parse(`<!doctype html>
 {{if .Refresh}}<meta http-equiv="refresh" content="0; url=/get/go">
 {{end}}<style>{{.Style}}</style>
 </head>
-<body><main id="m"{{if .Open}} data-s="{{.Scheme}}"{{if .Handle}} data-h="{{.Handle}}"{{end}}{{if .Comment}} data-c="1"{{end}}{{end}}><h1>{{.Heading}}</h1>{{if .Lead}}<p>{{.Lead}}</p>{{end}}{{.Body}}{{if .Unavailable}}<p>Plain isn't available yet.</p>{{else}}{{if .Link}}<a href="/get/go">Get Plain</a>{{end}}{{end}}{{if .Email}}<p>Questions, reports and appeals: {{.Email}}</p><p>Own a site? <a href="/site">Manage its comments in Plain</a></p>{{end}}{{if .Open}}<p id="t">{{if .Then}}{{.Then}}{{else}}Then come back here and tap Open in Plain.{{end}}</p><a id="o" hidden>Open in Plain</a>{{end}}</main>{{if .Open}}<script>{{.Script}}</script>{{end}}</body>
+<body><main id="m"{{if .Open}} data-s="{{.Scheme}}"{{if .Handle}} data-h="{{.Handle}}"{{end}}{{if .Comment}} data-c="1"{{end}}{{end}}><h1>{{.Heading}}</h1>{{if .Lead}}<p>{{.Lead}}</p>{{end}}{{.Body}}{{if .Unavailable}}{{if ne .Lang "es"}}<p>Plain isn't available yet.</p>{{end}}{{else}}{{if .Link}}<a href="/get/go">{{if eq .Lang "es"}}Obtener Plain{{else}}Get Plain{{end}}</a>{{end}}{{end}}{{if .Email}}<p>Questions, reports and appeals: {{.Email}}</p>{{if .SiteLineES}}<p lang="es">¿Tienes un sitio? <a href="/site?lang=es">Administra sus comentarios en Plain</a></p>{{else}}<p>Own a site? <a href="/site">Manage its comments in Plain</a></p>{{end}}{{end}}{{if .Open}}<p id="t">{{if .Then}}{{.Then}}{{else}}Then come back here and tap Open in Plain.{{end}}</p><a id="o" hidden>Open in Plain</a>{{end}}</main>{{if .Open}}<script>{{.Script}}</script>{{end}}</body>
 </html>
 `))
 
 type pageData struct {
+	Lang        string // "" is "en"
+	SiteLineES  bool   // /support?lang=es: its line about /site in Spanish
 	Description string
 	Host        string
 	Path        string // for og:url; never holds a handle or a code
@@ -193,6 +195,12 @@ const siteText = `<p>People who use Plain can comment on any website. If the sit
 	`<p><strong>Add it only if you know who sent it.</strong></p>` +
 	`<p><strong>To take it back,</strong> delete the record. Plain checks it every day, and stops the person's control when it is gone.</p>`
 
+// siteTextES is siteText in Spanish, for ?lang=es (owner, 2026-12-24).
+const siteTextES = `<p>Las personas que usan Plain pueden comentar en cualquier sitio web. Si el sitio es tuyo, puedes administrar sus comentarios.</p>` +
+	`<p><strong>Qué hace el registro.</strong> Es un registro TXT en tu dominio. Le dice a Plain que la persona que te lo envió puede administrar los comentarios del sitio: ocultar un comentario, anclar uno, poner la conversación en modo lento o desactivarla. No cambia nada más de tu sitio ni de tu correo.</p>` +
+	`<p><strong>Agrégalo solo si sabes quién lo envió.</strong></p>` +
+	`<p><strong>Para revocarlo,</strong> borra el registro. Plain lo revisa todos los días y le quita el control a esa persona cuando ya no está.</p>`
+
 // Site is the rendered web host.
 type Site struct {
 	cfg       Config
@@ -203,6 +211,8 @@ type Site struct {
 	comment   []byte
 	site      []byte
 	support   []byte // nil: no support address is configured
+	siteES    []byte // /site and /support for ?lang=es
+	supportES []byte
 	privacy   []byte
 	terms     []byte
 	privacyES []byte // the Spanish courtesy translations, for ?lang=es (legal.go)
@@ -248,11 +258,16 @@ func New(cfg Config) *Site {
 	if supportAddress(cfg.SupportEmail) {
 		// The published contact (moderation 11): the App Store support URL
 		// and the address on the ban notice.
-		s.support = s.render(pageData{Description: "Help with Plain.", Path: "/support", Heading: "Plain support",
-			Link: false, Email: supportLink(cfg.SupportEmail)})
+		d := pageData{Description: "Help with Plain.", Path: "/support", Heading: "Plain support",
+			Link: false, Email: supportLink(cfg.SupportEmail)}
+		s.support = s.render(d)
+		d.SiteLineES = true
+		s.supportES = s.render(d)
 	}
 	s.site = s.render(pageData{Description: "Manage your site's comments in Plain.", Path: "/site", Heading: "Manage your site's comments",
 		Body: siteText, Link: s.target != "", Unavailable: s.target == ""})
+	s.siteES = s.render(pageData{Lang: "es", Description: "Administra los comentarios de tu sitio", Path: "/site?lang=es",
+		Heading: "Administra los comentarios de tu sitio", Body: siteTextES, Link: s.target != "", Unavailable: s.target == ""})
 	// /c: one static page for every shared comment (site-comments §9). It
 	// shows no comment; the host and the id stay in the fragment, which no
 	// server or edge log sees.
@@ -265,6 +280,9 @@ func New(cfg Config) *Site {
 
 func (s *Site) render(d pageData) []byte {
 	d.Host, d.Scheme = s.cfg.Host, s.cfg.Scheme
+	if d.Lang == "" {
+		d.Lang = "en"
+	}
 	d.Style, d.Script = template.CSS(pageStyle), template.JS(pageScript)
 	var buf bytes.Buffer
 	if err := pageTemplate.Execute(&buf, d); err != nil {
@@ -375,9 +393,13 @@ func (s *Site) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case routeComment:
 		s.page(w, r, s.comment, s.cspScript, "public, max-age=300")
 	case routeSupport:
-		s.page(w, r, s.support, s.cspPlain, "public, max-age=300")
+		body := pickLanguage(w, r, s.support, s.supportES)
+		if h.Get("Content-Language") == "es" {
+			h.Set("Content-Language", "en, es") // only the line about /site has Spanish
+		}
+		s.page(w, r, body, s.cspPlain, "public, max-age=300")
 	case routeSite:
-		s.page(w, r, s.site, s.cspPlain, "public, max-age=300")
+		s.page(w, r, pickLanguage(w, r, s.site, s.siteES), s.cspPlain, "public, max-age=300")
 	case routePrivacy:
 		s.page(w, r, pickLanguage(w, r, s.privacy, s.privacyES), s.cspDoc, "public, max-age=300")
 	case routeTerms:

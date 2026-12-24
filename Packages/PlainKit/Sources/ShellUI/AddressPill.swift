@@ -2352,6 +2352,12 @@ final class AddressPill: UIView {
         }
     }
 
+    /// The field does not open yet: only the glass shows. In the turn of `coverWithMode`, so the color
+    /// is never seen.
+    func dropModeCover() {
+        fieldCover?.removeFromSuperview()
+    }
+
     /// `-PlainPerfLeanField`, isolated test runs only: the field predicts, rewrites and
     /// grammar-checks nothing outside private tabs too, so a device run can measure what those
     /// traits cost the keyboard (`PerfTests.testMemoryWithTenTabsLeanField`). The simulators showed

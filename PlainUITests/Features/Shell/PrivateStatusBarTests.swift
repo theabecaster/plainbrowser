@@ -194,6 +194,44 @@ final class PrivateStatusBarTests: XCTestCase {
         return max(Double(last) - ground, ground - Double(first)) / 255
     }
 
+    /// For a film: the search field as a new tab changes mode, from a page, from the switcher and out of private.
+    func testCaptureTheFieldAcrossModes() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        let server = try startTestServer()
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainOpen", "http://" + server.address("/a")]
+        app.launch()
+        app.waitForPage("Page A")
+        // The start screen's pictures are made at idle.
+        pause(4)
+        func opened() {
+            XCTAssertTrue(app.textFields["searchField"].firstMatch.waitFor(timeout: 5))
+            pause(2.5)
+            app.closeSearchSheet()
+            pause(4)
+        }
+        app.pickInTabsMenu("menu.newPrivateTab")
+        opened()
+        app.pickInTabsMenu("menu.newTab")
+        opened()
+        app.openSwitcher()
+        pause(1)
+        app.buttons["galleryPrivate"].firstMatch.tap()
+        pause(1.5)
+        app.buttons["galleryRegular"].firstMatch.tap()
+        pause(1.5)
+        app.buttons["galleryPrivate"].firstMatch.tap()
+        pause(1.5)
+        app.buttons["galleryNewTab"].firstMatch.tap()
+        opened()
+        app.buttons["more"].firstMatch.tap()
+        let leave = app.buttons["more.leavePrivate"].firstMatch
+        XCTAssertTrue(leave.waitFor(timeout: 5) && leave.waitForStableFrame())
+        leave.tap()
+        opened()
+        app.terminate()
+    }
+
     /// For a film (`scripts/matrix.sh --record`): into private from a page and out of it, then Messages over
     /// the private start screen and away.
     func testCaptureInAndOutOfPrivate() throws {

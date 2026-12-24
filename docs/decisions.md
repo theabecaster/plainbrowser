@@ -20907,7 +20907,8 @@ private start screen asked for a light clock and kept it, whatever came over it.
 - **The search field that opens with a change of mode has the new color from its first frame**
   (`AddressPill.coverWithMode`). Its glass eases to the new tint in 0.15 s, and set at once it vanished on
   the way up, so the light app's pale field stood on Pine for about 0.1 s, and the private one on paper.
-  The color lies on the glass until the glass has it.
+  The color lies on the glass until the glass has it. Not where the sheet waits for a new tab's start
+  screen (`newTabSheetDelay`): the glass has the tint long before the field moves.
 - Tests: `PrivateStatusBarTests`, `PrivateClockTests`.
 
 ## A chat on screen is read every time it opens (2026-12-23, unread-stuck)

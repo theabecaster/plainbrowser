@@ -65,6 +65,8 @@ final class ChatComposerView: UIView, UITextViewDelegate {
     private let inputRow = UIStackView()
     let attachSlot = UIView()
     private let tray = ComposerAttachmentTray()
+    /// The tray's picture of a picked item, for its bubble's first frame.
+    func trayPicture(of draft: UUID) -> UIImage? { tray.picture(of: draft) }
     /// What the next message carries besides its text, in the order picked.
     private(set) var attachments: [ChatAttachmentDraft] = [] {
         didSet {
@@ -964,10 +966,19 @@ final class ComposerAttachmentTray: UIView {
     }
 }
 
+extension ComposerAttachmentTray {
+    /// The picture the tray shows of a picked item, nil while it is still read.
+    func picture(of draft: UUID) -> UIImage? {
+        row.arrangedSubviews.lazy.compactMap { $0 as? ComposerTrayItem }.first { $0.draft.id == draft }?.picture
+    }
+}
+
 /// One picked item in the tray.
 private final class ComposerTrayItem: UIView {
     var onRemove: () -> Void = {}
-    private let draft: ChatAttachmentDraft
+    let draft: ChatAttachmentDraft
+    /// Its picture as shown, once decoded.
+    private(set) var picture: UIImage?
 
     init(_ draft: ChatAttachmentDraft) {
         self.draft = draft
@@ -1027,9 +1038,10 @@ private final class ComposerTrayItem: UIView {
                 image.leadingAnchor.constraint(equalTo: leadingAnchor), image.trailingAnchor.constraint(equalTo: trailingAnchor),
             ])
             if let data = draft.thumb {
-                Task { [weak image] in
+                Task { [weak self, weak image] in
                     let decoded = await Task.detached { ChatPictures.decodeSmall(data, maxPixels: Int(side * 3)) }.value
                     image?.image = decoded
+                    self?.picture = decoded
                 }
             }
             if draft.kind == .video {

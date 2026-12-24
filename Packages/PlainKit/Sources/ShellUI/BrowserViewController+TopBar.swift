@@ -57,6 +57,27 @@ final class TopBarLayout {
     /// The strip's leading and trailing edges from the root view's (`placeStrip`); empty without
     /// a strip.
     var stripEnds: [NSLayoutConstraint] = []
+    /// The pill's place on its page's middle rather than the room between the buttons: beside a
+    /// status corner it beats filling the row, down to a least width (`arrangeTopBar`).
+    var pillCentered: NSLayoutConstraint!
+    var pillLeastWidth: NSLayoutConstraint!
+    /// Where the pill rests between the buttons, also while the open field has their room: the pair
+    /// by the pill (`ButtonBar.pairSide`) hangs on it, so editing moves no button.
+    let pillRest = UILayoutGuide()
+    var pillRestPlace: [NSLayoutConstraint] = []
+    var pairLeading: NSLayoutConstraint!
+    var pairTrailing: NSLayoutConstraint!
+    /// Beside the pair the resting pill ends right before the group on its other side, whatever the
+    /// page's width: a side pane never leaves a hole there. The leading and the trailing end.
+    var pillRestEnd: [NSLayoutConstraint] = []
+    /// The room before and inside the pair (`FixedChoices.topBarPairLead`, `topBarPairGap`), kept on
+    /// the pair's side while the pill has its least width. The leading and the trailing side.
+    var pillRestAir: [NSLayoutConstraint] = []
+    /// The pill in its resting place, while it rests beside the pair.
+    var pillOnRest: [NSLayoutConstraint] = []
+    /// The side of the row the status items' corner is on, in the layout's direction; nil under a
+    /// full-width status bar.
+    var cornerSide: ButtonBar.PairSide?
     var isPillOnTop = false
     var isBarOnTop = false
     /// The glass band behind the row and the strip, and the host while reading (`TopBand`). Over
@@ -183,12 +204,52 @@ extension BrowserViewController {
         ])
 
         // As wide as the room between the capsules allows (up to its cap), then as near the
-        // lane's center as that leaves it: beside the status corner the row is lopsided, and a
-        // centered pill would shrink to a stub.
+        // lane's center as that leaves it. Beside a status corner the center comes first
+        // (`arrangeTopBar`).
         let centered = pill.centerXAnchor.constraint(equalTo: lane.centerXAnchor)
         centered.priority = .defaultHigh - 1
         let fill = pill.widthAnchor.constraint(equalTo: lane.widthAnchor)
         fill.priority = .defaultHigh
+        top.pillCentered = centered
+        top.pillLeastWidth = pill.widthAnchor.constraint(
+            greaterThanOrEqualToConstant: CGFloat(FixedChoices.topBarPillCenteredMinWidth)
+        )
+        top.pillLeastWidth.priority = .defaultHigh + 2
+        view.addLayoutGuide(top.pillRest)
+        let restCentered = top.pillRest.centerXAnchor.constraint(equalTo: lane.centerXAnchor)
+        restCentered.priority = .defaultHigh + 1
+        let restLeast = top.pillRest.widthAnchor.constraint(
+            greaterThanOrEqualToConstant: CGFloat(FixedChoices.topBarPillCenteredMinWidth)
+        )
+        restLeast.priority = .defaultHigh + 2
+        let restFill = top.pillRest.widthAnchor.constraint(equalTo: lane.widthAnchor)
+        restFill.priority = .defaultHigh
+        top.pillRestPlace = [
+            top.pillRest.leadingAnchor.constraint(greaterThanOrEqualTo: buttonBar.leadingAnchor),
+            top.pillRest.trailingAnchor.constraint(lessThanOrEqualTo: buttonBar.trailingAnchor),
+            top.pillRest.widthAnchor.constraint(lessThanOrEqualToConstant: CGFloat(FixedChoices.topBarPillMaxWidth)),
+            top.pillRest.topAnchor.constraint(equalTo: buttonBar.topAnchor),
+            top.pillRest.heightAnchor.constraint(equalToConstant: 0),
+            restCentered, restLeast, restFill,
+        ]
+        top.pillRestEnd = [
+            top.pillRest.leadingAnchor.constraint(equalTo: buttonBar.leadingAnchor),
+            top.pillRest.trailingAnchor.constraint(equalTo: buttonBar.trailingAnchor),
+        ]
+        for end in top.pillRestEnd { end.priority = .defaultHigh + 3 }
+        top.pillRestAir = [
+            top.pillRest.leadingAnchor.constraint(greaterThanOrEqualTo: buttonBar.leadingAnchor),
+            top.pillRest.trailingAnchor.constraint(lessThanOrEqualTo: buttonBar.trailingAnchor),
+        ]
+        // Over the middle and the fill, under the least width.
+        for air in top.pillRestAir { air.priority = .defaultHigh + 1.5 }
+        top.pillOnRest = [
+            pill.leadingAnchor.constraint(equalTo: top.pillRest.leadingAnchor),
+            pill.trailingAnchor.constraint(equalTo: top.pillRest.trailingAnchor),
+        ]
+        for edge in top.pillOnRest { edge.priority = .defaultHigh + 4 }
+        top.pairLeading = buttonBar.pairGroup.trailingAnchor.constraint(equalTo: top.pillRest.leadingAnchor, constant: -gap)
+        top.pairTrailing = buttonBar.pairGroup.leadingAnchor.constraint(equalTo: top.pillRest.trailingAnchor, constant: gap)
         // The row's top and its clearance from the status corner are constants set before each
         // layout pass (`applyTopBarPlacement`).
         top.pillTop = pill.topAnchor.constraint(equalTo: view.topAnchor)
@@ -242,6 +303,69 @@ extension BrowserViewController {
         top.leadingClearance = [pillClearLeading, barClearLeading]
         top.trailingClearance = [pillClearTrailing, barClearTrailing]
         installTopBand()
+    }
+
+    /// Which buttons stand on which side of the pill, and whether the pill keeps to the middle of its
+    /// page. Beside a status corner Messages and Tabs pair up by the pill on the side away from it
+    /// and the pill fills the row between its neighbours, which is the middle of the screen (owner,
+    /// 2026-12-22); beside a side pane it does the same in the page's row. Without one (iPad) the
+    /// trailing group holds them and the pill fills the room. Touches only what differs.
+    func arrangeTopBar() {
+        let top = duo.top
+        // The first button update comes before the constraints; `updateBarMode` arranges once they exist.
+        guard top.pairLeading != nil else { return }
+        let onTop = top.isPillOnTop
+        let hasBar = onTop && top.isBarOnTop
+        let cornered = onTop && top.cornerSide != nil
+        let side: ButtonBar.PairSide? = hasBar ? top.cornerSide.map { $0 == .trailing ? .leading : .trailing } : nil
+        buttonBar.setPair(side)
+        let pair = buttonBar.pairSide
+        let open = sheetUI.isLaidOutOpen
+        var wanted: [NSLayoutConstraint] = []
+        if let pair {
+            let leading = pair == .leading
+            wanted = top.pillRestPlace
+            wanted.append(leading ? top.pairLeading : top.pairTrailing)
+            wanted.append(top.pillRestEnd[leading ? 1 : 0])
+            wanted.append(top.pillRestAir[leading ? 0 : 1])
+            if !open { wanted += top.pillOnRest }
+        }
+        // One step at a time: as one sum the compiler gives up on it.
+        var all: [NSLayoutConstraint] = [top.pairLeading, top.pairTrailing]
+        for group in [top.pillRestPlace, top.pillRestEnd, top.pillRestAir, top.pillOnRest] { all += group }
+        let leaving = all.filter { old in old.isActive && !wanted.contains { $0 === old } }
+        if !leaving.isEmpty { NSLayoutConstraint.deactivate(leaving) }
+
+        let reserves = buttonBar.splitReserves(skinny: buttonBar.sidebarToggle != nil)
+        let gap = ChromeGeometry.gap
+        for place in [top.pillBetweenButtons, top.pillRestPlace, top.pillRestEnd] where place.count >= 2 {
+            Self.set(place[0], reserves.leading + gap)
+            Self.set(place[1], -(reserves.trailing + gap))
+        }
+        let air = CGFloat(FixedChoices.topBarPairLead + FixedChoices.topBarPairGap)
+        Self.set(top.pillRestAir[0], reserves.leading + gap + air)
+        Self.set(top.pillRestAir[1], -(reserves.trailing + gap + air))
+        let arriving = wanted.filter { !$0.isActive }
+        if !arriving.isEmpty { NSLayoutConstraint.activate(arriving) }
+
+        // The open field gives up width, not the middle, on every top bar.
+        let priority: UILayoutPriority = cornered || open ? .defaultHigh + 1 : .defaultHigh - 1
+        if top.pillCentered.priority != priority { top.pillCentered.priority = priority }
+        if !open { Self.set(top.pillCentered, 0) } else { setPillOpenRoom() }
+        // At the accessibility text sizes the open field wants its full width first, up to the clock,
+        // and is in the middle only where that fits: reading comes before centring.
+        let isLargeText = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        Self.set(top.pillLeastWidth, CGFloat(
+            !open ? FixedChoices.topBarPillCenteredMinWidth
+                : isLargeText ? FixedChoices.topBarPillMaxWidth : FixedChoices.topBarFieldCenteredMinWidth
+        ))
+        if top.pillLeastWidth.isActive != (cornered || open) {
+            top.pillLeastWidth.isActive = cornered || open
+        }
+        // The phone bar's pill and the one between the Duo's pairs are narrow enough to need the
+        // narrow pill's fitting rules.
+        pill.fitsNarrowRow = usesSingleRow || cornered
+        pill.shrinksPlaceholder = cornered
     }
 
     /// The band's opacity from everything that takes the bar away: the find bar, the gallery's
@@ -356,6 +480,12 @@ extension BrowserViewController {
         for constraint in top.leadingClearance { Self.set(constraint, clearance.leading) }
         for constraint in top.trailingClearance { Self.set(constraint, -clearance.trailing) }
         setPillOpenRoom(clearance: clearance)
+        let isRTL = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
+        let side: ButtonBar.PairSide? = geometry.corner.map { ($0.midX > geometry.width / 2) != isRTL ? .trailing : .leading }
+        if side != top.cornerSide {
+            top.cornerSide = side
+            arrangeTopBar()
+        }
     }
 
     /// The open field leaves room beside it for Cancel, and for Messages too where it shows (an
@@ -367,10 +497,14 @@ extension BrowserViewController {
         let top = duo.top
         guard top.pillOpen.count == 2 else { return }
         let clearance = given ?? duo.topGeometry?.rowClearance ?? (leading: 0, trailing: 0)
-        let room = sheet.cancelWidth + SearchSheet.dropdownMargin
+        let cancel = sheet.cancelWidth
+        let room = cancel + SearchSheet.dropdownMargin
         let isRTL = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
         Self.set(top.pillOpen[0], -(Spacing.m + room))
         Self.set(top.pillOpen[1], -((isRTL ? clearance.leading : clearance.trailing) + room))
+        // The field and Cancel stand in the middle as one, so the sheet around them does. In screen
+        // x, as a center's constant is.
+        if sheetUI.isLaidOutOpen { Self.set(top.pillCentered, (isRTL ? cancel : -cancel) / 2) }
     }
 
     /// The rail's first row sits on the top bar's row where the status zone beside it is empty

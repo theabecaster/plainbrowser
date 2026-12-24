@@ -16,7 +16,8 @@ import UIKit
 @Suite(.serialized) struct ProgressBarIdleTests {
     private func bar() -> (ProgressBar, UIWindow) {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 100))
-        let bar = ProgressBar(frame: CGRect(x: 0, y: 40, width: 390, height: 3))
+        let bar = ProgressBar.pageLoad()
+        bar.frame = CGRect(x: 0, y: 40, width: 390, height: 3)
         window.addSubview(bar)
         window.isHidden = false
         bar.layoutIfNeeded()

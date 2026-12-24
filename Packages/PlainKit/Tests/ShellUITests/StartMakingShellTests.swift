@@ -35,6 +35,13 @@ import UIKit
     /// The next frame. A package test's window is on no screen, so its frames are given by hand.
     private static func frame(_ browser: BrowserViewController) { browser.sheetUI.driver.stepForTesting(by: 0) }
 
+    /// A key. A package test has no application to carry the field's target and action, so the change is
+    /// told by hand; the real app's is in the UI tests (`NewTabTests`).
+    private static func type(_ text: String, in browser: BrowserViewController) {
+        browser.pill.textField.insertText(text)
+        browser.queryChanged()
+    }
+
     /// The interval of a bounded poll: nothing reports that pictures or a motion are done.
     private static func until(_ what: String, line: Int = #line, _ done: () -> Bool) async throws {
         for _ in 0..<250 where !done() { try await Task.sleep(for: .milliseconds(20)) }
@@ -87,8 +94,7 @@ import UIKit
         #expect(browser.sheetUI.driver.startsAt - CACurrentMediaTime() > 0.2, "the sheet waits for the fold")
         #expect(browser.sheetUI.driver.value == 0)
         if types {
-            browser.pill.textField.insertText("p")
-            try await Self.until("the sheet asked for") { browser.sheetUI.notBefore == nil }
+            Self.type("p", in: browser)
             #expect(browser.sheetUI.driver.startsAt <= CACurrentMediaTime() && browser.pill.textField.text == "p")
         }
         browser.sheetUI.driver.complete()
@@ -111,12 +117,9 @@ import UIKit
         Self.frame(browser)
         #expect(browser.sheetUI.driver.startsAt > CACurrentMediaTime())
         switch asks {
-        case .key: browser.pill.textField.insertText("p")
+        case .key: Self.type("p", in: browser)
         case .tap: browser.sheet.onDismiss(.outside)
         }
-        // UIKit tells of a key in a later turn. Its half second would run out by itself: only asking
-        // for the sheet clears `notBefore`.
-        try await Self.until("the sheet asked for") { browser.sheetUI.notBefore == nil }
         #expect(browser.sheetUI.driver.startsAt <= CACurrentMediaTime())
         #expect(browser.isEditingAddress)
         #expect(browser.pill.textField.text == (asks == .key ? "p" : ""))
@@ -130,9 +133,8 @@ import UIKit
         let (browser, window) = try await Self.host(private: false)
         defer { Walk.tearDown(browser, in: window) }
         browser.openNewTab(private: false)
-        browser.pill.textField.insertText("p")
-        try await Self.until("the sheet asked for") { !browser.sheetUI.waitsForMaking }
-        #expect(!browser.sheetUI.driver.isHeld && browser.sheetUI.notBefore == nil)
+        Self.type("p", in: browser)
+        #expect(!browser.sheetUI.waitsForMaking && !browser.sheetUI.driver.isHeld && browser.sheetUI.notBefore == nil)
         #expect(browser.pill.textField.text == "p")
         browser.sheetUI.driver.complete()
         #expect(browser.sheetUI.driver.value == 1)

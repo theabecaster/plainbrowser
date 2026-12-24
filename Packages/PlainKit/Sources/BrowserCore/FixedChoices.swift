@@ -1339,6 +1339,26 @@ public enum FixedChoices {
     /// The top bar's address pill at its widest: about Safari's address field there. Wider, an
     /// address reads as a sentence across the screen and the buttons drift from it.
     public static let topBarPillMaxWidth: Double = 560
+    /// Beside a status corner (the Duo's inner screen) the address keeps at least this much before the
+    /// row's air goes. Narrower, a name of ten letters loses Reload. Upright and alone it is 217 pt;
+    /// upright beside the side pane the buttons leave it 119.
+    public static let topBarPillCenteredMinWidth: Double = 200
+    /// Between Forward and Messages, and between Messages and Tabs by the pill, in points. With them the
+    /// pill between its neighbours stands in the middle of the Duo's screen. All 32 before Messages looked
+    /// like a missing button (52 pt between the glyphs, against 35 between Back's and Forward's); 20 and
+    /// 12 make 40 and 28 pt between the glyphs. They stay beside a side pane, so no button there moves.
+    public static let topBarPairLead: Double = 20
+    public static let topBarPairGap: Double = 12
+    /// How small the resting placeholder may draw in that pill before it is cut. Upright, "Search or
+    /// enter address" after the private mark draws at about 0.91. Never under 0.9: smaller, the private
+    /// bar would look like another bar (design lead, 2026-12-23).
+    public static let topBarPlaceholderMinScale: Double = 0.9
+    /// `topBarPillCenteredMinWidth` for the open field: at least this wide before the sheet around
+    /// it and Cancel leaves the middle. Only the narrow page feels it (the Duo upright, where the
+    /// centered sheet is 405 pt, a phone's width, and the field 320); on its side the field has its
+    /// full 560. At 440 the upright field alone goes back to growing off the middle. At the
+    /// accessibility text sizes the field's full width comes first instead (`arrangeTopBar`).
+    public static let topBarFieldCenteredMinWidth: Double = 280
     /// The top bar's address while reading, relative to its resting size: the pill's text
     /// (Body, 17 pt by default) shrinks into the collapsed band's host (13 pt, Footnote's size),
     /// about Safari's host on the Duo's inner screen (12 to 13 pt in the owner's recording). The

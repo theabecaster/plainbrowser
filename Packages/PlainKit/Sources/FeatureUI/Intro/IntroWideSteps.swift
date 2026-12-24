@@ -138,6 +138,7 @@ extension StepView {
         }
         .frame(height: IntroLayout.topRow)
         .padding(.top, wideRowTop)
+        .padding(.trailing, model.wordsRowInset)
         .entrance(step == .promise ? 4 : 0)
         .accessibilitySortPriority(4)
     }

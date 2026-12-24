@@ -15827,6 +15827,18 @@
      "text": "If a scroll, swipe or pinch gets stuck, the next touch frees it in most cases."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "address-suggestions",
+     "text": "On iPad and the unfolded iPhone Duo, search opens in the middle of the screen."
+    }
+   ]
   }
  ]
 }

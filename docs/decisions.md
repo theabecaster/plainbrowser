@@ -9189,7 +9189,12 @@ screens" (2026-12-03); the phone layout is untouched.
 - **One top row.** The rings sit on the window's sky at its leading edge, as on the phone; the
   music's glyph and Skip sit on the paper over the words, in ink, on the same center line, Skip's
   word on the spread's trailing edge. The window was 12 pt inside its column; it now spans the
-  column, so the window and Skip mark the spread's two outer edges.
+  column, so the window and Skip mark the spread's two outer edges. On the Duo's inner screen on
+  its side the safe area keeps 84 pt clear at the right for the clock, which only fills the top
+  corner: there only Skip's row stays clear of it, and the headline, its line and the buttons take
+  the column to the 24 pt margin and center in it, as the art does at the left (2026-12-22; they
+  stood 42 pt off before). In a right-to-left language the art is on that side and keeps clear
+  whole.
 - **Margins and size.** The spread keeps the phone's 24 pt margin from the safe edges
   (`introWideMargin`), including the top where the screen has no status bar (the Duo's inner
   screen in landscape), and stops at 760 pt tall (`introWideMaxHeight`), centered: an iPad Pro
@@ -20419,9 +20424,7 @@ drop-downs and modals stand to the left, upright and on its side.
   (the page beside a side pane or a sidebar), the pill over the bottom bar, where nothing moves.
   System sheets and alerts were already centered on the window; menus and popovers point at their
   button.
-- **Not part of this:** the pill, the search dropdown that grows from it, and the host while reading.
-  Centered with today's buttons the pill would be 41 pt wide upright, so centering it means moving
-  buttons. That is its own change.
+- The pill itself: "Duo inner screen: even pairs around an address in the middle".
 - Tests: `OverlayCenteringTests`.
 
 ## Touches whose end never comes (2026-12-22, gesture-freeze)
@@ -21010,3 +21013,47 @@ the bar under the video. Parts B (the pick and long videos) and C (the receiver,
 - **The chat stays still until the sent message's row is there** (2026-12-23). Send empties the field and
   the tray at once, and the row is measured a frame or two later. The chat used to follow the freed room
   down first, by the tray's height, and then came back up with the message.
+
+## Duo inner screen: even pairs around an address in the middle (2026-12-22, duo-bar-pairs)
+
+Owner, on drawings of the choices: "I actually like B a lot better. It's feels a lot more balanced",
+and to decide on data. The lead chose B2 (docs/research/duo-bar-composition.md has the scores).
+
+- **Chosen: Back and Forward, a gap, Messages and Tabs by the pill, the pill, New Tab and More.** The
+  pill is in the middle of the screen: 226 to 443 pt of 669 upright (217 wide, was 249), 226 to 725
+  of 951 on its side (499, was 531). Back, Forward, New Tab and More are where they were.
+- **Only beside a status corner** (`TopBarLayout.cornerSide`), never by device. iPad has no clock in
+  the row to stand against and from 948 pt its pill was in the middle already: unchanged.
+- **The spare 32 pt.** The middle leaves 32 pt on the left that the pill cannot take, as New Tab stops
+  it on the right. All of it before Messages would look like a missing button. So 20 pt stand before
+  Messages and 12 between Messages and Tabs (`FixedChoices.topBarPairLead`, `topBarPairGap`): 35, 40 and 28 pt between
+  the glyphs, from Back to Tabs. Every target stays 44 pt.
+- **Never a hole.** Owner, on the bar with no tabs: "notice the bar is aligned left and there's a bunch
+  of empty [space] on the right of it". The pill stands in the middle in every state, and with New Tab
+  and Tabs staying with no tabs ("New Tab with no tabs", above) every place in the row holds a button.
+- **One place.** Beside the pair every button keeps its slot, shown or not. The pair hangs on where
+  the pill rests (`TopBarLayout.pillRest`), not on the pill, so the open field moves no button.
+- **The open field and Cancel stand in the middle as one,** so the search sheet around them does, on
+  every top bar (iPad too; its bar at rest is as it was). Centering the field alone put the sheet 34 pt
+  to the right, half of Cancel. On the Duo on its side the sheet is 153 to 798 of 951 pt with the
+  field at its full 560; upright 132 to 537 of 669, where the clock's room starts, and the field is 320
+  (it was 448, with the sheet 65 pt off the middle). The upright width can go back alone:
+  `FixedChoices.topBarFieldCenteredMinWidth` at 440.
+- **At the accessibility text sizes the open field's full width comes before the middle** (lead, 2026-12-23):
+  upright the sheet runs from the page's edge to the clock, as before, or its rows end in "…" sooner.
+- **The text being typed grows to 33 pt** (`accessibilityLarge`), what the 44 pt field holds. Uncapped, its
+  letters were cut at the bottom at the two largest sizes.
+- **Beside the side pane** the pill takes the room between its neighbours, 6 pt from each, at every
+  width of the pane, and does not hold on to a middle. Held in the middle of the page it left 94 pt empty
+  before New Tab (design lead, 2026-12-23: a hole, which the owner had ruled out). On its side Back,
+  Forward, Messages and Tabs stay exactly where they are without the pane; only the pill's end, New Tab
+  and More move. Upright the page is 419 pt and six buttons take 264 of it: the gaps in the row go and
+  the pill gets the same 119 pt as before.
+- **Beside the sidebar** the bar has no Tabs, New Tab or More: the pill is in the middle of the page.
+- **Right to left** the status items stay at the right, beside Back and Forward. A true mirror would
+  put four buttons beside the clock and leave the pill 41 pt, so the pair stands on the pill's other side.
+- **What it costs.** About four letters upright; the phone's rules for a narrow pill now hold here
+  (`AddressPill.fitsNarrowRow`): the name first, then the glyphs, then Reload. The empty tab's words draw a little
+  smaller where the private mark leaves them short (`FixedChoices.topBarPlaceholderMinScale`).
+- **The toast** over the open search needs no shift now: the sheet's middle is the page's.
+- Tests: `TopBarPairsTests`, `DuoLayoutTests`.

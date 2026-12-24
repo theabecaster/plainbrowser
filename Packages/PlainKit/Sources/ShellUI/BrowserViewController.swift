@@ -879,9 +879,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // The phone bar: two capsules at the bottom row's ends, the pill between them.
         buttonBar.setSplit((onTop || singleRow) && hasBar)
         buttonBar.setBare(onTop && hasBar)
+        arrangeTopBar()
         updateSingleRowPillInsets()
-        // Only the phone bar's pill is narrow enough to need its fitting rules.
-        pill.fitsNarrowRow = usesSingleRow
         buttonBar.keepsDimmedGlyphReadable = usesSingleRow
         buttonBar.setBesidePill(beside)
         if singleRow, !open {

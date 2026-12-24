@@ -207,8 +207,9 @@ final class AddressPill: UIView {
     private var shortestWhole: NSAttributedString?
     /// The pill sits between the phone bar's capsules (`BrowserViewController.usesSingleRow`),
     /// where a long host may not fit: the Page Appearance glyph gives the host its room
-    /// (`appearanceYields`) and a private page keeps its site in sight (`fitPrivateHost`). Off
-    /// for the Duo's pills, which keep their own rules.
+    /// (`appearanceYields`) and a private page keeps its site in sight (`fitPrivateHost`). So does
+    /// the pill between the pairs of the Duo's inner screen (`arrangeTopBar`). Off for the others,
+    /// which keep their own rules.
     var fitsNarrowRow = false {
         didSet {
             guard fitsNarrowRow != oldValue else { return }
@@ -218,6 +219,12 @@ final class AddressPill: UIView {
             }
             setNeedsLayout()
         }
+    }
+    /// Between the pairs of the Duo's inner screen the placeholder draws a little smaller where the
+    /// private mark or a longer language leaves it short of room: it read "Search or enter add…"
+    /// upright. Whole at its own size it is as it was.
+    var shrinksPlaceholder = false {
+        didSet { if shrinksPlaceholder != oldValue { setNeedsLayout() } }
     }
     /// The reader is open over the page, or the page is translated (`setMode`).
     private var isReader = false
@@ -306,8 +313,9 @@ final class AddressPill: UIView {
         Pointer.highlight(self)
         // The resting capsule keeps its height, so its host stops growing at the largest
         // non-accessibility size, as Safari's address field does: past it the text overflowed the
-        // capsule and the head truncation left "…Secure — host". The field being typed in is not
-        // capped: what the user types keeps their text size, and the field scrolls sideways.
+        // capsule and the head truncation left "…Secure — host". The field being typed in grows
+        // further, to the largest size whose line its 44 pt hold (33 pt text, 39 pt lines); past it the
+        // letters were cut at the bottom. It scrolls sideways.
         hostLabel.maximumContentSizeCategory = .extraExtraExtraLarge
 
         hostLabel.font = .preferredFont(forTextStyle: .body)
@@ -330,7 +338,8 @@ final class AddressPill: UIView {
         textField.attributedPlaceholder = NSAttributedString(
             string: PillWords.placeholder, attributes: [.foregroundColor: Palette.placeholderInk]
         )
-        textField.font = .preferredFont(forTextStyle: .body)
+        textField.maximumContentSizeCategory = .accessibilityLarge
+        textField.font = .preferredFont(forTextStyle: .body, compatibleWith: textField.traitCollection)
         textField.adjustsFontForContentSizeCategory = true
         textField.textColor = Palette.textPrimary
         textField.keyboardType = .webSearch
@@ -1160,6 +1169,12 @@ final class AddressPill: UIView {
     /// becomes its symbol and the host stays whole.
     private func fitHostText() {
         chooseHostForm()
+        let shrinks = shrinksPlaceholder && url == nil
+        if hostLabel.adjustsFontSizeToFitWidth != shrinks {
+            hostLabel.adjustsFontSizeToFitWidth = shrinks
+            hostLabel.minimumScaleFactor = shrinks ? CGFloat(FixedChoices.topBarPlaceholderMinScale) : 0
+            hostLabel.baselineAdjustment = shrinks ? .alignCenters : .alignBaselines
+        }
         // A private page with a known site takes the same fit on every pill, not only the phone
         // bar's: the word Private gives way before the site's name does.
         if fitsNarrowRow || hostParts?.isRegistrable == true, let plain = privateUnmarked, yieldWidth > 0 {
@@ -2488,7 +2503,7 @@ final class AddressPill: UIView {
         drawnInset = inset
         setNeedsLayout()
         hostLabel.font = .preferredFont(forTextStyle: hostStyle)
-        textField.font = .preferredFont(forTextStyle: hostStyle)
+        textField.font = .preferredFont(forTextStyle: hostStyle, compatibleWith: textField.traitCollection)
         let end = compact ? CGFloat(FixedChoices.compactPillEndInset) : Spacing.l
         if hostLeading.constant != end { hostLeading.constant = end }
         applyReloadRoom()

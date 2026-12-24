@@ -131,12 +131,9 @@ nonisolated enum ContentModeScripts {
           width: innerWidth, y: Math.round(scrollY) };
         """
 
-    /// Puts the page back where `probe` found it: the anchor's element under the top edge when
-    /// it is still there with the same text, else the same scroll fraction. Takes `topInset`,
-    /// `anchor` and `fraction` as `probe` returned them. Waits two frames, so WebKit's own
-    /// restore of the reloaded page has run and the result is painted before the picture over
-    /// the page fades.
-    static let restore = """
+    /// Where to scroll for the place `placeSource` found: defines `goal` and `frames`; takes `topInset`,
+    /// `anchor` and `fraction`.
+    static let aimSource = """
         const scroller = document.scrollingElement || document.documentElement;
         const edge = Math.max(0, topInset) + 1;
         const find = () => {
@@ -155,6 +152,15 @@ nonisolated enum ContentModeScripts {
         };
         const goal = () => Math.min(Math.max(0, aim()), Math.max(0, scroller.scrollHeight - innerHeight));
         const frames = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+        """
+
+    /// Puts the page back where `probe` found it: the anchor's element under the top edge when
+    /// it is still there with the same text, else the same scroll fraction. Takes `topInset`,
+    /// `anchor` and `fraction` as `probe` returned them. Waits two frames, so WebKit's own
+    /// restore of the reloaded page has run and the result is painted before the picture over
+    /// the page fades.
+    static let restore = """
+        \(aimSource)
         scrollTo(0, goal());
         await frames();
         // The result is not held for this: WebKit puts the reloaded page back where its history

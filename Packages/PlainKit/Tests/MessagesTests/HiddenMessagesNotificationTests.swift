@@ -10,9 +10,9 @@ import Testing
     typealias World = NotificationsTests.World
     typealias Pictures = NotificationPictureTests
 
-    func plan(_ w: World, _ body: Data) async throws -> NotificationPlan {
+    func plan(_ w: World, _ body: Data, notify: Notify = .normal) async throws -> NotificationPlan {
         let json = try #require(String(data: body, encoding: .utf8))
-        guard case .show(let plan) = await w.decide(w.push(try w.seal(json, from: w.ana, in: w.dm), k: "m", conversation: w.dm)) else {
+        guard case .show(let plan) = await w.decide(w.push(try w.seal(json, from: w.ana, in: w.dm, notify: notify), k: "m", conversation: w.dm)) else {
             throw CancellationError()
         }
         return plan
@@ -153,7 +153,7 @@ import Testing
         #expect(photo.messageID != nil && photo.sender == w.ana.id)
         let body = #"{"t":"reaction","target":""# + ID16.random().uuidString + #"","target_author":""# + w.ana.id.uuidString
             + #"","emoji":"👍","remove":false}"#
-        let reaction = NotificationRows.Made(try await plan(w, Data(body.utf8)))
+        let reaction = NotificationRows.Made(try await plan(w, Data(body.utf8), notify: .quiet))
         #expect(reaction.messageID != nil && reaction.sender == nil)
     }
 

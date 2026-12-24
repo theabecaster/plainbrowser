@@ -1346,12 +1346,15 @@ import UIKit
             }
             return places
         }
+        func onTheirWay() -> Bool {
+            let going = tops(drawn: false)
+            return tops(drawn: true).contains { id, top in going[id].map { abs($0 - top) > 1 } ?? false }
+        }
         screen.model.replaceHistory(past + [own(3, .sent)], in: conversation)
         try await settle(screen) {
-            let going = tops(drawn: false)
-            return $0.controller.rows.last?.footerText == MessagesWording.sent
-                && tops(drawn: true).contains { id, top in going[id].map { abs($0 - top) > 1 } ?? false }
+            $0.controller.rows.last?.footerText == MessagesWording.sent && onTheirWay()
         }
+        try #require(onTheirWay(), "the rows were there before the finger")
         let seen = tops(drawn: true)
 
         controller.fingerDown()
@@ -1362,6 +1365,9 @@ import UIKit
         let layers = [list.layer] + list.visibleCells.map(\.layer)
         let left = layers.flatMap { $0.animationKeys() ?? [] }.filter { key in ["bounds.origin", "transform"].contains { key.hasPrefix($0) } }
         #expect(left.isEmpty, "rows went on under the still finger: \(left)")
+        let frozen = list.visibleCells.filter { !$0.transform.isIdentity }.flatMap { $0.layer.animationKeys() ?? [] }
+        #expect(!frozen.contains { $0.hasPrefix("position") || $0.hasPrefix("bounds") }, "a stopped row went on: \(frozen)")
+        #expect(lineAbove != controller.frozenRowsForTests.isEmpty, "the rows between did not stop in their places")
         controller.fingerUp()
         landGlide(screen)
         #expect(abs(list.contentOffset.y - (controller.layout.contentHeight - list.bounds.height)) < 0.6, "the chat never went on to its end")

@@ -17781,7 +17781,10 @@ and performant bad message scrolling shows bad quality right off the bat."
   (`ChatSendScrollTests.testAStillFingerStopsTheRowsWhereTheEyeSeesThem`): real still presses
   in a short chat right after each send, while its bubble rises and the rows glide up with it,
   motion at a tenth of its speed, while the app (Debug, `-PlainReportHoldDrift`) reads every row's on-screen frame, as
-  drawn, each frame of the press; some presses must come while a row still moves. Its twin in
+  drawn, each frame of the press; some presses must come while a row still moves. It failed from
+  2026-12-23, when "Sent" began to glide the chat: that move is in the offset and the rows' places,
+  not their transforms, and the finger now stops those too (`freezeRowPlaces`). A cover's move and
+  a read face's still run to their end under a finger. Its twin in
   the long, busy group checks the row at the eye through messages coming in under the finger. Tested as a class: `ThreadLeaseTests` runs random steps of three
   screens (loads, cuts, closes, shows) with messages coming in and anchors deleted between them,
   on the engine's store, and checks after every step that each open screen's oldest message is

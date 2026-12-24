@@ -722,7 +722,9 @@ final class ChatMediaTile: UIView {
     private func ensurePlayPlate() -> UIView {
         if let playPlate { return playPlate }
         let plate = UIView()
-        plate.backgroundColor = UIColor.black.withAlphaComponent(0.38)
+        // The ×'s darkness: sent, received and picked videos have one play sign, and it stays in
+        // sight on a busy picture.
+        plate.backgroundColor = UIColor.black.withAlphaComponent(FixedChoices.messagesSendingCancelShade)
         plate.isUserInteractionEnabled = false
         let glyph = UIImageView()
         glyph.image = Self.playImage
@@ -848,11 +850,9 @@ final class ChatMediaTile: UIView {
         lengthLeads = true
         imageView.image = picture
         guard draft.kind == .video, !draft.isReading else { return }
-        // One family with the × beside it: its disc's darkness, a size up.
+        // One family with the × beside it: a size up.
         plateSide = CGFloat(FixedChoices.messagesTrayPlay)
-        let plate = ensurePlayPlate()
-        plate.isHidden = false
-        plate.backgroundColor = UIColor.black.withAlphaComponent(FixedChoices.messagesSendingCancelShade)
+        ensurePlayPlate().isHidden = false
         let label = ensureDuration()
         label.isHidden = false
         label.text = draft.durationSeconds.map(MessagesWording.duration) ?? MessagesWording.video

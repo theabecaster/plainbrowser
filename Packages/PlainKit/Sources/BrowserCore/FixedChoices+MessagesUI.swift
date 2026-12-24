@@ -277,6 +277,8 @@ extension FixedChoices {
     /// disc, dark enough to read on a white picture, so the picture plays from its middle while
     /// the bar under it fills (owner, 2026-12-22).
     public static let messagesSendingCancel = 24.0
+    /// The darkness of that disc, and of the play sign's on every video: sent, received and picked.
+    /// At 0.38 the play sign was lost on a busy picture (2026-12-24).
     public static let messagesSendingCancelShade = 0.55
     /// How often, 0.1 s apart, a video that would not open looks for its file's new place before
     /// the viewer says so: the model has it well within a second of the move.

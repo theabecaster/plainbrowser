@@ -25,7 +25,8 @@ final class SideCapsuleColorTests: XCTestCase {
     }
 
     /// A private tab's capsule is dark with light glyphs, as the pill, in the light app too. It turns with
-    /// the column both ways, and is the regular one again while Messages covers the column.
+    /// the column both ways, and is the regular one again while Messages covers the column. The light app
+    /// tells the two apart; in the dark one both are dark, and this only sees that it stays so.
     func testThePrivateCapsuleIsDark() throws {
         let server = try startTestServer()
         let app = XCUIApplication.introSeen()
@@ -85,7 +86,10 @@ final class SideCapsuleColorTests: XCTestCase {
         let isDay = light(of: app, in: place, at: 0.5) > 0.5
         func fold(_ step: Int, _ state: String) {
             print("DUOSTEP \(step) \(state)")
-            pause(12)
+            let opens = state == "O"
+            XCTAssertTrue(waitUntil(timeout: 40) { (app.windows.firstMatch.frame.width > 600) == opens }, "step \(step): \(opens ? "open" : "closed")")
+            if !opens { XCTAssertTrue(waitUntil(timeout: 10) { button.exists && button.frame == place }, "step \(step): the bar is back") }
+            pause(2)
         }
 
         fold(1, "O")
@@ -93,7 +97,7 @@ final class SideCapsuleColorTests: XCTestCase {
         app.submit("http://" + server.address("/titled1"))
         app.waitForPage("Titled 1")
         fold(2, "C")
-        XCTAssertTrue(waitUntil(timeout: 5) { light(of: app, in: place, at: 0.5) < 0.35 }, "dark after a fold in private")
+        XCTAssertTrue(waitUntil(timeout: 5) { light(of: app, in: place, at: 0.5) < 0.35 && light(of: app, in: place, at: 0.995) > 0.8 }, "dark with light glyphs after a fold in private")
         attachEveryScreen("side-capsule-5-folded-private")
 
         fold(3, "O")

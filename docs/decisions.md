@@ -20882,8 +20882,9 @@ By day a private tab's column is Pine, and the system's capsule stood pale on it
 - **How: the bar's own view takes the dark style** (`updateVerticalBarStyle`). The toolbar's
   `overrideUserInterfaceStyle` and all four of its appearances change nothing: the system draws the
   vertical bar beside the toolbar. Plain's Messages button stands in the bar, so the bar is found above
-  it, with public API and no class name. If a later iOS builds it otherwise, the capsule is pale again and
-  nothing else changes.
+  it, with public API and no class name: the last view above the button that does not hold the page too.
+  A later iOS may build it otherwise. With no such view the capsule is pale again; a larger one would take
+  the dark style whole, so the closed Duo in private is looked at with each new iOS.
 - **Contrast** on the capsule's middle: white glyphs 7.2 to 7.4 to 1 (black on the pale one had 8.2). The
   dimmed Back and Forward have 2.1 to 1, the system's own dimming, the same as in the dark app (2.9 before).
 - **Not chosen:** the dark style on the navigation controller with the page set back to the app's. It

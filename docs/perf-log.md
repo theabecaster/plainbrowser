@@ -837,3 +837,25 @@ crossfade it replaces, taken in turn in one run. Middle / worst of 10 each, simu
   motions do. The turn's own part (its picture and its layers) was 1.4 at most.
 - One tap into private after 12 s of rest took 53.0 on the dark run, 24 of it the page's picture. The
   crossfade's slowest on that run was 494.7, and a change between two regular tabs took up to 910.
+
+## The opening pressed into paper: the keyboard after it (2026-12-24, lane `launch-relief`)
+
+Cold starts of Release builds on the test iPhone (iPhone 14 Pro), launched and ended from the command
+line, in the order A B C A B C, 8 in a block, each block's first left out: 14 each. Median (range), in ms
+from the dive's start.
+
+| | A: dev `63e8a215e` | B: with the press | C: the press's wait, no press |
+|---|---|---|---|
+| The field asks for the keyboard | 525 (468-556) | 469 (452-497) | 482 (456-503) |
+| Keyboard will show | 606 (569-635) | 578 (561-607) | 593 (567-614) |
+| Keyboard did show | 1000 (960-1028) | 971 (952-1005) | 985 (963-1012) |
+| The main thread's longest stretch before that | 138 (104-182) | 91 (87-96) | 91 (88-95) |
+
+- **Simulator only: the keyboard is about 12 frames late there.** On the iPhone 17 simulator, on a busy
+  Mac, its first visible frame came at 282 ms after the splash on dev and 476 ms with the press. On the
+  phone it is no later than on dev. Do not chase the simulator's number.
+- On dev the start screen's picture was drawn just before or while the keyboard was asked for. It now
+  waits for the splash to end, so the asking comes sooner; the picture is drawn while the keyboard
+  rises, which iOS animates in another process.
+- The dive itself comes 0.8 s later than before, by design (docs/decisions.md): the press, its burst
+  and its settling. The times above count from the dive, so they leave that out.

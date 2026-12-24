@@ -38,7 +38,10 @@ struct GalleryBarTextFitTests {
                 let newTab = try #require(places["New Tab"]), done = try #require(places["Done"])
                 for target in [menu, newTab, done] { #expect(target.size == CGSize(width: 44, height: 44)) }
                 #expect(menu.minX == bar.bounds.maxX - done.maxX, "both ends alike")
-                #expect(menu.maxX + Spacing.s < toggle.minX && toggle.maxX + Spacing.s < newTab.minX && newTab.maxX <= done.minX)
+                // 8 pt of space between two pieces, and each piece's own 4 round its controls.
+                let apart = Spacing.s + Spacing.xs * 2 - 0.01
+                #expect(toggle.minX - menu.maxX >= apart && newTab.minX - toggle.maxX >= apart, "\(width) pt, \(category.rawValue)")
+                #expect(newTab.maxX <= done.minX)
                 let plus = try #require(bar.newTabButton.imageView), check = try #require(bar.doneButton.imageView)
                 Self.show(bar, Self.states[0], width: width)
                 bar.layoutIfNeeded()

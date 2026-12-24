@@ -100,8 +100,9 @@ final class GalleryBottomBar: UIView {
         doneButton.tintColor = Palette.accentOnGlass
         for button in [menuButton, newTabButton, doneButton] {
             Pointer.highlight(button)
-            // Past it "+" and the check mark fill their targets and meet; a long press shows them large.
-            button.maximumContentSizeCategory = .extraExtraLarge
+            // Past it "+" and the check mark come close to each other and to the glass's edge; a long
+            // press shows them large.
+            button.maximumContentSizeCategory = .extraLarge
             button.showsLargeContentViewer = true
             button.largeContentTitle = button.accessibilityLabel
         }
@@ -262,7 +263,7 @@ final class GalleryBottomBar: UIView {
     }
     /// The space between two pieces: at least so much that they stay apart, at most what reads as
     /// one bar on a wide screen.
-    private static let gaps: ClosedRange<CGFloat> = Spacing.xs...Spacing.m
+    private static let gaps: ClosedRange<CGFloat> = Spacing.s...Spacing.m
 
     /// The switch's piece in `form`; the width counts a two-digit number on each side, so no count
     /// moves anything.
@@ -370,7 +371,8 @@ final class GalleryModeSwitch: UIView {
         didSet { applyTitles() }
     }
 
-    private let sideInset: CGFloat = 10
+    /// Leaves the switch 8 pt of space to "+" on an iPhone 17, with its counts.
+    private let sideInset: CGFloat = 7
     private let minSide: CGFloat = 64
     private let textStyle: UIFont.TextStyle = .subheadline
 

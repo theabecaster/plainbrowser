@@ -15882,6 +15882,33 @@
    ]
   },
   {
+   "build": 2612232207,
+   "order": 2612232208,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "messages",
+     "text": "What you pick shows above the field at once, and Send works while it still loads."
+    },
+    {
+     "kind": "Fixed",
+     "article": "messages",
+     "text": "A long video is made to fit, and one that can't fit says so when you pick it."
+    },
+    {
+     "kind": "Fixed",
+     "article": "notification-reply",
+     "text": "Replying from a notification marks that message as read, and the ones before it. Newer ones stay unread."
+    },
+    {
+     "kind": "Fixed",
+     "article": "side-pane",
+     "text": "After an unfold, Reader and Find in the side pane show the page that is open now, not an empty pane or an older page."
+    }
+   ]
+  },
+  {
    "build": 0,
    "order": 0,
    "version": "1.1.0",

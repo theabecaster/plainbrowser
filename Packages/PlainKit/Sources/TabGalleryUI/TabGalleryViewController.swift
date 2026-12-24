@@ -290,6 +290,7 @@ public final class TabGalleryViewController: UIViewController {
         isLeavingEmpty = false
         motion.reset()
         view.alpha = 1
+        setControlsHeld(false)
         for content in transitionContent {
             content.transform = .identity
             content.alpha = 1

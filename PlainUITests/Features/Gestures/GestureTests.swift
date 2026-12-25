@@ -148,6 +148,58 @@ final class GestureTests: XCTestCase {
         XCTAssertTrue((field.value as? String)?.hasPrefix("plain") == true, "the typing went on: \(String(describing: field.value))")
     }
 
+    /// Command-F: the find bar has the keys from the moment it is asked for, though a keyboard connects
+    /// as it opens (XCTest's own comes with each typed key, as one that slept wakes with it): what is
+    /// typed goes into it.
+    /// Plain's bar stays away until Find closes; the page has the keys then.
+    func testCommandFKeepsTheBarAwayUntilFindCloses() throws {
+        let app = try launch(["-PlainTestHardwareKeyboard"])
+        try openFindWithCommandF(app)
+        // Nothing may happen: longer than Plain waits for the find bar to show (2 s).
+        checkTheBarStaysAway(app)
+        app.typeText("Key")
+        XCTAssertEqual(app.searchFields.firstMatch.value as? String, "Key", "what is typed goes into Find")
+        closeFind(app)
+        // Where the simulator delivers no further key (the Duo's), the rest above still counts.
+        let before = app.noted("keyToPageOnScreen") ?? 0
+        guard (try? app.typeKeyReachingPlain(" ", modifierFlags: [])) != nil else { return }
+        XCTAssertGreaterThan(app.noted("keyToPageOnScreen") ?? 0, before, "the page has the keys again")
+    }
+
+    /// The same where Plain knows of no keyboard yet, and the stand-in connects over the open Find.
+    func testAKeyboardConnectedOverFindLeavesItTheKeys() throws {
+        let app = try launch(["-PlainTestKeyboardConnects"])
+        try openFindWithCommandF(app)
+        checkTheBarStaysAway(app)
+        connectKeyboard(app)
+        checkTheBarStaysAway(app)
+        XCTAssertEqual(app.noted("keysClaimedByPage"), 0, "the page took the keys from the find bar")
+        closeFind(app)
+    }
+
+    private func findBarClose(_ app: XCUIApplication) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label IN {'Done', 'Close'}")).firstMatch
+    }
+
+    private func openFindWithCommandF(_ app: XCUIApplication) throws {
+        app.go(to: server.address("/tally"), heading: "Key Count Two")
+        try XCTSkipIf(app.chromeOnTop, "under a top bar Find is a pane beside the page")
+        try app.typeKeyReachingPlain("f", modifierFlags: .command)
+        XCTAssertTrue(findBarClose(app).waitFor(timeout: 5), "the find bar")
+        XCTAssertTrue(app.buttons["addressPill"].firstMatch.waitForNonExistence(timeout: 3), "it replaces the bar")
+    }
+
+    private func checkTheBarStaysAway(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertFalse(app.buttons["addressPill"].firstMatch.waitFor(timeout: 3), "the bar came back over Find", file: file, line: line)
+        XCTAssertTrue(findBarClose(app).exists, "Find closed by itself", file: file, line: line)
+    }
+
+    private func closeFind(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        findBarClose(app).tap()
+        XCTAssertTrue(app.buttons["addressPill"].firstMatch.waitFor(timeout: 3), "the bar comes back when Find closes", file: file, line: line)
+        XCTAssertFalse(findBarClose(app).exists, "Find is gone", file: file, line: line)
+    }
+
     /// The same keyboard with something in front of the page: no key may act on a page out of sight.
     func testAKeyboardConnectedOverMessagesOrASheetLeavesThePageWithout() throws {
         for sheet in [false, true] {

@@ -273,7 +273,7 @@ public final class LaunchSplash {
     /// Between scheduling the dive and choosing who draws it.
     private var choosing = false
     private var firstFrameDone = false
-    private var clock: [String] = []
+    private var clock: [(step: String, uptime: Double)] = []
     private var sceneActive = false
     private var ended = false
     private var typing: NSObjectProtocol?
@@ -559,7 +559,7 @@ public final class LaunchSplash {
     /// When the splash's steps came, in ms since the process started: read by isolated test runs.
     private func note(_ step: String) {
         guard TestIsolation.isActive, let uptime = Self.processUptime() else { return }
-        clock.append(String(format: "%@ %.0f", step, uptime * 1000))
+        clock.append((step, uptime))
     }
 
     /// The scene is on screen and active (the app delegate's scene callback).
@@ -929,7 +929,7 @@ public final class LaunchSplash {
         marker.isAccessibilityElement = true
         marker.accessibilityIdentifier = Self.reportIdentifier
         marker.accessibilityLabel = "Launch splash"
-        marker.accessibilityValue = [ending.rawValue, riseNote, foldNote, "clock " + clock.joined(separator: ", "), mainNote, SplashDiskCache.taken, frames].compactMap(\.self).joined(separator: "; ")
+        marker.accessibilityValue = [ending.rawValue, riseNote, foldNote, "clock " + clock.map { String(format: "%@ %.0f", $0.step, $0.uptime * 1000) }.joined(separator: ", "), mainNote, SplashDiskCache.taken, frames].compactMap(\.self).joined(separator: "; ")
         host.addSubview(marker)
     }
 

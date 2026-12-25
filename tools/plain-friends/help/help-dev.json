@@ -16192,6 +16192,18 @@
    ]
   },
   {
+   "build": 2612241947,
+   "order": 2612241947,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "fix-slow-or-crashed",
+     "text": "Plain opens a little faster again."
+    }
+   ]
+  },
+  {
    "build": 0,
    "order": 0,
    "version": "1.1.0",

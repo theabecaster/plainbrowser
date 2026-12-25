@@ -10,6 +10,23 @@ struct SunArtTests {
         core: SunArt.RGBA(hex: 0xFFF8E8), middle: SunArt.RGBA(hex: 0xFF9A78), edge: SunArt.RGBA(hex: 0xFF5A4C)
     )
 
+    /// A color in sRGB is read as it is, without a conversion; it gives what the conversion gives.
+    /// One from another space is still converted.
+    @Test func aColorKeepsItsNumbers() throws {
+        let numbers: [CGFloat] = [1, 154.0 / 255, 120.0 / 255, 1]
+        for name in [CGColorSpace.sRGB, CGColorSpace.extendedSRGB] {
+            let space = try #require(CGColorSpace(name: name))
+            let color = try #require(CGColor(colorSpace: space, components: numbers))
+            let read = SunArt.RGBA(color)
+            #expect([read.r, read.g, read.b, read.a] == numbers)
+            let converted = try #require(color.converted(to: SunArt.space, intent: .defaultIntent, options: nil)?.components)
+            #expect(zip(converted, numbers).allSatisfy { abs($0 - $1) < 0.001 })
+        }
+        let wide = try #require(CGColorSpace(name: CGColorSpace.displayP3))
+        let green = SunArt.RGBA(try #require(CGColor(colorSpace: wide, components: [0.3, 0.8, 0.3, 1])))
+        #expect(abs(green.r - 0.3) > 0.02, "a wide color is converted")
+    }
+
     @Test func theDiscIsOpaqueAndItsCoronaFadesOut() {
         let stops = SunArt.sunStops(dawn)
         #expect(stops.first?.location == 0)

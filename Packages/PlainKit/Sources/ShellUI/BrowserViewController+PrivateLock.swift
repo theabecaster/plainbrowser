@@ -197,7 +197,7 @@ extension BrowserViewController {
         defer { endHidingItemsIfLeft() }
         inAppNoticeScreenChanged()
         // A full screen over the page takes the browser's view out of its window for a while.
-        if let window = view.window { privateLockUI.browserWindow = window }
+        if let window = viewIfLoaded?.window { privateLockUI.browserWindow = window }
         let shows = showsPrivateContent
         // Only an active window says what it shows: one going to the background says so in
         // `privateSceneDidLeave`; the unlock sheet's own inactivity changes nothing.

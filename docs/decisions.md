@@ -21585,3 +21585,23 @@ landed or the corner began to fold.
   that is the picture the intro takes over.
 - **Held by** `SplashSwapTests`. To see it on film: `-PlainSplashStall 1500` (docs/development.md) and
   `IntroFilmTests/testStalledStarts`.
+
+## A narrow iPad window with the iPad on its side (2026-12-25, narrow-ipad)
+
+- **The bug.** In such a window a tap on More dimmed the page and no sheet rose. UIKit (iOS 27.2,
+  simulator) reports the status bar there turned on its side: an occlusion region 32 pt wide and
+  1032 tall down the window's left edge (0, -52 in a 440 x 980 window), or its right edge the other
+  way up. Held upright it is right (1032 x 32). A content-sized sheet starts below the system's
+  regions, so the menu got no height. The same region moved the phone's bar 32 pt to one side and
+  pushed the switcher's cards down by a fifth of the window.
+- **The fix.** `UIView.occlusions` (`WindowControls.swift`) reads the regions without that strip, on
+  an iPad only: taller than wide, from the view's top to below its middle. The sheet, the bars'
+  lanes and the switcher read it. iPhones and the Duo read what they read before.
+- **Since when.** The menu: since "Large text on the Duo" (2026-12-21), so 1.0 has it; the tag
+  `perf-baseline` does not. The switcher's cards: `perf-baseline` has it too. Read from the code of
+  both, not run.
+- **Not Plain's: a swipe up from the window's bottom edge.** iPadOS takes a drag that starts within
+  about 28 pt of a window's bottom edge (34 is free) to resize the window, and cancels the app's
+  touch. Apple's Settings shrinks the same way. Plain's bar ends 10 pt above that edge, so there the
+  swipe up works from the upper half of the address and not from its lower half. Left as it is.
+- Tests: `IPadWindowSizeTests/testTheMenuAndTheSwitcherWithTheIPadOnItsSide`, `WindowControlsRuleTests`.

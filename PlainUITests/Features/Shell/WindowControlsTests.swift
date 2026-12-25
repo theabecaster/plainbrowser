@@ -157,6 +157,51 @@ final class IPadWindowSizeTests: XCTestCase {
         assertItSettles(app, "as-is-\(name)")
     }
 
+    /// A narrow window of an iPad on its side (narrow-ipad, 2026-12-25): More's menu rises whole, the
+    /// bar keeps to the window's middle, and a swipe up on the address opens the switcher. UIKit
+    /// reports the status bar there as a strip down the window's side (`UIView.occlusions`).
+    func testTheMenuAndTheSwitcherWithTheIPadOnItsSide() throws {
+        addTeardownBlock { @MainActor in XCUIDevice.shared.orientation = .portrait }
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = try launch()
+        app.go(to: server.address("/long"), heading: "Long Read")
+        if !isMatrixWindowRow {
+            addTeardownBlock { @MainActor in
+                // Upright first: the screen's size reads upright whichever way the iPad is held.
+                XCUIDevice.shared.orientation = .portrait
+                pause(2)
+                self.widenWindow(of: app)
+            }
+            narrowWindow(of: app)
+        }
+        try XCTSkipIf(app.chromeOnTop, "a window wide enough for the top bar: \(app.windowFrame)")
+        let window = app.windowFrame, more = app.buttons["more"].firstMatch
+        more.tap()
+        let menu = app.otherElements["pageSheet"].firstMatch
+        let rose = menu.waitFor(timeout: 5) && menu.waitForStableFrame()
+        attachEveryScreen("narrow-side-menu")
+        XCTAssertTrue(rose, "the page menu shows")
+        print("WINDOWSIZE menu: \(menu.frame) in \(window)")
+        XCTAssertTrue(window.insetBy(dx: -1, dy: -1).contains(menu.frame), "the menu is inside the window: \(menu.frame) in \(window)")
+        XCTAssertGreaterThan(menu.frame.height, 300, "the menu has its content's height")
+        XCTAssertTrue(app.buttons["menu.siteSettings"].firstMatch.isHittable, "its rows take a tap")
+        app.tapInWindow(CGVector(dx: 0.5, dy: 0.1))
+        XCTAssertTrue(menu.waitForAbsence(timeout: 4), "a tap outside closes the menu")
+
+        let pill = app.buttons["addressPill"].firstMatch, back = app.buttons["back"].firstMatch
+        XCTAssertTrue(pill.waitForStableFrame(), "the bar settled")
+        print("WINDOWSIZE bar: \(back.frame) \(pill.frame) \(more.frame)")
+        XCTAssertEqual(back.frame.minX - window.minX, window.maxX - more.frame.maxX, accuracy: 8, "the bar has the same room on both sides")
+        // From the address's middle: iPadOS takes a drag that starts within about 28 pt of a
+        // window's bottom edge to resize the window, and `swipeUp()` starts there.
+        let start = pill.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
+        start.press(forDuration: 0, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -100)), withVelocity: XCUIGestureVelocity(1000), thenHoldForDuration: 0)
+        let opened = app.scrollViews["tabGallery"].waitFor(timeout: 5)
+        pause(1)
+        attachEveryScreen("narrow-side-switcher")
+        XCTAssertTrue(opened, "a swipe up on the address opens the switcher")
+    }
+
     /// Launched again in the narrow window it was left in, then the first run's intro there.
     func testLaunchInANarrowWindow() throws {
         try XCTSkipIf(isMatrixWindowRow, "the row holds its window's size")

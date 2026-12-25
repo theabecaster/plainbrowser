@@ -58,14 +58,14 @@ extension UIView {
     /// What the system draws over the view: its active occlusion regions, for everything that keeps
     /// clear of them. Read in a layout pass, as `reservedRegions`, so a change runs the pass again.
     ///
-    /// Without the status bar an iPad on its side reports to a window smaller than its screen: iOS
-    /// 27.2 gives it turned, as a strip down one side of the window past its bottom (0, -52, 32 x
-    /// 1032 in a 440 x 980 window at the top of a 1376 x 1032 screen; 408, 0 the other way up). Taken
-    /// at its word it left the page sheet no height, pushed the switcher's cards down and moved the
-    /// bar to one side (narrow-ipad, 2026-12-25).
+    /// In a narrow window of an iPad on its side, without the status bar: iOS 27.2 gives it turned, as
+    /// a strip down one side of the window past its bottom (0, -52, 32 x 1032 in a 440 x 980 window at
+    /// the top of a 1376 x 1032 screen; 408, 0 the other way up). Taken at its word it left the page
+    /// sheet no height, pushed the switcher's cards down and moved the bar to one side (narrow-ipad,
+    /// 2026-12-25). A wide window gets the same strip and keeps it for now (docs/decisions.md).
     public var occlusions: [CGRect] {
         let regions = reservedRegions(kind: .occlusion).map(\.frame)
-        guard traitCollection.userInterfaceIdiom == .pad else { return regions }
+        guard traitCollection.userInterfaceIdiom == .pad, traitCollection.horizontalSizeClass == .compact else { return regions }
         return regions.filter { !WindowControls.isTurnedStatusBar($0, height: bounds.height) }
     }
 }

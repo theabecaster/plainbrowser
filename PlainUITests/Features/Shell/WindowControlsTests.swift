@@ -162,8 +162,10 @@ final class IPadWindowSizeTests: XCTestCase {
     /// reports the status bar there as a strip down the window's side (`UIView.occlusions`).
     func testTheMenuAndTheSwitcherWithTheIPadOnItsSide() throws {
         addTeardownBlock { @MainActor in XCUIDevice.shared.orientation = .portrait }
-        XCUIDevice.shared.orientation = .landscapeLeft
         let app = try launch()
+        // After the launch, which turns the iPad the way a matrix row asks.
+        XCUIDevice.shared.orientation = .landscapeLeft
+        pause(2)
         app.go(to: server.address("/long"), heading: "Long Read")
         if !isMatrixWindowRow {
             addTeardownBlock { @MainActor in
@@ -200,6 +202,10 @@ final class IPadWindowSizeTests: XCTestCase {
         pause(1)
         attachEveryScreen("narrow-side-switcher")
         XCTAssertTrue(opened, "a swipe up on the address opens the switcher")
+        let card = app.scrollViews["tabGallery"].descendants(matching: .any).matching(identifier: "tabCard").firstMatch
+        XCTAssertTrue(card.waitForStableFrame(), "the card settled")
+        print("WINDOWSIZE card: \(card.frame) in \(window)")
+        XCTAssertLessThan(card.frame.minY - window.minY, window.height * 0.22, "the cards are not pushed down")
     }
 
     /// Launched again in the narrow window it was left in, then the first run's intro there.

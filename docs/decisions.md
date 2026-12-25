@@ -21592,11 +21592,15 @@ landed or the corner began to fold.
   simulator) reports the status bar there turned on its side: an occlusion region 32 pt wide and
   1032 tall down the window's left edge (0, -52 in a 440 x 980 window), or its right edge the other
   way up. Held upright it is right (1032 x 32). A content-sized sheet starts below the system's
-  regions, so the menu got no height. The same region moved the phone's bar 32 pt to one side and
-  pushed the switcher's cards down by a fifth of the window.
+  regions, so the menu got no height. The same region took 32 pt from one side of the phone's bar
+  and kept a fifth of the window's height clear above the switcher's cards.
 - **The fix.** `UIView.occlusions` (`WindowControls.swift`) reads the regions without that strip, on
-  an iPad only: taller than wide, from the view's top to below its middle. The sheet, the bars'
-  lanes and the switcher read it. iPhones and the Duo read what they read before.
+  an iPad's narrow window only: taller than wide, from the view's top to below its middle. The
+  sheet, the bars' lanes and the switcher read it. iPhones and the Duo read what they read before.
+- **Open: wide windows.** An iPad on its side gives the strip to a full-size and a half window too.
+  Full size (1376 wide), the top bar starts 44 pt in instead of 12 and the address sits 16 pt right
+  of the middle; in the half window the strip's tabs start 32 pt in. Both are as they were: dropping
+  the compact condition in `UIView.occlusions` puts them right (tried), a change of the look to decide.
 - **Since when.** The menu: since "Large text on the Duo" (2026-12-21), so 1.0 has it; the tag
   `perf-baseline` does not. The switcher's cards: `perf-baseline` has it too. Read from the code of
   both, not run.

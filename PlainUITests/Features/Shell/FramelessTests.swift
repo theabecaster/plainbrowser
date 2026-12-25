@@ -883,6 +883,17 @@ final class FramelessTests: XCTestCase {
         staysThroughAnotherBar(app, within: 300, toCompact: { self.narrowWindow(of: app) }, toWide: { self.widenWindow(of: app) })
     }
 
+    /// A page that changes between its desktop and its mobile site reloads under its own picture: until that is
+    /// done its lines are nowhere yet. Still for a second, as the page is asked before its reload begins.
+    private func waitForTheSwitch(_ app: XCUIApplication) {
+        let probe = app.descendants(matching: .any)["duo.paneProbe"].firstMatch
+        var since = Date()
+        XCTAssertTrue(waitUntil(timeout: 20) {
+            if (probe.value as? String)?.contains("switching=false") != true { since = Date() }
+            return Date().timeIntervalSince(since) > 1
+        }, "the page has the site for its width")
+    }
+
     private func staysThroughAnotherBar(_ app: XCUIApplication, within points: CGFloat = 20, toCompact: @escaping () -> Void, toWide: @escaping () -> Void) {
         enter(app)
         pause(3)
@@ -890,6 +901,7 @@ final class FramelessTests: XCTestCase {
             let window = app.windows.firstMatch, top = window.frame.minY, before = readingLine(app, below: top + 40)
             let hint = app.staticTexts["Tap the bottom edge to show controls"].firstMatch, hadHint = hint.exists
             change()
+            waitForTheSwitch(app)
             shot(name)
             XCTAssertFalse(barShows(app), "\(name): no bar comes back")
             if let before {
@@ -921,6 +933,8 @@ final class FramelessTests: XCTestCase {
             let row = app.buttons["menu.hideControls"].firstMatch
             XCTAssertTrue(row.waitForStableFrame())
             row.tap()
+            // Asked for its point to tap while it leaves the screen, the bar fails the test.
+            pause(1)
             XCTAssertTrue(waitUntil(timeout: 4) { !self.barShows(app) })
             pause(2)
         }

@@ -5,7 +5,8 @@ import Foundation
 nonisolated enum ContentModeScripts {
     /// Asks the page whether a reload would lose anything, which mode its document was really
     /// loaded in (a page from the back-forward cache keeps its own), and where it is scrolled to.
-    /// Takes `topInset`: the height in CSS pixels the browser's bar covers at the top of the page.
+    /// Takes `topInset`: how far below the page's own top edge to look, in CSS pixels. That edge is already
+    /// under what the browser's bar covers.
     ///
     /// - Typed input: a text field, text area, select, checkbox or radio whose value differs from
     ///   what the page served, in the document, its open shadow roots or a same-origin frame, or a

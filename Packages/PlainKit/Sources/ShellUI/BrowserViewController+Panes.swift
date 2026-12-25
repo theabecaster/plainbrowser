@@ -1001,6 +1001,7 @@ extension BrowserViewController {
                 + ",bottomEdge=\(scrollView.bottomEdgeEffect.isHidden ? "hidden" : "shown")"
                 + ",x=\(Int(frame.minX.rounded())),width=\(Int(frame.width.rounded()))"
                 + ",contentWidth=\(Int(scrollView.contentSize.width.rounded()))"
+                + ",switching=\(session.pool.isSwitchingContentMode(tab))"
                 + ",page=\(webView.url?.lastPathComponent ?? "none")"
         } + [drops, safe, bar]).joined(separator: ";")
     }

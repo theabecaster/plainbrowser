@@ -169,6 +169,11 @@ final class ContentModeSwitch: NSObject {
 extension WebViewPool {
     nonisolated static let contentModeLogger = Logger(subsystem: "dev.abrahamgonzalez.plainbrowser", category: "contentMode")
 
+    /// Where a switch reads the place and puts it back: the page's own top edge. The page already counts
+    /// from under what covers its top (`obscuredContentInsets`). Added here again, a cover that differs
+    /// between the two widths moved the page by twice the difference, 106 pt with the bars hidden.
+    private static let switchEdge = 0.0
+
     // MARK: Events from the shell
 
     /// The first sign that a pane's size is changing, before its web view has the new size: the
@@ -201,6 +206,13 @@ extension WebViewPool {
         modeChecks.panesChanging = false
         scheduleContentModeCheck(after: modeChecks.settleDelay)
     }
+
+    #if DEBUG
+    /// For tests: a pane change is not settled yet, or the page reloads for it under its picture.
+    public func isSwitchingContentMode(_ tab: Tab) -> Bool {
+        modeChecks.panesChanging || modeChecks.pendingDeadline != nil || slot(for: tab)?.contentMode.running != nil
+    }
+    #endif
 
     func scheduleContentModeCheck(after delay: Duration) {
         guard FixedChoices.contentModeFollowsFold, !modeChecks.panesChanging else { return }
@@ -256,7 +268,7 @@ extension WebViewPool {
             "place request (change \(change)): view \(Int(bounds.width))x\(Int(bounds.height)) offset \(Int(offset)) top \(Int(top))"
         )
         webView.callAsyncJavaScript(
-            ContentModeScripts.place, arguments: ["topInset": top], in: nil, in: UserScripts.world
+            ContentModeScripts.place, arguments: ["topInset": Self.switchEdge], in: nil, in: UserScripts.world
         ) { [weak slot] result in
             guard let slot, slot.contentMode.placeToken == token, slot.webView.url == url,
                   let answer = (try? result.get()) as? [String: Any] else {
@@ -337,7 +349,7 @@ extension WebViewPool {
             fallback: nil as ContentModeProbe?, timeout: FixedChoices.contentModeProbeTimeout
         ) { done in
             webView.callAsyncJavaScript(
-                ContentModeScripts.probe, arguments: ["topInset": top], in: nil, in: UserScripts.world
+                ContentModeScripts.probe, arguments: ["topInset": Self.switchEdge], in: nil, in: UserScripts.world
             ) { result in
                 if case .failure(let error) = result {
                     WebViewPool.contentModeLogger.error("probe failed: \(error.localizedDescription, privacy: .public)")
@@ -382,7 +394,7 @@ extension WebViewPool {
                 anchor \(anchor, privacy: .public) now at \(current, privacy: .public)
                 """)
             forgetPlace(of: slot)
-            let restore = place.flatMap { $0.isScrolled ? $0.restoreArguments(top: top) : nil } ?? [:]
+            let restore = place.flatMap { $0.isScrolled ? $0.restoreArguments(top: Self.switchEdge) : nil } ?? [:]
             beginSwitch(slot, to: target, restore: restore, generation: generation)
         }
     }

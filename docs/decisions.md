@@ -4363,6 +4363,10 @@ Research and sources: `docs/research/content-mode.md`.
   fades the picture without restoring. A reload adds no history entry. Leaving the screen, moving
   to another pane or closing ends a switch at once; a fold during a switch checks again once it
   settles. A tab attached right after a fold never shortens the fold's settle time.
+  The top edge is the page's own (2026-12-25): it already lies under what covers the page's top
+  (`obscuredContentInsets`). That cover was added once more, so where it differed between the two
+  widths the page moved by twice the difference: on an iPad with the controls hidden 0 pt wide and
+  53 pt narrow, 106 pt each way.
 - **The place is read at the first notice of a change, before any reflow.** On the Duo an unfold
   changes the safe area first (the outer screen's page goes from 382 to 466 pt wide and reflows)
   and announces the resize about 30 ms later, so a place read at `viewWillTransition` was the

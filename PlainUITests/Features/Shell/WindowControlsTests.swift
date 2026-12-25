@@ -163,9 +163,6 @@ final class IPadWindowSizeTests: XCTestCase {
     func testTheMenuAndTheSwitcherWithTheIPadOnItsSide() throws {
         addTeardownBlock { @MainActor in XCUIDevice.shared.orientation = .portrait }
         let app = try launch()
-        // After the launch, which turns the iPad the way a matrix row asks.
-        XCUIDevice.shared.orientation = .landscapeLeft
-        pause(2)
         app.go(to: server.address("/long"), heading: "Long Read")
         if !isMatrixWindowRow {
             addTeardownBlock { @MainActor in
@@ -174,8 +171,15 @@ final class IPadWindowSizeTests: XCTestCase {
                 pause(2)
                 self.widenWindow(of: app)
             }
+            // Resized upright, near the screen's top, so the bar is still on screen once it is turned.
+            XCUIDevice.shared.orientation = .portrait
+            pause(2)
+            widenWindow(of: app)
+            keepCornerAboveTheKeyboard(of: app)
             narrowWindow(of: app)
         }
+        XCUIDevice.shared.orientation = .landscapeLeft
+        pause(2)
         try XCTSkipIf(app.chromeOnTop, "a window wide enough for the top bar: \(app.windowFrame)")
         let window = app.windowFrame, more = app.buttons["more"].firstMatch
         more.tap()

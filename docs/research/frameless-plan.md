@@ -17,7 +17,8 @@ Where the sections below disagree, this, docs/state-rules.md ("Frameless") and d
 - **The Duo's outer screen:** a picture of the system's column slides with the paper, and the page's new
   lines crossfade in, 0.4 s at most (`FramelessCovers`).
 - **No icon** (owner, 2026-12-25). The push of the address off its edge is the way in, from the whole bar, the small
-  pill and the slim band, with More's Hide Controls beside it. Everything about the icon below is history.
+  pill and the slim band, with More's Hide Controls beside it, and the bar
+  teaches it with a dip and a line of words. Everything about the icon below is history.
 - **The hint** does not come back for someone who looks lost.
 - **Right to left on the Duo's outer screen** the address pill stands off by the column's width: the
   shared lane's fault, open.

@@ -3350,8 +3350,7 @@
      "controls disappeared",
      "bring the bar back",
      "show controls",
-     "push the address bar",
-     "round button"
+     "push the address bar"
     ],
     "es": [
      "ocultar controles",
@@ -3363,8 +3362,7 @@
      "desaparecieron los controles",
      "recuperar la barra",
      "mostrar controles",
-     "empujar la barra de direcciones",
-     "botón redondo"
+     "empujar la barra de direcciones"
     ]
    },
    "context": {
@@ -3391,12 +3389,12 @@
    "kind": "howto",
    "since": 2612241116,
    "answer": {
-    "en": "Open More and tap Hide Controls, or push the address bar off the screen: down if it is at the bottom, up if it is at the top. Only the page is left. A round button may offer the same as you scroll.",
-    "es": "Abre More y toca Hide Controls, o empuja la barra de direcciones fuera de la pantalla: hacia abajo si está abajo, hacia arriba si está arriba. Queda solo la página. Al bajar, a veces un botón redondo ofrece lo mismo."
+    "en": "Push the address bar off the screen: down if it is at the bottom, up if it is at the top. Or open More and tap Hide Controls. Only the page is left.",
+    "es": "Empuja la barra de direcciones fuera de la pantalla: hacia abajo si está abajo, hacia arriba si está arriba. O abre More y toca Hide Controls. Queda solo la página."
    },
    "body": {
-    "en": "Open More and tap Hide Controls, or push the address bar off the screen: down if it is at the bottom, up if it is at the top. Only the page is left. A round button may offer the same as you scroll.\n\nTo bring everything back, tap the bottom edge of the screen. Going to another site or typing on the page brings it back too.",
-    "es": "Abre More y toca Hide Controls, o empuja la barra de direcciones fuera de la pantalla: hacia abajo si está abajo, hacia arriba si está arriba. Queda solo la página. Al bajar, a veces un botón redondo ofrece lo mismo.\n\nPara que todo vuelva, toca el borde inferior de la pantalla. También vuelve al ir a otro sitio o al escribir en la página."
+    "en": "Push the address bar off the screen: down if it is at the bottom, up if it is at the top. Or open More and tap Hide Controls. Only the page is left.\n\nTo bring everything back, tap the bottom edge of the screen. Going to another site or typing on the page brings it back too.",
+    "es": "Empuja la barra de direcciones fuera de la pantalla: hacia abajo si está abajo, hacia arriba si está arriba. O abre More y toca Hide Controls. Queda solo la página.\n\nPara que todo vuelva, toca el borde inferior de la pantalla. También vuelve al ir a otro sitio o al escribir en la página."
    },
    "changed": []
   },

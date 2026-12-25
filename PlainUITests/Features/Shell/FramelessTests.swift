@@ -236,6 +236,48 @@ final class FramelessTests: XCTestCase {
         XCTAssertFalse(app.textFields["searchField"].exists)
     }
 
+    /// The lesson of the push comes once the bar and the page are still, with its words where a tap on them is the
+    /// page's. The dips leave the address and the page where they were. A push ends the lesson for good.
+    func testTheTipComesAndAPushEndsIt() throws {
+        let app = try launch("/frameless", heading: "Frameless Page", ["-PlainFramelessTip"])
+        let onTop = isBarOnTop(app), place = pill(app).frame, rest = pagePlace(app)
+        XCTAssertTrue(app.waitForNote("framelessTip", after: 0, timeout: 6), "it comes by itself")
+        let words = app.staticTexts["Push the address bar \(onTop ? "up" : "down") to hide controls"].firstMatch
+        XCTAssertTrue(words.waitFor(timeout: 1))
+        shot("tip")
+        XCTAssertTrue(onTop ? words.frame.minY > place.maxY : words.frame.maxY < place.minY, "beside the bar: \(words.frame), \(place)")
+        // Both dips are over, with nothing touched.
+        pause(1.5)
+        words.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).tap()
+        XCTAssertTrue(app.webViews.staticTexts["Taps 1"].waitFor(timeout: 1), "the page gets the tap")
+        XCTAssertTrue(app.waitForNote("framelessTipCounted", after: 0, timeout: 7), "it goes after its time")
+        XCTAssertTrue(words.waitForNonExistence(timeout: 2))
+        XCTAssertEqual(pill(app).frame, place, "the address is where it was")
+        XCTAssertEqual(pagePlace(app), rest, "and so is the page")
+        pause(2.5)
+        XCTAssertEqual(app.noted("framelessTip"), 1, "once in a launch")
+        push(app, reach(app))
+        XCTAssertTrue(app.waitForNote("framelessTipRetired", after: 0, timeout: 3))
+        XCTAssertTrue(waitUntil(timeout: 3) { !self.barShows(app) })
+    }
+
+    /// Its × ends it for this launch, however quick; a scroll that takes the bar away ends it too, and then it comes again.
+    func testTheTipGoesWithItsCloseAndWithTheBar() throws {
+        let app = try launch("/long", heading: "Long Read", ["-PlainFramelessTip"])
+        let close = app.buttons["framelessTip.close"].firstMatch
+        XCTAssertTrue(app.waitForNote("framelessTip", after: 0, timeout: 6))
+        app.webViews.firstMatch.swipeUp(velocity: .fast)
+        XCTAssertTrue(close.waitForNonExistence(timeout: 1), "it goes with the bar")
+        if app.noted("framelessTipCounted") ?? 0 == 0 {
+            app.webViews.firstMatch.swipeDown(velocity: .fast)
+            XCTAssertTrue(app.waitForNote("framelessTip", after: 1, timeout: 8), "nobody could read it: the next still moment has it")
+            close.tap()
+            XCTAssertTrue(close.waitForNonExistence(timeout: 1))
+            pause(3)
+            XCTAssertEqual(app.noted("framelessTip"), 2, "closed is closed")
+        }
+    }
+
     /// A push belongs to the page it began on: the page goes to another site under the finger, held past the
     /// line, and letting go does nothing.
     func testAPushEndsWithItsPage() throws {

@@ -24,6 +24,8 @@ final class TopBarLayout {
     /// far from the hand: it sits over the keyboard, never lower than above the resting pill, so
     /// nothing moves as the search closes under it. Made on first need, as `toastLow`.
     var toastOverRestingPill: NSLayoutConstraint?
+    /// A toast that hangs under a top bar. Made on first need.
+    var toastUnderBar: NSLayoutConstraint?
     /// Where the Page Appearance card centers (it belongs to no button; the toast is always on
     /// the lane): the pill over the bottom row, the chrome's lane under a top bar. There the
     /// pill stands left of the middle, between unequal buttons and beside the status items, and
@@ -663,6 +665,15 @@ extension BrowserViewController {
         centerToast()
         let top = duo.top
         guard top.isPillOnTop, let rest = top.toastLowRest else { return }
+        if tabsUI.toast.hangsUnderBar {
+            let under = top.toastUnderBar ?? tabsUI.toast.topAnchor.constraint(equalTo: view.topAnchor)
+            top.toastUnderBar = under
+            Self.set(under, topBarBottom + Spacing.s)
+            NSLayoutConstraint.deactivate([rest, top.toastLow].compactMap { $0 })
+            under.isActive = true
+            return
+        }
+        top.toastUnderBar?.isActive = false
         // Clear of the strip that brings the bars back, which is taller than a low safe area.
         let strip = framelessUI.ownsChrome ? max(0, CGFloat(FixedChoices.framelessEdgeHeight) - view.safeAreaInsets.bottom) : 0
         Self.set(rest, -Spacing.s - strip)
@@ -681,6 +692,15 @@ extension BrowserViewController {
         }
     }
 
+    /// Where a top bar ends as it is drawn: its row, its glass and the tab strip.
+    private var topBarBottom: CGFloat {
+        let band = duo.top.band, strip = duo.strip?.view
+        return max(
+            pill.frame.maxY, duo.top.isBarOnTop ? buttonBar.frame.maxY : 0, band.isHidden ? 0 : band.frame.minY + band.glass.frame.maxY,
+            strip.map { $0.isHidden || $0.alpha < 0.01 ? 0 : $0.convert($0.bounds, to: view).maxY } ?? 0
+        )
+    }
+
     /// Puts the pill and the buttons in the top bar, or gives them back to the bottom row. The
     /// caller (`updatePillRestConstraint`) owns the bottom row's constraints.
     func setTopBarConstraints(pill pillOnTop: Bool, bar barOnTop: Bool, open: Bool) {
@@ -693,7 +713,7 @@ extension BrowserViewController {
                 NSLayoutConstraint.activate(top.pill + [top.overlayOnLane])
                 placeLowToast()
             } else {
-                NSLayoutConstraint.deactivate(top.pill + [top.overlayOnLane, top.toastLowRest, top.toastLow].compactMap { $0 })
+                NSLayoutConstraint.deactivate(top.pill + [top.overlayOnLane, top.toastLowRest, top.toastLow, top.toastUnderBar].compactMap { $0 })
                 NSLayoutConstraint.activate([top.toastOverPill, top.overlayOnPill])
             }
             top.pillHeight.constant = pillOnTop ? TopChromeGeometry.rowHeight : ChromeGeometry.pillHeight

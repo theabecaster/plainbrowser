@@ -21379,6 +21379,11 @@ item was read, and a video over about eight minutes was prepared for minutes and
   rounds of rules (when, where, how often, after how many refusals) and was either in the way or not found; people
   dislike a button over what they read (docs/research/frameless-voices.md). The push is always there, on the thing it
   moves, and a page left frameless can be made so again at once, as often as wanted.
+- **The bar teaches the push** (owner, 2026-12-25: it "wasn't ever obvious to me, but I do like that gesture"). The
+  address dips toward its edge and springs back, twice, with one line of words beside it: the motion shows where to
+  push, the words say what for. Three times at most, once in a launch, and never again once a push has worked. It comes to
+  a still screen with the whole bar, not over reading, and costs no touch. The dip is drawn over the bar and changes
+  none of its state, so a tap in the middle of it finds the address where it rests. Two dips: one can be missed.
 - **A page is ready once it can be read,** not when the last of its ads has loaded: some never end. The same
   for More's Hide Controls and the push.
 - **A push of the address is the quick way in** (2026-12-24): off its own edge, down at the bottom and up at

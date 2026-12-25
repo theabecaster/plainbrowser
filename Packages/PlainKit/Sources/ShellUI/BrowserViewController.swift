@@ -269,8 +269,12 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
     override public func loadView() {
         let root = BrowserRootView()
-        // Before a touch is hit-tested: the taught swipe up gives the page back (`SwitcherHint`).
-        root.touchLanding = { [weak self] in self?.switcherHint.touchLanding() }
+        // Before a touch is hit-tested: the taught swipe up gives the page back (`SwitcherHint`), and the
+        // address is where it rests.
+        root.touchLanding = { [weak self] in
+            self?.switcherHint.touchLanding()
+            self?.stopFramelessDip()
+        }
         view = root
     }
 
@@ -1105,6 +1109,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         hideDarkPagesSuggestion()
         // Frameless stays under it, as the page does.
         stopReadingFramelessHint()
+        endFramelessTip()
         #if DEBUG
         FramelessWatch.begin(over: self)
         #endif
@@ -2163,6 +2168,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         applyPendingInset()
         cancelCrossfade()
         collapse.head(to: rest)
+        if rest != .expanded { endFramelessTip() }
         // The edge takes taps only while the bar rests hidden.
         revealEdge.isUserInteractionEnabled = false
     }
@@ -2357,6 +2363,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             revealChrome(offset <= top ? .pageTop : offset >= pageEnd(scrollView) ? .pageEnd : .scrollUp)
         }
         if offset != last?.offsetY { framelessPageScrolled() }
+        framelessTipScrolled()
     }
 
     /// Ends hold `generation` of `scrollView`'s page at its top (`PageScrollMark.holdsTop`) after

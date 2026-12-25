@@ -48,6 +48,8 @@ final class SwitcherHint {
         didSet { updateTouchWatch() }
     }
     private static var shownThisLaunch = false
+    /// It waits for its moment or plays: no other lesson comes now.
+    var isPendingOrPlaying: Bool { armed != nil || playing }
 
     /// The tab the act was about, and how far the act has got.
     private struct Act {
@@ -152,9 +154,9 @@ final class SwitcherHint {
 
     /// The root view hears of touches only once an act is over and waits for its moment, or while
     /// the motion plays: otherwise its hit test costs one bool check
-    /// (`BrowserRootView.watchesTouches`).
+    /// (`BrowserRootView.lessons`).
     private func updateTouchWatch() {
-        (browser?.viewIfLoaded as? BrowserRootView)?.watchesTouches = armed?.isOver == true || playing
+        browser?.watchTouches(for: .swipeUp, armed?.isOver == true || playing)
     }
 
     private func disarm() {

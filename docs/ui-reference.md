@@ -396,6 +396,8 @@ Every text field's Return says what it does and does it, as iOS users expect:
 
 - The way in is a push of the address off its own edge ("Gestures", above), whole, small pill or slim band. More's Hide
   Controls, a row with its glyph after Site Settings, is there for whoever does not push. No button floats over the page.
+- The bar teaches the push itself, three times at most: the address dips toward its edge, with the words "Push the address
+  bar down to hide controls" ("up" under a top bar) beside it, over a bottom bar and under a top one. When: docs/state-rules.md, "Frameless".
 - Frameless leaves only the page: no bar, sidebar, status items or home indicator. A load on the same site
   shows a thin line at the top edge.
 - A tap on the bottom 44 pt brings everything back; Escape does the same on a keyboard.
@@ -415,6 +417,7 @@ Site Comments and Messages. Never a second one.
   a chat's bubbles. With Increase Contrast the hairline is a full point.
 - **Place:** at the bottom, in the middle of what it belongs to (the page, the pane, the sheet), 8 pt
   above the lowest control there, else above the safe area. Over the open search, above the keyboard, in the middle of its panel. The top belongs to incoming messages.
+  One exception: the lesson of the push hangs under a top bar, beside the address it speaks of, and lets every touch through but its ×.
 - **Width:** its words, at most the room less 16 pt a side, and 420 pt. Words are never cut, except a
   long file name, in its middle, so its ending shows.
 - **Time:** 4 s; 8 s when it asks for a decision, says what to do, or tells of something Plain did

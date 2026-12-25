@@ -909,6 +909,8 @@ extension BrowserViewController {
         // resume from `endWindowResize(generation:)` once the resize settles.
         tabsUI.swipe.cancelSlide(resume: false)
         cancelFramelessPush()
+        stopFramelessDip()
+        endFramelessTip()
         // A drag or settle of the side pane's divider stops: the window's width rides the
         // transition, mapped to the new bounds (`SidePaneDividerGeometry.rest(for:)`).
         sidePaneUI.divider?.cancel()

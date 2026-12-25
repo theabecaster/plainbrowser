@@ -420,8 +420,16 @@ drawn something and is longer than the screen, whatever of it still loads.
 | Control | Shows when | Hidden when |
 |---|---|---|
 | The bars, the status items, the sidebar, the Duo's vertical bar | not frameless | frameless |
+| The lesson of the push, with its × | the whole bar and the page have been still for 1 s, on a page that scrolls by more than half a screen and may go frameless, with nothing over it, no other toast and no Dark Pages card; once in a launch, three times in all | after 5 s; at once with the bar touched or going, another page, tab or size, or anything over the page; from 2 s on with a scroll; for this launch with its ×; for good once a push has hidden the controls |
 | The hint, with its × | on each way in, as the frame leaves the screen, until it was up for 2 s and the bottom edge then brought the bars back | after that; the ×, the way out, or a scroll once it has had its time |
 | A thin load line at the top edge | a page of the same site loads while frameless | otherwise |
+
+**The lesson** (`FramelessTip`): the address dips toward its edge twice, and a line beside the bar says "Push the address
+bar down to hide controls" ("up" under a top bar). It takes no touch but on its ×: the rest is the page's. Up for less than 2 s
+it does not count, and the next still moment has it again, twice more at most in a launch. All windows share the one showing, private
+tabs too. The taught swipe up (§4.6 of docs/ui-motion.md) goes first, and the 1 s starts over after it. More's Hide Controls
+does not end it: it says nothing about knowing the push. Never with VoiceOver or Switch Control, where nothing hides the
+controls; under Reduce Motion the words come alone.
 
 **Back** (`FramelessRules.outcome`): one tap on the bottom 44 pt, whatever the page does with
 touches; Escape on a keyboard does the same, after

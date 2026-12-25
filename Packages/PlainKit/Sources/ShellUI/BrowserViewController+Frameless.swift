@@ -52,7 +52,9 @@ final class FramelessUIState {
     fileprivate let progressLine = ProgressBar.pageLoad()
     /// The way back: a tap on the strip along the bottom edge.
     fileprivate let edgeTap = FramelessEdgeTap()
-    /// The page that still loads and has drawn something.
+    /// The lesson of the push (`+FramelessTip`).
+    var tip = FramelessTipState()
+    /// The page that has drawn something.
     fileprivate var drawn: (tab: TabID, navigation: Int)?
     fileprivate var drawing: Task<Void, Never>?
     /// A field of the page has the keys, as the page says.
@@ -183,10 +185,16 @@ extension BrowserViewController {
 
     /// The page on screen has drawn something and is longer than the screen.
     private var isPageReadable: Bool {
-        guard let tab = currentTab, let drawn = framelessUI.drawn, drawn.tab == tab.id, drawn.navigation == tab.navigationCount,
-              let page = pageScrollView else { return false }
+        guard hasFramelessPageDrawn, let page = pageScrollView else { return false }
         return page.contentSize.height > page.bounds.height
     }
+
+    var hasFramelessPageDrawn: Bool {
+        guard let tab = currentTab, let drawn = framelessUI.drawn else { return false }
+        return drawn.tab == tab.id && drawn.navigation == tab.navigationCount
+    }
+
+    func noteFramelessPageDrawn() { framelessUI.drawn = currentTab.map { ($0.id, $0.navigationCount) } }
 
     /// Notes when the page on screen, which still loads, has drawn something.
     private func watchForFramelessPage() {
@@ -199,7 +207,7 @@ extension BrowserViewController {
                 let isDrawn = await self?.session.pool.firstPaint(in: tab, contentfulOnly: true) == true
                 guard !Task.isCancelled, let self, tab === currentTab else { return }
                 if isDrawn, navigation == tab.navigationCount {
-                    ui.drawn = (tab.id, navigation)
+                    noteFramelessPageDrawn()
                     return checkFrameless()
                 }
                 // It answered at once: the next document is not there yet.
@@ -216,11 +224,20 @@ extension BrowserViewController {
     private var framelessBarKind: FramelessBarKind { FramelessBarKind(onTop: chromeOnTop, vertical: usesVerticalBar) }
 
     /// Whether the person may go frameless now, but for a sheet over the page (More's row asks from one).
-    var mayHideControls: Bool { !framelessUI.ownsChrome && FramelessRules.mayHide(framelessState) }
+    var mayHideControls: Bool { mayHideControls() }
+
+    /// `evenIfBehind`: also under another window of Plain's (the private lock, an update intro), which goes without a word.
+    func mayHideControls(evenIfBehind: Bool = false) -> Bool {
+        guard !framelessUI.ownsChrome else { return false }
+        var state = framelessState
+        if evenIfBehind { state.isInFront = true }
+        return FramelessRules.mayHide(state)
+    }
 
     @objc private func framelessSceneLeft(_ note: Notification) {
         guard note.object as? UIScene === view.window?.windowScene else { return }
         stopReadingFramelessHint()
+        endFramelessTip()
         // Its time starts again once the window is back.
         stopReturningToFrameless()
     }
@@ -234,13 +251,14 @@ extension BrowserViewController {
     /// The person scrolled the page: whoever scrolls it has it on screen.
     func framelessPageScrolled() {
         // A zoom, or a page pulled past its end that springs back, says nothing of it.
-        guard let page = pageScrollView, !page.isZooming, !page.isZoomBouncing, isPageWithinItsRange, let tab = currentTab else { return }
-        framelessUI.drawn = (tab.id, tab.navigationCount)
+        guard let page = pageScrollView, !page.isZooming, !page.isZoomBouncing, isPageWithinItsRange else { return }
+        noteFramelessPageDrawn()
     }
 
     /// Another tab shows: what was going on was the last one's.
     func framelessTabChanged() {
         cancelFramelessPush()
+        endFramelessTip()
         // Now, with the tab itself: a new tab's search sheet comes half a second later.
         endFrameless(.tab)
         dropFramelessPause()
@@ -329,6 +347,7 @@ extension BrowserViewController {
     func beginFramelessPush(landedAt: CGFloat) -> Bool {
         let ui = framelessUI
         guard mayPushBar, let tab = currentTab, let origin = FramelessOrigin(tab.url) else { return false }
+        endFramelessTip()
         ui.pushReturn.stop()
         let isCompact = chromeRest == .pill, onTop = chromeOnTop
         let path = if onTop {
@@ -385,6 +404,7 @@ extension BrowserViewController {
         guard let push = framelessUI.push else { return }
         guard ended, mayGoOnPushing, push.path.enters(travel: travel, speed: speed) else { return endFramelessPush() }
         framelessUI.push = nil
+        framelessPushLearned()
         enterFrameless()
     }
 
@@ -477,11 +497,13 @@ extension BrowserViewController {
         return Double(page.contentOffset.y)
     }
 
-    /// A finger came down in this window. On the bars, or the sidebar: the person uses them, and they stay.
+    /// A finger came down in this window. On the bars, or the sidebar: the person uses them, and they stay, and what
+    /// they are told about them goes.
     func framelessWindowTouched(_ touch: UITouch) {
-        guard framelessUI.isPaused, !isUnderPresentation, let touched = touch.view,
+        guard framelessUI.isPaused || framelessUI.tip.since != nil, !isUnderPresentation, let touched = touch.view,
               touched.isDescendant(of: view) && !touched.isDescendant(of: webContainer)
                 || usesVerticalBar && verticalBarGround.bounds.contains(touch.location(in: verticalBarGround)) else { return }
+        if !touched.isDescendant(of: tabsUI.toast) { endFramelessTip() }
         framelessControlsUsed(at: touch.timestamp)
     }
 
@@ -668,6 +690,8 @@ extension BrowserViewController {
             }
         } else if ui.isPaused {
             checkFramelessPause()
+        } else {
+            awaitFramelessTip()
         }
     }
 
@@ -687,6 +711,7 @@ extension BrowserViewController {
             ui.pauses = FramelessPauses()
             // What was drawn was the page that is gone.
             ui.drawn = nil
+            endFramelessTip()
             watchForFramelessPage()
         }
         if let origin = ui.paused?.origin {
@@ -954,7 +979,8 @@ extension BrowserViewController {
         let ui = framelessUI
         guard !ui.isMoving, !isChromeSnapping else { return }
         switch ui.phase {
-        case .off, .on: return
+        case .on: return
+        case .off: return awaitFramelessTip()
         case .entering:
             ui.phase = .on
             ui.movesPageTop = false
@@ -978,6 +1004,7 @@ extension BrowserViewController {
         }
         ui.covers?.columnRests()
         insetFramelessEdgeIfSettled()
+        if ui.phase == .off { awaitFramelessTip() }
     }
 
     /// The strip's height joins the page's bottom inset once the way in is over, and leaves it once

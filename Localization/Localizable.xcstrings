@@ -11430,12 +11430,32 @@
         }
       }
     },
+    "Push the address bar down to hide controls" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Empuja la barra de direcciones hacia abajo para ocultar los controles"
+          }
+        }
+      }
+    },
     "Push the address bar off the screen, or tap Hide Controls in More: the clock and every control go away. Tap the bottom edge to bring them back." : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Empuja la barra de direcciones fuera de la pantalla, o toca Ocultar controles en Más: se van la hora y todos los controles. Toca el borde inferior para que vuelvan."
+          }
+        }
+      }
+    },
+    "Push the address bar up to hide controls" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Empuja la barra de direcciones hacia arriba para ocultar los controles"
           }
         }
       }

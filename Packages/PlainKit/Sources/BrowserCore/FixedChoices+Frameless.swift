@@ -14,6 +14,25 @@ extension FixedChoices {
     /// Or let go this fast that way, in points per second; the same speed back cancels. The bar's other
     /// flick, the switcher's.
     public static let framelessPushFlick = galleryFlickSpeed
+    /// The lesson of the push comes this often in all, and once in a launch: once can be missed, more than three
+    /// times is a nag. As the taught swipe up.
+    public static let framelessTipShows = 3
+    /// So often in one launch at most, where it was gone before it could be read.
+    public static let framelessTipTries = 3
+    /// It comes once the bar and the page have been still this long, in seconds: after the glance a new page gets.
+    public static let framelessTipRest: Double = 1
+    /// How long it stays, in seconds: both dips and time to read eight words twice.
+    public static let framelessTipStay: Double = 5
+    /// Up this long, in seconds, it could be read, and counts.
+    public static let framelessTipRead: Double = 2
+    /// The page scrolls by more than this many screens: a shorter one gains nothing from being alone.
+    public static let framelessTipPage: Double = 0.5
+    /// The screen is looked at this often, in seconds, while the lesson waits or stands: a quarter of its rest.
+    public static let framelessTipLook: Double = 0.25
+    /// How far the address dips, in points: half the push, so the way is plain and nothing is hidden.
+    public static let framelessDip: Double = framelessPushDistance / 2
+    /// The dip begins this long after the words, in seconds: they are there to say what it means.
+    public static let framelessDipDelay: Double = 0.35
     /// The strip along the bottom edge whose tap brings the bars back, in points, on every screen:
     /// Apple's smallest target, since it is the one way back that is always there. The page's bottom
     /// inset matches it, so no footer of the page sits under it.

@@ -16166,6 +16166,18 @@
      "text": "The first time you open Plain, the logo now flows straight into the welcome page, with no gap and no second logo."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "first-launch-intro",
+     "text": "The browser no longer flashes for a moment through the opening animation when your device is busy."
+    }
+   ]
   }
  ]
 }

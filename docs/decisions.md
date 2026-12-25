@@ -21557,3 +21557,31 @@ new one comes, before it used to be a continuous thing."
   opens. A touch in that time ends the splash, and the paper opens at once, up to two frames early: the
   same mark stays, nothing is written, and the opening is felt as always.
 - **Every other start is as it was.** The dive's code only learned that it may be left out.
+
+## Launch splash: the still splash stays under the renderer (2026-12-25, splash-no-gap)
+
+The browser (on a first run, empty paper) could show through the splash for a few frames, as the mark
+landed or the corner began to fold.
+
+- **Why.** The still splash went in the moment the renderer's layer came in, and that layer can be empty
+  then. Films show it in two cases: a main thread blocked right after the hand-over, whose transaction
+  still waited for the turn's end while the renderer's own thread already drew; and, on a loaded machine,
+  with no block at all, until that thread's first own frame. The layer presented its first frame with the
+  main thread's transaction and changed to presenting on its own right after.
+- **Now** the still splash stays under the renderer's layer until the dive starts, when the hole must show
+  the browser. The render server takes it away on its own clock, so the main thread has no part in it. On a
+  first run nothing opens in the splash, and it stays until the splash's window goes.
+- **The renderer has a picture before it may be chosen.** Its first frame is finished on the GPU by then
+  (it was only on its way), and the layer never changes how it presents. A GPU too slow for that leaves
+  the splash to Core Animation, as any late renderer does. The renderer's thread draws the still frame
+  once more as it starts, if nothing moves yet. Should that thread then be late for the dive, the mark rests on that picture.
+- **The hand-over is sent at once** (`CATransaction.flush` in `LaunchSplashView.show`), not with the turn's
+  end, and what else the turn changed goes out before it. That can lay the app out, and a window that
+  changed size ends the splash there: then nothing of the renderer is shown, and it is let go unstarted.
+- **A hand-over that itself comes late** can still skip part of the fold, as before. The still splash then
+  stays 40 ms more, the least a hand-over in time has. Those 40 ms run from before the renderer's first
+  picture is presented, so a main thread blocked exactly between the two could still show the browser. The status bar and the keyboard keep to the dive's
+  clock, as far as the main thread is free, and a first run draws the corner landed, however late, because
+  that is the picture the intro takes over.
+- **Held by** `SplashSwapTests`. To see it on film: `-PlainSplashStall 1500` (docs/development.md) and
+  `IntroFilmTests/testStalledStarts`.

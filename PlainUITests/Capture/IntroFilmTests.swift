@@ -42,6 +42,22 @@ final class IntroFilmTests: XCTestCase {
         print("[intro-film]\n\(log.joined(separator: "\n"))\n[intro-film end]")
     }
 
+    /// The main thread is blocked where the renderer takes over from Core Animation: for the fold, for
+    /// the dive alone, and for the fold of a first run; or the renderer's own thread is. Then the same starts with nothing in the way.
+    func testStalledStarts() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        executionTimeAllowance = 900
+        for start in 1...8 { film("warm \(start)", intro: false, rests: 1) }
+        for (name, path, intro) in [("fold", [], false), ("dive", ["-PlainSplashPath", "dive"], false), ("first run", [], true)] as [(String, [String], Bool)] {
+            for (place, time) in [("busy", "400"), ("busy", "1500"), ("after", "400"), ("before", "400"), ("renderer", "1500")] {
+                film("\(name) \(place) \(time)", path + ["-PlainSplashStall", time, "-PlainSplashStallAt", place], intro: intro, rests: 1.5)
+            }
+            film("\(name) no stall", path, intro: intro, rests: 1.5)
+        }
+        film("Reduce Motion", ["-PlainReduceMotion"], intro: false, rests: 1.5)
+        print("[intro-film]\n\(log.joined(separator: "\n"))\n[intro-film end]")
+    }
+
     /// The screen turns, or is touched, at several moments round the opening; and an update intro, which
     /// comes after an ordinary dive and has no mark.
     func testFirstRunDisturbed() throws {

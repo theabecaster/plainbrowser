@@ -101,7 +101,7 @@ final class LaunchSplashView: UIView {
     /// The window changed size (a rotation, a fold) after the splash was laid out.
     var onResize: (() -> Void)?
 
-    private let cover = CALayer()
+    let cover = CALayer()
     private let field = CALayer()
     private let dawn = CALayer()
     private let depth = CALayer()
@@ -440,28 +440,55 @@ final class LaunchSplashView: UIView {
         CATransaction.commit()
     }
 
+    static let underKey = "under"
+
     var hasIrisArt: Bool { depth.contents != nil }
 
-    /// Swaps the Core Animation splash for the renderer's identical first frame, in one transaction; while
-    /// the mark still rises, at its landing.
-    func show(_ renderer: SplashRenderer) {
+    /// Lays the renderer's identical first frame over the Core Animation splash; while the mark still
+    /// rises, at its landing. The still splash stays under it until the dive opens the hole, taken away by
+    /// the render server: the renderer's layer can be empty for some frames after it comes in, and the app
+    /// showed through then. On a first run, without a dive, it stays. Then the renderer's thread starts.
+    ///
+    /// `isOn`: whether the splash is still on. Laying the app out can end it (a window that changed size):
+    /// then the renderer is let go, nothing of it is shown, and the answer is false.
+    func show(_ renderer: SplashRenderer, while isOn: () -> Bool) -> Bool {
+        let asked = CACurrentMediaTime()
+        // The turn's other changes first, and the layout they need: the swap goes out alone, with times
+        // read just before.
+        CATransaction.flush()
+        guard isOn() else {
+            renderer.discard()
+            return false
+        }
         let begin = CACurrentMediaTime()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         layer.addSublayer(renderer.layer)
-        renderer.presentFirstFrame()
         if let landing, landing > begin {
             // Its first frame is the mark landed: seen from the landing on, in one frame, as the
             // fold's own swap is.
             waiting = renderer.layer
             renderer.layer.add(hold("opacity", 0, from: begin, until: landing), forKey: "landing")
-            cover.add(hold("opacity", 1, from: begin, until: landing), forKey: "landing")
+        }
+        if renderer.dives {
+            // Later than chosen for, it still gets the time a swap has at least before the start.
+            let until = max(renderer.t0, begin + FixedChoices.splashRendererLead / 2)
+            cover.add(hold("opacity", 1, from: begin, until: until), forKey: Self.underKey)
             cover.opacity = 0
-        } else {
-            cover.isHidden = true
         }
         CATransaction.commit()
-        renderer.noteSwap(CACurrentMediaTime() - begin)
+        // Out now, not with the turn's end: a layer change of this turn may hold a transaction open, and
+        // this one would wait inside it. The renderer draws on its own from `start()` on, so a main thread
+        // blocked until then would bring the renderer's layer in late, and empty.
+        CATransaction.flush()
+        guard isOn() else {
+            renderer.discard()
+            return false
+        }
+        renderer.presentFirstFrame()
+        renderer.noteSwap(CACurrentMediaTime() - asked)
+        renderer.start()
+        return true
     }
 
     /// Ended while the mark still rises: the renderer's picture, the mark landed, never comes in, not
@@ -470,7 +497,7 @@ final class LaunchSplashView: UIView {
         guard let waiting, let landing, CACurrentMediaTime() < landing else { return false }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        cover.removeAnimation(forKey: "landing")
+        cover.removeAnimation(forKey: Self.underKey)
         cover.opacity = 1
         waiting.isHidden = true
         CATransaction.commit()

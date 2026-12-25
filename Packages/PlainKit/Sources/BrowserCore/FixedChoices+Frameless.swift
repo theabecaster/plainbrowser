@@ -35,6 +35,11 @@ extension FixedChoices {
     /// The address pushed this far off its own edge goes frameless when it is let go, in points from where
     /// the finger landed: past a slipping tap (about 10 pt), and the smallest phone has 32 under the address.
     public static let framelessPushDistance: Double = 24
+    /// The small pill and the slim band stand nearer the edge: there this share of the room between the finger and
+    /// the edge is enough, where that is less, so a push that begins low on the pill can still end on the screen.
+    public static let framelessPushRoomShare: Double = 0.7
+    /// But never less than this, in points: a slipping tap moves about 10.
+    public static let framelessPushLeast: Double = 12
     /// Or let go this fast that way, in points per second; the same speed back cancels. The bar's other
     /// flick, the switcher's.
     public static let framelessPushFlick = galleryFlickSpeed

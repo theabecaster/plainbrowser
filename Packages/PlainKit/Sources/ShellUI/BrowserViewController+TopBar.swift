@@ -1016,6 +1016,7 @@ extension BrowserViewController {
     /// The bar and the strip back together: the reader asked for the chrome.
     func revealWholeBar(_ reason: ChromeRevealReason) {
         framelessControlsUsed()
+        cancelFramelessPush()
         releaseStripTuck()
         revealChrome(reason)
     }

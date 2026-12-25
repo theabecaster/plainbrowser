@@ -316,11 +316,27 @@ import Testing
 
     @Test func pushEntersPastTheLineOrByAFlick() {
         let line = FixedChoices.framelessPushDistance, flick = FixedChoices.framelessPushFlick
-        #expect(FramelessRules.pushEnters(travel: line, speed: 0))
-        #expect(!FramelessRules.pushEnters(travel: line - 1, speed: flick - 1))
-        #expect(FramelessRules.pushEnters(travel: 5, speed: flick))
-        #expect(!FramelessRules.pushEnters(travel: line * 3, speed: -flick), "a flick back cancels")
-        #expect(!FramelessRules.pushEnters(travel: -5, speed: flick), "never past where it began")
+        let whole = FramelessPush(from: 0, to: 2, length: 56)
+        #expect(whole.enters(travel: line, speed: 0))
+        #expect(!whole.enters(travel: line - 1, speed: flick - 1))
+        #expect(whole.enters(travel: 5, speed: flick))
+        #expect(!whole.enters(travel: line * 3, speed: -flick), "a flick back cancels")
+        #expect(!whole.enters(travel: -5, speed: flick), "never past where it began")
+    }
+
+    /// The small pill goes on from where it stands, and back to there.
+    @Test func pushMovesTheBarFromWhereItIs() {
+        let pill = FramelessPush(from: 1, to: 2, length: 66, room: 40)
+        #expect(pill.place(at: 0) == 1 && pill.place(at: 33) == 1.5)
+        #expect(pill.place(at: -20) == 1, "turned back it stops where it began")
+        #expect(pill.place(at: 200) == 2)
+        #expect(FramelessPush(from: 0, to: 1, length: 0).place(at: 1) == 1, "a bar of no height")
+    }
+
+    /// Near the edge less is enough, and never as little as a slipping tap.
+    @Test(arguments: [(80.0, 24.0), (30, 21), (20, 14), (6, 12)])
+    func pushNearTheEdgeIsShorter(room: Double, distance: Double) {
+        #expect(abs(FramelessPush(from: 1, to: 2, length: 66, room: room).distance - distance) < 0.001)
     }
 
     @Test func pushBelongsToThePageItBeganOn() throws {

@@ -185,13 +185,6 @@ public enum FramelessRules {
         origin.covers(state.url) && mayHide(state)
     }
 
-    /// Whether the address, pushed `travel` points off its edge and let go at `speed` that way, goes on into
-    /// frameless.
-    public static func pushEnters(travel: Double, speed: Double) -> Bool {
-        if abs(speed) >= FixedChoices.framelessPushFlick { return speed > 0 && travel > 0 }
-        return travel >= FixedChoices.framelessPushDistance
-    }
-
     /// Whether more than a screen of the page is still to come: its last one has the footer and the way on. A short
     /// page has no other.
     public static func isClearOfTheEnd(offset: Double, pageHeight: Double, screenHeight: Double) -> Bool {
@@ -323,6 +316,37 @@ public struct FramelessControlUse: Equatable, Sendable {
     public mutating func keyPressed() { beforeNewest = happened }
 
     public mutating func forgiveNewest() { happened = beforeNewest }
+}
+
+/// A push of the address off its own edge: from where the bar was, and back there if it is given up.
+public struct FramelessPush: Equatable, Sendable {
+    /// Where the bar was as the finger took it: how collapsed at the bottom, or how much of a top bar was away.
+    public let start: Double
+    /// Where it is off the screen.
+    public let end: Double
+    /// The points of travel that move it by 1.
+    public let length: Double
+    /// From this travel on, letting go hides the controls.
+    public let distance: Double
+
+    /// `room`: for the small pill and the slim band, the points from where the finger landed to the edge.
+    /// Nil for the whole bar, which always has enough.
+    public init(from start: Double, to end: Double, length: Double, room: Double? = nil) {
+        self.start = start
+        self.end = end
+        self.length = max(1, length)
+        let share = (room ?? .infinity) * FixedChoices.framelessPushRoomShare
+        distance = min(FixedChoices.framelessPushDistance, max(FixedChoices.framelessPushLeast, share))
+    }
+
+    /// The bar under a finger that went `travel` points toward the edge.
+    public func place(at travel: Double) -> Double { min(end, start + max(0, travel) / length) }
+
+    /// Whether the address, pushed `travel` points and let go at `speed` that way, goes on into frameless.
+    public func enters(travel: Double, speed: Double) -> Bool {
+        if abs(speed) >= FixedChoices.framelessPushFlick { return speed > 0 && travel > 0 }
+        return travel >= distance
+    }
 }
 
 /// How often frameless stepped aside for one page lately.

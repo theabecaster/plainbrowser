@@ -93,6 +93,9 @@ struct ChromeGeometry: Equatable {
     /// only it, so a fixed footer rests just above the indicator.
     var hiddenTop: CGFloat { viewHeight - max(safeBottom, Self.revealEdgeMinimum, framelessEdge) }
 
+    /// How far the small pill sinks to be off the screen.
+    var pillSink: CGFloat { viewHeight - collapsedTop + Self.hiddenClearance }
+
     /// The pill's vertical translation and scale at collapse `progress` (0 expanded, 1 the pill,
     /// 2 hidden), for a transform about its center. Past 1 it sinks below the bottom edge.
     func pillTransform(progress: CGFloat) -> (translationY: CGFloat, scale: CGFloat) {
@@ -100,7 +103,7 @@ struct ChromeGeometry: Equatable {
         let scale = 1 - (1 - Self.compactScale) * p
         let bottom = pillRestBottom + (collapsedBottom - pillRestBottom) * p
         let restCenter = pillRestBottom - Self.pillHeight / 2
-        let sink = (viewHeight - collapsedTop + Self.hiddenClearance) * min(max(progress - 1, 0), 1)
+        let sink = pillSink * min(max(progress - 1, 0), 1)
         return (bottom - Self.pillHeight * scale / 2 - restCenter + sink, scale)
     }
 

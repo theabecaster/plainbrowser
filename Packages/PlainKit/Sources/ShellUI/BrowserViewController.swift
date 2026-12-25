@@ -424,7 +424,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         observeDefaultAsk()
 
         tabsUI.swipe.browser = self
-        tabsUI.swipe.install(on: [pill, buttonBar])
+        tabsUI.swipe.install(on: [pill, buttonBar, duo.top.band])
         installGrabber()
         tabsUI.openerSwipe.install(on: view, browser: self)
         tabsUI.sidebarSwipe.install(on: view, browser: self)
@@ -1996,6 +1996,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             return endFrameless(FramelessEnd(reason))
         }
         if reason == .alert { completeFramelessReturn() }
+        cancelFramelessPush()
         let resting = barHeading ?? crossfadeTarget ?? collapse.progress
         guard resting > 0 else { return }
         Signposts.signposter.emitEvent(Signposts.toolbarReveal, "\(reason.rawValue, privacy: .public)")
@@ -2079,6 +2080,13 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         scrollView.contentSize.height - scrollView.bounds.height
     }
 
+    /// The page rests at its top or its end, where the whole bar is.
+    var isPageAtAnEnd: Bool {
+        guard let scrollView = pageScrollView else { return true }
+        let offset = scrollView.contentOffset.y
+        return offset <= scrollRange(scrollView).top || offset >= pageEnd(scrollView)
+    }
+
     /// A new page brings the bar back. A finger on the page keeps the bar until it lifts, and then
     /// the snap expands it.
     func expandForNewPage() {
@@ -2096,6 +2104,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// (progress per second, from the release) is given. When the bar rests, the page's inset
     /// follows.
     private func settleCollapse(at target: CGFloat, animated: Bool, velocity: CGFloat? = nil) {
+        // Whatever moves the bar takes it from a finger that pushes it.
+        cancelFramelessPush(returnsBar: false)
         // A crossfade already on its way there finishes on its own.
         if let crossfadeTarget, crossfadeTarget == target, animated { return }
         // So does the way there with frameless's paper; any other move takes the bar from it.
@@ -2181,8 +2191,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         applyCollapse(progress)
     }
 
-    /// The bar follows a finger again, or goes back to its place on its own spring.
-    func returnBarFromPush() { settleCollapse(at: ChromeRest.expanded.progress, animated: true) }
+    /// The bar goes back to where the finger took it, on its own spring.
+    func returnBarFromPush(to rest: ChromeRest) { settleCollapse(at: rest.progress, animated: true) }
 
     func barLandedForFrameless(at target: CGFloat) {
         snap.jump(to: target)
@@ -2218,6 +2228,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
     public func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         guard scrollView === pageScrollView else { return }
+        // A second finger that moves the page has the bar.
+        cancelFramelessPush()
         // The reader has moved on: the taught swipe up's moment has passed.
         switcherHint.momentPassed("scrolled")
         // The page is moving under the launch picture: the live page takes over now.
@@ -2325,6 +2337,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // moves the page down): never a pull, so the refresh arrow stays away.
         if tracking { trackPull(scrollView.isZooming || scrollView.isZoomBouncing ? 0 : top - offset) }
         if framelessUI.ownsChrome { return framelessPageScrolledUnderIt() }
+        // Pushed by a finger, the bar and its strip are that finger's.
+        guard !framelessUI.isPushed else { return }
         framelessPageMoved(scrollView)
         // Only the user's scrolling moves the bar: a page's own scroll, a zoom or the rise at the
         // end (`applyPendingInset`) leave it alone.

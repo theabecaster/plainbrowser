@@ -908,6 +908,7 @@ extension BrowserViewController {
         // Window bounds are changing: end the visual slide without dropping queued presses, which
         // resume from `endWindowResize(generation:)` once the resize settles.
         tabsUI.swipe.cancelSlide(resume: false)
+        cancelFramelessPush()
         // A drag or settle of the side pane's divider stops: the window's width rides the
         // transition, mapped to the new bounds (`SidePaneDividerGeometry.rest(for:)`).
         sidePaneUI.divider?.cancel()

@@ -31,8 +31,10 @@ final class FramelessUIState {
     fileprivate var bar: (from: CGFloat, target: CGFloat, since: CGFloat)?
     /// A top bar on that progress, where a push had moved it before the paper began: from `from` at `since`.
     fileprivate var band: (from: CGFloat, since: CGFloat)?
-    /// A finger pushes the address off its edge; the window's size, the tab and the site it began with.
-    fileprivate var push: (size: CGSize, tab: TabID, origin: FramelessOrigin)?
+    /// A finger pushes the address off its edge: the window's size, the tab, the site and the bar it began with.
+    fileprivate var push: (size: CGSize, tab: TabID, origin: FramelessOrigin, onTop: Bool, rest: ChromeRest, path: FramelessPush)?
+    /// The bar and the strip are the finger's.
+    var isPushed: Bool { push != nil }
     /// The top bar's way back from a push that was let go.
     fileprivate let pushReturn = SpringDriver(spring: Motion.toolbarSnap)
     /// A page at its top as a push let the paper begin: where it stood. It waited for that and moves with it.
@@ -573,58 +575,91 @@ extension BrowserViewController {
 
     // MARK: The push
 
-    /// A finger pushes the address off its own edge. False: there is nothing to hide the controls of.
-    func beginFramelessPush() -> Bool {
+    /// The bar rests, whole or as reading leaves it, and it may go: a finger may push it off its edge. Not while the
+    /// page or a snap moves the bar, or the window changes.
+    var mayPushBar: Bool {
+        guard mayHideControls, isBarFree, !isUnderPresentation, !duo.isResizing, !isChromeSnapping, framelessUI.push == nil,
+              pageScrollView?.isTracking != true, !duo.top.stripReleaseDriver.isRunning else { return false }
+        return chromeRest != .hidden && collapseProgress == chromeRest.progress
+    }
+
+    /// A finger that landed at `landedAt` pushes the address off its own edge. False: there is nothing to hide the
+    /// controls of.
+    func beginFramelessPush(landedAt: CGFloat) -> Bool {
         let ui = framelessUI
-        guard mayHideControls, !isUnderPresentation, let tab = currentTab, collapseProgress == 0,
-              let origin = FramelessOrigin(tab.url), ui.push == nil else { return false }
+        guard mayPushBar, let tab = currentTab, let origin = FramelessOrigin(tab.url) else { return false }
         withdrawFramelessButton()
         ui.pushReturn.stop()
-        ui.push = (view.bounds.size, tab.id, origin)
+        let isCompact = chromeRest == .pill, onTop = chromeOnTop
+        let path = if onTop {
+            // The slim band goes with the finger, point for point: its glass has its shadow's room to go too.
+            FramelessPush(
+                from: duo.top.away, to: 1,
+                length: bandHeight + (isCompact ? CGFloat(FixedChoices.framelessBandClearance) : 0), room: isCompact ? landedAt : nil
+            )
+        } else {
+            FramelessPush(
+                from: collapseProgress, to: ChromeRest.hidden.progress,
+                length: isCompact ? geometry.pillSink : CGFloat(FixedChoices.chromeCollapseDistance),
+                room: isCompact ? view.bounds.height - landedAt : nil
+            )
+        }
+        ui.push = (view.bounds.size, tab.id, origin, onTop, chromeRest, path)
         ui.fold.prepare(private: tab.isPrivate)
         return true
     }
 
+    /// A top bar's height as it rests now, whole or slim.
+    private var bandHeight: CGFloat {
+        duo.topGeometry.map { $0.pageObscuredTop(reading: collapseProgress, strip: duo.top.stripProgress) } ?? 0
+    }
+
     private var mayGoOnPushing: Bool {
         guard let push = framelessUI.push else { return false }
-        return push.size == view.bounds.size && push.tab == currentTab?.id && !isUnderPresentation && !framelessUI.ownsChrome
+        return push.size == view.bounds.size && push.onTop == chromeOnTop && push.tab == currentTab?.id && !duo.isResizing
+            && !isUnderPresentation && !framelessUI.ownsChrome
             && FramelessRules.pushGoesOn(framelessState, from: push.origin)
     }
 
     /// The page, or what else has the bar now, is not the one the push began with.
-    func cancelFramelessPush() {
-        if framelessUI.push != nil { endFramelessPush() }
+    /// `returnsBar`: false where the bar is on its way somewhere else already.
+    func cancelFramelessPush(returnsBar: Bool = true) {
+        if framelessUI.push != nil { endFramelessPush(returnsBar: returnsBar) }
     }
 
     /// The bar follows the finger; the page and the paper wait for the release. Nothing follows under Reduce Motion.
     func trackFramelessPush(_ travel: CGFloat) {
-        guard framelessUI.push != nil else { return }
+        guard let push = framelessUI.push else { return }
         guard mayGoOnPushing else { return endFramelessPush() }
         guard !Motion.prefersCrossfade else { return }
-        let travel = max(0, travel)
-        if chromeOnTop {
-            duo.top.away = min(1, travel / max(1, bandHeightForPush))
+        let place = push.path.place(at: travel)
+        if push.onTop {
+            duo.top.away = place
             applyCollapse(collapseProgress)
         } else {
-            placeBarForFrameless(at: min(ChromeRest.hidden.progress, travel / CGFloat(FixedChoices.chromeCollapseDistance)))
+            placeBarForFrameless(at: place)
         }
     }
 
     func releaseFramelessPush(_ travel: CGFloat, speed: CGFloat, ended: Bool) {
-        guard framelessUI.push != nil else { return }
-        guard ended, mayGoOnPushing, FramelessRules.pushEnters(travel: travel, speed: speed) else { return endFramelessPush() }
+        guard let push = framelessUI.push else { return }
+        guard ended, mayGoOnPushing, push.path.enters(travel: travel, speed: speed) else { return endFramelessPush() }
         framelessUI.push = nil
         enterFrameless()
-        if !framelessUI.ownsChrome { endFramelessPush() }
     }
 
     /// Turned back, cancelled by the system, the window changed or the page no longer allows it: the bar goes
-    /// back to its place, by one way for all of them.
-    private func endFramelessPush() {
+    /// back to where the finger took it, by one way for all of them.
+    private func endFramelessPush(returnsBar: Bool = true) {
         let ui = framelessUI
+        guard let push = ui.push else { return }
         ui.push = nil
         ui.fold.discard()
-        if !chromeOnTop || collapseProgress > 0 { returnBarFromPush() }
+        // A top bar went as one piece, whatever its collapse. The page may have coasted to an end meanwhile,
+        // where the whole bar is.
+        if returnsBar, !push.onTop || !chromeOnTop || isPageAtAnEnd {
+            returnBarFromPush(to: isPageAtAnEnd ? .expanded : push.rest)
+        }
         guard duo.top.away > 0 else { return }
         ui.pushReturn.jump(to: duo.top.away)
         ui.pushReturn.animate(to: 0, in: view, onFrame: { [weak self] away in
@@ -636,10 +671,6 @@ extension BrowserViewController {
             duo.top.away = 0
             applyCollapse(collapseProgress)
         })
-    }
-
-    private var bandHeightForPush: CGFloat {
-        duo.topGeometry.map { $0.pageObscuredTop(reading: 0, strip: duo.top.stripProgress) } ?? 0
     }
 
     // MARK: Aside

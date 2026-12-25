@@ -9,8 +9,8 @@ import WebEngine
 
 /// Gestures on the expanded address bar (docs/plan.md, section 5): a sideways swipe moves between
 /// neighbouring tabs, a swipe up opens the gallery, and a push of the address off its own edge (down at
-/// the bottom, up at the top) hides the controls. The collapsed pill takes taps only, so none of this
-/// starts there.
+/// the bottom, up at the top) hides the controls. The collapsed bar (the small pill, a top bar's slim band)
+/// takes the push alone, beside its tap.
 ///
 /// A sideways swipe tracks the finger 1:1. The neighbour shows as its live web view when it has
 /// one, else as a 2x full-screen picture kept for the two neighbours only (`TabsUIState.previews`).
@@ -154,11 +154,13 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
         }
     }
 
-    /// Adds the swipe to the expanded bar's views (the pill and the button bar).
+    static let panName = "bar swipe"
+
+    /// Adds the swipe to the bar's views (the pill, the button bar and a top bar's band).
     func install(on views: [UIView]) {
         for view in views {
             let pan = UIPanGestureRecognizer(target: self, action: #selector(panned(_:)))
-            pan.name = "bar swipe"
+            pan.name = Self.panName
             pan.delegate = self
             pan.maximumNumberOfTouches = 1
             view.addGestureRecognizer(pan)
@@ -190,9 +192,14 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
     }
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        guard let pan = gestureRecognizer as? UIPanGestureRecognizer, let browser, browser.acceptsBarGestures,
-              let view = pan.view else { return false }
+        guard let pan = gestureRecognizer as? UIPanGestureRecognizer, let browser, let view = pan.view else { return false }
         let velocity = pan.velocity(in: view)
+        if browser.isChromeCollapsed {
+            // Off its edge and nowhere else; what cannot begin does nothing, as every other swipe here.
+            return view === (browser.chromeOnTop ? browser.duo.top.band : browser.pill) && swipe == nil
+                && abs(velocity.y) > abs(velocity.x) && (velocity.y < 0) == browser.chromeOnTop && browser.mayPushBar
+        }
+        guard browser.acceptsBarGestures, view !== browser.duo.top.band else { return false }
         if abs(velocity.x) > abs(velocity.y) {
             // Tab switching belongs to the pill; the glass bar takes the swipe up only.
             return view === browser.pill
@@ -214,7 +221,8 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
             // with another tab to switch to, a sideways swipe moves only with a tab on screen.
             let rules = browser.currentRules()
             gestureRules = rules
-            if abs(velocity.x) > abs(velocity.y) || swipe != nil {
+            let isCompact = browser.isChromeCollapsed
+            if !isCompact, abs(velocity.x) > abs(velocity.y) || swipe != nil {
                 // A sideways swipe owns the page: any first points of a lift go at once.
                 endPreLift(animated: false, reason: "sideways")
                 // A finger gesture on the bar takes over from any queued key/menu presses.
@@ -225,14 +233,14 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
                     beginBump(vertical: false)
                 }
                 reportSwitching()
-            } else if browser.chromeOnTop || velocity.y > 0 {
+            } else if isCompact || browser.chromeOnTop || velocity.y > 0 {
                 endPreLift(animated: false, reason: "push")
                 queuedSteps = []
                 reportSwitching()
-                if browser.beginFramelessPush() {
+                if browser.beginFramelessPush(landedAt: landedAt) {
                     mode = .push
                     pan.setTranslation(.zero, in: view)
-                } else {
+                } else if !isCompact {
                     beginBump(vertical: true, down: !browser.chromeOnTop)
                 }
             } else if rules.swipeUpOpensGallery {

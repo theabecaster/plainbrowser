@@ -289,8 +289,9 @@ extension BrowserViewController {
     /// post); the browser keeps them then.
     func claimKeyFocusIfFree() {
         DispatchQueue.main.async { [weak self] in
+            // The find bar's field is in a window of the system's: its keys look free.
             guard let self, view.window?.isKeyWindow == true, presentedViewController == nil,
-                  !isEditingAddress else { return }
+                  !isEditingAddress, !isFinding else { return }
             let holder = KeyFocusProbe.current()
             guard holder == nil || holder === self else { return }
             if Self.hardwareKeyboardAttached(), pageIsInSight, let tab = currentTab, !session.tabs.isEmpty(tab.id),
@@ -330,6 +331,7 @@ extension BrowserViewController {
     /// GameController promises no thread for its notification.
     @objc nonisolated private func hardwareKeyboardConnected() {
         DispatchQueue.main.async { [weak self] in
+            self?.engineUI.find?.keyboardConnected()
             self?.claimKeyFocusIfFree()
             // UI tests read it: the claim above, on the next turn, has run.
             DispatchQueue.main.async { TestIsolation.note("keyboardConnected") }

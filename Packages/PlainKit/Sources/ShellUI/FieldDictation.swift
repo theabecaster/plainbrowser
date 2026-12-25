@@ -405,6 +405,34 @@ final class FieldDictation {
 
     nonisolated private struct NoInput: Error {}
 
+    /// Dictation's hold on the audio session: how the session was set before, to put it back. Left
+    /// on record, the intro's music takes the session for someone else's and stays silent until
+    /// Plain starts again (`SoundtrackPlayer.takeSession`).
+    nonisolated struct SessionLoan {
+        private let category: AVAudioSession.Category
+        private let mode: AVAudioSession.Mode
+        private let options: AVAudioSession.CategoryOptions
+
+        /// Sets the session to record, other apps' sound ducked.
+        init(taking session: AVAudioSession) throws {
+            (category, mode, options) = (session.category, session.mode, session.categoryOptions)
+            try session.setCategory(.record, mode: .measurement, options: .duckOthers)
+        }
+
+        /// Ends the session, so other apps' sound comes back, then sets it as it was: no other app
+        /// hears of that change. A session that something else has set meanwhile (a video, Listen
+        /// to Page) is left to it.
+        func giveBack(_ session: AVAudioSession) {
+            guard session.category == .record, session.mode == .measurement else { return }
+            try? session.setActive(false, options: .notifyOthersOnDeactivation)
+            do {
+                try session.setCategory(category, mode: mode, options: options)
+            } catch {
+                FieldDictation.logger.error("dictation left the audio session on record: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+    }
+
     /// What iOS says about speech recognition and the microphone. Tests give their own answers.
     struct Permissions {
         var status: (SystemFeature) async -> SystemAccess
@@ -455,6 +483,8 @@ final class FieldDictation {
         private let queue = DispatchQueue(label: "plain.dictation")
         /// Made on the queue, at the first start: building the engine touches the audio hardware.
         private var engine: AVAudioEngine?
+        /// Held from the session's change to the tear down, also when the start fails between them.
+        private var loan: SessionLoan?
         /// Where the microphone's buffers go: the request of the recogniser now listening, or, from
         /// one recogniser's end to the next one's start, `waiting`. Used by the audio tap's thread.
         private struct Feed {
@@ -501,7 +531,7 @@ final class FieldDictation {
                     }
                     do {
                         let session = AVAudioSession.sharedInstance()
-                        try session.setCategory(.record, mode: .measurement, options: .duckOthers)
+                        loan = try SessionLoan(taking: session)
                         try session.setActive(true, options: .notifyOthersOnDeactivation)
                         let engine = AVAudioEngine()
                         self.engine = engine
@@ -620,12 +650,15 @@ final class FieldDictation {
         }
 
         private func tearDown() {
-            guard let engine else { return }
-            self.engine = nil
+            guard let loan else { return }
+            self.loan = nil
             observers.forEach(NotificationCenter.default.removeObserver)
             observers = []
-            if engine.isRunning { engine.stop() }
-            engine.inputNode.removeTap(onBus: 0)
+            if let engine {
+                if engine.isRunning { engine.stop() }
+                engine.inputNode.removeTap(onBus: 0)
+            }
+            engine = nil
             feed.withLockUnchecked { feed in
                 feed.request?.endAudio()
                 feed = Feed()
@@ -636,7 +669,7 @@ final class FieldDictation {
             let session = AVAudioSession.sharedInstance()
             // Where a run ended while the nudge's haptic was let through.
             try? session.setAllowHapticsAndSystemSoundsDuringRecording(false)
-            try? session.setActive(false, options: .notifyOthersOnDeactivation)
+            loan.giveBack(session)
         }
     }
 }

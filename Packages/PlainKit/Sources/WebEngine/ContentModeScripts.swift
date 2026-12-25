@@ -258,6 +258,9 @@ nonisolated enum ContentModeScripts {
         }
         """
 
+    /// Answers two frames on, when WebKit's own move of a reloaded page has run (as `restore` waits).
+    static let twoFrames = "await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));"
+
     /// Puts the page back where `probe` found it: the anchor's element under the top edge when
     /// it is still there with the same text, else the same scroll fraction. Takes `topInset`,
     /// `anchor` and `fraction` as `probe` returned them. Waits two frames, so WebKit's own

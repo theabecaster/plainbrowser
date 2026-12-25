@@ -16202,6 +16202,18 @@
      "text": "On iPad, the page menu opens again in a narrow window when the iPad is on its side."
     }
    ]
+  },
+  {
+   "build": 2612251730,
+   "order": 2612251730,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "fix-control-missing",
+     "text": "On an iPad held sideways, the address is back in the middle and the bar stays clear of the window buttons."
+    }
+   ]
   }
  ]
 }

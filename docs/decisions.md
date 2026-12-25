@@ -21630,12 +21630,24 @@ default-browser offer when Plain is the default".
   regions, so the menu got no height. The same region took 32 pt from one side of the phone's bar
   and kept a fifth of the window's height clear above the switcher's cards.
 - **The fix.** `UIView.occlusions` (`WindowControls.swift`) reads the regions without that strip, on
-  an iPad's narrow window only: taller than wide, from the view's top to below its middle. The
-  sheet, the bars' lanes and the switcher read it. iPhones and the Duo read what they read before.
-- **Open: wide windows.** An iPad on its side gives the strip to a full-size and a half window too.
-  Full size (1376 wide), the top bar starts 44 pt in instead of 12 and the address sits 16 pt right
-  of the middle; in the half window the strip's tabs start 32 pt in. Both are as they were: dropping
-  the compact condition in `UIView.occlusions` puts them right (tried), a change of the look to decide.
+  an iPad: taller than wide, from the view's top to below its middle. The sheet, the bars' lanes and
+  the switcher read it. iPhones and the Duo read what they read before.
+- **Wide windows too (wide-ipad).** An iPad on its side gives the strip to a full-size and a half
+  window as well. Full size (1376 wide), the top bar started 44 pt in instead of 12 (or ended 44 pt
+  short, the other way up) and the address sat 16 pt off the middle; in the half window the strip's
+  tabs started 32 pt in. The first fix kept to narrow windows; widened the same day.
+- **Turned over, the bar went under the window controls (wide-ipad).** From one landscape to the other
+  and back, UIKit goes on giving the controls' region where it was (622, 915 instead of 21, 43 in a
+  684 x 980 window), so Back sat under them, still so 3 s after the turn. A small region in
+  the window's lower half is now turned back about its middle (`WindowControls.turnedBack`).
+- **A page made narrow kept its heading under the window controls (wide-ipad).** Not an inset: they
+  were right (53 pt). A full-size window made narrow turns its page from desktop to mobile with a
+  reload (`WebViewPool+ContentMode`), and a page read at its top got nothing back, on the belief that
+  a reload starts there. WebKit's came back 42 pt down in most runs, a few
+  milliseconds after the load's end. Two frames on, `finishSwitch` now
+  puts such a page at its top when it is left about the top inset's height from it. A page that scrolled itself farther, or that the
+  reader scrolled before the reload, is left alone. On an iPad only: iPhones and the Duo do not make
+  this switch by themselves.
 - **Since when.** The menu: since "Large text on the Duo" (2026-12-21), so 1.0 has it; the tag
   `perf-baseline` does not. The switcher's cards: `perf-baseline` has it too. Read from the code of
   both, not run.
@@ -21643,4 +21655,5 @@ default-browser offer when Plain is the default".
   about 28 pt of a window's bottom edge (34 is free) to resize the window, and cancels the app's
   touch. Apple's Settings shrinks the same way. Plain's bar ends 10 pt above that edge, so there the
   swipe up works from the upper half of the address and not from its lower half. Left as it is.
-- Tests: `IPadWindowSizeTests/testTheMenuAndTheSwitcherWithTheIPadOnItsSide`, `WindowControlsRuleTests`.
+- Tests: `IPadWindowSizeTests/testTheMenuAndTheSwitcherWithTheIPadOnItsSide`,
+  `testABarAcrossAWideWindowOnItsSide` and `testAPageMadeNarrowOnItsSide`, `WindowControlsRuleTests`.

@@ -342,7 +342,7 @@ public final class IntroViewController: UIViewController {
     /// The launch splash covers the intro's first frame (docs/state-rules.md, "Launch splash"):
     /// the mark waits to assemble until the dive opens onto it. Set before the view appears.
     public var waitsForLaunchSplash = false
-    private var firstFrameCommitted = false
+    private(set) var firstFrameCommitted = false
 
     /// The launch splash is opening (or gone): the mark assembles now.
     public func launchSplashIsOpening() {

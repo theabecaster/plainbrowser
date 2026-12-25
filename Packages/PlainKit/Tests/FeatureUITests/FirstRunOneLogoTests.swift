@@ -71,16 +71,18 @@ private extension Collection where Element: Comparable {
         window.rootViewController = intro
         window.isHidden = false
         window.layoutIfNeeded()
+        await until("the intro's first frame") { intro.firstFrameCommitted }
         return (window, intro)
     }
 
-    @MainActor private func take(_ handover: SplashHandover, _ intro: IntroViewController) async throws {
-        // It takes the mark once its own first frame is out.
-        for _ in 0..<200 {
-            if intro.takeMark(handover) { return }
-            try await Task.sleep(for: .milliseconds(10))
+    /// Back as soon as `condition` holds; the deadline only guards against a hang.
+    @MainActor private func until(_ what: String, _ condition: () -> Bool) async {
+        let deadline = ContinuousClock.now + .seconds(30)
+        while !condition() {
+            guard ContinuousClock.now < deadline else { return Issue.record("never came: \(what)") }
+            // A poll's interval (scripts/lib/test-sleeps.txt).
+            try? await Task.sleep(for: .milliseconds(8))
         }
-        Issue.record("the intro did not take the mark")
     }
 
     @MainActor private func marks(in view: UIView) -> [StemMarkView] {
@@ -95,28 +97,22 @@ private extension Collection where Element: Comparable {
     @Test @MainActor func theMarkStaysAndIsNeverDrawnAgain() async throws {
         let (window, intro) = try await waiting()
         defer { window.isHidden = true }
-        try await take(handover(), intro)
+        try #require(intro.takeMark(handover()))
         let mark = try #require(mark(of: intro))
         #expect(try !intro.takeMark(handover()), "it takes one mark, once")
         intro.launchSplashIsOpening()
-        let end = ContinuousClock.now + .seconds(2)
-        var arrived = false
-        while ContinuousClock.now < end {
+        await until("the first page, the icon's paper gone") {
             #expect(!mark.isHidden && mark.alpha == 1 && mark.superview === intro.view, "no mark on the screen")
             #expect(mark.pending.isEmpty, "the mark is written a second time")
             #expect(marks(in: intro.view).count == 1, "a second mark")
-            arrived = arrived || intro.model.step == .promise
-            try await Task.sleep(for: .milliseconds(8))
+            return intro.model.step == .promise && !intro.view.subviews.contains { $0 is IntroSheetView }
         }
-        #expect(arrived, "the first page did not come")
-        #expect(!intro.view.subviews.contains { $0 is IntroSheetView }, "the icon's paper stayed")
     }
 
     /// The splash was missed or skipped: the mark is written on empty paper, once, as before.
     @Test @MainActor func withoutTheSplashesMarkItIsWritten() async throws {
         let (window, intro) = try await waiting()
         defer { window.isHidden = true }
-        for _ in 0..<60 { try await Task.sleep(for: .milliseconds(10)) }
         intro.launchSplashIsOpening()
         let mark = try #require(mark(of: intro))
         #expect(!mark.isHidden && !mark.pending.isEmpty)
@@ -126,22 +122,20 @@ private extension Collection where Element: Comparable {
     @Test @MainActor func aNewSizeKeepsTheMark() async throws {
         let (window, intro) = try await waiting()
         defer { window.isHidden = true }
-        try await take(handover(), intro)
+        try #require(intro.takeMark(handover()))
         intro.launchSplashIsOpening()
         window.frame = CGRect(x: 0, y: 0, width: 669, height: 951)
         window.layoutIfNeeded()
         let mark = try #require(mark(of: intro))
         #expect(!mark.isHidden && mark.pending.isEmpty)
         #expect(!intro.view.subviews.contains { $0 is IntroSheetView })
-        for _ in 0..<200 where intro.model.step != .promise { try await Task.sleep(for: .milliseconds(10)) }
-        #expect(intro.model.step == .promise)
+        await until("the first page") { intro.model.step == .promise }
     }
 
     /// The intro refuses a mark laid out for another window.
     @Test @MainActor func anotherSizeIsRefused() async throws {
         let (window, intro) = try await waiting()
         defer { window.isHidden = true }
-        for _ in 0..<60 { try await Task.sleep(for: .milliseconds(10)) }
         let art = try handover().art
         #expect(!intro.takeMark(SplashHandover(art: art, layout: SplashLayout(size: CGSize(width: 300, height: 600), scale: art.scale))))
     }
@@ -152,7 +146,7 @@ private extension Collection where Element: Comparable {
         let (window, intro) = try await waiting()
         defer { window.isHidden = true }
         let handover = try handover(theme)
-        try await take(handover, intro)
+        try #require(intro.takeMark(handover))
         window.layoutIfNeeded()
         let splash = LaunchSplashView(art: handover.art, fold: nil)
         splash.frame = CGRect(origin: .zero, size: Self.size)

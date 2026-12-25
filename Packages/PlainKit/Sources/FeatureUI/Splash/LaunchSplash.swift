@@ -825,8 +825,8 @@ public final class LaunchSplash {
         if handsOver {
             // It draws the fold and rests on the landed mark.
             guard let made else { return }
-            renderer = made
-            return swap(to: made, in: view)
+            swap(to: made, in: view)
+            return
         }
         let now = CACurrentMediaTime()
         // A main thread blocked past the start would skip the beginning: start a beat later instead.
@@ -836,10 +836,7 @@ public final class LaunchSplash {
         // A renderer that draws the fold must be in before the fold starts.
         let chooseBy = made?.folds == true ? (foldStart ?? t0) : t0
         if let made, now < chooseBy - FixedChoices.splashRendererLead / 2 {
-            renderer = made
-            swap(to: made, in: view)
-            // The swap lays the app out: a window that changed size there has ended the splash.
-            guard !ended else { return }
+            guard swap(to: made, in: view) else { return }
             // Should the render thread never report back, the splash still goes.
             DispatchQueue.main.asyncAfter(deadline: Self.deadline(start + SplashTimeline.duration * k + 0.5)) { [weak self] in self?.finish(.metal) }
         } else {
@@ -891,16 +888,19 @@ public final class LaunchSplash {
         .now() + max(time - CACurrentMediaTime(), 0)
     }
 
-    private func swap(to made: SplashRenderer, in view: LaunchSplashView) {
+    /// False when the splash ended in it (`LaunchSplashView.show`).
+    @discardableResult
+    private func swap(to made: SplashRenderer, in view: LaunchSplashView) -> Bool {
         debug.stalls(at: .before)
         #if DEBUG
         // Some other layer changed in this turn: the swap's transaction is inside that one.
         if debug.stall > 0, debug.stallAt == .busy { content()?.layer.zPosition = 0.001 }
         if debug.stallAt == .renderer { made.lag = debug.stall }
         #endif
-        view.show(made)
-        made.start()
+        guard view.show(made, while: { !ended }) else { return false }
+        renderer = made
         debug.stalls(at: .busy, .after)
+        return true
     }
 
     private static let zoomKey = "launchSplashZoom"

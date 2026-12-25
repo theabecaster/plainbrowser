@@ -21576,9 +21576,11 @@ landed or the corner began to fold.
   the splash to Core Animation, as any late renderer does. The renderer's thread draws the still frame
   once more as it starts, if nothing moves yet. Should that thread then be late for the dive, the mark rests on that picture.
 - **The hand-over is sent at once** (`CATransaction.flush` in `LaunchSplashView.show`), not with the turn's
-  end, and what else the turn changed goes out before it.
+  end, and what else the turn changed goes out before it. That can lay the app out, and a window that
+  changed size ends the splash there: then nothing of the renderer is shown, and it is let go unstarted.
 - **A hand-over that itself comes late** can still skip part of the fold, as before. The still splash then
-  stays 40 ms more, the least a hand-over in time has. The status bar and the keyboard keep to the dive's
+  stays 40 ms more, the least a hand-over in time has. Those 40 ms run from before the renderer's first
+  picture is presented, so a main thread blocked exactly between the two could still show the browser. The status bar and the keyboard keep to the dive's
   clock, as far as the main thread is free, and a first run draws the corner landed, however late, because
   that is the picture the intro takes over.
 - **Held by** `SplashSwapTests`. To see it on film: `-PlainSplashStall 1500` (docs/development.md) and

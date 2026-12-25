@@ -410,6 +410,16 @@ nonisolated final class SplashRenderer: NSObject, CAMetalDisplayLinkDelegate, @u
     var lag: CFTimeInterval = 0
     #endif
 
+    /// Lets a renderer go that never started: it has no thread that would free its Metal state.
+    @MainActor
+    func discard() {
+        cancel()
+        firstDrawable = nil
+        msaa = nil
+        depth = nil
+        kit = nil
+    }
+
     private func renderLoop() {
         #if DEBUG
         if lag > 0 { Thread.sleep(forTimeInterval: lag) }

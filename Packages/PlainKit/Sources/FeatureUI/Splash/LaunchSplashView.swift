@@ -447,12 +447,19 @@ final class LaunchSplashView: UIView {
     /// Lays the renderer's identical first frame over the Core Animation splash; while the mark still
     /// rises, at its landing. The still splash stays under it until the dive opens the hole, taken away by
     /// the render server: the renderer's layer can be empty for some frames after it comes in, and the app
-    /// showed through then. On a first run, without a dive, it stays.
-    func show(_ renderer: SplashRenderer) {
+    /// showed through then. On a first run, without a dive, it stays. Then the renderer's thread starts.
+    ///
+    /// `isOn`: whether the splash is still on. Laying the app out can end it (a window that changed size):
+    /// then the renderer is let go, nothing of it is shown, and the answer is false.
+    func show(_ renderer: SplashRenderer, while isOn: () -> Bool) -> Bool {
         let asked = CACurrentMediaTime()
         // The turn's other changes first, and the layout they need: the swap goes out alone, with times
         // read just before.
         CATransaction.flush()
+        guard isOn() else {
+            renderer.discard()
+            return false
+        }
         let begin = CACurrentMediaTime()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -474,8 +481,14 @@ final class LaunchSplashView: UIView {
         // this one would wait inside it. The renderer draws on its own from `start()` on, so a main thread
         // blocked until then would bring the renderer's layer in late, and empty.
         CATransaction.flush()
+        guard isOn() else {
+            renderer.discard()
+            return false
+        }
         renderer.presentFirstFrame()
         renderer.noteSwap(CACurrentMediaTime() - asked)
+        renderer.start()
+        return true
     }
 
     /// Ended while the mark still rises: the renderer's picture, the mark landed, never comes in, not

@@ -79,7 +79,10 @@ private extension Collection where Element: Comparable {
     @MainActor private func until(_ what: String, _ condition: () -> Bool) async {
         let deadline = ContinuousClock.now + .seconds(30)
         while !condition() {
-            guard ContinuousClock.now < deadline else { return Issue.record("never came: \(what)") }
+            guard ContinuousClock.now < deadline else {
+                Issue.record("never came: \(what)")
+                return
+            }
             // A poll's interval (scripts/lib/test-sleeps.txt).
             try? await Task.sleep(for: .milliseconds(8))
         }

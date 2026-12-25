@@ -962,6 +962,16 @@ a later one:
 | First frame (ms) | 442.9 | 453.4 | -0.2 (-0.0%) | -28.1 to +27.7 | 12 | inconclusive |
 | First frame with the last tab (ms) | 357.9 | 363.6 | +8.0 (+2.2%) | -1.2 to +17.3 | 10 | same |
 
+The same host, dev (`8e37cc11c`) against `ba759133a`, load 1.98-8.17:
+
+| | dev | new | Difference | 95% interval | Rounds | Verdict |
+|---|---|---|---|---|---|---|
+| First frame (ms) | 456.2 | 447.9 | -0.5 (-0.1%) | -37.1 to +36.2 | 8 | inconclusive |
+| Search field ready (ms) | 269.7 | 261.3 | -7.6 (-2.8%) | -12.9 to -2.4 | 7 | same |
+| First frame with the last tab (ms) | 386.3 | 364.4 | -35.4 (-9.2%) | -54.4 to -16.4 | 5 | better |
+| Address bar tap to keyboard at rest (ms) | 466.7 | 468.1 | +0.7 (+0.1%) | -3.0 to +4.3 | 5 | same |
+| New Tab to keyboard at rest (ms) | 471.7 | 470.2 | -1.6 (-0.3%) | -10.1 to +7.0 | 5 | same |
+
 - **Under `xcodebuild` the loader waits for the test runner** at every framework that loads, and other work waits
   for its lock. Samples put about all of the 27 ms the first frame seemed to be behind the baseline there;
   started by the system it is 2 behind.

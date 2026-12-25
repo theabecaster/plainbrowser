@@ -928,6 +928,7 @@ extension BrowserViewController {
             Signposts.signposter.endInterval(Signposts.foldTransition, interval)
             duo.resizeInterval = nil
         }
+        noteVerticalBarColumn()
         keepTurnAnchors()
         session.pool.panesDidChange()
         tabsUI.swipe.resumeQueuedSteps()

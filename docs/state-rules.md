@@ -432,13 +432,14 @@ does pushing the address off its own edge (§3). Both spend the site's icon.
 **Back** (`FramelessRules.outcome`): one tap on the bottom 44 pt, whatever the page does with
 touches; Escape on a keyboard does the same, after
 it has closed Find. A scroll, a swipe or a long press that begins there is the page's or the system's. The
-page's top and end, a load on the same site, turning the phone, and a sheet over the page (a summary,
-Downloads, Settings) keep it frameless. So do Find, which has a bar of its own, a list of the page's to pick
+page's top and end, a load on the same site, turning the phone, folding or unfolding the Duo, an iPad window
+of another size, and a sheet over the page (a summary, Downloads, Settings) keep it frameless. A new size
+lands a running motion at once and takes back a push. So do Find, which has a bar of its own, a list of the page's to pick
 from, and an alert or a permission question that names its site.
 
 **The bars come back by themselves** for another site (before its first frame), a failed or crashed
 page, the certificate warning, one of Plain's screens in place of the page, another tab, a split or side
-pane, VoiceOver or Switch Control, and a fold or resize that changes the kind of bar.
+pane (one that a wider window brings back too), and VoiceOver or Switch Control.
 
 **They come back for a while** (`FramelessPause`) for a field of the page (or a focused element that may
 hide one), a question that needs the address (one with something to type, or one that names no site) and the

@@ -135,12 +135,6 @@ import Testing
         #expect(plain.committed(url("https://other.example/")) == plain)
     }
 
-    @Test func aLayoutWithASplitOrAnotherBarEndsIt() {
-        #expect(FramelessRules.ending(keepsBarKind: true, showsSplit: false) == nil)
-        #expect(FramelessRules.ending(keepsBarKind: true, showsSplit: true) == .panes)
-        #expect(FramelessRules.ending(keepsBarKind: false, showsSplit: false) == .barKind)
-    }
-
     /// The icon comes back over the bars once the page is ready, not while it loads or is typed in.
     @Test func offeredAgainOnceThePageIsReady() {
         #expect(FramelessRules.mayHide(with { $0.isBarAway = false }))

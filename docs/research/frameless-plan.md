@@ -64,8 +64,8 @@ Where the sections below disagree, this, docs/state-rules.md ("Frameless") and d
   sign-in, permission or page alert, at the one place each is presented from (`topPresenter`
   included), bars back first; another tab on screen, or its tab closed (a link opened in a background
   tab is no reason); address field, Find, gallery,
-  Messages, side pane, split, Reader; VoiceOver or Switch Control; Escape; **a change of the bar's kind
-  (fold, unfold, a window resized across it)**.
+  Messages, side pane, split, Reader; VoiceOver or Switch Control; Escape. A change of the
+  bar's kind (fold, unfold, a window resized across it) no longer ends it (2026-12-24, later).
 - **Not kept** across a launch. One state per window; keyboard and focus events count only for the
   window they are in.
 - In-app Messages stickers, tips and offers Plain makes by itself wait for the return. Toasts that
@@ -80,10 +80,10 @@ across its whole width, in every row. The hint sits just above it, in the middle
 |---|---|---|---|
 | 1. iPhone upright, Face ID or Home button | bottom trailing corner, above the strip | the bottom bar (already away), status items, home indicator | on its side: same bar, stays, place kept |
 | 2. iPhone on its side | the same, inside the safe area: clear of the camera on either side | the one bottom row, home indicator | upright: same bar, stays, place kept |
-| 3. Duo outer, upright and on its side | the page's bottom trailing corner, clear of the vertical bar on whichever edge it takes | the address pill (already away), the vertical bar and its column, status items | turning keeps the vertical bar: stays, place kept. Unfolding: the bars come back |
-| 4. Duo inner, upright and on its side, tab row above or tabs left or right | the page's bottom trailing corner, beside a sidebar and never over it | the slim band, the tab row, the sidebar, status items | turning keeps the top bar: stays, place kept. Folding: the bars come back |
-| 5. iPad, full screen or a regular window | as row 4 | as row 4 | stays while the window keeps its top bar |
-| 5b. iPad, a compact window | as row 1, from the window's own edges | the bottom bar, status items | the window grows into a top bar: the bars come back |
+| 3. Duo outer, upright and on its side | the page's bottom trailing corner, clear of the vertical bar on whichever edge it takes | the address pill (already away), the vertical bar and its column, status items | turning keeps the vertical bar: stays, place kept. Unfolding: stays, the inner bar held away |
+| 4. Duo inner, upright and on its side, tab row above or tabs left or right | the page's bottom trailing corner, beside a sidebar and never over it | the slim band, the tab row, the sidebar, status items | turning keeps the top bar: stays, place kept. Folding: stays, the outer bars held away |
+| 5. iPad, full screen or a regular window | as row 4 | as row 4 | stays, also when the window gets too narrow for a top bar |
+| 5b. iPad, a compact window | as row 1, from the window's own edges | the bottom bar, status items | stays, also when the window grows into a top bar |
 
 ### What else lives at the edges
 - **Home, switching apps, Reachability, the iPad's Dock and corner swipes.** The strip answers one clean

@@ -63,8 +63,6 @@ public enum FramelessEnd: String, Sendable, CaseIterable {
     case panes
     /// VoiceOver or Switch Control turned on.
     case accessibility
-    /// The bar changed its kind (a fold, an unfold, a window resized across it).
-    case barKind
     /// Something else asked for the bar.
     case bar
 }
@@ -141,13 +139,6 @@ public enum FramelessRules {
         var state = state
         state.isBarAway = true
         return mayOffer(state)
-    }
-
-    /// Why a new layout of the window ends frameless; nil: it stays. A window that widens brings back
-    /// a saved split with the same bar.
-    public static func ending(keepsBarKind: Bool, showsSplit: Bool) -> FramelessEnd? {
-        if !keepsBarKind { return .barKind }
-        return showsSplit ? .panes : nil
     }
 
     /// What becomes of frameless, begun on `origin`: an end wins over a pause. A load on the same site is

@@ -21401,6 +21401,13 @@ item was read, and a video over about eight minutes was prepared for minutes and
   alone, and typing one word did not change that. No paper on the way: it marks a choice of theirs, and
   this is Plain stepping aside. Anyone who touches the bars wants them, so they stay. A page that failed or
   crashed is an end, with no memory of it: the icon may come once when the site is back.
+- **A fold keeps the page alone** (2026-12-24). The person chose the page, not the screen it was on. The new
+  screen's bar is held away from its first layout, and comes back as that screen's own. A fold in the middle
+  of a motion lands it, takes back a push, and leaves a field, a question or the reader with the new bars.
+  iOS announces a keyboard of no height on a fold when the page has a real keyboard's keys: that alone is no
+  field in use, since a field says for itself when it takes them.
+  The closed Duo's column is remembered on the device by the window's size (`FramelessColumns`): while Plain
+  holds the vertical bar off, the system does not say that the new screen has one, and it popped in on the way back.
 - **The hint is learned by reading it.** An early tap on the edge, before the hint had come, used to count as
   knowing the way for good. Now the hint must have been up for 2 s first, and it comes as the frame leaves
   the screen, not once everything rests.

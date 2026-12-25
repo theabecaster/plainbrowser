@@ -981,7 +981,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             // Every Duo state comes from the bounds, size classes and the fold's regions here.
             updateDuoLayout()
         }
-        checkFramelessBarKind()
+        checkFramelessLayout()
         // The open sheet's field, before the pass that places it.
         let fieldTop = searchFieldTop
         if pillOpenTop.constant != fieldTop { pillOpenTop.constant = fieldTop }
@@ -1206,6 +1206,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         prepareDictation()
         // The options the first frame didn't show, before a finger can ask for them.
         pill.fieldOptions.makeTheRest()
+        noteVerticalBarColumn()
         // Not before the first frame: it starts GameController. A keyboard that was there already is
         // seen by the claim below.
         claimKeysWhenAKeyboardConnects()
@@ -1952,6 +1953,12 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         settleCollapse(at: ChromeRest.expanded.progress, animated: animated)
     }
 
+    /// Another kind of bar came with the window's new size, under frameless: it is there at once.
+    func placeNewBarForFrameless(at rest: ChromeRest) {
+        settleCollapse(at: rest.progress, animated: false)
+        applyCollapse(collapseProgress)
+    }
+
     /// Frameless begins with a bottom bar still out: the bar sinks away as it does for reading. A top
     /// bar goes as one piece (`applyTopBand`).
     func hideBarForFrameless() {
@@ -2001,7 +2008,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         revealChrome(.edgeTap)
     }
 
-    @objc private func keyboardWillShow() {
+    @objc private func keyboardWillShow(_ notification: Notification) {
         startHeldSheet()
         hideDarkPagesSuggestion()
         guard !isEditingAddress, !keysAreInAnotherWindow else { return }
@@ -2009,8 +2016,10 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         if isUnderPresentation {
             return revealChrome(.keyboard)
         }
-        // Nor are Find's.
-        if !(framelessUI.isOn && isFinding) { framelessKeyboard(isUp: true) }
+        // Nor are Find's. A fold announces a keyboard of no height for a page that merely has the keys of one
+        // on a desk: its fields say for themselves when they take them (`onFieldFocus`).
+        let keyboard = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect
+        if keyboard?.height != 0, !(framelessUI.isOn && isFinding) { framelessKeyboard(isUp: true) }
         revealChrome(.keyboard)
     }
 

@@ -5,6 +5,8 @@ import XCTest
 @MainActor
 final class FramelessTests: XCTestCase {
     private var server: TestServer!
+    /// Across the class: the job knows a fold by its number.
+    private static var folds = 0
 
     private func launch(_ path: String = "/long", heading: String = "Long Read", isPrivate: Bool = false, behind: String? = nil, iconAgain: Bool = true, _ extra: [String] = []) throws -> XCUIApplication {
         continueAfterFailure = false
@@ -684,5 +686,101 @@ final class FramelessTests: XCTestCase {
         XCTAssertTrue(waitUntil(timeout: 3) { self.barShows(app) }, "the bottom edge brings the bar back")
         pause(0.5)
         shot("turned-out")
+    }
+
+    /// Folded and unfolded, the page stays alone on the new screen, at the same paragraph and with the hint in
+    /// its place, and the bottom edge brings back that screen's own bars. The job folds the Duo through Device
+    /// Hub (`TEST_RUNNER_PLAIN_DUO_STEPS=1`, as for `DuoReturnLayoutTests`); elsewhere it skips.
+    func testFoldingStaysFrameless() throws {
+        try skipUnlessFolded()
+        let app = try launch()
+        staysThroughAnotherBar(app, toCompact: { self.fold(app, "Closed") }, toWide: { self.fold(app, "Open") })
+    }
+
+    /// The same for an iPad window made narrow and wide again.
+    func testAnIPadWindowMadeNarrowStaysFrameless() throws {
+        try skipUnlessIPad()
+        try XCTSkipIf(isMatrixWindowRow, "the row holds its window's size")
+        let app = try launch()
+        addTeardownBlock { @MainActor in self.widenWindow(of: app) }
+        // Its lines wrap again at every width on the way: the page drifts, and the paragraph stays on screen.
+        staysThroughAnotherBar(app, within: 300, toCompact: { self.narrowWindow(of: app) }, toWide: { self.widenWindow(of: app) })
+    }
+
+    private func staysThroughAnotherBar(_ app: XCUIApplication, within points: CGFloat = 20, toCompact: @escaping () -> Void, toWide: @escaping () -> Void) {
+        enter(app)
+        pause(3)
+        for (name, change) in [("compact", toCompact), ("wide", toWide), ("compact-again", toCompact)] {
+            let window = app.windows.firstMatch, top = window.frame.minY, before = readingLine(app, below: top + 40)
+            let hint = app.staticTexts["Tap the bottom edge to show controls"].firstMatch, hadHint = hint.exists
+            change()
+            shot(name)
+            XCTAssertFalse(barShows(app), "\(name): no bar comes back")
+            if let before {
+                let y = line(before.label, in: app).frame.minY - window.frame.minY
+                print("FRAMELESS \(name): \(before.label.prefix(12)) from \(before.y - top) to \(y) in \(window.frame.size)")
+                XCTAssertEqual(y, before.y - top, accuracy: points, "\(name): the same paragraph at the top")
+            }
+            XCTAssertEqual(hint.exists, hadHint, "\(name): the hint")
+            if hadHint {
+                XCTAssertTrue(window.frame.insetBy(dx: 0, dy: 20).contains(hint.frame), "\(name): \(hint.frame)")
+                XCTAssertEqual(hint.frame.midX, window.frame.midX, accuracy: 30, name)
+            }
+            tapEdge(app)
+            XCTAssertTrue(waitUntil(timeout: 3) { self.barShows(app) }, "\(name): the edge brings the bar back")
+            pause(1.5)
+            shot("\(name)-back")
+            XCTAssertEqual(isBarOnTop(app), name == "wide", "\(name): this screen's own bar")
+            guard name != "compact-again" else { break }
+            app.buttons["more"].firstMatch.tap()
+            let row = app.buttons["menu.hideControls"].firstMatch
+            XCTAssertTrue(row.waitForStableFrame())
+            row.tap()
+            XCTAssertTrue(waitUntil(timeout: 4) { !self.barShows(app) })
+            pause(2)
+        }
+    }
+
+    /// Folded while a field has the keys, the bars stay, the new screen's, and go once it is left. Unfolded
+    /// under an alert, the page is alone when it closes.
+    func testAFoldInTheMiddleOfSomething() throws {
+        try skipUnlessFolded()
+        let app = try launch("/frameless", heading: "Frameless Page")
+        let page = app.webViews.firstMatch
+        enter(app)
+        pause(1)
+        page.textFields["Framed field"].firstMatch.tap()
+        XCTAssertTrue(app.waitForNote("framelessPaused.field", after: 0, timeout: 3))
+        fold(app, "Closed")
+        XCTAssertEqual(app.noted("framelessReturned"), 0, "the field still has the keys")
+        XCTAssertTrue(app.windows.firstMatch.frame.contains(pill(app).frame), "the outer screen's bar")
+        shot("folded-in-a-field")
+        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.25)).tap()
+        XCTAssertTrue(app.waitForNote("framelessReturned", after: 0, timeout: 4), "the field is left")
+        XCTAssertTrue(waitUntil(timeout: 2) { !self.barShows(app) })
+        page.buttons["Ask"].firstMatch.tap()
+        XCTAssertTrue(app.alerts.firstMatch.waitFor(timeout: 3))
+        fold(app, "Open")
+        XCTAssertTrue(app.alerts.firstMatch.exists)
+        shot("unfolded-under-an-alert")
+        app.alerts.buttons.firstMatch.tap()
+        pause(1)
+        XCTAssertFalse(barShows(app), "alone again")
+        shot("after-the-alert")
+        tapEdge(app)
+        XCTAssertTrue(waitUntil(timeout: 3) { self.barShows(app) && self.isBarOnTop(app) })
+    }
+
+    private func skipUnlessFolded() throws {
+        let steps = ProcessInfo.processInfo.environment["PLAIN_DUO_STEPS"] == "1"
+        try XCTSkipUnless(isDuoDevice && steps, "the Duo, opened and folded by the job through Device Hub")
+    }
+
+    /// Asks the job for the fold and waits for it.
+    private func fold(_ app: XCUIApplication, _ state: String) {
+        Self.folds += 1
+        print("DUOSTEP \(Self.folds) \(state)")
+        XCTAssertTrue(waitUntil(timeout: 90) { (app.windows.firstMatch.frame.width >= 600) == (state == "Open") }, "\(state)")
+        pause(3)
     }
 }

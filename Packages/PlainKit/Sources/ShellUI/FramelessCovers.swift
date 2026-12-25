@@ -3,6 +3,25 @@ import BrowserCore
 import DesignSystem
 import UIKit
 
+/// Where the system's vertical bar stands, by the window's size: the screen it was last seen on. A Duo folded
+/// while frameless comes to a screen whose bar Plain holds off, and the system does not say then that there is
+/// one. Kept on the device, since Plain may have started on the other screen.
+@MainActor
+enum FramelessColumns {
+    private static let key = "framelessColumns"
+    private static var known = (TestIsolation.defaults.dictionary(forKey: key) as? [String: String] ?? [:])
+
+    static func frame(in size: CGSize) -> CGRect? { known[NSCoder.string(for: size)].map(NSCoder.cgRect(for:)) }
+
+    /// `frame`: nil where a window of this size has none.
+    static func note(_ frame: CGRect?, in size: CGSize) {
+        let text = frame.map(NSCoder.string(for:)), place = NSCoder.string(for: size)
+        guard known[place] != text else { return }
+        known[place] = text
+        TestIsolation.defaults.set(known, forKey: key)
+    }
+}
+
 /// The pictures that make one movement of the vertical bar's column going and coming (the closed
 /// Duo). The system draws that bar outside Plain's views and only turns it on or off, and the page
 /// takes its new width in one step. So a picture of the column slides out to the window's edge, or in
@@ -33,19 +52,18 @@ final class FramelessCovers {
     ///
     /// - Parameters:
     ///   - columnFrame: the column, in `root`.
-    ///   - barPicture: the column's picture from the way in, for the way back.
+    ///   - barPicture: for the way back, the column's picture from the way in, or its empty ground.
     ///   - page: the page's view, where the page stays the same one.
     ///   - pageColor: the page's own ground, for what its picture does not cover.
     ///   - turnsRound: the way in is still under way, its pictures on screen.
     init?(
-        entering: Bool, root: UIView, over below: UIView, columnFrame: CGRect, barPicture: UIView?, page pageView: UIView?,
+        entering: Bool, root: UIView, over below: UIView, columnFrame: CGRect, barPicture: @autoclosure () -> UIView, page pageView: UIView?,
         pageColor: UIColor, turnsRound: Bool
     ) {
         guard let window = root.window, columnFrame.width > 0 else { return nil }
         let inWindow = root.convert(columnFrame, to: window)
-        // A column whose old picture no longer fits (the theme changed meanwhile) comes back in a fade.
         guard let bar = entering
-            ? window.resizableSnapshotView(from: inWindow, afterScreenUpdates: false, withCapInsets: .zero) : barPicture ?? UIView()
+            ? window.resizableSnapshotView(from: inWindow, afterScreenUpdates: false, withCapInsets: .zero) : barPicture()
         else { return nil }
         self.entering = entering
         self.bar = bar

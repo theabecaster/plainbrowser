@@ -65,7 +65,7 @@ final class FramelessUIState {
     /// Plain ended frameless itself: the icon comes back once, when the page is ready.
     var owed = FramelessReturn()
     /// Frameless stepped aside, for a field, a question or the reader, and comes back here by itself.
-    fileprivate var paused: (tab: TabID, origin: FramelessOrigin, barKind: FramelessBarKind?, use: FramelessControlUse)?
+    fileprivate var paused: (tab: TabID, origin: FramelessOrigin, use: FramelessControlUse)?
     fileprivate var pauses = FramelessPauses()
     /// Waits for the page to be quiet, once what it stepped aside for is over.
     fileprivate var returning: Task<Void, Never>?
@@ -94,7 +94,7 @@ final class FramelessUIState {
     fileprivate(set) var statusCorner: CGRect?
     /// The window's size `safeTop` belongs to.
     fileprivate var safeTopSize = CGSize.zero
-    /// Which bar the window had at the way in: another one ends frameless.
+    /// The kind of bar held away: a fold, or a window resized across it, brings another one.
     fileprivate var barKind: FramelessBarKind?
     /// The window's size where the system's vertical bar was on at the way in. Off, the system no
     /// longer says that this screen has one, so Plain remembers it for this screen, either way up,
@@ -517,7 +517,7 @@ extension BrowserViewController {
     func pauseFrameless(_ cause: FramelessPause, animated: Bool = true) {
         let ui = framelessUI
         guard ui.isOn, let origin = ui.origin, let tab = currentTab else { return }
-        if ui.pauses.comesBack() { ui.paused = (tab.id, origin, ui.barKind, FramelessControlUse()) }
+        if ui.pauses.comesBack() { ui.paused = (tab.id, origin, FramelessControlUse()) }
         TestIsolation.note("framelessPaused.\(cause)")
         ui.fold.discard()
         endFrameless(cause == .field ? .field : .bar, animated: animated)
@@ -559,7 +559,6 @@ extension BrowserViewController {
             while ContinuousClock.now < limit {
                 guard let self, !Task.isCancelled else { return }
                 if quiet.look(framelessRestingOffset) {
-                    guard framelessUI.paused?.barKind == framelessBarKind else { break }
                     TestIsolation.note("framelessReturned")
                     return enterFrameless(returning: true)
                 }
@@ -572,7 +571,7 @@ extension BrowserViewController {
     /// Where the page rests, once the bars could go; nil while anything still moves or is open.
     private var framelessRestingOffset: Double? {
         guard mayHideControls, framelessUI.push == nil, framelessUI.fieldQuestion == nil, !isUnderPresentation, engineUI.findWatch == nil,
-              !session.pool.isKeyboardMoving, !screenTouches.isDown, !tabsUI.swipe.isSwitchingTabs,
+              !session.pool.isKeyboardMoving, !screenTouches.isDown, !duo.isResizing, !tabsUI.swipe.isSwitchingTabs,
               let page = pageScrollView, !page.isDecelerating, !page.isZooming, isPageWithinItsRange else { return nil }
         return Double(page.contentOffset.y)
     }
@@ -698,12 +697,14 @@ extension BrowserViewController {
         framelessMayHaveSettled()
     }
 
-    /// The window's bar became another one (a fold, an unfold, a resize across it).
-    func checkFramelessBarKind() {
+    /// The window has another size or another kind of bar (a turn, a fold, a resize): what was measured or
+    /// moves for the last one goes, and frameless holds the new bar away as it held the old one.
+    func checkFramelessLayout() {
         // A rotation has a safe area of its own.
         if framelessUI.safeTop != nil, framelessUI.safeTopSize != view.bounds.size { framelessUI.safeTop = nil }
         let size = view.bounds.size
-        if framelessUI.isMoving, framelessUI.movingSize != size { finishFramelessMotion() }
+        let hasNewBar = framelessUI.barKind.map { $0 != framelessBarKind } ?? false
+        if framelessUI.isMoving, framelessUI.movingSize != size || hasNewBar { finishFramelessMotion() }
         if let covers = framelessUI.covers, covers.size != size { framelessUI.dropCovers() }
         if let push = framelessUI.push, push.size != size { endFramelessPush() }
         if let showing = framelessUI.showing, showing.size != size { withdrawFramelessButton() }
@@ -711,10 +712,33 @@ extension BrowserViewController {
             framelessUI.verticalBarSize = nil
             if barModeIsStale { updateBarMode() }
         }
-        guard framelessUI.isOn, let reason = FramelessRules.ending(
-            keepsBarKind: framelessUI.barKind == framelessBarKind, showsSplit: duo.layout?.splitShown == true
-        ) else { return }
-        endFrameless(reason, animated: false)
+        guard framelessUI.isOn else { return }
+        if framelessUI.verticalBarSize == nil, !wantsHorizontalBars, let column = FramelessColumns.frame(in: size) {
+            framelessUI.verticalBarSize = size
+            framelessUI.columnFrame = column
+            if barModeIsStale { updateBarMode() }
+        }
+        // A wider window may bring back a saved split or side pane.
+        if framelessState.hasOtherPane { return endFrameless(.panes, animated: false) }
+        if framelessUI.barKind != framelessBarKind { holdNewBarAway() }
+    }
+
+    /// The bars are here and settled: whether the system's vertical bar is one of them, and where.
+    func noteVerticalBarColumn() {
+        guard !framelessUI.ownsChrome, !duo.isResizing, !barModeIsStale else { return }
+        FramelessColumns.note(usesVerticalBar ? verticalBarGround.frame : nil, in: view.bounds.size)
+    }
+
+    /// The new bar starts where the old one was: away, a top bar as one piece and a bottom one sunk.
+    private func holdNewBarAway() {
+        let ui = framelessUI
+        ui.barKind = framelessBarKind
+        ui.band = nil
+        ui.pageTop = nil
+        ui.movesPageTop = false
+        duo.top.away = chromeOnTop ? 1 : 0
+        placeNewBarForFrameless(at: chromeOnTop ? .expanded : .hidden)
+        framelessMayHaveSettled()
     }
 
     /// Asks the rules again, for a change that is no reason by itself (a load, the tab's state).
@@ -869,10 +893,10 @@ extension BrowserViewController {
         removeToast(Self.framelessHintID)
     }
 
-    /// The page scrolls while frameless: a hint that had its time goes, and an inset that waited for a
-    /// bounce is applied.
+    /// The page scrolls while frameless: a hint that had its time goes with the reader's own scroll, not with
+    /// a page laid out again for a new size, and an inset that waited for a bounce is applied.
     func framelessPageScrolledUnderIt() {
-        if let until = framelessUI.hintUntil, until <= .now { hideFramelessHint() }
+        if let until = framelessUI.hintUntil, until <= .now, pageScrollView?.isMovedByReader == true { hideFramelessHint() }
         insetFramelessEdgeIfSettled()
     }
 
@@ -921,15 +945,27 @@ extension BrowserViewController {
         let look = traitCollection.userInterfaceStyle, isPrivate = currentTab?.isPrivate == true
         if ui.isOn { ui.barPicture = nil }
         // Where the column goes is known for the size it was left in.
-        guard ui.isOn || ui.barPicture?.size == view.bounds.size else { return }
-        let kept = ui.barPicture.flatMap { $0.look == look && $0.isPrivate == isPrivate ? $0 : nil }
+        let hasPicture = ui.barPicture?.size == view.bounds.size
+        guard let column = ui.isOn ? verticalBarGround.frame : hasPicture ? ui.columnFrame : FramelessColumns.frame(in: view.bounds.size)
+        else { return }
+        let kept = ui.barPicture.flatMap { hasPicture && $0.look == look && $0.isPrivate == isPrivate ? $0 : nil }
         ui.hold(FramelessCovers(
-            entering: ui.isOn, root: view, over: panes.view, columnFrame: ui.isOn ? verticalBarGround.frame : ui.columnFrame,
-            barPicture: kept?.view, page: showsSamePage ? webContainer : nil, pageColor: framelessPageColor, turnsRound: turnsRound
+            entering: ui.isOn, root: view, over: panes.view, columnFrame: column,
+            barPicture: kept?.view ?? emptyColumn(column, isPrivate: isPrivate), page: showsSamePage ? webContainer : nil,
+            pageColor: framelessPageColor, turnsRound: turnsRound
         ))
         guard ui.isOn, let covers = ui.covers else { return }
         ui.columnFrame = verticalBarGround.frame
         ui.barPicture = (covers.barPicture, view.bounds.size, look, isPrivate)
+    }
+
+    /// Where no picture of the column fits (a fold, a new theme): its ground slides in, and the buttons fade in on it.
+    private func emptyColumn(_ frame: CGRect, isPrivate: Bool) -> UIView {
+        let ground = VerticalBarGround()
+        ground.place(column: frame, pageOnLeft: frame.midX > view.bounds.midX)
+        ground.setPrivate(isPrivate)
+        ground.setPageColor(framelessPageColor)
+        return ground
     }
 
     private var framelessPageColor: UIColor {
@@ -1029,6 +1065,7 @@ extension BrowserViewController {
             guard let self, framelessUI.generation == generation else { return }
             framelessUI.safeTop = nil
             framelessUI.verticalBarSize = nil
+            noteVerticalBarColumn()
             view.setNeedsLayout()
         }
     }

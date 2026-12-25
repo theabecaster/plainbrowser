@@ -418,7 +418,7 @@ new size or anything over the page ends the wait.
 | What it is | Until it was taken once, a pill: glyph and "Hide Controls". Then, and where the pill would take more than 60 % of the page's width, the circle |
 | How long | From when it can be seen, 6 s with its words, 4 s as the circle; never away from under a finger |
 | Goes at once | The page moved more than 10 pt, up, down or sideways, by the reader or by itself, or changed its zoom, the bar coming back, a sheet, another tab, a turn, a fold, leaving Plain. A tap on the page does nothing to it |
-| Again | Gone before it stood 2 s, it was not seen: the page's next pause has it again, three times in all |
+| Again | Gone before it stood 2 s, it was not seen: the reader's next pause has it again, three times in all. Where the page moved it away by itself, that counts for nothing, and it comes again without a scroll, once for each pause |
 | Another tab in between | Changes nothing: what a page has used up stays with its tab until the next document |
 | Where | What scrolls with the page does not matter: links, buttons, frames, media. Above what the page holds in place at the bottom of the screen (a fixed or stuck bar, a chat's bubble, a banner), 8 pt clear of it; where that is above the screen's middle, not at this pause. Something held over 80 % of the screen's height is the page or a column of it, no bar. When the page does not say within 0.1 s, or knows of nothing there, the usual place |
 | Not there | Within the last screen of a page of three screens or more |
@@ -430,7 +430,7 @@ again; after ten never again by itself. Taking it starts the count again.
 After Plain itself ended frameless for another site or a failed page, the icon comes back once
 by itself on the page that follows (after a failure: the same site's), above the bars, also where it has given up:
 the circle, for 4 s, in the same place. It waits until that page is ready and still for 0.6 s, not for a scroll. One more
-page ends it. It never counts as passed over.
+page ends it, and so does a page that does not come after all. It never counts as passed over.
 
 A page is ready once it has drawn something and is longer than the screen, whatever of it still loads.
 

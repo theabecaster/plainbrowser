@@ -425,7 +425,10 @@ extension BrowserViewController {
         if chromeOnTop { framelessUI.readPastBand += max(0, delta) }
         framelessUI.hasRead = true
         // Whoever scrolls it has it on screen.
-        if let tab = currentTab { framelessUI.drawn = (tab.id, tab.navigationCount) }
+        if let tab = currentTab {
+            tab.framelessPage.read()
+            framelessUI.drawn = (tab.id, tab.navigationCount)
+        }
     }
 
     /// The page moved or changed its zoom, by the reader or by itself: from under the icon, which goes before
@@ -437,8 +440,8 @@ extension BrowserViewController {
         ui.moves &+= 1
         guard let showing = ui.showing, !ui.button.isTracking, showing.place.isLeft(at: place) else { return }
         withdrawFramelessButton()
-        // The reader did not stir: the page's next pause is theirs too.
-        guard !page.isMovedByReader else { return }
+        // The reader did not stir: their pause goes on.
+        guard !page.isMovedByReader, currentTab?.framelessPage.disturbed() == true else { return }
         ui.hasRead = true
         framelessPageRested()
     }

@@ -197,6 +197,24 @@ import Testing
         #expect(!offers.mayOffer(on: other, at: url("https://new.example/"), isPrivate: false, habit: .never))
     }
 
+    /// A page that moves it away over and over gets it once more for each pause of the reader's, and uses nothing up.
+    @Test func aPageThatKeepsMovingDoesNotMakeItBlink() {
+        let address = url("https://site.example/a")
+        var offers = FramelessOffers(), page = FramelessOffers.Page()
+        func comesAgain() -> Bool { page.disturbed() }
+        for _ in 0...FixedChoices.framelessButtonShowings {
+            page.read()
+            page.shown()
+            #expect(comesAgain(), "it comes again by itself")
+            page.shown()
+            #expect(!comesAgain(), "once: then the reader scrolls first")
+            #expect(offers.mayOffer(on: page, at: address, isPrivate: false, habit: .eachPage), "and nothing is used up")
+        }
+        offers.seen(on: &page, at: address, isPrivate: false, wholeTime: false)
+        page.read()
+        #expect(!comesAgain(), "it was seen")
+    }
+
     /// Too short to be read, it has the page's next pauses.
     @Test(arguments: [FramelessIconHabit.eachSite, .eachPage]) func iconComesAgainUntilItWasSeen(habit: FramelessIconHabit) {
         let address = url("https://site.example/a"), offers = FramelessOffers()
@@ -257,9 +275,15 @@ import Testing
         #expect(owed.isDue(other))
         owed.documentArrived()
         #expect(owed == FramelessReturn(), "one more page ends it")
+        // That page never came: the next one, whichever it is, owes nothing.
+        owed.ended(.origin, on: FramelessOrigin(reading.url))
+        owed.documentIsNotComing()
+        owed.documentArrived()
+        #expect(!owed.isDue(other) && owed == FramelessReturn())
         // A page that died still says that it is loaded: the return waits for its reload, on the same site.
         owed.ended(.page, on: FramelessOrigin(reading.url))
         #expect(!owed.isDue(reading))
+        owed.documentIsNotComing()
         owed.documentArrived()
         #expect(!owed.isDue(with { $0.condition = .failed }) && !owed.isDue(other))
         #expect(owed.isDue(reading))

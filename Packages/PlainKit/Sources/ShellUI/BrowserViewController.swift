@@ -465,6 +465,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             if tab === currentTab { framelessPageArriving(url, committed: committed) }
             if committed { tab.framelessPage = FramelessOffers.Page() }
         }
+        session.pool.onPageNotArriving = { [weak self] tab in
+            if let self, tab === currentTab { framelessUI.owed.documentIsNotComing() }
+        }
         session.pool.onPageLost = { [weak self] tab in
             if let self, tab === currentTab { framelessPageLost() }
         }

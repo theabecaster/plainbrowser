@@ -246,11 +246,25 @@ public struct FramelessOffers {
     public struct Page: Sendable {
         fileprivate var showings = 0
         fileprivate var isDone = false
+        /// Since the reader last scrolled, the page moved the icon away once.
+        private var wasDisturbed = false
 
         public init() {}
 
         /// The icon came up. It may again at the next pause, unless it is seen long enough (`FramelessOffers.seen`).
         public mutating func shown() { showings += 1 }
+
+        /// The reader scrolled: the pause after it is a new one.
+        public mutating func read() { wasDisturbed = false }
+
+        /// The page moved the icon away before it was seen, which counts for nothing. True: it comes again by
+        /// itself, once for each pause of the reader's, so a page that keeps moving does not make it blink.
+        public mutating func disturbed() -> Bool {
+            guard !isDone else { return false }
+            showings = max(0, showings - 1)
+            defer { wasDisturbed = true }
+            return !wasDisturbed
+        }
     }
 
     public init() {}
@@ -361,6 +375,12 @@ public struct FramelessReturn: Equatable, Sendable {
     /// Another document is on screen: the one it waits for, or one more, which ends it.
     public mutating func documentArrived() {
         if isThere { drop() } else { isThere = isOwed }
+    }
+
+    /// The document that was to follow is not coming: its load failed, was cancelled, or another took its place.
+    /// After a failure or a crash the page is still to be loaded again.
+    public mutating func documentIsNotComing() {
+        if !isThere, origin == nil { drop() }
     }
 
     /// Used, or no longer owed: nothing is kept of where it was.

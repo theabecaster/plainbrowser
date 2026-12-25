@@ -126,6 +126,8 @@ struct ContentModeProbe: Sendable {
 final class ContentModeSwitch: NSObject {
     let target: ContentMode
     let restore: [String: Any]
+    /// The page was read at its top, so that is where it goes back to (`finishSwitch`).
+    let wasAtTop: Bool
     var cover: UIView?
     var deadline: Task<Void, Never>?
     let interval: OSSignpostIntervalState
@@ -156,9 +158,12 @@ final class ContentModeSwitch: NSObject {
         userScrolled = true
     }
 
-    init(target: ContentMode, restore: [String: Any], cover: UIView?, interval: OSSignpostIntervalState, generation: Int) {
+    init(
+        target: ContentMode, restore: [String: Any], wasAtTop: Bool, cover: UIView?, interval: OSSignpostIntervalState, generation: Int
+    ) {
         self.target = target
         self.restore = restore
+        self.wasAtTop = wasAtTop
         self.cover = cover
         self.interval = interval
         self.generation = generation
@@ -371,7 +376,7 @@ extension WebViewPool {
             kept(reason, slot: slot)
         case .reload(let target):
             // The place the reader saw before the change, else the one now. A page at its top
-            // needs no restore: the reload starts there.
+            // has no anchor to find again: `finishSwitch` keeps it there.
             let saved = slot.contentMode.placeChange == modeChecks.changeID ? slot.contentMode.placeBeforeChange : nil
             let place = saved ?? answer
             let source = saved != nil ? "read before the change" : "read now"
@@ -383,7 +388,9 @@ extension WebViewPool {
                 """)
             forgetPlace(of: slot)
             let restore = place.flatMap { $0.isScrolled ? $0.restoreArguments(top: top) : nil } ?? [:]
-            beginSwitch(slot, to: target, restore: restore, generation: generation)
+            // Before the change and still now: a reader who has scrolled since is not sent back up.
+            let wasAtTop = place?.isScrolled == false && answer?.isScrolled == false
+            beginSwitch(slot, to: target, restore: restore, wasAtTop: wasAtTop, generation: generation)
         }
     }
 
@@ -409,7 +416,7 @@ extension WebViewPool {
 
     // MARK: The switch
 
-    private func beginSwitch(_ slot: Slot, to target: ContentMode, restore: [String: Any], generation: Int) {
+    private func beginSwitch(_ slot: Slot, to target: ContentMode, restore: [String: Any], wasAtTop: Bool, generation: Int) {
         let signposter = Signposts.signposter
         let interval = signposter.beginInterval(
             Signposts.contentModeSwitch, id: signposter.makeSignpostID(), "\(target.rawValue)"
@@ -424,7 +431,7 @@ extension WebViewPool {
             cover = picture
         }
         let change = ContentModeSwitch(
-            target: target, restore: restore, cover: cover, interval: interval, generation: generation
+            target: target, restore: restore, wasAtTop: wasAtTop, cover: cover, interval: interval, generation: generation
         )
         slot.contentMode.running = change
         slot.contentMode.lastStart = (ContinuousClock.now, cover != nil)
@@ -470,6 +477,18 @@ extension WebViewPool {
                         )
                         done(())
                     }
+                }
+            } else if change.wasAtTop, webView.traitCollection.userInterfaceIdiom == .pad {
+                // WebKit's reload does not always come back to the top: a full-size iPad window made
+                // narrow came back 42 pt down, its heading under the window controls (wide-ipad,
+                // 2026-12-25). It moves the page a few milliseconds after the load's end, so two frames on.
+                _ = await withWebKitTimeout(fallback: ()) { done in
+                    webView.callAsyncJavaScript(ContentModeScripts.twoFrames, in: nil, in: UserScripts.world) { _ in done(()) }
+                }
+                // Only about the top inset's height (up to 52 pt was seen): farther down, the page scrolled itself.
+                let top = -scrollView.adjustedContentInset.top, offset = scrollView.contentOffset.y
+                if slot.contentMode.running === change, !change.userScrolled, !scrollView.isTracking, offset > top + 0.5, offset < -top {
+                    scrollView.contentOffset.y = top
                 }
             }
         }

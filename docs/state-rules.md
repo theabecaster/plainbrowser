@@ -627,10 +627,12 @@ holds the rows from the window's chips on.
 At most two after the intro, one at a time, only while the system's last answer is "not the default"
 (no answer, no ask) and the person has met the setup pages. Never in the launch that showed an
 intro, in a private tab, over a page, or where the start screen names a profile. Off in Plain Dev.
+Someone who had Plain as the default and picked another browser gets the two again, at most twice
+ever (docs/decisions.md, "Noticing that another browser was picked").
 
 | | First ask | Last ask |
 |---|---|---|
-| Starts | The calendar day after the intro ended, or after the setup update intro showed its default page | 14 calendar days after the first ended, and never on a day an intro showed that page |
+| Starts | The calendar day after the intro ended, or after the setup update intro showed its default page, or after the switch to another browser was noticed | 14 calendar days after the first ended, and never on a day an intro showed that page |
 | Row in the empty field over an empty regular tab (`focus.defaultBrowser`), under Open Copied Link | Yes | Only when Open Copied Link is on offer as the field opens |
 | Start screen's card | While the field is closed | Never |
 | Ends | Its close button; its trip, once iOS Settings opened; or 3 different days in sight, with the third day | The same, and then never again |
@@ -642,7 +644,7 @@ intro, in a private tab, over a page, or where the start screen names a profile.
 | The accessibility text sizes | The row's title alone: with its sentence it would fill the sheet (under favorites and Open Copied Link the largest sizes still scroll to its close button) |
 | Its close button | Ends the ask in every window. The field and the keyboard stay; the rows under it move up |
 | A tap | Opens iOS Settings; the row waits. Settings did not open: nothing changed. Back as the default: "Plain is your default", with a check, until the field is used or closed. Back without it, or no answer: the row leaves, with no words |
-| Plain was ever the default | No ask again: the system said so, or another app's web link opened in Plain |
+| Plain is the default | No ask: the system said so, or another app's web link opened in Plain. After 5 days with no such link the system is asked again (30 once it said "still the default") |
 
 ### Launch and return
 
@@ -913,7 +915,7 @@ one toast for the batch, nothing in private.
 | Settings → Clear History and Data | Confirmation first (it is destructive and broad); the row dims while it runs; a failure says so in one sentence. Once the site choices are gone, no Site Settings menu shows an old permission answer (open tabs too, regular and private), and the private session's own choices (permissions, zoom, desktop or mobile, page appearance, blocking, cookie banners) go with them while its tabs and website data stay. |
 | Settings → Privacy Report | Always shown (empty state "No trackers blocked in the last 30 days."), the window's profile's last 30 days. Valued with the tracker count once read. A report, not a setting: it sits in the card of what Plain keeps for you (AutoFill, Privacy Report, Import), and Clear History and Data, the last card, erases it. It stays in Settings: Site Settings' Privacy Report shows only on a page where a tracker was blocked, so it is not a way in to the 30 days on every page. |
 | Settings → Passport (the first row) | Shown once the Passport is installed (a build or launch with Messages); never a dead row. Signed in (a username chosen or not, this phone still setting up or ready): the person's picture, their name and "@username" (no name: the username alone; no username yet: "Choose a username."). Otherwise "Messages" and the line the Passport's sign-in page leads with for the state: "Message friends and comment on any site." signed out, "Sign in again to use Messages.", "Update Plain to use Messages.", "This account can't use Messages."; nothing under it in the first moments while the account is read. A tap opens the Passport over Settings (the same sheet Messages opens); a sign-in there closes it back to Settings, and the row changes in place. |
-| Settings → Set as Default Browser | First in the browsing card, while the build can be the default browser and Plain is not known to be it (`DefaultBrowserPrompts.showsSettingsRow`); the later asks ending doesn't take it away. It leaves on the return from iOS Settings as the default. Never in Plain Dev |
+| Settings → Set as Default Browser | First in the browsing card, while the build can be the default browser and Plain is not known to be it (`DefaultBrowserPrompts.showsSettingsRow`); the later asks ending doesn't take it away. It comes back as soon as the system says Plain is no longer the default. It leaves on the return from iOS Settings as the default. Never in Plain Dev |
 | Settings → Appearance | Always shown, enabled once settings are read: it applies on every screen. No footer: the value says the choice. |
 | Settings → Tab Layout | Only where a tab list fits (`tabLayoutAvailable`), last in its card (Search Engine, Archive Tabs, Tab Layout). On a screen too narrow for one the row is left out, with no line under the card (lead's design read, 2026-12-16: no explanatory footers; a control that cannot act here is not shown). |
 | Settings → App Icon, and the intro's icon step | Shown only where the icon can change (`AppIconSupport`: `supportsAlternateIcons`, and not an iPhone app on a Mac, whose Dock icon can't change). Elsewhere the row is not in Settings and the intro goes from What's inside straight to the blocking demo, its step rings one fewer. Decided from the capability, never the device model. |

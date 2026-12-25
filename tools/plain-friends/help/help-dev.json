@@ -1809,8 +1809,8 @@
     "es": "En la app Settings de tu iPhone: Apps › Default Apps › Browser App, y elige Plain."
    },
    "body": {
-    "en": "In your iPhone's Settings app: Apps › Default Apps › Browser App, then Plain. Links from other apps then open in Plain, with blocking on.\n\nPlain's own Settings has Set as Default Browser, which opens that list. The start screen and the search field may offer it too, at most twice. Neither shows once Plain is the default.\n\nThe × closes that offer. After the second one, only Plain's Settings has it.",
-    "es": "En la app Settings de tu iPhone: Apps › Default Apps › Browser App, y elige Plain.\n\nEn Settings de Plain, Set as Default Browser abre esa lista. La pantalla de inicio y el campo de búsqueda también pueden ofrecerlo, dos veces como máximo. No sale si Plain ya es el predeterminado.\n\nLa × cierra esa oferta. Después de la segunda, solo queda la fila en Settings."
+    "en": "In your iPhone's Settings app: Apps › Default Apps › Browser App, then Plain. Links from other apps then open in Plain, with blocking on.\n\nPlain's own Settings has Set as Default Browser, which opens that list. The start screen and the search field may offer it too, at most twice. If you later pick another browser, they may offer it again. Neither shows once Plain is the default.\n\nThe × closes that offer. After the second one, only Plain's Settings has it.",
+    "es": "En la app Settings de tu iPhone: Apps › Default Apps › Browser App, y elige Plain.\n\nEn Settings de Plain, Set as Default Browser abre esa lista. La pantalla de inicio y el campo de búsqueda también pueden ofrecerlo, dos veces como máximo. Si más adelante eliges otro navegador, pueden volver a ofrecerlo. No sale si Plain ya es el predeterminado.\n\nLa × cierra esa oferta. Después de la segunda, solo queda la fila en Settings."
    },
    "changed": []
   },
@@ -11509,7 +11509,7 @@
    "name": "Set as Default Browser / Plain is your default",
    "where": "Tap the address bar on an empty tab, Set as Default Browser",
    "does": "opens iPhone Settings to make Plain your default browser",
-   "shows": "when the search field opens on an empty tab: from the day after the intro, and once more two weeks later while a web address is copied; the × closes it; never in private or once Plain is the default",
+   "shows": "on an empty tab, from the day after the intro, and once more two weeks later while a web address is copied; again after you pick another browser; × closes it; never in private",
    "article": "default-browser"
   },
   {
@@ -11605,7 +11605,7 @@
    "name": "Set as Default Browser",
    "where": "Start screen, Set as Default Browser",
    "does": "opens iPhone Settings to make Plain your default browser",
-   "shows": "on a regular start screen from the day after the intro, until you close it, use it or have seen it on three days; never once Plain is the default, in private, or with two or more profiles",
+   "shows": "on a regular start screen from the day after the intro, until closed, used or seen on three days; again after you pick another browser; never in private or with two or more profiles",
    "article": "default-browser"
   },
   {
@@ -14392,7 +14392,7 @@
    "name": "Set as Default Browser",
    "where": "iOS Settings",
    "does": "opens iOS Settings to make Plain your default browser",
-   "shows": "in Plain's Settings until Plain is the default; at most twice after the intro in the empty search field, the first time on the start screen too; on the intro's setup screen; never in private",
+   "shows": "in Plain's Settings while Plain is not the default; at most twice after the intro, and again after you pick another browser, in the search field or start screen; on the intro's setup screen",
    "article": "default-browser"
   },
   {
@@ -16245,6 +16245,30 @@
      "kind": "Fixed",
      "article": "first-launch-intro",
      "text": "The browser no longer flashes for a moment through the opening animation when your device is busy."
+    }
+   ]
+  },
+  {
+   "build": 2612251330,
+   "order": 2612251330,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "default-browser",
+     "text": "If Plain was your default browser and you pick another one, Plain now notices and may offer again."
+    }
+   ]
+  },
+  {
+   "build": 2612251348,
+   "order": 2612251348,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "fix-control-missing",
+     "text": "On iPad, the page menu opens again in a narrow window when the iPad is on its side."
     }
    ]
   },

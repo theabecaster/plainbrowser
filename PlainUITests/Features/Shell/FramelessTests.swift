@@ -483,7 +483,9 @@ final class FramelessTests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.webViews.staticTexts["Frameless Page"].waitForStableFrame())
         pause(0.7)
-        pill(app).swipeUp()
+        // From its middle: nearer the bottom edge a drag resizes an iPad window (docs/testing.md).
+        let middle = pill(app).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        middle.press(forDuration: 0.05, thenDragTo: middle.withOffset(CGVector(dx: 0, dy: -200)), withVelocity: .fast, thenHoldForDuration: 0)
         XCTAssertTrue(app.scrollViews["tabGallery"].waitFor(timeout: 5), "up is still All Tabs")
     }
 

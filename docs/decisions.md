@@ -7154,6 +7154,7 @@ browser. Fixed with `UIApplication.isDefault(.webBrowser)` (docs/research/notes.
 - **"Is the default" retires the card for good,** as closing it does, and leaves with the same
   motion. Plain then stops asking, so someone who later picks another browser is not asked again
   (rejected: bringing the card back on "not the default"; that is the nag the owner ruled out).
+  Changed 2026-12-25: "Noticing that another browser was picked".
 - **The intro** leaves out its offer when the answer is already "default", or drops it when the
   answer comes in before that step is on screen (never from under the user).
 - **Plain Dev** (no entitlement) keeps the prompts off and never asks.
@@ -20317,7 +20318,8 @@ elegant, in 1.0. After the intro's page, Plain now asks at most twice more.
 
 - **How far "no nags" is loosened.** Before: one start-screen card, which its X ended for good. Now
   one X ends one ask, and there are two. Still never: an alert, sheet, badge or notification,
-  anything over a page or in a private tab, anything once Plain was ever the default.
+  anything over a page or in a private tab, anything once Plain was ever the default (since
+  2026-12-25: while it is the default; "Noticing that another browser was picked").
 - **A row in the empty search field.** A launch with no page opens the field, which hides the card's
   button, so most people never saw the card. The row has the card's words. The card stays for the
   first ask while the field is closed; the two are never in view together.
@@ -21723,3 +21725,60 @@ landed or the corner began to fold.
   that is the picture the intro takes over.
 - **Held by** `SplashSwapTests`. To see it on film: `-PlainSplashStall 1500` (docs/development.md) and
   `IntroFilmTests/testStalledStarts`.
+
+## Noticing that another browser was picked (2026-12-25, default-again)
+
+The owner had Plain as the default, picked Safari to test the reminder, and Plain never reminded them.
+"Is the default" ended the asks for good and Plain stopped asking the system, so it never learned of
+the switch, and Settings' row stayed hidden too. This replaces "retires the card for good" in "No
+default-browser offer when Plain is the default".
+
+- **A proof has a date.** Every web link from another app renews it, for free. After 5 days with no
+  proof, the next launch or return asks the system (`FixedChoices.defaultBrowserProofLasts`): longer
+  than a quiet weekend, soon enough to notice within the week.
+- **It backs off.** The system said "still the default": few links are normal for this person, and
+  the next check waits for 30 days of silence. A link renews the date but does not undo the back-off,
+  or one link a week would spend the year's four answers in a month.
+- **The answers.** The first check may use the last of the four; later ones leave one for the return
+  from Settings. Rejected: always leaving one. The intro alone can use three, and those people would
+  not be noticed for a year; a switch nobody notices has no return to keep an answer for. The cost:
+  someone whose first check found nothing, after an intro that used two, is not checked again until
+  the intro's answers are a year old.
+- **"Not the default" after "is the default" starts the two later asks over,** from the next calendar
+  day, with their usual spacing, days and endings. Settings' row is back at once. A refused or failed
+  read shows nothing and changes nothing.
+- **At most two such rounds, ever** (`defaultBrowserSwitchRounds`). Once can be a trial. After that
+  only Settings' row comes back. Rejected: a count per year, which never ends.
+- **Never a fifth question.** Settings' own row used to ask the system on the return whatever was
+  left; now no path does past four. Its row stays until a link or a later answer proves Plain.
+- **Never an offer for what was already done.** With no answer left, a trip to Settings ends both
+  asks, because Plain can't learn what was picked there. A trip whose answer the system refused
+  holds the last ask until the system answers.
+- **A link leaves the system's retry date alone,** and does not count as one of its answers. Both
+  were harmless while Plain never asked again.
+- **Phones already stuck recover by themselves.** They hold "is the default" and an old date, so the
+  first launch or return on the new build asks. Asks that ended with "not the default" stay ended.
+
+## A narrow iPad window with the iPad on its side (2026-12-25, narrow-ipad)
+
+- **The bug.** In such a window a tap on More dimmed the page and no sheet rose. UIKit (iOS 27.2,
+  simulator) reports the status bar there turned on its side: an occlusion region 32 pt wide and
+  1032 tall down the window's left edge (0, -52 in a 440 x 980 window), or its right edge the other
+  way up. Held upright it is right (1032 x 32). A content-sized sheet starts below the system's
+  regions, so the menu got no height. The same region took 32 pt from one side of the phone's bar
+  and kept a fifth of the window's height clear above the switcher's cards.
+- **The fix.** `UIView.occlusions` (`WindowControls.swift`) reads the regions without that strip, on
+  an iPad's narrow window only: taller than wide, from the view's top to below its middle. The
+  sheet, the bars' lanes and the switcher read it. iPhones and the Duo read what they read before.
+- **Open: wide windows.** An iPad on its side gives the strip to a full-size and a half window too.
+  Full size (1376 wide), the top bar starts 44 pt in instead of 12 and the address sits 16 pt right
+  of the middle; in the half window the strip's tabs start 32 pt in. Both are as they were: dropping
+  the compact condition in `UIView.occlusions` puts them right (tried), a change of the look to decide.
+- **Since when.** The menu: since "Large text on the Duo" (2026-12-21), so 1.0 has it; the tag
+  `perf-baseline` does not. The switcher's cards: `perf-baseline` has it too. Read from the code of
+  both, not run.
+- **Not Plain's: a swipe up from the window's bottom edge.** iPadOS takes a drag that starts within
+  about 28 pt of a window's bottom edge (34 is free) to resize the window, and cancels the app's
+  touch. Apple's Settings shrinks the same way. Plain's bar ends 10 pt above that edge, so there the
+  swipe up works from the upper half of the address and not from its lower half. Left as it is.
+- Tests: `IPadWindowSizeTests/testTheMenuAndTheSwitcherWithTheIPadOnItsSide`, `WindowControlsRuleTests`.

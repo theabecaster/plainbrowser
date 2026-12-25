@@ -29,18 +29,34 @@ struct WindowControlsRuleTests {
         #expect(inset(left: 120, iPad: false) == 0)
     }
 
-    /// The regions read in iPad windows (narrow-ipad, 2026-12-25), and the Duo's, which stay.
+    /// The regions read in iPad windows (narrow-ipad and wide-ipad, 2026-12-25), and the Duo's, which stay.
     @Test func onlyAStatusBarTurnedOnItsSideIsDropped() {
         func turned(_ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ height: CGFloat, in view: CGFloat = 980) -> Bool {
             WindowControls.isTurnedStatusBar(CGRect(x: x, y: y, width: width, height: height), height: view)
         }
         #expect(turned(0, -52, 32, 1032), "440 x 980 on a 13-inch iPad, one way up")
         #expect(turned(408, 0, 32, 1032), "the other way up")
+        #expect(turned(0, 0, 32, 1032, in: 1032), "a 13-inch iPad's full screen, one way up")
+        #expect(turned(1344, 0, 32, 1032, in: 1032), "the other way up")
+        #expect(turned(0, -380, 32, 1032, in: 652), "a short window lower down")
         #expect(!turned(0, 0, 1032, 32), "a status bar across the window")
         #expect(!turned(21, 43, 41, 22), "the window controls")
         #expect(!turned(43, 378, 22, 41), "the window controls, reported turned")
         #expect(!turned(382, 0, 84, 174, in: 678), "the Duo's side column")
         #expect(!turned(399.7, 29.3, 37, 37, in: 678), "the Duo's camera")
+    }
+
+    /// The window controls as reported in a 684 x 980 window after the iPad is turned over, and right.
+    @Test func controlsLeftBehindByATurnGoBackToTheirCorner() {
+        let window = CGSize(width: 684, height: 980)
+        let controls = CGRect(x: 21, y: 43, width: 41, height: 22)
+        #expect(WindowControls.turnedBack(CGRect(x: 622, y: 915, width: 41, height: 22), in: window) == controls)
+        #expect(WindowControls.turnedBack(controls, in: window) == controls)
+        let rightToLeft = CGRect(x: 622, y: 43, width: 41, height: 22)
+        #expect(WindowControls.turnedBack(CGRect(x: 21, y: 915, width: 41, height: 22), in: window) == rightToLeft)
+        #expect(WindowControls.turnedBack(rightToLeft, in: window) == rightToLeft)
+        let across = CGRect(x: 0, y: 0, width: 1032, height: 32)
+        #expect(WindowControls.turnedBack(across, in: window) == across, "the status bar")
     }
 
     /// What was added before never changes the answer: the rule reads the window, and a view

@@ -158,8 +158,9 @@ public final class WebViewPool {
     private let makeDataStore: () -> WKWebsiteDataStore
     /// Where Copy Link and Copy Image write. Tests use a private one: reading the general
     /// pasteboard needs the user's permission. An isolated run gets a private one too
-    /// (`UIPasteboard.plain`).
-    var pasteboard = UIPasteboard.plain
+    /// (`UIPasteboard.plain`). Asked for at the first copy: opening one waits for the system's
+    /// pasteboard service, and the pool is made before the first frame.
+    lazy var pasteboard = UIPasteboard.plain
     let trustExceptions = ServerTrustExceptions()
 
     private var slots: [UUID: Slot] = [:]

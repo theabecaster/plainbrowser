@@ -78,12 +78,15 @@ final class AddressPill: UIView {
     var onBrowse: () -> Void = {}
     /// The field's one trailing view (`FieldOptions`), there from the start.
     private(set) lazy var fieldOptions: FieldOptions = {
-        let options = FieldOptions()
-        self.name(options.copyLink, "field.copy", String(localized: "Copy Link")) { [weak self] in self?.copyTapped() }
-        self.name(options.mic, "field.mic", String(localized: "Dictate")) { [weak self] in self?.onMic() }
-        self.name(options.browse, "field.browse", String(localized: "Browse for Me")) { [weak self] in self?.onBrowse() }
-        self.name(options.clearText, "field.clear", String(localized: "Clear text")) { [weak self] in self?.clearTapped() }
-        return options
+        FieldOptions { [weak self] option, button in
+            guard let self else { return }
+            switch option {
+            case .copy: name(button, "field.copy", String(localized: "Copy Link")) { [weak self] in self?.copyTapped() }
+            case .mic: name(button, "field.mic", String(localized: "Dictate")) { [weak self] in self?.onMic() }
+            case .browse: name(button, "field.browse", String(localized: "Browse for Me")) { [weak self] in self?.onBrowse() }
+            case .clear: name(button, "field.clear", String(localized: "Clear text")) { [weak self] in self?.clearTapped() }
+            }
+        }
     }()
 
     private func name(_ button: FieldOptionButton, _ identifier: String, _ label: String, action: @escaping () -> Void) {
@@ -2814,7 +2817,8 @@ final class AddressPill: UIView {
         ])
         // Its place now, not in the next layout: an animated one brought it in from the corner.
         button.alpha = 0
-        UIView.performWithoutAnimation { glass.contentView.layoutIfNeeded() }
+        // Nothing moves before the pill is in a window, and at launch it would lay the whole bar out twice.
+        if window != nil { UIView.performWithoutAnimation { glass.contentView.layoutIfNeeded() } }
         reloadButton = button
         return button
     }
@@ -3075,13 +3079,13 @@ final class AddressPill: UIView {
         // An option that is on is seen to turn off before Clear takes its place; its own fade out
         // ends with the circle.
         var stops: TimeInterval = 0
-        for (option, button) in [(FieldOptions.Option.mic, options.mic), (.browse, options.browse)]
-        where button.face.isOn && !shown.contains(option) {
+        for option in [FieldOptions.Option.mic, .browse] {
+            guard !shown.contains(option), let button = options.madeButton(option), button.face.isOn else { continue }
             button.setFace(.init(symbol: button.face.symbol), animated: animated)
             if animated { stops = Motion.prefersCrossfade ? Motion.crossfadeDuration : Motion.optionTurn.duration - Motion.stepFadeOut }
         }
-        if !shown.contains(.mic) { relabel(options.mic, String(localized: "Dictate")) }
-        if !shown.contains(.browse) { options.browse.accessibilityValue = nil }
+        if !shown.contains(.mic), let mic = options.madeButton(.mic) { relabel(mic, String(localized: "Dictate")) }
+        if !shown.contains(.browse) { options.madeButton(.browse)?.accessibilityValue = nil }
         options.show(shown, animated: animated, after: stops)
         addressField.setTrailingRoom(
             options.room, after: animated && leaves.contains { !shown.contains($0) } ? stops + Motion.stepFadeOut : 0

@@ -16113,6 +16113,18 @@
      "text": "A finger resting on a chat now stops it at once, also while \"Sent\" is still sliding in."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "fix-slow-or-crashed",
+     "text": "Plain opens a little faster again."
+    }
+   ]
   }
  ]
 }

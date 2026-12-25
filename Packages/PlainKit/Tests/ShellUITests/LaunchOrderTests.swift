@@ -58,8 +58,8 @@ import UIKit
         #expect(browser.inAppNoticeUI.visit == visit, "one being made ready is let in too")
     }
 
-    /// The browser's first layout makes nothing of Hide Controls' offer: its words come with the first one.
-    @Test func theFirstLayoutMakesNoWordsForTheFramelessIcon() throws {
+    /// The browser's first layout makes nothing of Hide Controls' offer: the icon comes with the first one.
+    @Test func theFirstLayoutMakesNoFramelessIcon() throws {
         let browser = try Self.makeBrowser()
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
         window.rootViewController = browser
@@ -69,7 +69,8 @@ import UIKit
             window.isHidden = true
             window.rootViewController = nil
         }
-        let button = browser.framelessUI.button
+        #expect(browser.framelessUI.button == nil)
+        let button = FramelessButton()
         #expect(button.isHidden && !button.subviews.contains { $0 is UILabel })
         button.setWords(true, room: 200)
         #expect(button.hasWords)

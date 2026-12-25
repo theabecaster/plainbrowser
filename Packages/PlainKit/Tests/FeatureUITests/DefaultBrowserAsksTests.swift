@@ -276,6 +276,40 @@ extension DefaultBrowserStatusTests {
         #expect(ask(phone, date(4, 1, 10)) == .last)
     }
 
+    /// Settings' row opens Settings whatever is left: the system is never asked a fifth time, and no
+    /// ask offers what may be done already.
+    @Test func settingsRowPastTheYearsAnswersAsksNothing() async {
+        let phone = phone()
+        for month in 4...6 { DefaultBrowserStatus.noteSystemAnswer(now: date(month, 1, 9), defaults: phone) }
+        #expect(ask(phone, date(6, 2, 9)) == .first)
+        DefaultBrowserStatus.markAskOnReturn(now: date(6, 2, 9), defaults: phone)
+        #expect(!(await open(phone, date(6, 2, 10), system: .notDefault)))
+        #expect(ask(phone, date(6, 3, 9)) == nil)
+        link(phone, date(6, 4, 9))
+        #expect(!settingsRow(phone), "a link still proves it")
+    }
+
+    @Test func aRefusalDuringWhichALinkCameKeepsItsRetryDate() async {
+        nonisolated(unsafe) let phone = await phoneWithPlainAsDefault()
+        let now = date(3, 7, 9), linked = date(3, 7, 9, 1), retry = date(9, 1, 9)
+        let read: @Sendable () -> DefaultBrowserStatus.Reading = {
+            DefaultBrowserStatus.recordLinkFromAnotherApp(
+                [URL(string: "https://example.com")!], now: linked, arguments: [], defaults: phone, entitled: true, onMac: false)
+            return .rateLimited(retry: retry)
+        }
+        #expect(await DefaultBrowserStatus.refreshIfDue(asking: true, now: { now }, defaults: phone, read: read))
+        #expect(!(await open(phone, date(8, 1, 9), system: .notDefault)))
+        #expect(await open(phone, retry, system: .notDefault))
+    }
+
+    /// The clock set back during a trip: one answer, not one at every return.
+    @Test func aClockSetBackDuringATripSpendsOneAnswer() async {
+        let phone = phone()
+        DefaultBrowserStatus.markAskOnReturn(now: date(3, 9, 9), defaults: phone)
+        #expect(await open(phone, date(3, 5, 9), system: .notDefault))
+        #expect(!(await open(phone, date(3, 5, 10), system: .notDefault)))
+    }
+
     /// What builds up to 1.0 left behind: "is the default", the asks over, and no date since.
     @Test(arguments: [0, 1, 2]) func aPhoneStuckOnAnOlderBuildRecovers(ended: Int) async {
         let phone = phone(status: .isDefault)

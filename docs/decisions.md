@@ -21611,6 +21611,8 @@ default-browser offer when Plain is the default".
   read shows nothing and changes nothing.
 - **At most two such rounds, ever** (`defaultBrowserSwitchRounds`). Once can be a trial. After that
   only Settings' row comes back. Rejected: a count per year, which never ends.
+- **Never a fifth question.** Settings' own row used to ask the system on the return whatever was
+  left; now no path does past four. Its row stays until a link or a later answer proves Plain.
 - **Never an offer for what was already done.** With no answer left, a trip to Settings ends both
   asks, because Plain can't learn what was picked there. A trip whose answer the system refused
   holds the last ask until the system answers.

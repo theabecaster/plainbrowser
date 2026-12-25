@@ -113,7 +113,7 @@ public nonisolated enum DefaultBrowserPrompts {
         // same offer, made there first, so never both on one day.
         guard UpdateIntroGate.isSeen(.setup, defaults: defaults) else { return nil }
         // A trip to Settings whose answer the system refused: Plain may be the default by now.
-        guard !DefaultBrowserStatus.awaitsRefusedAnswer(defaults: defaults) else { return nil }
+        guard !DefaultBrowserStatus.awaitsRefusedAnswer(now: now, defaults: defaults) else { return nil }
         return DefaultBrowserStatus.cached(defaults: defaults) == false ? ask : nil
     }
 
@@ -229,13 +229,14 @@ public nonisolated enum DefaultBrowserStatus {
         defaults.object(forKey: answeredAtKey) == nil ? nil : defaults.bool(forKey: isDefaultKey)
     }
 
-    /// Whether to ask now: never before a retry date; otherwise when nothing is known, after an
-    /// offer sent the user to Settings, or when the last answer is old and the last year's answers
-    /// leave room: after "not the default", `FixedChoices.defaultBrowserScheduledAnswers`, so the
+    /// Whether to ask now: never before a retry date or past the year's four answers; otherwise when
+    /// nothing is known, after an offer sent the user to Settings, or when the last answer is old
+    /// and the last year's answers leave room: after "not the default", `FixedChoices.defaultBrowserScheduledAnswers`, so the
     /// return from Settings keeps its own; after "is the default", see `defaultBrowserProofLasts`.
     public static func isDue(now: Date = .now, defaults: UserDefaults = TestIsolation.defaults) -> Bool {
         if let retry = defaults.object(forKey: retryAtKey) as? Date, now < retry { return false }
-        if defaults.object(forKey: askOnReturnKey) != nil { return true }
+        let spent = answers(since: now.addingTimeInterval(-budgetSpan), defaults: defaults).count
+        if defaults.object(forKey: askOnReturnKey) != nil { return spent < FixedChoices.defaultBrowserYearlyAnswers }
         guard let answered = defaults.object(forKey: answeredAtKey) as? Date else { return true }
         let wait: TimeInterval, limit: Int
         if !defaults.bool(forKey: isDefaultKey) {
@@ -246,14 +247,19 @@ public nonisolated enum DefaultBrowserStatus {
             (wait, limit) = (FixedChoices.defaultBrowserQuietProofLasts, FixedChoices.defaultBrowserQuietAnswers)
         }
         let age = now.timeIntervalSince(answered)
-        // More than a day in the future: the clock was set back, and the date says nothing.
-        guard age >= wait || age < -24 * 60 * 60 else { return false }
-        return answers(since: now.addingTimeInterval(-budgetSpan), defaults: defaults).count < limit
+        guard age >= wait || isFromTheFuture(answered, now: now) else { return false }
+        return spent < limit
     }
 
-    /// A trip to Settings is still unanswered because the system refused or failed.
-    static func awaitsRefusedAnswer(defaults: UserDefaults) -> Bool {
-        defaults.object(forKey: askOnReturnKey) != nil && defaults.object(forKey: retryAtKey) != nil
+    /// More than an hour ahead: the clock was set back, and the date says nothing.
+    private static func isFromTheFuture(_ date: Date, now: Date) -> Bool { date.timeIntervalSince(now) > 60 * 60 }
+
+    /// A trip to Settings is still unanswered because the system refused or failed, or the year's
+    /// answers are used up.
+    static func awaitsRefusedAnswer(now: Date, defaults: UserDefaults) -> Bool {
+        guard defaults.object(forKey: askOnReturnKey) != nil else { return false }
+        return defaults.object(forKey: retryAtKey) != nil
+            || answers(since: now.addingTimeInterval(-budgetSpan), defaults: defaults).count >= FixedChoices.defaultBrowserYearlyAnswers
     }
 
     /// The system's true or false answers since `start`. A build from before the count kept only
@@ -289,21 +295,28 @@ public nonisolated enum DefaultBrowserStatus {
     ) -> Bool {
         let webLink = urls.contains { url in url.scheme.map { ["http", "https"].contains($0.lowercased()) } ?? false }
         guard webLink, !onMac, DefaultBrowserPrompts.isEnabled(arguments: arguments, entitled: entitled) else { return false }
-        let known = cached(defaults: defaults) == true && DefaultBrowserAsks.load(now: now, defaults: defaults).isOver
+        let isNews = answerLock.withLockUnchecked { keepLink(now: now, defaults: defaults) }
+        if isNews { NotificationCenter.default.post(name: DefaultBrowserPrompts.changed, object: nil) }
+        return isNews
+    }
+
+    /// One answer kept at a time: a link on the main thread and the system's older answer, off it,
+    /// never write over each other. Taken before the asks' own lock.
+    private static let answerLock = OSAllocatedUnfairLock()
+
+    /// A link proved Plain the default. Returns whether that was news.
+    private static func keepLink(now: Date, defaults: UserDefaults) -> Bool {
         // Kept before the date below replaces the one an older build counted by: a link is no answer
         // of the system's.
         if defaults.object(forKey: answerDatesKey) == nil {
             defaults.set(answers(since: now.addingTimeInterval(-budgetSpan), defaults: defaults), forKey: answerDatesKey)
         }
-        guard !known else {
-            defaults.set(now, forKey: answeredAtKey)
-            return false
-        }
+        let known = cached(defaults: defaults) == true && DefaultBrowserAsks.load(now: now, defaults: defaults).isOver
         if cached(defaults: defaults) != true { defaults.removeObject(forKey: quietChecksKey) }
         // The system's retry date stands: it said nothing.
         keep(isDefault: true, now: now, askedAt: nil, defaults: defaults)
+        guard !known else { return false }
         DefaultBrowserPrompts.retireAsks(now: now, defaults: defaults)
-        NotificationCenter.default.post(name: DefaultBrowserPrompts.changed, object: nil)
         return true
     }
 
@@ -429,7 +442,9 @@ public nonisolated enum DefaultBrowserStatus {
         defaults.set(isDefault, forKey: isDefaultKey)
         defaults.set(now, forKey: answeredAtKey)
         let returnAsked = defaults.object(forKey: askOnReturnKey) as? Date
-        if let returnAsked, returnAsked <= (askedAt ?? now) { defaults.removeObject(forKey: askOnReturnKey) }
+        if let returnAsked, returnAsked <= (askedAt ?? now) || isFromTheFuture(returnAsked, now: now) {
+            defaults.removeObject(forKey: askOnReturnKey)
+        }
     }
 
     /// Asks the system when `asking` (an offer can still show, or Plain is the default as far as it
@@ -463,22 +478,32 @@ public nonisolated enum DefaultBrowserStatus {
         let wasDefault = cached(defaults: defaults) == true
         let isTrip = defaults.object(forKey: askOnReturnKey) != nil
         let reading = await Task.detached(priority: .utility) { read() }.value
-        if reading == .isDefault || reading == .notDefault { noteSystemAnswer(now: now(), defaults: defaults) }
-        // A web link proved "is the default" while the system was asked: that answer is newer.
-        if defaults.object(forKey: answeredAtKey) as? Date != answeredBefore {
-            await postChanged()
-            return true
-        }
-        let isDefault = record(reading, now: now(), askedAt: askedAt, defaults: defaults)
-        if isDefault {
-            defaults.set(wasDefault && !isTrip ? defaults.integer(forKey: quietChecksKey) + 1 : 0, forKey: quietChecksKey)
-            DefaultBrowserPrompts.retireAsks(now: now(), defaults: defaults)
-        } else if reading == .notDefault, wasDefault {
-            defaults.removeObject(forKey: quietChecksKey)
-            DefaultBrowserAsks.update(now: now(), defaults: defaults) { $0.startOver(at: now()) }
+        let isAnswer = reading == .isDefault || reading == .notDefault
+        let answeredNow = now()
+        answerLock.withLockUnchecked {
+            if isAnswer { noteSystemAnswer(now: answeredNow, defaults: defaults) }
+            // A web link proved "is the default" while the system was asked: that answer is newer. A
+            // refusal says nothing about it, and its retry date still counts.
+            let isOutdated = defaults.object(forKey: answeredAtKey) as? Date != answeredBefore
+            if isOutdated, isAnswer { return }
+            keepReading(reading, now: answeredNow, askedAt: askedAt, wasDefault: wasDefault, isTrip: isTrip, defaults: defaults)
         }
         await postChanged()
         return true
+    }
+
+    /// Keeps the system's answer, and what it does to the later asks.
+    private static func keepReading(
+        _ reading: Reading, now: Date, askedAt: Date, wasDefault: Bool, isTrip: Bool, defaults: UserDefaults
+    ) {
+        let isDefault = record(reading, now: now, askedAt: askedAt, defaults: defaults)
+        if isDefault {
+            defaults.set(wasDefault && !isTrip ? defaults.integer(forKey: quietChecksKey) + 1 : 0, forKey: quietChecksKey)
+            DefaultBrowserPrompts.retireAsks(now: now, defaults: defaults)
+        } else if reading == .notDefault, wasDefault {
+            defaults.removeObject(forKey: quietChecksKey)
+            DefaultBrowserAsks.update(now: now, defaults: defaults) { $0.startOver(at: now) }
+        }
     }
 
     /// On the main thread, though the read ran off it: views listen.

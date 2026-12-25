@@ -35,7 +35,8 @@ nonisolated struct IntroSheetOpening {
     /// Out from under the ring at once, slowly, then faster and faster off the screen.
     func radius(at share: Double) -> CGFloat {
         let u = min(max(share, 0), 1)
-        return startRadius + (endRadius - startRadius) * CGFloat(0.12 * u + 0.3 * u * u + 0.58 * u * u * u)
+        let way: Double = 0.12 * u + 0.3 * u * u + 0.58 * u * u * u
+        return startRadius + (endRadius - startRadius) * CGFloat(way)
     }
 
     /// The share of the time after which the hole is `distance` points wide from its centre.
@@ -54,13 +55,16 @@ nonisolated struct IntroSheetOpening {
         let n = max(FixedChoices.introSheetHapticTaps, 2), c = layout.center
         let edge = max(c.x, layout.size.width - c.x, c.y, layout.size.height - c.y)
         let strength = FixedChoices.introSheetHapticIntensity, sharp = FixedChoices.introSheetHapticSharpness
-        return HapticCue("introSheet", taps: (0..<n).map { i in
+        let from = startRadius
+        let taps = (0..<n).map { i -> HapticCue.Tap in
             let u = Double(i) / Double(n - 1)
-            return .init(
-                time: share(reaching: startRadius + (edge - startRadius) * CGFloat(u)) * FixedChoices.introSheetOpening * k,
+            let reached = share(reaching: from + (edge - from) * CGFloat(u))
+            return HapticCue.Tap(
+                time: reached * FixedChoices.introSheetOpening * k,
                 intensity: strength.from + (strength.to - strength.from) * u,
                 sharpness: sharp.from + (sharp.to - sharp.from) * u
             )
-        })
+        }
+        return HapticCue("introSheet", taps: taps)
     }
 }

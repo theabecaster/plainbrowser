@@ -191,7 +191,7 @@ the music's clock.
 
 | Moment | Motion today | Music |
 |---|---|---|
-| Splash starts (`playSplash`) | The mark assembles, 1.12 s | `begin(.splash)`: the guitar fades in over 1.2 s. Starts when the engine is ready (about 0.1 to 0.2 s later); the splash never waits for it |
+| Splash starts (`playSplash`; `openSheet` on a first run with the launch splash, whose mark goes on) | The mark assembles, 1.12 s, or the icon's paper opens | `begin(.splash)`: the guitar fades in over 1.2 s. Starts when the engine is ready (about 0.1 to 0.2 s later); the splash never waits for it |
 | First step (the dawn opens, 0.85 s spring) | `IntroMotion.dawn` | `move(to: .promise)`: mix ramps over 0.6 s, stinger on the next eighth |
 | Next (exit 0.3 s, parts from 0.12 s, settled 0.72 s) | `IntroMotion.exit`, `.enter` | `move(to:)`: the ramp starts on the tap and ends as the parts settle; the stinger lands 0.02 to 0.34 s after the tap, inside the entrance |
 | Fold, unfold, rotation | Parts rebuilt in place | Nothing: same scene |

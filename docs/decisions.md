@@ -21515,3 +21515,42 @@ frame now waits for it or is gone:
   framework that loads until the test runner has heard of it, and other work waits for the lock it holds.
   That made the lane look 27 ms slower than the baseline where a launch by the system is 3 to 5. Compare
   launch times on a phone with launches the system starts, timed in the app.
+
+## First run: one logo (owner, 2026-12-24, intro-one-logo)
+
+Owner: "the new intro doesn't flow with the onboarding the way it used to: the logo goes away and then a
+new one comes, before it used to be a continuous thing."
+
+- **What 1.0 did.** Filmed beside dev on the iPhone 17 and the open Duo, on a fresh install and on later
+  first runs. 1.0 drew the logo twice as well: the splash folded it, the dive carried it off the screen, the
+  paper was empty for 0.1 to 0.2 s, and the intro wrote it again, fold included. But its launch screen was
+  empty paper and the first logo was up for 1.2 s, most of that folding or leaving. Since "Launch splash:
+  out of the paper" the logo stands from the tap on, is pressed, bursts out and folds, about 4 s in the
+  simulator, and the second one replaced a logo the person had just watched being made. So there was
+  nothing in 1.0 to go back to.
+- **No dive on a first run.** At the still moment after the fold (where the dive starts on every other
+  start) the intro shows the same picture under the splash, and the splash's window goes two frames later
+  (`LaunchSplash.leads(into:)`, `IntroViewController.takeMark`). From then on the mark is the intro's own
+  `StemMarkView`. It wears the splash's two pictures as one, which fade off it as it moves: its own shadow is
+  softer.
+- **The icon's paper opens** (`IntroSheetView`, `IntroSheetOpening`): a round hole with a lit edge and a
+  shadow on the paper below grows from under the mark's ring until it has left the screen, 0.62 s, slowly at
+  first. That is the dive's hole seen from outside, and the paper itself never changes color. It is a circle
+  with the intro's paper in it, not a mask, so the render server moves it alone.
+- **One movement.** 0.16 s after the paper starts to open, the dawn opens out of the mark and the mark goes
+  straight to its place on the first page. The other version let the mark stop in the middle, as it did when
+  it was written there: it grew, waited and shrank, and on the open Duo it ran out of the hole on its way to
+  the left column. The first words come about 1.4 s sooner than before.
+- **Nothing sticks out of the fold.** The ring is cut off at the crease. A hole (and the dawn) that
+  started small enough to be covered whole showed at that corner alone for five frames, like a scrap. Both
+  start at the ring's edge, so they come out all round at once, and at the corner within two frames.
+- **Whoever drew the fold.** On a truly fresh install the renderer is late, and Core Animation turns the
+  corner. The mark goes on there too: that is the first run most people have.
+- **Felt.** Crackle, burst, settle and fold as on every start. Then six taps, one each time the hole has
+  grown by the same amount, the last and strongest as it passes the screen's farthest edge. No landing tap:
+  nothing lands. The music starts as the paper opens.
+- **When the mark is written as before**, on empty paper: no splash, a splash that was missed or ended by a
+  touch, a window that changed its size before the paper opened, and Reduce Motion (a fade). A window that
+  changes while the paper opens loses the icon's paper at once and keeps the mark. The what's-new screen
+  comes after an ordinary dive and has no mark.
+- **Every other start is as it was.** The dive's code only learned that it may be left out.

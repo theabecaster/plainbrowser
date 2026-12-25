@@ -141,7 +141,7 @@ nonisolated enum ContentModeScripts {
     ///
     /// The line is the first whole one below the page's top edge, known by the letter it starts
     /// with; where a picture fills the top of the page, the part of the picture at the edge. The
-    /// page scrolls in the resize event itself and before each frame after it is drawn, until
+    /// page scrolls in the frame of the new layout and before each frame after it is drawn, until
     /// 0.25 s after the last resize, so no frame shows the line elsewhere and WebKit's own later
     /// move is answered in the frame it comes in. A touch, a wheel, a key or the page's own scroll
     /// for its new size ends it at once.
@@ -241,11 +241,15 @@ nonisolated enum ContentModeScripts {
             };
             // After the page's own resize listeners: one that scrolled the page knows better.
             const answered = () => { if (Math.abs(scrollY - hold.leftAt) >= 1) hold.stop(); };
+            // The new layout can be drawn a frame before the resize event comes, longer while the app
+            // is busy with the fold: the observer answers in the frame of the layout itself.
+            const watch = new ResizeObserver(() => { if (drawing || innerWidth !== hold.width) resized(); });
             // Long enough for a divider dragged before the page gets its new width.
             const waited = setTimeout(() => { if (!drawing) hold.stop(); }, 10000);
             hold.stop = () => {
               stopped = true;
               clearTimeout(waited);
+              watch.disconnect();
               removeEventListener('resize', resized, true);
               removeEventListener('resize', answered);
               for (const type of inputs) removeEventListener(type, hold.stop, { capture: true });
@@ -253,6 +257,7 @@ nonisolated enum ContentModeScripts {
             globalThis.plainLineHold = hold;
             addEventListener('resize', resized, true);
             addEventListener('resize', answered);
+            watch.observe(document.documentElement);
             for (const type of inputs) addEventListener(type, hold.stop, { capture: true, passive: true });
           }
         }

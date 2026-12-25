@@ -929,6 +929,7 @@ extension BrowserViewController {
             duo.resizeInterval = nil
         }
         noteVerticalBarColumn()
+        framelessWindowResized()
         keepTurnAnchors()
         session.pool.panesDidChange()
         tabsUI.swipe.resumeQueuedSteps()

@@ -100,6 +100,8 @@ final class FramelessUIState {
     /// longer says that this screen has one, so Plain remembers it for this screen, either way up,
     /// until the bar is back.
     fileprivate(set) var verticalBarSize: CGSize?
+    /// Folded to a screen that may have the system's vertical bar: nobody knows before the bar is let on again.
+    fileprivate var mayGainColumn = false
     /// The way in or back began with the page's top in sight, which then moves with a top bar.
     fileprivate(set) var movesPageTop = false
     /// The hint shows, at least until then.
@@ -406,6 +408,7 @@ extension BrowserViewController {
         ui.clockWaits = false
         ui.origin = origin
         ui.barKind = framelessBarKind
+        ui.mayGainColumn = false
         if usesVerticalBar { ui.verticalBarSize = view.bounds.size }
         if ui.safeTop == nil { (ui.safeTop, ui.safeTopSize, ui.statusCorner) = (layoutSafeTop, view.bounds.size, duo.statusCorner) }
         ui.stay?.cancel()
@@ -596,9 +599,10 @@ extension BrowserViewController {
 
     func readerClosedByHand() { framelessUI.paused?.use.forgiveNewest() }
 
-    /// A sheet is gone. What happened to the page's field under it may never have been told, so the page is
-    /// asked; one that does not say keeps the bars.
-    func checkFramelessAfterSheet() {
+    /// A sheet is gone, or the window has another size. What happened to the page's field meanwhile may never
+    /// have been told (a fold takes the keyboard away, and not the field), so the page is asked; one that does
+    /// not say keeps the bars.
+    func askPageForFramelessField() {
         let ui = framelessUI
         guard ui.isPaused, let tab = currentTab else { return checkFrameless() }
         stopReturningToFrameless()
@@ -697,6 +701,13 @@ extension BrowserViewController {
         framelessMayHaveSettled()
     }
 
+    /// The window has settled in its new size.
+    func framelessWindowResized() {
+        // The page still finds its place, which is no scroll of the reader's: the hint has its time again.
+        if framelessUI.hintUntil != nil { framelessUI.hintUntil = .now + .seconds(FixedChoices.framelessHintMinimum) }
+        if framelessUI.isPaused { askPageForFramelessField() }
+    }
+
     /// The window has another size or another kind of bar (a turn, a fold, a resize): what was measured or
     /// moves for the last one goes, and frameless holds the new bar away as it held the old one.
     func checkFramelessLayout() {
@@ -726,13 +737,19 @@ extension BrowserViewController {
     /// The bars are here and settled: whether the system's vertical bar is one of them, and where.
     func noteVerticalBarColumn() {
         guard !framelessUI.ownsChrome, !duo.isResizing, !barModeIsStale else { return }
-        FramelessColumns.note(usesVerticalBar ? verticalBarGround.frame : nil, in: view.bounds.size)
+        guard usesVerticalBar else { return FramelessColumns.note(nil, in: view.bounds.size) }
+        // Before its side of the safe area is there, the ground still stands where the last size had it.
+        let column = verticalBarGround.frame
+        guard !verticalBarGround.isHidden, column.width > 0, column.height == view.bounds.height,
+              column.minX == 0 || column.maxX == view.bounds.width else { return }
+        FramelessColumns.note(column, in: view.bounds.size)
     }
 
     /// The new bar starts where the old one was: away, a top bar as one piece and a bottom one sunk.
     private func holdNewBarAway() {
         let ui = framelessUI
         ui.barKind = framelessBarKind
+        ui.mayGainColumn = !chromeOnTop && !usesVerticalBar
         ui.band = nil
         ui.pageTop = nil
         ui.movesPageTop = false
@@ -893,10 +910,10 @@ extension BrowserViewController {
         removeToast(Self.framelessHintID)
     }
 
-    /// The page scrolls while frameless: a hint that had its time goes with the reader's own scroll, not with
-    /// a page laid out again for a new size, and an inset that waited for a bounce is applied.
+    /// The page scrolls while frameless: a hint that had its time goes, but not with a page laid out again for
+    /// a new size, and an inset that waited for a bounce is applied.
     func framelessPageScrolledUnderIt() {
-        if let until = framelessUI.hintUntil, until <= .now, pageScrollView?.isMovedByReader == true { hideFramelessHint() }
+        if let until = framelessUI.hintUntil, until <= .now, !duo.isResizing { hideFramelessHint() }
         insetFramelessEdgeIfSettled()
     }
 
@@ -979,10 +996,12 @@ extension BrowserViewController {
         let hasSidebar = duo.layout?.showsSidebar == true && duo.sidebarRequest != .hidden
         // Asked on each way in and out: off while frameless, on again after, on whichever screen.
         setNeedsUpdateOfVerticalBarConfiguration()
-        guard hasColumn || hasSidebar else { return }
+        // A column nobody knew of comes with the way back, some time during it.
+        let mayGainColumn = framelessUI.mayGainColumn && !framelessUI.isOn
+        guard hasColumn || hasSidebar || mayGainColumn else { return }
         if let tab = currentTab {
             let covers = framelessUI.covers
-            session.pool.keepReadingPlace(of: tab) { [weak covers] in covers?.pageIsReady() }
+            session.pool.keepReadingPlace(of: tab, within: mayGainColumn ? FixedChoices.framelessColumnWait : nil) { [weak covers] in covers?.pageIsReady() }
             // A page too busy to answer is shown as it is.
             DispatchQueue.main.asyncAfter(deadline: .now() + FixedChoices.framelessPageWait) { [weak covers] in covers?.pageIsReady() }
         }
@@ -1065,6 +1084,7 @@ extension BrowserViewController {
             guard let self, framelessUI.generation == generation else { return }
             framelessUI.safeTop = nil
             framelessUI.verticalBarSize = nil
+            framelessUI.mayGainColumn = false
             noteVerticalBarColumn()
             view.setNeedsLayout()
         }

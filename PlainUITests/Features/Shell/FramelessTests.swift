@@ -726,9 +726,18 @@ final class FramelessTests: XCTestCase {
                 XCTAssertTrue(window.frame.insetBy(dx: 0, dy: 20).contains(hint.frame), "\(name): \(hint.frame)")
                 XCTAssertEqual(hint.frame.midX, window.frame.midX, accuracy: 30, name)
             }
+            let alone = readingLine(app, below: window.frame.minY + 40), width = app.webViews.firstMatch.frame.width
             tapEdge(app)
             XCTAssertTrue(waitUntil(timeout: 3) { self.barShows(app) }, "\(name): the edge brings the bar back")
             pause(1.5)
+            // The first time on a new screen nothing is known of its column: the launch began with nothing kept.
+            if let alone {
+                let y = line(alone.label, in: app).frame.minY
+                print("FRAMELESS \(name)-back: \(alone.label.prefix(12)) from \(alone.y) to \(y)")
+                // Beside a column the paragraph wraps to one line more: the line at the reading edge stays, its first moves.
+                let accuracy = abs(app.webViews.firstMatch.frame.width - width) > 1 ? max(points, 35) : points
+                XCTAssertEqual(y, alone.y, accuracy: accuracy, "\(name): the same paragraph with the bars back")
+            }
             shot("\(name)-back")
             XCTAssertEqual(isBarOnTop(app), name == "wide", "\(name): this screen's own bar")
             guard name != "compact-again" else { break }
@@ -741,23 +750,16 @@ final class FramelessTests: XCTestCase {
         }
     }
 
-    /// Folded while a field has the keys, the bars stay, the new screen's, and go once it is left. Unfolded
-    /// under an alert, the page is alone when it closes.
+    /// A field with the keys keeps the bars through a fold, the new screen's, until it is left, with or without
+    /// a keyboard on screen. An alert or a sheet stays over a page that is alone when it closes. A held push is
+    /// taken back, and a running motion lands where it was going.
     func testAFoldInTheMiddleOfSomething() throws {
         try skipUnlessFolded()
-        let app = try launch("/frameless", heading: "Frameless Page")
+        var app = try launch("/frameless-fields", heading: "Frameless Page")
         let page = app.webViews.firstMatch
         enter(app)
         pause(1)
-        page.textFields["Framed field"].firstMatch.tap()
-        XCTAssertTrue(app.waitForNote("framelessPaused.field", after: 0, timeout: 3))
-        fold(app, "Closed")
-        XCTAssertEqual(app.noted("framelessReturned"), 0, "the field still has the keys")
-        XCTAssertTrue(app.windows.firstMatch.frame.contains(pill(app).frame), "the outer screen's bar")
-        shot("folded-in-a-field")
-        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.25)).tap()
-        XCTAssertTrue(app.waitForNote("framelessReturned", after: 0, timeout: 4), "the field is left")
-        XCTAssertTrue(waitUntil(timeout: 2) { !self.barShows(app) })
+        foldsInAField(app, "Page field", "Closed", round: 0)
         page.buttons["Ask"].firstMatch.tap()
         XCTAssertTrue(app.alerts.firstMatch.waitFor(timeout: 3))
         fold(app, "Open")
@@ -766,9 +768,62 @@ final class FramelessTests: XCTestCase {
         app.alerts.buttons.firstMatch.tap()
         pause(1)
         XCTAssertFalse(barShows(app), "alone again")
-        shot("after-the-alert")
+        foldsInAField(app, "Quiet field", "Closed", round: 1)
         tapEdge(app)
-        XCTAssertTrue(waitUntil(timeout: 3) { self.barShows(app) && self.isBarOnTop(app) })
+        XCTAssertTrue(waitUntil(timeout: 3) { self.barShows(app) })
+        fold(app, "Open")
+
+        // The finger holds the address past the line while the Duo folds.
+        let entered = app.noted("framelessHint") ?? 0
+        requestFold("Closed")
+        push(app, reach(app), hold: 20)
+        XCTAssertLessThan(app.windows.firstMatch.frame.width, 600, "folded under the finger")
+        pause(1.5)
+        XCTAssertTrue(barShows(app), "the push is taken back")
+        XCTAssertFalse(isBarOnTop(app))
+        XCTAssertEqual(app.noted("framelessHint") ?? 0, entered, "and hides nothing")
+        shot("folded-in-a-push")
+        app.terminate()
+
+        app = try launch("/frameless-article", heading: "Frameless Article", ["-PlainTestSummaries"])
+        enter(app)
+        pause(2)
+        pinchForSummary(app)
+        XCTAssertTrue(app.staticTexts["The short answer"].waitFor(timeout: 15))
+        fold(app, "Open")
+        XCTAssertTrue(app.staticTexts["The short answer"].exists)
+        shot("unfolded-under-a-sheet")
+        app.buttons["Done"].firstMatch.tap()
+        pause(1.5)
+        XCTAssertFalse(barShows(app), "alone under the sheet too")
+        shot("after-the-sheet")
+        app.terminate()
+
+        // Slowed down, the way in takes longer than the fold. By a push: it waits for no other motion.
+        app = try launch("/long", heading: "Long Read", ["-PlainAnimationSpeed", "0.01"])
+        push(app, reach(app))
+        XCTAssertTrue(waitUntil(timeout: 3) { !self.motionIsGone(app) }, "on its way")
+        fold(app, "Closed")
+        XCTAssertTrue(motionIsGone(app), "landed")
+        XCTAssertFalse(barShows(app), "where it was going")
+        shot("folded-in-a-motion")
+        // As the next test finds it.
+        fold(app, "Open")
+    }
+
+    private func foldsInAField(_ app: XCUIApplication, _ field: String, _ state: String, round: Int) {
+        app.webViews.firstMatch.textFields[field].firstMatch.tap()
+        XCTAssertTrue(app.waitForNote("framelessPaused.field", after: round, timeout: 3), field)
+        pause(1)
+        let name = field.lowercased().replacingOccurrences(of: " ", with: "-")
+        if round == 1 { XCTAssertFalse(app.keyboards.firstMatch.exists, "\(field): no keyboard is up") }
+        fold(app, state)
+        XCTAssertEqual(app.noted("framelessReturned") ?? 0, round, "\(field): it still has the keys")
+        XCTAssertTrue(app.windows.firstMatch.frame.contains(pill(app).frame), "\(field): this screen's bar")
+        shot("folded-in-\(name)")
+        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.25)).tap()
+        XCTAssertTrue(app.waitForNote("framelessReturned", after: round, timeout: 4), "\(field): it is left")
+        XCTAssertTrue(waitUntil(timeout: 2) { !self.barShows(app) }, field)
     }
 
     private func skipUnlessFolded() throws {
@@ -776,10 +831,14 @@ final class FramelessTests: XCTestCase {
         try XCTSkipUnless(isDuoDevice && steps, "the Duo, opened and folded by the job through Device Hub")
     }
 
-    /// Asks the job for the fold and waits for it.
-    private func fold(_ app: XCUIApplication, _ state: String) {
+    private func requestFold(_ state: String) {
         Self.folds += 1
         print("DUOSTEP \(Self.folds) \(state)")
+    }
+
+    /// Asks the job for the fold and waits for it.
+    private func fold(_ app: XCUIApplication, _ state: String) {
+        requestFold(state)
         XCTAssertTrue(waitUntil(timeout: 90) { (app.windows.firstMatch.frame.width >= 600) == (state == "Open") }, "\(state)")
         pause(3)
     }

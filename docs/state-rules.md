@@ -434,7 +434,7 @@ touches; Escape on a keyboard does the same, after
 it has closed Find. A scroll, a swipe or a long press that begins there is the page's or the system's. The
 page's top and end, a load on the same site, turning the phone, folding or unfolding the Duo, an iPad window
 of another size, and a sheet over the page (a summary, Downloads, Settings) keep it frameless. A new size
-lands a running motion at once and takes back a push. So do Find, which has a bar of its own, a list of the page's to pick
+lands a running motion at once, takes back a push and gives the hint its time again. So do Find, which has a bar of its own, a list of the page's to pick
 from, and an alert or a permission question that names its site.
 
 **The bars come back by themselves** for another site (before its first frame), a failed or crashed

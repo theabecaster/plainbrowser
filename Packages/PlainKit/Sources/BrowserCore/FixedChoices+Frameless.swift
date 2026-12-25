@@ -42,6 +42,10 @@ extension FixedChoices {
     /// The closed Duo's page shows its new lines after this long at most, in seconds, also where the page
     /// is too busy to say that they are at their place: longer reads as a page that hangs.
     public static let framelessPageWait: Double = 0.4
+    /// Back on a Duo's outer screen that Plain never saw with its bars, the system says that it has a column only
+    /// during the way back. The page keeps its lines for a new width that comes within this long, in seconds:
+    /// the way back and as much again.
+    public static let framelessColumnWait: Double = 1
     /// How long the hint stays at least, in seconds, before the next scroll may take it: time to
     /// read seven words twice.
     public static let framelessHintMinimum: Double = 4
@@ -57,7 +61,7 @@ extension FixedChoices {
     /// The bars come and go for a page this often within this many seconds, and then stay: a page that
     /// takes and leaves the keys by itself must not make them flicker.
     public static let framelessPauseLimit = 3
-    /// A page that was under a sheet says within this long whether a field has the keys, in seconds; one that
+    /// A page that was under a sheet, or got a new size, says within this long whether a field has the keys, in seconds; one that
     /// does not keeps the bars. A page at rest answers in a few milliseconds.
     public static let framelessFieldWait: Double = 1
     public static let framelessPauseWindow: Double = 30

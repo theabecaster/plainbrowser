@@ -780,10 +780,11 @@ final class TestServer: @unchecked Sendable {
                 "<p>Paragraph \($0). A browser shows pages, and Plain promises nothing extra: the page gets the screen, and the chrome steps aside while you read.</p>"
             }
             return ("200 OK", html("Plain Long Read", "<h1>Long Read</h1>" + paragraphs.joined()))
-        case "/frameless", "/frameless-greedy", "/frameless-asks-late":
+        case "/frameless", "/frameless-greedy", "/frameless-asks-late", "/frameless-fields":
             // A long page with everything that must end frameless mode in reach (FramelessTests), and a
             // count of the taps the page got. The greedy one takes every touch once it is scrolled; the late one
-            // asks for another app 12 s after its component took the keys.
+            // asks for another app 12 s after its component took the keys. The one with fields has them in the page
+            // itself, one of them without a keyboard on screen, as with a real one.
             let paragraphs = (1...80).map {
                 "<p>Paragraph \($0). A browser shows pages, and Plain promises nothing extra: the page gets the screen.</p>"
             }
@@ -792,13 +793,16 @@ final class TestServer: @unchecked Sendable {
             let greedy = path == "/frameless-greedy"
                 ? "addEventListener('touchstart',(e)=>{if(scrollY>600)e.preventDefault()},{passive:false});" : ""
             let late = path == "/frameless-asks-late" ? "setTimeout(()=>{location='shortcuts://run-shortcut?name=Plain'},12000)" : ""
+            let fields = path == "/frameless-fields"
+                ? "<input aria-label=\"Page field\"><input aria-label=\"Quiet field\" inputmode=\"none\">"
+                : "<iframe src=\"http://127.0.0.1:\(port)/frameless-field\"></iframe>"
             return ("200 OK", styled("Frameless", css, """
                 <h1>Frameless Page</h1>
                 <nav><a href="http://127.0.0.1:\(port)/b">Elsewhere</a><button onclick="alert('Asked')">Ask</button>
                 <button onclick="inside.focus();\(late)">Component</button><x-box></x-box>
                 <button onclick="setTimeout(()=>{location='http://127.0.0.1:\(port)/b'},1500)">Leave soon</button>
                 <button onclick="location='shortcuts://run-shortcut?name=Plain'">Other app</button>
-                <span id="taps">Taps 0</span><iframe src="http://127.0.0.1:\(port)/frameless-field"></iframe></nav>
+                <span id="taps">Taps 0</span>\(fields)</nav>
                 <script>const root=document.querySelector('x-box').attachShadow({mode:'closed'}),inside=document.createElement('p');inside.tabIndex=0;root.append(inside);let taps=0;document.addEventListener('click',()=>{document.getElementById('taps').textContent='Taps '+(++taps)});\(greedy)</script>
                 """ + paragraphs.joined()))
         case "/frameless-article", "/frameless-article-leaves", "/frameless-article-asks":

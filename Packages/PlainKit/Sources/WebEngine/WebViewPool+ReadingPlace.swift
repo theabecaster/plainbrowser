@@ -10,8 +10,9 @@ extension WebViewPool {
     /// layout the reader saw, and the answer puts it back once in the new one. A touch, a wheel or a
     /// key from the question on is the reader's own, and the place is then theirs.
     ///
+    /// `within`: how long the new width may take, in seconds, where it does not come at once.
     /// `isBack` runs once: the page shows its lines at their place in the new width, or cannot say.
-    public func keepReadingPlace(of tab: Tab, isBack: @escaping @MainActor () -> Void) {
+    public func keepReadingPlace(of tab: Tab, within wait: Double? = nil, isBack: @escaping @MainActor () -> Void) {
         guard let slot = attachedSlots().first(where: { $0.tab === tab }) else { return isBack() }
         let webView = slot.webView
         guard let url = webView.url, url.scheme == "http" || url.scheme == "https", !webView.isLoading else {
@@ -23,11 +24,18 @@ extension WebViewPool {
         ) { [weak webView] result in
             guard let webView, webView.url == url, let answer = (try? result.get()) as? [String: Any],
                   !webView.scrollView.isTracking, !webView.scrollView.isDecelerating else { return isBack() }
-            // The same lines at the same height on screen, whatever covers the page's top then.
-            var arguments = ContentModeProbe(answer).restoreArguments(top: top)
-            arguments["time"] = answer["time"]
-            arguments["scrolled"] = answer["scrolled"]
-            webView.callAsyncJavaScript(Self.readingPlaceBack, arguments: arguments, in: nil, in: UserScripts.world) { _ in isBack() }
+            let putBack = { @MainActor [weak webView] in
+                guard let webView else { return isBack() }
+                // The same lines at the same height on screen. The page counts from under what covers its top, and
+                // that may have changed too: the Duo's outer screen has no status items over the page beside its column.
+                let now = Double(webView.obscuredContentInsets.top / max(webView.scrollView.zoomScale, 0.01))
+                var arguments = ContentModeProbe(answer).restoreArguments(top: top + (top - now))
+                arguments["time"] = answer["time"]
+                arguments["scrolled"] = answer["scrolled"]
+                webView.callAsyncJavaScript(Self.readingPlaceBack, arguments: arguments, in: nil, in: UserScripts.world) { _ in isBack() }
+            }
+            guard let wait else { return putBack() }
+            webView.callAsyncJavaScript(Self.newWidth, arguments: ["time": answer["time"] ?? 0, "wait": wait * 1000], in: nil, in: UserScripts.world) { _ in putBack() }
         }
     }
 
@@ -59,6 +67,14 @@ extension WebViewPool {
         for (const kind of kinds) addEventListener(kind, move, { capture: true, passive: true });
         globalThis.plainReading = reading;
         return { anchor, fraction: range > 0 ? scrollY / range : 0, scrolled: scrollY > 0, time: reading.time };
+        """
+
+    /// Over once the page has its new width, or after `wait` milliseconds.
+    private static let newWidth = """
+        const reading = globalThis.plainReading;
+        while (reading && reading.time === time && !reading.moved && innerWidth === reading.width && performance.now() - time < wait) {
+          await new Promise((done) => requestAnimationFrame(done));
+        }
         """
 
     /// Puts it back with one scroll, as soon as the page has its new width (a page of a fixed width only

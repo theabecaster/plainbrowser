@@ -3141,7 +3141,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         shownMessages?.helpPlacesMayHaveChanged(force: true)
         showPendingToast()
         // What changed under the sheet.
-        checkFramelessAfterSheet()
+        askPageForFramelessField()
         #if DEBUG
         FramelessWatch.endSoon()
         #endif

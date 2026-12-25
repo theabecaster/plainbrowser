@@ -1,37 +1,8 @@
 // Frameless mode (docs/research/frameless-plan.md): the values Plain decides, each with its reason.
 extension FixedChoices {
-    /// The icon's side, in points: the size of the bar's own round buttons, so it reads as one of
-    /// them, and above the 44 pt a finger needs.
-    public static let framelessButtonSize: Double = 48
-    /// The page has rested this long, in seconds, before the icon comes: the gaps between quick flicks are
-    /// shorter, and it belongs to a pause, not to the scroll.
-    public static let framelessButtonRest: Double = 0.6
-    /// How long the icon stands from when it can be seen, in seconds: time to notice it, know it and reach it.
-    /// It leaves by itself, since people dislike a button that floats over what they read
-    /// (docs/research/frameless-voices.md), and More has the same.
-    public static let framelessButtonStay: Double = 4
-    /// The same with its words, which want reading first.
-    public static let framelessWordsStay: Double = 6
-    /// The words take no more than this much of the page's width: more would cover a line of what is read.
-    /// Spanish fits on the narrowest iPhone, 53 % of it.
-    public static let framelessWordsShare: Double = 0.6
-    /// A scroll this far takes the icon away, in points: a slipping tap stays below it.
-    public static let framelessButtonScroll: Double = 10
-    /// Gone sooner than this, in seconds, it could not be read, and the page's next pause has it again.
-    public static let framelessButtonReadable: Double = 2
-    /// So often on one page at most: someone who never rests there does not want it now.
-    public static let framelessButtonShowings = 3
-    /// The page says within this long, in seconds, what it holds in place at the bottom: later the reader may have
-    /// moved on, and the icon comes at its usual place.
-    public static let framelessPlaceWait: Double = 0.1
-    /// What is held in place over this much of the screen's height is the page itself or a column of it, not a bar
-    /// at its bottom.
-    public static let framelessPageShare: Double = 0.8
-    /// Passed over this many times in a row, the icon comes once on a site and no longer on each page: once can
-    /// be missed and twice chance, three in a row is an answer.
-    public static let framelessIgnoredLimit = 3
-    /// And never again by itself after this many.
-    public static let framelessIgnoredLimitForGood = 10
+    /// A page that has drawn nothing yet is asked again after this long, in seconds: it answers at once as long as
+    /// the next document is not there, and a tenth is not seen.
+    public static let framelessPaintWait: Double = 0.1
     /// The address pushed this far off its own edge goes frameless when it is let go, in points from where
     /// the finger landed: past a slipping tap (about 10 pt), and the smallest phone has 32 under the address.
     public static let framelessPushDistance: Double = 24
@@ -43,9 +14,6 @@ extension FixedChoices {
     /// Or let go this fast that way, in points per second; the same speed back cancels. The bar's other
     /// flick, the switcher's.
     public static let framelessPushFlick = galleryFlickSpeed
-    /// The icon stays off a page's last screen, but for pages shorter than this many screens: there
-    /// the first scroll already lands on it (Hacker News, 2026-12-25), and the icon would never come.
-    public static let framelessShortPage: Double = 3
     /// The strip along the bottom edge whose tap brings the bars back, in points, on every screen:
     /// Apple's smallest target, since it is the one way back that is always there. The page's bottom
     /// inset matches it, so no footer of the page sits under it.

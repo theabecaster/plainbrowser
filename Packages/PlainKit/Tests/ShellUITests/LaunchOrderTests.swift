@@ -58,26 +58,6 @@ import UIKit
         #expect(browser.inAppNoticeUI.visit == visit, "one being made ready is let in too")
     }
 
-    /// The browser's first layout makes nothing of Hide Controls' offer: the icon comes with the first one.
-    @Test func theFirstLayoutMakesNoFramelessIcon() throws {
-        let browser = try Self.makeBrowser()
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
-        window.rootViewController = browser
-        window.isHidden = false
-        window.layoutIfNeeded()
-        defer {
-            window.isHidden = true
-            window.rootViewController = nil
-        }
-        #expect(browser.framelessUI.button == nil)
-        let button = FramelessButton()
-        #expect(button.isHidden && !button.subviews.contains { $0 is UILabel })
-        button.setWords(true, room: 200)
-        #expect(button.hasWords)
-        button.setWords(true, room: 100)
-        #expect(!button.hasWords && button.subviews.allSatisfy { !($0 is UILabel) || $0.isHidden }, "the circle alone where they do not fit")
-    }
-
     /// An opening that focuses the field shows its options whole on that very frame; the ones it
     /// doesn't show come after it, before a finger can ask for them.
     @Test func theFocusedFieldHasItsOptionsAtOnce() async throws {

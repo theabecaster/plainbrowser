@@ -214,8 +214,6 @@ public final class Tab: Identifiable {
     /// The link this tab shows as its address, loading nothing, until a late app check answers
     /// (`holdForApp`).
     @ObservationIgnored var appLinkHold: URL?
-    /// What its document has used up of the frameless icon's offers. Nil until one came with Plain running.
-    @ObservationIgnored public var framelessPage = FramelessOffers.Page()
     /// Counts the navigations started in this tab: a load from Plain, Back, Forward, and every
     /// main-frame page navigation (a tapped link, a script's, a redirect). Work that waited on
     /// something compares it to tell the tab moved on meanwhile.

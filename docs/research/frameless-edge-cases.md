@@ -1,6 +1,6 @@
 # Frameless mode — edge cases
 
-One clean tap on the bottom 44 pt of the window brings the controls back. The icon appears at the first pause once the bar is away (docs/state-rules.md, "Frameless"). The 3D paper frame opens on entry and closes on return, with a crossfade fallback.
+One clean tap on the bottom 44 pt of the window brings the controls back. The icon appears at the first pause once the bar is away (docs/state-rules.md, "Frameless"). The 3D paper frame opens on entry and closes on return, with a crossfade fallback. **Since 2026-12-25 there is no icon:** the push of the address off its edge took its place, and what the rows say about the icon is history.
 
 A fold, an unfold and a resize keep the mode, with the new bar held away. No offer in a split, with the side pane open, in Reader, or with VoiceOver or Switch Control.
 

@@ -239,7 +239,6 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
         if isWarmUp(navigation) { return }
         signposter.webView(webView, didStartProvisionalNavigation: navigation)
         tab?.set(\.loadError, nil)
-        if let tab { pool?.onPageNotArriving?(tab) }
         // Not the tab's page until it commits: its state is not saved meanwhile (`currentState`).
         if let tab, let pool, let slot = pool.slot(for: tab) {
             pool.navigationBecameProvisional(slot, navigation)
@@ -327,7 +326,6 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
             // late end of the load before it says nothing about the form.
             if !slot.hasNewerNavigation(than: navigation) {
                 slot.pendingNavigationIsFormSubmission = false
-                pool.onPageNotArriving?(tab)
             }
             pool.navigationLeftProvisional(slot, navigation)
             pool.appLinkNavigationEnded(navigation, in: slot, committed: false)

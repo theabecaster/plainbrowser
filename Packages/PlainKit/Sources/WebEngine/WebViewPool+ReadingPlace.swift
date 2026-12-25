@@ -47,25 +47,8 @@ extension WebViewPool {
         await ask(tab, "return plainFieldHasKeys()", within: FixedChoices.framelessFieldWait).map { $0 != 0 }
     }
 
-    /// How far a control of Plain's at `rect` goes up to stand clear of what the page holds in place at the bottom of
-    /// the screen: a bar, a chat's bubble, a banner. What scrolls with the page does not count. 0 where nothing is
-    /// there, or the page did not say in time; nil where the control would be above the screen's middle.
-    /// `rect` and `screen` are in the page's scroll view.
-    public func lift(of rect: CGRect, over screen: CGRect, gap: CGFloat, in tab: Tab) async -> CGFloat? {
-        // Two zooms: the fingers', and the site's own size, which the page counts its pixels by.
-        guard let webView = attachedSlots().first(where: { $0.tab === tab })?.webView else { return 0 }
-        let zoom = webView.scrollView.zoomScale * webView.pageZoom
-        guard zoom > 0 else { return 0 }
-        let answer = await ask(tab, Self.liftOverHeld, [
-            "left": rect.minX / zoom, "top": rect.minY / zoom, "right": rect.maxX / zoom, "bottom": rect.maxY / zoom,
-            "middle": screen.midY / zoom, "most": screen.height / zoom * FixedChoices.framelessPageShare, "gap": gap / zoom,
-        ], within: FixedChoices.framelessPlaceWait)
-        guard let answer else { return 0 }
-        return answer < 0 ? nil : (answer * zoom).rounded(.up)
-    }
-
     /// The page's answer; nil when it takes longer than `limit` seconds. A later one is dropped.
-    private func ask(_ tab: Tab, _ question: String, _ arguments: [String: Any] = [:], within limit: Double) async -> Double? {
+    private func ask(_ tab: Tab, _ question: String, within limit: Double) async -> Double? {
         guard let webView = attachedSlots().first(where: { $0.tab === tab })?.webView else { return nil }
         return await withCheckedContinuation { continuation in
             var waiting: CheckedContinuation<Double?, Never>? = continuation
@@ -73,74 +56,12 @@ extension WebViewPool {
                 waiting?.resume(returning: $0)
                 waiting = nil
             }
-            webView.callAsyncJavaScript(question, arguments: arguments, in: nil, in: UserScripts.world) {
+            webView.callAsyncJavaScript(question, arguments: [:], in: nil, in: UserScripts.world) {
                 answer(((try? $0.get()) as? NSNumber)?.doubleValue)
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + limit) { answer(nil) }
         }
     }
-
-    /// Looks at the points of the control's place, the gap round it included, and at what each one lies in, out of
-    /// shadow trees too, and goes up until nothing there is held in place.
-    /// `elementFromPoint` counts from the layout viewport, which a zoomed page moves about in: so does the root's
-    /// rectangle. `visualViewport`'s offset is wrong at a page size other than the site's own.
-    private static let liftOverHeld = """
-        const root = document.documentElement.getBoundingClientRect(), x0 = -root.left, y0 = -root.top;
-        // Held at the bottom now: a sticky element elsewhere scrolls with the page.
-        const isHeld = (el, style) => {
-          if (style.position === 'fixed') return true;
-          return style.position === 'sticky' && style.bottom !== 'auto'
-            && Math.abs(el.getBoundingClientRect().bottom - (innerHeight - parseFloat(style.bottom))) < 2;
-        };
-        // The top of what is held where `hit` was found; null where the page only scrolls by. Once for each element.
-        const tops = new Map();
-        const topOf = (hit) => {
-          let found = null, solid = hit;
-          for (let el = hit; el; el = el.parentElement || (el.getRootNode() || {}).host) {
-            if (el === document.documentElement || el === document.body) break;
-            const style = getComputedStyle(el);
-            // A frame round the screen that lets touches through: what is in it counts.
-            if (style.pointerEvents !== 'none') solid = el;
-            if (!isHeld(el, style) || style.opacity === '0') continue;
-            const box = solid.getBoundingClientRect();
-            if (box.height < most) found = found === null ? box.top : Math.min(found, box.top);
-          }
-          // A part of it that reaches out over its top.
-          const own = found === null ? null : hit.getBoundingClientRect();
-          return own && own.height < most ? Math.min(found, own.top) : found;
-        };
-        const hitAt = (x, y) => {
-          let hit = document.elementFromPoint(x, y);
-          while (hit && hit.shadowRoot) {
-            const inner = hit.shadowRoot.elementFromPoint(x, y);
-            if (!inner || inner === hit) break;
-            hit = inner;
-          }
-          return hit;
-        };
-        let lift = 0;
-        // Bars may stand on bars.
-        for (let step = 0; step < 6; step++) {
-          let held = null, isSeen = false;
-          // A row every 2 px, and in turn a column every 8: neither a thin strip nor a narrow button fits between.
-          for (let y = top - gap + 0.5, row = 0; y < bottom + gap; y += 2, row++) {
-            for (let x = left - gap + 0.5 + row % 4 * 8; x < right + gap; x += 32) {
-              const hit = hitAt(x - x0, y - lift - y0);
-              if (!hit) continue;
-              isSeen = true;
-              if (!tops.has(hit)) tops.set(hit, topOf(hit));
-              const found = tops.get(hit);
-              if (found !== null) held = held === null ? found : Math.min(held, found);
-            }
-          }
-          // No point of it had an answer: it is not known to be free.
-          if (!isSeen) return lift || null;
-          if (held === null) return lift;
-          lift = Math.max(lift + 1, bottom - y0 - held + gap);
-          if (top - lift < middle) return -1;
-        }
-        return -1;
-        """
 
     /// Where the reader is, sideways too, and a watch for the reader's next move. `time` names this
     /// question: a newer one (in and straight out again) takes over.

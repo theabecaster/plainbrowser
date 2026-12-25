@@ -187,10 +187,16 @@ bars, the top bar and the skinny bar keep the button (`tabsButton`).
   "Duo inner screen: Safari's top bar": it would pull away from the page). Tabs, with the same
   predicate, is the way to the switcher there. It never opens search either.
 - **Pushing the address off its own edge hides the controls** (2026-12-24): down on a bottom bar, up on a
-  top bar's address, at Expanded only. One meaning on both, though up is the switcher at the bottom. Its
+  top bar's address. One meaning on both, though up is the switcher at the bottom. Its
   menu equal is More's Hide Controls, and it follows the same condition (`FramelessRules.mayHide`); where
   that says no, the page gives a few points and plays "nothing there". Past 24 pt or with a flick it goes
-  on when let go; short of that, turned back or cancelled, the bar returns (`FramelessRules.pushEnters`).
+  on when let go; short of that, turned back or cancelled, the bar returns (`FramelessPush`).
+- **The small pill and a top bar's slim band take that push too** (2026-12-25), on their own glass, and with their
+  tap nothing else: no sideways swipe, no swipe up, no hold. It counts from 24 pt, or from 70 % of the room between the
+  finger and the edge where that is less, never under 12 pt. Given up, the pill is the pill again and the band the band.
+- **A push has the bar and the strip for itself.** A finger on the page, a reveal, a resize or a fold takes them from
+  it. None begins while a snap moves the bar, or during a resize or a fold. With the bar hidden there is nothing to
+  push: a short scroll up brings it.
 
 ### A page covered by Messages: the bar belongs to the page (design lead, 2026-12-18; the outer screen: owner, 2026-12-22)
 
@@ -405,41 +411,14 @@ base URL, and that sets a boundary there"; docs/research/safari-duo-top.md).
 
 ### Frameless: the page alone (docs/research/frameless-plan.md)
 
-The icon (`FramelessRules.mayOffer`) comes up at the page's bottom trailing corner, above the bottom-edge
-strip, at the first real pause: the reader's own scroll took the bar away (or, on a page that still loads or is short, down to its small pill, and as far as
-hides it elsewhere), and then for 0.6 s there is no finger,
-no coasting and no zoom, and the page stays where it is. A zoom, or a page pulled past its end that springs back, is
-no reading. A page that moves by itself, also while it is asked for a place, starts the 0.6 s again, for 10 s at most; a touch, a navigation, another tab, a
-new size or anything over the page ends the wait.
-
-| The icon | Rule |
-|---|---|
-| How often | At the first pause of each new page. A reload or the same address again is a new page, unless the icon stood its whole time there already. Private tabs apart, until the private session ends. Not again on a page that was left frameless on by the edge (`FramelessOffers`) |
-| What it is | Until it was taken once, a pill: glyph and "Hide Controls". Then, and where the pill would take more than 60 % of the page's width, the circle |
-| How long | From when it can be seen, 6 s with its words, 4 s as the circle; never away from under a finger |
-| Goes at once | The page moved more than 10 pt, up, down or sideways, by the reader or by itself, or changed its zoom, the bar coming back, a sheet, another tab, a turn, a fold, leaving Plain. A tap on the page does nothing to it |
-| Again | Gone before it stood 2 s, it was not seen: the reader's next pause has it again, three times in all. Where the page moved it away by itself, that counts for nothing, and it comes again without a scroll, once for each pause |
-| Another tab in between | Changes nothing: what a page has used up stays with its tab until the next document |
-| Where | What scrolls with the page does not matter: links, buttons, frames, media. Above what the page holds in place at the bottom of the screen (a fixed or stuck bar, a chat's bubble, a banner), 8 pt clear of it; where that is above the screen's middle, not at this pause. Something held over 80 % of the screen's height is the page or a column of it, no bar. When the page does not say within 0.1 s, or knows of nothing there, the usual place |
-| Not there | Within the last screen of a page of three screens or more |
-
-It gives up (`FramelessIconRecord`, on this device). Passed over means that it stood its whole time, neither
-taken nor covered. After three in a row it comes once per site in a window, in all its tabs, until Plain is started
-again; after ten never again by itself. Taking it starts the count again.
-
-After Plain itself ended frameless for another site or a failed page, the icon comes back once
-by itself on the page that follows (after a failure: the same site's), above the bars, also where it has given up:
-the circle, for 4 s, in the same place. It waits until that page is ready and still for 0.6 s, not for a scroll. One more
-page ends it, and so does a page that does not come after all. It never counts as passed over.
-
-A page is ready once it has drawn something and is longer than the screen, whatever of it still loads.
-
-More's **Hide Controls** does the same at any time (`FramelessRules.mayHide`), once the sheet has gone. So
-does pushing the address off its own edge (§3). Both spend the site's icon.
+The way in is the push of the address off its own edge (§3), or More's **Hide Controls** at any time, once the sheet
+has gone (`FramelessRules.mayHide`): on a web page with nothing in the way. Not on Start, a page that has drawn nothing
+yet, a failed or crashed page, while Editing, in Find, with a field of the page in use, in the reader, under any surface
+of Plain's over the page, with a split or side pane, or with VoiceOver or Switch Control. A page is ready once it has
+drawn something and is longer than the screen, whatever of it still loads.
 
 | Control | Shows when | Hidden when |
 |---|---|---|
-| Hide Controls (the icon) | at a pause on a web page whose bar is Hidden, or read as far with the small pill, or 120 pt past a top bar's slim band | Start, a page that has drawn nothing yet, a failed or crashed page, Editing, Find, a field of the page in use, the reader, any surface of Plain's over the page, a split or side pane, VoiceOver or Switch Control |
 | The bars, the status items, the sidebar, the Duo's vertical bar | not frameless | frameless |
 | The hint, with its × | on each way in, as the frame leaves the screen, until it was up for 2 s and the bottom edge then brought the bars back | after that; the ×, the way out, or a scroll once it has had its time |
 | A thin load line at the top edge | a page of the same site loads while frameless | otherwise |

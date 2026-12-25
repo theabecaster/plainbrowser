@@ -780,29 +780,6 @@ final class TestServer: @unchecked Sendable {
                 "<p>Paragraph \($0). A browser shows pages, and Plain promises nothing extra: the page gets the screen, and the chrome steps aside while you read.</p>"
             }
             return ("200 OK", html("Plain Long Read", "<h1>Long Read</h1>" + paragraphs.joined()))
-        case "/frameless-chat":
-            // A site's own bar where Hide Controls would stand, in a frame round the whole screen, on a page
-            // that loads for a while.
-            let paragraphs = (1...80).map { "<p>Paragraph \($0). Something to read beside a button that is always there.</p>" }
-            return ("200 OK", styled("Chat", "x-chat{position:fixed;inset:0;pointer-events:none}"
-                + "x-chat button{position:absolute;left:12px;right:12px;bottom:12px;height:100px;background:#2a6;pointer-events:auto}",
-                "<h1>With a Chat</h1><x-chat><button aria-label=\"Chat\"></button></x-chat>" + paragraphs.joined() + "<img src=\"/slow-image\">"))
-        case "/frameless-narrow":
-            // One narrow button of the site's, held where Hide Controls would stand.
-            let paragraphs = (1...80).map { "<p>Paragraph \($0). Something to read beside one narrow button.</p>" }
-            return ("200 OK", styled("Narrow", "button{position:fixed;right:71px;bottom:60px;width:12px;height:16px;padding:0;border:0;background:#2a6}",
-                "<h1>One Narrow Button</h1><button aria-label=\"Narrow\"></button>" + paragraphs.joined()))
-        case "/frameless-shifts":
-            // It is busy as the icon asks it for a place, and then shifts, once.
-            let paragraphs = (1...80).map { "<p>Paragraph \($0). Something to read on a page that shifts as an ad comes in.</p>" }
-            let script = "let t,done;addEventListener('scroll',()=>{if(done)return;clearTimeout(t);t=setTimeout(()=>{done=1;"
-                + "const end=performance.now()+180;while(performance.now()<end);scrollBy(0,40)},520)})"
-            return ("200 OK", html("Shifts", "<h1>It Shifts</h1>" + paragraphs.joined() + "<script>" + script + "</script>"))
-        case "/frameless-moves":
-            // All links. Four seconds after the reader stopped, once the icon was seen, it scrolls on by itself, once.
-            let paragraphs = (1...80).map { "<p><a href=\"/b\">Paragraph \($0). Something to read on a page that moves by itself.</a></p>" }
-            let script = "let t,done;addEventListener('scroll',()=>{if(done)return;clearTimeout(t);t=setTimeout(()=>{done=1;scrollBy(0,120)},4000)})"
-            return ("200 OK", html("Moves", "<h1>It Moves</h1>" + paragraphs.joined() + "<script>" + script + "</script>"))
         case "/frameless", "/frameless-greedy", "/frameless-asks-late", "/frameless-fields":
             // A long page with everything that must end frameless mode in reach (FramelessTests), and a
             // count of the taps the page got. The greedy one takes every touch once it is scrolled; the late one

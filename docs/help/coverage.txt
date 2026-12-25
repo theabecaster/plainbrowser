@@ -237,7 +237,6 @@ control Add Friends | A commenter's username = site-comments, add-friends
 control Add Friends | A commenter's card's button = add-friends
 control Add Friends | A commenter's card's ••• = block-report
 control Add Friends | Share Plain = about-plain
-control Frameless: the page alone | Hide Controls = hide-controls
 control Frameless: the page alone | The bars, the status items, the sidebar, the Duo's vertical = hide-controls
 control Frameless: the page alone | The hint, with its × = hide-controls
 control Frameless: the page alone | A thin load line at the top edge - how it looks or moves, not something a person asks about

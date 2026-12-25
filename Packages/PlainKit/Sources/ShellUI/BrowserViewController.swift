@@ -447,8 +447,6 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // Which private sites were told a feature is off ends with the private session.
         session.privateSessionDidEnd = { [weak self] in
             self?.engineUI.privateAccessNotices = SystemAccessNoticeMemory()
-            self?.framelessUI.offers.privateSessionEnded()
-            self?.framelessUI.owed.drop()
         }
         session.summaries.onAvailabilityChange = { [weak self] in self?.summaryAvailabilityChanged() }
         wireListen()
@@ -461,12 +459,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             if let self, tab === currentTab { framelessFieldFocus(focused) }
         }
         session.pool.onPageArriving = { [weak self] tab, url, committed in
-            guard let self else { return }
-            if tab === currentTab { framelessPageArriving(url, committed: committed) }
-            if committed { tab.framelessPage = FramelessOffers.Page() }
-        }
-        session.pool.onPageNotArriving = { [weak self] tab in
-            if let self, tab === currentTab { framelessUI.owed.documentIsNotComing() }
+            if let self, tab === currentTab { framelessPageArriving(url, committed: committed) }
         }
         session.pool.onPageLost = { [weak self] tab in
             if let self, tab === currentTab { framelessPageLost() }
@@ -1111,7 +1104,6 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     override public func present(_ viewController: UIViewController, animated: Bool, completion: (() -> Void)? = nil) {
         hideDarkPagesSuggestion()
         // Frameless stays under it, as the page does.
-        withdrawFramelessButton()
         stopReadingFramelessHint()
         #if DEBUG
         FramelessWatch.begin(over: self)
@@ -1946,8 +1938,6 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
     /// Where the bar rests, or where it is on its way to.
     var chromeRest: ChromeRest { collapse.rest }
-    /// The bar rests as its small pill, and the page was read as far as hides it where it may hide.
-    var hasReadPastPill: Bool { collapse.rest == .pill && collapse.hasReadPastPill }
 
     /// Frameless takes the chrome over: what a drag or a load left waiting for the bar is dropped.
     func dropPendingChromeMoves() {
@@ -2173,7 +2163,6 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         applyPendingInset()
         cancelCrossfade()
         collapse.head(to: rest)
-        if rest == .expanded { framelessBarCameBack() }
         // The edge takes taps only while the bar rests hidden.
         revealEdge.isUserInteractionEnabled = false
     }
@@ -2266,11 +2255,6 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         scrollView.followObscuredSides(of: webView.obscuredContentInsets)
     }
 
-    /// A zoom that leaves the offset alone scrolls nothing.
-    public func scrollViewDidZoom(_ scrollView: UIScrollView) {
-        if scrollView === pageScrollView, !framelessUI.ownsChrome { framelessPageMoved(scrollView) }
-    }
-
     public func scrollViewDidScroll(_ scrollView: UIScrollView) {
         // The whole step on the page on screen, the top bar's band and strip included.
         let signposter = Signposts.signposter
@@ -2339,7 +2323,6 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         if framelessUI.ownsChrome { return framelessPageScrolledUnderIt() }
         // Pushed by a finger, the bar and its strip are that finger's.
         guard !framelessUI.isPushed else { return }
-        framelessPageMoved(scrollView)
         // Only the user's scrolling moves the bar: a page's own scroll, a zoom or the rise at the
         // end (`applyPendingInset`) leave it alone.
         guard tracking || scrollView.isDecelerating else { return }
@@ -2373,7 +2356,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         case .reveal:
             revealChrome(offset <= top ? .pageTop : offset >= pageEnd(scrollView) ? .pageEnd : .scrollUp)
         }
-        framelessPageScrolled(by: offset - (last?.offsetY ?? offset))
+        if offset != last?.offsetY { framelessPageScrolled() }
     }
 
     /// Ends hold `generation` of `scrollView`'s page at its top (`PageScrollMark.holdsTop`) after
@@ -2514,13 +2497,11 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         }
         guard !decelerate else { return }
         applyPendingInset()
-        framelessPageRested()
     }
 
     public func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
         guard scrollView === pageScrollView else { return }
         applyPendingInset()
-        framelessPageRested()
     }
 
     public func scrollViewDidScrollToTop(_ scrollView: UIScrollView) {

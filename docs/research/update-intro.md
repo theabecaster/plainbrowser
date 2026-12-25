@@ -30,15 +30,15 @@ doc for its slides, eligibility and strings. Instances:
 ### Frameless (`frameless-2026-12`, sequence 4)
 
 One informational slide, closed by Done: the headline, a small page that does it, one line. For everyone who
-finished the intro before it; it waits while VoiceOver or Switch Control runs, where the icon never comes
-up. Words approved by the owner, 2026-12-24.
+finished the intro before it; it waits while VoiceOver or Switch Control runs, where nothing hides the
+controls. Words approved by the owner, 2026-12-24.
 
 | Where | English | Spanish |
 |---|---|---|
 | Headline | Just the *page* | Solo la *página* |
 | Line | Push the address bar off the screen, or tap Hide Controls in More: the clock and every control go away. Tap the bottom edge to bring them back. | Empuja la barra de direcciones fuera de la pantalla, o toca Ocultar controles en Más: se van la hora y todos los controles. Toca el borde inferior para que vuelvan. |
 
-The picture (`FramelessDemo`) is the page with its clock and bar: the icon comes up and is pressed, the frame
+The picture (`FramelessDemo`) is the page with its clock and bar: a finger pushes the bar off its edge, the frame
 opens and only the page is left, a tap on the bottom edge brings the rest back, it rests and begins again
 (owner, 2026-12-24). The app's own frame, glyphs and paper; lines for text. It runs only while on screen and
 Plain is in front. Reduce Motion: the page alone, still.

@@ -21374,27 +21374,18 @@ item was read, and a video over about eight minutes was prepared for minutes and
 - **The order.** Owner, 2026-12-23: a floating icon "at the appropriate time"; pressed, "ALL UI that isn't
   the website goes away". No setting and no off switch. The rules are in docs/state-rules.md ("Frameless"),
   the plan and what was built otherwise in docs/research/frameless-plan.md.
-- **The icon comes at a pause, with its words** (owner, 2026-12-25: it "goes away too quick, I can barely get to
-  figure out what that is"; it should "be there when you need it and not there when it would be in the way"). It
-  used to come with the bar's going, in the middle of a scroll, for 2.5 s. Now it waits until the page has rested
-  0.6 s, says what it is until it was taken once, stands 6 s (4 s as the circle) and goes with the next scroll. A tap on
-  the page leaves it: a tap is no sign that it is in the way.
-- **It always finds a place** (owner, 2026-12-25, on real pages: it "never shows"). It used to stay away from
-  every link, button and frame, and on real pages one of them is nearly always in that corner. What scrolls with
-  the page is not in its way: it goes with the first scroll. It stands above what the page holds in place at the
-  bottom, on the same side, and at the usual place when the page does not say in time.
+- **The push is the way in, and no button floats over the page** (owner, 2026-12-25: "there should be a gesture to
+  activate it, not a button"). The builds before had a round icon that came up at a pause in reading. It took four
+  rounds of rules (when, where, how often, after how many refusals) and was either in the way or not found; people
+  dislike a button over what they read (docs/research/frameless-voices.md). The push is always there, on the thing it
+  moves, and a page left frameless can be made so again at once, as often as wanted.
 - **A page is ready once it can be read,** not when the last of its ads has loaded: some never end. The same
   for More's Hide Controls and the push.
-- **No guessing** from how often the bar comes and goes, and no list of sites kept: a rule the person
-  cannot see looks like chance.
-- **The icon is rare, and More always has it** (owner, 2026-12-24: the icon "never goes away"). Every load
-  used to give it two new showings of 4 s. Then it came once per site and three times in all, and nobody could
-  find it. Now it comes once on each new page, for everybody; passed over three times in a row, once per site;
-  after ten, never by itself (2026-12-25). Kept on the device and not with the account: it says only whether a
-  hint is still offered.
 - **A push of the address is the quick way in** (2026-12-24): off its own edge, down at the bottom and up at
   the top. It starts on the bar and not on the screen's edge, where the system's swipes and misfires are.
-  The bar follows the finger and the paper starts at the release. No second gesture for a hidden bar: a
+  The bar follows the finger and the paper starts at the release. The small pill and the slim band take it too
+  (2026-12-25), from where they stand and back to there: a push that only worked on the whole bar would fail
+  while reading, which is when it is wanted. No second gesture for a hidden bar: a
   hold or a double tap on the bottom edge would do the opposite of the tap there.
 - **One way back by touch:** a tap on the bottom 44 pt, read on the browser's root view, so no page can hold
   it back. No pull from the top: that edge is the system's.
@@ -21419,7 +21410,7 @@ item was read, and a video over about eight minutes was prepared for minutes and
 - **A field, a question and the reader are an aside, not an end** (2026-12-24): the person chose the page
   alone, and typing one word did not change that. No paper on the way: it marks a choice of theirs, and
   this is Plain stepping aside. Anyone who touches the bars wants them, so they stay. A page that failed or
-  crashed is an end, with no memory of it: the icon may come once when the site is back.
+  crashed is an end, with no memory of it.
 - **A fold keeps the page alone** (2026-12-24). The person chose the page, not the screen it was on. The new
   screen's bar is held away from its first layout, and comes back as that screen's own. A fold in the middle
   of a motion lands it, takes back a push, and leaves a field, a question or the reader with the new bars.
@@ -21437,9 +21428,8 @@ item was read, and a video over about eight minutes was prepared for minutes and
 - **No picture of a page outlives its tab.** The motion's pictures go before another tab or mode shows, and
   none is made under the private shield.
 - **Update intro and Help.** The owner ordered the intro (2026-12-23) and approved every word
-  (2026-12-24): `frameless-2026-12`, sequence 4, one slide. It shows the push, which is always there, and not the
-  icon, which comes by itself and may not (2026-12-24, later). It waits while VoiceOver or
-  Switch Control runs, where the icon never comes up.
+  (2026-12-24): `frameless-2026-12`, sequence 4, one slide. It shows the push. It waits while VoiceOver or
+  Switch Control runs, where nothing hides the controls.
 
 ## Frameless: the frame opens (2026-12-24, frameless-motion)
 

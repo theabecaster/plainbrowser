@@ -147,8 +147,6 @@ public final class WebViewPool {
     /// The tab's page is about to be the one at `url`: its answer is in, after every redirect, or it
     /// commits (true). Called before anything of it is drawn.
     public var onPageArriving: ((Tab, URL?, Bool) -> Void)?
-    /// The page that was arriving is not: its load failed or was cancelled before it committed, or a new one began.
-    public var onPageNotArriving: ((Tab) -> Void)?
     /// The process that draws the tab's page ended. Called before the pool loads the page again.
     public var onPageLost: ((Tab) -> Void)?
     /// False without the web-browser entitlement (Plain Dev: Apple granted it to the TestFlight

@@ -44,7 +44,7 @@ nonisolated final class FrameFoldPaper: @unchecked Sendable {
 }
 
 /// What every frame needs that no window and no look changes: two pipelines and the grid. Made
-/// off the main thread as the icon first shows, from the parts the splash and the Passport card share
+/// off the main thread for the first push, from the parts the splash and the Passport card share
 /// (`PaperMetal`).
 ///
 /// `@unchecked Sendable`: `let`s set in `init`; Metal's objects are thread-safe.
@@ -140,8 +140,8 @@ nonisolated final class FrameFoldKit: @unchecked Sendable {
     private static let shared = Mutex<FrameFoldKit?>(nil)
     static let logger = Logger(subsystem: "dev.abrahamgonzalez.plainbrowser", category: "frameless")
 
-    /// The paper of `look`, made off the main thread, ahead of the page's own idle work: the
-    /// icon is on screen, and a tap may be a second away. Nil where there is no Metal.
+    /// The paper of `look`, made off the main thread, ahead of the page's own idle work: a
+    /// finger is on the bar or the edge, and lets go in a moment. Nil where there is no Metal.
     static func load(_ look: FrameFoldLook) async -> FrameFoldPaper? {
         await withCheckedContinuation { done in
             DispatchQueue.global(qos: .userInitiated).async {

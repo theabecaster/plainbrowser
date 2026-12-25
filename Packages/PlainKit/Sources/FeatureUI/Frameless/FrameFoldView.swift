@@ -52,7 +52,7 @@ public final class FrameFoldView: UIView, PaperFigure {
 
     // MARK: Ready
 
-    /// The icon shows: the paper is made, off the main thread. Cheap to repeat.
+    /// The way in or back is near: the paper is made, off the main thread. Cheap to repeat.
     public func prepare(private isPrivate: Bool) {
         guard Motion.playsPaper else { return }
         let look = FrameFoldLook(
@@ -71,8 +71,8 @@ public final class FrameFoldView: UIView, PaperFigure {
         }
     }
 
-    /// A finger is down on the icon, or on the way back: the renderer and the haptics' engine wake, and
-    /// on the way in the sides slide in from the window's edges, so the tap finds the frame there. Ends
+    /// A finger is down on the way back: the renderer and the haptics' engine wake, and
+    /// the sides slide in from the window's edges, so the tap finds the frame there. Ends
     /// with `move` or `hold`, or `pressCancelled` if it was no tap: the sides slide out again.
     public func pressBegan() {
         guard Motion.playsPaper, window != nil, !isMoving else { return }
@@ -118,7 +118,7 @@ public final class FrameFoldView: UIView, PaperFigure {
         return move
     }
 
-    /// The icon went without a tap, or the way back is over: what `prepare` made goes (256 KB; the
+    /// The push was given up, or the way back is over: what `prepare` made goes (256 KB; the
     /// pipelines stay, as the splash's and the Passport's do).
     public func discard() {
         warming?.cancel()

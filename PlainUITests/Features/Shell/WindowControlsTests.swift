@@ -216,7 +216,7 @@ final class IPadWindowSizeTests: XCTestCase {
     /// window's width with the address in its middle, and the strip's tabs start at its edge. The status
     /// bar's strip down the side (`UIView.occlusions`) took 32 pt from one end; turned over and back, a
     /// window's bar went under its controls.
-    func testAWideBarWithTheIPadOnItsSide() throws {
+    func testABarAcrossAWideWindowOnItsSide() throws {
         addTeardownBlock { @MainActor in XCUIDevice.shared.orientation = .portrait }
         try skipUnlessIPad()
         server = try startTestServer()
@@ -245,8 +245,9 @@ final class IPadWindowSizeTests: XCTestCase {
     }
 
     /// Made narrow with the iPad on its side (wide-ipad, 2026-12-25): the page changes from desktop to
-    /// mobile with a reload, which left it 42 pt down, its heading under the window controls.
-    func testNarrowedWithTheIPadOnItsSide() throws {
+    /// mobile with a reload, which left it 42 pt down, its heading under the window controls. Seen from a
+    /// window that fills the screen, so this and the one above go first by name, while it does.
+    func testAPageMadeNarrowOnItsSide() throws {
         try XCTSkipIf(isMatrixWindowRow, "the row holds its window's size")
         let app = try launch()
         addTeardownBlock { @MainActor in

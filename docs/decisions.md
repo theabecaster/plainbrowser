@@ -21643,8 +21643,9 @@ default-browser offer when Plain is the default".
 - **A page made narrow kept its heading under the window controls (wide-ipad).** Not an inset: they
   were right (53 pt). A full-size window made narrow turns its page from desktop to mobile with a
   reload (`WebViewPool+ContentMode`), and a page read at its top got nothing back, on the belief that
-  a reload starts there. WebKit's came back 42 pt down in most runs. `finishSwitch` now puts such a
-  page at its top when it is left within the top inset. A page that scrolled itself farther, or that the
+  a reload starts there. WebKit's came back 42 pt down in most runs, a few
+  milliseconds after the load's end. Two frames on, `finishSwitch` now
+  puts such a page at its top when it is left about the top inset's height from it. A page that scrolled itself farther, or that the
   reader scrolled before the reload, is left alone. On an iPad only: iPhones and the Duo do not make
   this switch by themselves.
 - **Since when.** The menu: since "Large text on the Duo" (2026-12-21), so 1.0 has it; the tag
@@ -21655,4 +21656,4 @@ default-browser offer when Plain is the default".
   touch. Apple's Settings shrinks the same way. Plain's bar ends 10 pt above that edge, so there the
   swipe up works from the upper half of the address and not from its lower half. Left as it is.
 - Tests: `IPadWindowSizeTests/testTheMenuAndTheSwitcherWithTheIPadOnItsSide`,
-  `testAWideBarWithTheIPadOnItsSide` and `testNarrowedWithTheIPadOnItsSide`, `WindowControlsRuleTests`.
+  `testABarAcrossAWideWindowOnItsSide` and `testAPageMadeNarrowOnItsSide`, `WindowControlsRuleTests`.

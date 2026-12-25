@@ -478,12 +478,18 @@ extension WebViewPool {
                         done(())
                     }
                 }
-            } else if change.wasAtTop, webView.traitCollection.userInterfaceIdiom == .pad, !scrollView.isTracking {
+            } else if change.wasAtTop, webView.traitCollection.userInterfaceIdiom == .pad {
                 // WebKit's reload does not always come back to the top: a full-size iPad window made
-                // narrow came back 42 pt down, its heading under the window controls (wide-ipad, 2026-12-25).
-                // Only within the top inset: farther down, the page scrolled itself.
-                let top = -scrollView.adjustedContentInset.top
-                if scrollView.contentOffset.y > top + 0.5, scrollView.contentOffset.y < 0 { scrollView.contentOffset.y = top }
+                // narrow came back 42 pt down, its heading under the window controls (wide-ipad,
+                // 2026-12-25). It moves the page a few milliseconds after the load's end, so two frames on.
+                _ = await withWebKitTimeout(fallback: ()) { done in
+                    webView.callAsyncJavaScript(ContentModeScripts.twoFrames, in: nil, in: UserScripts.world) { _ in done(()) }
+                }
+                // Only about the top inset's height (up to 52 pt was seen): farther down, the page scrolled itself.
+                let top = -scrollView.adjustedContentInset.top, offset = scrollView.contentOffset.y
+                if slot.contentMode.running === change, !change.userScrolled, !scrollView.isTracking, offset > top + 0.5, offset < -top {
+                    scrollView.contentOffset.y = top
+                }
             }
         }
         guard slot.contentMode.running === change else { return }

@@ -128,9 +128,9 @@ extension DefaultBrowserStatusTests {
         #expect(ask(phone, date(12, 1, 9)) == nil)
     }
 
-    // MARK: Stops for good
+    // MARK: While Plain is the default
 
-    @Test func neverAgainOnceTheDefaultHoweverItIsLearned() async {
+    @Test func noAskWhilePlainIsTheDefaultHoweverItIsLearned() async {
         let web = URL(string: "https://example.com")!
         let linked = phone()
         #expect(DefaultBrowserStatus.recordLinkFromAnotherApp(
@@ -140,11 +140,167 @@ extension DefaultBrowserStatusTests {
         let back = date(3, 2, 10)
         #expect(await DefaultBrowserStatus.refreshIfDue(asking: true, now: { back }, defaults: answered) { .isDefault })
         for phone in [linked, answered] {
-            // Another browser is picked later.
-            DefaultBrowserStatus.record(.notDefault, now: date(4, 1, 9), defaults: phone)
             #expect(ask(phone, date(4, 2, 9)) == nil)
             #expect(ask(phone, date(9, 2, 9)) == nil)
         }
+    }
+
+    // MARK: Another browser is picked
+
+    /// A return to Plain at `now`, with what the system would answer. Returns whether it was asked.
+    @discardableResult
+    private func open(_ phone: UserDefaults, _ now: Date, system: DefaultBrowserStatus.Reading) async -> Bool {
+        let asking = DefaultBrowserPrompts.asksSystem(now: now, arguments: [], defaults: phone, entitled: true)
+        return await DefaultBrowserStatus.refreshIfDue(asking: asking, now: { now }, defaults: phone) { system }
+    }
+
+    private func link(_ phone: UserDefaults, _ now: Date) {
+        DefaultBrowserStatus.recordLinkFromAnotherApp(
+            [URL(string: "https://example.com")!], now: now, arguments: [], defaults: phone, entitled: true, onMac: false)
+    }
+
+    private func settingsRow(_ phone: UserDefaults) -> Bool {
+        DefaultBrowserPrompts.showsSettingsRow(arguments: [], defaults: phone, entitled: true)
+    }
+
+    /// Set up in the intro (the system asked twice: after the splash and on the return from Settings).
+    private func phoneWithPlainAsDefault() async -> UserDefaults {
+        let phone = phone(status: nil)
+        #expect(await open(phone, date(3, 1, 21), system: .notDefault))
+        let trip = DefaultBrowserStatus.beginIntroTrip(now: date(3, 1, 21, 30), defaults: phone)
+        let back = date(3, 1, 21, 31)
+        #expect(await DefaultBrowserStatus.answer(to: trip, asking: true, now: { back }, defaults: phone) { .isDefault } == .isDefault)
+        return phone
+    }
+
+    @Test func pickingAnotherBrowserIsNoticedAndAskedAboutFromTheNextDay() async {
+        let phone = await phoneWithPlainAsDefault()
+        link(phone, date(3, 4, 12))
+        #expect(!(await open(phone, date(3, 9, 11), system: .notDefault)), "a link proved it less than 5 days ago")
+        #expect(!settingsRow(phone))
+        #expect(await open(phone, date(3, 9, 12), system: .notDefault))
+        #expect(settingsRow(phone), "Settings has its row at once")
+        #expect(ask(phone, date(3, 9, 23, 59)) == nil, "not on the day it was noticed")
+        #expect(ask(phone, date(3, 10, 0)) == .first)
+        DefaultBrowserPrompts.endAsk(.first, now: date(3, 10, 9), defaults: phone)
+        #expect(ask(phone, date(3, 23, 23)) == nil)
+        #expect(ask(phone, date(3, 24, 0)) == .last)
+        DefaultBrowserPrompts.endAsk(.last, now: date(3, 24, 9), defaults: phone)
+        #expect(ask(phone, date(12, 1, 9)) == nil, "closed twice: left alone")
+        #expect(!(await open(phone, date(12, 1, 9), system: .notDefault)), "nor is the system asked")
+        #expect(settingsRow(phone))
+    }
+
+    @Test func aRefusedCheckShowsNothing() async {
+        for refusal in [DefaultBrowserStatus.Reading.unavailable, .rateLimited(retry: date(5, 1, 9))] {
+            let phone = await phoneWithPlainAsDefault()
+            #expect(await open(phone, date(3, 7, 9), system: refusal))
+            #expect(ask(phone, date(3, 9, 9)) == nil)
+            #expect(!settingsRow(phone))
+            #expect(DefaultBrowserStatus.answers(since: date(1, 1, 0), defaults: phone).count == 2, "a refusal is no answer")
+        }
+    }
+
+    /// A link proves the default, but the system's own "not before" date stands.
+    @Test func aLinkKeepsTheSystemsRetryDate() async {
+        let phone = await phoneWithPlainAsDefault()
+        await open(phone, date(3, 7, 9), system: .rateLimited(retry: date(5, 1, 9)))
+        link(phone, date(3, 8, 9))
+        #expect(!(await open(phone, date(4, 30, 9), system: .notDefault)))
+        #expect(await open(phone, date(5, 1, 9), system: .notDefault))
+        #expect(ask(phone, date(5, 2, 9)) == .first)
+    }
+
+    /// Links that keep coming cost nothing; a silence the system calls normal makes the next one longer.
+    @Test func linksRenewTheProofAndAQuietPersonIsAskedAboutLess() async {
+        let phone = await phoneWithPlainAsDefault()
+        for day in stride(from: 4, through: 28, by: 4) {
+            #expect(!(await open(phone, date(3, day, 9), system: .notDefault)))
+            link(phone, date(3, day, 10))
+        }
+        #expect(DefaultBrowserStatus.answers(since: date(1, 1, 0), defaults: phone).count == 2)
+        #expect(await open(phone, date(4, 2, 10), system: .isDefault))
+        link(phone, date(4, 3, 9))
+        // Three answers this year: one stays for a return from Settings.
+        #expect(!(await open(phone, date(6, 1, 9), system: .isDefault)))
+
+        // Known by a link alone, with the year's answers left: 5 days, then 30.
+        let quiet = self.phone(status: nil)
+        link(quiet, date(3, 2, 9))
+        #expect(DefaultBrowserStatus.answers(since: date(1, 1, 0), defaults: quiet).isEmpty, "a link is no answer of the system's")
+        #expect(await open(quiet, date(3, 7, 9), system: .isDefault))
+        link(quiet, date(3, 8, 9))
+        #expect(!(await open(quiet, date(4, 7, 8), system: .isDefault)))
+        #expect(await open(quiet, date(4, 7, 10), system: .notDefault))
+        #expect(ask(quiet, date(4, 8, 9)) == .first)
+    }
+
+    /// Opened every day for a year, switching back and forth: never more than four answers, and
+    /// never more than two rounds of asks.
+    @Test func switchingBackAndForthEndsTheRoundsAndKeepsTheBudget() async {
+        let phone = await phoneWithPlainAsDefault()
+        var now = date(3, 2, 9)
+        for day in 0..<360 {
+            if day % 20 == 0 { link(phone, now) }
+            await open(phone, now, system: .notDefault)
+            now = calendar.date(byAdding: .day, value: 1, to: now)!
+        }
+        #expect(DefaultBrowserStatus.answers(since: date(3, 1, 0), defaults: phone).count == 4)
+        #expect(DefaultBrowserAsks.load(now: now, defaults: phone, calendar: calendar).switchRounds == 2)
+        // The next years: noticed for Settings' row, and no third round.
+        for _ in 0..<2 {
+            now = calendar.date(byAdding: .day, value: 400, to: now)!
+            link(phone, now)
+            now = calendar.date(byAdding: .day, value: 6, to: now)!
+            #expect(await open(phone, now, system: .notDefault))
+            #expect(settingsRow(phone))
+            #expect(ask(phone, now.addingTimeInterval(3 * 86_400)) == nil)
+        }
+    }
+
+    /// Settings opened with no answer left to spend: Plain may be the default now, so no last ask.
+    @Test func aTripNobodyCanAnswerEndsTheAsks() {
+        let phone = phone()
+        DefaultBrowserPrompts.endAsk(.first, unanswerable: true, now: date(3, 2, 9), defaults: phone)
+        #expect(ask(phone, date(3, 30, 9)) == nil)
+    }
+
+    @Test func aTripTheSystemRefusedToAnswerHoldsTheLastAsk() async {
+        let phone = phone()
+        let trip = DefaultBrowserStatus.beginAskTrip(now: date(3, 2, 9), defaults: phone)
+        DefaultBrowserPrompts.endAsk(.first, now: date(3, 2, 9), defaults: phone)
+        let back = date(3, 2, 10), retry = date(4, 1, 9)
+        #expect(await DefaultBrowserStatus.answer(to: trip, asking: true, now: { back }, defaults: phone) { .rateLimited(retry: retry) } == .unknown)
+        #expect(ask(phone, date(3, 20, 9)) == nil)
+        #expect(await open(phone, retry, system: .notDefault))
+        #expect(ask(phone, date(4, 1, 10)) == .last)
+    }
+
+    /// What builds up to 1.0 left behind: "is the default", the asks over, and no date since.
+    @Test(arguments: [0, 1, 2]) func aPhoneStuckOnAnOlderBuildRecovers(ended: Int) async {
+        let phone = phone(status: .isDefault)
+        phone.set(true, forKey: DefaultBrowserAsks.overKey)
+        phone.set(ended, forKey: DefaultBrowserAsks.endedKey)
+        #expect(await open(phone, date(3, 12, 9), system: .notDefault), "asked at the first opening after the update")
+        #expect(settingsRow(phone))
+        #expect(ask(phone, date(3, 12, 10)) == nil)
+        #expect(ask(phone, date(3, 13, 9)) == .first)
+    }
+
+    /// The same, on a phone from before the asks were counted.
+    @Test func aPhoneStuckBeforeTheAsksRecovers() async {
+        let phone = phone(status: .isDefault)
+        phone.set(true, forKey: DefaultBrowserAsks.overKey)
+        #expect(await open(phone, date(3, 12, 9), system: .notDefault))
+        #expect(ask(phone, date(3, 13, 9)) == .first)
+    }
+
+    @Test func asksThatEndedOnAnOlderBuildStayEnded() async {
+        let phone = phone(status: .notDefault)
+        phone.set(true, forKey: DefaultBrowserAsks.overKey)
+        phone.set(2, forKey: DefaultBrowserAsks.endedKey)
+        #expect(!(await open(phone, date(9, 1, 9), system: .notDefault)))
+        #expect(ask(phone, date(9, 2, 9)) == nil)
     }
 
     // MARK: Phones from before the asks
@@ -161,11 +317,11 @@ extension DefaultBrowserStatusTests {
         #expect(ask(phone, date(3, 24, 0)) == .last)
     }
 
-    @Test func aCardRetiredByTheDefaultStaysRetired() {
+    @Test func aCardRetiredByTheDefaultStaysRetiredWhileItIs() async {
         let phone = phone(status: .isDefault)
         phone.set(true, forKey: DefaultBrowserAsks.overKey)
         #expect(ask(phone, date(3, 9, 9)) == nil)
-        DefaultBrowserStatus.record(.notDefault, now: date(3, 10, 9), defaults: phone)
+        #expect(await open(phone, date(3, 10, 9), system: .isDefault))
         #expect(ask(phone, date(5, 9, 9)) == nil)
     }
 
@@ -194,6 +350,13 @@ extension DefaultBrowserStatusTests {
         #expect(ask(ended, date(3, 5, 9)) == nil)
         #expect(ask(ended, date(3, 18, 9)) == nil)
         #expect(ask(ended, date(3, 19, 9)) == .last)
+    }
+
+    @Test func aClockSetBackDoesNotHideASwitch() async {
+        let phone = phone(status: nil)
+        link(phone, date(11, 1, 9))
+        #expect(await open(phone, date(3, 5, 9), system: .notDefault), "a proof from the future proves nothing")
+        #expect(ask(phone, date(3, 6, 9)) == .first)
     }
 }
 }

@@ -250,8 +250,6 @@ nonisolated final class SplashLayer: @unchecked Sendable {
         layer.frame = CGRect(origin: .zero, size: layout.size)
         layer.drawableSize = CGSize(width: (layout.size.width * layout.scale).rounded(), height: (layout.size.height * layout.scale).rounded())
         layer.maximumDrawableCount = 3
-        // The first frame shows with the main thread's transaction (`presentFirstFrame`).
-        layer.presentsWithTransaction = true
         held = .passRetained(layer)
     }
 
@@ -263,9 +261,12 @@ nonisolated final class SplashLayer: @unchecked Sendable {
 
 /// Draws the dive into a `CAMetalLayer` from its own thread, clocked by a `CAMetalDisplayLink`,
 /// so main-thread work while the app starts underneath can't stall it. `make` draws the still
-/// first frame off the main thread; the main thread presents it in the transaction that hides
-/// the Core Animation splash (`presentFirstFrame`), so the swap is atomic; `start()` then hands
-/// over to the render thread.
+/// first frame off the main thread and waits for the GPU to finish it; the main thread presents it once
+/// the layer lies over the Core Animation splash (`presentFirstFrame`), which stays under it until the
+/// dive; `start()` then hands over to the render thread.
+///
+/// The layer never presents with a transaction: a frame presented so could be lost when the layer changed
+/// to presenting on its own, and it was empty until the next one.
 ///
 /// `@unchecked Sendable`: one thread at a time owns the Metal state: the builder in `make`, the
 /// main thread until `start()`, the render thread after it. `cancelled` is atomic and `stats`
@@ -278,16 +279,18 @@ nonisolated final class SplashRenderer: NSObject, CAMetalDisplayLinkDelegate, @u
     private let timeline: SplashTimeline
     private let mesh: MTLBuffer
     /// The dive's start on `CACurrentMediaTime()`'s clock, the base of the Core Animation `beginTime`s.
-    private let t0: CFTimeInterval
+    let t0: CFTimeInterval
     /// Debug slow motion: 1 is normal speed.
     /// False on a first run: it draws the fold and rests on the landed mark.
-    private let dives: Bool
+    let dives: Bool
     private let slow: Double
     /// The corner folds first (`SplashFold`), ending `SplashFold.settle` before the dive's start.
     /// Nil when this renderer draws the dive alone.
     private let fold: SplashFoldKit?
     /// Whether it draws the fold before the dive.
     var folds: Bool { fold != nil }
+    /// This thread has drawn a frame of its own.
+    private var drew = false
     /// The landed fold's still frame is drawn: nothing more until the dive.
     private var landed = false
     private let onLanded: (@Sendable () -> Void)?
@@ -357,14 +360,17 @@ nonisolated final class SplashRenderer: NSObject, CAMetalDisplayLinkDelegate, @u
         }
         // Committed only while still wanted, and the splash's end waits for this to finish.
         guard wanted.whileSet({ cb.commit() }) else { throw SplashError(description: "not wanted any more") }
-        cb.waitUntilScheduled()
+        // Finished, not only on its way: a renderer that can be chosen has its picture ready, well before
+        // the still splash under it goes. A GPU too slow for that leaves the splash to Core Animation.
+        cb.waitUntilCompleted()
+        guard cb.status == .completed else { throw SplashError(description: "no first frame") }
         r.firstDrawable = drawable
         let spent = CACurrentMediaTime() - begin
         r.stats.withLock { $0.firstFrame = spent }
         return r
     }
 
-    /// Shows the first frame with the caller's `CATransaction`. Main thread, before `start()`.
+    /// Shows the first frame. Main thread, once the layer is on its way to the screen, before `start()`.
     @MainActor
     func presentFirstFrame() {
         firstDrawable?.present()
@@ -377,10 +383,9 @@ nonisolated final class SplashRenderer: NSObject, CAMetalDisplayLinkDelegate, @u
     }
 
     /// Hands the renderer to its own thread, which draws every later frame and then frees everything.
-    /// Call after committing the transaction that presented the first frame.
+    /// Call after `presentFirstFrame`.
     @MainActor
     func start() {
-        layer.presentsWithTransaction = false
         let thread = Thread { [self] in self.renderLoop() }
         thread.name = "PlainSplash"
         thread.qualityOfService = .userInteractive
@@ -400,7 +405,15 @@ nonisolated final class SplashRenderer: NSObject, CAMetalDisplayLinkDelegate, @u
         }
     }
 
+    #if DEBUG
+    /// Tests only: the render thread wakes this much late.
+    var lag: CFTimeInterval = 0
+    #endif
+
     private func renderLoop() {
+        #if DEBUG
+        if lag > 0 { Thread.sleep(forTimeInterval: lag) }
+        #endif
         let link = CAMetalDisplayLink(metalLayer: layer)
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
         link.delegate = self
@@ -432,17 +445,20 @@ nonisolated final class SplashRenderer: NSObject, CAMetalDisplayLinkDelegate, @u
     func metalDisplayLink(_ link: CAMetalDisplayLink, needsUpdate update: CAMetalDisplayLink.Update) {
         // Cancelled: stop without drawing.
         guard running, !cancelled.load(ordering: .relaxed) else { return finish() }
-        let t = (update.targetPresentationTimestamp - t0) / slow
-        // The first run: the landed mark stays as it is until the intro has it.
-        guard dives || t < 0 else { return }
+        var t = (update.targetPresentationTimestamp - t0) / slow
+        // The first run: the landed mark stays as it is until the intro has it. Started too late for
+        // the fold, it still draws the mark landed, which is what the intro takes over.
+        if !dives { t = min(t, -0.001) }
         let done = t >= SplashTimeline.duration
-        // Until the dive starts, the first frame (presented on the main thread) is still right;
-        // with a fold, the fold is drawn first, then its landed frame once.
-        if t < 0 && !done {
+        // The first frame (presented on the main thread) once more at once, so
+        // that the layer has two pictures before the still splash goes. Until the dive starts it is still
+        // right; with a fold, the fold is drawn first, then its landed frame once.
+        let still = !drew && t < 0 && t + (fold == nil ? 0 : SplashFold.added) < 0
+        if t < 0 && !done && !still {
             guard fold != nil, !landed, t + SplashFold.added >= 0 else { return }
         }
         let begin = CACurrentMediaTime()
-        leads.append(update.targetPresentationTimestamp - begin)
+        if !still { leads.append(update.targetPresentationTimestamp - begin) }
         // The last frame is empty: the opening has cleared the screen by then.
         guard let cb = encode(t: done ? .infinity : t, into: update.drawable.texture) else { return finish() }
         if fold != nil, !landed, t < 0, t + SplashFold.added >= SplashFold.duration {
@@ -450,14 +466,15 @@ nonisolated final class SplashRenderer: NSObject, CAMetalDisplayLinkDelegate, @u
             onLanded?()
         }
         let due = update.targetPresentationTimestamp
-        cb.addCompletedHandler { [self] cb in
+        // The numbers are the motion's: the still frame, and the wait after it, are none of its frames.
+        if !still { cb.addCompletedHandler { [self] cb in
             let gpu = cb.gpuEndTime - cb.gpuStartTime
             let late = cb.gpuEndTime > due
             self.stats.withLock {
                 $0.gpu.append(gpu)
                 if late { $0.late += 1 }
             }
-        }
+        } }
         // Handed to the GPU unless `cancel` got in first; `cancel` waits for a hand-over under way.
         let committed = stopped.withLock { stopped -> Bool in
             guard !stopped else { return false }
@@ -466,6 +483,8 @@ nonisolated final class SplashRenderer: NSObject, CAMetalDisplayLinkDelegate, @u
             return true
         }
         guard committed else { return finish() }
+        drew = true
+        guard !still else { return }
         encodeTimes.append(CACurrentMediaTime() - begin)
         targets.append(due)
         if done { finish() }

@@ -86,12 +86,21 @@ nonisolated struct SplashPlan: Sendable, Equatable {
 /// Debug-build launch arguments for the splash (docs/development.md): `-PlainSplashIcon
 /// Night|Coral|Paper|Dawn` shows that icon's world without changing the Home Screen icon,
 /// `-PlainSplashSlow 6` plays the dive six times slower, `-PlainSplashHold 2` waits 2 s longer
-/// first, `-PlainSplashPath iris` forces the Core Animation iris.
+/// first, `-PlainSplashPath iris` forces the Core Animation iris and `-PlainSplashPath dive` leaves
+/// the fold to Core Animation and the dive to the renderer. `-PlainSplashStall 400` blocks the main
+/// thread for 400 ms where the renderer takes over, `-PlainSplashStallAt before|busy|after|renderer`: before the
+/// swap, right after it with other layer changes of the same turn still open, or right after it; `renderer`
+/// lets the main thread run and holds the renderer's own thread instead.
 nonisolated struct SplashDebug: Sendable, Equatable {
     var icon: AppIconChoice?
     var slow = 1.0
     var hold = 0.0
     var irisOnly = false
+    /// The renderer draws the dive alone.
+    var diveOnly = false
+    enum StallPlace: String { case before, busy, after, renderer }
+    var stall = 0.0
+    var stallAt = StallPlace.busy
 
     init(arguments: [String]) {
         #if DEBUG
@@ -102,6 +111,16 @@ nonisolated struct SplashDebug: Sendable, Equatable {
         slow = max(value(after: "-PlainSplashSlow").flatMap(Double.init) ?? 1, 1)
         hold = max(value(after: "-PlainSplashHold").flatMap(Double.init) ?? 0, 0)
         irisOnly = value(after: "-PlainSplashPath") == "iris"
+        diveOnly = value(after: "-PlainSplashPath") == "dive"
+        stall = max(value(after: "-PlainSplashStall").flatMap(Double.init) ?? 0, 0) / 1000
+        stallAt = value(after: "-PlainSplashStallAt").flatMap(StallPlace.init) ?? .busy
+        #endif
+    }
+
+    /// Tests only: the main thread is held here, as by other work of the start.
+    @MainActor func stalls(at places: StallPlace...) {
+        #if DEBUG
+        if stall > 0, places.contains(stallAt) { Thread.sleep(forTimeInterval: stall) }
         #endif
     }
 }
@@ -677,7 +696,8 @@ public final class LaunchSplash {
         choosing = true
         foldChoosing = folds
         if !folds { foldInRenderer.clear() }
-        buildRenderer(layout: layout, start: start)
+        // For the dive alone it is made once Core Animation has the fold (`chooseFold`).
+        if !folds || !debug.diveOnly { buildRenderer(layout: layout, start: start) }
         // The fold's deadline; the dive's, after it.
         chooseFoldInTime()
         let wait = max(start - FixedChoices.splashRendererLead - CACurrentMediaTime(), 0)
@@ -777,7 +797,7 @@ public final class LaunchSplash {
         // A renderer for the dive alone. A kit still being built makes it when it is done (the
         // pending builder reads the cleared flag); a built kit's fold attempt is spent, so one
         // more is made now.
-        if let t0, kit.isDone { buildRenderer(layout: layout, start: t0) }
+        if let t0, kit.isDone || debug.diveOnly { buildRenderer(layout: layout, start: t0) }
     }
 
     /// The fold has landed (the renderer's report, or Core Animation's completion).
@@ -806,8 +826,7 @@ public final class LaunchSplash {
             // It draws the fold and rests on the landed mark.
             guard let made else { return }
             renderer = made
-            view.show(made)
-            return made.start()
+            return swap(to: made, in: view)
         }
         let now = CACurrentMediaTime()
         // A main thread blocked past the start would skip the beginning: start a beat later instead.
@@ -818,11 +837,11 @@ public final class LaunchSplash {
         let chooseBy = made?.folds == true ? (foldStart ?? t0) : t0
         if let made, now < chooseBy - FixedChoices.splashRendererLead / 2 {
             renderer = made
-            view.show(made)
-            made.start()
+            swap(to: made, in: view)
+            // The swap lays the app out: a window that changed size there has ended the splash.
+            guard !ended else { return }
             // Should the render thread never report back, the splash still goes.
-            let limit = start - now + SplashTimeline.duration * k + 0.5
-            DispatchQueue.main.asyncAfter(deadline: .now() + limit) { [weak self] in self?.finish(.metal) }
+            DispatchQueue.main.asyncAfter(deadline: Self.deadline(start + SplashTimeline.duration * k + 0.5)) { [weak self] in self?.finish(.metal) }
         } else {
             wantsRenderer.clear()
             made?.cancel()
@@ -835,7 +854,7 @@ public final class LaunchSplash {
                 if let diveInterval { Signposts.signposter.endInterval(Signposts.launchSplashDive, diveInterval, "crossfade") }
                 diveInterval = nil
                 view.crossfade(t0: start, duration: Motion.crossfadeDuration) { [weak self] in self?.finish(.crossfade) }
-                DispatchQueue.main.asyncAfter(deadline: .now() + (start - now)) { [weak self] in
+                DispatchQueue.main.asyncAfter(deadline: Self.deadline(start)) { [weak self] in
                     self?.opening()
                     self?.handStatusBar(duration: Motion.crossfadeDuration)
                 }
@@ -846,10 +865,10 @@ public final class LaunchSplash {
         // The dive's build-up, from the dive's own start.
         haptics?.play(SplashHaptics.dive(slow: k), atHost: start)
         // The status bar turns to the app's as the opening clears the top of the screen.
-        DispatchQueue.main.asyncAfter(deadline: .now() + (start - now) + FixedChoices.splashStatusBarAt * k) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: Self.deadline(start + FixedChoices.splashStatusBarAt * k)) { [weak self] in
             self?.handStatusBar(duration: 0.15 * k)
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + (start - now) + FixedChoices.splashKeyboardAt * k) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: Self.deadline(start + FixedChoices.splashKeyboardAt * k)) { [weak self] in
             self?.opening()
         }
         // The app settles from a little large to its size as the opening grows.
@@ -865,6 +884,23 @@ public final class LaunchSplash {
             zoom.preferredFrameRateRange = LaunchSplashView.frameRate
             content.layer.add(zoom, forKey: Self.zoomKey)
         }
+    }
+
+    /// `time` on the layers' clock, read now: the swap before it may have taken a while.
+    private static func deadline(_ time: CFTimeInterval) -> DispatchTime {
+        .now() + max(time - CACurrentMediaTime(), 0)
+    }
+
+    private func swap(to made: SplashRenderer, in view: LaunchSplashView) {
+        debug.stalls(at: .before)
+        #if DEBUG
+        // Some other layer changed in this turn: the swap's transaction is inside that one.
+        if debug.stall > 0, debug.stallAt == .busy { content()?.layer.zPosition = 0.001 }
+        if debug.stallAt == .renderer { made.lag = debug.stall }
+        #endif
+        view.show(made)
+        made.start()
+        debug.stalls(at: .busy, .after)
     }
 
     private static let zoomKey = "launchSplashZoom"

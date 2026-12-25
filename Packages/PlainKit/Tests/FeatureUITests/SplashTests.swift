@@ -38,6 +38,12 @@ import Testing
         #expect(none.icon == nil)
         #expect(none.slow == 1)
         #expect(!none.irisOnly)
+        #expect(!none.diveOnly)
+        #expect(none.stall == 0)
+        let stalled = SplashDebug(arguments: ["-PlainSplashPath", "dive", "-PlainSplashStall", "400", "-PlainSplashStallAt", "after"])
+        #expect(stalled.diveOnly && !stalled.irisOnly)
+        #expect(stalled.stall == 0.4)
+        #expect(stalled.stallAt == .after)
     }
     #endif
 

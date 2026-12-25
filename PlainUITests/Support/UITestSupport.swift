@@ -236,16 +236,18 @@ func skipIfDuoRotation() throws {
 /// Leaves `app` for another app via `XCUIApplication.leaveForAnotherApp()` (Settings on every
 /// simulator, since the Duo simulator drops Home presses; Home on hardware so no other app opens
 /// on the owner's phone) and waits deterministically for it to enter the background, failing with
-/// the last observed state if it does not.
+/// the last observed state if it does not. `byHome`: to the Home Screen instead (`goHome`), for a
+/// test of that way out, or one that must leave at once.
 @MainActor
 @discardableResult
 func leaveApp(
     _ app: XCUIApplication,
+    byHome: Bool = false,
     timeout: TimeInterval = 15,
     file: StaticString = #filePath,
     line: UInt = #line
 ) -> Bool {
-    XCUIApplication.leaveForAnotherApp()
+    if byHome { XCUIApplication.goHome() } else { XCUIApplication.leaveForAnotherApp() }
     var lastState = app.state
     let backgrounded = waitUntil(timeout: timeout) {
         lastState = app.state
@@ -261,16 +263,17 @@ func leaveApp(
 /// for `away` seconds, checks it is still backgrounded, then returns and waits for it to be
 /// foreground again. Uses Settings on every simulator via `XCUIApplication.leaveForAnotherApp()`
 /// (the Duo simulator drops Home presses) and presses Home on hardware so no other app opens on the
-/// owner's phone.
+/// owner's phone. `byHome` as in `leaveApp`.
 @MainActor
 func leaveAppAndReturn(
     _ app: XCUIApplication,
+    byHome: Bool = false,
     away: TimeInterval = 1.2,
     timeout: TimeInterval = 15,
     file: StaticString = #filePath,
     line: UInt = #line
 ) {
-    guard leaveApp(app, timeout: timeout, file: file, line: line) else { return }
+    guard leaveApp(app, byHome: byHome, timeout: timeout, file: file, line: line) else { return }
     if away > 0 {
         RunLoop.current.run(until: Date().addingTimeInterval(away))
     }

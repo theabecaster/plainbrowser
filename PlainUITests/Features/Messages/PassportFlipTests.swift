@@ -176,18 +176,14 @@ final class PassportFlipTests: XCTestCase {
         let (app, card) = launch(["-PlainTiltReplay"])
         pause(1)
         card.tap()
-        XCUIDevice.shared.press(.home)
-        pause(2)
-        app.activate()
+        leaveAppAndReturn(app, byHome: true, away: 2)
         XCTAssertTrue(card.waitFor(timeout: 10), "no card after coming back mid-turn")
         let face = card.value as? String ?? ""
         card.tap()
         waitForFace(card, face == "Code" ? "Front" : "Code", "the card did not turn after coming back")
         // The replay sways from 2 s after the motion starts again.
         pause(2.5)
-        XCUIDevice.shared.press(.home)
-        pause(2)
-        app.activate()
+        leaveAppAndReturn(app, byHome: true, away: 2)
         XCTAssertTrue(card.waitFor(timeout: 10), "no card after coming back mid-tilt")
         XCTAssertEqual(app.state, .runningForeground)
     }
@@ -237,9 +233,7 @@ final class PassportFlipTests: XCTestCase {
             pause(2)
             XCTAssertEqual(app.state, .runningForeground, "the app ended after opening again (\(i))")
         }
-        XCUIDevice.shared.press(.home)
-        pause(2)
-        app.activate()
+        leaveAppAndReturn(app, byHome: true, away: 2)
         XCTAssertTrue(card.waitFor(timeout: 10), "no card after coming back")
         pause(3)
         XCTAssertEqual(app.state, .runningForeground, "the app ended after coming back")

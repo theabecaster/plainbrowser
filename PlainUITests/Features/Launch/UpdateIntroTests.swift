@@ -362,12 +362,8 @@ final class UpdateIntroTests: XCTestCase {
     }
 
     /// Goes to the Home Screen and comes back: a return to a suspended Plain, not a launch.
-    private func leaveAndReturn(_ app: XCUIApplication) {
-        XCUIDevice.shared.press(.home)
-        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10), "Plain did not go to the background")
-        pause(1)
-        app.activate()
-        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
+    private func leaveAndReturn(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        leaveAppAndReturn(app, byHome: true, file: file, line: line)
     }
 
     /// The real update path, from the keys real code writes (owner bug, builds 2612191241 and

@@ -337,6 +337,19 @@ extension XCUIApplication {
         #endif
     }
 
+    /// Goes to the Home Screen, as a person does: a swipe up from the bottom edge on the iPhone Duo
+    /// simulator, whose Home press closes no app, not even Settings; the Home press everywhere else.
+    /// Never `XCUIDevice.shared.press(.home)` in a test that runs on the Duo: the app stays in front.
+    static func goHome() {
+        guard isDuoDevice else {
+            XCUIDevice.shared.press(.home)
+            return
+        }
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.999))
+            .press(forDuration: 0.05, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)))
+    }
+
     /// Ends the app so its next launch opens to the last tab, as a person's would: it leaves the
     /// foreground first (`leaveForAnotherApp`), which writes the launch hint and its picture, and
     /// only then is terminated. `terminate()` alone kills it in the foreground with no hint, and

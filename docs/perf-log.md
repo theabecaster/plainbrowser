@@ -979,3 +979,25 @@ The same host, dev (`8e37cc11c`) against `ba759133a`, load 1.98-8.17:
   Mac's keyboard. Told there is none, New Tab was level (+1.9) and the search field +3.3.
 - **Left:** 2 to 4 ms to the baseline on the phone, and its address bar tap to keyboard, 15 ms over the baseline
   on dev and here alike (measured under `xcodebuild` only).
+
+## Address bar tap and New Tab to keyboard, on the phone (2026-12-24, lane `perf-keyboard`)
+
+Test iPhone (iPhone 14 Pro), Release, without `xcodebuild`: the app called what the address bar's tap and the
+New Tab button call, and timed the keyboard's own notices. 4 rounds with the arms rotated, 10 of each a round
+after one that is not counted, ms (the rounds' medians in brackets):
+
+| Keyboard at rest | perf-baseline | 1.0 | dev (`20ded050d`) |
+|---|---|---|---|
+| Address bar tap | 515.0 (520.5, 514.1, 509.8, 516.0) | 517.5 (517.0, 505.2, 518.3, 518.1) | 532.3 (530.4, 534.1, 524.8, 537.0) |
+| New Tab | 501.7 (503.1, 497.1, 502.8, 500.7) | 499.4 (496.8, 496.8, 502.1, 503.2) | 504.0 (505.4, 505.0, 502.8, 503.0) |
+
+- **The keyboard starts at the same time in all three**, 105 to 111 ms after either.
+- **New Tab's 10 ms under `xcodebuild` are 2 without it.**
+- **The tap's 17 ms are the notice, not the keyboard.** Once the search sheet has settled the page's address is
+  selected, and the system's select-all holds the main thread for 20 to 25 ms, on the baseline too. The notice that
+  the keyboard rests waits behind it. The sheet starts with the keyboard since 23 December, so it settles, and
+  selects, about 14 ms later than it did. In the two sampled taps of ten that show no selection before it, the
+  notice came at 500 and 507 ms, as New Tab's does, which selects nothing.
+- **After the keyboard starts, dev does less on the main thread than the baseline:** 38 ms against 56.
+- **Left as it is.** The time inside the selection is the system's. Selecting earlier would show the highlight on a
+  moving field; selecting after the notice would only move the number.

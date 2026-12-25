@@ -56,7 +56,7 @@ final class IntroFilmTests: XCTestCase {
             XCUIDevice.shared.orientation = .portrait
             RunLoop.current.run(until: Date().addingTimeInterval(1))
         }
-        for wait in [0.4, 0.7, 1.0, 1.3] {
+        for wait in [0.4, 1.0, 1.5, 1.7] {
             film("touched \(wait)", ["-PlainSplashHold", "1"], during: { app in
                 RunLoop.current.run(until: Date().addingTimeInterval(wait))
                 app.tapInWindow(CGVector(dx: 0.5, dy: 0.9))

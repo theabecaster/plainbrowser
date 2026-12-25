@@ -21644,7 +21644,9 @@ default-browser offer when Plain is the default".
   were right (53 pt). A full-size window made narrow turns its page from desktop to mobile with a
   reload (`WebViewPool+ContentMode`), and a page read at its top got nothing back, on the belief that
   a reload starts there. WebKit's came back 42 pt down in most runs. `finishSwitch` now puts such a
-  page at its top, on an iPad only: the Duo's fold makes the same switch and is as it was.
+  page at its top when it is left within the top inset. A page that scrolled itself farther, or that the
+  reader scrolled before the reload, is left alone. On an iPad only: iPhones and the Duo do not make
+  this switch by themselves.
 - **Since when.** The menu: since "Large text on the Duo" (2026-12-21), so 1.0 has it; the tag
   `perf-baseline` does not. The switcher's cards: `perf-baseline` has it too. Read from the code of
   both, not run.

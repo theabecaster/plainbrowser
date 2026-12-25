@@ -388,7 +388,9 @@ extension WebViewPool {
                 """)
             forgetPlace(of: slot)
             let restore = place.flatMap { $0.isScrolled ? $0.restoreArguments(top: top) : nil } ?? [:]
-            beginSwitch(slot, to: target, restore: restore, wasAtTop: place?.isScrolled == false, generation: generation)
+            // Before the change and still now: a reader who has scrolled since is not sent back up.
+            let wasAtTop = place?.isScrolled == false && answer?.isScrolled == false
+            beginSwitch(slot, to: target, restore: restore, wasAtTop: wasAtTop, generation: generation)
         }
     }
 
@@ -479,8 +481,9 @@ extension WebViewPool {
             } else if change.wasAtTop, webView.traitCollection.userInterfaceIdiom == .pad, !scrollView.isTracking {
                 // WebKit's reload does not always come back to the top: a full-size iPad window made
                 // narrow came back 42 pt down, its heading under the window controls (wide-ipad, 2026-12-25).
+                // Only within the top inset: farther down, the page scrolled itself.
                 let top = -scrollView.adjustedContentInset.top
-                if abs(scrollView.contentOffset.y - top) > 0.5 { scrollView.contentOffset.y = top }
+                if scrollView.contentOffset.y > top + 0.5, scrollView.contentOffset.y < 0 { scrollView.contentOffset.y = top }
             }
         }
         guard slot.contentMode.running === change else { return }

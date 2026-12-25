@@ -21550,7 +21550,10 @@ new one comes, before it used to be a continuous thing."
   stronger, the last as the hole passes the screen's farthest edge. No landing tap:
   nothing lands. The music starts as the paper opens.
 - **When the mark is written as before**, on empty paper: no splash, a splash that was missed, a
-  touch before the intro has the mark, a window that changed its size before the paper opened, and Reduce Motion (a fade). A window that
-  changes while the paper opens loses the icon's paper at once and keeps the mark. The what's-new screen
-  comes after an ordinary dive and has no mark.
+  touch before the intro has the mark, a window that changed its size before the paper opened, and
+  Reduce Motion (a fade). A window that changes while the paper opens loses the icon's paper at once
+  and keeps the mark. The what's-new screen comes after an ordinary dive and has no mark.
+- **A touch in the last two frames before the opening.** The intro takes the mark 33 ms before the paper
+  opens. A touch in that time ends the splash, and the paper opens at once, up to two frames early: the
+  same mark stays, nothing is written, and the opening is felt as always.
 - **Every other start is as it was.** The dive's code only learned that it may be left out.

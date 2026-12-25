@@ -190,6 +190,7 @@ extension BrowserViewController {
         ui.edgeTap.onPress = { [weak self] isDown in self?.framelessEdgePressed(isDown) }
         // The find bar rests on the strip.
         ui.edgeTap.isCovered = { [weak self] in self.map { $0.isUnderPresentation || $0.isFinding } ?? true }
+        ui.edgeTap.isOn = { [weak self] in self?.framelessUI.isOn == true }
         ui.edgeTap.isEnabled = false
         view.addGestureRecognizer(ui.edgeTap)
         screenTouches.onDown = { [weak self] in self?.stopWaitingForRest() }
@@ -1271,7 +1272,15 @@ extension BrowserViewController {
     var showsStatusEdgeEffect: Bool { pageStatusInset > 0 && !framelessUI.isOn }
 
     private func updateFramelessEdge() {
-        framelessUI.edgeTap.isEnabled = framelessUI.ownsChrome
+        let edgeTap = framelessUI.edgeTap
+        edgeTap.isEnabled = framelessUI.ownsChrome || edgeTap.mayGetSecondTap
+        // The bars can be back before a second tap's time is up.
+        if !framelessUI.ownsChrome, edgeTap.isEnabled {
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(FixedChoices.framelessEdgeSecondTap))
+                self?.updateFramelessEdge()
+            }
+        }
         updateRevealEdge()
     }
 
@@ -1311,7 +1320,13 @@ final class FramelessEdgeTap: UITapGestureRecognizer, UIGestureRecognizerDelegat
     var onPress: ((Bool) -> Void)?
     /// A sheet is over the strip, or on its way out: the touch is not for the page's edge.
     var isCovered: (() -> Bool)?
+    /// The bars are away. Once they are on their way back, what is on the strip is theirs.
+    var isOn: (() -> Bool)?
     private var down: (touch: UITouch, point: CGPoint, time: TimeInterval)?
+    /// When the last tap brought the bars back, in the touches' own time.
+    private var broughtBack: TimeInterval?
+    /// A tap now is the second half of a double tap.
+    var mayGetSecondTap: Bool { isSecondTap(at: ProcessInfo.processInfo.systemUptime) }
 
     init() {
         super.init(target: nil, action: nil)
@@ -1320,6 +1335,7 @@ final class FramelessEdgeTap: UITapGestureRecognizer, UIGestureRecognizerDelegat
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         guard let view, isCovered?() != true else { return false }
+        guard isOn?() == true || isSecondTap(at: touch.timestamp) else { return false }
         return Self.strip(in: view).contains(touch.location(in: view))
     }
 
@@ -1347,6 +1363,8 @@ final class FramelessEdgeTap: UITapGestureRecognizer, UIGestureRecognizerDelegat
         super.touchesEnded(touches, with: event)
         guard isTap else { return letGo() }
         down = nil
+        guard isOn?() == true else { return }
+        broughtBack = touches.first?.timestamp
         onTap?()
     }
 
@@ -1364,6 +1382,10 @@ final class FramelessEdgeTap: UITapGestureRecognizer, UIGestureRecognizerDelegat
         guard down != nil else { return }
         down = nil
         onPress?(false)
+    }
+
+    private func isSecondTap(at time: TimeInterval) -> Bool {
+        broughtBack.map { time - $0 <= FixedChoices.framelessEdgeSecondTap } ?? false
     }
 
     private func isTap(_ touches: Set<UITouch>) -> Bool {

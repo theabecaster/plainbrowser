@@ -53,6 +53,9 @@ extension FixedChoices {
     /// stays longer or moves further is scrolling, selecting or swiping home.
     public static let framelessEdgeTapTime: Double = 0.35
     public static let framelessEdgeTapReach: Double = 10
+    /// A second tap on the strip within this many seconds of the one that brought the bars back belongs
+    /// to it: on a phone with a Home button the address pill comes up under that finger. Later ones are the bar's.
+    public static let framelessEdgeSecondTap: Double = 0.3
     /// Back on the closed Duo, the clock fades in this much later, in seconds: its place is known once the
     /// column is there, and asked for sooner it flies over the page from where a window without one has it.
     public static let framelessClockWait: Double = 0.1

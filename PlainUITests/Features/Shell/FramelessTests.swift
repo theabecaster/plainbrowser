@@ -789,6 +789,17 @@ final class FramelessTests: XCTestCase {
             XCTAssertTrue(waitUntil(timeout: 2) { self.barShows(app) }, "\(path): one tap brings the bar back")
             XCTAssertTrue(app.webViews.staticTexts["Taps 0"].exists, "\(path): the page never got it")
         }
+        // On a phone with a Home button the address comes up right under the finger.
+        pause(0.7)
+        app.buttons["more"].firstMatch.tap()
+        let row = app.buttons["menu.hideControls"].firstMatch
+        XCTAssertTrue(row.waitFor(timeout: 3) && row.waitForStableFrame())
+        row.tap()
+        XCTAssertTrue(waitUntil(timeout: 3) { !self.barShows(app) })
+        pause(1)
+        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 1)).withOffset(CGVector(dx: 0, dy: -30)).doubleTap()
+        XCTAssertTrue(waitUntil(timeout: 2) { self.barShows(app) })
+        XCTAssertFalse(app.textFields["searchField"].waitFor(timeout: 1), "a double tap brings the bar back and no more")
     }
 
     /// A way in or back that is cut off (turned round at once, the window turned, the app left, a private

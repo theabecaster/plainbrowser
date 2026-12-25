@@ -259,7 +259,9 @@ extension BrowserViewController {
         case .showAllTabs:
             if isShowingGallery { tabsButtonTapped() } else { presentGallery(source: "key") }
         case .reader:
-            isShowingReader ? closeReader(animated: true) : openReader()
+            guard isShowingReader else { return openReader() }
+            readerClosedByHand()
+            closeReader(animated: true)
         case .zoomIn:
             currentTab?.zoomIn()
         case .zoomOut:

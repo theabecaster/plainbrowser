@@ -48,4 +48,14 @@ extension FixedChoices {
     /// The hint counts as read after this long on screen, in seconds: seven words once, at an unhurried
     /// pace. Someone who comes back sooner sees it again next time.
     public static let framelessHintRead: Double = 2
+    /// After a field, a question or the reader the page must be this quiet, in seconds, before it is alone
+    /// again: moving on to the next field or a page that starts to load comes well inside it.
+    public static let framelessReturnWait: Double = 0.4
+    /// It waits this long for that, in seconds, and then leaves the bars: later, their going would no longer
+    /// read as the end of what brought them.
+    public static let framelessReturnLimit: Double = 10
+    /// The bars come and go for a page this often within this many seconds, and then stay: a page that
+    /// takes and leaves the keys by itself must not make them flicker.
+    public static let framelessPauseLimit = 3
+    public static let framelessPauseWindow: Double = 30
 }

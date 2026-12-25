@@ -194,7 +194,7 @@ public final class WebViewPool {
     /// Memory warnings received: a rewarm scheduled before the latest one never runs.
     private var memoryWarnings = 0
     /// Between `keyboardWill…` and `keyboardDid…`: the keyboard is rising or falling.
-    private var isKeyboardMoving = false
+    public private(set) var isKeyboardMoving = false
     /// Hidden web views lent out (`makeHiddenWebView`), with their controllers, so their content
     /// rules are released when they are.
     var hiddenWebViews: [ObjectIdentifier: WKUserContentController] = [:]

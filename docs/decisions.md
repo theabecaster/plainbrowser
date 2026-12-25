@@ -21379,7 +21379,7 @@ item was read, and a video over about eight minutes was prepared for minutes and
   hold or a double tap on the bottom edge would do the opposite of the tap there.
 - **One way back by touch:** a tap on the bottom 44 pt, read on the browser's root view, so no page can hold
   it back. No pull from the top: that edge is the system's.
-- **It ends by itself** before another site shows and as soon as a field has the keys, so no page can draw
+- **Its bars come back by themselves** before another site shows and as soon as a field has the keys, so no page can draw
   an address bar of its own over typing. A closed shadow root says nothing of what is in it: a focused
   element that may hold one counts as a field, unless it is a plain control. Ending too often is the safe side.
 - **A sheet over the page leaves it frameless** (owner, 2026-12-24: it ended after every summary). A sheet
@@ -21388,10 +21388,14 @@ item was read, and a video over about eight minutes was prepared for minutes and
   site) does so at once and unanimated, so the address is there first.
 - **A question that names its site leaves the page alone** (2026-12-24): there the address adds nothing. It
   comes back for a question with something to type and for one that names no site, such as opening another
-  app. Over a sheet there is no address to bring back, so that one is not asked: it counts as Cancel. The
+  app, and goes again after the answer. Over a sheet there is no address to bring back, so that one is not asked: it counts as Cancel. The
   same when another page took the first one's place while it waited.
 - **Find stays, and `<select>` is no field:** Find has its own bar and its own keys, and picking from a list
   types nothing.
+- **A field, a question and the reader are an aside, not an end** (2026-12-24): the person chose the page
+  alone, and typing one word did not change that. No paper on the way: it marks a choice of theirs, and
+  this is Plain stepping aside. Anyone who touches the bars wants them, so they stay. A page that failed or
+  crashed is an end, with no memory of it: the icon may come once when the site is back.
 - **The hint is learned by reading it.** An early tap on the edge, before the hint had come, used to count as
   knowing the way for good. Now the hint must have been up for 2 s first, and it comes as the frame leaves
   the screen, not once everything rests.

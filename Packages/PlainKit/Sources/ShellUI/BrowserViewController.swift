@@ -792,7 +792,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// as long as that touch, no longer). One walk up the touched view's ancestors, at the touch's
     /// start only; a touch's moves cost nothing.
     private func touchIsOnABar(_ touch: UITouch) -> Bool {
-        touch.view.map { !BarItemGate.isOnPage($0) } ?? false
+        framelessWindowTouched(touch)
+        return touch.view.map { !BarItemGate.isOnPage($0) } ?? false
     }
 
     /// Whether a menu shows now: any context menu interaction in the window (the bars' and the

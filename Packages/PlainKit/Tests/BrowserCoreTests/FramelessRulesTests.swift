@@ -35,7 +35,7 @@ import Testing
             (.panes, { $0.hasOtherPane = true }),
         ]
         let pauses: [(FramelessPause, Change)] = [
-            (.field, { $0.isPageFieldFocused = true }), (.reader, { $0.isReaderOpen = true }),
+            (.question, { $0.hasOpenQuestion = true }), (.field, { $0.isPageFieldFocused = true }), (.reader, { $0.isReaderOpen = true }),
         ]
         for (reason, change) in ends {
             let state = with(change)
@@ -170,9 +170,9 @@ import Testing
         var owed = FramelessReturn()
         func comesBack(_ state: FramelessState) -> Bool { owed.comesBack(state) }
         #expect(!comesBack(reading), "nothing is owed")
-        for end in FramelessEnd.allCases where ![.origin, .field, .page].contains(end) {
+        for end in FramelessEnd.allCases where ![.origin, .page].contains(end) {
             owed.ended(end, on: FramelessOrigin(reading.url))
-            #expect(owed == FramelessReturn(), "the person's own end, \(end)")
+            #expect(owed == FramelessReturn(), "the person's own end, or a pause, \(end)")
         }
         // On another site: once its page is there and seen, wherever the bar is.
         owed.ended(.origin, on: FramelessOrigin(reading.url))
@@ -194,6 +194,21 @@ import Testing
         owed.ended(.page, on: FramelessOrigin(reading.url))
         owed.drop()
         #expect(owed == FramelessReturn())
+    }
+
+    @Test func itComesBackOnceThePageIsQuiet() {
+        var quiet = FramelessQuiet()
+        func looks(_ offsets: [Double?]) -> [Bool] { offsets.map { quiet.look($0) } }
+        #expect(looks([nil, nil, 10, nil, 10, 12, 12]) == [false, false, false, false, false, false, true])
+    }
+
+    @Test func aPageThatTakesTheKeysOverAndOverKeepsTheBars() {
+        var pauses = FramelessPauses()
+        let start = ContinuousClock.now
+        func comesBack(after seconds: Double) -> Bool { pauses.comesBack(at: start + .seconds(seconds)) }
+        #expect(comesBack(after: 0) && comesBack(after: 5))
+        #expect(!comesBack(after: 10), "the third within the time")
+        #expect(comesBack(after: 10 + FixedChoices.framelessPauseWindow))
     }
 
     @Test func pushEntersPastTheLineOrByAFlick() {

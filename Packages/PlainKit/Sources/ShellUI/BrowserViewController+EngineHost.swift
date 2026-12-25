@@ -237,8 +237,10 @@ extension BrowserViewController: EngineHost {
         await engineUI.prompts.acquire()
         defer {
             engineUI.prompts.release()
-            // What waited under it: a toast, the hint's time.
+            framelessUI.hasOpenQuestion = false
+            // What waited under it: a toast, the hint's time, frameless itself.
             showPendingToast()
+            checkFrameless()
         }
         return await withCheckedContinuation { continuation in
             let answer = PromptAnswer(continuation)
@@ -246,16 +248,21 @@ extension BrowserViewController: EngineHost {
             let (alert, fallback) = make { answer.resume($0) }
             answer.fallback = fallback
             let isMoot = tab != currentTab?.id || origin != FramelessOrigin(currentTab?.url)
-                || framelessUI.isOn && topPresenter !== navigationController ?? self
+                || (framelessUI.isOn || framelessUI.isPaused) && topPresenter !== navigationController ?? self
             if needs == .address, isMoot { return answer.resume(fallback) }
             alert.view.tintColor = Palette.accent
             // The page asked something: the whole bar is back under the answer, before it shows.
             switch needs {
             case .nothing: break
-            case .typing, .address: endFrameless(.bar, animated: false)
-            case .barsForGood: endFrameless(.page, animated: false)
+            case .typing, .address:
+                pauseFrameless(.question, animated: false)
+                framelessUI.hasOpenQuestion = true
+            case .barsForGood:
+                endFrameless(.page, animated: false)
             }
             revealChrome(.alert)
+            // Scrolled away during a pause: whole at once too.
+            if needs != .nothing, framelessUI.isPaused { expandChrome(animated: false) }
             topPresenter.present(alert, animated: true)
             if alert.presentingViewController == nil { answer.resume(fallback) }
         }

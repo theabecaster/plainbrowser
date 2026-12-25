@@ -481,14 +481,16 @@ final class FramelessTests: XCTestCase {
         XCTAssertTrue(app.waitForNote("framelessEnded.bar", after: 0, timeout: 1), "the address says whose question it is")
         shot("other-app")
         app.alerts.buttons["Cancel"].firstMatch.tap()
+        XCTAssertTrue(app.waitForNote("framelessReturned", after: 0, timeout: 4), "and goes again after the answer")
+        XCTAssertTrue(waitUntil(timeout: 2) { !self.barShows(app) })
 
         // The keys went into a component that shows nothing of its inside: it may be a field.
-        enter(app)
         page.buttons["Component"].firstMatch.tap()
         XCTAssertTrue(app.waitForNote("framelessEnded.field", after: 0, timeout: 3), "a closed component brings the bar back")
         page.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Taps'")).firstMatch.tap()
+        XCTAssertTrue(app.waitForNote("framelessReturned", after: 1, timeout: 4), "it lost the keys")
 
-        enter(app)
+        // The third time in a row for one page: the bars stay.
         page.textFields["Framed field"].firstMatch.tap()
         XCTAssertTrue(app.waitForNote("framelessEnded.field", after: 1, timeout: 3), "a field brings the bar back")
         // The page moves for the keyboard: a tap before that lands somewhere else.
@@ -497,6 +499,8 @@ final class FramelessTests: XCTestCase {
         // The text above the keyboard: the count beside the field may have moved off the screen.
         app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.25)).tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 3), "the keyboard goes with the field")
+        pause(1.5)
+        XCTAssertTrue(barShows(app), "no more coming and going")
 
         enter(app)
         page.links["Elsewhere"].firstMatch.tap()
@@ -515,6 +519,49 @@ final class FramelessTests: XCTestCase {
         XCTAssertTrue(waitUntil(timeout: 3) { self.barShows(app) }, "the bottom edge brings it back")
         pause(0.5)
         shot("again-back")
+    }
+
+    /// The bars are here while a field has the keys, and go again after it; not once the person has used them.
+    func testItComesBackAfterAField() throws {
+        let app = try launch("/frameless", heading: "Frameless Page")
+        let page = app.webViews.firstMatch
+        enter(app)
+        pause(1)
+        page.textFields["Framed field"].firstMatch.tap()
+        XCTAssertTrue(app.waitForNote("framelessPaused.field", after: 0, timeout: 3))
+        let window = app.windows.firstMatch.frame
+        XCTAssertTrue(waitUntil(timeout: 3) { window.contains(self.pill(app).frame) }, "the bar is in its place, a phone's under the keyboard")
+        if app.keyboards.firstMatch.waitFor(timeout: 3) { pause(0.7) }
+        shot("paused")
+        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.25)).tap()
+        XCTAssertTrue(app.waitForNote("framelessReturned", after: 0, timeout: 4), "the field is left")
+        XCTAssertTrue(waitUntil(timeout: 2) { !self.barShows(app) })
+        pause(0.5)
+        shot("returned")
+
+        // It takes the keys and shows no keyboard: the bar can be touched meanwhile.
+        page.buttons["Component"].firstMatch.tap()
+        XCTAssertTrue(app.waitForNote("framelessPaused.field", after: 1, timeout: 3))
+        XCTAssertTrue(waitUntil(timeout: 3) { self.barShows(app) })
+        let address = pill(app).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        address.press(forDuration: 0.05, thenDragTo: address.withOffset(CGVector(dx: 40, dy: 0)))
+        page.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Taps'")).firstMatch.tap()
+        pause(1.5)
+        XCTAssertEqual(app.noted("framelessReturned"), 1, "the bars are in use: they stay")
+        XCTAssertTrue(barShows(app))
+    }
+
+    /// The reader has the bars, and the page is alone again after it.
+    func testItComesBackAfterTheReader() throws {
+        let app = try launch(
+            "/frameless-article", heading: "Frameless Article", ["-PlainTopWalk", "wait,wait,reader,readerclose", "-PlainTopWalkStep", "3"]
+        )
+        enter(app)
+        XCTAssertTrue(app.waitForNote("framelessPaused.reader", after: 0, timeout: 20))
+        XCTAssertTrue(waitUntil(timeout: 2) { self.barShows(app) }, "its way out is in the bar")
+        shot("reader")
+        XCTAssertTrue(app.waitForNote("framelessReturned", after: 0, timeout: 8), "the reader is closed")
+        XCTAssertTrue(waitUntil(timeout: 2) { !self.barShows(app) })
     }
 
     /// The way back is Plain's own: a page that takes every touch cannot hold it, and no page gets the

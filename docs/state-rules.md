@@ -415,7 +415,7 @@ It gives up (`FramelessIconRecord`, on this device): passed over on three sites 
 someone who has taken it once, it never comes by itself again. Passed over means that it stood 1 s or
 more and was neither taken nor covered. Taking it starts the count again.
 
-After Plain itself ended frameless for another site, a field or a failed page, the icon comes back once
+After Plain itself ended frameless for another site or a failed page, the icon comes back once
 by itself as soon as the page is ready (after a failure: the same site's), above the bars, also
 where it has given up. It never counts as passed over.
 
@@ -437,9 +437,15 @@ Downloads, Settings) keep it frameless. So do Find, which has a bar of its own, 
 from, and an alert or a permission question that names its site.
 
 **The bars come back by themselves** for another site (before its first frame), a failed or crashed
-page, a field of the page (or a focused element that may hide one), a question that needs the address (one with
-something to type, one that names no site, and the certificate warning), one of Plain's screens in place of the page, another tab, a split or side
+page, the certificate warning, one of Plain's screens in place of the page, another tab, a split or side
 pane, VoiceOver or Switch Control, and a fold or resize that changes the kind of bar.
+
+**They come back for a while** (`FramelessPause`) for a field of the page (or a focused element that may
+hide one), a question that needs the address (one with something to type, or one that names no site) and the
+reader. Once that is over and the page has been quiet for 0.4 s, the bars go again: alone, with no paper,
+nothing felt, and no hint that was read before. They stay when the person used them meanwhile (a touch on
+the bar, the sidebar or the Duo's vertical bar; in the reader, unless it was closed by its own way out),
+when the page is not quiet within 10 s, at the third time for one page within 30 s, and after any end above.
 
 ## 4. The page sheet (More, and a long press on the pill)
 

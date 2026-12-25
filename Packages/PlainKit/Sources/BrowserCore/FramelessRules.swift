@@ -70,7 +70,9 @@ public enum FramelessEnd: String, Sendable, CaseIterable {
 }
 
 /// What needs the bars for a while and then is over.
-public enum FramelessPause: Sendable, CaseIterable {
+public enum FramelessPause: String, Sendable, CaseIterable {
+    /// A question of the page's that needs the address.
+    case question
     /// Typing in the page: the address says for whom.
     case field
     /// The reader, whose way out is in the bar.
@@ -95,6 +97,8 @@ public struct FramelessState: Equatable, Sendable {
     /// Find on Page, which has a bar of its own.
     public var isFindOpen = false
     public var isReaderOpen = false
+    /// A question that needs the address waits for its answer.
+    public var hasOpenQuestion = false
     /// Two things are on screen: a split, or the side pane.
     public var hasOtherPane = false
     /// VoiceOver or Switch Control, which need the bar's buttons.
@@ -107,7 +111,7 @@ public struct FramelessState: Equatable, Sendable {
 
     public init(
         url: URL? = nil, condition: PageCondition = .loaded, isPageFieldFocused: Bool = false, isCovered: Bool = false,
-        isFindOpen: Bool = false, isReaderOpen: Bool = false,
+        isFindOpen: Bool = false, isReaderOpen: Bool = false, hasOpenQuestion: Bool = false,
         hasOtherPane: Bool = false, usesAssistiveTech: Bool = false, isBarAway: Bool = false, isInFront: Bool = true
     ) {
         self.url = url
@@ -116,6 +120,7 @@ public struct FramelessState: Equatable, Sendable {
         self.isCovered = isCovered
         self.isFindOpen = isFindOpen
         self.isReaderOpen = isReaderOpen
+        self.hasOpenQuestion = hasOpenQuestion
         self.hasOtherPane = hasOtherPane
         self.usesAssistiveTech = usesAssistiveTech
         self.isBarAway = isBarAway
@@ -156,6 +161,7 @@ public enum FramelessRules {
         }
         if state.isCovered { return .end(.screen) }
         if state.hasOtherPane { return .end(.panes) }
+        if state.hasOpenQuestion { return .pause(.question) }
         if state.isPageFieldFocused { return .pause(.field) }
         if state.isReaderOpen { return .pause(.reader) }
         return .stay
@@ -223,8 +229,34 @@ public struct FramelessOffers {
     public mutating func privateSessionEnded() { privately = [] }
 }
 
-/// The icon's one return, owed after Plain ended frameless itself: for another site, a field, or a page that
-/// failed or crashed.
+/// Whether a page is quiet enough to be alone again: two good looks in a row, with the page where it was.
+public struct FramelessQuiet: Equatable, Sendable {
+    private var last: Double?
+
+    public init() {}
+
+    /// `offset`: where the page is scrolled to; nil while something is still going on.
+    public mutating func look(_ offset: Double?) -> Bool {
+        defer { last = offset }
+        return offset != nil && offset == last
+    }
+}
+
+/// How often frameless stepped aside for one page lately.
+public struct FramelessPauses: Equatable, Sendable {
+    private var times: [ContinuousClock.Instant] = []
+
+    public init() {}
+
+    /// One more. False: it is one too many, and the bars stay.
+    public mutating func comesBack(at now: ContinuousClock.Instant = .now) -> Bool {
+        times = times.filter { $0 + .seconds(FixedChoices.framelessPauseWindow) > now } + [now]
+        return times.count < FixedChoices.framelessPauseLimit
+    }
+}
+
+/// The icon's one return, owed after Plain ended frameless itself: for another site, or a page that failed or
+/// crashed. A field owes none: frameless comes back by itself after it.
 public struct FramelessReturn: Equatable, Sendable {
     private var isOwed = false
     /// After a failure or a crash: only on the same site, once it has loaded again.
@@ -235,7 +267,7 @@ public struct FramelessReturn: Equatable, Sendable {
 
     public mutating func ended(_ reason: FramelessEnd, on origin: FramelessOrigin?) {
         self = FramelessReturn()
-        isOwed = [.origin, .field, .page].contains(reason)
+        isOwed = [.origin, .page].contains(reason)
         guard reason == .page else { return }
         self.origin = origin
         waitsForLoad = true

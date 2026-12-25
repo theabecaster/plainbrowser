@@ -144,6 +144,7 @@ extension BrowserViewController {
             return postBackToConversation(tab, cause: .user)
         }
         if isShowingReader {
+            readerClosedByHand()
             closeReader(animated: true)
         } else if tab.canGoBack {
             tab.goBack()
@@ -1450,6 +1451,7 @@ extension BrowserViewController {
         case .hide:
             let hide = UIAction(title: String(localized: "Hide Reader"), image: UIImage(systemName: "doc.plaintext")) { [weak self] _ in
                 Signposts.signposter.emitEvent(Signposts.readerToggle, "hide")
+                self?.readerClosedByHand()
                 self?.closeReader(animated: true)
             }
             hide.accessibilityIdentifier = "menu.reader"
@@ -1527,7 +1529,7 @@ extension BrowserViewController {
 
     /// Puts `article` in the reader view over `tab`'s page; `shown` runs once it is on screen.
     private func presentReader(_ article: ReaderArticle, over tab: Tab, shown: (() -> Void)? = nil) async {
-        expandChrome(animated: true)
+        framelessUI.isOn ? pauseFrameless(.reader) : expandChrome(animated: true)
         let reader = engineUI.reader
         reader.onOpenLink = { [weak self] url in
             guard let self, let tab = self.currentTab else { return }

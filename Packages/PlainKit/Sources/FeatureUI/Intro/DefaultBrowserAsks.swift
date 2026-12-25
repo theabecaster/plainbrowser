@@ -3,9 +3,10 @@ import Foundation
 import os
 
 /// The two times Plain offers to be the default browser after the intro (docs/decisions.md, "Two
-/// later asks for the default browser").
+/// later asks for the default browser"), and again after the person picked another browser
+/// ("Noticing that another browser was picked").
 public nonisolated enum DefaultBrowserAsk: Sendable, Equatable {
-    /// From the calendar day after the intro ended: a row in the empty search field over an empty
+    /// From the calendar day after the intro ended, or after the switch was noticed: a row in the empty search field over an empty
     /// regular tab, and the start screen's card when the field is closed.
     case first
     /// From `FixedChoices.defaultBrowserLastAskDays` calendar days after the first ended: the same
@@ -23,8 +24,12 @@ nonisolated struct DefaultBrowserAsks: Equatable, Sendable {
     /// On how many different days the ask of now was seen, and when it last was.
     var daysSeen = 0
     var seenAt: Date?
-    /// No ask ever again: the last one ended, or Plain was the default once.
+    /// No ask: the last one ended, or Plain is the default (until another browser is noticed).
     var isOver = false
+    /// How many times the asks started over because Plain was the default and no longer is.
+    var switchRounds = 0
+    /// When the last of those was noticed.
+    var switchedAt: Date?
 
     /// User-defaults keys. `overKey` is the one the start screen's card always used: before the
     /// asks it meant "closed" as well as "Plain is the default" (`load` tells them apart, once).
@@ -33,12 +38,16 @@ nonisolated struct DefaultBrowserAsks: Equatable, Sendable {
     static let endedAtKey = "PlainDefaultBrowserAskEndedAt"
     static let daysSeenKey = "PlainDefaultBrowserAskDaysSeen"
     static let seenAtKey = "PlainDefaultBrowserAskSeenAt"
+    static let switchRoundsKey = "PlainDefaultBrowserSwitchRounds"
+    static let switchedAtKey = "PlainDefaultBrowserSwitchedAt"
 
     /// The ask that may show now, or none. An intro with no date ended before Plain kept it: long ago.
     func ask(now: Date, introEndedAt: Date?, calendar: Calendar = .current) -> DefaultBrowserAsk? {
         guard !isOver else { return nil }
         // Neither on the day an intro asked: a setup update intro can come after the first ask ended.
         guard now >= Self.day(FixedChoices.defaultBrowserFirstAskDays, after: introEndedAt, calendar) else { return nil }
+        // Nor on the day the switch was noticed.
+        guard now >= Self.day(FixedChoices.defaultBrowserFirstAskDays, after: switchedAt, calendar) else { return nil }
         switch ended {
         case 0: return .first
         case 1:
@@ -55,14 +64,22 @@ nonisolated struct DefaultBrowserAsks: Equatable, Sendable {
         return calendar.date(byAdding: .day, value: days, to: day) ?? day.addingTimeInterval(TimeInterval(days) * 86_400)
     }
 
+    /// Plain was the default and the system now says it is not: both asks again, from the next
+    /// day, at most `FixedChoices.defaultBrowserSwitchRounds` times.
+    mutating func startOver(at date: Date) {
+        guard switchRounds < FixedChoices.defaultBrowserSwitchRounds else { return }
+        self = DefaultBrowserAsks(switchRounds: switchRounds + 1, switchedAt: date)
+    }
+
     /// `ask` is over: its close button, its trip to Settings, or its days. Twice (two windows) is once.
-    mutating func end(_ ask: DefaultBrowserAsk, at date: Date) {
+    /// `forGood`: no other ask follows it.
+    mutating func end(_ ask: DefaultBrowserAsk, at date: Date, forGood: Bool = false) {
         guard !isOver, ended == (ask == .first ? 0 : 1) else { return }
         ended += 1
         endedAt = date
         daysSeen = 0
         seenAt = nil
-        isOver = ask == .last
+        isOver = ask == .last || forGood
     }
 
     /// `ask` was on screen: its day counts once, however many windows and times.
@@ -78,6 +95,7 @@ nonisolated struct DefaultBrowserAsks: Equatable, Sendable {
     mutating func settle(now: Date, calendar: Calendar = .current) {
         if let endedAt, endedAt > now { self.endedAt = now }
         if let seenAt, seenAt > now { self.seenAt = now }
+        if let switchedAt, switchedAt > now { self.switchedAt = now }
         if daysSeen >= FixedChoices.defaultBrowserAskDaysSeen, let seenAt, !calendar.isDate(seenAt, inSameDayAs: now) {
             end(ended == 0 ? .first : .last, at: seenAt)
         }
@@ -112,6 +130,8 @@ nonisolated struct DefaultBrowserAsks: Equatable, Sendable {
         asks.endedAt = defaults.object(forKey: endedAtKey) as? Date
         asks.daysSeen = defaults.integer(forKey: daysSeenKey)
         asks.seenAt = defaults.object(forKey: seenAtKey) as? Date
+        asks.switchRounds = defaults.integer(forKey: switchRoundsKey)
+        asks.switchedAt = defaults.object(forKey: switchedAtKey) as? Date
         let kept = asks
         asks.settle(now: now, calendar: calendar)
         if asks != kept { asks.save(to: defaults) }
@@ -136,5 +156,7 @@ nonisolated struct DefaultBrowserAsks: Equatable, Sendable {
         defaults.set(daysSeen, forKey: Self.daysSeenKey)
         defaults.set(seenAt, forKey: Self.seenAtKey)
         defaults.set(isOver, forKey: Self.overKey)
+        defaults.set(switchRounds, forKey: Self.switchRoundsKey)
+        defaults.set(switchedAt, forKey: Self.switchedAtKey)
     }
 }

@@ -930,3 +930,42 @@ spans, and a stack every millisecond. Dev `ce52ba0a7` against the lane. Medians 
   copy's layout, 2 noting it down. The pixels are made off the main thread now.
 - **Left:** the keyboard letting go (the system's), and the kept gallery's build, 48 ms a second after the
   first page, which already waits for a quiet moment.
+
+## Launch: what the first frame doesn't need (2026-12-24, lane `perf-launch`)
+
+The first frame had grown since `perf-baseline`. What Plain did before it and nobody saw now waits
+(docs/decisions.md, same title).
+
+Test iPhone (iPhone 14 Pro), Release, launches started by the system and timed in the app from `main()` to
+the first frame. 3 rounds with the arms rotated, 8 launches each, ms (the rounds' medians in brackets):
+
+| | perf-baseline | dev (`8e37cc11c`) | new (`ba759133a`) |
+|---|---|---|---|
+| First frame, no tab | 174.5 (171.3, 174.5, 176.9) | 198.2 (197.5, 198.2, 199.0) | 176.9 (176.9, 175.8, 180.7) |
+| First frame with the last tab | 115.6 (115.1, 118.0, 115.6) | 142.9 (143.5, 142.0, 142.9) | 119.7 (119.7, 119.9, 119.7) |
+
+The same phone under `xcodebuild`, medians of 5 per round. Baseline and new ran in one session, 1.0 and dev in
+a later one:
+
+| | perf-baseline | 1.0 | dev | new |
+|---|---|---|---|---|
+| First frame | 318, 320, 312 | 323, 326 | 366, 357 | 343, 344, 343 |
+| First frame with the last tab | 235, 233, 222 | 231, 233 | 273, 265 | 241, 237, 242 |
+| Search field ready | 242, 251, 246 | 251, 256 | 266, 272 | 256, 272, 262 |
+| Address bar tap to keyboard at rest | 534, 534, 534 | 533, 534 | 550, 549 | 550, 546, 552 |
+| New Tab to keyboard at rest | 530, 532, 532 | | | 542, 541, 539 |
+
+`scripts/perf-ab.sh`, simulator on test Mac 1, `perf-baseline` against `ba759133a`:
+
+| | perf-baseline | new | Difference | 95% interval | Rounds | Verdict |
+|---|---|---|---|---|---|---|
+| First frame (ms) | 442.9 | 453.4 | -0.2 (-0.0%) | -28.1 to +27.7 | 12 | inconclusive |
+| First frame with the last tab (ms) | 357.9 | 363.6 | +8.0 (+2.2%) | -1.2 to +17.3 | 10 | same |
+
+- **Under `xcodebuild` the loader waits for the test runner** at every framework that loads, and other work waits
+  for its lock. Samples put about all of the 27 ms the first frame seemed to be behind the baseline there;
+  started by the system it is 2 behind.
+- **The keyboard's 3 to 4% on the simulator** is mostly the page holding the keys: a simulator always reports the
+  Mac's keyboard. Told there is none, New Tab was level (+1.9) and the search field +3.3.
+- **Left:** 2 to 4 ms to the baseline on the phone, and its address bar tap to keyboard, 15 ms over the baseline
+  on dev and here alike (measured under `xcodebuild` only).

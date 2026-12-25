@@ -21481,3 +21481,33 @@ isn't available? Only for this intro." And: "haptics feel weak on that intro".
   tail that dies away, a thump (was a 0.9 tap); the settle 0.65 (0.4); the fold 0.95 (0.8); the dive from
   0.5 to 1.0 in even steps (from 0.3, by the square). The crackle's strength was also the picture's
   curve, so the hand has its own scale now (`SplashPress.felt`) and nothing on screen changed.
+
+## Launch: what the first frame doesn't need (2026-12-24, perf-launch)
+
+The first frame had grown by about 25 ms on the test iPhone since 7 December (about 20 on a simulator),
+after 1.0. The main thread was sampled every millisecond on both sides. What Plain itself did before that
+frame now waits for it or is gone:
+
+- **The field's options are made when they first show.** Copy, Clear, Browse for Me and the microphone
+  were four buttons with their glyphs, made on every start. An opening on a page shows none of them. The
+  ones a focused field shows are there on its first frame; the others are made right after the first
+  frame, one a turn. One made inside an animation stands whole in its place and only its ink arrives.
+- **Nothing builds the browser's view before its window does.** The scene comes forward first, and two
+  questions asked then ("is the window recorded?", "is there a shield?") made the view, which was then laid
+  out twice. They ask `viewIfLoaded`. A notice that waits still waits, and shows when the field closes.
+- **Reload lays its glyph out only in a window.** Before that the bar's own first layout does it.
+- **GameController starts after the first frame.** Listening for a keyboard starts that framework. One
+  connected before the start is found by the claim of the keys that runs right after, so the last tab's page
+  has the keys with nothing touched.
+- **The pool asks for its pasteboard at the first copy**, not as it is made: opening one waits for a system
+  service.
+- **The sun's colors are read as they are.** They are sRGB already; the first color conversion of a process
+  takes 4 ms. On the phone the name in the bar or the keyboard then makes that first conversion, so part
+  of it only moved.
+- **What stays.** The system looks up Swift protocol conformances about as often as before, but every lookup
+  goes through all of the app's, and those grew from 3,595 to 5,860. That is about 5 ms on the simulator
+  and belongs to the size of the app, not to anything the launch does.
+- **A launch under `xcodebuild` on a phone is not a person's launch.** There the loader stops at every
+  framework that loads until the test runner has heard of it, and other work waits for the lock it holds.
+  That made the lane look 27 ms slower than the baseline where a launch by the system is 3 to 5. Compare
+  launch times on a phone with launches the system starts, timed in the app.

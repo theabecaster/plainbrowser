@@ -385,15 +385,14 @@ public final class TabGalleryViewController: UIViewController {
     }
 
     /// The bottom edge of the sensor regions the system reports over the top of the cards' area
-    /// (`reservedRegions(kind: .occlusion)`): the camera of the Duo's outer screen sits below the
+    /// (`UIView.occlusions`): the camera of the Duo's outer screen sits below the
     /// safe area's top, where the cascade's next card ran under it. Regions inside the safe area
     /// (an island, the inner screen's status items) change nothing. Bounded, so an unexpected
     /// region can never squeeze the cards.
     private func occludedTop(within clip: CGRect) -> CGFloat {
         let bounds = view.bounds
         var top: CGFloat = 0
-        for region in view.reservedRegions(kind: .occlusion) {
-            let frame = region.frame
+        for frame in view.occlusions {
             guard frame.maxX > clip.minX, frame.minX < clip.maxX, frame.minY < bounds.height / 4 else { continue }
             top = max(top, frame.maxY)
         }

@@ -149,6 +149,14 @@ Plain. So a test leaves Plain with `leaveApp` or `leaveAppAndReturn` (`PlainUITe
 Settings and check that Plain is in the background. Where the way out must be the Home Screen, or must be
 quick, `byHome: true` swipes up on the Duo and presses Home elsewhere (`XCUIApplication.goHome()`).
 
+## A swipe up in an iPad window
+
+iPadOS takes a drag that starts within about 28 pt of a window's bottom edge to resize the window
+(Apple's apps too), and the app's touch is cancelled. The phone's bar ends 10 pt above that edge, and
+XCUITest's `swipeUp()` on the address starts there: no switcher opens, and the window gets shorter
+unless its size is held. Drag from the address's middle or above it
+(`IPadWindowSizeTests/testTheMenuAndTheSwitcherWithTheIPadOnItsSide`).
+
 ## A stuck SpringBoard
 
 XCUITest waits for the simulator's SpringBoard to idle before each tap, as it does for Plain.

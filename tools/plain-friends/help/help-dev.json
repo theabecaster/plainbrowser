@@ -16190,6 +16190,18 @@
      "text": "If Plain was your default browser and you pick another one, Plain now notices and may offer again."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "fix-control-missing",
+     "text": "On iPad, the page menu opens again in a narrow window when the iPad is on its side."
+    }
+   ]
   }
  ]
 }

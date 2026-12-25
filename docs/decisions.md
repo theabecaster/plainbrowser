@@ -21620,3 +21620,27 @@ default-browser offer when Plain is the default".
   were harmless while Plain never asked again.
 - **Phones already stuck recover by themselves.** They hold "is the default" and an old date, so the
   first launch or return on the new build asks. Asks that ended with "not the default" stay ended.
+
+## A narrow iPad window with the iPad on its side (2026-12-25, narrow-ipad)
+
+- **The bug.** In such a window a tap on More dimmed the page and no sheet rose. UIKit (iOS 27.2,
+  simulator) reports the status bar there turned on its side: an occlusion region 32 pt wide and
+  1032 tall down the window's left edge (0, -52 in a 440 x 980 window), or its right edge the other
+  way up. Held upright it is right (1032 x 32). A content-sized sheet starts below the system's
+  regions, so the menu got no height. The same region took 32 pt from one side of the phone's bar
+  and kept a fifth of the window's height clear above the switcher's cards.
+- **The fix.** `UIView.occlusions` (`WindowControls.swift`) reads the regions without that strip, on
+  an iPad's narrow window only: taller than wide, from the view's top to below its middle. The
+  sheet, the bars' lanes and the switcher read it. iPhones and the Duo read what they read before.
+- **Open: wide windows.** An iPad on its side gives the strip to a full-size and a half window too.
+  Full size (1376 wide), the top bar starts 44 pt in instead of 12 and the address sits 16 pt right
+  of the middle; in the half window the strip's tabs start 32 pt in. Both are as they were: dropping
+  the compact condition in `UIView.occlusions` puts them right (tried), a change of the look to decide.
+- **Since when.** The menu: since "Large text on the Duo" (2026-12-21), so 1.0 has it; the tag
+  `perf-baseline` does not. The switcher's cards: `perf-baseline` has it too. Read from the code of
+  both, not run.
+- **Not Plain's: a swipe up from the window's bottom edge.** iPadOS takes a drag that starts within
+  about 28 pt of a window's bottom edge (34 is free) to resize the window, and cancels the app's
+  touch. Apple's Settings shrinks the same way. Plain's bar ends 10 pt above that edge, so there the
+  swipe up works from the upper half of the address and not from its lower half. Left as it is.
+- Tests: `IPadWindowSizeTests/testTheMenuAndTheSwitcherWithTheIPadOnItsSide`, `WindowControlsRuleTests`.

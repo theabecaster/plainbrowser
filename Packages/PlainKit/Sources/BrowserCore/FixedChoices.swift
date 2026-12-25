@@ -485,8 +485,8 @@ public enum FixedChoices {
     /// 2026-12-02): without it Plain could not be chosen as the default, so the prompts would have
     /// pointed at a choice that was not there.
     public static let defaultBrowserPromptsEnabled = true
-    /// How old the system's "is Plain the default?" answer ("not the default", since "is" retires
-    /// the later asks) gets before Plain asks again while one can still show: 30 days. Someone who
+    /// How old the system's "not the default" gets before Plain asks again while an ask can still
+    /// show ("is the default" has its own wait, `defaultBrowserProofLasts`): 30 days. Someone who
     /// picked Plain in Settings on their own, not through an ask, stops seeing them within a month
     /// (sooner when a link from another app opens Plain). The budget below keeps this from
     /// spending the system's answers.
@@ -496,6 +496,21 @@ public enum FixedChoices {
     /// (`UIApplication.isDefault(_:)`), so at least two stay for the return from Settings after
     /// an offer's button (the ask that matters most).
     public static let defaultBrowserScheduledAnswers = 2
+    /// How long "Plain is the default" is believed with no new proof before the system is asked: 5
+    /// days. Every web link from another app is a new proof, so someone whose links open in Plain is
+    /// hardly ever asked about; five days without one is longer than a quiet weekend, and soon
+    /// enough to notice another browser within the week.
+    public static let defaultBrowserProofLasts: TimeInterval = 5 * 24 * 60 * 60
+    /// The system said "still the default" after such a silence: few links are normal for this
+    /// person, so from then on the silence has to last 30 days.
+    public static let defaultBrowserQuietProofLasts: TimeInterval = 30 * 24 * 60 * 60
+    /// Those later checks run only while fewer than 3 answers came in the last year, so one stays
+    /// for the return from Settings. The first check may use the last answer: a switch nobody
+    /// notices offers nothing, and then there is no return to keep an answer for.
+    public static let defaultBrowserQuietAnswers = 3
+    /// Someone who had Plain as the default and picked another browser gets the later asks afresh
+    /// at most twice, ever. Once can be a mistake or a trial; after the second they know the way.
+    public static let defaultBrowserSwitchRounds = 2
     /// The intro's default page asks the system after at most 2 trips to Settings. With the ask
     /// after the splash that is three of the year's four answers, so one is left for later. A third
     /// trip still opens Settings; its return only offers the way on.

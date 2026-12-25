@@ -41,7 +41,7 @@ extension DefaultBrowserPrompts {
         for ask: DefaultBrowserAsk, trip: DefaultBrowserStatus.Trip, notOpened: @escaping @MainActor () -> Void = {}
     ) {
         openDefaultApps { opened in
-            guard !opened else { return endAsk(ask) }
+            guard !opened else { return endAsk(ask, unanswerable: trip.asked == nil) }
             // A second tap's failure takes nothing from the trip the first one made.
             if !trip.isRepeat, let asked = trip.asked { DefaultBrowserStatus.cancelAskOnReturn(asked) }
             notOpened()

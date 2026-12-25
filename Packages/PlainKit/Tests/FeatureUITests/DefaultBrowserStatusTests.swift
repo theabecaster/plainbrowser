@@ -58,16 +58,17 @@ import Testing
         #expect(!DefaultBrowserPrompts.asksSystem(arguments: [], defaults: freshDefaults(), entitled: false))
     }
 
-    /// "Is the default" retires the later asks for good, and drops the intro's offer;
-    /// a later "not the default" (switched away) never brings it back, because Plain stops asking.
-    @Test func beingTheDefaultRetiresTheCardForGood() async {
+    /// "Is the default" retires the later asks and drops the intro's offer. Plain goes on watching
+    /// for another browser, but not while the answer is fresh.
+    @Test func beingTheDefaultRetiresTheCard() async {
         let defaults = freshDefaults()
         let system = FakeSystem([.isDefault])
         #expect(await DefaultBrowserStatus.refreshIfDue(asking: true, defaults: defaults, read: system.read))
         #expect(defaults.bool(forKey: DefaultBrowserAsks.overKey))
         #expect(DefaultBrowserPrompts.laterAsk(arguments: [], defaults: defaults, introSeenThisLaunch: false, entitled: true) == nil)
         #expect(!DefaultBrowserPrompts.offersIntroStep(arguments: [], defaults: defaults, entitled: true))
-        #expect(!DefaultBrowserPrompts.asksSystem(arguments: [], defaults: defaults, entitled: true))
+        #expect(DefaultBrowserPrompts.asksSystem(arguments: [], defaults: defaults, entitled: true))
+        #expect(!DefaultBrowserStatus.isDue(defaults: defaults))
     }
 
     /// Back from Settings after Set as Default Browser: asked at once, even with a fresh answer.
@@ -177,8 +178,7 @@ import Testing
             [URL(string: "HTTP://example.com")!], arguments: [], defaults: defaults, entitled: true, onMac: false))
         #expect(DefaultBrowserStatus.cached(defaults: defaults) == true)
         #expect(DefaultBrowserPrompts.laterAsk(arguments: [], defaults: defaults, introSeenThisLaunch: false, entitled: true) == nil)
-        #expect(!DefaultBrowserPrompts.asksSystem(arguments: [], defaults: defaults, entitled: true))
-        // Already known: nothing more to write.
+        // Already known: nothing to tell the windows.
         #expect(!DefaultBrowserStatus.recordLinkFromAnotherApp([web], arguments: [], defaults: defaults, entitled: true, onMac: false))
     }
 

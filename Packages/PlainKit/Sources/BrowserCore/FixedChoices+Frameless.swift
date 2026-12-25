@@ -15,6 +15,12 @@ extension FixedChoices {
     public static let framelessIgnoredLimit = 3
     /// The same for someone who has taken it once: they too want it on some sites only.
     public static let framelessIgnoredLimitOnceTaken = 10
+    /// The address pushed this far off its own edge goes frameless when it is let go, in points from where
+    /// the finger landed: past a slipping tap (about 10 pt), and the smallest phone has 32 under the address.
+    public static let framelessPushDistance: Double = 24
+    /// Or let go this fast that way, in points per second; the same speed back cancels. The bar's other
+    /// flick, the switcher's.
+    public static let framelessPushFlick = galleryFlickSpeed
     /// Under a top bar the icon is offered on pages at least this many screens long, the length
     /// from which the bottom bar hides: on a shorter page there is nothing to gain.
     public static let framelessMinimumScreens: Double = 2

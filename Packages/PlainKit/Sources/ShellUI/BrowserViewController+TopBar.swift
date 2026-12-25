@@ -418,6 +418,7 @@ extension BrowserViewController {
         // Hidden with the collapse, the status items report no region: the bar keeps the corner
         // it was laid out with until they show again (`updateStatusItems`).
         if duo.top.statusItemsHidden || duo.top.statusRestoring, let latch = duo.top.statusLatch { return latch.corner }
+        if framelessUI.safeTop != nil { return framelessUI.statusCorner }
         #if DEBUG
         // Captures on the simulator, whose status bar spans the width: the device's corner.
         if let forced = Self.debugStatusCorner {
@@ -812,12 +813,26 @@ extension BrowserViewController {
     /// Frameless comes or goes with the page at its top: it moves with the band, so its first lines
     /// end under the bar and not behind it, or at the screen's top. `growth` is the band's this frame.
     private func pushPageTop(by growth: CGFloat) {
-        guard framelessUI.movesPageTop else { return }
-        if growth > 0.01 { return movePages(down: growth) }
+        guard framelessUI.movesPageTop, !framelessUI.placesPageTop else { return }
+        if growth > 0.01 {
+            // The scroll view rounds every step to a pixel, and the steps would end a point short: a page right
+            // under the band goes to where the band ends.
+            let last = duo.top.pageObscuredTop ?? 0
+            guard let page = pageScrollView, abs(page.contentOffset.y + last) <= 1 else { return movePages(down: growth) }
+            return movePages(down: page.contentOffset.y + last + growth)
+        }
         guard growth < -0.01, framelessUI.isOn, let page = pageScrollView, !page.isTracking else { return }
         duo.top.isPushingPages = true
         defer { duo.top.isPushingPages = false }
         page.contentOffset.y = max(page.contentOffset.y, min(0, page.contentOffset.y - growth))
+    }
+
+    /// The same after a push, which had moved the band alone: the page goes all of its way with the paper.
+    func placePageTop(at y: CGFloat) {
+        guard let page = pageScrollView, !page.isTracking, page.contentOffset.y < y else { return }
+        duo.top.isPushingPages = true
+        defer { duo.top.isPushingPages = false }
+        page.contentOffset.y = y
     }
 
     private func movePages(down growth: CGFloat) {
@@ -1187,6 +1202,8 @@ extension BrowserViewController {
     /// a split, so the lower of the two: a pane mid-page keeps the strip off its fixed header.
     func currentStripReveal(_ geometry: TopChromeGeometry) -> CGFloat {
         guard geometry.stripHeight > 0 else { return 1 }
+        // Coming back from frameless a page at its top moves down with the band, so the strip can't wait for it.
+        if framelessUI.phase == .leaving, framelessUI.movesPageTop { return 1 }
         var reveal = pageScrollView.map { stripReveal(geometry, for: $0) } ?? 1
         let panes = session.tabs.panes
         // A second pane under the side pane is off screen: its scroll position hides nothing.

@@ -141,6 +141,13 @@ public enum FramelessRules {
         return nil
     }
 
+    /// Whether the address, pushed `travel` points off its edge and let go at `speed` that way, goes on into
+    /// frameless.
+    public static func pushEnters(travel: Double, speed: Double) -> Bool {
+        if abs(speed) >= FixedChoices.framelessPushFlick { return speed > 0 && travel > 0 }
+        return travel >= FixedChoices.framelessPushDistance
+    }
+
     /// Whether a top bar's reader has read far enough for the icon: a page long enough, and as much
     /// reading past the slim band as hides the bottom bar past its pill.
     public static func hasReadEnough(pastBand travel: Double, pageHeight: Double, screenHeight: Double) -> Bool {

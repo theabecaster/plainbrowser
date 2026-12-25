@@ -29,6 +29,15 @@ final class FramelessUIState {
     fileprivate var movingSize = CGSize.zero
     /// The bar on that progress: from where it stood at `since` to `target`.
     fileprivate var bar: (from: CGFloat, target: CGFloat, since: CGFloat)?
+    /// A top bar on that progress, where a push had moved it before the paper began: from `from` at `since`.
+    fileprivate var band: (from: CGFloat, since: CGFloat)?
+    /// A finger pushes the address off its edge; the window's size and the tab it began with.
+    fileprivate var push: (size: CGSize, tab: TabID)?
+    /// The top bar's way back from a push that was let go.
+    fileprivate let pushReturn = SpringDriver(spring: Motion.toolbarSnap)
+    /// A page at its top as a push let the paper begin: where it stood. It waited for that and moves with it.
+    fileprivate var pageTop: CGFloat?
+    var placesPageTop: Bool { pageTop != nil }
     /// The closed Duo's column on its way out or in, and its picture for the way back.
     /// Held no longer than they are on screen: they show a page, maybe a private one.
     private(set) var covers: FramelessCovers?
@@ -72,6 +81,8 @@ final class FramelessUIState {
     /// The safe area's top as it was with the status items: a hidden status bar may shorten the
     /// system's, and nothing laid out from it may move. Nil while the system's is right.
     fileprivate(set) var safeTop: CGFloat?
+    /// The clock's corner of a top bar's row, kept with `safeTop`: its buttons stay where they are as the clock goes.
+    fileprivate(set) var statusCorner: CGRect?
     /// The window's size `safeTop` belongs to.
     fileprivate var safeTopSize = CGSize.zero
     /// Which bar the window had at the way in: another one ends frameless.
@@ -374,7 +385,7 @@ extension BrowserViewController {
         ui.origin = origin
         ui.barKind = framelessBarKind
         if usesVerticalBar { ui.verticalBarSize = view.bounds.size }
-        if ui.safeTop == nil { (ui.safeTop, ui.safeTopSize) = (layoutSafeTop, view.bounds.size) }
+        if ui.safeTop == nil { (ui.safeTop, ui.safeTopSize, ui.statusCorner) = (layoutSafeTop, view.bounds.size, duo.statusCorner) }
         ui.stay?.cancel()
         ui.showing = nil
         ui.isOfferedAgain = false
@@ -386,8 +397,13 @@ extension BrowserViewController {
         dropPendingChromeMoves()
         updateFramelessEdge()
         ui.button.setShowing(false)
-        ui.movesPageTop = chromeOnTop && pageScrollView.map { $0.contentOffset.y <= -$0.adjustedContentInset.top + 0.5 } == true
-        if !chromeOnTop, !isBarHiddenOrGoing {
+        ui.movesPageTop = chromeOnTop && isPageAtItsTop
+        if duo.top.away > 0 {
+            ui.band = (duo.top.away, 0)
+            ui.pageTop = ui.movesPageTop ? pageScrollView?.contentOffset.y : nil
+        }
+        // Hidden, or on its way there by its own: a finger may have pushed it as far, and it rests nowhere.
+        if !chromeOnTop, chromeRest != .hidden {
             Motion.playsPaper ? takeBar(to: ChromeRest.hidden.progress) : hideBarForFrameless()
         }
         coverForFrameless(showsSamePage: true)
@@ -395,6 +411,72 @@ extension BrowserViewController {
         updateFramelessSystemBars()
         layOutPageForFrameless()
         moveFrameless(entering: true, felt: true)
+    }
+
+    private var isPageAtItsTop: Bool { pageScrollView.map { $0.contentOffset.y <= -$0.adjustedContentInset.top + 0.5 } == true }
+
+    // MARK: The push
+
+    /// A finger pushes the address off its own edge. False: there is nothing to hide the controls of.
+    func beginFramelessPush() -> Bool {
+        let ui = framelessUI
+        guard mayHideControls, !isUnderPresentation, let tab = currentTab, collapseProgress == 0, ui.push == nil else { return false }
+        withdrawFramelessButton()
+        ui.pushReturn.stop()
+        ui.push = (view.bounds.size, tab.id)
+        ui.fold.prepare(private: tab.isPrivate)
+        return true
+    }
+
+    private var mayGoOnPushing: Bool {
+        guard let push = framelessUI.push else { return false }
+        return push.size == view.bounds.size && push.tab == currentTab?.id && !isUnderPresentation && mayHideControls
+    }
+
+    /// The bar follows the finger; the page and the paper wait for the release. Nothing follows under Reduce Motion.
+    func trackFramelessPush(_ travel: CGFloat) {
+        guard framelessUI.push != nil else { return }
+        guard mayGoOnPushing else { return endFramelessPush() }
+        guard !Motion.prefersCrossfade else { return }
+        let travel = max(0, travel)
+        if chromeOnTop {
+            duo.top.away = min(1, travel / max(1, bandHeightForPush))
+            applyCollapse(collapseProgress)
+        } else {
+            placeBarForFrameless(at: min(ChromeRest.hidden.progress, travel / CGFloat(FixedChoices.chromeCollapseDistance)))
+        }
+    }
+
+    func releaseFramelessPush(_ travel: CGFloat, speed: CGFloat, ended: Bool) {
+        guard framelessUI.push != nil else { return }
+        guard ended, mayGoOnPushing, FramelessRules.pushEnters(travel: travel, speed: speed) else { return endFramelessPush() }
+        framelessUI.push = nil
+        enterFrameless()
+        if !framelessUI.ownsChrome { endFramelessPush() }
+    }
+
+    /// Turned back, cancelled by the system, the window changed or the page no longer allows it: the bar goes
+    /// back to its place, by one way for all of them.
+    private func endFramelessPush() {
+        let ui = framelessUI
+        ui.push = nil
+        ui.fold.discard()
+        if !chromeOnTop || collapseProgress > 0 { returnBarFromPush() }
+        guard duo.top.away > 0 else { return }
+        ui.pushReturn.jump(to: duo.top.away)
+        ui.pushReturn.animate(to: 0, in: view, onFrame: { [weak self] away in
+            guard let self, !framelessUI.ownsChrome else { return }
+            duo.top.away = away
+            applyCollapse(collapseProgress)
+        }, completion: { [weak self] in
+            guard let self, !framelessUI.ownsChrome else { return }
+            duo.top.away = 0
+            applyCollapse(collapseProgress)
+        })
+    }
+
+    private var bandHeightForPush: CGFloat {
+        duo.topGeometry.map { $0.pageObscuredTop(reading: 0, strip: duo.top.stripProgress) } ?? 0
     }
 
     // MARK: Out
@@ -417,6 +499,8 @@ extension BrowserViewController {
         FramelessHintRecord.cameBack(reason, wasRead: ui.hintWasRead, in: TestIsolation.defaults)
         // On its way out with the bar still, a page at its top turns around with it.
         ui.movesPageTop = chromeOnTop && (ui.insetsEdge ? (pageScrollView?.contentOffset.y ?? 1) <= 0.5 : ui.movesPageTop)
+        if ui.band != nil { ui.band = (duo.top.away, ui.fold.progress) }
+        ui.pageTop = nil
         ui.owed.ended(reason, on: ui.origin)
         TestIsolation.note("framelessEnded.\(reason)")
         insetFramelessEdgeIfSettled()
@@ -456,6 +540,7 @@ extension BrowserViewController {
         let size = view.bounds.size
         if framelessUI.isMoving, framelessUI.movingSize != size { finishFramelessMotion() }
         if let covers = framelessUI.covers, covers.size != size { framelessUI.dropCovers() }
+        if let push = framelessUI.push, push.size != size { endFramelessPush() }
         if let showing = framelessUI.showing, showing.size != size { withdrawFramelessButton() }
         if let kept = framelessUI.verticalBarSize, kept != size, kept != CGSize(width: size.height, height: size.width) {
             framelessUI.verticalBarSize = nil
@@ -633,6 +718,11 @@ extension BrowserViewController {
         )
     }
 
+    /// How much of the way from `since` to `end` is behind `progress`, 0 to 1.
+    private static func share(_ progress: CGFloat, since: CGFloat, end: CGFloat) -> CGFloat {
+        end == since ? 1 : min(max((progress - since) / (end - since), 0), 1)
+    }
+
     /// The bar goes to `target` with the paper, from where it is.
     private func takeBar(to target: CGFloat) {
         framelessUI.bar = (takeBarForFrameless(to: target), target, framelessUI.fold.progress)
@@ -692,15 +782,16 @@ extension BrowserViewController {
     /// Draws the way in or back at `progress`, 0 the bars, 1 frameless.
     private func applyFrameless(_ progress: CGFloat) {
         let ui = framelessUI
-        let away = chromeOnTop ? progress : 0
+        let end: CGFloat = ui.isOn ? 1 : 0
+        let away = !chromeOnTop ? 0 : ui.band.map { $0.from + (end - $0.from) * Self.share(progress, since: $0.since, end: end) } ?? progress
         let moved = duo.top.away != away
         duo.top.away = away
         if let bar = ui.bar {
-            let way = (progress - bar.since) / ((ui.isOn ? 1 : 0) - bar.since)
-            placeBarForFrameless(at: bar.from + (bar.target - bar.from) * min(max(way, 0), 1))
+            placeBarForFrameless(at: bar.from + (bar.target - bar.from) * Self.share(progress, since: bar.since, end: end))
         } else if moved {
             applyCollapse(collapseProgress)
         }
+        if let start = ui.pageTop { placePageTop(at: start * (1 - Self.share(progress, since: 0, end: 1))) }
         ui.covers?.apply(progress)
         // The frame has left the screen: the hint comes with its end, and not once everything rests.
         if ui.isOn, !ui.hintAsked, progress >= CGFloat(FixedChoices.framelessFoldClears) {
@@ -718,12 +809,14 @@ extension BrowserViewController {
         case .entering:
             ui.phase = .on
             ui.movesPageTop = false
+            ui.pageTop = nil
             if let interval = ui.enterInterval { Signposts.signposter.endInterval(Signposts.framelessEnter, interval, "on") }
             ui.enterInterval = nil
             ui.progressLine.isHidden = false
             if currentTab?.isLoading == true { showFramelessProgress(currentTab?.progress ?? 0) }
         case .leaving:
             ui.phase = .off
+            ui.band = nil
             ui.origin = nil
             ui.barKind = nil
             ui.movesPageTop = false

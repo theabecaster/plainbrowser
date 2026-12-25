@@ -21373,6 +21373,10 @@ item was read, and a video over about eight minutes was prepared for minutes and
   used to give it two new showings of 4 s. Now it comes once per site, for 2.5 s, goes at a touch, and
   gives up when it was passed over. Per site and not per visit: stores and searches open one site in many
   tabs. Kept on the device and not with the account: it says only whether a hint is still offered.
+- **A push of the address is the quick way in** (2026-12-24): off its own edge, down at the bottom and up at
+  the top. It starts on the bar and not on the screen's edge, where the system's swipes and misfires are.
+  The bar follows the finger and the paper starts at the release. No second gesture for a hidden bar: a
+  hold or a double tap on the bottom edge would do the opposite of the tap there.
 - **One way back by touch:** a tap on the bottom 44 pt, read on the browser's root view, so no page can hold
   it back. No pull from the top: that edge is the system's.
 - **It ends by itself** before another site shows and as soon as a field has the keys, so no page can draw

@@ -994,6 +994,7 @@ extension BrowserViewController {
             return "\(name):top=\(Int(obscured.top.rounded())),bottom=\(Int(obscured.bottom.rounded()))"
                 + ",left=\(Int(obscured.left.rounded())),right=\(Int(obscured.right.rounded()))"
                 + ",start=\(Int(scrollView.adjustedContentInset.top.rounded()))"
+                + ",y=\(Int((scrollView.contentOffset.y * 10).rounded()))"
                 + ",topEdge=\(scrollView.topEdgeEffect.isHidden ? "hidden" : "shown")"
                 + ",bottomEdge=\(scrollView.bottomEdgeEffect.isHidden ? "hidden" : "shown")"
                 + ",x=\(Int(frame.minX.rounded())),width=\(Int(frame.width.rounded()))"

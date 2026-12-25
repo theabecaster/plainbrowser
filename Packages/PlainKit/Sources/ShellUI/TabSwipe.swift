@@ -8,8 +8,9 @@ import UIKit
 import WebEngine
 
 /// Gestures on the expanded address bar (docs/plan.md, section 5): a sideways swipe moves between
-/// neighbouring tabs, a swipe up opens the gallery. The collapsed pill takes taps only, so none of
-/// this starts there.
+/// neighbouring tabs, a swipe up opens the gallery, and a push of the address off its own edge (down at
+/// the bottom, up at the top) hides the controls. The collapsed pill takes taps only, so none of this
+/// starts there.
 ///
 /// A sideways swipe tracks the finger 1:1. The neighbour shows as its live web view when it has
 /// one, else as a 2x full-screen picture kept for the two neighbours only (`TabsUIState.previews`).
@@ -69,10 +70,14 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
     private var startOffset: CGFloat = 0
     private var recognizers: [UIPanGestureRecognizer] = []
 
-    private enum Mode { case none, tabs, gallery, bump }
+    private enum Mode { case none, tabs, gallery, push, bump }
     /// A gesture with nothing to do: the page follows the finger a little on this axis, rubber-
     /// banded, and springs back with the "nothing there" haptic (state rules, principle 4).
     private var bumpVertical = false
+    private var bumpsDown = false
+    /// Where the finger landed on the bar, in the window's root view. The bar starts from rest once the pan
+    /// begins, but a push counts from here: the small phone has few points under its address.
+    private var landedAt: CGFloat = 0
     /// The rules when the finger came down: one read of the tab list per gesture, not per frame.
     private var gestureRules: ControlRules?
     /// The swipe up's first points on the phone bar, before the pan begins (`preLift`).
@@ -176,6 +181,11 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
 
     // MARK: Gesture
 
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        if mode == .none { landedAt = touch.location(in: browser?.view).y }
+        return true
+    }
+
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         guard let pan = gestureRecognizer as? UIPanGestureRecognizer, let browser, browser.acceptsBarGestures,
               let view = pan.view else { return false }
@@ -184,13 +194,11 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
             // Tab switching belongs to the pill; the glass bar takes the swipe up only.
             return view === browser.pill
         }
-        // Up only, and not while a sideways swipe is settling. A top bar (the Duo's inner screen)
-        // has no swipe up: it would pull away from the page, and Tabs and the strip are at hand.
-        // On its pill the swipe still begins and does nothing (`panned`): left alone, the short
-        // way from the pill to the screen's top edge passed for a tap and opened search, and the
-        // swipe up never opens search (state rules, section 3). The buttons keep their own touch.
-        guard velocity.y < 0, swipe == nil else { return false }
-        return !browser.chromeOnTop || view === browser.pill
+        // Not while a sideways swipe is settling. Up from a bottom bar is the switcher, from the glass
+        // beside the pill too. The push off the bar's edge (down there, up from a top bar, which has
+        // no swipe up to the switcher) is the pill's alone: the buttons keep their own touch.
+        guard velocity.y != 0, swipe == nil else { return false }
+        return view === browser.pill ? velocity.y < 0 || !browser.chromeOnTop : velocity.y < 0 && !browser.chromeOnTop
     }
 
     @objc func panned(_ pan: UIPanGestureRecognizer) {
@@ -214,8 +222,16 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
                     beginBump(vertical: false)
                 }
                 reportSwitching()
-            } else if browser.chromeOnTop {
-                // No swipe up from a top bar: nothing moves, and the pill's tap has lost the touch.
+            } else if browser.chromeOnTop || velocity.y > 0 {
+                endPreLift(animated: false, reason: "push")
+                queuedSteps = []
+                reportSwitching()
+                if browser.beginFramelessPush() {
+                    mode = .push
+                    pan.setTranslation(.zero, in: view)
+                } else {
+                    beginBump(vertical: true, down: !browser.chromeOnTop)
+                }
             } else if rules.swipeUpOpensGallery {
                 // Swiping up to the gallery takes over from any queued key/menu presses.
                 queuedSteps = []
@@ -253,6 +269,7 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
             switch mode {
             case .tabs: track(startOffset + direction * translation.x)
             case .gallery: trackGallery(translation)
+            case .push: browser.trackFramelessPush(translation.y * (browser.chromeOnTop ? -1 : 1))
             case .bump: trackBump(translation)
             case .none: break
             }
@@ -260,6 +277,9 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
             switch mode {
             case .tabs: release(velocity: pan.state == .ended ? direction * velocity.x : 0, ended: pan.state == .ended)
             case .gallery: releaseGallery(velocity: pan.state == .ended ? velocity : .zero)
+            case .push:
+                let way: CGFloat = browser.chromeOnTop ? -1 : 1
+                browser.releaseFramelessPush(way * (pan.location(in: browser.view).y - landedAt), speed: way * velocity.y, ended: pan.state == .ended)
             case .bump: releaseBump()
             case .none: break
             }
@@ -536,17 +556,18 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
 
     // MARK: Nothing there: the bump
 
-    private func beginBump(vertical: Bool) {
+    private func beginBump(vertical: Bool, down: Bool = false) {
         browser?.tabsUI.closeCovers.removeAll()
         mode = .bump
         bumpVertical = vertical
+        bumpsDown = down
         Haptic.nothingThere.prepare(in: browser?.view)
     }
 
     /// The page lifts (or slides) a few points with heavy resistance, never far.
     private func trackBump(_ translation: CGPoint) {
         guard let browser else { return }
-        let travel = bumpVertical ? min(translation.y, 0) : translation.x
+        let travel = !bumpVertical ? translation.x : bumpsDown ? max(translation.y, 0) : min(translation.y, 0)
         let limit = CGFloat(FixedChoices.nothingThereBumpTravel)
         let banded = limit * (1 - 1 / (abs(travel) / limit * 0.5 + 1)) * (travel < 0 ? -1 : 1)
         browser.webContainer.transform = bumpVertical

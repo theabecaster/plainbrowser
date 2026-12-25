@@ -1949,8 +1949,6 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
     /// Frameless begins with a bottom bar still out: the bar sinks away as it does for reading. A top
     /// bar goes as one piece (`applyTopBand`).
-    var isBarHiddenOrGoing: Bool { (barHeading ?? crossfadeTarget ?? collapse.progress) >= ChromeRest.hidden.progress }
-
     func hideBarForFrameless() {
         if !chromeOnTop { hideChrome("frameless") }
     }
@@ -2158,6 +2156,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         collapse.place(at: progress)
         applyCollapse(progress)
     }
+
+    /// The bar follows a finger again, or goes back to its place on its own spring.
+    func returnBarFromPush() { settleCollapse(at: ChromeRest.expanded.progress, animated: true) }
 
     func barLandedForFrameless(at target: CGFloat) {
         snap.jump(to: target)

@@ -185,9 +185,12 @@ bars, the top bar and the skinny bar keep the button (`tabsButton`).
   the swipe must keep one meaning.
 - **A top bar has no swipe up** (the Duo's inner screen, iPad-size windows; docs/decisions.md,
   "Duo inner screen: Safari's top bar": it would pull away from the page). Tabs, with the same
-  predicate, is the way to the switcher there. A swipe up on the top bar's pill does nothing: it
-  moves nothing, plays nothing and never opens search (the few points from the pill to the
-  screen's top edge must not pass for a tap).
+  predicate, is the way to the switcher there. It never opens search either.
+- **Pushing the address off its own edge hides the controls** (2026-12-24): down on a bottom bar, up on a
+  top bar's address, at Expanded only. One meaning on both, though up is the switcher at the bottom. Its
+  menu equal is More's Hide Controls, and it follows the same condition (`FramelessRules.mayHide`); where
+  that says no, the page gives a few points and plays "nothing there". Past 24 pt or with a flick it goes
+  on when let go; short of that, turned back or cancelled, the bar returns (`FramelessRules.pushEnters`).
 
 ### A page covered by Messages: the bar belongs to the page (design lead, 2026-12-18; the outer screen: owner, 2026-12-22)
 
@@ -416,7 +419,8 @@ After Plain itself ended frameless for another site, a field or a failed page, t
 by itself as soon as the page is ready (after a failure: the same site's), above the bars, also
 where it has given up. It never counts as passed over.
 
-More's **Hide Controls** does the same at any time (`FramelessRules.mayHide`), once the sheet has gone.
+More's **Hide Controls** does the same at any time (`FramelessRules.mayHide`), once the sheet has gone. So
+does pushing the address off its own edge (§3). Both spend the site's icon.
 
 | Control | Shows when | Hidden when |
 |---|---|---|
@@ -1288,11 +1292,11 @@ phone bar the Tabs slot column is the grabber (§3), with the page sheet's Show 
 | Recently closed empty / not | | | | | | | | | | | Reopen Closed Tab hidden / shown (§5, §6) |
 | Downloads list empty / active / has rows | | | | | Downloads hidden / shown "1 in progress" / shown | | | | | | toast on finish |
 | Duo outer (system vertical bar) | dim when none | dim when none | per table, dim instead of hide inside Page | ✓ | ✓ | same | same | same | same | same | same |
-| Duo inner and iPad (top bar), single pane | always shown; dim when none, on Start too | always shown; dim when none, on Start too | the rest as Duo outer | | | off (no swipe up from a top bar; Tabs and the strip are at hand) | pill, sideways | | | | |
+| Duo inner and iPad (top bar), single pane | always shown; dim when none, on Start too | always shown; dim when none, on Start too | the rest as Duo outer | | | off (up from a top bar's address hides the controls; Tabs and the strip are at hand) | pill, sideways | | | | |
 | Tab Layout Above | | | | | | | | | | | the tab row shows under the top bar's controls, on its band, one tab too (D7 A, owner 2026-11-30; `FixedChoices.tabRowShowsWithOneTab`): it is part of the bar, so it never comes or goes as tabs open and close, but for the last: with no tabs there is no row and no empty band (2026-12-22). The tabs share the row's width equally down to 140 pt, then it scrolls. A split is one entry, one tab's width (owner, 2026-12-01: "the tab bar tabs should also only take one tab space on the bar on top"): both sites' icons joined side by side, then the focused half's title; "+N" counts it once |
 | Tab Layout Above, private (wide) | | | | | | | | | | | the row lists the shown mode's tabs only, on the band's Pine; no switch on it (owner, 2026-11-28: the switcher's Private \| Tabs is the mode control). A change of mode crossfades the list in place; nothing slides. A split shows one mode: a tab of the other kind takes the whole window, and the split stays one entry in its own mode's list; an empty pane beside a private page is private (its field types into a private tab). Open in Other Pane is offered only for the window's own mode. |
 | Duo split | per focused pane | | | | | | | | | | Open in Other Pane shown; Close Tab acts on the focused pane and ends the split: the page left takes the whole window, never an empty pane or an empty tab in the closed one's place (owner, 2026-11-29). Another tab chosen shows alone; the split stays one entry in the list and a tap on it brings it back. The entry has one close button while the split is on screen (strip; the sidebar's row always): Close Split, both as one close (owner, 2026-12-01; replaces each half's own button of 2026-11-30, whose per-half close stays in the menu). A tap on the entry shows the split with the half used last focused; it drags as one entry. The entry's menu: Separate Tabs, Swap Sides, Close for each half, Close Split (both as one close, one Reopen), Close N Other Tabs (keeps both halves) |
-| Side tabs, Rail or Expanded | the skinny bar: the toggle, Back, Forward, the pill | | the toggle: shows or hides the sidebar; long press for the tabs menu | | | off (no swipe up from a top bar; the sidebar is the switcher) | neighbours | when last | | | the sidebar shows in landscape and portrait from the first tab (`FixedChoices.sidebarShowsWithOneTab`, owner 2026-12-01) unless its toggle hid it; see "The sidebar" below |
+| Side tabs, Rail or Expanded | the skinny bar: the toggle, Back, Forward, the pill | | the toggle: shows or hides the sidebar; long press for the tabs menu | | | off (up from a top bar's address hides the controls; the sidebar is the switcher) | neighbours | when last | | | the sidebar shows in landscape and portrait from the first tab (`FixedChoices.sidebarShowsWithOneTab`, owner 2026-12-01) unless its toggle hid it; see "The sidebar" below |
 | Book pose | as the pane's state; pills and toasts avoid the fold | | | | | | | | | | |
 | Phone bar (every iPhone but the Duo, upright or on its side) | as Page | — / ✓: joins Back's capsule; its place waits while a finger is on the bar | as Page | —: the page sheet's New Tab chip, the tabs menu (More's long press), the card, the switcher's "+", ⌘T | ✓ (New Tab chip first, on a page and on Start; Show All Tabs beside it while the switcher has a card) | same | same | same | same | same | same |
 | Phone landscape (compact height) | the phone bar; no side tabs | | | | | | | | | | |

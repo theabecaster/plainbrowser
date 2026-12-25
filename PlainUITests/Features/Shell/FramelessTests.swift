@@ -213,6 +213,100 @@ final class FramelessTests: XCTestCase {
         shot("from-more")
     }
 
+    /// The address pushed off its own edge hides the controls: down at the bottom, up at the top. A push that
+    /// stops short or is cut off as the window turns leaves everything where it was.
+    func testPushingTheAddressOffItsEdge() throws {
+        let app = try launch(iconAgain: false)
+        addTeardownBlock { await MainActor.run { XCUIDevice.shared.orientation = .portrait } }
+        pause(0.7)
+        let place = pill(app).frame
+        let rest = pagePlace(app)
+        func isBack(_ what: String) {
+            XCTAssertTrue(waitUntil(timeout: 3) { self.barShows(app) && abs(self.pill(app).frame.midY - place.midY) < 1 }, "\(what): the bar is back")
+            pause(0.5)
+            XCTAssertEqual(pagePlace(app), rest, "\(what): the page is where it was")
+            XCTAssertFalse(app.staticTexts["Tap the bottom edge to show controls"].exists, what)
+        }
+        push(app, 18)
+        isBack("short")
+        shot("push-short")
+        // The window turns under the finger, past the line: it is not the push that began any more. The
+        // simulated Duo doesn't turn its window for this.
+        let upright = XCUIDevice.shared.orientation, size = app.windows.firstMatch.frame.size
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { XCUIDevice.shared.orientation = .landscapeLeft }
+        push(app, reach(app), hold: 2)
+        let turned = app.windows.firstMatch.frame.size != size
+        if turned { XCTAssertFalse(app.staticTexts["Tap the bottom edge to show controls"].waitFor(timeout: 1), "a turn ends the push") }
+        XCUIDevice.shared.orientation = upright.isValidInterfaceOrientation ? upright : .portrait
+        pause(1.5)
+        if turned {
+            isBack("cut off by a turn")
+            push(app, reach(app))
+        }
+        XCTAssertTrue(waitUntil(timeout: 4) { app.staticTexts["Tap the bottom edge to show controls"].exists }, "a push hides the controls")
+        XCTAssertFalse(barShows(app))
+        shot("push-in")
+        pause(1)
+        tapEdge(app)
+        XCTAssertTrue(waitUntil(timeout: 3) { self.barShows(app) && abs(self.pill(app).frame.midY - place.midY) < 1 }, "and the bottom edge brings them back")
+        pause(0.5)
+        XCTAssertEqual(pagePlace(app), rest, "back: the page is where it was")
+        shot("push-back")
+    }
+
+    /// The axis is decided first: a tap that slips a little opens the field, a sideways swipe that begins
+    /// aslant changes the tab, and up from a bottom bar is All Tabs. The page gets none of it.
+    func testTheAddressKeepsItsTapAndItsSwipes() throws {
+        let app = try launch("/frameless", heading: "Frameless Page", behind: "/long", iconAgain: false)
+        pause(0.7)
+        let way: CGFloat = isBarOnTop(app) ? -1 : 1
+        func drag(_ x: CGFloat, _ y: CGFloat, _ speed: XCUIGestureVelocity) {
+            let start = pill(app).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            start.press(forDuration: 0.02, thenDragTo: start.withOffset(CGVector(dx: x, dy: way * y)), withVelocity: speed, thenHoldForDuration: 0)
+        }
+        let rest = pagePlace(app)
+        push(app, 18)
+        pause(1)
+        XCTAssertTrue(app.webViews.staticTexts["Taps 0"].exists, "the page never got the push")
+        XCTAssertEqual(pagePlace(app), rest)
+        // A flick: it carries the page past its half.
+        drag(app.windows.firstMatch.frame.width * 0.3, 22, 1500)
+        XCTAssertTrue(app.webViews.staticTexts["Long Read"].waitFor(timeout: 5), "aslant and mostly sideways: the tab before")
+        XCTAssertTrue(barShows(app))
+        pause(0.7)
+        drag(1, 6, 200)
+        XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 5), "a slipping tap opens the field")
+        app.terminate()
+        guard way > 0 else { return }
+        app.launch()
+        XCTAssertTrue(app.webViews.staticTexts["Frameless Page"].waitForStableFrame())
+        pause(0.7)
+        pill(app).swipeUp()
+        XCTAssertTrue(app.scrollViews["tabGallery"].waitFor(timeout: 5), "up is still All Tabs")
+    }
+
+    private func pill(_ app: XCUIApplication) -> XCUIElement { app.buttons["addressPill"].firstMatch }
+
+    private func isBarOnTop(_ app: XCUIApplication) -> Bool { pill(app).frame.midY < app.windows.firstMatch.frame.midY }
+
+    /// Slow, and held at its end: the distance decides, not a flick.
+    private func push(_ app: XCUIApplication, _ distance: CGFloat, hold: TimeInterval = 0.3) {
+        let start = pill(app).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.02, thenDragTo: start.withOffset(CGVector(dx: 0, dy: isBarOnTop(app) ? -distance : distance)), withVelocity: 120, thenHoldForDuration: hold)
+    }
+
+    /// Past the push's line, and still on the screen.
+    private func reach(_ app: XCUIApplication) -> CGFloat {
+        let y = pill(app).frame.midY
+        return min(44, (isBarOnTop(app) ? y : app.windows.firstMatch.frame.maxY - y) - 2)
+    }
+
+    /// The page's offset, in tenths of a point, and its obscured top.
+    private func pagePlace(_ app: XCUIApplication) -> [String] {
+        let value = app.descendants(matching: .any)["duo.paneProbe"].firstMatch.value as? String ?? ""
+        return value.split(whereSeparator: { ",;:".contains($0) }).filter { $0.hasPrefix("y=") || $0.hasPrefix("top=") || $0.hasPrefix("start=") }.map(String.init)
+    }
+
     /// The hint about the way back is there on the first way in, whatever an early tap on the edge did,
     /// keeps its time while the page still coasts, and is done once it was read and the edge used.
     func testTheHintStaysUntilItWasReadAndTheEdgeUsed() throws {

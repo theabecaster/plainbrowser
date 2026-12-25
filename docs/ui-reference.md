@@ -72,6 +72,7 @@ principle 3); with nothing to do a gesture bumps, a key does nothing.
 |---|---|---|---|
 | Swipe the address bar left / right | Next / previous tab; past the last, New Tab | Every bottom bar; the pill in the top bar | Tabs menu: Previous Tab, Next Tab |
 | Swipe up from the address bar | All tabs. On the phone bar the page follows from the finger's first points | Bottom bars (not the top bar, not with side tabs) | Tabs button (the phone bar: the page sheet's Show All Tabs), Show All Tabs |
+| Push the address off its own edge | Hides the controls. The bar follows the finger; let go short of 24 pt and it returns | Down on a bottom bar, up on the top bar's address; web pages | More: Hide Controls |
 | Edge swipe from the leading edge | Back: in Reader, closes it (the reader follows the finger); then the page's history; on a link's first page, back to its opener | Every page | Back |
 | Edge swipe, or a swipe toward the trailing edge from anywhere (iOS 26's full-width swipe) | Back to the screen before, following the finger; let go short and it stays. In a conversation a swipe right on a message is a reply; off a message, or from the edge, it is Back (iMessage's rule) | Every pushed screen: Messages' conversations (also in the side pane, where it goes before the pane's close swipe), Settings' and the Passport's pages, About's credits | Back |
 | Swipe down on a sheet | Close it (the system's) | Every sheet without a Back; a sheet that must not lose work holds (Report while sending) | Done |

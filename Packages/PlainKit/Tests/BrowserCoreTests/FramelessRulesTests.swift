@@ -177,6 +177,15 @@ import Testing
         #expect(owed == FramelessReturn())
     }
 
+    @Test func pushEntersPastTheLineOrByAFlick() {
+        let line = FixedChoices.framelessPushDistance, flick = FixedChoices.framelessPushFlick
+        #expect(FramelessRules.pushEnters(travel: line, speed: 0))
+        #expect(!FramelessRules.pushEnters(travel: line - 1, speed: flick - 1))
+        #expect(FramelessRules.pushEnters(travel: 5, speed: flick))
+        #expect(!FramelessRules.pushEnters(travel: line * 3, speed: -flick), "a flick back cancels")
+        #expect(!FramelessRules.pushEnters(travel: -5, speed: flick), "never past where it began")
+    }
+
     @Test func hintShowsUntilItWasReadAndTheEdgeUsed() throws {
         let suite = "FramelessRulesTests"
         let defaults = try #require(UserDefaults(suiteName: suite))

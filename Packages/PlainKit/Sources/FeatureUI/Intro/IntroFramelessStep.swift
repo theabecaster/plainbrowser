@@ -46,7 +46,7 @@ struct FramelessHeading: View {
 
 struct FramelessLine: View {
     var body: some View {
-        Text("Scroll down and tap the button in the corner: the clock and every control go away. Tap the bottom edge to bring them back.")
+        Text("Push the address bar off the screen, or tap Hide Controls in More: the clock and every control go away. Tap the bottom edge to bring them back.")
             .font(.subheadline)
             .opacity(0.72)
             .multilineTextAlignment(.center)

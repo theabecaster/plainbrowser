@@ -21392,7 +21392,8 @@ item was read, and a video over about eight minutes was prepared for minutes and
 - **No picture of a page outlives its tab.** The motion's pictures go before another tab or mode shows, and
   none is made under the private shield.
 - **Update intro and Help.** The owner ordered the intro (2026-12-23) and approved every word
-  (2026-12-24): `frameless-2026-12`, sequence 4, one slide with the icon itself. It waits while VoiceOver or
+  (2026-12-24): `frameless-2026-12`, sequence 4, one slide. It shows the push, which is always there, and not the
+  icon, which comes by itself and may not (2026-12-24, later). It waits while VoiceOver or
   Switch Control runs, where the icon never comes up.
 
 ## Frameless: the frame opens (2026-12-24, frameless-motion)

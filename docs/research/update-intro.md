@@ -36,7 +36,7 @@ up. Words approved by the owner, 2026-12-24.
 | Where | English | Spanish |
 |---|---|---|
 | Headline | Just the *page* | Solo la *página* |
-| Line | Scroll down and tap the button in the corner: the clock and every control go away. Tap the bottom edge to bring them back. | Baja y toca el botón de la esquina: se van la hora y todos los controles. Toca el borde inferior para que vuelvan. |
+| Line | Push the address bar off the screen, or tap Hide Controls in More: the clock and every control go away. Tap the bottom edge to bring them back. | Empuja la barra de direcciones fuera de la pantalla, o toca Ocultar controles en Más: se van la hora y todos los controles. Toca el borde inferior para que vuelvan. |
 
 The picture (`FramelessDemo`) is the page with its clock and bar: the icon comes up and is pressed, the frame
 opens and only the page is left, a tap on the bottom edge brings the rest back, it rests and begins again

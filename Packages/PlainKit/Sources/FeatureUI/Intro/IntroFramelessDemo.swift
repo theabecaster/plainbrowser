@@ -4,12 +4,11 @@ import DesignSystem
 import SwiftUI
 import UIKit
 
-/// The slide's picture: a small page that does what the feature does. The button comes up and is
-/// pressed, the paper frame opens and only the page is left; a tap on the bottom edge brings the
-/// clock and the bar back, it rests, and begins again.
+/// The slide's picture: a small page that does what the feature does. A finger pushes the
+/// address off the edge and the bar goes with it, the paper frame opens and only the page is left; a
+/// tap on the bottom edge brings the clock and the bar back, it rests, and begins again.
 ///
-/// The app's own parts: `FrameFoldView` for the frame, its paper and light; the real glyph; the bar's
-/// paper. The page is lines, no words. Reduce Motion, Low Power Mode, a window that is not in front
+/// The app's own parts: `FrameFoldView` for the frame, its paper and light; the bar's glyphs and paper. The page is lines, no words. Reduce Motion, Low Power Mode, a window that is not in front
 /// or the picture scrolled away: the page alone, still, with nothing kept for the motion.
 struct FramelessDemo: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -48,7 +47,7 @@ final class FramelessDemoView: UIView {
     /// How long each moment holds, in seconds: long enough to be read once, short enough that the
     /// whole of it is seen before someone goes on.
     private enum Pace {
-        static let begins = 0.9, beforePress = 0.9, press = 0.12, alone = 1.8, edge = 0.18, rests = 2.2
+        static let begins = 0.9, lands = 0.35, push = 0.3, alone = 1.8, edge = 0.18, rests = 2.2
     }
 
     var isStill = false {
@@ -59,10 +58,11 @@ final class FramelessDemoView: UIView {
     private let page = UIView()
     private let clock = UIStackView()
     private let bar = UIView()
-    private let button = UIView()
     private let touch = UIView()
     private let fold = FrameFoldView()
-    /// What the bar and the button are made of.
+    /// How far the finger has the bar down, of the way it goes: the frame takes it on from there.
+    private var pushed: CGFloat = 0
+    /// What the bar is made of.
     private var papers: [UIView] = []
     private var run: Task<Void, Never>?
 
@@ -80,7 +80,6 @@ final class FramelessDemoView: UIView {
         stage.addSubview(fold)
         makeClock()
         makeBar()
-        makeButton()
         touch.bounds.size = CGSize(width: 44, height: 44)
         touch.layer.cornerRadius = 22
         touch.alpha = 0
@@ -173,17 +172,6 @@ final class FramelessDemoView: UIView {
         return paper
     }
 
-    private func makeButton() {
-        button.bounds.size = CGSize(width: 46, height: 46)
-        button.center = CGPoint(x: Self.canvas.width - 38, y: Self.canvas.height - 96)
-        _ = capsule(button.bounds, in: button)
-        let glyph = image(Glyph.frameless.rawValue, 18)
-        glyph.center = CGPoint(x: 23, y: 23)
-        button.addSubview(glyph)
-        button.alpha = 0
-        stage.addSubview(button)
-    }
-
     private func color() {
         stage.backgroundColor = Palette.surface
         stage.layer.borderColor = Palette.paperHairline.resolvedColor(with: traitCollection).cgColor
@@ -219,7 +207,7 @@ final class FramelessDemoView: UIView {
     private func place(_ progress: CGFloat) {
         clock.transform = CGAffineTransform(translationX: 0, y: -40 * progress)
         clock.alpha = 1 - progress
-        bar.transform = CGAffineTransform(translationX: 0, y: 70 * progress)
+        bar.transform = CGAffineTransform(translationX: 0, y: 70 * (pushed + (1 - pushed) * progress))
     }
 
     func stop() {
@@ -234,7 +222,7 @@ final class FramelessDemoView: UIView {
         let plays = !isStill && !isLeaving && window?.windowScene?.activationState == .foregroundActive
         guard plays != (run != nil) else { return }
         stop()
-        button.alpha = 0
+        pushed = 0
         touch.alpha = 0
         guard plays else { return place(1) }
         fold.jump(toFrameless: false)
@@ -255,25 +243,21 @@ final class FramelessDemoView: UIView {
 
     private func playOnce() async -> Bool {
         fold.prepare(private: false)
-        button.transform = Motion.prefersCrossfade ? .identity : CGAffineTransform(translationX: 0, y: 12)
-        Motion.animate(Motion.quick) {
-            self.button.alpha = 1
-            self.button.transform = .identity
+        let address = CGPoint(x: Self.canvas.width * 0.42, y: bar.center.y)
+        guard await press(at: address), await Self.pause(Pace.lands) else { return false }
+        Motion.animate(spring: Motion.toolbarHide) {
+            self.pushed = 0.4
+            self.place(0)
+            self.touch.center.y = address.y + 70 * self.pushed
         }
-        guard await Self.pause(Pace.beforePress) else { return false }
-        guard await press(at: button.center) else { return false }
-        Motion.animate(Motion.quick) { self.button.transform = CGAffineTransform(scaleX: 0.9, y: 0.9) }
-        guard await Self.pause(Pace.press) else { return false }
+        guard await Self.pause(Pace.push) else { return false }
         release()
-        Motion.animate(Motion.quick) {
-            self.button.alpha = 0
-            self.button.transform = .identity
-        }
         move(toFrameless: true)
         guard await Self.pause(Pace.alone) else { return false }
         guard await press(at: CGPoint(x: Self.canvas.width * 0.42, y: Self.canvas.height - 18)) else { return false }
         guard await Self.pause(Pace.edge) else { return false }
         release()
+        pushed = 0
         move(toFrameless: false)
         return await Self.pause(Pace.rests)
     }

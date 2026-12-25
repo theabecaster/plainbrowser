@@ -11430,6 +11430,16 @@
         }
       }
     },
+    "Push the address bar off the screen, or tap Hide Controls in More: the clock and every control go away. Tap the bottom edge to bring them back." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Empuja la barra de direcciones fuera de la pantalla, o toca Ocultar controles en Más: se van la hora y todos los controles. Toca el borde inferior para que vuelvan."
+          }
+        }
+      }
+    },
     "Questions: %@" : {
       "localizations" : {
         "es" : {
@@ -12661,16 +12671,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Pantalla"
-          }
-        }
-      }
-    },
-    "Scroll down and tap the button in the corner: the clock and every control go away. Tap the bottom edge to bring them back." : {
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Baja y toca el botón de la esquina: se van la hora y todos los controles. Toca el borde inferior para que vuelvan."
           }
         }
       }

@@ -21388,8 +21388,13 @@ item was read, and a video over about eight minutes was prepared for minutes and
   site) does so at once and unanimated, so the address is there first.
 - **A question that names its site leaves the page alone** (2026-12-24): there the address adds nothing. It
   comes back for a question with something to type and for one that names no site, such as opening another
-  app, and goes again after the answer. Over a sheet there is no address to bring back, so that one is not asked: it counts as Cancel. The
-  same when another page took the first one's place while it waited.
+  app, and goes again after the answer. Over a sheet there is no address to bring back, so that one is not
+  asked: it counts as Cancel. The same for one that another tab asks, or a page that has left. With the bars
+  here nothing is dropped.
+- **One place makes the window ready for such a question** (`showAddressForQuestion`): whatever had the
+  address away (frameless, a push, Find, a way back that was not over) ends at once, without motion.
+- **A sheet hides what the page does with its fields,** so as it closes the page is asked whether one has the
+  keys, and nothing goes away until it answers. No answer within 1 s, or keys in a frame: the bars stay.
 - **Find stays, and `<select>` is no field:** Find has its own bar and its own keys, and picking from a list
   types nothing.
 - **A field, a question and the reader are an aside, not an end** (2026-12-24): the person chose the page

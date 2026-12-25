@@ -51,5 +51,30 @@ struct FieldFocusTests {
         #expect(said == (isField ? ["field"] : []))
         withExtendedLifetime(webView) {}
     }
+
+    /// Asked, not told: a field that left the page without a word has no keys, and a frame's are not known.
+    @Test func whetherAFieldHasTheKeysNow() async throws {
+        let configuration = WKWebViewConfiguration(), words = Words()
+        configuration.websiteDataStore = .nonPersistent()
+        configuration.userContentController.add(words, name: UserScripts.subframePressHandlerName)
+        configuration.userContentController.addUserScript(WKUserScript(
+            source: UserScripts.subframePressSource(allowsSynthetic: true), injectionTime: .atDocumentStart, forMainFrameOnly: false
+        ))
+        configuration.userContentController.addUserScript(WKUserScript(
+            source: "webkit.messageHandlers.\(UserScripts.subframePressHandlerName).postMessage('end')",
+            injectionTime: .atDocumentEnd, forMainFrameOnly: true
+        ))
+        let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 300, height: 300), configuration: configuration)
+        webView.loadHTMLString("<!doctype html><body><input><button>a</button><iframe srcdoc='a'></iframe>", baseURL: nil)
+        for await word in words.said.stream where word == "end" { break }
+        func says(after change: String) async throws -> String? {
+            try await webView.callAsyncJavaScript(change + "; return String(plainFieldHasKeys())", contentWorld: .page) as? String
+        }
+        #expect(try await says(after: "") == "false")
+        #expect(try await says(after: "document.querySelector('button').focus()") == "false")
+        #expect(try await says(after: "document.querySelector('iframe').focus()") == "null")
+        #expect(try await says(after: "document.querySelector('input').focus()") == "true")
+        #expect(try await says(after: "document.querySelector('input').remove()") == "false")
+    }
 }
 #endif

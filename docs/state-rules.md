@@ -442,9 +442,10 @@ pane, VoiceOver or Switch Control, and a fold or resize that changes the kind of
 
 **They come back for a while** (`FramelessPause`) for a field of the page (or a focused element that may
 hide one), a question that needs the address (one with something to type, or one that names no site) and the
-reader. Once that is over and the page has been quiet for 0.4 s, the bars go again: alone, with no paper,
+reader. Under such a question the address is whole before it shows, whatever had it away, and Find closes.
+Once that is over and the page has been quiet for 0.4 s, the bars go again: alone, with no paper,
 nothing felt, and no hint that was read before. They stay when the person used them meanwhile (a touch on
-the bar, the sidebar or the Duo's vertical bar; in the reader, unless it was closed by its own way out),
+the bar, the sidebar or the Duo's vertical bar; the pointer on the slim band; in the reader, all but the touch or key that closes it),
 when the page is not quiet within 10 s, at the third time for one page within 30 s, and after any end above.
 
 ## 4. The page sheet (More, and a long press on the pill)

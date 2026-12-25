@@ -145,6 +145,12 @@ enum UserScripts {
           };
           addEventListener('focusin', tellFocus('field'), { passive: true, capture: true });
           addEventListener('focusout', tellFocus('noField'), { passive: true, capture: true });
+          // Whether a field has the keys now; null where it can't be told (they are in a frame).
+          globalThis.plainFieldHasKeys = () => {
+            let el = document.activeElement;
+            while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
+            return el && el.tagName === 'IFRAME' ? null : takesText({ target: el });
+          };
           if (window === window.top) return;
           let last = 0;
           addEventListener('pointerdown', (event) => {

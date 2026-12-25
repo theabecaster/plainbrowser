@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import BrowserCore
 import Foundation
 import WebKit
 
@@ -27,6 +28,22 @@ extension WebViewPool {
             arguments["time"] = answer["time"]
             arguments["scrolled"] = answer["scrolled"]
             webView.callAsyncJavaScript(Self.readingPlaceBack, arguments: arguments, in: nil, in: UserScripts.world) { _ in isBack() }
+        }
+    }
+
+    /// Whether a field of the page has the keys now. Nil: it did not say in time, or cannot (they are in a frame).
+    public func fieldHasKeys(in tab: Tab) async -> Bool? {
+        guard let webView = attachedSlots().first(where: { $0.tab === tab })?.webView else { return nil }
+        return await withCheckedContinuation { continuation in
+            var waiting: CheckedContinuation<Bool?, Never>? = continuation
+            let answer: @MainActor (Bool?) -> Void = {
+                waiting?.resume(returning: $0)
+                waiting = nil
+            }
+            webView.callAsyncJavaScript("return plainFieldHasKeys()", arguments: [:], in: nil, in: UserScripts.world) {
+                answer((try? $0.get()) as? Bool)
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + FixedChoices.framelessFieldWait) { answer(nil) }
         }
     }
 

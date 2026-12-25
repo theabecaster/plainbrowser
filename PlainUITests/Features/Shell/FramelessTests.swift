@@ -564,6 +564,37 @@ final class FramelessTests: XCTestCase {
         XCTAssertTrue(waitUntil(timeout: 2) { !self.barShows(app) })
     }
 
+    /// A question that names no site, with the bars here for a field and Find over them: the address is there.
+    func testAQuestionHasItsAddressAlsoWithFindOpen() throws {
+        let app = try launch(
+            "/frameless-asks-late", heading: "Frameless Page", ["-PlainTopWalk", "wait,wait,find", "-PlainTopWalkStep", "4"]
+        )
+        try XCTSkipIf(isBarOnTop(app), "under a top bar Find is a pane beside the page")
+        enter(app)
+        app.webViews.firstMatch.buttons["Component"].firstMatch.tap()
+        XCTAssertTrue(app.waitForNote("framelessPaused.field", after: 0, timeout: 3))
+        XCTAssertTrue(app.keyboards.firstMatch.waitFor(timeout: 20), "Find is open")
+        XCTAssertTrue(app.alerts["Open this link in another app?"].waitFor(timeout: 20))
+        XCTAssertTrue(pill(app).exists && app.windows.firstMatch.frame.contains(pill(app).frame), "with its address")
+        shot("asked-with-find")
+        XCTAssertFalse(app.keyboards.firstMatch.exists, "Find gave way")
+        app.alerts.buttons["Cancel"].firstMatch.tap()
+    }
+
+    /// A page a few points below its top goes up with the bars too. Left behind, it jumped 0.9 s later, under a
+    /// tap on its way to a link.
+    func testAPageNearItsTopGoesUpWithTheBar() throws {
+        let app = try launch("/frameless", heading: "Frameless Page")
+        try XCTSkipUnless(isBarOnTop(app), "a bottom bar takes nothing from the page's top")
+        let page = app.webViews.firstMatch
+        let from = page.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.7))
+        from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -20)), withVelocity: 60, thenHoldForDuration: 0.4)
+        hideControlsFromMore(app)
+        let link = page.links["Elsewhere"].firstMatch, y = link.frame.minY
+        pause(1.5)
+        XCTAssertEqual(link.frame.minY, y, accuracy: 20, "in its place as the hint shows")
+    }
+
     /// The way back is Plain's own: a page that takes every touch cannot hold it, and no page gets the
     /// tap. The one after it finds the bar scrolling as ever.
     func testThePageNeverGetsTheWayBack() throws {

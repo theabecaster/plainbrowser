@@ -170,6 +170,18 @@ public enum FramelessRules {
     /// Whether a question asked in the name of `site` says whose it is: its host can be read.
     public static func namesItsSite(_ site: String) -> Bool { URL(string: site)?.host()?.isEmpty == false }
 
+    /// Whether a question that names no site may be asked over the page on screen, whose address then says whose
+    /// it is. Where the bars are away: only the page's own, with no sheet over it. With the bars here it is
+    /// asked, as it always was.
+    public static func mayAsk(
+        from asker: (tab: TabID, origin: FramelessOrigin?), over shown: (tab: TabID, origin: FramelessOrigin?)?,
+        barsAreAway: Bool, isUnderSheet: Bool
+    ) -> Bool {
+        guard barsAreAway else { return true }
+        guard let shown, !isUnderSheet else { return false }
+        return asker.tab == shown.tab && asker.origin == shown.origin
+    }
+
     /// Whether a push begun on `origin` is still one: the same site, and controls that may go.
     public static func pushGoesOn(_ state: FramelessState, from origin: FramelessOrigin) -> Bool {
         origin.covers(state.url) && mayHide(state)
@@ -240,6 +252,28 @@ public struct FramelessQuiet: Equatable, Sendable {
         defer { last = offset }
         return offset != nil && offset == last
     }
+}
+
+/// Whether the person used the bars while they are here for the reader only. The input that closes the reader
+/// is no use of them, and it is the newest there is.
+public struct FramelessControlUse: Equatable, Sendable {
+    public private(set) var happened = false
+    private var beforeNewest = false
+    private var newest: TimeInterval?
+
+    public init() {}
+
+    /// A touch on them; `time` tells one touch from the next, which several watchers report.
+    public mutating func touched(at time: TimeInterval) {
+        guard time != newest else { return }
+        newest = time
+        beforeNewest = happened
+        happened = true
+    }
+
+    public mutating func keyPressed() { beforeNewest = happened }
+
+    public mutating func forgiveNewest() { happened = beforeNewest }
 }
 
 /// How often frameless stepped aside for one page lately.

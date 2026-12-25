@@ -780,9 +780,10 @@ final class TestServer: @unchecked Sendable {
                 "<p>Paragraph \($0). A browser shows pages, and Plain promises nothing extra: the page gets the screen, and the chrome steps aside while you read.</p>"
             }
             return ("200 OK", html("Plain Long Read", "<h1>Long Read</h1>" + paragraphs.joined()))
-        case "/frameless", "/frameless-greedy":
+        case "/frameless", "/frameless-greedy", "/frameless-asks-late":
             // A long page with everything that must end frameless mode in reach (FramelessTests), and a
-            // count of the taps the page got. The greedy one takes every touch once it is scrolled.
+            // count of the taps the page got. The greedy one takes every touch once it is scrolled; the late one
+            // asks for another app 12 s after its component took the keys.
             let paragraphs = (1...80).map {
                 "<p>Paragraph \($0). A browser shows pages, and Plain promises nothing extra: the page gets the screen.</p>"
             }
@@ -790,10 +791,11 @@ final class TestServer: @unchecked Sendable {
                 + "nav>x-box{height:0;margin:0}nav>:not(x-box){display:block;width:130px;height:40px;font-size:17px;margin:6px 0}nav>span{height:24px!important}iframe{border:0}"
             let greedy = path == "/frameless-greedy"
                 ? "addEventListener('touchstart',(e)=>{if(scrollY>600)e.preventDefault()},{passive:false});" : ""
+            let late = path == "/frameless-asks-late" ? "setTimeout(()=>{location='shortcuts://run-shortcut?name=Plain'},12000)" : ""
             return ("200 OK", styled("Frameless", css, """
                 <h1>Frameless Page</h1>
                 <nav><a href="http://127.0.0.1:\(port)/b">Elsewhere</a><button onclick="alert('Asked')">Ask</button>
-                <button onclick="inside.focus()">Component</button><x-box></x-box>
+                <button onclick="inside.focus();\(late)">Component</button><x-box></x-box>
                 <button onclick="setTimeout(()=>{location='http://127.0.0.1:\(port)/b'},1500)">Leave soon</button>
                 <button onclick="location='shortcuts://run-shortcut?name=Plain'">Other app</button>
                 <span id="taps">Taps 0</span><iframe src="http://127.0.0.1:\(port)/frameless-field"></iframe></nav>

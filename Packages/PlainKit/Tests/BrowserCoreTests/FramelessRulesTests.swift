@@ -60,6 +60,39 @@ import Testing
         for site in ["", "null", "://", "about:blank", "file:///"] { #expect(!FramelessRules.namesItsSite(site), "\(site)") }
     }
 
+    /// Over a page alone, a question that names no site is asked by that page only.
+    @Test func whoMayAskWithoutAName() {
+        let page = FramelessOrigin(url("https://site.example/a")), other = FramelessOrigin(url("https://other.example"))
+        let tab = TabID()
+        func mayAsk(_ asker: TabID, _ origin: FramelessOrigin?, away: Bool = true, underSheet: Bool = false) -> Bool {
+            FramelessRules.mayAsk(from: (asker, origin), over: (tab, page), barsAreAway: away, isUnderSheet: underSheet)
+        }
+        #expect(mayAsk(tab, page))
+        #expect(!mayAsk(TabID(), page), "another tab's")
+        #expect(!mayAsk(tab, other), "from the page before this one")
+        #expect(!mayAsk(tab, page, underSheet: true), "no address to be seen")
+        #expect(mayAsk(TabID(), other, away: false, underSheet: true), "with the bars here, as ever")
+        #expect(!FramelessRules.mayAsk(from: (tab, page), over: nil, barsAreAway: true, isUnderSheet: false))
+    }
+
+    /// Only the input that closes the reader is no use of the bars.
+    @Test func usingTheBarsInTheReaderCounts() {
+        var use = FramelessControlUse()
+        use.touched(at: 1)
+        use.touched(at: 1)
+        #expect(use.happened)
+        use.forgiveNewest()
+        #expect(!use.happened, "the tap that closed it, whoever reported it")
+        use.touched(at: 2)
+        var byKey = use
+        use.touched(at: 3)
+        use.forgiveNewest()
+        #expect(use.happened, "one before it")
+        byKey.keyPressed()
+        byKey.forgiveNewest()
+        #expect(byKey.happened, "closed by a key: the touch before was for something else")
+    }
+
     /// Loading on the same site, and a bar that is not away, are no reasons.
     @Test func staysOnTheSite() throws {
         let origin = try #require(FramelessOrigin(reading.url))

@@ -65,12 +65,14 @@ final class FramelessUIState {
     /// Plain ended frameless itself: the icon comes back once, when the page is ready.
     var owed = FramelessReturn()
     /// Frameless stepped aside, for a field, a question or the reader, and comes back here by itself.
-    fileprivate var paused: (tab: TabID, origin: FramelessOrigin, barKind: FramelessBarKind?, usedControls: Bool)?
+    fileprivate var paused: (tab: TabID, origin: FramelessOrigin, barKind: FramelessBarKind?, use: FramelessControlUse)?
     fileprivate var pauses = FramelessPauses()
     /// Waits for the page to be quiet, once what it stepped aside for is over.
     fileprivate var returning: Task<Void, Never>?
     /// A question that needs the address waits for its answer.
     var hasOpenQuestion = false
+    /// The page is being asked whether a field of its has the keys: nothing goes away meanwhile.
+    fileprivate var fieldQuestion: Task<Void, Never>?
     /// The icon that shows came back so, over the bars.
     fileprivate var isOfferedAgain = false
     #if DEBUG
@@ -98,7 +100,7 @@ final class FramelessUIState {
     /// longer says that this screen has one, so Plain remembers it for this screen, either way up,
     /// until the bar is back.
     fileprivate(set) var verticalBarSize: CGSize?
-    /// The way in or back began with the page at its top, which then moves with a top bar.
+    /// The way in or back began with the page's top in sight, which then moves with a top bar.
     fileprivate(set) var movesPageTop = false
     /// The hint shows, at least until then.
     fileprivate var hintUntil: ContinuousClock.Instant?
@@ -417,7 +419,7 @@ extension BrowserViewController {
         dropPendingChromeMoves()
         updateFramelessEdge()
         ui.button.setShowing(false)
-        ui.movesPageTop = chromeOnTop && isPageAtItsTop
+        ui.movesPageTop = chromeOnTop && isPageTopUnderTheBand
         if duo.top.away > 0 {
             ui.band = (duo.top.away, 0)
             ui.pageTop = ui.movesPageTop ? pageScrollView?.contentOffset.y : nil
@@ -433,7 +435,9 @@ extension BrowserViewController {
         moveFrameless(entering: true, felt: !returning)
     }
 
-    private var isPageAtItsTop: Bool { pageScrollView.map { $0.contentOffset.y <= -$0.adjustedContentInset.top + 0.5 } == true }
+    /// The page is at its top or not a band's height below it: nothing of the page would take the band's place, so
+    /// it goes up with the band. Left behind it would jump once the bars' room goes.
+    private var isPageTopUnderTheBand: Bool { pageScrollView.map { $0.contentOffset.y < 0 } == true }
 
     // MARK: The push
 
@@ -513,7 +517,7 @@ extension BrowserViewController {
     func pauseFrameless(_ cause: FramelessPause, animated: Bool = true) {
         let ui = framelessUI
         guard ui.isOn, let origin = ui.origin, let tab = currentTab else { return }
-        if ui.pauses.comesBack() { ui.paused = (tab.id, origin, ui.barKind, false) }
+        if ui.pauses.comesBack() { ui.paused = (tab.id, origin, ui.barKind, FramelessControlUse()) }
         TestIsolation.note("framelessPaused.\(cause)")
         ui.fold.discard()
         endFrameless(cause == .field ? .field : .bar, animated: animated)
@@ -523,6 +527,8 @@ extension BrowserViewController {
     private func dropFramelessPause(_ end: FramelessEnd? = nil) {
         let ui = framelessUI
         stopReturningToFrameless()
+        ui.fieldQuestion?.cancel()
+        ui.fieldQuestion = nil
         guard let paused = ui.paused else { return }
         ui.paused = nil
         if let end { ui.owed.ended(end, on: paused.origin) }
@@ -539,7 +545,7 @@ extension BrowserViewController {
         switch FramelessRules.outcome(framelessState, origin: paused.origin) {
         case .end(let reason): dropFramelessPause(reason)
         case .pause: stopReturningToFrameless()
-        case .stay: paused.usedControls ? dropFramelessPause() : returnToFrameless()
+        case .stay: paused.use.happened ? dropFramelessPause() : returnToFrameless()
         }
     }
 
@@ -565,22 +571,77 @@ extension BrowserViewController {
 
     /// Where the page rests, once the bars could go; nil while anything still moves or is open.
     private var framelessRestingOffset: Double? {
-        guard mayHideControls, framelessUI.push == nil, !isUnderPresentation, engineUI.findWatch == nil,
+        guard mayHideControls, framelessUI.push == nil, framelessUI.fieldQuestion == nil, !isUnderPresentation, engineUI.findWatch == nil,
               !session.pool.isKeyboardMoving, !screenTouches.isDown, !tabsUI.swipe.isSwitchingTabs,
               let page = pageScrollView, !page.isDecelerating, !page.isZooming, isPageWithinItsRange else { return nil }
         return Double(page.contentOffset.y)
     }
 
     /// A finger came down in this window. On the bars, or the sidebar: the person uses them, and they stay.
-    /// The reader's way out is there, so it asks once the reader has gone (`readerClosedByHand`).
     func framelessWindowTouched(_ touch: UITouch) {
         guard framelessUI.isPaused, !isUnderPresentation, let touched = touch.view,
               touched.isDescendant(of: view) && !touched.isDescendant(of: webContainer)
                 || usesVerticalBar && verticalBarGround.bounds.contains(touch.location(in: verticalBarGround)) else { return }
-        isShowingReader ? framelessUI.paused?.usedControls = true : dropFramelessPause()
+        framelessControlsUsed(at: touch.timestamp)
     }
 
-    func readerClosedByHand() { framelessUI.paused?.usedControls = false }
+    /// The person uses the bars: they stay. The reader's way out is there, so it tells once the reader has
+    /// gone (`readerClosedByHand`).
+    func framelessControlsUsed(at time: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        guard framelessUI.isPaused else { return }
+        isShowingReader ? framelessUI.paused?.use.touched(at: time) : dropFramelessPause()
+    }
+
+    /// A key is the newest input now: no touch before it is what closes the reader.
+    func framelessKeyPressed() { framelessUI.paused?.use.keyPressed() }
+
+    func readerClosedByHand() { framelessUI.paused?.use.forgiveNewest() }
+
+    /// A sheet is gone. What happened to the page's field under it may never have been told, so the page is
+    /// asked; one that does not say keeps the bars.
+    func checkFramelessAfterSheet() {
+        let ui = framelessUI
+        guard ui.isPaused, let tab = currentTab else { return checkFrameless() }
+        stopReturningToFrameless()
+        ui.fieldQuestion?.cancel()
+        ui.fieldQuestion = Task { [weak self] in
+            let hasKeys = await self?.session.pool.fieldHasKeys(in: tab)
+            guard let self, !Task.isCancelled else { return }
+            framelessUI.fieldQuestion = nil
+            guard let hasKeys else { return dropFramelessPause() }
+            framelessFieldFocus(hasKeys)
+        }
+    }
+
+    // MARK: A question
+
+    /// Makes the window ready for a question that needs the address, before it shows and with no motion: the
+    /// bars are whole and in their place, whatever had them away. False: it is not to be asked here.
+    func showAddressForQuestion(of tab: Tab, on origin: FramelessOrigin?, needing needs: PromptNeeds) -> Bool {
+        let ui = framelessUI, barsAreAway = ui.isOn || ui.isPaused
+        if needs == .address {
+            let shown = currentTab.map { (tab: $0.id, origin: FramelessOrigin($0.url)) }
+            guard FramelessRules.mayAsk(
+                from: (tab.id, origin), over: shown, barsAreAway: barsAreAway, isUnderSheet: topPresenter !== navigationController ?? self
+            ) else { return false }
+        }
+        // Pushed away, on its way back from a push, or from anywhere: it has no time for that now.
+        let isAway = barsAreAway || ui.push != nil || duo.top.away > 0 || isChromeSnapping && chromeRest == .expanded
+        if barsAreAway { closeFindForBars() }
+        if needs == .barsForGood { framelessPageLost() } else { pauseFrameless(.question, animated: false) }
+        completeFramelessReturn()
+        ui.push = nil
+        ui.pushReturn.stop()
+        ui.fold.discard()
+        duo.top.away = 0
+        // An ordinary bar that rests away for reading comes back by its own spring (`revealChrome`).
+        if isAway {
+            expandChrome(animated: false)
+            applyCollapse(collapseProgress)
+        }
+        ui.hasOpenQuestion = needs != .barsForGood
+        return true
+    }
 
     // MARK: Out
 

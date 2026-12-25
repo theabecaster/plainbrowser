@@ -224,6 +224,7 @@ extension BrowserViewController {
         case .stop:
             currentTab?.stopLoading()
         case .back:
+            framelessKeyPressed()
             goBack()
         case .forward:
             goForward()
@@ -260,6 +261,7 @@ extension BrowserViewController {
             if isShowingGallery { tabsButtonTapped() } else { presentGallery(source: "key") }
         case .reader:
             guard isShowingReader else { return openReader() }
+            framelessKeyPressed()
             readerClosedByHand()
             closeReader(animated: true)
         case .zoomIn:

@@ -57,5 +57,8 @@ extension FixedChoices {
     /// The bars come and go for a page this often within this many seconds, and then stay: a page that
     /// takes and leaves the keys by itself must not make them flicker.
     public static let framelessPauseLimit = 3
+    /// A page that was under a sheet says within this long whether a field has the keys, in seconds; one that
+    /// does not keeps the bars. A page at rest answers in a few milliseconds.
+    public static let framelessFieldWait: Double = 1
     public static let framelessPauseWindow: Double = 30
 }

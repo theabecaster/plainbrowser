@@ -1313,6 +1313,8 @@ extension BrowserViewController {
                 guard !isOpen, hasShown || checks >= patience else { continue }
                 self.engineUI.findWatch = nil
                 self.setChromeHiddenForFind(false)
+                // A tab shown meanwhile asked for the keys while Find still held them.
+                self.claimKeyFocusIfFree()
                 return
             }
         }

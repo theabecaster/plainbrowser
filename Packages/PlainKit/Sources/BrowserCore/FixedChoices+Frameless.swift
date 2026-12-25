@@ -17,27 +17,30 @@ extension FixedChoices {
     public static let framelessWordsShare: Double = 0.6
     /// A scroll this far takes the icon away, in points: a slipping tap stays below it.
     public static let framelessButtonScroll: Double = 10
-    /// Scrolled away sooner than this, in seconds, it could not be read and has one more pause on that page.
+    /// Gone sooner than this, in seconds, it could not be read, and the page's next pause has it again.
     public static let framelessButtonReadable: Double = 2
-    /// It asks for its place this often on a page: one with a button of its own there keeps it.
-    public static let framelessButtonTries = 3
-    /// The page says within this long, in seconds, whether the place is free: later the reader may have moved on.
+    /// So often on one page at most: someone who never rests there does not want it now.
+    public static let framelessButtonShowings = 3
+    /// The page says within this long, in seconds, what it holds in place at the bottom: later the reader may have
+    /// moved on, and the icon comes at its usual place.
     public static let framelessPlaceWait: Double = 0.1
-    /// Passed over this many times in a row, the icon never comes by itself again: once can be missed
-    /// and twice chance, three in a row is an answer. For someone who has taken it once, it then comes once on
-    /// a site and no longer on each page.
+    /// What is held in place over this much of the screen's height is the page itself or a column of it, not a bar
+    /// at its bottom.
+    public static let framelessPageShare: Double = 0.8
+    /// Passed over this many times in a row, the icon comes once on a site and no longer on each page: once can
+    /// be missed and twice chance, three in a row is an answer.
     public static let framelessIgnoredLimit = 3
-    /// And never again for them after this many: they too want it on some sites only.
-    public static let framelessIgnoredLimitOnceTaken = 10
+    /// And never again by itself after this many.
+    public static let framelessIgnoredLimitForGood = 10
     /// The address pushed this far off its own edge goes frameless when it is let go, in points from where
     /// the finger landed: past a slipping tap (about 10 pt), and the smallest phone has 32 under the address.
     public static let framelessPushDistance: Double = 24
     /// Or let go this fast that way, in points per second; the same speed back cancels. The bar's other
     /// flick, the switcher's.
     public static let framelessPushFlick = galleryFlickSpeed
-    /// Under a top bar the icon is offered on pages at least this many screens long, the length
-    /// from which the bottom bar hides: on a shorter page there is nothing to gain.
-    public static let framelessMinimumScreens: Double = 2
+    /// The icon stays off a page's last screen, but for pages shorter than this many screens: there
+    /// the first scroll already lands on it (Hacker News, 2026-12-25), and the icon would never come.
+    public static let framelessShortPage: Double = 3
     /// The strip along the bottom edge whose tap brings the bars back, in points, on every screen:
     /// Apple's smallest target, since it is the one way back that is always there. The page's bottom
     /// inset matches it, so no footer of the page sits under it.

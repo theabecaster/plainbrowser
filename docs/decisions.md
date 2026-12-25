@@ -21369,14 +21369,19 @@ item was read, and a video over about eight minutes was prepared for minutes and
   used to come with the bar's going, in the middle of a scroll, for 2.5 s. Now it waits until the page has rested
   0.6 s, says what it is until it was taken once, stands 6 s (4 s as the circle) and goes with the next scroll. A tap on
   the page leaves it: a tap is no sign that it is in the way.
-- **It never covers what the page needs.** One question to the page as it is about to come, in Plain's own script
-  world. No answer counts as no, and it never tries another corner: a button that moves about is not learned.
+- **It always finds a place** (owner, 2026-12-25, on real pages: it "never shows"). It used to stay away from
+  every link, button and frame, and on real pages one of them is nearly always in that corner. What scrolls with
+  the page is not in its way: it goes with the first scroll. It stands above what the page holds in place at the
+  bottom, on the same side, and at the usual place when the page does not say in time.
+- **A page is ready once it can be read,** not when the last of its ads has loaded: some never end. The same
+  for More's Hide Controls and the push.
 - **No guessing** from how often the bar comes and goes, and no list of sites kept: a rule the person
   cannot see looks like chance.
 - **The icon is rare, and More always has it** (owner, 2026-12-24: the icon "never goes away"). Every load
-  used to give it two new showings of 4 s. Now it comes once per site and gives up when it was passed over. Per
-  site and not per visit: stores and searches open one site in many tabs. Someone who has taken it gets it on each
-  new page, until they pass it over too (2026-12-25). Kept on the device and not with the account: it says only whether a hint is still offered.
+  used to give it two new showings of 4 s. Then it came once per site and three times in all, and nobody could
+  find it. Now it comes once on each new page, for everybody; passed over three times in a row, once per site;
+  after ten, never by itself (2026-12-25). Kept on the device and not with the account: it says only whether a
+  hint is still offered.
 - **A push of the address is the quick way in** (2026-12-24): off its own edge, down at the bottom and up at
   the top. It starts on the bar and not on the screen's edge, where the system's swipes and misfires are.
   The bar follows the finger and the paper starts at the release. No second gesture for a hidden bar: a

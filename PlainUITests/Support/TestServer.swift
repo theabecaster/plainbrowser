@@ -781,10 +781,17 @@ final class TestServer: @unchecked Sendable {
             }
             return ("200 OK", html("Plain Long Read", "<h1>Long Read</h1>" + paragraphs.joined()))
         case "/frameless-chat":
-            // A site's own button where Hide Controls would stand.
+            // A site's own bar where Hide Controls would stand, in a frame round the whole screen, on a page
+            // that loads for a while.
             let paragraphs = (1...80).map { "<p>Paragraph \($0). Something to read beside a button that is always there.</p>" }
-            return ("200 OK", styled("Chat", "x-chat{position:fixed;right:12px;bottom:50px;width:60px;height:60px;border-radius:30px;background:#2a6}",
-                "<h1>With a Chat</h1><x-chat></x-chat>" + paragraphs.joined()))
+            return ("200 OK", styled("Chat", "x-chat{position:fixed;inset:0;pointer-events:none}"
+                + "x-chat button{position:absolute;left:12px;right:12px;bottom:12px;height:100px;background:#2a6;pointer-events:auto}",
+                "<h1>With a Chat</h1><x-chat><button aria-label=\"Chat\"></button></x-chat>" + paragraphs.joined() + "<img src=\"/slow-image\">"))
+        case "/frameless-moves":
+            // All links. Two and a half seconds after the reader stopped, it scrolls on by itself, once.
+            let paragraphs = (1...80).map { "<p><a href=\"/b\">Paragraph \($0). Something to read on a page that moves by itself.</a></p>" }
+            let script = "let t,done;addEventListener('scroll',()=>{if(done)return;clearTimeout(t);t=setTimeout(()=>{done=1;scrollBy(0,120)},2500)})"
+            return ("200 OK", html("Moves", "<h1>It Moves</h1>" + paragraphs.joined() + "<script>" + script + "</script>"))
         case "/frameless", "/frameless-greedy", "/frameless-asks-late", "/frameless-fields":
             // A long page with everything that must end frameless mode in reach (FramelessTests), and a
             // count of the taps the page got. The greedy one takes every touch once it is scrolled; the late one

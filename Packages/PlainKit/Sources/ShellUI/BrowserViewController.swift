@@ -461,7 +461,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             if let self, tab === currentTab { framelessFieldFocus(focused) }
         }
         session.pool.onPageArriving = { [weak self] tab, url, committed in
-            if let self, tab === currentTab { framelessPageArriving(url, committed: committed) }
+            guard let self else { return }
+            if tab === currentTab { framelessPageArriving(url, committed: committed) }
+            if committed { tab.framelessPage = FramelessOffers.Page() }
         }
         session.pool.onPageLost = { [weak self] tab in
             if let self, tab === currentTab { framelessPageLost() }
@@ -1941,6 +1943,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
     /// Where the bar rests, or where it is on its way to.
     var chromeRest: ChromeRest { collapse.rest }
+    /// The bar rests as its small pill, and the page was read as far as hides it where it may hide.
+    var hasReadPastPill: Bool { collapse.rest == .pill && collapse.hasReadPastPill }
 
     /// Frameless takes the chrome over: what a drag or a load left waiting for the bar is dropped.
     func dropPendingChromeMoves() {
@@ -2156,7 +2160,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         applyPendingInset()
         cancelCrossfade()
         collapse.head(to: rest)
-        if rest != (chromeOnTop ? .pill : .hidden) { framelessBarCameBack() }
+        if rest == .expanded { framelessBarCameBack() }
         // The edge takes taps only while the bar rests hidden.
         revealEdge.isUserInteractionEnabled = false
     }
@@ -2313,6 +2317,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // moves the page down): never a pull, so the refresh arrow stays away.
         if tracking { trackPull(scrollView.isZooming || scrollView.isZoomBouncing ? 0 : top - offset) }
         if framelessUI.ownsChrome { return framelessPageScrolledUnderIt() }
+        framelessPageMoved(scrollView)
         // Only the user's scrolling moves the bar: a page's own scroll, a zoom or the rise at the
         // end (`applyPendingInset`) leave it alone.
         guard tracking || scrollView.isDecelerating else { return }

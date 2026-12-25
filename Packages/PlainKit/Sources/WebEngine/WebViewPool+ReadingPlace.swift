@@ -44,59 +44,89 @@ extension WebViewPool {
 
     /// Whether a field of the page has the keys now. Nil: it did not say in time, or cannot (they are in a frame).
     public func fieldHasKeys(in tab: Tab) async -> Bool? {
-        await ask(tab, "return plainFieldHasKeys()", within: FixedChoices.framelessFieldWait)
+        await ask(tab, "return plainFieldHasKeys()", within: FixedChoices.framelessFieldWait)?.boolValue
     }
 
-    /// Whether a control of Plain's may stand over `rect` of the page (in its scroll view's coordinates): nothing
-    /// to tap, type in or play is there, nor anything the page itself holds in place. Nil: it did not say in time.
-    public func isFree(_ rect: CGRect, in tab: Tab) async -> Bool? {
-        guard let zoom = scrollView(for: tab)?.zoomScale, zoom > 0 else { return nil }
-        return await ask(tab, Self.placeIsFree, [
+    /// How far a control of Plain's at `rect` goes up to stand clear of what the page holds in place at the bottom of
+    /// the screen: a bar, a chat's bubble, a banner. What scrolls with the page does not count. 0 where nothing is
+    /// there, or the page did not say in time; nil where the control would be above the screen's middle.
+    /// `rect` and `screen` are in the page's scroll view.
+    public func lift(of rect: CGRect, over screen: CGRect, gap: CGFloat, in tab: Tab) async -> CGFloat? {
+        // Two zooms: the fingers', and the site's own size, which the page counts its pixels by.
+        guard let webView = attachedSlots().first(where: { $0.tab === tab })?.webView else { return 0 }
+        let zoom = webView.scrollView.zoomScale * webView.pageZoom
+        guard zoom > 0 else { return 0 }
+        let answer = await ask(tab, Self.liftOverHeld, [
             "left": rect.minX / zoom, "top": rect.minY / zoom, "right": rect.maxX / zoom, "bottom": rect.maxY / zoom,
-        ], within: FixedChoices.framelessPlaceWait)
+            "middle": screen.midY / zoom, "most": screen.height / zoom * FixedChoices.framelessPageShare, "gap": gap / zoom,
+        ], within: FixedChoices.framelessPlaceWait)?.doubleValue
+        guard let answer else { return 0 }
+        return answer < 0 ? nil : (answer * zoom).rounded(.up)
     }
 
-    /// The page's yes or no; nil when it takes longer than `limit` seconds. A later answer is dropped.
-    private func ask(_ tab: Tab, _ question: String, _ arguments: [String: Any] = [:], within limit: Double) async -> Bool? {
+    /// The page's answer; nil when it takes longer than `limit` seconds. A later one is dropped.
+    private func ask(_ tab: Tab, _ question: String, _ arguments: [String: Any] = [:], within limit: Double) async -> NSNumber? {
         guard let webView = attachedSlots().first(where: { $0.tab === tab })?.webView else { return nil }
         return await withCheckedContinuation { continuation in
-            var waiting: CheckedContinuation<Bool?, Never>? = continuation
-            let answer: @MainActor (Bool?) -> Void = {
+            var waiting: CheckedContinuation<NSNumber?, Never>? = continuation
+            let answer: @MainActor (NSNumber?) -> Void = {
                 waiting?.resume(returning: $0)
                 waiting = nil
             }
             webView.callAsyncJavaScript(question, arguments: arguments, in: nil, in: UserScripts.world) {
-                answer((try? $0.get()) as? Bool)
+                answer((try? $0.get()) as? NSNumber)
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + limit) { answer(nil) }
         }
     }
 
-    /// Looks at nine points, corners and middles, and at everything each one lies in, out of shadow trees too.
-    /// `elementFromPoint` counts from the layout viewport, which a zoomed page moves about in.
-    private static let placeIsFree = """
-        const view = window.visualViewport;
-        const x0 = view ? view.pageLeft - view.offsetLeft : scrollX, y0 = view ? view.pageTop - view.offsetTop : scrollY;
-        const needed = 'a[href],button,input,select,textarea,label,summary,video,audio,iframe,embed,object,[onclick],'
-          + '[role=button],[role=link],[role=checkbox],[role=radio],[role=switch],[role=tab],[role=menuitem],[role=slider],[role=textbox]';
-        const seen = new Set();
-        for (const x of [left + 1, (left + right) / 2, right - 1]) {
-          for (const y of [top + 1, (top + bottom) / 2, bottom - 1]) {
-            let hit = document.elementFromPoint(x - x0, y - y0);
-            while (hit && hit.shadowRoot) {
-              const inner = hit.shadowRoot.elementFromPoint(x - x0, y - y0);
-              if (!inner || inner === hit) break;
-              hit = inner;
-            }
-            for (let el = hit; el && !seen.has(el); el = el.parentElement || (el.getRootNode() || {}).host) {
-              seen.add(el);
-              if (el === document.documentElement || el === document.body) continue;
-              if (el.matches(needed) || el.isContentEditable) return false;
-              if (['fixed', 'sticky'].includes(getComputedStyle(el).position)) return false;
+    /// Looks at the points of the control's place and at what each one lies in, out of shadow trees too, and goes up
+    /// until nothing there is held in place.
+    /// `elementFromPoint` counts from the layout viewport, which a zoomed page moves about in: so does the root's
+    /// rectangle. `visualViewport`'s offset is wrong at a page size other than the site's own.
+    private static let liftOverHeld = """
+        const root = document.documentElement.getBoundingClientRect(), x0 = -root.left, y0 = -root.top;
+        // Held at the bottom now: a sticky element elsewhere scrolls with the page.
+        const isHeld = (el, style) => {
+          if (style.position === 'fixed') return true;
+          return style.position === 'sticky' && style.bottom !== 'auto'
+            && Math.abs(el.getBoundingClientRect().bottom - (innerHeight - parseFloat(style.bottom))) < 2;
+        };
+        // The top of what is held at a point; null where the page only scrolls by.
+        const topAt = (x, y) => {
+          let hit = document.elementFromPoint(x, y);
+          while (hit && hit.shadowRoot) {
+            const inner = hit.shadowRoot.elementFromPoint(x, y);
+            if (!inner || inner === hit) break;
+            hit = inner;
+          }
+          let found = null, solid = hit;
+          for (let el = hit; el; el = el.parentElement || (el.getRootNode() || {}).host) {
+            if (el === document.documentElement || el === document.body) break;
+            const style = getComputedStyle(el);
+            // A frame round the screen that lets touches through: what is in it counts.
+            if (style.pointerEvents !== 'none') solid = el;
+            if (!isHeld(el, style) || style.opacity === '0') continue;
+            const box = solid.getBoundingClientRect();
+            if (box.height < most) found = found === null ? box.top : Math.min(found, box.top);
+          }
+          return found;
+        };
+        let lift = 0;
+        // Bars may stand on bars.
+        for (let step = 0; step < 6; step++) {
+          let held = null;
+          for (let column = 0; column < 5; column++) {
+            for (const y of [top + 1, (top + bottom) / 2, bottom - 1]) {
+              const found = topAt(left + 1 + (right - left - 2) * column / 4 - x0, y - lift - y0);
+              if (found !== null) held = held === null ? found : Math.min(held, found);
             }
           }
+          if (held === null) return lift;
+          lift = Math.max(lift + 1, bottom - y0 - held + gap);
+          if (top - lift < middle) return -1;
         }
-        return true;
+        return -1;
         """
 
     /// Where the reader is, sideways too, and a watch for the reader's next move. `time` names this

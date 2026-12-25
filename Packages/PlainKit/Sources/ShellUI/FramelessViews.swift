@@ -10,6 +10,7 @@ final class FramelessButton: UIControl {
     private let glass = Glass.makeView(shape: .capsule, interactive: true)
     private let glyph = UIImageView(image: UIImage(glyph: .frameless))
     private(set) var isShowing = false
+    private var isPrivateGlass = false
     /// Made for the first offer with words.
     private var words: UILabel?
     private var width, height, glyphCenter: NSLayoutConstraint?
@@ -21,9 +22,10 @@ final class FramelessButton: UIControl {
         // The bar's own glyphs (`ButtonBar`).
         glyph.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 19, weight: .medium)
         glyph.contentMode = .center
-        for view in [glass, glyph] {
+        // In the glass, not over it: they come and go as one.
+        for (view, parent) in [(glass, self), (glyph, glass.contentView)] as [(UIView, UIView)] {
             view.translatesAutoresizingMaskIntoConstraints = false
-            addSubview(view)
+            parent.addSubview(view)
         }
         let size = CGFloat(FixedChoices.framelessButtonSize)
         let width = widthAnchor.constraint(equalToConstant: size), height = heightAnchor.constraint(equalToConstant: size)
@@ -88,7 +90,7 @@ final class FramelessButton: UIControl {
         // Until it is known to fit.
         label.isHidden = true
         label.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(label)
+        glass.contentView.addSubview(label)
         NSLayoutConstraint.activate([
             label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: CGFloat(FixedChoices.framelessButtonSize)),
             label.centerYAnchor.constraint(equalTo: centerYAnchor),
@@ -108,11 +110,19 @@ final class FramelessButton: UIControl {
             isHidden = !shows
             return UIView.performWithoutAnimation { place(shown: shows) }
         }
-        Motion.animate(Motion.quick, changes: { self.place(shown: shows) }, completion: Motion.ensured(Motion.quickSpring) { [weak self] in
+        let rest: () -> Void = { [weak self] in
             guard let self, isShowing == shows else { return }
             if !shows { isHidden = true }
             onRest?()
-        })
+        }
+        guard !Motion.prefersCrossfade else {
+            let done = Motion.ensured(within: Motion.crossfadeDuration, rest)
+            return UIView.animate(
+                withDuration: Motion.crossfadeDuration, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction],
+                animations: { self.place(shown: shows) }, completion: { _ in done() }
+            )
+        }
+        Motion.animate(Motion.quick, changes: { self.place(shown: shows) }, completion: Motion.ensured(Motion.quickSpring, rest))
     }
 
     private func place(shown: Bool) {
@@ -122,6 +132,9 @@ final class FramelessButton: UIControl {
 
     /// The glass tint: Paper, or the private tint over a private tab.
     func setPrivate(_ isPrivate: Bool) {
+        // A new effect starts from nothing again.
+        guard isPrivate != isPrivateGlass else { return }
+        isPrivateGlass = isPrivate
         let effect = UIGlassEffect(style: .regular)
         effect.tintColor = isPrivate ? Palette.privateGlassTint : Palette.glassTint
         effect.isInteractive = true

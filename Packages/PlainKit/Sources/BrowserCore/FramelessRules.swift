@@ -87,6 +87,8 @@ public struct FramelessState: Equatable, Sendable {
     /// The page's address: the committed one, or the one a load is about to show.
     public var url: URL?
     public var condition = PageCondition.loaded
+    /// The page has drawn something and can be scrolled, whatever of it still loads.
+    public var isReadable = true
     /// A field of the page has the keys, on screen or on a keyboard.
     public var isPageFieldFocused = false
     /// Plain has something of its own over or instead of the page: the address field, item picking,
@@ -108,12 +110,13 @@ public struct FramelessState: Equatable, Sendable {
     public var isInFront = true
 
     public init(
-        url: URL? = nil, condition: PageCondition = .loaded, isPageFieldFocused: Bool = false, isCovered: Bool = false,
+        url: URL? = nil, condition: PageCondition = .loaded, isReadable: Bool = true, isPageFieldFocused: Bool = false, isCovered: Bool = false,
         isFindOpen: Bool = false, isReaderOpen: Bool = false, hasOpenQuestion: Bool = false,
         hasOtherPane: Bool = false, usesAssistiveTech: Bool = false, isBarAway: Bool = false, isInFront: Bool = true
     ) {
         self.url = url
         self.condition = condition
+        self.isReadable = isReadable
         self.isPageFieldFocused = isPageFieldFocused
         self.isCovered = isCovered
         self.isFindOpen = isFindOpen
@@ -124,16 +127,19 @@ public struct FramelessState: Equatable, Sendable {
         self.isBarAway = isBarAway
         self.isInFront = isInFront
     }
+
+    /// There is a page to be alone with. The last of its ads may take a minute more.
+    var isReady: Bool { condition == .loaded || condition == .loading && isReadable }
 }
 
 public enum FramelessRules {
     /// Whether the icon may come up by itself as the bar goes away.
     public static func mayOffer(_ state: FramelessState) -> Bool {
-        guard state.isInFront, state.isBarAway, state.condition == .loaded, !state.isFindOpen, let origin = FramelessOrigin(state.url) else { return false }
+        guard state.isInFront, state.isBarAway, state.isReady, !state.isFindOpen, let origin = FramelessOrigin(state.url) else { return false }
         return outcome(state, origin: origin) == .stay
     }
 
-    /// Whether the person may go frameless, by whichever way: a loaded web page with nothing in the way,
+    /// Whether the person may go frameless, by whichever way: a web page that can be read, with nothing in the way,
     /// wherever the bar is.
     public static func mayHide(_ state: FramelessState) -> Bool {
         var state = state
@@ -185,17 +191,15 @@ public enum FramelessRules {
         return travel >= FixedChoices.framelessPushDistance
     }
 
-    /// Whether more than a screen of the page is still to come: its last one has the footer and the way on.
+    /// Whether more than a screen of the page is still to come: its last one has the footer and the way on. A short
+    /// page has no other.
     public static func isClearOfTheEnd(offset: Double, pageHeight: Double, screenHeight: Double) -> Bool {
-        pageHeight - (offset + screenHeight) > screenHeight
+        pageHeight < screenHeight * FixedChoices.framelessShortPage || pageHeight - (offset + screenHeight) > screenHeight
     }
 
-    /// Whether a top bar's reader has read far enough for the icon: a page long enough, and as much
-    /// reading past the slim band as hides the bottom bar past its pill.
-    public static func hasReadEnough(pastBand travel: Double, pageHeight: Double, screenHeight: Double) -> Bool {
-        screenHeight > 0 && pageHeight >= screenHeight * FixedChoices.framelessMinimumScreens
-            && travel >= FixedChoices.chromeHideDistance
-    }
+    /// Whether a top bar's reader has read far enough for the icon: as much past the slim band
+    /// as hides the bottom bar past its pill.
+    public static func hasReadEnough(pastBand travel: Double) -> Bool { travel >= FixedChoices.chromeHideDistance }
 }
 
 /// A site, for where the icon has been: looser than `FramelessOrigin`, which decides when the mode ends.
@@ -217,63 +221,55 @@ struct FramelessSite: Hashable {
 
 /// How often the icon comes by itself on this device (`FramelessIconRecord`).
 public enum FramelessIconHabit: Equatable, Sendable {
+    /// At the first pause of each new page.
+    case eachPage
     /// Once on each site, until the app is started again.
     case eachSite
-    /// Once on each new page: for someone who has used it.
-    case eachPage
     case never
 }
 
-/// Where the icon has come up by itself in one window, in all its tabs, until the app is started again. What
-/// private tabs saw is apart, and goes with the private session. Never saved.
+/// Where the icon was seen in one window, in all its tabs, until the app is started again. What private tabs saw
+/// is apart, and goes with the private session. Never saved.
 public struct FramelessOffers {
     private struct Places {
         var sites = Set<FramelessSite>()
-        /// The pages that were on screen, by their address: a reload or Back is no new page.
+        /// The pages it stood its whole time on, by their address: a reload there is no new page.
         var pages = Set<URL>()
     }
 
     private var regular = Places()
     private var privately = Places()
-    /// The page on screen came for the first time, and had no offer yet.
-    private var isNewPage = false
-    /// How often the icon found its place taken on the page on screen.
-    private var tries = 0
-    private var secondChance = SecondChance.unused
 
-    private enum SecondChance { case unused, open, used }
+    /// What one document has used up. Its tab keeps it, so another tab in between changes nothing, and the next
+    /// document starts without it.
+    public struct Page: Sendable {
+        fileprivate var showings = 0
+        fileprivate var isDone = false
+
+        public init() {}
+
+        /// The icon came up. It may again at the next pause, unless it is seen long enough (`FramelessOffers.seen`).
+        public mutating func shown() { showings += 1 }
+    }
 
     public init() {}
 
-    /// Another document is on screen: loaded, or another tab's. Not for an address the page changes by itself.
-    public mutating func pageArrived(_ url: URL?, isPrivate: Bool) {
-        isNewPage = false
-        tries = 0
-        secondChance = .unused
-        guard let url, FramelessSite(url) != nil else { return }
-        isNewPage = isPrivate ? privately.pages.insert(url).inserted : regular.pages.insert(url).inserted
+    public func mayOffer(on page: Page, at url: URL?, isPrivate: Bool, habit: FramelessIconHabit) -> Bool {
+        guard habit != .never, !page.isDone, page.showings < FixedChoices.framelessButtonShowings,
+              let url, let site = FramelessSite(url) else { return false }
+        let places = isPrivate ? privately : regular
+        return !places.pages.contains(url) && (habit == .eachPage || !places.sites.contains(site))
     }
 
-    public func mayOffer(on url: URL?, isPrivate: Bool, habit: FramelessIconHabit) -> Bool {
-        guard habit != .never, tries < FixedChoices.framelessButtonTries, let site = FramelessSite(url) else { return false }
-        if secondChance == .open { return true }
-        return habit == .eachPage ? isNewPage : !(isPrivate ? privately : regular).sites.contains(site)
-    }
-
-    /// The icon showed on the page, or the person went frameless there or came back from it.
-    public mutating func spend(_ url: URL?, isPrivate: Bool) {
-        isNewPage = false
-        if secondChance == .open { secondChance = .used }
-        guard let site = FramelessSite(url) else { return }
-        if isPrivate { privately.sites.insert(site) } else { regular.sites.insert(site) }
-    }
-
-    /// The page needs the icon's place, or did not say: the next pause may try again.
-    public mutating func placeWasTaken() { tries += 1 }
-
-    /// The reader moved on once the icon had stood for `seconds`: too short to be read, it has one more pause.
-    public mutating func cutShort(after seconds: Double) {
-        if secondChance == .unused, seconds < FixedChoices.framelessButtonReadable { secondChance = .open }
+    /// The icon stood long enough to be read, or the person went frameless there or came back from it.
+    /// `wholeTime`: they let it stand as long as it does.
+    public mutating func seen(on page: inout Page, at url: URL?, isPrivate: Bool, wholeTime: Bool) {
+        page.isDone = true
+        guard let url, let site = FramelessSite(url) else { return }
+        var places = isPrivate ? privately : regular
+        places.sites.insert(site)
+        if wholeTime { places.pages.insert(url) }
+        if isPrivate { privately = places } else { regular = places }
     }
 
     public mutating func privateSessionEnded() { privately = Places() }
@@ -378,9 +374,8 @@ public final class FramelessIconRecord {
 
     public var habit: FramelessIconHabit {
         let ignored = defaults.integer(forKey: Self.ignoredKey)
-        guard wasTaken else { return ignored < FixedChoices.framelessIgnoredLimit ? .eachSite : .never }
         if ignored < FixedChoices.framelessIgnoredLimit { return .eachPage }
-        return ignored < FixedChoices.framelessIgnoredLimitOnceTaken ? .eachSite : .never
+        return ignored < FixedChoices.framelessIgnoredLimitForGood ? .eachSite : .never
     }
 
     /// The person has used it, and knows it without its words.

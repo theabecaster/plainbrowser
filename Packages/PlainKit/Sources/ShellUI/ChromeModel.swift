@@ -254,6 +254,7 @@ struct ChromeCollapse: Equatable {
 
     /// The downward travel since the bar was expanded at which it hides.
     var hideTravel: CGFloat { distance + hideDistance }
+    var hasReadPastPill: Bool { downTravel >= hideTravel }
 
     /// Feeds a new content offset and returns what the bar should do.
     ///

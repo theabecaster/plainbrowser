@@ -773,7 +773,10 @@ extension BrowserViewController {
         if framelessUI.safeTop != nil, framelessUI.safeTopSize != view.bounds.size { framelessUI.safeTop = nil }
         let size = view.bounds.size
         let hasNewBar = framelessUI.barKind.map { $0 != framelessBarKind } ?? false
-        if framelessUI.isMoving, framelessUI.movingSize != size || hasNewBar { finishFramelessMotion() }
+        if framelessUI.isMoving, framelessUI.movingSize != size || hasNewBar {
+            // The column nobody knew of is here: the page's picture stays until its lines are back.
+            finishFramelessMotion(keepsCovers: framelessUI.movingSize == size && framelessUI.mayGainColumn && !framelessUI.isOn)
+        }
         if let covers = framelessUI.covers, covers.size != size { framelessUI.dropCovers() }
         if let push = framelessUI.push, push.size != size { endFramelessPush() }
         if let showing = framelessUI.showing, showing.size != size { withdrawFramelessButton() }
@@ -844,6 +847,12 @@ extension BrowserViewController {
         let ui = framelessUI
         ui.isPageFieldFocused = false
         stopWaitingForRest()
+        // An open question was put to the document that is gone.
+        let asksAgain = committed && ui.fieldQuestion != nil
+        if asksAgain {
+            ui.fieldQuestion?.cancel()
+            ui.fieldQuestion = nil
+        }
         if committed {
             ui.pauses = FramelessPauses()
             ui.hasRead = false
@@ -852,6 +861,7 @@ extension BrowserViewController {
         if let origin = ui.paused?.origin {
             if !origin.covers(url) { dropFramelessPause(.origin) } else if committed { ui.paused?.origin = origin.committed(url) }
         }
+        if asksAgain, ui.isPaused { askPageForFramelessField() }
         guard let origin = ui.origin else { return }
         if origin.covers(url) {
             if committed { ui.origin = origin.committed(url) }
@@ -871,14 +881,14 @@ extension BrowserViewController {
 
     /// The motion ends where it was going, and nothing of it stays on screen: the window came back from
     /// away, took another size, or goes under the private shield.
-    func finishFramelessMotion() {
+    func finishFramelessMotion(keepsCovers: Bool = false) {
         let ui = framelessUI
         guard ui.phase == .entering || ui.phase == .leaving else {
             ui.dropCovers()
             return ui.fold.jump(toFrameless: ui.isOn)
         }
         ui.generation += 1
-        dropFramelessMotion(at: ui.isOn ? 1 : 0)
+        dropFramelessMotion(at: ui.isOn ? 1 : 0, keepsCovers: keepsCovers)
         landBar()
         framelessMayHaveSettled()
     }
@@ -893,14 +903,14 @@ extension BrowserViewController {
     }
 
     /// The paper, the pictures and the bars, at an end now.
-    private func dropFramelessMotion(at end: CGFloat) {
+    private func dropFramelessMotion(at end: CGFloat, keepsCovers: Bool = false) {
         let ui = framelessUI
         ui.isMoving = false
         if ui.clockWaits {
             ui.clockWaits = false
             updateFramelessSystemBars()
         }
-        ui.dropCovers()
+        if !keepsCovers { ui.dropCovers() }
         ui.fold.jump(toFrameless: end == 1)
         applyFrameless(end)
         if !Motion.playsPaper { duo.top.band.layer.removeAllAnimations() }
@@ -920,7 +930,11 @@ extension BrowserViewController {
         framelessUI.isKeyboardUp = isUp
         // A field that was taken out of its page never says that it lost the keys. With a keyboard of
         // its own the device still has them there.
-        if !isUp, leftField, !Self.hardwareKeyboardAttached() { framelessUI.isPageFieldFocused = false }
+        if !isUp, leftField, !Self.hardwareKeyboardAttached() {
+            // A fold takes the keyboard away late, and not the field: the page knows.
+            if framelessUI.isPaused, framelessUI.isPageFieldFocused { return askPageForFramelessField() }
+            framelessUI.isPageFieldFocused = false
+        }
         checkFrameless()
     }
 
@@ -1021,7 +1035,15 @@ extension BrowserViewController {
         let ui = framelessUI, turnsRound = ui.covers?.isShowing == true
         ui.dropCovers()
         // Nothing of a page is pictured under the private shield.
-        guard usesVerticalBar, !isUnderPrivateShield else { return }
+        guard !isUnderPrivateShield else { return }
+        guard usesVerticalBar else {
+            // A column nobody knew of may come: the page as it was stays over the page until its lines are back.
+            guard ui.mayGainColumn, !ui.isOn, showsSamePage else { return }
+            return ui.hold(FramelessCovers(
+                entering: false, root: view, over: panes.view, columnFrame: .zero, barPicture: UIView(), page: webContainer,
+                pageColor: framelessPageColor, turnsRound: turnsRound
+            ))
+        }
         let look = traitCollection.userInterfaceStyle, isPrivate = currentTab?.isPrivate == true
         if ui.isOn { ui.barPicture = nil }
         // Where the column goes is known for the size it was left in.

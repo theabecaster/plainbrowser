@@ -413,7 +413,7 @@ tab, a new size or anything over the page ends the wait.
 | The icon | Rule |
 |---|---|
 | How often | Never taken: once per site in a window, in all its tabs, until Plain is started again. Taken once: at the first pause of each new page (not a reload, not Back). Private tabs apart, until the private session ends. Not again on a page that was left frameless on by the edge (`FramelessOffers`) |
-| What it is | Until it was taken once, a pill: glyph and "Hide Controls". Then, and where the pill would take more than half the page's width, the circle |
+| What it is | Until it was taken once, a pill: glyph and "Hide Controls". Then, and where the pill would take more than 60 % of the page's width, the circle |
 | How long | From when it can be seen, 6 s with its words, 4 s as the circle; never away from under a finger |
 | Goes at once | A scroll of more than 10 pt, the bar coming back, a sheet, another tab, a turn, a fold, leaving Plain. A tap on the page does nothing to it |
 | Once more | Scrolled away before it stood 2 s: one more pause on that page, once |

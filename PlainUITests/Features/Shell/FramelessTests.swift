@@ -232,7 +232,7 @@ final class FramelessTests: XCTestCase {
         XCTAssertTrue(waitUntil(timeout: 3) { self.barShows(app) }, "the bottom edge brings it back")
     }
 
-    /// The words in a private tab, in Spanish and at the largest text: at most half the page's width, else the circle.
+    /// The words in a private tab, in Spanish and at the largest text: at most 60 % of the page's width, else the circle.
     func testTheIconsWordsFit() throws {
         let largest = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
         let spanish = ["-AppleLanguages", "(es-419)", "-AppleLocale", "es_MX"]
@@ -246,7 +246,8 @@ final class FramelessTests: XCTestCase {
             XCTAssertTrue(icon.waitFor(timeout: 5), name)
             pause(0.5)
             print("FRAMELESS words \(name): \(icon.frame) in \(app.windows.firstMatch.frame.size)")
-            XCTAssertLessThanOrEqual(icon.frame.width, app.webViews.firstMatch.frame.width / 2 + 1, name)
+            XCTAssertLessThanOrEqual(icon.frame.width, app.webViews.firstMatch.frame.width * 0.6 + 1, name)
+            if name == "spanish" { XCTAssertGreaterThan(icon.frame.width, 100, "with its words on every iPhone") }
             XCTAssertGreaterThanOrEqual(icon.frame.height, 44, name)
             shot("words-\(name)")
             app.terminate()

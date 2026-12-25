@@ -51,7 +51,7 @@ final class FramelessCovers {
     /// Call it before anything changes: it takes what is on screen. Nil where there is nothing to take.
     ///
     /// - Parameters:
-    ///   - columnFrame: the column, in `root`.
+    ///   - columnFrame: the column, in `root`; empty where only the page is covered.
     ///   - barPicture: for the way back, the column's picture from the way in, or its empty ground.
     ///   - page: the page's view, where the page stays the same one.
     ///   - pageColor: the page's own ground, for what its picture does not cover.
@@ -60,7 +60,7 @@ final class FramelessCovers {
         entering: Bool, root: UIView, over below: UIView, columnFrame: CGRect, barPicture: @autoclosure () -> UIView, page pageView: UIView?,
         pageColor: UIColor, turnsRound: Bool
     ) {
-        guard let window = root.window, columnFrame.width > 0 else { return nil }
+        guard let window = root.window, columnFrame.width > 0 || !entering && pageView != nil else { return nil }
         let inWindow = root.convert(columnFrame, to: window)
         guard let bar = entering
             ? window.resizableSnapshotView(from: inWindow, afterScreenUpdates: false, withCapInsets: .zero) : barPicture()
@@ -80,7 +80,7 @@ final class FramelessCovers {
             page = nil
         }
         column = Cover(frame: inWindow)
-        if entering {
+        if entering || columnFrame.isEmpty {
             margin = nil
         } else {
             // Over the system's bar, which is there at once; the paper's top and bottom sides show past it.

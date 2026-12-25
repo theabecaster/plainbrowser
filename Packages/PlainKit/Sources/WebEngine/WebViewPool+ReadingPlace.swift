@@ -35,7 +35,10 @@ extension WebViewPool {
                 webView.callAsyncJavaScript(Self.readingPlaceBack, arguments: arguments, in: nil, in: UserScripts.world) { _ in isBack() }
             }
             guard let wait else { return putBack() }
-            webView.callAsyncJavaScript(Self.newWidth, arguments: ["time": answer["time"] ?? 0, "wait": wait * 1000], in: nil, in: UserScripts.world) { _ in putBack() }
+            webView.callAsyncJavaScript(Self.newWidth, arguments: ["time": answer["time"] ?? 0, "wait": wait * 1000], in: nil, in: UserScripts.world) {
+                // No column came: the page is where the reader has it by now.
+                (try? $0.get()) as? Bool == true ? putBack() : isBack()
+            }
         }
     }
 
@@ -110,12 +113,15 @@ extension WebViewPool {
         return { anchor, fraction: range > 0 ? scrollY / range : 0, scrolled: scrollY > 0, time: reading.time };
         """
 
-    /// Over once the page has its new width, or after `wait` milliseconds.
+    /// Whether the page got a new width, as soon as it has it or after `wait` milliseconds.
     private static let newWidth = """
         const reading = globalThis.plainReading;
         while (reading && reading.time === time && !reading.moved && innerWidth === reading.width && performance.now() - time < wait) {
           await new Promise((done) => requestAnimationFrame(done));
         }
+        if (!reading || reading.time !== time) return false;
+        if (innerWidth === reading.width) reading.stop();
+        return innerWidth !== reading.width;
         """
 
     /// Puts it back with one scroll, as soon as the page has its new width (a page of a fixed width only

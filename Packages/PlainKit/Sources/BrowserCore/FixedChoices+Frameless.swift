@@ -13,7 +13,8 @@ extension FixedChoices {
     /// The same with its words, which want reading first.
     public static let framelessWordsStay: Double = 6
     /// The words take no more than this much of the page's width: more would cover a line of what is read.
-    public static let framelessWordsShare: Double = 0.5
+    /// Spanish fits on the narrowest iPhone, 53 % of it.
+    public static let framelessWordsShare: Double = 0.6
     /// A scroll this far takes the icon away, in points: a slipping tap stays below it.
     public static let framelessButtonScroll: Double = 10
     /// Scrolled away sooner than this, in seconds, it could not be read and has one more pause on that page.

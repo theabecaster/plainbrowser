@@ -396,7 +396,7 @@ Every text field's Return says what it does and does it, as iOS users expect:
 
 - The icon is a round glass button of the bar's size (48 pt), at the page's bottom trailing corner,
   above the strip that brings the bars back. Until it was taken once it is a pill with its words beside the
-  glyph, still from the start: no morph. The words follow the text size as far as half the page's width; where they
+  glyph, still from the start: no morph. The words follow the text size as far as 60 % of the page's width; where they
   do not fit at the default size, it is the circle. When it shows: docs/state-rules.md, "Frameless".
 - The way in that is always there is More's Hide Controls, a row with the icon's glyph after Site Settings.
   The icon only reminds, at a pause in reading: it goes with the next scroll, and for good once passed over.

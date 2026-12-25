@@ -245,7 +245,7 @@ public enum FixedChoices {
     /// opening clearing the screen, closer together each time (their times go as
     /// `(i / (n - 1))^spacing`, so the gaps shrink from about 0.15 s to 0.07 s, never under
     /// `hapticMinimumGap`), rising in strength and sharpness, the last and strongest one as the
-    /// zoom completes. Then nothing: the intro's mark lands with its own tap a second later.
+    /// zoom completes. Then nothing.
     /// The strength rises in even steps from half: from 0.3 and by the square, the first half of the
     /// dive was hardly felt (owner, 2026-12-24).
     public static let splashDiveHapticTaps = 7

@@ -52,6 +52,8 @@ final class EngineUIState {
     /// Checks a few times a second, while the find bar is open, whether it has closed: UIKit
     /// tells no one when the system find bar goes away (it can close without the keyboard).
     var findWatch: Task<Void, Never>?
+    /// Find was asked for and its bar is on its way in: the keyboard that comes with it is its own.
+    var isOpeningFind = false
     /// From the moment Find is asked for until it closes.
     var find: FindBar?
     #if DEBUG
@@ -1267,18 +1269,19 @@ extension BrowserViewController {
         if engineUI.find == nil || engineUI.find?.interaction !== findInteraction {
             engineUI.find = FindBar(on: findInteraction, over: view)
         }
-        // The find bar replaces the bar; when it closes, the whole bar is back, but for frameless.
-        revealChrome(.find)
-        // Before it takes the keys, which are not the page's then.
-        watchFindBar()
+        // Only this mark comes before the find bar: the keyboard that comes with it is not the page's. Plain's own
+        // bars change after it, while UIKit is not putting the bar in.
+        engineUI.isOpeningFind = true
         if let reader = engineUI.reader.webView {
             Signposts.signposter.emitEvent(Signposts.findOnPage)
             reader.findInteraction?.presentFindNavigator(showingReplace: false)
         } else {
             currentTab?.beginFind()
         }
-        // The Duo's vertical bar empties too (`ControlRules.barShown`).
-        updateButtons()
+        // The find bar replaces the bar; when it closes, the whole bar is back, but for frameless.
+        revealChrome(.find)
+        watchFindBar()
+        engineUI.isOpeningFind = false
     }
 
     /// Puts the find bar away; `watchFindBar` sees it go.
@@ -1301,6 +1304,8 @@ extension BrowserViewController {
     private func watchFindBar() {
         engineUI.findWatch?.cancel()
         setChromeHiddenForFind(true)
+        // The Duo's vertical bar empties too (`ControlRules.barShown`).
+        updateButtons()
         engineUI.findWatch = Task { [weak self] in
             // The find bar can take a moment to show (it rides in with the keyboard): the chrome
             // stays hidden until it has shown and closed again, or never showed within

@@ -395,16 +395,18 @@ Every text field's Return says what it does and does it, as iOS users expect:
 ### Hide Controls (frameless, 2026-12-24)
 
 - The icon is a round glass button of the bar's size (48 pt), at the page's bottom trailing corner,
-  above the strip that brings the bars back. When it shows: docs/state-rules.md, "Frameless".
+  above the strip that brings the bars back. Until it was taken once it is a pill with its words beside the
+  glyph, still from the start: no morph. The words follow the text size as far as half the page's width; where they
+  do not fit at the default size, it is the circle. When it shows: docs/state-rules.md, "Frameless".
 - The way in that is always there is More's Hide Controls, a row with the icon's glyph after Site Settings.
-  The icon only reminds: once per site, 2.5 s, gone at a touch, and for good once passed over.
+  The icon only reminds, at a pause in reading: it goes with the next scroll, and for good once passed over.
 - Frameless leaves only the page: no bar, sidebar, status items or home indicator. A load on the same site
   shows a thin line at the top edge.
 - A tap on the bottom 44 pt brings everything back; Escape does the same on a keyboard.
 - Felt clearly while reading, on the frame's own moments: a full tap and a crisp one on the way in, one
   full tap on the way back (medium 0.85, rigid 0.9; medium 1.0). Owner, 2026-12-24: the soft taps before
   them were too weak in the hand.
-- The words: "Hide Controls" (the icon, for VoiceOver's rotor and the large content viewer) and "Tap the
+- The words: "Hide Controls" (the icon's pill, VoiceOver's rotor and the large content viewer) and "Tap the
   bottom edge to show controls" (the hint, Plain's one toast with an ×, as the frame leaves the screen, until it was read once and the edge used after it).
 
 ### The toast (2026-12-22, one-toast)

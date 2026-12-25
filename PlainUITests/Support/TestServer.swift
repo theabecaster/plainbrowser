@@ -780,6 +780,11 @@ final class TestServer: @unchecked Sendable {
                 "<p>Paragraph \($0). A browser shows pages, and Plain promises nothing extra: the page gets the screen, and the chrome steps aside while you read.</p>"
             }
             return ("200 OK", html("Plain Long Read", "<h1>Long Read</h1>" + paragraphs.joined()))
+        case "/frameless-chat":
+            // A site's own button where Hide Controls would stand.
+            let paragraphs = (1...80).map { "<p>Paragraph \($0). Something to read beside a button that is always there.</p>" }
+            return ("200 OK", styled("Chat", "x-chat{position:fixed;right:12px;bottom:50px;width:60px;height:60px;border-radius:30px;background:#2a6}",
+                "<h1>With a Chat</h1><x-chat></x-chat>" + paragraphs.joined()))
         case "/frameless", "/frameless-greedy", "/frameless-asks-late", "/frameless-fields":
             // A long page with everything that must end frameless mode in reach (FramelessTests), and a
             // count of the taps the page got. The greedy one takes every touch once it is scrolled; the late one

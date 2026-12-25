@@ -21368,11 +21368,19 @@ item was read, and a video over about eight minutes was prepared for minutes and
 - **The order.** Owner, 2026-12-23: a floating icon "at the appropriate time"; pressed, "ALL UI that isn't
   the website goes away". No setting and no off switch. The rules are in docs/state-rules.md ("Frameless"),
   the plan and what was built otherwise in docs/research/frameless-plan.md.
-- **The icon comes with the bar's going,** not after a pause: a prototype that waited for one was never found.
+- **The icon comes at a pause, with its words** (owner, 2026-12-25: it "goes away too quick, I can barely get to
+  figure out what that is"; it should "be there when you need it and not there when it would be in the way"). It
+  used to come with the bar's going, in the middle of a scroll, for 2.5 s. Now it waits until the page has rested
+  0.6 s, says what it is until it was taken once, stands 6 s (4 s as the circle) and goes with the next scroll. A tap on
+  the page leaves it: a tap is no sign that it is in the way.
+- **It never covers what the page needs.** One question to the page as it is about to come, in Plain's own script
+  world. No answer counts as no, and it never tries another corner: a button that moves about is not learned.
+- **No guessing** from how often the bar comes and goes, and no list of sites kept: a rule the person
+  cannot see looks like chance.
 - **The icon is rare, and More always has it** (owner, 2026-12-24: the icon "never goes away"). Every load
-  used to give it two new showings of 4 s. Now it comes once per site, for 2.5 s, goes at a touch, and
-  gives up when it was passed over. Per site and not per visit: stores and searches open one site in many
-  tabs. Kept on the device and not with the account: it says only whether a hint is still offered.
+  used to give it two new showings of 4 s. Now it comes once per site and gives up when it was passed over. Per
+  site and not per visit: stores and searches open one site in many tabs. Someone who has taken it gets it on each
+  new page, until they pass it over too (2026-12-25). Kept on the device and not with the account: it says only whether a hint is still offered.
 - **A push of the address is the quick way in** (2026-12-24): off its own edge, down at the bottom and up at
   the top. It starts on the bar and not on the screen's edge, where the system's swipes and misfires are.
   The bar follows the finger and the paper starts at the release. No second gesture for a hidden bar: a

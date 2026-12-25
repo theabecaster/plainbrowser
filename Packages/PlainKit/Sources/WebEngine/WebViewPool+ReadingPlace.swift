@@ -41,6 +41,20 @@ extension WebViewPool {
 
     /// Whether a field of the page has the keys now. Nil: it did not say in time, or cannot (they are in a frame).
     public func fieldHasKeys(in tab: Tab) async -> Bool? {
+        await ask(tab, "return plainFieldHasKeys()", within: FixedChoices.framelessFieldWait)
+    }
+
+    /// Whether a control of Plain's may stand over `rect` of the page (in its scroll view's coordinates): nothing
+    /// to tap, type in or play is there, nor anything the page itself holds in place. Nil: it did not say in time.
+    public func isFree(_ rect: CGRect, in tab: Tab) async -> Bool? {
+        guard let zoom = scrollView(for: tab)?.zoomScale, zoom > 0 else { return nil }
+        return await ask(tab, Self.placeIsFree, [
+            "left": rect.minX / zoom, "top": rect.minY / zoom, "right": rect.maxX / zoom, "bottom": rect.maxY / zoom,
+        ], within: FixedChoices.framelessPlaceWait)
+    }
+
+    /// The page's yes or no; nil when it takes longer than `limit` seconds. A later answer is dropped.
+    private func ask(_ tab: Tab, _ question: String, _ arguments: [String: Any] = [:], within limit: Double) async -> Bool? {
         guard let webView = attachedSlots().first(where: { $0.tab === tab })?.webView else { return nil }
         return await withCheckedContinuation { continuation in
             var waiting: CheckedContinuation<Bool?, Never>? = continuation
@@ -48,12 +62,39 @@ extension WebViewPool {
                 waiting?.resume(returning: $0)
                 waiting = nil
             }
-            webView.callAsyncJavaScript("return plainFieldHasKeys()", arguments: [:], in: nil, in: UserScripts.world) {
+            webView.callAsyncJavaScript(question, arguments: arguments, in: nil, in: UserScripts.world) {
                 answer((try? $0.get()) as? Bool)
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + FixedChoices.framelessFieldWait) { answer(nil) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + limit) { answer(nil) }
         }
     }
+
+    /// Looks at nine points, corners and middles, and at everything each one lies in, out of shadow trees too.
+    /// `elementFromPoint` counts from the layout viewport, which a zoomed page moves about in.
+    private static let placeIsFree = """
+        const view = window.visualViewport;
+        const x0 = view ? view.pageLeft - view.offsetLeft : scrollX, y0 = view ? view.pageTop - view.offsetTop : scrollY;
+        const needed = 'a[href],button,input,select,textarea,label,summary,video,audio,iframe,embed,object,[onclick],'
+          + '[role=button],[role=link],[role=checkbox],[role=radio],[role=switch],[role=tab],[role=menuitem],[role=slider],[role=textbox]';
+        const seen = new Set();
+        for (const x of [left + 1, (left + right) / 2, right - 1]) {
+          for (const y of [top + 1, (top + bottom) / 2, bottom - 1]) {
+            let hit = document.elementFromPoint(x - x0, y - y0);
+            while (hit && hit.shadowRoot) {
+              const inner = hit.shadowRoot.elementFromPoint(x - x0, y - y0);
+              if (!inner || inner === hit) break;
+              hit = inner;
+            }
+            for (let el = hit; el && !seen.has(el); el = el.parentElement || (el.getRootNode() || {}).host) {
+              seen.add(el);
+              if (el === document.documentElement || el === document.body) continue;
+              if (el.matches(needed) || el.isContentEditable) return false;
+              if (['fixed', 'sticky'].includes(getComputedStyle(el).position)) return false;
+            }
+          }
+        }
+        return true;
+        """
 
     /// Where the reader is, sideways too, and a watch for the reader's next move. `time` names this
     /// question: a newer one (in and straight out again) takes over.

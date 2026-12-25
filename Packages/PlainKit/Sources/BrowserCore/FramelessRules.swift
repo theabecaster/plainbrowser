@@ -185,6 +185,11 @@ public enum FramelessRules {
         return travel >= FixedChoices.framelessPushDistance
     }
 
+    /// Whether more than a screen of the page is still to come: its last one has the footer and the way on.
+    public static func isClearOfTheEnd(offset: Double, pageHeight: Double, screenHeight: Double) -> Bool {
+        pageHeight - (offset + screenHeight) > screenHeight
+    }
+
     /// Whether a top bar's reader has read far enough for the icon: a page long enough, and as much
     /// reading past the slim band as hides the bottom bar past its pill.
     public static func hasReadEnough(pastBand travel: Double, pageHeight: Double, screenHeight: Double) -> Bool {
@@ -210,26 +215,68 @@ struct FramelessSite: Hashable {
     }
 }
 
-/// Where the icon has come up by itself in one window: once per site, in all its tabs, until the app is
-/// started again. What private tabs saw is apart, and goes with the private session. Never saved.
+/// How often the icon comes by itself on this device (`FramelessIconRecord`).
+public enum FramelessIconHabit: Equatable, Sendable {
+    /// Once on each site, until the app is started again.
+    case eachSite
+    /// Once on each new page: for someone who has used it.
+    case eachPage
+    case never
+}
+
+/// Where the icon has come up by itself in one window, in all its tabs, until the app is started again. What
+/// private tabs saw is apart, and goes with the private session. Never saved.
 public struct FramelessOffers {
-    private var regular = Set<FramelessSite>()
-    private var privately = Set<FramelessSite>()
+    private struct Places {
+        var sites = Set<FramelessSite>()
+        /// The pages that were on screen, by their address: a reload or Back is no new page.
+        var pages = Set<URL>()
+    }
+
+    private var regular = Places()
+    private var privately = Places()
+    /// The page on screen came for the first time, and had no offer yet.
+    private var isNewPage = false
+    /// How often the icon found its place taken on the page on screen.
+    private var tries = 0
+    private var secondChance = SecondChance.unused
+
+    private enum SecondChance { case unused, open, used }
 
     public init() {}
 
-    public func mayOffer(on url: URL?, isPrivate: Bool) -> Bool {
-        guard let site = FramelessSite(url) else { return false }
-        return !(isPrivate ? privately : regular).contains(site)
+    /// Another document is on screen: loaded, or another tab's. Not for an address the page changes by itself.
+    public mutating func pageArrived(_ url: URL?, isPrivate: Bool) {
+        isNewPage = false
+        tries = 0
+        secondChance = .unused
+        guard let url, FramelessSite(url) != nil else { return }
+        isNewPage = isPrivate ? privately.pages.insert(url).inserted : regular.pages.insert(url).inserted
     }
 
-    /// The icon showed on the page, or the person went frameless there by another way.
+    public func mayOffer(on url: URL?, isPrivate: Bool, habit: FramelessIconHabit) -> Bool {
+        guard habit != .never, tries < FixedChoices.framelessButtonTries, let site = FramelessSite(url) else { return false }
+        if secondChance == .open { return true }
+        return habit == .eachPage ? isNewPage : !(isPrivate ? privately : regular).sites.contains(site)
+    }
+
+    /// The icon showed on the page, or the person went frameless there or came back from it.
     public mutating func spend(_ url: URL?, isPrivate: Bool) {
+        isNewPage = false
+        if secondChance == .open { secondChance = .used }
         guard let site = FramelessSite(url) else { return }
-        if isPrivate { privately.insert(site) } else { regular.insert(site) }
+        if isPrivate { privately.sites.insert(site) } else { regular.sites.insert(site) }
     }
 
-    public mutating func privateSessionEnded() { privately = [] }
+    /// The page needs the icon's place, or did not say: the next pause may try again.
+    public mutating func placeWasTaken() { tries += 1 }
+
+    /// The reader moved on once the icon had stood for `seconds`: too short to be read, it has one more pause.
+    public mutating func cutShort(after seconds: Double) {
+        if secondChance == .unused, seconds < FixedChoices.framelessButtonReadable { secondChance = .open }
+    }
+
+    public mutating func privateSessionEnded() { privately = Places() }
 }
 
 /// Whether a page is quiet enough to be alone again: two good looks in a row, with the page where it was.
@@ -312,14 +359,16 @@ public struct FramelessReturn: Equatable, Sendable {
     }
 }
 
-/// Whether the icon still comes by itself on this device: no more once it was passed over
-/// `FixedChoices.framelessIgnoredLimit` times in a row. More's Hide Controls stays.
+/// How often the icon still comes by itself on this device: less, and then never, once it was passed over
+/// several times in a row. More's Hide Controls stays.
 @MainActor
 public final class FramelessIconRecord {
     /// One for all windows.
     public static let shared = FramelessIconRecord(defaults: TestIsolation.defaults)
 
-    static let ignoredKey = "framelessIcon.ignoredInARow"
+    /// Not `framelessIcon.ignoredInARow`: that one counted icons nobody had the time to read (builds before the
+    /// first release, 2026-12-25).
+    static let ignoredKey = "framelessIcon.passedOverInARow"
     static let takenKey = "framelessIcon.wasTaken"
 
     private let defaults: UserDefaults
@@ -327,15 +376,20 @@ public final class FramelessIconRecord {
 
     init(defaults: UserDefaults) { self.defaults = defaults }
 
-    public var mayShow: Bool {
-        let limit = defaults.bool(forKey: Self.takenKey) ? FixedChoices.framelessIgnoredLimitOnceTaken : FixedChoices.framelessIgnoredLimit
-        return defaults.integer(forKey: Self.ignoredKey) < limit
+    public var habit: FramelessIconHabit {
+        let ignored = defaults.integer(forKey: Self.ignoredKey)
+        guard wasTaken else { return ignored < FixedChoices.framelessIgnoredLimit ? .eachSite : .never }
+        if ignored < FixedChoices.framelessIgnoredLimit { return .eachPage }
+        return ignored < FixedChoices.framelessIgnoredLimitOnceTaken ? .eachSite : .never
     }
+
+    /// The person has used it, and knows it without its words.
+    public var wasTaken: Bool { defaults.bool(forKey: Self.takenKey) }
 
     /// The icon comes up: what `ignored(_:)` wants to know later.
     public func shown() -> Int { takes }
 
-    /// It was seen and passed over. Nothing if it was taken in another window meanwhile.
+    /// It stood its whole time and was passed over. Nothing if it was taken in another window meanwhile.
     public func ignored(_ showing: Int) {
         guard showing == takes else { return }
         defaults.set(defaults.integer(forKey: Self.ignoredKey) + 1, forKey: Self.ignoredKey)

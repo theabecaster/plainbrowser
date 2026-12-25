@@ -22,8 +22,9 @@ final class BrowserRootView: UIView {
 /// recognizes, never delays a touch and never takes one from the page, a button or a gesture.
 final class ScreenTouchTracker: UIGestureRecognizer, UIGestureRecognizerDelegate, TouchWatching {
     private var touches = Set<UITouch>()
-    /// Fingers landed (frameless's icon goes).
-    var onDown: ((Set<UITouch>) -> Void)?
+    /// A finger landed, and the last one lifted (frameless's icon waits for a pause).
+    var onDown: (() -> Void)?
+    var onUp: (() -> Void)?
 
     var isDown: Bool { !touches.isEmpty }
 
@@ -44,7 +45,7 @@ final class ScreenTouchTracker: UIGestureRecognizer, UIGestureRecognizerDelegate
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         self.touches.formUnion(touches)
-        onDown?(touches)
+        onDown?()
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { lift(touches) }
@@ -53,7 +54,10 @@ final class ScreenTouchTracker: UIGestureRecognizer, UIGestureRecognizerDelegate
     private func lift(_ ended: Set<UITouch>) {
         touches.subtract(ended)
         // Nothing to recognize: back to possible for the next touch.
-        if touches.isEmpty { state = .failed }
+        if touches.isEmpty {
+            state = .failed
+            onUp?()
+        }
     }
 
     override func reset() {

@@ -60,11 +60,10 @@ final class FramelessTests: XCTestCase {
     private func enter(_ app: XCUIApplication) {
         app.webViews.firstMatch.swipeUp(velocity: .fast)
         let icon = app.buttons["framelessButton"]
-        // While the page still coasts: no pause is asked of the reader.
-        let isUp = icon.waitFor(timeout: 1)
+        let isUp = icon.waitFor(timeout: 5)
         if !isUp { shot("no-icon") }
         let probe = app.descendants(matching: .any)["duo.paneProbe"].firstMatch
-        XCTAssertTrue(isUp, "the icon comes up as the bar goes away; \(isUp ? "" : probe.value as? String ?? "")")
+        XCTAssertTrue(isUp, "the icon comes up with the pause; \(isUp ? "" : probe.value as? String ?? "")")
         shot("icon")
         icon.tap()
         XCTAssertTrue(icon.waitForNonExistence(timeout: 3), "the icon goes with the bars")
@@ -137,8 +136,8 @@ final class FramelessTests: XCTestCase {
         let app = try launch("/frameless", heading: "Frameless Page", iconAgain: false)
         let page = app.webViews.firstMatch, icon = app.buttons["framelessButton"]
         read(app)
-        XCTAssertTrue(app.waitForNote("framelessOffer", after: 0, timeout: 2), "the first time on the site")
-        XCTAssertTrue(icon.waitForNonExistence(timeout: 4), "it leaves by itself")
+        XCTAssertTrue(app.waitForNote("framelessOffer", after: 0, timeout: 4), "the first time on the site")
+        XCTAssertTrue(icon.waitForNonExistence(timeout: 10), "it leaves by itself")
         page.swipeDown(velocity: .fast)
         XCTAssertTrue(waitUntil(timeout: 3) { self.barShows(app) })
         pause(0.7)
@@ -152,7 +151,7 @@ final class FramelessTests: XCTestCase {
         pause(1)
         page.swipeUp(velocity: .fast)
         XCTAssertTrue(waitUntil(timeout: 3) { !self.barShows(app) })
-        pause(1)
+        pause(2)
         XCTAssertEqual(app.noted("framelessOffer"), 1, "not for the bar's next hide, nor for the site's next page")
         app.webViews.firstMatch.swipeDown(velocity: .fast)
         XCTAssertTrue(waitUntil(timeout: 3) { self.barShows(app) })
@@ -161,31 +160,70 @@ final class FramelessTests: XCTestCase {
         page.links["Elsewhere"].firstMatch.tap()
         XCTAssertTrue(app.webViews.staticTexts["Page B"].waitFor(timeout: 5))
         XCTAssertTrue(app.waitForNote("framelessOffer", after: 1, timeout: 3), "Plain ended it: the icon comes back once")
-        XCTAssertTrue(icon.waitForNonExistence(timeout: 4))
+        XCTAssertTrue(icon.waitForNonExistence(timeout: 8))
         app.submit(server.address("/long").replacingOccurrences(of: "localhost", with: "127.0.0.1"))
         XCTAssertTrue(app.webViews.staticTexts["Long Read"].waitFor(timeout: 10))
         pause(1)
         page.swipeUp(velocity: .fast)
         XCTAssertTrue(waitUntil(timeout: 3) { !self.barShows(app) })
-        pause(1)
+        pause(2)
         XCTAssertEqual(app.noted("framelessOffer"), 2, "and not on the next page there")
     }
 
-    /// A touch on the page takes the icon away at once; passed over three times in a row it never comes
-    /// by itself again, and More still has it.
-    func testTheIconGoesAtATouchAndGivesUp() throws {
+    /// Nothing comes between quick flicks. With the first pause it does, saying what it is; a scroll takes it away
+    /// and, that soon, it has one more pause; a tap on the page leaves it. Taken once it is the circle, on each new page.
+    func testTheIconComesWithAPause() throws {
         var app = try launch(iconAgain: false)
         let icon = app.buttons["framelessButton"]
+        if try flicks(app, 4) { XCTAssertEqual(app.noted("framelessOffer") ?? 0, 0, "not while the page moves") }
+        XCTAssertTrue(offered(app, after: 0), "with the pause")
         read(app)
-        XCTAssertTrue(icon.waitFor(timeout: 1))
+        XCTAssertFalse(icon.exists, "a scroll takes it away")
+        XCTAssertTrue(offered(app, after: 1), "one more pause")
+        XCTAssertGreaterThan(icon.frame.width, 100, "with its words")
+        XCTAssertGreaterThanOrEqual(icon.frame.height, 44)
         app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).tap()
-        XCTAssertTrue(icon.waitForNonExistence(timeout: 1), "out of the reader's way")
+        pause(0.5)
+        XCTAssertTrue(icon.exists, "a tap on the page leaves it")
+        shot("words")
+        read(app)
+        XCTAssertFalse(icon.exists)
+        pause(2)
+        XCTAssertEqual(app.noted("framelessOffer"), 2, "no third time")
         app.terminate()
 
-        app = try launch(iconAgain: false, ["-framelessIcon.ignoredInARow", "3"])
-        app.webViews.firstMatch.swipeUp(velocity: .fast)
-        XCTAssertTrue(waitUntil(timeout: 3) { !self.barShows(app) })
+        app = try launch(iconAgain: false, ["-framelessIcon.wasTaken", "YES"])
+        read(app)
+        XCTAssertTrue(app.waitForNote("framelessOffer", after: 0, timeout: 4))
+        XCTAssertEqual(icon.frame.width, 48, accuracy: 1, "the circle")
+        shot("circle")
+        XCTAssertTrue(icon.waitForNonExistence(timeout: 8), "it leaves by itself")
+        app.webViews.firstMatch.swipeDown(velocity: .fast)
+        XCTAssertTrue(waitUntil(timeout: 3) { self.barShows(app) })
+        pause(0.7)
+        app.submit(server.address("/frameless"))
+        XCTAssertTrue(app.webViews.staticTexts["Frameless Page"].waitFor(timeout: 10))
         pause(1)
+        read(app)
+        XCTAssertTrue(app.waitForNote("framelessOffer", after: 1, timeout: 4), "the site's next page")
+    }
+
+    /// It never stands on something of the page's, and passed over three times in a row it never comes by itself
+    /// again. More still has it.
+    func testTheIconKeepsOutOfTheWay() throws {
+        var app = try launch("/frameless-chat", heading: "With a Chat", iconAgain: false)
+        read(app)
+        XCTAssertTrue(app.waitForNote("framelessPlaceTaken", after: 0, timeout: 4))
+        pause(0.5)
+        XCTAssertFalse(app.buttons["framelessButton"].exists)
+        XCTAssertEqual(app.noted("framelessOffer") ?? 0, 0, "the site has its own button there")
+        shot("place-taken")
+        app.terminate()
+
+        app = try launch(iconAgain: false, ["-framelessIcon.passedOverInARow", "3"])
+        read(app)
+        XCTAssertTrue(waitUntil(timeout: 3) { !self.barShows(app) })
+        pause(2)
         XCTAssertEqual(app.noted("framelessOffer") ?? 0, 0, "it gave up")
         app.webViews.firstMatch.swipeDown(velocity: .fast)
         XCTAssertTrue(waitUntil(timeout: 3) { self.barShows(app) })
@@ -194,7 +232,89 @@ final class FramelessTests: XCTestCase {
         XCTAssertTrue(waitUntil(timeout: 3) { self.barShows(app) }, "the bottom edge brings it back")
     }
 
-    /// A drag that leaves the page still: XCUITest waits for a coasting one longer than the icon stays.
+    /// The words in a private tab, in Spanish and at the largest text: at most half the page's width, else the circle.
+    func testTheIconsWordsFit() throws {
+        let largest = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        let spanish = ["-AppleLanguages", "(es-419)", "-AppleLocale", "es_MX"]
+        for (name, extra, isPrivate) in [
+            ("default", [], false), ("largest", largest, false), ("private", [], true), ("spanish", spanish, false),
+            ("spanish-largest", largest + spanish, false),
+        ] {
+            let app = try launch(isPrivate: isPrivate, extra)
+            read(app)
+            let icon = app.buttons["framelessButton"]
+            XCTAssertTrue(icon.waitFor(timeout: 5), name)
+            pause(0.5)
+            print("FRAMELESS words \(name): \(icon.frame) in \(app.windows.firstMatch.frame.size)")
+            XCTAssertLessThanOrEqual(icon.frame.width, app.webViews.firstMatch.frame.width / 2 + 1, name)
+            XCTAssertGreaterThanOrEqual(icon.frame.height, 44, name)
+            shot("words-\(name)")
+            app.terminate()
+        }
+    }
+
+    /// Flicks 0.35 s apart, in one event record: XCUITest's own swipes each wait until the page has stopped.
+    ///
+    /// False on the open Duo: such touches do not move on its inner screen, so XCTest's own swipes stand in, with
+    /// pauses between them.
+    private func flicks(_ app: XCUIApplication, _ count: Int) throws -> Bool {
+        let window = app.windows.firstMatch
+        if window.frame.width > window.frame.height {
+            for _ in 0..<count { app.webViews.firstMatch.swipeUp(velocity: .fast) }
+            return false
+        }
+        func point(_ y: CGFloat) -> CGPoint { window.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: y)).screenPoint }
+        // Short ones: the icon stays away from the page's last screen.
+        let low = point(0.75), high = point(0.5)
+        typealias MakeRecord = @convention(c) (NSObject, Selector, NSString, Int) -> NSObject
+        typealias MakePath = @convention(c) (NSObject, Selector, CGPoint, Double) -> NSObject
+        typealias Move = @convention(c) (NSObject, Selector, CGPoint, Double) -> Void
+        typealias Lift = @convention(c) (NSObject, Selector, Double) -> Void
+        typealias Send = @convention(c) (NSObject, Selector, UnsafeMutablePointer<NSError?>?) -> Bool
+        func call<T>(_ object: NSObject, _ name: String, as type: T.Type) throws -> (T, Selector) {
+            let selector = NSSelectorFromString(name)
+            guard object.responds(to: selector) else { throw XCTSkip("no \(name) in this XCTest") }
+            return (unsafeBitCast(object.method(for: selector), to: type), selector)
+        }
+        func new(_ name: String) throws -> NSObject {
+            let made = (NSClassFromString(name) as? NSObject.Type)?.perform(NSSelectorFromString("alloc"))
+            return try XCTUnwrap(made?.takeUnretainedValue() as? NSObject, name)
+        }
+        let blank = try new("XCSynthesizedEventRecord")
+        let (make, makeName) = try call(blank, "initWithName:interfaceOrientation:", as: MakeRecord.self)
+        let record = make(blank, makeName, "flicks", UIInterfaceOrientation.portrait.rawValue)
+        for index in 0..<count {
+            let start = Double(index) * 0.45, bare = try new("XCPointerEventPath")
+            let (touch, touchName) = try call(bare, "initForTouchAtPoint:offset:", as: MakePath.self)
+            let path = touch(bare, touchName, low, start)
+            let (move, moveName) = try call(path, "moveToPoint:atOffset:", as: Move.self)
+            for step in 1...5 {
+                move(path, moveName, CGPoint(x: low.x, y: low.y + (high.y - low.y) * CGFloat(step) / 5), start + Double(step) * 0.02)
+            }
+            let (lift, liftName) = try call(path, "liftUpAtOffset:", as: Lift.self)
+            lift(path, liftName, start + 0.1)
+            record.perform(NSSelectorFromString("addPointerEventPath:"), with: path)
+        }
+        let (send, sendName) = try call(record, "synthesizeWithError:", as: Send.self)
+        XCTAssertTrue(send(record, sendName, nil), "the flicks")
+        return true
+    }
+
+    /// The icon came with a pause.
+    private func offered(_ app: XCUIApplication, after count: Int) -> Bool {
+        var refused = 0
+        for _ in 0..<3 {
+            if app.waitForNote("framelessOffer", after: count, timeout: 6) { return true }
+            // A busy Mac: the page did not say in time that the place is free. Plain asks with the next pause.
+            let now = app.noted("framelessPlaceTaken") ?? 0
+            guard now > refused else { return false }
+            refused = now
+            read(app)
+        }
+        return false
+    }
+
+    /// A drag that leaves the page still.
     private func read(_ app: XCUIApplication) {
         let start = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.75))
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -300)), withVelocity: 600, thenHoldForDuration: 0.1)
@@ -329,7 +449,7 @@ final class FramelessTests: XCTestCase {
         let hint = app.staticTexts["Tap the bottom edge to show controls"].firstMatch
         app.webViews.firstMatch.swipeUp(velocity: .fast)
         let icon = app.buttons["framelessButton"]
-        XCTAssertTrue(icon.waitFor(timeout: 1), "the icon")
+        XCTAssertTrue(icon.waitFor(timeout: 5), "the icon")
         icon.tap()
         tapEdge(app)
         XCTAssertTrue(waitUntil(timeout: 3) { self.barShows(app) }, "a tap at once brings the bar back")
@@ -640,7 +760,7 @@ final class FramelessTests: XCTestCase {
     private func enterAndCut(_ app: XCUIApplication, _ cut: String, _ what: String) {
         app.webViews.firstMatch.swipeUp(velocity: .fast)
         let icon = app.buttons["framelessButton"]
-        XCTAssertTrue(icon.waitFor(timeout: 1), "\(what): the icon")
+        XCTAssertTrue(icon.waitFor(timeout: 5), "\(what): the icon")
         icon.tap()
         switch cut {
         case "turn":

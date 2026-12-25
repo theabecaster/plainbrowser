@@ -152,24 +152,83 @@ import Testing
         #expect(!FramelessRules.hasReadEnough(pastBand: far, pageHeight: 0, screenHeight: 0))
     }
 
+    @Test func notOverTheEndOfAPage() {
+        #expect(FramelessRules.isClearOfTheEnd(offset: 799, pageHeight: 2400, screenHeight: 800))
+        #expect(!FramelessRules.isClearOfTheEnd(offset: 800, pageHeight: 2400, screenHeight: 800))
+    }
+
     @Test func iconComesOncePerSite() {
         var offers = FramelessOffers()
-        #expect(offers.mayOffer(on: url("http://www.site.example/a"), isPrivate: false))
+        func may(_ address: String, isPrivate: Bool = false) -> Bool { offers.mayOffer(on: url(address), isPrivate: isPrivate, habit: .eachSite) }
+        #expect(may("http://www.site.example/a"))
         offers.spend(url("http://www.site.example/a"), isPrivate: false)
         for same in ["https://site.example/b", "http://site.example:80/", "https://SITE.example:443/a#c"] {
-            #expect(!offers.mayOffer(on: url(same), isPrivate: false), "\(same)")
+            offers.pageArrived(url(same), isPrivate: false)
+            #expect(!may(same), "\(same)")
         }
-        for other in ["https://shop.site.example/", "http://site.example:8080/", "https://site.example:80/"] {
-            #expect(offers.mayOffer(on: url(other), isPrivate: false), "\(other)")
-        }
-        #expect(!offers.mayOffer(on: url("about:blank"), isPrivate: false))
-        // A private session has its own, and takes it along.
-        #expect(offers.mayOffer(on: url("https://site.example/"), isPrivate: true))
+        for other in ["https://shop.site.example/", "http://site.example:8080/", "https://site.example:80/"] { #expect(may(other), "\(other)") }
+        #expect(!may("about:blank"))
+        // Private tabs have their own memory, gone with the session.
+        #expect(may("https://site.example/", isPrivate: true))
         offers.spend(url("https://site.example/"), isPrivate: true)
-        #expect(!offers.mayOffer(on: url("https://site.example/"), isPrivate: true))
+        #expect(!may("https://site.example/", isPrivate: true))
         offers.privateSessionEnded()
-        #expect(offers.mayOffer(on: url("https://site.example/"), isPrivate: true))
-        #expect(!offers.mayOffer(on: url("https://site.example/"), isPrivate: false))
+        #expect(may("https://site.example/", isPrivate: true))
+        #expect(!may("https://site.example/"))
+    }
+
+    /// For someone who uses it: each page they come to, not a reload, Back, or a page that changes its address.
+    @Test func iconComesOnEachNewPage() {
+        var offers = FramelessOffers()
+        func may(_ address: String) -> Bool { offers.mayOffer(on: url(address), isPrivate: false, habit: .eachPage) }
+        #expect(!may("https://site.example/a"), "no page yet")
+        offers.pageArrived(url("https://site.example/a"), isPrivate: false)
+        #expect(may("https://site.example/a"))
+        offers.spend(url("https://site.example/a"), isPrivate: false)
+        #expect(!may("https://site.example/a"))
+        #expect(!may("https://site.example/feed/2"), "the same document")
+        offers.pageArrived(url("https://site.example/b"), isPrivate: false)
+        #expect(may("https://site.example/b"))
+        offers.pageArrived(url("https://site.example/a"), isPrivate: false)
+        #expect(!may("https://site.example/a"), "Back")
+        #expect(!offers.mayOffer(on: url("https://new.example/"), isPrivate: false, habit: .never))
+    }
+
+    @Test(arguments: [FramelessIconHabit.eachSite, .eachPage]) func iconCutShortHasOneMorePause(habit: FramelessIconHabit) {
+        let page = url("https://site.example/a")
+        var offers = FramelessOffers()
+        func shows() -> Bool {
+            guard offers.mayOffer(on: page, isPrivate: false, habit: habit) else { return false }
+            offers.spend(page, isPrivate: false)
+            return true
+        }
+        offers.pageArrived(page, isPrivate: false)
+        #expect(shows())
+        offers.cutShort(after: FixedChoices.framelessButtonReadable)
+        #expect(!shows(), "it was read")
+
+        offers = FramelessOffers()
+        offers.pageArrived(page, isPrivate: false)
+        #expect(shows())
+        offers.cutShort(after: FixedChoices.framelessButtonReadable - 0.1)
+        #expect(shows())
+        offers.cutShort(after: 0)
+        #expect(!shows(), "once")
+        offers.pageArrived(page, isPrivate: false)
+        #expect(!shows(), "nor after a reload")
+    }
+
+    @Test func iconGivesUpAPageThatNeedsItsPlace() {
+        let page = url("https://site.example/a")
+        var offers = FramelessOffers()
+        offers.pageArrived(page, isPrivate: false)
+        for _ in 1...FixedChoices.framelessButtonTries {
+            #expect(offers.mayOffer(on: page, isPrivate: false, habit: .eachSite))
+            offers.placeWasTaken()
+        }
+        #expect(!offers.mayOffer(on: page, isPrivate: false, habit: .eachSite))
+        offers.pageArrived(url("https://site.example/b"), isPrivate: false)
+        #expect(offers.mayOffer(on: url("https://site.example/b"), isPrivate: false, habit: .eachSite), "it never showed on the site")
     }
 
     @Test @MainActor func iconGivesUpOncePassedOver() throws {
@@ -177,20 +236,28 @@ import Testing
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let record = FramelessIconRecord(defaults: defaults)
-        for _ in 1..<FixedChoices.framelessIgnoredLimit { record.ignored(record.shown()) }
-        #expect(record.mayShow)
+        func passOver(_ times: Int) { for _ in 0..<times { record.ignored(record.shown()) } }
+        let few = FixedChoices.framelessIgnoredLimit, many = FixedChoices.framelessIgnoredLimitOnceTaken
+        passOver(few - 1)
+        #expect(record.habit == .eachSite && !record.wasTaken)
         // Taken: from the start again, with more patience, and what another window still showed is void.
         let elsewhere = record.shown()
         record.taken()
         record.ignored(elsewhere)
-        for _ in 1..<FixedChoices.framelessIgnoredLimitOnceTaken { record.ignored(record.shown()) }
-        #expect(record.mayShow)
-        record.ignored(record.shown())
-        #expect(!record.mayShow)
-        #expect(!FramelessIconRecord(defaults: defaults).mayShow, "kept on this device")
+        passOver(few - 1)
+        #expect(record.habit == .eachPage && record.wasTaken)
+        passOver(1)
+        #expect(record.habit == .eachSite)
+        passOver(many - few - 1)
+        #expect(record.habit == .eachSite)
+        passOver(1)
+        #expect(record.habit == .never)
+        #expect(FramelessIconRecord(defaults: defaults).habit == .never, "kept on this device")
+        record.taken()
+        #expect(record.habit == .eachPage, "a take starts the row again")
         defaults.removePersistentDomain(forName: suite)
-        for _ in 1...FixedChoices.framelessIgnoredLimit { record.ignored(record.shown()) }
-        #expect(!record.mayShow, "someone who never took it")
+        passOver(few)
+        #expect(record.habit == .never, "someone who never took it")
     }
 
     @Test func theIconComesBackOnceWhereItIsOwed() {

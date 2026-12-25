@@ -595,7 +595,7 @@ struct ModeFoldTests {
             do {
                 let covers = try #require(FramelessCovers(
                     entering: false, root: browser.view, over: browser.panes.view, columnFrame: CGRect(x: 1040, y: 0, width: 60, height: 800),
-                    barPicture: nil, page: browser.webContainer, pageColor: .white, turnsRound: false
+                    barPicture: UIView(), page: browser.webContainer, pageColor: .white, turnsRound: false
                 ))
                 browser.framelessUI.hold(covers)
                 released = covers
@@ -612,7 +612,7 @@ struct ModeFoldTests {
         try await Self.withHost { browser, _, _ in
             browser.framelessUI.hold(FramelessCovers(
                 entering: false, root: browser.view, over: browser.panes.view, columnFrame: CGRect(x: 1040, y: 0, width: 60, height: 800),
-                barPicture: nil, page: browser.webContainer, pageColor: .white, turnsRound: false
+                barPicture: UIView(), page: browser.webContainer, pageColor: .white, turnsRound: false
             ))
             let covers = try #require(browser.framelessUI.covers), letGo = covers.onGone
             await withCheckedContinuation { faded in

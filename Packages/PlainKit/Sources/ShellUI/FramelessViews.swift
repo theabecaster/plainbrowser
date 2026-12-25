@@ -4,12 +4,15 @@ import DesignSystem
 import UIKit
 
 /// The frameless icon: a round glass button that comes up at the page's bottom trailing corner as
-/// the bar goes away while reading (docs/research/frameless-plan.md). Made like Messages' Jump to
-/// Latest, at the bar's button size.
+/// the reader pauses with the bar away (docs/research/frameless-plan.md). Made like Messages' Jump to
+/// Latest, at the bar's button size. Until it was used once it says what it is: a pill, with its words.
 final class FramelessButton: UIControl {
     private let glass = Glass.makeView(shape: .capsule, interactive: true)
     private let glyph = UIImageView(image: UIImage(glyph: .frameless))
     private(set) var isShowing = false
+    /// Made for the first offer with words.
+    private var words: UILabel?
+    private var width, height, glyphCenter: NSLayoutConstraint?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -23,14 +26,16 @@ final class FramelessButton: UIControl {
             addSubview(view)
         }
         let size = CGFloat(FixedChoices.framelessButtonSize)
+        let width = widthAnchor.constraint(equalToConstant: size), height = heightAnchor.constraint(equalToConstant: size)
+        // The circle's middle, which the glyph keeps as the pill grows from there.
+        let glyphCenter = glyph.centerXAnchor.constraint(equalTo: leadingAnchor, constant: size / 2)
+        (self.width, self.height, self.glyphCenter) = (width, height, glyphCenter)
         NSLayoutConstraint.activate([
-            widthAnchor.constraint(equalToConstant: size),
-            heightAnchor.constraint(equalToConstant: size),
+            width, height, glyphCenter,
             glass.topAnchor.constraint(equalTo: topAnchor),
             glass.bottomAnchor.constraint(equalTo: bottomAnchor),
             glass.leadingAnchor.constraint(equalTo: leadingAnchor),
             glass.trailingAnchor.constraint(equalTo: trailingAnchor),
-            glyph.centerXAnchor.constraint(equalTo: centerXAnchor),
             glyph.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
         isAccessibilityElement = true
@@ -47,8 +52,54 @@ final class FramelessButton: UIControl {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
+    /// With its words, in no more than `room` points, or as the circle: also where they do not fit at the
+    /// size the person reads at by default.
+    func setWords(_ shows: Bool, room: CGFloat) {
+        let side = CGFloat(FixedChoices.framelessButtonSize)
+        words?.isHidden = true
+        width?.constant = side
+        height?.constant = side
+        guard shows else { return }
+        let label = words ?? makeWords()
+        let text = label.text ?? "", trailing = Spacing.l
+        func wide(_ size: CGFloat) -> CGFloat {
+            (text as NSString).size(withAttributes: [.font: UIFont.systemFont(ofSize: size, weight: .semibold)]).width.rounded(.up)
+        }
+        let base = UIFont.preferredFont(forTextStyle: .subheadline, compatibleWith: UITraitCollection(preferredContentSizeCategory: .large)).pointSize
+        var size = UIFont.preferredFont(forTextStyle: .subheadline, compatibleWith: traitCollection).pointSize
+        let space = room - side - trailing
+        while size > base, wide(size) > space { size -= 1 }
+        guard wide(size) <= space else { return }
+        label.font = .systemFont(ofSize: size, weight: .semibold)
+        label.isHidden = false
+        width?.constant = side + wide(size) + trailing
+        height?.constant = max(side, (label.font.lineHeight + 2 * Spacing.m).rounded(.up))
+    }
+
+    /// Where it stands once shown, in its superview: without the rise it comes with.
+    var restingFrame: CGRect { CGRect(x: center.x - bounds.width / 2, y: center.y - bounds.height / 2, width: bounds.width, height: bounds.height) }
+
+    var hasWords: Bool { words?.isHidden == false }
+
+    private func makeWords() -> UILabel {
+        let label = UILabel()
+        label.text = accessibilityLabel
+        label.textColor = Palette.ink
+        // Until it is known to fit.
+        label.isHidden = true
+        label.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(label)
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: CGFloat(FixedChoices.framelessButtonSize)),
+            label.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+        words = label
+        return label
+    }
+
     /// Comes up, or goes: a rise of 12 pt with a fade, as the toast's and Jump to Latest's.
-    func setShowing(_ shows: Bool, animated: Bool = true) {
+    /// `onRest`: it is all there, or gone.
+    func setShowing(_ shows: Bool, animated: Bool = true, onRest: (() -> Void)? = nil) {
         guard shows != isShowing else { return }
         isShowing = shows
         isUserInteractionEnabled = shows
@@ -58,8 +109,9 @@ final class FramelessButton: UIControl {
             return UIView.performWithoutAnimation { place(shown: shows) }
         }
         Motion.animate(Motion.quick, changes: { self.place(shown: shows) }, completion: Motion.ensured(Motion.quickSpring) { [weak self] in
-            guard let self, !isShowing else { return }
-            isHidden = true
+            guard let self, isShowing == shows else { return }
+            if !shows { isHidden = true }
+            onRest?()
         })
     }
 

@@ -3,17 +3,30 @@ extension FixedChoices {
     /// The icon's side, in points: the size of the bar's own round buttons, so it reads as one of
     /// them, and above the 44 pt a finger needs.
     public static let framelessButtonSize: Double = 48
-    /// How long the icon stays, in seconds, if nothing is touched: about one to notice it, one to
-    /// reach it and a little spare. People dislike a button that floats over what they read
+    /// The page has rested this long, in seconds, before the icon comes: the gaps between quick flicks are
+    /// shorter, and it belongs to a pause, not to the scroll.
+    public static let framelessButtonRest: Double = 0.6
+    /// How long the icon stands from when it can be seen, in seconds: time to notice it, know it and reach it.
+    /// It leaves by itself, since people dislike a button that floats over what they read
     /// (docs/research/frameless-voices.md), and More has the same.
-    public static let framelessButtonStay: Double = 2.5
-    /// The icon counts as passed over once it stood this long, in seconds: one that a scroll took away
-    /// sooner may not have been seen.
-    public static let framelessButtonSeen: Double = 1
+    public static let framelessButtonStay: Double = 4
+    /// The same with its words, which want reading first.
+    public static let framelessWordsStay: Double = 6
+    /// The words take no more than this much of the page's width: more would cover a line of what is read.
+    public static let framelessWordsShare: Double = 0.5
+    /// A scroll this far takes the icon away, in points: a slipping tap stays below it.
+    public static let framelessButtonScroll: Double = 10
+    /// Scrolled away sooner than this, in seconds, it could not be read and has one more pause on that page.
+    public static let framelessButtonReadable: Double = 2
+    /// It asks for its place this often on a page: one with a button of its own there keeps it.
+    public static let framelessButtonTries = 3
+    /// The page says within this long, in seconds, whether the place is free: later the reader may have moved on.
+    public static let framelessPlaceWait: Double = 0.1
     /// Passed over this many times in a row, the icon never comes by itself again: once can be missed
-    /// and twice chance, three sites in a row is an answer.
+    /// and twice chance, three in a row is an answer. For someone who has taken it once, it then comes once on
+    /// a site and no longer on each page.
     public static let framelessIgnoredLimit = 3
-    /// The same for someone who has taken it once: they too want it on some sites only.
+    /// And never again for them after this many: they too want it on some sites only.
     public static let framelessIgnoredLimitOnceTaken = 10
     /// The address pushed this far off its own edge goes frameless when it is let go, in points from where
     /// the finger landed: past a slipping tap (about 10 pt), and the smallest phone has 32 under the address.

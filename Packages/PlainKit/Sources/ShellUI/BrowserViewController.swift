@@ -2001,7 +2001,6 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         guard resting < ChromeRest.hidden.progress else { return }
         Signposts.signposter.emitEvent(Signposts.toolbarHide, "\(reason, privacy: .public)")
         settleCollapse(at: ChromeRest.hidden.progress, animated: true)
-        offerFrameless()
     }
 
     @objc private func revealEdgeTapped() {
@@ -2488,11 +2487,13 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         }
         guard !decelerate else { return }
         applyPendingInset()
+        framelessPageRested()
     }
 
     public func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
         guard scrollView === pageScrollView else { return }
         applyPendingInset()
+        framelessPageRested()
     }
 
     public func scrollViewDidScrollToTop(_ scrollView: UIScrollView) {

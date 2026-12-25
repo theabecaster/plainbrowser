@@ -1,6 +1,6 @@
 # Frameless mode — edge cases
 
-One clean tap on the bottom 44 pt of the window brings the controls back. The icon appears for 2.5 s as the bar goes away, once per site. The 3D paper frame opens on entry and closes on return, with a crossfade fallback.
+One clean tap on the bottom 44 pt of the window brings the controls back. The icon appears at the first pause once the bar is away (docs/state-rules.md, "Frameless"). The 3D paper frame opens on entry and closes on return, with a crossfade fallback.
 
 A fold, an unfold and a resize keep the mode, with the new bar held away. No offer in a split, with the side pane open, in Reader, or with VoiceOver or Switch Control.
 
@@ -76,7 +76,7 @@ File references use the names under `Packages/PlainKit/Sources`. `B.swift` means
 | `viewport-fit=cover` and safe-area padding | The shell supplies insets. How the page's own safe-area padding combines with them here is unknown (`B+TopBar.swift:1262–1284`). | Ugly, wrong place | Keep page controls clear of hardware and the strip without a second blank margin. | Matrix picture of the same fixed-header and footer page with and without `cover`, upright and sideways. |
 | Page listening for resize | The inset changes at rest. Several intermediate resize events were observed during a Duo fold (`F.swift:336–344`, `notes.md:128`). | Wrong place | Do not resize the web view on every animation frame. Restore against the final layout only. | UI test a page that counts resize events and rebuilds its content. Check the marked line after settling. |
 | Back, Forward, long press or selection handle near the strip | History swipes belong to the page. The side pane and sidebar block their own edge gestures while frameless (`gestures.md:64–72`, `B+SidePane.swift:1141`, `B+SideTabs.swift:376`). | Stuck, wrong place | Preserve history, selection, previews and drags. A cancelled swipe leaves the page unchanged. | UI test both history directions, cancel halfway, then drag a selection handle through the strip. |
-| Site button under the icon or hint | The icon occupies the trailing corner for 2.5 s, less if the page is touched. The hint record distinguishes closing from learning (`FixedChoices+Frameless.swift:5–11`, `FramelessRules.swift:151–159`). | Ugly, stuck | Keep the existing timeout and offer limit. Closing the hint dismisses it for this entry. Only a successful strip return retires it. | UI test the covered button after expiry, then dismiss the hint, re-enter and return by the strip. |
+| Site button under the icon or hint | The icon asks the page first and stays away from links, controls and fixed or sticky elements; else it stands 4 to 6 s, less if the page is scrolled. The hint record distinguishes closing from learning (`FixedChoices+Frameless.swift:5–11`, `FramelessRules.swift:151–159`). | Ugly, stuck | No offer where the page needs the place. Closing the hint dismisses it for this entry. Only a successful strip return retires it. | UI test a fixed button in the icon's place, then dismiss the hint, re-enter and return by the strip. |
 
 ### Navigation and typing
 

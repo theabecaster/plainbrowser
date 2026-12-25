@@ -125,10 +125,127 @@ nonisolated enum ContentModeScripts {
 
     /// Where the reader is, read when a pane starts to change size (before the fold reflows the
     /// page), so a switch afterwards puts back the place the reader saw, not the reflowed one.
+    ///
+    /// Then holds the line there through the change (`holdLine`), unless `holds` is false.
     static let place = """
         \(placeSource)
-        return { anchor, fraction: range > 0 ? scrollY / range : 0, scrolled: scrollY > 0,
+        const answer = { anchor, fraction: range > 0 ? scrollY / range : 0, scrolled: scrollY > 0,
           width: innerWidth, y: Math.round(scrollY) };
+        \(holdLine)
+        return answer;
+        """
+
+    /// Keeps the line the reader is on at its distance under the bar while the page is laid out for
+    /// its new size (docs/decisions.md, "The line stays under the bar through a fold").
+    ///
+    /// The line is the first whole one below the page's top edge, known by the letter it starts
+    /// with; where a picture fills the top of the page, the part of the picture at the edge. The
+    /// page scrolls in the resize event itself and before each frame after it is drawn, until
+    /// 0.6 s after the last resize, so no frame shows the line elsewhere and WebKit's own later
+    /// move is answered in the frame it comes in. A touch, a wheel or a key ends it at once.
+    /// Left alone: a page at its top, zoomed in, being typed in, that snaps its own scrolling, or
+    /// that will not go where it is put. A change that starts where the last one left the page
+    /// keeps the last one's letter, so there and back ends where the reading was.
+    static let holdLine = """
+        const last = globalThis.plainLineHold;
+        if (last) last.stop();
+        globalThis.plainLineHold = null;
+        const active = document.activeElement;
+        const typing = active && (active.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT', 'IFRAME'].includes(active.tagName));
+        const snaps = [document.documentElement, document.body].some((node) => {
+          const type = node && getComputedStyle(node).scrollSnapType;
+          return type && type !== 'none';
+        });
+        if (holds && scrollY > 0 && !typing && !snaps && Math.abs((visualViewport ? visualViewport.scale : 1) - 1) < 0.01) {
+          // Where a letter's line is; null once the letter is gone or not shown.
+          const letterTop = (node, offset) => {
+            if (!node.isConnected || offset >= node.length) return null;
+            const letter = document.createRange();
+            letter.setStart(node, offset);
+            letter.setEnd(node, offset + 1);
+            const rect = letter.getClientRects()[0];
+            return rect && rect.height > 0 ? rect.top : null;
+          };
+          const letterAt = (x, y) => {
+            const caret = document.caretRangeFromPoint(x, y);
+            const node = caret && caret.startContainer;
+            return node && node.nodeType === Node.TEXT_NODE && node.length > 0
+              ? { node, offset: Math.min(caret.startOffset, node.length - 1) } : null;
+          };
+          const findLine = () => {
+            // How far down a fixed or sticky header reaches: a line it cuts is not a whole one.
+            let covered = 0;
+            for (let y = 1; y < innerHeight * 0.4; y += 8) {
+              if (pinned(document.elementFromPoint(innerWidth / 2, y))) { covered = y; continue; }
+              const under = letterAt(innerWidth / 2, y);
+              if (!under || pinned(under.node.parentElement)) continue;
+              const top = letterTop(under.node, under.offset);
+              if (top === null || top < covered || top > y + 8) continue;
+              // The letter the line starts with: the text goes on from it at any width.
+              let block = under.node.parentElement;
+              while (block.parentElement && getComputedStyle(block).display.startsWith('inline')) block = block.parentElement;
+              const box = block.getBoundingClientRect();
+              const start = getComputedStyle(block).direction === 'rtl' ? Math.min(box.right, innerWidth) - 2 : Math.max(box.left, 0) + 2;
+              const first = letterAt(start, top + 4);
+              for (const step of [0, 1]) {
+                if (first && block.contains(first.node) && Math.abs((letterTop(first.node, first.offset + step) ?? -99) - top) < 2) {
+                  return { node: new WeakRef(first.node), offset: first.offset + step, top };
+                }
+              }
+              return { node: new WeakRef(under.node), offset: under.offset, top };
+            }
+            const box = document.elementsFromPoint(innerWidth / 2, 1).find(content);
+            const rect = box && box.getBoundingClientRect();
+            return rect && rect.height > 0 ? { node: new WeakRef(box), into: -rect.top / rect.height, top: 0 } : null;
+          };
+          const line = last && last.line && Math.abs(scrollY - last.leftAt) < 1 && innerWidth === last.width
+            ? last.line : findLine();
+          if (line) {
+            const hold = { line, leftAt: scrollY, width: innerWidth };
+            const inputs = ['touchstart', 'wheel', 'pointerdown', 'keydown'];
+            let until = 0, drawing = false, stopped = false, moves = 0;
+            const put = () => {
+              const node = line.node.deref();
+              let top = null;
+              if (node && line.offset !== undefined) {
+                top = letterTop(node, line.offset);
+              } else if (node && node.isConnected) {
+                const rect = node.getBoundingClientRect();
+                if (rect.height > 0) top = rect.top + rect.height * line.into;
+              }
+              // Gone, or something else keeps moving the page: it is theirs.
+              if (top === null || moves > 12) return hold.stop();
+              const end = Math.max(0, (document.scrollingElement || document.documentElement).scrollHeight - innerHeight);
+              const goal = Math.min(Math.max(0, scrollY + top - line.top), end);
+              if (Math.abs(goal - scrollY) >= 1) {
+                moves += 1;
+                scrollTo({ left: scrollX, top: goal, behavior: 'instant' });
+              }
+              hold.leftAt = scrollY;
+              hold.width = innerWidth;
+            };
+            const draw = () => {
+              if (stopped) return;
+              put();
+              if (!stopped && performance.now() < until) requestAnimationFrame(draw); else hold.stop();
+            };
+            const resized = () => {
+              until = performance.now() + 600;
+              put();
+              if (!drawing && !stopped) { drawing = true; requestAnimationFrame(draw); }
+            };
+            const waited = setTimeout(() => { if (!drawing) hold.stop(); }, 2500);
+            hold.stop = () => {
+              stopped = true;
+              clearTimeout(waited);
+              removeEventListener('resize', resized, true);
+              for (const type of inputs) removeEventListener(type, hold.stop, { capture: true });
+            };
+            globalThis.plainLineHold = hold;
+            addEventListener('resize', resized, true);
+            for (const type of inputs) addEventListener(type, hold.stop, { capture: true, passive: true });
+          }
+        }
         """
 
     /// Puts the page back where `probe` found it: the anchor's element under the top edge when

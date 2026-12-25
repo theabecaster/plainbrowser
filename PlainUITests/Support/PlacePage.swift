@@ -1,12 +1,12 @@
 /// `/place/<kind>`: long pages that measure the reader's place through a change of the window's
 /// size (`ReadingPlaceTests`): `text` (long paragraphs that reflow), `short` (the same, 16 of them),
-/// `images` (pictures as wide as
-/// the page between short paragraphs) and `columns` (a site whose layout is another one at 700 pt).
+/// `images` (pictures as wide as the page between short paragraphs) and `columns` (a site whose
+/// layout is another one at 700 pt).
 ///
 /// After each scroll of the reader's, the page notes the first whole line below its top edge: the
 /// letter that line starts with, and how far below the edge the line is. After every change of its
 /// size, once it rests, it tells the server where that letter's line is now (`TestServer.places`),
-/// with a sample of every frame since the change began, so a jump or a second correction shows.
+/// with every frame that differed from the one before since the change began, so a jump or a second correction shows.
 enum PlacePage {
     static func body(_ kind: String) -> String {
         let sentence = "Reading on a phone should feel calm: the text sets the pace, the margins give it room, and nothing moves unless you ask it to. "
@@ -57,7 +57,9 @@ enum PlacePage {
           }
         };
         const sample = () => {
-          frames.push([performance.now() - began, innerWidth, innerHeight, scrollY, place()]);
+          const now = [performance.now() - began, innerWidth, innerHeight, scrollY, place()];
+          const last = frames[frames.length - 1];
+          if (!last || now.some((value, i) => i > 0 && value !== last[i])) frames.push(now);
           if (performance.now() < sampling) requestAnimationFrame(sample); else sampling = 0;
         };
         const settle = (kind) => { clearTimeout(rest); rest = setTimeout(() => {

@@ -21,7 +21,7 @@ final class ReadingPlaceTests: XCTestCase {
         /// How far the marked line is below the page's top edge.
         let line: Double?
         let text: String
-        /// Each frame since the change began: ms, width, height, scroll, line.
+        /// The frames since the change began that differed from the one before: ms, width, height, scroll, line.
         let frames: [[Double?]]
     }
 
@@ -37,7 +37,7 @@ final class ReadingPlaceTests: XCTestCase {
     /// The next report after `count` of them, of this kind.
     private func note(after count: Int, _ kind: String, timeout: TimeInterval = 45) throws -> Note {
         let came = waitUntil(timeout: timeout) { self.notes().dropFirst(count).contains { $0.kind == kind } }
-        XCTAssertTrue(came, "the page never reported \(kind)")
+        XCTAssertTrue(came, "the page never reported \(kind) (\(notes().count) of \(server.places.count) reports read, \(count) before)")
         // The last one: a fold can come in two changes, each with its own rest.
         if kind == "resize" { pause(1.6) }
         return try XCTUnwrap(notes().dropFirst(count).last { $0.kind == kind })
@@ -68,7 +68,7 @@ final class ReadingPlaceTests: XCTestCase {
 
     private func report(_ app: XCUIApplication, _ name: String, _ note: Note, from read: Note) {
         let edge = app.webViews.images["Place edge"].firstMatch.frame.minY
-        let frames = note.frames.enumerated().filter { $0.offset == 0 || $0.element.dropFirst() != note.frames[$0.offset - 1].dropFirst() }.map(\.element).map { $0.map { $0.map { String(Int($0.rounded())) } ?? "-" }.joined(separator: ",") }.joined(separator: " ")
+        let frames = note.frames.map { $0.map { $0.map { String(Int($0.rounded())) } ?? "-" }.joined(separator: ",") }.joined(separator: " ")
         print("PLACE \(name): moved \(Int(((note.line ?? .nan) - (read.line ?? .nan)).rounded())) line \(note.line ?? .nan) was \(read.line ?? .nan) edge \(edge) "
             + "\(Int(note.width))x\(Int(note.height)) scroll \(Int(note.scroll)) of \(Int(note.range)) text '\(note.text)'")
         print("PLACEFRAMES \(name): \(frames)")

@@ -75,7 +75,7 @@ struct LineHoldTests {
             if ContinuousClock.now > deadline { throw Timeout(what: "the page \(size.width) pt wide") }
             try await Task.sleep(for: .milliseconds(20))
         }
-        // Past the hold's end (0.6 s): what moves the page later would show here.
+        // Past the hold's end (0.25 s): what moves the page later would show here.
         try await Task.sleep(for: .milliseconds(900))
     }
 
@@ -119,6 +119,28 @@ struct LineHoldTests {
             """, in: tab)
         try await fold(harness, tab, to: Self.inner)
         #expect(try await harness.evaluate("scrollY", in: tab) as? Double == 700)
+    }
+
+    /// A page that scrolls itself for its new size (to its chosen item, say) is left there.
+    @Test func aPagesOwnScrollForItsNewSizeStands() async throws {
+        let (harness, tab, _) = try await open("/text", scrolledTo: 3210)
+        defer { harness.cleanUp() }
+        _ = try await harness.evaluate("addEventListener('resize', () => scrollTo(0, 700)); 1", in: tab)
+        try await fold(harness, tab, to: Self.inner)
+        #expect(try await harness.evaluate("scrollY", in: tab) as? Double == 700)
+    }
+
+    /// A page that replaces its text in one change is held again in the next.
+    @Test func aLineThatIsGoneIsNotLookedForAgain() async throws {
+        let (harness, tab, _) = try await open("/text", scrolledTo: 3210)
+        defer { harness.cleanUp() }
+        _ = try await harness.evaluate("""
+            addEventListener('resize', () => { const main = document.querySelector('main'); main.innerHTML = main.innerHTML; }, { once: true }); 1
+            """, in: tab)
+        try await fold(harness, tab, to: Self.inner)
+        let before = try await markLine(harness, tab)
+        try await fold(harness, tab, to: Self.outer)
+        #expect(abs(try await lineTop(harness, tab) - before) <= 3)
     }
 
     @Test func aPageThatMovesOrIsTypedInIsLeftAlone() async throws {

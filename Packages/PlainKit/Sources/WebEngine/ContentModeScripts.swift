@@ -131,7 +131,8 @@ nonisolated enum ContentModeScripts {
         \(placeSource)
         const answer = { anchor, fraction: range > 0 ? scrollY / range : 0, scrolled: scrollY > 0,
           width: innerWidth, y: Math.round(scrollY) };
-        \(holdLine)
+        // Never at the cost of the answer.
+        try { \(holdLine) } catch (e) {}
         return answer;
         """
 
@@ -141,13 +142,15 @@ nonisolated enum ContentModeScripts {
     /// The line is the first whole one below the page's top edge, known by the letter it starts
     /// with; where a picture fills the top of the page, the part of the picture at the edge. The
     /// page scrolls in the resize event itself and before each frame after it is drawn, until
-    /// 0.6 s after the last resize, so no frame shows the line elsewhere and WebKit's own later
-    /// move is answered in the frame it comes in. A touch, a wheel or a key ends it at once.
+    /// 0.25 s after the last resize, so no frame shows the line elsewhere and WebKit's own later
+    /// move is answered in the frame it comes in. A touch, a wheel, a key or the page's own scroll
+    /// for its new size ends it at once.
     /// Left alone: a page at its top, zoomed in, being typed in, that snaps its own scrolling, or
     /// that will not go where it is put. A change that starts where the last one left the page
     /// keeps the last one's letter, so there and back ends where the reading was.
     static let holdLine = """
-        const last = globalThis.plainLineHold;
+        // A page's element of this name would answer here too.
+        const last = globalThis.plainLineHold instanceof Object && globalThis.plainLineHold.line ? globalThis.plainLineHold : null;
         if (last) last.stop();
         globalThis.plainLineHold = null;
         const active = document.activeElement;
@@ -198,21 +201,22 @@ nonisolated enum ContentModeScripts {
             const rect = box && box.getBoundingClientRect();
             return rect && rect.height > 0 ? { node: new WeakRef(box), into: -rect.top / rect.height, top: 0 } : null;
           };
-          const line = last && last.line && Math.abs(scrollY - last.leftAt) < 1 && innerWidth === last.width
+          // Where the line is now; null once it is gone or not shown.
+          const lineTop = (line) => {
+            const node = line.node.deref();
+            if (!node || !node.isConnected) return null;
+            if (line.offset !== undefined) return letterTop(node, line.offset);
+            const rect = node.getBoundingClientRect();
+            return rect.height > 0 ? rect.top + rect.height * line.into : null;
+          };
+          const line = last && Math.abs(scrollY - last.leftAt) < 1 && innerWidth === last.width && lineTop(last.line) !== null
             ? last.line : findLine();
           if (line) {
             const hold = { line, leftAt: scrollY, width: innerWidth };
             const inputs = ['touchstart', 'wheel', 'pointerdown', 'keydown'];
             let until = 0, drawing = false, stopped = false, moves = 0;
             const put = () => {
-              const node = line.node.deref();
-              let top = null;
-              if (node && line.offset !== undefined) {
-                top = letterTop(node, line.offset);
-              } else if (node && node.isConnected) {
-                const rect = node.getBoundingClientRect();
-                if (rect.height > 0) top = rect.top + rect.height * line.into;
-              }
+              const top = lineTop(line);
               // Gone, or something else keeps moving the page: it is theirs.
               if (top === null || moves > 12) return hold.stop();
               const end = Math.max(0, (document.scrollingElement || document.documentElement).scrollHeight - innerHeight);
@@ -230,19 +234,25 @@ nonisolated enum ContentModeScripts {
               if (!stopped && performance.now() < until) requestAnimationFrame(draw); else hold.stop();
             };
             const resized = () => {
-              until = performance.now() + 600;
+              until = performance.now() + 250;
+              moves = 0;
               put();
               if (!drawing && !stopped) { drawing = true; requestAnimationFrame(draw); }
             };
-            const waited = setTimeout(() => { if (!drawing) hold.stop(); }, 2500);
+            // After the page's own resize listeners: one that scrolled the page knows better.
+            const answered = () => { if (Math.abs(scrollY - hold.leftAt) >= 1) hold.stop(); };
+            // Long enough for a divider dragged before the page gets its new width.
+            const waited = setTimeout(() => { if (!drawing) hold.stop(); }, 10000);
             hold.stop = () => {
               stopped = true;
               clearTimeout(waited);
               removeEventListener('resize', resized, true);
+              removeEventListener('resize', answered);
               for (const type of inputs) removeEventListener(type, hold.stop, { capture: true });
             };
             globalThis.plainLineHold = hold;
             addEventListener('resize', resized, true);
+            addEventListener('resize', answered);
             for (const type of inputs) addEventListener(type, hold.stop, { capture: true, passive: true });
           }
         }

@@ -1274,7 +1274,7 @@ extension BrowserViewController {
     private func updateFramelessEdge() {
         let edgeTap = framelessUI.edgeTap
         edgeTap.isEnabled = framelessUI.ownsChrome || edgeTap.mayGetSecondTap
-        // The bars can be back before a second tap's time is up.
+        // The bars can be back before a second tap's time is up, or its finger is.
         if !framelessUI.ownsChrome, edgeTap.isEnabled {
             Task { [weak self] in
                 try? await Task.sleep(for: .seconds(FixedChoices.framelessEdgeSecondTap))
@@ -1325,8 +1325,8 @@ final class FramelessEdgeTap: UITapGestureRecognizer, UIGestureRecognizerDelegat
     private var down: (touch: UITouch, point: CGPoint, time: TimeInterval)?
     /// When the last tap brought the bars back, in the touches' own time.
     private var broughtBack: TimeInterval?
-    /// A tap now is the second half of a double tap.
-    var mayGetSecondTap: Bool { isSecondTap(at: ProcessInfo.processInfo.systemUptime) }
+    /// A tap now is the second half of a double tap, or one it took is still down.
+    var mayGetSecondTap: Bool { down != nil || isSecondTap(at: ProcessInfo.processInfo.systemUptime) }
 
     init() {
         super.init(target: nil, action: nil)

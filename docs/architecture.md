@@ -101,7 +101,9 @@ and compile to nothing on macOS.
    and a render thread clocked by a `CAMetalDisplayLink` draws the dive: one sheet (a ring mesh
    around the P's counter) whose cut edge rolls back while the camera goes through. Otherwise
    Core Animation plays a plain iris on the render server (`LaunchSplashView.playIris`). Either
-   way the main thread only schedules; nothing of the dive runs on it.
+   way the main thread only schedules; nothing of the dive runs on it. On a first run there is no
+   dive: once the fold has landed the intro shows the same picture and the splash goes
+   (`LaunchSplash.leads(into:)`, `IntroSheetView`).
 4. After the first frame commits (a display link's first callback), `BrowserSession.start()`
    warms one offscreen `WKWebView`, which starts the WebContent and Networking processes, then,
    off the main thread: the remembered Desktop Site choices, the reader check's source, the rule

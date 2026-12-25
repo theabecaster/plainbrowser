@@ -379,11 +379,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                 self?.introWindow = nil
             }
         }
-        // Under the launch splash the mark waits to assemble until the dive opens onto it.
-        if let launchSplash {
-            intro.waitsForLaunchSplash = true
-            launchSplash.onOpening = { [weak intro] in intro?.launchSplashIsOpening() }
-        }
+        // Under the launch splash the intro waits for the mark, which goes on as its own.
+        launchSplash?.leads(into: intro)
         window.makeKeyAndVisible()
         TestIsolationMarker.install(in: window)
         introWindow = window

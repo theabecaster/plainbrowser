@@ -94,6 +94,8 @@ struct SoundtrackRules: Sendable {
         var foreground = true
         var active = true
         var interrupted = false
+        /// A call is going on (`CallWatch`), whatever the interruption's notices say.
+        var call = false
         /// The music glyph's choice.
         var music = SoundtrackMusic.on
         // Each holds until what set it is over.
@@ -117,6 +119,8 @@ struct SoundtrackRules: Sendable {
         case foreground(Bool)
         case active(Bool)
         case interrupted(Bool)
+        /// A call began (it rings, or is dialled) or the last one ended.
+        case call(Bool)
         /// Read again on a return from the background.
         case otherAudio(Bool)
         case routeLost
@@ -183,7 +187,7 @@ struct SoundtrackRules: Sendable {
         let c = conditions
         if c.pageAudio { return .silent(.pageAudio) }
         if c.otherAudio { return .silent(.otherAudio) }
-        if c.interrupted { return .silent(.interrupted) }
+        if c.interrupted || c.call { return .silent(.interrupted) }
         if !c.foreground || !c.active { return .silent(.inactive) }
         if c.failed { return .silent(.failed) }
         if c.routeLost { return .silent(.routeLost) }
@@ -195,7 +199,7 @@ struct SoundtrackRules: Sendable {
 
     private var wanted: Mode {
         let c = conditions
-        if !c.foreground || c.interrupted || c.otherAudio || c.pageAudio { return .none }
+        if !c.foreground || c.interrupted || c.call || c.otherAudio || c.pageAudio { return .none }
         if c.failed || c.routeLost { return .clock }
         // Off: no sound to make. A run that has its sound keeps it, faded to nothing, so the
         // clock runs on unbroken.
@@ -207,7 +211,7 @@ struct SoundtrackRules: Sendable {
         let c = conditions
         if c.pageAudio { return .pageAudio }
         if c.otherAudio { return .otherAudio }
-        if c.interrupted { return .interrupted }
+        if c.interrupted || c.call { return .interrupted }
         if !c.foreground { return .inactive }
         if c.failed { return .failed }
         if c.routeLost { return .routeLost }
@@ -282,13 +286,18 @@ struct SoundtrackRules: Sendable {
             return conditionsChanged()
         case let .active(value):
             conditions.active = value
-            // Active again (a lock and unlock that kept Plain in memory, a call ended): an
+            // Active again (a lock and unlock that kept Plain in memory, Siri gone): an
             // interruption that never reported its end is over too. Nothing a lock does can leave
-            // the run with no way back.
+            // the run with no way back. A call is no such guess: it says itself when it is over.
             if value { conditions.interrupted = false }
             return conditionsChanged()
         case let .interrupted(value):
             conditions.interrupted = value
+            return conditionsChanged()
+        case let .call(value):
+            conditions.call = value
+            // The interruption it made is over with it, reported or not.
+            if !value { conditions.interrupted = false }
             return conditionsChanged()
         case let .otherAudio(value):
             // Theirs began: silent. Theirs ended (the player asks while it is silent, and on a

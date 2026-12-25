@@ -8379,7 +8379,10 @@ a lock nothing came back; the haptics did not feel in time. Details: `docs/resea
   audio change (its category, its engine, the haptic engine); then Plain only asks again.
 - **Always recoverable:** other audio ending brings the music back (asked every 2 s while
   silent for it, and at the hint's end); "its end is not waited for" is gone, it left no way
-  back. Becoming active ends an interruption whose end iOS never reported. A run that begins
+  back. Becoming active ends an interruption whose end iOS never reported, but never a call: that
+  one is over when CallKit's `CXCallObserver` says so (2026-12-24, lane audio-and-find; no
+  permission. Asking iOS to activate the session was rejected: Plain's mixes with others, so iOS
+  can allow it during a call). A run that begins
   Off is a live clock run (haptics and both glyphs). A glyph never hides for a choice.
 - **One saved choice:** every glyph and Settings > Music (new: Sound, Haptic Music) change the
   same saved values. A screen-local rule was asked for and reversed the same day ("too
@@ -8778,6 +8781,7 @@ the later rules of the intro's music replaced the design's:
   its own; History or Messages in the side pane at Full Width as a place; quiet on hearing-device
   routes; a duck under Plain's own UI sounds (there are none).
 - No dependency added: CallKit's `CXCallObserver` is a system framework, made at the first place.
+  The call watch must be switched off or replaced before Plain is ever offered in mainland China.
 
 ## Messages: the interface (2026-12-05, msg-ui lane)
 
@@ -21649,3 +21653,73 @@ frame now waits for it or is gone:
   framework that loads until the test runner has heard of it, and other work waits for the lock it holds.
   That made the lane look 27 ms slower than the baseline where a launch by the system is 3 to 5. Compare
   launch times on a phone with launches the system starts, timed in the app.
+
+## First run: one logo (owner, 2026-12-24, intro-one-logo)
+
+Owner: "the new intro doesn't flow with the onboarding the way it used to: the logo goes away and then a
+new one comes, before it used to be a continuous thing."
+
+- **What 1.0 did.** Filmed beside dev on the iPhone 17 and the open Duo, on a fresh install and on later
+  first runs. 1.0 drew the logo twice as well: the splash folded it, the dive carried it off the screen, the
+  paper was empty for 0.1 to 0.2 s, and the intro wrote it again, fold included. But its launch screen was
+  empty paper and the first logo was up for 1.2 s, most of that folding or leaving. Since "Launch splash:
+  out of the paper" the logo stands from the tap on, is pressed, bursts out and folds, about 4 s in the
+  simulator, and the second one replaced a logo the person had just watched being made. So there was
+  nothing in 1.0 to go back to.
+- **No dive on a first run.** At the still moment after the fold (where the dive starts on every other
+  start) the intro shows the same picture under the splash, and the splash's window goes two frames later
+  (`LaunchSplash.leads(into:)`, `IntroViewController.takeMark`). From then on the mark is the intro's own
+  `StemMarkView`. It wears the splash's two pictures as one, which fade off it as it moves: its own shadow is
+  softer.
+- **The icon's paper opens** (`IntroSheetView`, `IntroSheetOpening`): a round hole with a lit edge and a
+  shadow on the paper below grows from under the mark's ring until it has left the screen, 0.62 s, slowly at
+  first. That is the dive's hole seen from outside, and the paper itself never changes color. It is a circle
+  with the intro's paper in it, not a mask, so the render server moves it alone.
+- **One movement.** 0.16 s after the paper starts to open, the dawn opens out of the mark and the mark goes
+  straight to its place on the first page. The other version let the mark stop in the middle, as it did when
+  it was written there: it grew, waited and shrank, and on the open Duo it ran out of the hole on its way to
+  the left column. The first words come about 1.4 s sooner than before.
+- **Nothing sticks out of the fold.** The ring is cut off at the crease. A hole (and the dawn) that
+  started small enough to be covered whole showed at that corner alone for five frames, like a scrap. Both
+  start at the ring's edge, so they come out all round at once, and at the corner within two frames.
+- **Whoever drew the fold.** On a truly fresh install the renderer is late, and Core Animation turns the
+  corner. The mark goes on there too: that is the first run most people have.
+- **Felt.** Crackle, burst, settle and fold as on every start. Then six taps, closer and
+  stronger, the last as the hole passes the screen's farthest edge. No landing tap:
+  nothing lands. The music starts as the paper opens.
+- **When the mark is written as before**, on empty paper: no splash, a splash that was missed, a
+  touch before the intro has the mark, a window that changed its size before the paper opened, and
+  Reduce Motion (a fade). A window that changes while the paper opens loses the icon's paper at once
+  and keeps the mark. The what's-new screen comes after an ordinary dive and has no mark.
+- **A touch in the last two frames before the opening.** The intro takes the mark 33 ms before the paper
+  opens. A touch in that time ends the splash, and the paper opens at once, up to two frames early: the
+  same mark stays, nothing is written, and the opening is felt as always.
+- **Every other start is as it was.** The dive's code only learned that it may be left out.
+
+## Launch splash: the still splash stays under the renderer (2026-12-25, splash-no-gap)
+
+The browser (on a first run, empty paper) could show through the splash for a few frames, as the mark
+landed or the corner began to fold.
+
+- **Why.** The still splash went in the moment the renderer's layer came in, and that layer can be empty
+  then. Films show it in two cases: a main thread blocked right after the hand-over, whose transaction
+  still waited for the turn's end while the renderer's own thread already drew; and, on a loaded machine,
+  with no block at all, until that thread's first own frame. The layer presented its first frame with the
+  main thread's transaction and changed to presenting on its own right after.
+- **Now** the still splash stays under the renderer's layer until the dive starts, when the hole must show
+  the browser. The render server takes it away on its own clock, so the main thread has no part in it. On a
+  first run nothing opens in the splash, and it stays until the splash's window goes.
+- **The renderer has a picture before it may be chosen.** Its first frame is finished on the GPU by then
+  (it was only on its way), and the layer never changes how it presents. A GPU too slow for that leaves
+  the splash to Core Animation, as any late renderer does. The renderer's thread draws the still frame
+  once more as it starts, if nothing moves yet. Should that thread then be late for the dive, the mark rests on that picture.
+- **The hand-over is sent at once** (`CATransaction.flush` in `LaunchSplashView.show`), not with the turn's
+  end, and what else the turn changed goes out before it. That can lay the app out, and a window that
+  changed size ends the splash there: then nothing of the renderer is shown, and it is let go unstarted.
+- **A hand-over that itself comes late** can still skip part of the fold, as before. The still splash then
+  stays 40 ms more, the least a hand-over in time has. Those 40 ms run from before the renderer's first
+  picture is presented, so a main thread blocked exactly between the two could still show the browser. The status bar and the keyboard keep to the dive's
+  clock, as far as the main thread is free, and a first run draws the corner landed, however late, because
+  that is the picture the intro takes over.
+- **Held by** `SplashSwapTests`. To see it on film: `-PlainSplashStall 1500` (docs/development.md) and
+  `IntroFilmTests/testStalledStarts`.

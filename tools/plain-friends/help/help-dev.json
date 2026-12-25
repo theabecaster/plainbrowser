@@ -16196,15 +16196,63 @@
    ]
   },
   {
-   "build": 0,
-   "order": 0,
+   "build": 2612250012,
+   "order": 2612250012,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "find-on-page",
+     "text": "Find on Page stays open and keeps your typing when you press Command-F on a keyboard that was asleep."
+    },
+    {
+     "kind": "Fixed",
+     "article": "intro-music",
+     "text": "The introduction has its music again after you dictate, and stays quiet until a phone call ends."
+    }
+   ]
+  },
+  {
+   "build": 2612250046,
+   "order": 2612250046,
    "version": "1.1.0",
    "lines": [
     {
      "kind": "Fixed",
      "article": "bar-shrinks",
-     "text": "A quick flick down a page that just opened shrinks the bar every time."
-    },
+     "text": "A quick flick at the top of a page makes the bar shrink every time."
+    }
+   ]
+  },
+  {
+   "build": 2612250350,
+   "order": 2612250350,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "first-launch-intro",
+     "text": "The first time you open Plain, the logo now flows straight into the welcome page, with no gap and no second logo."
+    }
+   ]
+  },
+  {
+   "build": 2612250527,
+   "order": 2612250527,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "first-launch-intro",
+     "text": "The browser no longer flashes for a moment through the opening animation when your device is busy."
+    }
+   ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
     {
      "kind": "New",
      "article": "hide-controls",

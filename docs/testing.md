@@ -142,6 +142,13 @@ with a note, so the steps before it still count. They count on this Mac and on a
 They also launch with `-PlainNoLaunchSearch` (isolated Debug runs only), with no launch search and
 no fallback search, so nothing of Plain's raises a keyboard before the press.
 
+## Leaving the app
+
+The iPhone Duo simulator drops `XCUIDevice.shared.press(.home)`: no app closes, Apple's Settings no more than
+Plain. So a test leaves Plain with `leaveApp` or `leaveAppAndReturn` (`PlainUITests/Support`), which open
+Settings and check that Plain is in the background. Where the way out must be the Home Screen, or must be
+quick, `byHome: true` swipes up on the Duo and presses Home elsewhere (`XCUIApplication.goHome()`).
+
 ## A stuck SpringBoard
 
 XCUITest waits for the simulator's SpringBoard to idle before each tap, as it does for Plain.

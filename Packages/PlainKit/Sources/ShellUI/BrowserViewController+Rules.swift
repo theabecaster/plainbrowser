@@ -122,8 +122,13 @@ extension BrowserViewController {
 
     /// The system find bar shows over the page or the reader.
     var isFindOpen: Bool {
-        let page = engineUI.reader.webView ?? currentTab.flatMap { session.pool.webView(for: $0) }
-        return page?.findInteraction?.isFindNavigatorVisible ?? false
+        if findInteraction?.isFindNavigatorVisible == true { return true }
+        guard let find = engineUI.find, find.watch.isLost else { return false }
+        return find.interaction === findInteraction
+    }
+
+    var findInteraction: UIFindInteraction? {
+        (engineUI.reader.webView ?? currentTab.flatMap { session.pool.webView(for: $0) })?.findInteraction
     }
 
     /// Find is open, or was asked for and is on its way (`watchFindBar`).

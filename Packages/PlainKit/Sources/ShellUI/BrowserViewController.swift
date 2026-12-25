@@ -1970,8 +1970,12 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// Brings a collapsed or hidden bar back whole, and says why (signpost). A bar already
     /// expanded, or on its way there, is left alone.
     func revealChrome(_ reason: ChromeRevealReason) {
-        // Under a question of the page's, the bar is whole before the question shows.
-        if framelessUI.isOn { return endFrameless(FramelessEnd(reason), animated: reason != .alert) }
+        if framelessUI.isOn {
+            // Find has a bar of its own, a question says itself what it needs (`presentPrompt`), and whose
+            // keyboard it is the rules know.
+            if reason == .find || reason == .alert || reason == .keyboard { return }
+            return endFrameless(FramelessEnd(reason))
+        }
         if reason == .alert { completeFramelessReturn() }
         let resting = barHeading ?? crossfadeTarget ?? collapse.progress
         guard resting > 0 else { return }
@@ -1998,10 +2002,10 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         guard !isEditingAddress, !keysAreInAnotherWindow else { return }
         // The keys of a sheet over the page are not the page's: a field of its own says so itself.
         if isUnderPresentation {
-            if !framelessUI.isOn { revealChrome(.keyboard) }
-            return
+            return revealChrome(.keyboard)
         }
-        framelessKeyboard(isUp: true)
+        // Nor are Find's.
+        if !(framelessUI.isOn && isFinding) { framelessKeyboard(isUp: true) }
         revealChrome(.keyboard)
     }
 

@@ -69,6 +69,19 @@ public enum FramelessEnd: String, Sendable, CaseIterable {
     case bar
 }
 
+/// What needs the bars for a while and then is over.
+public enum FramelessPause: Sendable, CaseIterable {
+    /// Typing in the page: the address says for whom.
+    case field
+    /// The reader, whose way out is in the bar.
+    case reader
+}
+
+/// What becomes of frameless in the state the window is in.
+public enum FramelessOutcome: Equatable, Sendable {
+    case stay, pause(FramelessPause), end(FramelessEnd)
+}
+
 /// The window as frameless sees it.
 public struct FramelessState: Equatable, Sendable {
     /// The page's address: the committed one, or the one a load is about to show.
@@ -76,9 +89,12 @@ public struct FramelessState: Equatable, Sendable {
     public var condition = PageCondition.loaded
     /// A field of the page has the keys, on screen or on a keyboard.
     public var isPageFieldFocused = false
-    /// Plain has something of its own over or instead of the page: the address field, Find, item
-    /// picking, a sheet, a menu, the switcher, Messages, the post viewer, the reader.
+    /// Plain has something of its own over or instead of the page: the address field, item picking,
+    /// the switcher, Messages, the post viewer, Post View.
     public var isCovered = false
+    /// Find on Page, which has a bar of its own.
+    public var isFindOpen = false
+    public var isReaderOpen = false
     /// Two things are on screen: a split, or the side pane.
     public var hasOtherPane = false
     /// VoiceOver or Switch Control, which need the bar's buttons.
@@ -91,12 +107,15 @@ public struct FramelessState: Equatable, Sendable {
 
     public init(
         url: URL? = nil, condition: PageCondition = .loaded, isPageFieldFocused: Bool = false, isCovered: Bool = false,
+        isFindOpen: Bool = false, isReaderOpen: Bool = false,
         hasOtherPane: Bool = false, usesAssistiveTech: Bool = false, isBarAway: Bool = false, isInFront: Bool = true
     ) {
         self.url = url
         self.condition = condition
         self.isPageFieldFocused = isPageFieldFocused
         self.isCovered = isCovered
+        self.isFindOpen = isFindOpen
+        self.isReaderOpen = isReaderOpen
         self.hasOtherPane = hasOtherPane
         self.usesAssistiveTech = usesAssistiveTech
         self.isBarAway = isBarAway
@@ -107,8 +126,8 @@ public struct FramelessState: Equatable, Sendable {
 public enum FramelessRules {
     /// Whether the icon may come up by itself as the bar goes away.
     public static func mayOffer(_ state: FramelessState) -> Bool {
-        guard state.isInFront, state.isBarAway, state.condition == .loaded, let origin = FramelessOrigin(state.url) else { return false }
-        return ending(state, origin: origin) == nil
+        guard state.isInFront, state.isBarAway, state.condition == .loaded, !state.isFindOpen, let origin = FramelessOrigin(state.url) else { return false }
+        return outcome(state, origin: origin) == .stay
     }
 
     /// Whether the person may go frameless, by whichever way: a loaded web page with nothing in the way,
@@ -126,20 +145,24 @@ public enum FramelessRules {
         return showsSplit ? .panes : nil
     }
 
-    /// Why frameless, begun on `origin`, must end now; nil: it stays. A load on the same site is no
-    /// reason, and where the bar is does not matter: frameless holds it away.
-    public static func ending(_ state: FramelessState, origin: FramelessOrigin) -> FramelessEnd? {
-        if state.usesAssistiveTech { return .accessibility }
-        if !origin.covers(state.url) { return .origin }
+    /// What becomes of frameless, begun on `origin`: an end wins over a pause. A load on the same site is
+    /// no reason for either, nor is Find, and where the bar is does not matter: frameless holds it away.
+    public static func outcome(_ state: FramelessState, origin: FramelessOrigin) -> FramelessOutcome {
+        if state.usesAssistiveTech { return .end(.accessibility) }
+        if !origin.covers(state.url) { return .end(.origin) }
         switch state.condition {
         case .loading, .loaded: break
-        case .failed, .crashed, .awaitingResubmit: return .page
+        case .failed, .crashed, .awaitingResubmit: return .end(.page)
         }
-        if state.isPageFieldFocused { return .field }
-        if state.isCovered { return .screen }
-        if state.hasOtherPane { return .panes }
-        return nil
+        if state.isCovered { return .end(.screen) }
+        if state.hasOtherPane { return .end(.panes) }
+        if state.isPageFieldFocused { return .pause(.field) }
+        if state.isReaderOpen { return .pause(.reader) }
+        return .stay
     }
+
+    /// Whether a question asked in the name of `site` says whose it is: its host can be read.
+    public static func namesItsSite(_ site: String) -> Bool { URL(string: site)?.host()?.isEmpty == false }
 
     /// Whether a push begun on `origin` is still one: the same site, and controls that may go.
     public static func pushGoesOn(_ state: FramelessState, from origin: FramelessOrigin) -> Bool {

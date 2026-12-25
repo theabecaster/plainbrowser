@@ -429,13 +429,16 @@ does pushing the address off its own edge (§3). Both spend the site's icon.
 | The hint, with its × | on each way in, as the frame leaves the screen, until it was up for 2 s and the bottom edge then brought the bars back | after that; the ×, the way out, or a scroll once it has had its time |
 | A thin load line at the top edge | a page of the same site loads while frameless | otherwise |
 
-**Back** (`FramelessRules.ending`): one tap on the bottom 44 pt, whatever the page does with
-touches; Escape on a keyboard does the same. A scroll, a swipe or a long press that begins there is the page's or the system's. The
+**Back** (`FramelessRules.outcome`): one tap on the bottom 44 pt, whatever the page does with
+touches; Escape on a keyboard does the same, after
+it has closed Find. A scroll, a swipe or a long press that begins there is the page's or the system's. The
 page's top and end, a load on the same site, turning the phone, and a sheet over the page (a summary,
-Downloads, Settings) keep it frameless.
+Downloads, Settings) keep it frameless. So do Find, which has a bar of its own, a list of the page's to pick
+from, and an alert or a permission question that names its site.
 
 **The bars come back by themselves** for another site (before its first frame), a failed or crashed
-page, a field of the page (or a focused element that may hide one), an alert, one of Plain's screens in place of the page, another tab, a split or side
+page, a field of the page (or a focused element that may hide one), a question that needs the address (one with
+something to type, one that names no site, and the certificate warning), one of Plain's screens in place of the page, another tab, a split or side
 pane, VoiceOver or Switch Control, and a fold or resize that changes the kind of bar.
 
 ## 4. The page sheet (More, and a long press on the pill)

@@ -124,7 +124,8 @@ enum UserScripts {
           const takesText = (e) => {
             const el = e.composedPath ? e.composedPath()[0] : e.target;
             if (!el || el.nodeType !== 1) return false;
-            if (el.isContentEditable || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT') return true;
+            if (el.isContentEditable || el.tagName === 'TEXTAREA') return true;
+            // A list opens a menu: nothing is typed.
             // An element that keeps its inside to itself (a closed shadow root) is all that shows of a
             // field in it: whatever may have one counts as a field, unless it says it is a plain control.
             // The page's own focus does not (body cannot be told apart, and `tabindex="-1"` is where pages

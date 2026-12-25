@@ -23,22 +23,41 @@ import Testing
     /// What ends it also keeps it from being offered.
     @Test func endsAndIsNotOffered() throws {
         let origin = try #require(FramelessOrigin(reading.url))
-        let cases: [(FramelessEnd, (inout FramelessState) -> Void)] = [
+        typealias Change = (inout FramelessState) -> Void
+        let ends: [(FramelessEnd, Change)] = [
             (.accessibility, { $0.usesAssistiveTech = true }),
             (.origin, { $0.url = URL(string: "https://other.example/") }),
             (.origin, { $0.url = nil }),
             (.page, { $0.condition = .failed }),
             (.page, { $0.condition = .crashed }),
             (.page, { $0.condition = .awaitingResubmit }),
-            (.field, { $0.isPageFieldFocused = true }),
             (.screen, { $0.isCovered = true }),
             (.panes, { $0.hasOtherPane = true }),
         ]
-        for (reason, change) in cases {
+        let pauses: [(FramelessPause, Change)] = [
+            (.field, { $0.isPageFieldFocused = true }), (.reader, { $0.isReaderOpen = true }),
+        ]
+        for (reason, change) in ends {
             let state = with(change)
-            #expect(FramelessRules.ending(state, origin: origin) == reason)
+            #expect(FramelessRules.outcome(state, origin: origin) == .end(reason))
             if reason != .origin || state.url == nil { #expect(!FramelessRules.mayOffer(state)) }
+            // Whatever else needs the bars, an end is one.
+            for (_, pause) in pauses {
+                #expect(FramelessRules.outcome(with { change(&$0); pause(&$0) }, origin: origin) == .end(reason))
+            }
         }
+        for (cause, change) in pauses {
+            #expect(FramelessRules.outcome(with(change), origin: origin) == .pause(cause))
+            #expect(!FramelessRules.mayOffer(with(change)))
+        }
+        // Find has its own bar: it stays, but is no moment for the icon.
+        #expect(FramelessRules.outcome(with { $0.isFindOpen = true }, origin: origin) == .stay)
+        #expect(!FramelessRules.mayHide(with { $0.isFindOpen = true }))
+    }
+
+    @Test func aQuestionNamesItsSiteByItsHost() {
+        for site in ["https://site.example", "http://127.0.0.1:8080"] { #expect(FramelessRules.namesItsSite(site)) }
+        for site in ["", "null", "://", "about:blank", "file:///"] { #expect(!FramelessRules.namesItsSite(site), "\(site)") }
     }
 
     /// Loading on the same site, and a bar that is not away, are no reasons.
@@ -49,7 +68,7 @@ import Testing
             $0.isBarAway = false
             $0.url = url("https://www.site.example/b?c#d")
         }
-        #expect(FramelessRules.ending(state, origin: origin) == nil)
+        #expect(FramelessRules.outcome(state, origin: origin) == .stay)
     }
 
     @Test func originIsSchemeHostAndPort() throws {

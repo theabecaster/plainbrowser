@@ -21385,7 +21385,13 @@ item was read, and a video over about eight minutes was prepared for minutes and
 - **A sheet over the page leaves it frameless** (owner, 2026-12-24: it ended after every summary). A sheet
   has its own container above the browser, so frameless has nothing to do for it: the page is there as it
   was when the sheet goes, with no bar, motion or haptic in between. What ends it under a sheet (another
-  site) does so at once and unanimated, so the address is there first. A question of the page's still ends it.
+  site) does so at once and unanimated, so the address is there first.
+- **A question that names its site leaves the page alone** (2026-12-24): there the address adds nothing. It
+  comes back for a question with something to type and for one that names no site, such as opening another
+  app. Over a sheet there is no address to bring back, so that one is not asked: it counts as Cancel. The
+  same when another page took the first one's place while it waited.
+- **Find stays, and `<select>` is no field:** Find has its own bar and its own keys, and picking from a list
+  types nothing.
 - **The hint is learned by reading it.** An early tap on the edge, before the hint had come, used to count as
   knowing the way for good. Now the hint must have been up for 2 s first, and it comes as the frame leaves
   the screen, not once everything rests.

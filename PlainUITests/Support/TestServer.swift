@@ -795,20 +795,24 @@ final class TestServer: @unchecked Sendable {
                 <nav><a href="http://127.0.0.1:\(port)/b">Elsewhere</a><button onclick="alert('Asked')">Ask</button>
                 <button onclick="inside.focus()">Component</button><x-box></x-box>
                 <button onclick="setTimeout(()=>{location='http://127.0.0.1:\(port)/b'},1500)">Leave soon</button>
+                <button onclick="location='shortcuts://run-shortcut?name=Plain'">Other app</button>
                 <span id="taps">Taps 0</span><iframe src="http://127.0.0.1:\(port)/frameless-field"></iframe></nav>
                 <script>const root=document.querySelector('x-box').attachShadow({mode:'closed'}),inside=document.createElement('p');inside.tabIndex=0;root.append(inside);let taps=0;document.addEventListener('click',()=>{document.getElementById('taps').textContent='Taps '+(++taps)});\(greedy)</script>
                 """ + paragraphs.joined()))
-        case "/frameless-article", "/frameless-article-leaves":
-            // An article to pinch wherever it is scrolled; the second one goes to another site by itself
-            // a while after two fingers touched it.
+        case "/frameless-article", "/frameless-article-leaves", "/frameless-article-asks":
+            // An article to pinch wherever it is scrolled; a while after two fingers touched it the second one
+            // goes to another site by itself, and the third asks for another app, then something in its own name.
             let paragraphs = (1...40).map {
                 "<p>Paragraph \($0) of the article. Reading on a phone should feel calm: the text sets the pace, the "
                     + "margins give it room, and nothing moves unless you ask it to.</p>"
             }
             let leaves = path.hasSuffix("leaves")
                 ? "<script>let gone=0;addEventListener('touchstart',(e)=>{if(e.touches.length>1&&!gone++)setTimeout(()=>{location='http://127.0.0.1:\(port)/b'},3000)},{passive:true})</script>" : ""
+            let asks = path.hasSuffix("asks")
+                ? "<script>let asked=0;addEventListener('touchstart',(e)=>{if(e.touches.length<2||asked++)return;"
+                    + "setTimeout(()=>{location='shortcuts://run-shortcut?name=Plain'},3000);setTimeout(()=>{alert('Still here')},5000)},{passive:true})</script>" : ""
             return ("200 OK", html("Frameless Article", "<article><h1>Frameless Article</h1><p class=\"byline\">By Plain Tester</p>"
-                + paragraphs.joined() + "</article>" + leaves))
+                + paragraphs.joined() + "</article>" + leaves + asks))
         case "/frameless-field":
             return ("200 OK", html("Field", "<input aria-label=\"Framed field\" style=\"width:100px;height:30px;font-size:17px\">"))
         case "/ground-dark", "/ground-grey", "/ground-busy":

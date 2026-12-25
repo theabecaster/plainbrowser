@@ -65,14 +65,14 @@ extension BrowserViewController: EngineHost {
         await ask(
             String(localized: "Send the form again?"),
             message: String(localized: "This page came from a form, and loading it sends what you entered again."),
-            cancel: String(localized: "Don't Send"), confirm: String(localized: "Send")
+            cancel: String(localized: "Don't Send"), confirm: String(localized: "Send"), needing: .address
         )
     }
 
     // MARK: JavaScriptDialogPresenter
 
     public func tab(_ tab: Tab, alert message: String, from site: String) async {
-        await presentPrompt { finish in
+        await presentPrompt(needing: Self.needs(of: site)) { finish in
             let alert = UIAlertController(title: Self.displaySite(site), message: message, preferredStyle: .alert)
             alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .default) { _ in finish(()) })
             return (alert, ())
@@ -80,11 +80,14 @@ extension BrowserViewController: EngineHost {
     }
 
     public func tab(_ tab: Tab, confirm message: String, from site: String) async -> Bool {
-        await ask(Self.displaySite(site), message: message, cancel: String(localized: "Cancel"), confirm: String(localized: "OK"))
+        await ask(
+            Self.displaySite(site), message: message, cancel: String(localized: "Cancel"), confirm: String(localized: "OK"),
+            needing: Self.needs(of: site)
+        )
     }
 
     public func tab(_ tab: Tab, prompt message: String, defaultText: String?, from site: String) async -> String? {
-        await presentPrompt { finish in
+        await presentPrompt(needing: FramelessRules.namesItsSite(site) ? .typing : .address) { finish in
             let alert = UIAlertController(title: Self.displaySite(site), message: message, preferredStyle: .alert)
             alert.addTextField { $0.text = defaultText }
             alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel) { _ in finish(nil) })
@@ -98,15 +101,13 @@ extension BrowserViewController: EngineHost {
     // MARK: AuthenticationPresenter
 
     public func tab(_ tab: Tab, credentialFor request: AuthenticationRequest) async -> URLCredential? {
-        let message: String
+        var message = request.isPasswordSentInClear
+            ? String(localized: "\(request.host) asks you to sign in, and your password would be sent unencrypted.")
+            : String(localized: "\(request.host) asks you to sign in.")
         if request.previousFailureCount > 0 {
-            message = String(localized: "That user name or password didn't work.")
-        } else if request.isPasswordSentInClear {
-            message = String(localized: "\(request.host) asks you to sign in, and your password would be sent unencrypted.")
-        } else {
-            message = String(localized: "\(request.host) asks you to sign in.")
+            message = String(localized: "That user name or password didn't work.") + "\n" + message
         }
-        return await presentPrompt { finish in
+        return await presentPrompt(needing: .typing) { finish in
             let alert = UIAlertController(title: String(localized: "Sign In"), message: message, preferredStyle: .alert)
             alert.addTextField {
                 $0.placeholder = String(localized: "User Name")
@@ -133,7 +134,7 @@ extension BrowserViewController: EngineHost {
     }
 
     public func tab(_ tab: Tab, shouldProceedPast error: CertificateError) async -> Bool {
-        await presentPrompt { finish in
+        await presentPrompt(needing: .barsForGood) { finish in
             let alert = UIAlertController(
                 title: String(localized: "This connection isn't private"),
                 message: String(localized: "\(error.host) can't prove who it is, so someone could read or change what you send."),
@@ -152,12 +153,16 @@ extension BrowserViewController: EngineHost {
     /// A custom-scheme link (docs/research/app-links.md, 4.3). The question names no app: any
     /// app may register a scheme, and Plain cannot learn which one would open.
     public func tab(_ tab: Tab, openExternally url: URL, asking: Bool) async -> ExternalOpenResult {
-        await openExternally(url, asking: asking)
+        await openExternally(url, asking: asking, needing: .address)
     }
 
-    func openExternally(_ url: URL, asking: Bool) async -> ExternalOpenResult {
+    /// A link in Plain's own screens is not about the page: it needs no address.
+    func openExternally(_ url: URL, asking: Bool, needing needs: PromptNeeds = .nothing) async -> ExternalOpenResult {
         if asking {
-            let open = await ask(Self.openInAnotherAppQuestion, message: nil, cancel: String(localized: "Cancel"), confirm: String(localized: "Open"))
+            let open = await ask(
+                Self.openInAnotherAppQuestion, message: nil, cancel: String(localized: "Cancel"), confirm: String(localized: "Open"),
+                needing: needs
+            )
             guard open else { return .declined }
         }
         return await UIApplication.shared.open(url) ? .opened : .failed
@@ -170,7 +175,7 @@ extension BrowserViewController: EngineHost {
     public func tab(_ tab: Tab, allow permissions: [SitePermission], forSite site: String) async -> Bool {
         await ask(
             Self.permissionQuestion(permissions, site: Self.displaySite(site)),
-            message: nil, cancel: String(localized: "Don't Allow"), confirm: String(localized: "Allow")
+            message: nil, cancel: String(localized: "Don't Allow"), confirm: String(localized: "Allow"), needing: Self.needs(of: site)
         )
     }
 
@@ -192,9 +197,23 @@ extension BrowserViewController: EngineHost {
 
     // MARK: Presenting
 
+    /// What a question needs of the bars, where frameless has them away.
+    enum PromptNeeds {
+        /// It names its site and wants no typing: the page stays alone under it.
+        case nothing
+        /// Something is typed: the address is there to compare with.
+        case typing
+        /// It names no site: the address does.
+        case address
+        /// The page after it may be one whose Not Secure mark must be seen.
+        case barsForGood
+    }
+
+    private static func needs(of site: String) -> PromptNeeds { FramelessRules.namesItsSite(site) ? .nothing : .address }
+
     /// A yes-or-no question: `confirm` answers true, `cancel` false.
-    private func ask(_ title: String, message: String?, cancel: String, confirm: String) async -> Bool {
-        await presentPrompt { finish in
+    private func ask(_ title: String, message: String?, cancel: String, confirm: String, needing needs: PromptNeeds) async -> Bool {
+        await presentPrompt(needing: needs) { finish in
             let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
             alert.addAction(UIAlertAction(title: cancel, style: .cancel) { _ in finish(false) })
             let yes = UIAlertAction(title: confirm, style: .default) { _ in finish(true) }
@@ -208,18 +227,34 @@ extension BrowserViewController: EngineHost {
     /// answer its actions pass to `finish`. When it can't be shown (the screen is busy leaving) or
     /// goes away unanswered (the scene closed), the fallback `make` returned is the answer, so the
     /// engine never waits forever and the next question is not stuck behind it.
+    ///
+    /// One that names no site is about the address on screen: it is not asked, which is the fallback too,
+    /// once another page took that place while it waited, or over a sheet with no address behind it.
     private func presentPrompt<Answer: Sendable>(
-        _ make: (_ finish: @escaping (Answer) -> Void) -> (UIAlertController, fallback: Answer)
+        needing needs: PromptNeeds, _ make: (_ finish: @escaping (Answer) -> Void) -> (UIAlertController, fallback: Answer)
     ) async -> Answer {
+        let tab = currentTab?.id, origin = FramelessOrigin(currentTab?.url)
         await engineUI.prompts.acquire()
-        defer { engineUI.prompts.release() }
+        defer {
+            engineUI.prompts.release()
+            // What waited under it: a toast, the hint's time.
+            showPendingToast()
+        }
         return await withCheckedContinuation { continuation in
             let answer = PromptAnswer(continuation)
             // The actions keep `answer` alive; when the alert is released unanswered, so is it.
             let (alert, fallback) = make { answer.resume($0) }
             answer.fallback = fallback
+            let isMoot = tab != currentTab?.id || origin != FramelessOrigin(currentTab?.url)
+                || framelessUI.isOn && topPresenter !== navigationController ?? self
+            if needs == .address, isMoot { return answer.resume(fallback) }
             alert.view.tintColor = Palette.accent
-            // The page asked something: the whole bar is back under the answer.
+            // The page asked something: the whole bar is back under the answer, before it shows.
+            switch needs {
+            case .nothing: break
+            case .typing, .address: endFrameless(.bar, animated: false)
+            case .barsForGood: endFrameless(.page, animated: false)
+            }
             revealChrome(.alert)
             topPresenter.present(alert, animated: true)
             if alert.presentingViewController == nil { answer.resume(fallback) }

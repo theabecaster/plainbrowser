@@ -18,7 +18,7 @@ struct FieldFocusTests {
     @Test(arguments: [
         ("<input>", true), ("<textarea></textarea>", true), ("<div contenteditable>a</div>", true),
         ("<div tabindex=0 data-closed></div>", true), ("<x-box data-closed></x-box>", true), ("<section data-closed></section>", true),
-        ("<input type=checkbox>", false), ("<a href=#a>a</a>", false), ("<button>a</button>", false),
+        ("<input type=date>", true), ("<select><option>a</select>", false), ("<input type=checkbox>", false), ("<a href=#a>a</a>", false), ("<button>a</button>", false),
         ("<div tabindex=0 role=button>a</div>", false), ("<x-button role=button>a</x-button>", false),
         ("<main tabindex=-1>a</main>", false), ("<pre tabindex=0>a</pre>", false), ("", false),
     ])

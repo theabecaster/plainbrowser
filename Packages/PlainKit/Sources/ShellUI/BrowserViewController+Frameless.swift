@@ -168,7 +168,8 @@ extension BrowserViewController {
         // rather than a view over the page, so everything but a tap stays the page's.
         ui.edgeTap.onTap = { [weak self] in self?.endFrameless(.edge) }
         ui.edgeTap.onPress = { [weak self] isDown in self?.framelessEdgePressed(isDown) }
-        ui.edgeTap.isCovered = { [weak self] in self?.isUnderPresentation ?? true }
+        // The find bar rests on the strip.
+        ui.edgeTap.isCovered = { [weak self] in self.map { $0.isUnderPresentation || $0.isFinding } ?? true }
         ui.edgeTap.isEnabled = false
         view.addGestureRecognizer(ui.edgeTap)
         screenTouches.onDown = { [weak self] in self?.framelessTouchBegan($0) }
@@ -187,8 +188,9 @@ extension BrowserViewController {
         FramelessState(
             url: currentTab?.url, condition: rules.state.condition,
             isPageFieldFocused: framelessUI.isPageFieldFocused || framelessUI.isKeyboardUp,
-            isCovered: isEditingAddress || rules.state.isFindOpen || isHidingItems || isShowingGallery
-                || isMessagesSurfaceOpen || isShowingPostViewer || isShowingReader || currentTab?.showsPostFrame == true,
+            isCovered: isEditingAddress || isHidingItems || isShowingGallery
+                || isMessagesSurfaceOpen || isShowingPostViewer || currentTab?.showsPostFrame == true,
+            isFindOpen: rules.state.isFindOpen, isReaderOpen: isShowingReader,
             hasOtherPane: duo.layout?.splitShown == true || isSidePaneShown,
             usesAssistiveTech: rules.state.usesAssistiveTech,
             isBarAway: isBarAwayForFrameless, isInFront: isInFrontForFrameless
@@ -503,6 +505,7 @@ extension BrowserViewController {
         ui.leaveInterval = Signposts.signposter.beginInterval(Signposts.framelessLeave, "\(reason.rawValue, privacy: .public)")
         ui.progressLine.isHidden = true
         ui.button.setShowing(false)
+        closeFindForBars()
         hideFramelessHint()
         FramelessHintRecord.cameBack(reason, wasRead: ui.hintWasRead, in: TestIsolation.defaults)
         // On its way out with the bar still, a page at its top turns around with it.
@@ -565,7 +568,12 @@ extension BrowserViewController {
         let ui = framelessUI
         if ui.push != nil, !mayGoOnPushing { endFramelessPush() }
         if ui.isOn, let origin = ui.origin {
-            if let reason = FramelessRules.ending(framelessState, origin: origin) { endFrameless(reason) }
+            switch FramelessRules.outcome(framelessState, origin: origin) {
+            case .stay: break
+            case .pause(.field): endFrameless(.field)
+            case .pause(.reader): endFrameless(.bar)
+            case .end(let reason): endFrameless(reason)
+            }
         } else if ui.button.isShowing {
             if !mayShowFramelessButton { withdrawFramelessButton() }
         } else {
@@ -912,8 +920,7 @@ extension FramelessEnd {
     /// What asked for the bar, as an end of frameless.
     init(_ reason: ChromeRevealReason) {
         self = switch reason {
-        case .keyboard: .field
-        case .find, .alert, .postViewer: .screen
+        case .postViewer: .screen
         case .newTab: .tab
         case .accessibility: .accessibility
         default: .bar

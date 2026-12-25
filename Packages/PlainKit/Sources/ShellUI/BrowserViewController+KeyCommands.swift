@@ -269,7 +269,8 @@ extension BrowserViewController {
         case .history:
             showHistory(cause: .user)
         case .dismiss:
-            if framelessUI.isOn { return endFrameless(.escape) }
+            // Escape closes what is open first.
+            if framelessUI.isOn { return isFinding ? closeFind() : endFrameless(.escape) }
             // The open search sheet's Escape is its own (`searchKeyCommands`); here the overview.
             if isShowingGallery { tabsButtonTapped() }
             if isHidingItems { endHidingItems(keep: false) }
@@ -292,8 +293,9 @@ extension BrowserViewController {
     /// post); the browser keeps them then.
     func claimKeyFocusIfFree() {
         DispatchQueue.main.async { [weak self] in
+            // The find bar's field is in a window of the system's: its keys look free.
             guard let self, view.window?.isKeyWindow == true, presentedViewController == nil,
-                  !isEditingAddress else { return }
+                  !isEditingAddress, !isFinding else { return }
             let holder = KeyFocusProbe.current()
             guard holder == nil || holder === self else { return }
             if Self.hardwareKeyboardAttached(), pageIsInSight, let tab = currentTab, !session.tabs.isEmpty(tab.id),

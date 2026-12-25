@@ -383,6 +383,22 @@ final class FramelessTests: XCTestCase {
         XCTAssertTrue(waitUntil(timeout: 3) { self.barShows(app) })
     }
 
+    /// Under the summary there is no address: a question that names no site is answered with Cancel, unseen,
+    /// and one that does shows over it.
+    func testAQuestionWithoutASiteIsNotAskedOverTheSummary() throws {
+        let app = try launch("/frameless-article-asks", heading: "Frameless Article", ["-PlainTestSummaries"])
+        enter(app)
+        pause(2)
+        pinchForSummary(app)
+        XCTAssertTrue(app.alerts.firstMatch.waitFor(timeout: 15))
+        XCTAssertTrue(app.alerts.staticTexts["Still here"].exists, "the question before it was never shown")
+        shot("asked-over-summary")
+        app.alerts.buttons["OK"].firstMatch.tap()
+        app.buttons["Done"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["The short answer"].waitForNonExistence(timeout: 3))
+        XCTAssertFalse(barShows(app), "still frameless")
+    }
+
     /// The page goes to another site by itself under the summary: its bars and address are in place as
     /// the sheet closes, with nothing left to move.
     func testAnotherSiteUnderTheSummaryHasItsBars() throws {
@@ -425,17 +441,46 @@ final class FramelessTests: XCTestCase {
         shot("new-tab")
     }
 
-    /// The bars are back, with the site's own address, for another site, a question of the page's and a
-    /// field in a frame of it.
+    /// Find has its own bar, over the page alone. Plain opens it (`-PlainTopWalk`): after a typed
+    /// Command-F the simulator shows no keyboard, and its find bar does not close.
+    func testFindLeavesItFrameless() throws {
+        let app = try launch("/long", heading: "Long Read", ["-PlainTopWalk", "wait,wait,find", "-PlainTopWalkStep", "3"])
+        try XCTSkipIf(pill(app).frame.midY < 200, "under a top bar Find is a pane beside the page")
+        enter(app)
+        XCTAssertTrue(app.keyboards.firstMatch.waitFor(timeout: 20), "the find bar with its keyboard")
+        pause(1)
+        XCTAssertFalse(barShows(app), "over the page alone")
+        shot("find")
+        app.typeText("Paragraph\n")
+        // The hint has a Close too.
+        app.buttons.matching(NSPredicate(format: "label IN {'Done', 'Close'} AND identifier != 'framelessHint.close'")).firstMatch.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 3))
+        pause(1)
+        shot("find-closed")
+        XCTAssertFalse(barShows(app), "and still frameless after it")
+        tapEdge(app)
+        XCTAssertTrue(waitUntil(timeout: 3) { self.barShows(app) }, "the bar is there once it is asked for")
+    }
+
+    /// A question that says whose it is leaves the page alone, under a summary too. The bars are back, with the
+    /// site's own address, for one that does not, for a field in a frame of the page and for another site.
     func testWhatThePageAsksForBringsTheBarsBack() throws {
         let app = try launch("/frameless", heading: "Frameless Page")
         let page = app.webViews.firstMatch
         enter(app)
         page.buttons["Ask"].firstMatch.tap()
         XCTAssertTrue(app.alerts.firstMatch.waitFor(timeout: 3))
-        XCTAssertTrue(app.waitForNote("framelessEnded.screen", after: 0, timeout: 1), "the bar is back under the question")
         shot("question")
         app.alerts.buttons["OK"].firstMatch.tap()
+        XCTAssertTrue(app.alerts.firstMatch.waitForNonExistence(timeout: 3))
+        pause(0.5)
+        XCTAssertFalse(barShows(app), "it names its site: still frameless")
+
+        page.buttons["Other app"].firstMatch.tap()
+        XCTAssertTrue(app.alerts["Open this link in another app?"].waitFor(timeout: 3))
+        XCTAssertTrue(app.waitForNote("framelessEnded.bar", after: 0, timeout: 1), "the address says whose question it is")
+        shot("other-app")
+        app.alerts.buttons["Cancel"].firstMatch.tap()
 
         // The keys went into a component that shows nothing of its inside: it may be a field.
         enter(app)

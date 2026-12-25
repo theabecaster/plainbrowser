@@ -1261,15 +1261,30 @@ extension BrowserViewController {
             openSidePane(.find, focus: true, cause: cause)
             return
         }
+        // The find bar replaces the bar; when it closes, the whole bar is back, but for frameless.
+        revealChrome(.find)
+        // Before it takes the keys, which are not the page's then.
+        watchFindBar()
         if let reader = engineUI.reader.webView {
             Signposts.signposter.emitEvent(Signposts.findOnPage)
             reader.findInteraction?.presentFindNavigator(showingReplace: false)
         } else {
             currentTab?.beginFind()
         }
-        // The find bar replaces the bar; when it closes, the whole bar is back.
-        revealChrome(.find)
-        watchFindBar()
+        // The Duo's vertical bar empties too (`ControlRules.barShown`).
+        updateButtons()
+    }
+
+    /// Puts the find bar away; `watchFindBar` sees it go.
+    func closeFind() {
+        (engineUI.reader.webView ?? currentTab.flatMap { session.pool.webView(for: $0) })?.findInteraction?.dismissFindNavigator()
+    }
+
+    /// Frameless ends with Find open: the bars that come back are there to be seen and used, now.
+    func closeFindForBars() {
+        guard isFinding else { return }
+        closeFind()
+        setChromeHiddenForFind(false, animated: false)
     }
 
     /// The find bar replaces the page's bar while it is open (state rules §7): the pill and the
@@ -1278,8 +1293,6 @@ extension BrowserViewController {
     private func watchFindBar() {
         engineUI.findWatch?.cancel()
         setChromeHiddenForFind(true)
-        // The Duo's vertical bar empties too (`ControlRules.barShown`).
-        updateButtons()
         engineUI.findWatch = Task { [weak self] in
             // The find bar can take a moment to show (it rides in with the keyboard): the chrome
             // stays hidden until it has shown and closed again, or never showed within
@@ -1304,7 +1317,7 @@ extension BrowserViewController {
         }
     }
 
-    func setChromeHiddenForFind(_ hidden: Bool) {
+    func setChromeHiddenForFind(_ hidden: Bool, animated: Bool = true) {
         let content = chromeGlass.contentView
         content.isUserInteractionEnabled = !hidden
         let alpha: CGFloat = hidden ? 0 : 1
@@ -1315,6 +1328,10 @@ extension BrowserViewController {
         if !hidden { chromeGlass.isHidden = isShowingGallery }
         // The top band holds nothing while the find bar stands in for the bar.
         duo.top.isHiddenForFind = hidden
+        guard animated else {
+            content.alpha = alpha
+            return updateTopBandAlpha()
+        }
         Motion.animate(Motion.quick, changes: { content.alpha = alpha; self.updateTopBandAlpha() }, completion: Motion.ensured(Motion.quickSpring) { [weak self] in
             guard let self, content.alpha == 0, engineUI.findWatch != nil else { return }
             chromeGlass.isHidden = true

@@ -224,7 +224,7 @@ final class FramelessTests: XCTestCase {
         let icon = app.buttons["framelessButton"]
         func standsAboveTheChat(_ name: String, after count: Int) {
             XCTAssertTrue(offered(app, after: count), name)
-            pause(0.5)
+            XCTAssertTrue(icon.waitForStableFrame())
             let place = icon.frame
             shot(name)
             let chat = app.webViews.buttons["Chat"].firstMatch.frame
@@ -232,6 +232,12 @@ final class FramelessTests: XCTestCase {
             XCTAssertGreaterThan(place.maxY, chat.minY - 20, "\(name): just above it")
         }
         read(app)
+        // On a phone on its side the chat reaches up to the screen's middle: no icon comes there.
+        if app.windows.firstMatch.frame.height < 500 {
+            XCTAssertTrue(app.waitForNote("framelessNoRoom", after: 0, timeout: 6), "no room for it")
+            XCTAssertFalse(icon.exists)
+            return
+        }
         standsAboveTheChat("above-a-chat", after: 0)
         app.webViews.firstMatch.swipeDown(velocity: .fast)
         XCTAssertTrue(waitUntil(timeout: 3) { self.barShows(app) })
@@ -240,7 +246,8 @@ final class FramelessTests: XCTestCase {
         XCTAssertTrue(app.buttons["menu.zoomIn"].waitFor(timeout: 3))
         for _ in 0..<3 { app.buttons["menu.zoomIn"].tap() }
         for _ in 0..<2 where app.otherElements["pageSheet"].exists {
-            app.tapOutsideOverlay()
+            // The menu covers the middle of a small screen.
+            if app.chromeOnTop { app.tapOutsideOverlay() } else { app.tapInWindow(CGVector(dx: 0.05, dy: 0.1)) }
             pause(0.7)
         }
         app.submit(server.address("/frameless-moves"))
@@ -248,6 +255,8 @@ final class FramelessTests: XCTestCase {
         pause(1)
         read(app)
         XCTAssertTrue(offered(app, after: 1), "with links and a frame below it")
+        // It rises 12 pt into place.
+        XCTAssertTrue(icon.waitForStableFrame())
         XCTAssertEqual(icon.frame.maxY, app.windows.firstMatch.frame.maxY - 52, accuracy: 1, "at its usual place")
         shot("over-links")
         XCTAssertTrue(icon.waitForNonExistence(timeout: 4), "the page moved by itself: the icon goes before its time")
@@ -326,7 +335,9 @@ final class FramelessTests: XCTestCase {
     /// pauses between them.
     private func flicks(_ app: XCUIApplication, _ count: Int) throws -> Bool {
         let window = app.windows.firstMatch
-        if window.frame.width > window.frame.height {
+        // The record below knows the screen upright only (a narrow window on an iPad on its side).
+        let screen = XCUIScreen.main.screenshot().image.size
+        if window.frame.width > window.frame.height || screen.width > screen.height {
             for _ in 0..<count { app.webViews.firstMatch.swipeUp(velocity: .fast) }
             return false
         }
@@ -539,7 +550,9 @@ final class FramelessTests: XCTestCase {
         // The scroll and the way in are over; Reader has checked the page.
         pause(2)
         let before = try XCTUnwrap(readingLine(app))
-        for (round, way) in ["done", "swipe"].enumerated() {
+        // On a phone on its side the sheet is the whole screen, and only Done closes it.
+        let ways = app.windows.firstMatch.frame.height < 500 ? ["done"] : ["done", "swipe"]
+        for (round, way) in ways.enumerated() {
             pinchForSummary(app)
             XCTAssertTrue(app.staticTexts["The short answer"].waitFor(timeout: 15))
             shot("summary-\(way)")
@@ -565,6 +578,7 @@ final class FramelessTests: XCTestCase {
     /// and one that does shows over it.
     func testAQuestionWithoutASiteIsNotAskedOverTheSummary() throws {
         let app = try launch("/frameless-article-asks", heading: "Frameless Article", ["-PlainTestSummaries"])
+        try needsAPinchThePageFeels(app)
         enter(app)
         pause(2)
         pinchForSummary(app)
@@ -586,6 +600,7 @@ final class FramelessTests: XCTestCase {
             ["-PlainTestSummaries", "-PlainTabLayout", "left", "-PlainSidebar", "expanded"]
         )
         let sidebar = app.otherElements["sideTabs"].firstMatch, hadSidebar = sidebar.exists && sidebar.isHittable
+        try needsAPinchThePageFeels(app)
         enter(app)
         pause(2)
         pinchForSummary(app)
@@ -598,6 +613,12 @@ final class FramelessTests: XCTestCase {
         shot("left-under-summary")
         pause(0.7)
         XCTAssertEqual(app.buttons["addressPill"].firstMatch.frame, pill, "and nothing moves any more")
+    }
+
+    /// On a phone on its side XCTest's pinch over the whole window reaches Plain but not the page, without frameless
+    /// too, and it finds no place for one on a line of a scrolled page: the page's own step never starts there.
+    private func needsAPinchThePageFeels(_ app: XCUIApplication) throws {
+        try XCTSkipIf(app.windows.firstMatch.frame.height < 500, "no pinch reaches the page on a phone on its side")
     }
 
     private func pinchForSummary(_ app: XCUIApplication) {

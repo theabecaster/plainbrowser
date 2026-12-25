@@ -813,6 +813,8 @@ final class TestServer: @unchecked Sendable {
             }
             let css = "nav{position:fixed;top:100px;right:0;width:150px;background:#fff;padding:8px}"
                 + "nav>x-box{height:0;margin:0}nav>:not(x-box){display:block;width:130px;height:40px;font-size:17px;margin:6px 0}nav>span{height:24px!important}iframe{border:0}"
+                // All of it within reach on a phone on its side.
+                + "@media(max-height:500px){nav{top:8px;width:290px;columns:2}}"
             let greedy = path == "/frameless-greedy"
                 ? "addEventListener('touchstart',(e)=>{if(scrollY>600)e.preventDefault()},{passive:false});" : ""
             let late = path == "/frameless-asks-late" ? "setTimeout(()=>{location='shortcuts://run-shortcut?name=Plain'},12000)" : ""

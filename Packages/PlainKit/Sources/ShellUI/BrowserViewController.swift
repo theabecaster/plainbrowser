@@ -2251,6 +2251,11 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         scrollView.followObscuredSides(of: webView.obscuredContentInsets)
     }
 
+    /// A zoom that leaves the offset alone scrolls nothing.
+    public func scrollViewDidZoom(_ scrollView: UIScrollView) {
+        if scrollView === pageScrollView, !framelessUI.ownsChrome { framelessPageMoved(scrollView) }
+    }
+
     public func scrollViewDidScroll(_ scrollView: UIScrollView) {
         // The whole step on the page on screen, the top bar's band and strip included.
         let signposter = Signposts.signposter

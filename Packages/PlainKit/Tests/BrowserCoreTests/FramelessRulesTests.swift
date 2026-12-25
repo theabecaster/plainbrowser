@@ -240,32 +240,39 @@ import Testing
 
     @Test func theIconComesBackOnceWhereItIsOwed() {
         var owed = FramelessReturn()
-        func comesBack(_ state: FramelessState) -> Bool { owed.comesBack(state) }
-        #expect(!comesBack(reading), "nothing is owed")
+        #expect(!owed.isDue(reading), "nothing is owed")
         for end in FramelessEnd.allCases where ![.origin, .page].contains(end) {
             owed.ended(end, on: FramelessOrigin(reading.url))
             #expect(owed == FramelessReturn(), "the person's own end, or a pause, \(end)")
         }
+        owed.documentArrived()
+        #expect(!owed.isDue(reading), "nor on just any page")
         // On another site: once its page is there and seen, wherever the bar is.
-        owed.ended(.origin, on: FramelessOrigin(reading.url))
         let other = with { $0.url = url("https://other.example/"); $0.isBarAway = false }
-        #expect(!comesBack(with { $0.condition = .loading; $0.isReadable = false }))
-        #expect(!comesBack(with { $0.isInFront = false }), "it waits for a window that is seen")
-        #expect(comesBack(other))
-        #expect(!comesBack(other), "once")
-        // A page that died still says that it is loaded: the return waits for its reload.
+        owed.ended(.origin, on: FramelessOrigin(reading.url))
+        #expect(!owed.isDue(reading) && !owed.isDue(other), "not on the page that is left, however ready it looks")
+        owed.documentArrived()
+        #expect(!owed.isDue(with { $0.condition = .loading; $0.isReadable = false }))
+        #expect(!owed.isDue(with { $0.isInFront = false }), "it waits for a window that is seen")
+        #expect(owed.isDue(other))
+        owed.documentArrived()
+        #expect(owed == FramelessReturn(), "one more page ends it")
+        // A page that died still says that it is loaded: the return waits for its reload, on the same site.
         owed.ended(.page, on: FramelessOrigin(reading.url))
-        #expect(!comesBack(reading))
-        #expect(!comesBack(with { $0.condition = .loading; $0.isReadable = false }))
-        #expect(comesBack(reading))
-        #expect(owed == FramelessReturn(), "where it was is forgotten with it")
-        owed.ended(.page, on: FramelessOrigin(reading.url))
-        #expect(!comesBack(with { $0.condition = .failed }))
-        #expect(!comesBack(other), "after a failure only the same site's page")
-        #expect(owed == FramelessReturn())
-        owed.ended(.page, on: FramelessOrigin(reading.url))
+        #expect(!owed.isDue(reading))
+        owed.documentArrived()
+        #expect(!owed.isDue(with { $0.condition = .failed }) && !owed.isDue(other))
+        #expect(owed.isDue(reading))
         owed.drop()
-        #expect(owed == FramelessReturn())
+        #expect(owed == FramelessReturn(), "where it was is forgotten with it")
+    }
+
+    @Test func theIconGoesOnceThePageHasMovedUnderIt() {
+        let place = FramelessPlace(offset: CGPoint(x: 0, y: 500), zoom: 1)
+        #expect(!place.isLeft(at: FramelessPlace(offset: CGPoint(x: -9, y: 509), zoom: 1)), "a slipping tap")
+        #expect(place.isLeft(at: FramelessPlace(offset: CGPoint(x: 0, y: 489), zoom: 1)))
+        #expect(place.isLeft(at: FramelessPlace(offset: CGPoint(x: 11, y: 500), zoom: 1)), "sideways too")
+        #expect(place.isLeft(at: FramelessPlace(offset: place.offset, zoom: 1.1)))
     }
 
     @Test func itComesBackOnceThePageIsQuiet() {

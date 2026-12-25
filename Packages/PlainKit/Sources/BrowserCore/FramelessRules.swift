@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 // Frameless mode's rules as plain values (docs/research/frameless-plan.md, section 2): the page
@@ -323,35 +324,51 @@ public struct FramelessPauses: Equatable, Sendable {
     }
 }
 
+/// Where a page is under the icon.
+public struct FramelessPlace: Equatable, Sendable {
+    public let offset: CGPoint
+    public let zoom: CGFloat
+
+    public init(offset: CGPoint, zoom: CGFloat) {
+        self.offset = offset
+        self.zoom = zoom
+    }
+
+    /// Whether something else is under the icon once the page is at `place`: it moved, whichever way, or was zoomed.
+    public func isLeft(at place: FramelessPlace) -> Bool {
+        let far = CGFloat(FixedChoices.framelessButtonScroll)
+        return abs(place.offset.x - offset.x) > far || abs(place.offset.y - offset.y) > far || abs(place.zoom - zoom) > 0.01
+    }
+}
+
 /// The icon's one return, owed after Plain ended frameless itself: for another site, or a page that failed or
 /// crashed. A field owes none: frameless comes back by itself after it.
 public struct FramelessReturn: Equatable, Sendable {
     private var isOwed = false
-    /// After a failure or a crash: only on the same site, once it has loaded again.
+    /// After a failure or a crash: only on the same site.
     private var origin: FramelessOrigin?
-    private var waitsForLoad = false
+    /// The page it comes back on has replaced the one that was left.
+    private var isThere = false
 
     public init() {}
 
     public mutating func ended(_ reason: FramelessEnd, on origin: FramelessOrigin?) {
         self = FramelessReturn()
         isOwed = [.origin, .page].contains(reason)
-        guard reason == .page else { return }
-        self.origin = origin
-        waitsForLoad = true
+        if reason == .page { self.origin = origin }
+    }
+
+    /// Another document is on screen: the one it waits for, or one more, which ends it.
+    public mutating func documentArrived() {
+        if isThere { drop() } else { isThere = isOwed }
     }
 
     /// Used, or no longer owed: nothing is kept of where it was.
     public mutating func drop() { self = FramelessReturn() }
 
-    /// Whether the icon comes back now, which uses the return up. A page that died still says "loaded"
-    /// until its reload begins.
-    public mutating func comesBack(_ state: FramelessState) -> Bool {
-        guard isOwed else { return false }
-        if state.condition != .loaded { waitsForLoad = false }
-        guard !waitsForLoad, FramelessRules.mayHide(state) else { return false }
-        defer { drop() }
-        return origin?.covers(state.url) != false
+    /// Whether the icon comes back now. Never on the page that was left: that one may still show and say "loaded".
+    public func isDue(_ state: FramelessState) -> Bool {
+        isThere && FramelessRules.mayHide(state) && origin?.covers(state.url) != false
     }
 }
 

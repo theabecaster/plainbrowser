@@ -409,7 +409,7 @@ The icon (`FramelessRules.mayOffer`) comes up at the page's bottom trailing corn
 strip, at the first real pause: the reader's own scroll took the bar away (or, on a page that still loads or is short, down to its small pill, and as far as
 hides it elsewhere), and then for 0.6 s there is no finger,
 no coasting and no zoom, and the page stays where it is. A zoom, or a page pulled past its end that springs back, is
-no reading. A page that moves by itself starts the 0.6 s again, for 10 s at most; a touch, a navigation, another tab, a
+no reading. A page that moves by itself, also while it is asked for a place, starts the 0.6 s again, for 10 s at most; a touch, a navigation, another tab, a
 new size or anything over the page ends the wait.
 
 | The icon | Rule |
@@ -417,10 +417,10 @@ new size or anything over the page ends the wait.
 | How often | At the first pause of each new page. A reload or the same address again is a new page, unless the icon stood its whole time there already. Private tabs apart, until the private session ends. Not again on a page that was left frameless on by the edge (`FramelessOffers`) |
 | What it is | Until it was taken once, a pill: glyph and "Hide Controls". Then, and where the pill would take more than 60 % of the page's width, the circle |
 | How long | From when it can be seen, 6 s with its words, 4 s as the circle; never away from under a finger |
-| Goes at once | The page moved more than 10 pt, by the reader or by itself, the bar coming back, a sheet, another tab, a turn, a fold, leaving Plain. A tap on the page does nothing to it |
+| Goes at once | The page moved more than 10 pt, up, down or sideways, by the reader or by itself, or changed its zoom, the bar coming back, a sheet, another tab, a turn, a fold, leaving Plain. A tap on the page does nothing to it |
 | Again | Gone before it stood 2 s, it was not seen: the page's next pause has it again, three times in all |
 | Another tab in between | Changes nothing: what a page has used up stays with its tab until the next document |
-| Where | What scrolls with the page does not matter: links, buttons, frames, media. Above what the page holds in place at the bottom of the screen (a fixed or stuck bar, a chat's bubble, a banner), 8 pt clear of it; where that is above the screen's middle, not at this pause. Something held over 80 % of the screen's height is the page or a column of it, no bar. When the page does not say within 0.1 s, the usual place |
+| Where | What scrolls with the page does not matter: links, buttons, frames, media. Above what the page holds in place at the bottom of the screen (a fixed or stuck bar, a chat's bubble, a banner), 8 pt clear of it; where that is above the screen's middle, not at this pause. Something held over 80 % of the screen's height is the page or a column of it, no bar. When the page does not say within 0.1 s, or knows of nothing there, the usual place |
 | Not there | Within the last screen of a page of three screens or more |
 
 It gives up (`FramelessIconRecord`, on this device). Passed over means that it stood its whole time, neither
@@ -428,8 +428,9 @@ taken nor covered. After three in a row it comes once per site in a window, in a
 again; after ten never again by itself. Taking it starts the count again.
 
 After Plain itself ended frameless for another site or a failed page, the icon comes back once
-by itself as soon as the page is ready (after a failure: the same site's), above the bars, also
-where it has given up: the circle, for 4 s, without waiting for a pause. It never counts as passed over.
+by itself on the page that follows (after a failure: the same site's), above the bars, also where it has given up:
+the circle, for 4 s, in the same place. It waits until that page is ready and still for 0.6 s, not for a scroll. One more
+page ends it. It never counts as passed over.
 
 A page is ready once it has drawn something and is longer than the screen, whatever of it still loads.
 

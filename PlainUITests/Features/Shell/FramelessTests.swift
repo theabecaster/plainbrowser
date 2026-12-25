@@ -275,6 +275,28 @@ final class FramelessTests: XCTestCase {
         XCTAssertTrue(waitUntil(timeout: 3) { self.barShows(app) }, "the bottom edge brings it back")
     }
 
+    /// What a page does as it is asked for a place: a narrow button of its own is seen, and a shift is waited out.
+    func testTheIconFindsItsPlace() throws {
+        let app = try launch("/frameless-narrow", heading: "One Narrow Button", iconAgain: false)
+        let icon = app.buttons["framelessButton"]
+        read(app)
+        XCTAssertTrue(offered(app, after: 0))
+        pause(0.5)
+        XCTAssertLessThanOrEqual(icon.frame.maxY, app.webViews.buttons["Narrow"].firstMatch.frame.minY, "above the narrow button")
+        shot("above-a-narrow-button")
+        app.webViews.firstMatch.swipeDown(velocity: .fast)
+        XCTAssertTrue(waitUntil(timeout: 3) { self.barShows(app) })
+
+        app.submit(server.address("/frameless-shifts"))
+        XCTAssertTrue(app.webViews.staticTexts["It Shifts"].waitFor(timeout: 10))
+        pause(1)
+        read(app)
+        // The page shifts within the first second.
+        pause(2.5)
+        XCTAssertTrue(icon.exists, "the shift did not lose it")
+        shot("after-a-shift")
+    }
+
     /// The words in a private tab, in Spanish and at the largest text: at most 60 % of the page's width, else the circle.
     func testTheIconsWordsFit() throws {
         let largest = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]

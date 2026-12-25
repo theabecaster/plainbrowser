@@ -8,6 +8,10 @@ import Testing
 import UIKit
 #endif
 
+private extension Collection where Element: Comparable {
+    var isSorted: Bool { zip(self, dropFirst()).allSatisfy { $0 <= $1 } }
+}
+
 /// The first run has one logo from the launch screen to the first page (docs/decisions.md, "First run:
 /// one logo"): how the icon's paper opens, what is felt with it, and that the mark is never drawn twice
 /// nor gone.
@@ -42,8 +46,10 @@ import UIKit
             #expect(taps.count == FixedChoices.introSheetHapticTaps && taps.first?.time ?? 1 < 0.001)
             #expect(zip(taps, taps.dropFirst()).allSatisfy { $0.intensity < $1.intensity && $1.time - $0.time >= FixedChoices.hapticMinimumGap })
             let last = try #require(taps.last)
-            let edge = max(layout.size.width, layout.size.height) / 2
+            let c = layout.center
+            let edge = max(c.x, layout.size.width - c.x, c.y, layout.size.height - c.y)
             #expect(abs(opening.radius(at: last.time / FixedChoices.introSheetOpening) - edge) < 1)
+            #expect(zip(taps, taps.dropFirst()).map { $1.time - $0.time }.reversed().isSorted, "closer and closer")
             #expect(last.intensity == 1 && last.time < FixedChoices.introSheetOpening)
         }
     }
@@ -70,8 +76,11 @@ import UIKit
 
     @MainActor private func take(_ handover: SplashHandover, _ intro: IntroViewController) async throws {
         // It takes the mark once its own first frame is out.
-        for _ in 0..<200 where !intro.takeMark(handover) { try await Task.sleep(for: .milliseconds(10)) }
-        try #require(mark(of: intro).map { !$0.isHidden } == true, "the intro did not take the mark")
+        for _ in 0..<200 {
+            if intro.takeMark(handover) { return }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        Issue.record("the intro did not take the mark")
     }
 
     @MainActor private func marks(in view: UIView) -> [StemMarkView] {
@@ -88,6 +97,7 @@ import UIKit
         defer { window.isHidden = true }
         try await take(handover(), intro)
         let mark = try #require(mark(of: intro))
+        #expect(try !intro.takeMark(handover()), "it takes one mark, once")
         intro.launchSplashIsOpening()
         let end = ContinuousClock.now + .seconds(2)
         var arrived = false

@@ -21546,11 +21546,11 @@ new one comes, before it used to be a continuous thing."
   start at the ring's edge, so they come out all round at once, and at the corner within two frames.
 - **Whoever drew the fold.** On a truly fresh install the renderer is late, and Core Animation turns the
   corner. The mark goes on there too: that is the first run most people have.
-- **Felt.** Crackle, burst, settle and fold as on every start. Then six taps, one each time the hole has
-  grown by the same amount, the last and strongest as it passes the screen's farthest edge. No landing tap:
+- **Felt.** Crackle, burst, settle and fold as on every start. Then six taps, closer and
+  stronger, the last as the hole passes the screen's farthest edge. No landing tap:
   nothing lands. The music starts as the paper opens.
-- **When the mark is written as before**, on empty paper: no splash, a splash that was missed or ended by a
-  touch, a window that changed its size before the paper opened, and Reduce Motion (a fade). A window that
+- **When the mark is written as before**, on empty paper: no splash, a splash that was missed, a
+  touch before the intro has the mark, a window that changed its size before the paper opened, and Reduce Motion (a fade). A window that
   changes while the paper opens loses the icon's paper at once and keeps the mark. The what's-new screen
   comes after an ordinary dive and has no mark.
 - **Every other start is as it was.** The dive's code only learned that it may be left out.

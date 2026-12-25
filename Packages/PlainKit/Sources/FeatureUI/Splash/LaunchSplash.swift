@@ -308,7 +308,7 @@ public final class LaunchSplash {
     /// splash goes two frames later, when that is on the screen.
     private func handOver() {
         guard !ended, let view, let layout = view.layout else { return }
-        guard let intro, intro.takeMark(SplashHandover(art: view.art, layout: layout)) else { return end() }
+        guard let intro, intro.takeMark(SplashHandover(art: view.art, layout: layout, haptics: haptics)) else { return end() }
         let wait = max((t0 ?? 0) - CACurrentMediaTime(), Self.handoverLead)
         DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in self?.finish(.handed) }
     }
@@ -656,7 +656,6 @@ public final class LaunchSplash {
             choosing = folds
             foldChoosing = folds
             if folds { buildRenderer(layout: layout, start: start) } else { foldInRenderer.clear() }
-            haptics?.play(IntroSheetOpening(layout: layout).haptics(), atHost: start)
             DispatchQueue.main.asyncAfter(deadline: .now() + max(start - Self.handoverLead - CACurrentMediaTime(), 0)) { [weak self] in self?.handOver() }
             chooseFoldInTime()
             return
@@ -875,6 +874,8 @@ public final class LaunchSplash {
         Self.log.debug("splash: \(summary, privacy: .public)")
         Signposts.signposter.emitEvent(Signposts.launchSplashFrames, "\(summary, privacy: .public)")
         frames = summary
+        // On a first run it only drew the fold: whatever ended it, the mark is handed on at its time.
+        guard !handsOver else { return }
         finish(.metal)
     }
 
@@ -937,7 +938,7 @@ public final class LaunchSplash {
 
     private func remove(_ ending: Ending) {
         guard window != nil || onEnd != nil || splashInterval != nil else { return }
-        // A dive that ran to its end has played its last tap; one cut short stops at once.
+        // A dive that ran to its end has played its last tap, and the intro has a first run's; one cut short stops at once.
         if ending != .metal && ending != .iris && ending != .handed { haptics?.stop() }
         haptics = nil
         if let foldInterval { Signposts.signposter.endInterval(Signposts.launchSplashFold, foldInterval, "\(ending.rawValue, privacy: .public)") }

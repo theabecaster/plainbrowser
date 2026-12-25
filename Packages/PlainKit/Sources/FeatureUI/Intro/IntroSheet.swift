@@ -1,6 +1,7 @@
 #if canImport(UIKit)
 import BrowserCore
 import DesignSystem
+import Soundtrack
 import UIKit
 
 /// What the launch splash leaves the intro on a first run: its pictures and where they lie, so that
@@ -8,6 +9,8 @@ import UIKit
 struct SplashHandover {
     let art: SplashArt
     let layout: SplashLayout
+    /// The splash's haptics, for the opening's own; nil when none may play.
+    var haptics: HapticCuePlayer?
 }
 
 /// The icon's paper from the splash, lying over the intro's. It opens outward from the mark's ring,
@@ -20,6 +23,7 @@ final class IntroSheetView: UIView {
     let layout: SplashLayout
     /// The clock and the battery are light on this paper.
     let statusBarIsLight: Bool
+    private let haptics: HapticCuePlayer?
     private let opening: IntroSheetOpening
     private let hole = UIView()
     private let ground = IntroPaper.makeGround()
@@ -31,6 +35,7 @@ final class IntroSheetView: UIView {
     init(_ handover: SplashHandover) {
         layout = handover.layout
         opening = IntroSheetOpening(layout: handover.layout)
+        haptics = handover.haptics
         statusBarIsLight = handover.art.theme.statusBarIsLight
         super.init(frame: CGRect(origin: .zero, size: handover.layout.size))
         isUserInteractionEnabled = false
@@ -114,7 +119,12 @@ final class IntroSheetView: UIView {
         move(shade, "bounds") { NSValue(cgRect: CGRect(origin: .zero, size: $0.size)) }
         move(shade, "locations") { Self.edge(at: $0.width / 2) }
         CATransaction.commit()
+        // From the first frame that shows it.
+        haptics?.play(opening.haptics(), atHost: CACurrentMediaTime() + 1.0 / 60)
     }
+
+    /// Taken away, with the intro or by a new window size, before it has opened: nothing more is felt.
+    isolated deinit { haptics?.stop() }
 
     /// The share of the opening after which the clock is on the intro's paper.
     var clearsTop: Double { opening.share(reaching: layout.center.y) }

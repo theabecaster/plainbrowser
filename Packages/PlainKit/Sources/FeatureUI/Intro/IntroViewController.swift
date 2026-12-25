@@ -361,7 +361,7 @@ public final class IntroViewController: UIViewController {
     /// The splash's mark is this one from now on: the same picture at the same place, under the splash.
     /// False: this window is not the one the splash was laid out for.
     func takeMark(_ handover: SplashHandover) -> Bool {
-        guard waitsForLaunchSplash, firstFrameCommitted, !isSplashing, view.bounds.size == handover.layout.size else { return false }
+        guard sheet == nil, waitsForLaunchSplash, firstFrameCommitted, !isSplashing, view.bounds.size == handover.layout.size else { return false }
         let sheet = IntroSheetView(handover)
         view.insertSubview(sheet, belowSubview: dawn)
         self.sheet = sheet

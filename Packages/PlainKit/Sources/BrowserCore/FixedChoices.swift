@@ -268,9 +268,9 @@ public enum FixedChoices {
     /// The splash's picture of the mark gives way to the intro's own mark, which differs only in its
     /// softer shadow, in this long: done while the mark moves, so the change is not seen.
     public static let introMarkChange: TimeInterval = 0.4
-    /// The opening is felt as a build-up like the dive's, in fewer taps for the shorter way: one each time
-    /// the hole has grown by the same amount, so closer and closer, the last and strongest as its edge
-    /// passes the screen's farthest edge. Then nothing: no landing follows.
+    /// The opening is felt as a build-up like the dive's, in fewer taps for the shorter way, closing
+    /// up by the same rule (`splashDiveHapticSpacing`), the last and strongest as the hole's edge passes
+    /// the screen's farthest edge. Then nothing: no landing follows.
     public static let introSheetHapticTaps = 6
     public static let introSheetHapticIntensity: (from: Double, to: Double) = (0.45, 1.0)
     public static let introSheetHapticSharpness: (from: Double, to: Double) = (0.3, 0.8)

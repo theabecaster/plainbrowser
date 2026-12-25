@@ -49,18 +49,17 @@ nonisolated struct IntroSheetOpening {
         return high
     }
 
-    /// The opening's haptics, from its start: one tap for every equal piece the hole has grown by, the
-    /// last as it passes the screen's farthest edge.
+    /// The opening's haptics, from its start: taps closer and closer together, as in
+    /// the dive (`SplashHaptics.dive`), the last as the hole passes the screen's farthest edge.
     func haptics(slow k: Double = 1) -> HapticCue {
         let n = max(FixedChoices.introSheetHapticTaps, 2), c = layout.center
         let edge = max(c.x, layout.size.width - c.x, c.y, layout.size.height - c.y)
         let strength = FixedChoices.introSheetHapticIntensity, sharp = FixedChoices.introSheetHapticSharpness
-        let from = startRadius
+        let length = share(reaching: edge) * FixedChoices.introSheetOpening
         let taps = (0..<n).map { i -> HapticCue.Tap in
             let u = Double(i) / Double(n - 1)
-            let reached = share(reaching: from + (edge - from) * CGFloat(u))
             return HapticCue.Tap(
-                time: reached * FixedChoices.introSheetOpening * k,
+                time: length * pow(u, FixedChoices.splashDiveHapticSpacing) * k,
                 intensity: strength.from + (strength.to - strength.from) * u,
                 sharpness: sharp.from + (sharp.to - sharp.from) * u
             )

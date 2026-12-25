@@ -23,7 +23,7 @@ final class IntroSheetView: UIView {
     let layout: SplashLayout
     /// The clock and the battery are light on this paper.
     let statusBarIsLight: Bool
-    private let haptics: HapticCuePlayer?
+    private var haptics: HapticCuePlayer?
     private let opening: IntroSheetOpening
     private let hole = UIView()
     private let ground = IntroPaper.makeGround()
@@ -94,8 +94,10 @@ final class IntroSheetView: UIView {
         // Background work that holds the main thread waits, as it does for the splash.
         MainThreadQuiet.hold()
         CATransaction.begin()
-        CATransaction.setCompletionBlock {
+        CATransaction.setCompletionBlock { [weak self] in
             MainThreadQuiet.release()
+            // Open: the last tap, a moment ago, may die away.
+            self?.haptics = nil
             completion()
         }
         place(opening.end)

@@ -8379,7 +8379,10 @@ a lock nothing came back; the haptics did not feel in time. Details: `docs/resea
   audio change (its category, its engine, the haptic engine); then Plain only asks again.
 - **Always recoverable:** other audio ending brings the music back (asked every 2 s while
   silent for it, and at the hint's end); "its end is not waited for" is gone, it left no way
-  back. Becoming active ends an interruption whose end iOS never reported. A run that begins
+  back. Becoming active ends an interruption whose end iOS never reported, but never a call: that
+  one is over when CallKit's `CXCallObserver` says so (2026-12-24, lane audio-and-find; no
+  permission. Asking iOS to activate the session was rejected: Plain's mixes with others, so iOS
+  can allow it during a call). A run that begins
   Off is a live clock run (haptics and both glyphs). A glyph never hides for a choice.
 - **One saved choice:** every glyph and Settings > Music (new: Sound, Haptic Music) change the
   same saved values. A screen-local rule was asked for and reversed the same day ("too

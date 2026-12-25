@@ -9,16 +9,24 @@ import UIKit
 /// clock and the bar back, it rests, and begins again.
 ///
 /// The app's own parts: `FrameFoldView` for the frame, its paper and light; the real glyph; the bar's
-/// paper. The page is lines, no words. Reduce Motion: the page alone, still.
+/// paper. The page is lines, no words. Reduce Motion, Low Power Mode, a window that is not in front
+/// or the picture scrolled away: the page alone, still, with nothing kept for the motion.
 struct FramelessDemo: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    @State private var isInView = true
+    @State private var savesPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+
     var body: some View {
-        FramelessDemoPage(isStill: reduceMotion)
+        FramelessDemoPage(isStill: reduceMotion || savesPower || !isInView)
             .aspectRatio(FramelessDemoView.canvas.width / FramelessDemoView.canvas.height, contentMode: .fit)
             // The room the step has over: from what a short screen can give up to what reads as a page.
             .frame(minHeight: 168, idealHeight: 168, maxHeight: 340)
             .accessibilityHidden(true)
+            .onScrollVisibilityChange(threshold: 0.1) { isInView = $0 }
+            .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange).receive(on: RunLoop.main)) { _ in
+                savesPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+            }
     }
 }
 
@@ -44,7 +52,7 @@ final class FramelessDemoView: UIView {
     }
 
     var isStill = false {
-        didSet { if isStill != oldValue { restart() } }
+        didSet { playIfSeen() }
     }
 
     private let stage = UIView()
@@ -79,6 +87,9 @@ final class FramelessDemoView: UIView {
         stage.addSubview(touch)
         color()
         place(1)
+        for name in [UIScene.didActivateNotification, UIScene.willDeactivateNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(sceneChanged), name: name, object: nil)
+        }
         registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]) { (view: FramelessDemoView, _: UITraitCollection) in
             view.color()
         }
@@ -193,7 +204,13 @@ final class FramelessDemoView: UIView {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        restart()
+        playIfSeen()
+    }
+
+    @objc private func sceneChanged(_ note: Notification) {
+        guard let scene = window?.windowScene, note.object as? UIScene === scene else { return }
+        // Still active while it says that it is about to leave.
+        playIfSeen(isLeaving: note.name == UIScene.willDeactivateNotification)
     }
 
     // MARK: The motion
@@ -212,12 +229,14 @@ final class FramelessDemoView: UIView {
         fold.discard()
     }
 
-    /// From the beginning; under Reduce Motion the result, still.
-    private func restart() {
+    /// Runs from the beginning while its own window is in front and it may move; else the result, still.
+    private func playIfSeen(isLeaving: Bool = false) {
+        let plays = !isStill && !isLeaving && window?.windowScene?.activationState == .foregroundActive
+        guard plays != (run != nil) else { return }
         stop()
         button.alpha = 0
         touch.alpha = 0
-        guard window != nil, !isStill else { return place(1) }
+        guard plays else { return place(1) }
         fold.jump(toFrameless: false)
         place(0)
         run = Task { [weak self] in
@@ -228,9 +247,9 @@ final class FramelessDemoView: UIView {
         }
     }
 
-    /// False once it is stopped. Holds while Plain is not in front.
+    /// False once it is stopped.
     private static func pause(_ seconds: Double) async -> Bool {
-        repeat { try? await Task.sleep(for: .seconds(seconds)) } while !Task.isCancelled && UIApplication.shared.applicationState != .active
+        try? await Task.sleep(for: .seconds(seconds))
         return !Task.isCancelled
     }
 
@@ -242,7 +261,7 @@ final class FramelessDemoView: UIView {
             self.button.transform = .identity
         }
         guard await Self.pause(Pace.beforePress) else { return false }
-        await press(at: button.center)
+        guard await press(at: button.center) else { return false }
         Motion.animate(Motion.quick) { self.button.transform = CGAffineTransform(scaleX: 0.9, y: 0.9) }
         guard await Self.pause(Pace.press) else { return false }
         release()
@@ -252,7 +271,7 @@ final class FramelessDemoView: UIView {
         }
         move(toFrameless: true)
         guard await Self.pause(Pace.alone) else { return false }
-        await press(at: CGPoint(x: Self.canvas.width * 0.42, y: Self.canvas.height - 18))
+        guard await press(at: CGPoint(x: Self.canvas.width * 0.42, y: Self.canvas.height - 18)) else { return false }
         guard await Self.pause(Pace.edge) else { return false }
         release()
         move(toFrameless: false)
@@ -264,14 +283,14 @@ final class FramelessDemoView: UIView {
         fold.move(toFrameless: entering, felt: false, crossfading: stage, alongside: { [weak self] in self?.place($0) }, completion: {})
     }
 
-    private func press(at point: CGPoint) async {
+    private func press(at point: CGPoint) async -> Bool {
         touch.center = point
         touch.transform = CGAffineTransform(scaleX: 1.35, y: 1.35)
         Motion.animate(Motion.quick) {
             self.touch.alpha = 1
             self.touch.transform = .identity
         }
-        _ = await Self.pause(0.2)
+        return await Self.pause(0.2)
     }
 
     private func release() {

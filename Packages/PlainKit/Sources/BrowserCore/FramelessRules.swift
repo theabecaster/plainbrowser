@@ -141,6 +141,11 @@ public enum FramelessRules {
         return nil
     }
 
+    /// Whether a push begun on `origin` is still one: the same site, and controls that may go.
+    public static func pushGoesOn(_ state: FramelessState, from origin: FramelessOrigin) -> Bool {
+        origin.covers(state.url) && mayHide(state)
+    }
+
     /// Whether the address, pushed `travel` points off its edge and let go at `speed` that way, goes on into
     /// frameless.
     public static func pushEnters(travel: Double, speed: Double) -> Bool {

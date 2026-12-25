@@ -31,8 +31,8 @@ final class FramelessUIState {
     fileprivate var bar: (from: CGFloat, target: CGFloat, since: CGFloat)?
     /// A top bar on that progress, where a push had moved it before the paper began: from `from` at `since`.
     fileprivate var band: (from: CGFloat, since: CGFloat)?
-    /// A finger pushes the address off its edge; the window's size and the tab it began with.
-    fileprivate var push: (size: CGSize, tab: TabID)?
+    /// A finger pushes the address off its edge; the window's size, the tab and the site it began with.
+    fileprivate var push: (size: CGSize, tab: TabID, origin: FramelessOrigin)?
     /// The top bar's way back from a push that was let go.
     fileprivate let pushReturn = SpringDriver(spring: Motion.toolbarSnap)
     /// A page at its top as a push let the paper begin: where it stood. It waited for that and moves with it.
@@ -322,6 +322,7 @@ extension BrowserViewController {
 
     /// Another tab shows: what was offered or owed was the last one's.
     func framelessTabChanged() {
+        cancelFramelessPush()
         // Now, with the tab itself: a new tab's search sheet comes half a second later.
         endFrameless(.tab)
         framelessUI.offerAsked = nil
@@ -420,17 +421,24 @@ extension BrowserViewController {
     /// A finger pushes the address off its own edge. False: there is nothing to hide the controls of.
     func beginFramelessPush() -> Bool {
         let ui = framelessUI
-        guard mayHideControls, !isUnderPresentation, let tab = currentTab, collapseProgress == 0, ui.push == nil else { return false }
+        guard mayHideControls, !isUnderPresentation, let tab = currentTab, collapseProgress == 0,
+              let origin = FramelessOrigin(tab.url), ui.push == nil else { return false }
         withdrawFramelessButton()
         ui.pushReturn.stop()
-        ui.push = (view.bounds.size, tab.id)
+        ui.push = (view.bounds.size, tab.id, origin)
         ui.fold.prepare(private: tab.isPrivate)
         return true
     }
 
     private var mayGoOnPushing: Bool {
         guard let push = framelessUI.push else { return false }
-        return push.size == view.bounds.size && push.tab == currentTab?.id && !isUnderPresentation && mayHideControls
+        return push.size == view.bounds.size && push.tab == currentTab?.id && !isUnderPresentation && !framelessUI.ownsChrome
+            && FramelessRules.pushGoesOn(framelessState, from: push.origin)
+    }
+
+    /// The page, or what else has the bar now, is not the one the push began with.
+    func cancelFramelessPush() {
+        if framelessUI.push != nil { endFramelessPush() }
     }
 
     /// The bar follows the finger; the page and the paper wait for the release. Nothing follows under Reduce Motion.
@@ -555,6 +563,7 @@ extension BrowserViewController {
     /// Asks the rules again, for a change that is no reason by itself (a load, the tab's state).
     func checkFrameless() {
         let ui = framelessUI
+        if ui.push != nil, !mayGoOnPushing { endFramelessPush() }
         if ui.isOn, let origin = ui.origin {
             if let reason = FramelessRules.ending(framelessState, origin: origin) { endFrameless(reason) }
         } else if ui.button.isShowing {
@@ -569,6 +578,7 @@ extension BrowserViewController {
     /// The page of `url` is about to replace the one on screen, or has (`committed`): on another site the
     /// bars and its address are there before its first frame, so they do not take their time.
     func framelessPageArriving(_ url: URL?, committed: Bool) {
+        cancelFramelessPush()
         let ui = framelessUI
         ui.isPageFieldFocused = false
         guard let origin = ui.origin else { return }

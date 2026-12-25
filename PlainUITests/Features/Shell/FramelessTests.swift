@@ -254,6 +254,19 @@ final class FramelessTests: XCTestCase {
         shot("push-back")
     }
 
+    /// A push belongs to the page it began on: the page goes to another site under the finger, held past the
+    /// line, and letting go does nothing.
+    func testAPushEndsWithItsPage() throws {
+        let app = try launch("/frameless", heading: "Frameless Page", iconAgain: false)
+        pause(0.7)
+        let place = pill(app).frame
+        app.webViews.firstMatch.buttons["Leave soon"].firstMatch.tap()
+        push(app, reach(app), hold: 3)
+        XCTAssertTrue(app.webViews.staticTexts["Page B"].exists, "the page went under the finger")
+        XCTAssertTrue(waitUntil(timeout: 3) { self.barShows(app) && abs(self.pill(app).frame.midY - place.midY) < 1 }, "the bar is back")
+        XCTAssertFalse(app.staticTexts["Tap the bottom edge to show controls"].waitFor(timeout: 1), "and not frameless")
+    }
+
     /// The axis is decided first: a tap that slips a little opens the field, a sideways swipe that begins
     /// aslant changes the tab, and up from a bottom bar is All Tabs. The page gets none of it.
     func testTheAddressKeepsItsTapAndItsSwipes() throws {

@@ -186,6 +186,14 @@ import Testing
         #expect(!FramelessRules.pushEnters(travel: -5, speed: flick), "never past where it began")
     }
 
+    @Test func pushBelongsToThePageItBeganOn() throws {
+        let origin = try #require(FramelessOrigin(reading.url))
+        #expect(FramelessRules.pushGoesOn(with { $0.isBarAway = false }, from: origin))
+        #expect(!FramelessRules.pushGoesOn(with { $0.url = url("https://other.example/") }, from: origin))
+        #expect(!FramelessRules.pushGoesOn(with { $0.condition = .loading }, from: origin))
+        #expect(!FramelessRules.pushGoesOn(with { $0.isPageFieldFocused = true }, from: origin))
+    }
+
     @Test func hintShowsUntilItWasReadAndTheEdgeUsed() throws {
         let suite = "FramelessRulesTests"
         let defaults = try #require(UserDefaults(suiteName: suite))

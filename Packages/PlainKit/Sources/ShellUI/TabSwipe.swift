@@ -66,7 +66,10 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
     private var galleryLatch = ThresholdLatch(
         threshold: CGFloat(FixedChoices.gallerySwipeCommit), hysteresis: FixedChoices.hapticProgressHysteresis
     )
-    private var mode = Mode.none
+    private var mode = Mode.none {
+        // Whatever takes the bar from a push (a key's tab switch, the taught swipe) finds it back in its place.
+        didSet { if oldValue == .push, mode != .push { browser?.cancelFramelessPush() } }
+    }
     private var startOffset: CGFloat = 0
     private var recognizers: [UIPanGestureRecognizer] = []
 

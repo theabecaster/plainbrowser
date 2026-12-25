@@ -794,6 +794,7 @@ final class TestServer: @unchecked Sendable {
                 <h1>Frameless Page</h1>
                 <nav><a href="http://127.0.0.1:\(port)/b">Elsewhere</a><button onclick="alert('Asked')">Ask</button>
                 <button onclick="inside.focus()">Component</button><x-box></x-box>
+                <button onclick="setTimeout(()=>{location='http://127.0.0.1:\(port)/b'},1500)">Leave soon</button>
                 <span id="taps">Taps 0</span><iframe src="http://127.0.0.1:\(port)/frameless-field"></iframe></nav>
                 <script>const root=document.querySelector('x-box').attachShadow({mode:'closed'}),inside=document.createElement('p');inside.tabIndex=0;root.append(inside);let taps=0;document.addEventListener('click',()=>{document.getElementById('taps').textContent='Taps '+(++taps)});\(greedy)</script>
                 """ + paragraphs.joined()))

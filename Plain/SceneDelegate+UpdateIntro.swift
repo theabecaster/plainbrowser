@@ -233,30 +233,4 @@ extension SceneDelegate: UpdateIntroHost {
             BrowserViewController.setSceneCover(.updateIntro, in: sceneID, covered: false)
         }
     }
-
-    // MARK: Replay (Plain Dev and Debug)
-
-    /// Settings > About's "Show Update Intro": the window in front closes its sheets and shows
-    /// the update intro due next, or the newest, now.
-    func observeUpdateIntroReplay(in windowScene: UIWindowScene) {
-        guard UpdateIntroReplay.isAvailable, replayObserver == nil else { return }
-        replayObserver = NotificationCenter.default.addObserver(
-            forName: UpdateIntroReplay.requested, object: nil, queue: .main
-        ) { [weak self, weak windowScene] _ in
-            MainActor.assumeIsolated {
-                guard let self, let windowScene, windowScene.activationState == .foregroundActive,
-                      let current = UpdateIntroReplay.intro, let browser = self.browser else { return }
-                // The keyboard draws above every window: a focused field gives it up first.
-                let show = {
-                    browser.view.window?.endEditing(true)
-                    UpdateIntroAttempt.shared.replay(current, host: self)
-                }
-                if let sheet = browser.presentedViewController {
-                    sheet.dismiss(animated: true) { show() }
-                } else {
-                    show()
-                }
-            }
-        }
-    }
 }

@@ -184,7 +184,6 @@ Settings › About		shows Plain's version and its links	always, in Settings
 Settings › About: Share Plain		shares a link to get Plain	always, in About	Add Friends | Share Plain#20acf62f
 Settings › About: links		open Plain's source code, privacy policy, terms and support pages	always, in About	
 Settings › About: Intro Music credits		lists the credits for the music in Plain's welcome	always, in About	
-Settings › About: Show Update Intro		replays the newest what's-new screen	in About only in Plain Dev; never in the app people install (by design)	
 AutoFill › Card bar over the keyboard	Fill	fills your saved card after Face ID, Touch ID or your passcode	on a card field of a secure page when a card is saved and the iPhone has a passcode; never on plain http pages or the security code field	
 AutoFill › Card bar over the keyboard	Scan Card|Add Card	adds your first card so it can fill next time	on a card field with no card saved, in a regular tab; Add Card where the camera can't read cards; never in a private tab (by design) or with no passcode	
 AutoFill › Save prompt		offers to keep an address or card you typed by hand, for next time	once, after you send a form you filled by hand with new details, in a regular tab; never in private tabs (by design), for what Plain filled, or after three ignored offers	

@@ -562,19 +562,6 @@ private final class FakeHost: UpdateIntroHost {
         slot.splashEnded("metal")
         #expect(slot.phase == .abandoned)
     }
-
-    @Test func replayAfterTheLaunch() {
-        let defaults = freshDefaults()
-        let attempt = UpdateIntroAttempt(defaults: defaults)
-        let host = FakeHost()
-        #expect(attempt.replay(intro(), host: host))
-        #expect(attempt.phase == .shown)
-        #expect(!attempt.replay(intro(), host: host), "not while one is up")
-        attempt.close(.done)
-        attempt.closed(generation: attempt.generation)
-        #expect(attempt.replay(intro(), host: host))
-        #expect(host.presented.count == 2)
-    }
 }
 
 @Suite struct MessagesUpdateEligibilityTests {

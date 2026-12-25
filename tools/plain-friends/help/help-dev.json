@@ -12662,14 +12662,6 @@
    "article": "about-plain"
   },
   {
-   "row": "Settings › About: Show Update Intro",
-   "name": "Show Update Intro",
-   "where": "Settings, About (Plain Dev only)",
-   "does": "replays the newest what's-new screen",
-   "shows": "in About only in Plain Dev; never in the app people install (by design)",
-   "article": ""
-  },
-  {
    "row": "AutoFill › Card bar over the keyboard",
    "name": "Fill",
    "where": "Tap a card field on a secure page",
@@ -16216,7 +16208,7 @@
     {
      "kind": "New",
      "article": "hide-controls",
-     "text": "Tap the button in the corner while you scroll down and every control goes away; the bottom edge brings them back."
+     "text": "Push the address bar off the screen, or tap Hide Controls in More, and every control goes away; the bottom edge brings them back."
     }
    ]
   }

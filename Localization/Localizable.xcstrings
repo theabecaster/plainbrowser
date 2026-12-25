@@ -13495,16 +13495,6 @@
         }
       }
     },
-    "Show Update Intro" : {
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mostrar las novedades"
-          }
-        }
-      }
-    },
     "Show Website" : {
       "localizations" : {
         "es" : {

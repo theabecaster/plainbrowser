@@ -8106,13 +8106,9 @@ instance, `messages-2026-12`). Decisions taken building it:
 - **Onboarding's Messages step** (placement §7): after Browse for Me, before the default-browser
   step; Skip stays; Not Now goes on (or ends the intro when it is the last step); a finished
   Passport trip goes on. `-PlainIntroMessages` (Debug, isolated runs) adds it anywhere for tests.
-- **Replaying it: Settings > About > Show Update Intro, Plain Dev and Debug builds only.** A
-  fresh install is a new user whose onboarding marks the intro seen, so the owner would never see
-  it. The row closes the sheet (and any keyboard: it draws above every window) and shows the
-  intro due next, or the newest once all were seen (2026-12-24), now over the browser. A launch argument alone would not reach the owner's Plain
-  Dev, which he opens from the Home Screen. Rejected: clearing "seen" for the next calm startup
-  (a relaunch within 4 hours opens the last tab, so it would not come).
-  `-PlainShowUpdateIntro` stays the tests' way (Debug, isolated runs).
+- **No way back to one** (owner, 2026-12-25: "it should only be visible once, to update users"). Settings > About
+  had a replay in Plain Dev and Debug builds; it is gone. `-PlainShowUpdateIntro` stays the tests' way
+  (Debug, isolated runs).
 - **Test arguments override the ships flag.** `-PlainShowUpdateIntro`, `-PlainUpdateIntroDue` and
   `-PlainRespectUpdateIntroSeen` would otherwise do nothing in any build where it is off.
 - **The launch-search token is read as the state it stands for:** the field open and empty, the

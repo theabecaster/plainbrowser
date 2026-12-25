@@ -149,7 +149,6 @@ Settings	About	About	Settings › About	dev	about-plain	covered
 Settings	About: Share Plain	Share Plain	Settings › About › Share Plain	dev	about-plain	covered	
 Settings	About: links	Source Code | Privacy Policy | Terms of Use | Support	Settings › About	dev	about-plain	covered	
 Settings	About: Intro Music credits	Intro Music	Settings › About › Intro Music	dev	about-plain	covered	the onboarding music's credits
-Settings	About: Show Update Intro	Show Update Intro	Settings › About (Plain Dev only)	dev		none	dev builds only
 AutoFill	Card bar over the keyboard	Fill | Scan Card | Add Card	Tap a card field on a secure page	dev	autofill	covered	article names Add Card and Scan Card in Settings; the bar's Fill is not described
 AutoFill	Save prompt	(Save this address?) | Save	After filling a form by hand	dev	autofill	covered	
 AutoFill	Passcode required	(Set a passcode to save cards.)	Saving a card with no passcode	dev	autofill	covered	

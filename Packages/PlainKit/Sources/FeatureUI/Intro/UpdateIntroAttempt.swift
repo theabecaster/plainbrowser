@@ -445,49 +445,4 @@ public final class UpdateIntroAttempt {
         case .idle, .abandoned, .closed: break
         }
     }
-
-    /// Plain Dev and Debug only (`UpdateIntroReplay`): shows `intro` again now, over whatever the
-    /// window shows, once any earlier attempt is over. Nothing is held, so nothing is restored.
-    @discardableResult
-    public func replay(_ intro: UpdateIntro, host: any UpdateIntroHost) -> Bool {
-        switch phase {
-        case .idle, .abandoned, .closed: break
-        case .pending, .shown, .closing: return false
-        }
-        generation += 1
-        self.intro = intro
-        self.override = .show
-        self.host = host
-        answer = nil
-        phase = .shown
-        host.presentUpdateIntro(intro, slides: intro.slides, generation: generation)
-        UpdateIntroGate.markSeen(intro, defaults: defaults)
-        Signposts.signposter.emitEvent(Signposts.updateIntroDecide, "\(intro.id, privacy: .public) replay")
-        return true
-    }
-}
-
-/// Plain Dev and Debug builds: Settings > About's "Show Update Intro" plays the current update
-/// intro again now (docs/decisions.md, "Update intros: replaying one"). A fresh install is a new
-/// user, whose onboarding marks the intro seen, so without this the owner could never see it.
-public nonisolated enum UpdateIntroReplay {
-    /// Posted by the row; the scene in front shows it.
-    public static let requested = Notification.Name("PlainUpdateIntroReplayRequested")
-
-    /// Whether the row shows: Plain Dev (the `.dev` bundle id) or a Debug build, with an intro.
-    public static var isAvailable: Bool {
-        guard intro != nil else { return false }
-        #if DEBUG
-        return true
-        #else
-        return Bundle.main.bundleIdentifier?.hasSuffix(".dev") == true
-        #endif
-    }
-
-    /// The intro due next, or the newest once all were seen: the owner looks at one more than once.
-    public static var intro: UpdateIntro? { UpdateIntros.current ?? UpdateIntros.declared.last }
-
-    public static func request() {
-        NotificationCenter.default.post(name: requested, object: nil)
-    }
 }

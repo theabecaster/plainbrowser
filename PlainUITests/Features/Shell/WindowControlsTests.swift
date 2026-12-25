@@ -205,7 +205,7 @@ final class IPadWindowSizeTests: XCTestCase {
         let card = app.scrollViews["tabGallery"].descendants(matching: .any).matching(identifier: "tabCard").firstMatch
         XCTAssertTrue(card.waitForStableFrame(), "the card settled")
         print("WINDOWSIZE card: \(card.frame) in \(window)")
-        XCTAssertLessThan(card.frame.minY - window.minY, window.height * 0.22, "the cards are not pushed down")
+        XCTAssertLessThan(card.frame.minY - window.minY, window.maxY - card.frame.maxY + 40, "the cards are not pushed down")
     }
 
     /// Launched again in the narrow window it was left in, then the first run's intro there.

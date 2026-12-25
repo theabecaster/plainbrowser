@@ -31,7 +31,7 @@ public final class IntroViewController: UIViewController {
     private let dawn = DawnView()
     private let mark = StemMarkView(shadowed: true)
     private lazy var steps = UIHostingController(rootView: IntroStepsView(model: model))
-    private enum MarkPlace { case splash, promise, gone }
+    private enum MarkPlace { case launch, splash, promise, gone }
     private var markPlace = MarkPlace.splash
     private var splashInterval: OSSignpostIntervalState?
     /// The bounds, safe area and mode the dawn was last laid out for.
@@ -133,7 +133,7 @@ public final class IntroViewController: UIViewController {
 
         mark.accessibilityIdentifier = "introMark"
         // The mark wears the Home Screen icon's colors, as the splash before it did.
-        mark.apply(SplashTheme.theme(for: model.icon))
+        mark.apply(SplashTheme.theme(for: splashIcon ?? model.icon))
         view.addSubview(mark)
 
         if isUpdate {
@@ -296,6 +296,7 @@ public final class IntroViewController: UIViewController {
             widthRegular: traits.horizontalSizeClass == .regular, heightRegular: traits.verticalSizeClass == .regular
         )
         if model.canUnfold != canUnfold { model.canUnfold = canUnfold }
+        fitSheet()
         layoutMark()
         // A new size (the Duo unfolding, a rotation) moves the dawn with it, at once.
         if laidOut.map({ $0.0 != view.bounds || $0.1 != safe || $0.2 != mode }) ?? true {
@@ -341,16 +342,88 @@ public final class IntroViewController: UIViewController {
     /// The launch splash covers the intro's first frame (docs/state-rules.md, "Launch splash"):
     /// the mark waits to assemble until the dive opens onto it. Set before the view appears.
     public var waitsForLaunchSplash = false
-    private var firstFrameCommitted = false
+    private(set) var firstFrameCommitted = false
 
     /// The launch splash is opening (or gone): the mark assembles now.
     public func launchSplashIsOpening() {
         guard waitsForLaunchSplash else { return }
         waitsForLaunchSplash = false
+        if sheet != nil { return openSheet() }
         if firstFrameCommitted, !isSplashing, mark.isHidden { playSplash() }
     }
 
-    override public var preferredStatusBarStyle: UIStatusBarStyle { .default }
+    /// Debug builds: the icon the splash was asked to wear.
+    private let splashIcon = SplashDebug(arguments: ProcessInfo.processInfo.arguments).icon
+
+    /// The splash's paper, over the intro's, until it has opened.
+    private var sheet: IntroSheetView?
+
+    /// The splash's mark is this one from now on: the same picture at the same place, under the splash.
+    /// False: this window is not the one the splash was laid out for.
+    func takeMark(_ handover: SplashHandover) -> Bool {
+        guard sheet == nil, waitsForLaunchSplash, firstFrameCommitted, !isSplashing, view.bounds.size == handover.layout.size else { return false }
+        let sheet = IntroSheetView(handover)
+        view.insertSubview(sheet, belowSubview: dawn)
+        self.sheet = sheet
+        clockOnSheet = true
+        setNeedsStatusBarAppearanceUpdate()
+        markPlace = .launch
+        mark.showAssembled()
+        mark.wear(handover)
+        mark.isHidden = false
+        layoutMark()
+        return true
+    }
+
+    /// The icon's paper opens from under the ring, and out of the mark the dawn opens while the mark goes
+    /// straight to its place on the first page.
+    private func openSheet() {
+        isSplashing = true
+        splashInterval = Signposts.signposter.beginAnimationInterval(Signposts.introSplash)
+        music = IntroMusic.begin(.splash)
+        after(FixedChoices.introSheetOpening * (sheet?.clearsTop ?? 0)) { $0.clockLeavesSheet() }
+        sheet?.open { [weak self] in self?.dropSheet() }
+        mark.shed(duration: FixedChoices.introMarkChange)
+        after(FixedChoices.introSheetLead) {
+            // Held: only a tap ends the splash (`holdsSplash`).
+            if !Self.holdsSplash { $0.splashEnded() }
+        }
+    }
+
+    private func clockLeavesSheet() {
+        guard clockOnSheet else { return }
+        clockOnSheet = false
+        UIView.animate(withDuration: 0.15) { self.setNeedsStatusBarAppearanceUpdate() }
+    }
+
+    private func dropSheet() {
+        sheet?.removeFromSuperview()
+        sheet = nil
+        clockLeavesSheet()
+    }
+
+    /// The window changed (the Duo folded or turned) while the splash's paper still lay over the intro:
+    /// it was cut for the old one, so it goes at once and the mark takes its place in the new one.
+    private func fitSheet() {
+        guard let sheet, sheet.layout.size != view.bounds.size else { return }
+        dropSheet()
+        mark.shed(duration: 0)
+        guard markPlace == .launch else { return }
+        markPlace = .splash
+        // Not opening yet: the splash ends with the change too, and the mark is written as without one.
+        if waitsForLaunchSplash { mark.isHidden = true }
+    }
+
+    private func after(_ seconds: Double, _ body: @escaping (IntroViewController) -> Void) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in self.map(body) }
+    }
+
+    /// The clock is on the splash's paper until that has opened past it.
+    private var clockOnSheet = false
+    override public var preferredStatusBarStyle: UIStatusBarStyle {
+        guard clockOnSheet, let sheet else { return .default }
+        return sheet.statusBarIsLight ? .lightContent : .darkContent
+    }
 
     // MARK: Splash
 
@@ -380,7 +453,8 @@ public final class IntroViewController: UIViewController {
     /// A tap during the splash lands the mark at once and goes on.
     @objc private func splashTapped() {
         guard isSplashing else { return }
-        mark.showAssembled()
+        // The splash's mark is whole already: only one still being written is finished here.
+        if markPlace == .splash { mark.showAssembled() }
         splashEnded()
     }
 
@@ -470,7 +544,7 @@ public final class IntroViewController: UIViewController {
             dawn.apply(scene(step), animation: IntroMotion.dawnStep)
         }
         // A pick on the icon step recolors the mark for a return to the promise step.
-        mark.apply(SplashTheme.theme(for: model.icon))
+        mark.apply(SplashTheme.theme(for: splashIcon ?? model.icon))
         switch step {
         case .promise: moveMark(to: .promise)
         default: moveMark(to: .gone)
@@ -494,7 +568,7 @@ public final class IntroViewController: UIViewController {
         }
     }
 
-    /// The signature moment: the dawn opens out of the mark, growing from the ring's own window into
+    /// The signature moment: the dawn opens out of the mark, growing from behind the ring into
     /// the page's while the mark settles on its sill.
     private func openDawn(on step: IntroModel.Step) {
         let target = scene(step)
@@ -504,12 +578,13 @@ public final class IntroViewController: UIViewController {
             return
         }
         var start = target
-        let circle = mark.windowRect(in: view)
+        let circle = mark.ringRect(in: view)
         start.frame = circle
         start.cornerRadius = circle.width / 2
         start.rise = 0
         dawn.apply(start)
-        dawn.alpha = 1
+        // The mark covers it all but at its cut corner: there it comes in as the rest comes out.
+        UIView.animate(withDuration: FixedChoices.introCornerFade) { self.dawn.alpha = 1 }
         dawn.apply(target, animation: IntroMotion.dawn)
     }
 
@@ -541,6 +616,10 @@ public final class IntroViewController: UIViewController {
         let safe = stage
         let target: CGRect
         switch markPlace {
+        case .launch:
+            guard let launch = sheet?.layout else { return }
+            let side = StemMarkView.side(unit: launch.unit)
+            target = CGRect(x: launch.markRect.midX - side / 2, y: launch.markRect.midY - side / 2, width: side, height: side)
         case .splash:
             target = IntroLayout.splashMark(safe: safe, mode: model.mode)
         case .promise:

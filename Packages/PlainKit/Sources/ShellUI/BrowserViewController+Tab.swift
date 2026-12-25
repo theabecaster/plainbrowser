@@ -52,6 +52,8 @@ final class EngineUIState {
     /// Checks a few times a second, while the find bar is open, whether it has closed: UIKit
     /// tells no one when the system find bar goes away (it can close without the keyboard).
     var findWatch: Task<Void, Never>?
+    /// From the moment Find is asked for until it closes.
+    var find: FindBar?
     #if DEBUG
     var didPreviewPermissionPrompt = false
     #endif
@@ -1253,6 +1255,9 @@ extension BrowserViewController {
             openSidePane(.find, focus: true, cause: cause)
             return
         }
+        if engineUI.find == nil || engineUI.find?.interaction !== findInteraction {
+            engineUI.find = FindBar(on: findInteraction, over: view)
+        }
         if let reader = engineUI.reader.webView {
             Signposts.signposter.emitEvent(Signposts.findOnPage)
             reader.findInteraction?.presentFindNavigator(showingReplace: false)
@@ -1276,21 +1281,19 @@ extension BrowserViewController {
             // The find bar can take a moment to show (it rides in with the keyboard): the chrome
             // stays hidden until it has shown and closed again, or never showed within
             // `FixedChoices.findBarShowWait`.
-            let poll = FixedChoices.findBarCloseCheck
-            let patience = Int((FixedChoices.findBarShowWait / poll).rounded(.up))
-            var hasShown = false
-            var checks = 0
             while !Task.isCancelled {
-                try? await Task.sleep(for: poll)
+                try? await Task.sleep(for: FixedChoices.findBarCloseCheck)
                 guard let self, !Task.isCancelled else { return }
-                checks += 1
-                let isOpen = self.isFindOpen
-                hasShown = hasShown || isOpen
+                let isCovered = self.isEditingAddress || self.presentedViewController != nil
+                let isOn = self.engineUI.find?.isStillOn(self.findInteraction, isCovered: isCovered) == true
                 // Bar gestures follow the rules, which read the find bar when they are applied.
-                if isOpen != self.rules.state.isFindOpen { self.updateButtons() }
-                guard !isOpen, hasShown || checks >= patience else { continue }
+                if self.isFindOpen != self.rules.state.isFindOpen { self.updateButtons() }
+                if isOn { continue }
                 self.engineUI.findWatch = nil
+                self.engineUI.find = nil
                 self.setChromeHiddenForFind(false)
+                // A tab shown meanwhile asked for the keys while Find still held them.
+                self.claimKeyFocusIfFree()
                 return
             }
         }

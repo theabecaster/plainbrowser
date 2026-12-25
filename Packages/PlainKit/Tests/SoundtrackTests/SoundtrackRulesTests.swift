@@ -345,6 +345,55 @@ import Testing
         #expect(rules.handle(.active(true)) == [.start(generation: 2, audio: true, cue: .splash, ducked: false, music: .on)])
     }
 
+    /// Back in Plain with the call still going: the music waits for the call's end, whatever Plain
+    /// or the interruption's notices say meanwhile.
+    @Test func aCallStillGoingKeepsTheMusicSilentInFront() {
+        var (rules, _) = live()
+        #expect(rules.handle(.interrupted(true)) == [.stop(.interrupted, .cut)])
+        #expect(rules.handle(.call(true)) == [])
+        _ = rules.handle(.active(false))
+        _ = rules.handle(.foreground(false))
+        #expect(rules.handle(.foreground(true)) == [])
+        #expect(rules.handle(.active(true)) == [])
+        #expect(rules.handle(.interrupted(false)) == [])
+        #expect(rules.mode == .none)
+        #expect(rules.audibility == .silent(.interrupted))
+        #expect(rules.handle(.call(false)) == [.start(generation: 2, audio: true, cue: .splash, ducked: false, music: .on)])
+        #expect(rules.audibility == .playing)
+    }
+
+    /// A call that ends with Plain in front all along (declined on its banner): its end is the
+    /// interruption's too, also when iOS never says so.
+    @Test func aCallsEndEndsItsInterruption() {
+        var (rules, _) = live()
+        _ = rules.handle(.call(true))
+        #expect(rules.mode == .none)
+        _ = rules.handle(.interrupted(true))
+        #expect(rules.handle(.call(false)) == [.start(generation: 2, audio: true, cue: .splash, ducked: false, music: .on)])
+    }
+
+    /// The user's own audio began during the call (the player asks before it passes the end on).
+    @Test func aCallsEndNeverStartsOverTheUsersAudio() {
+        var (rules, _) = live()
+        _ = rules.handle(.call(true))
+        #expect(rules.handle(.otherAudio(true)) == [])
+        #expect(rules.handle(.call(false)) == [])
+        #expect(rules.audibility == .silent(.otherAudio))
+        #expect(rules.handle(.otherAudio(false)) == [.start(generation: 2, audio: true, cue: .splash, ducked: false, music: .on)])
+    }
+
+    /// A run that begins during a call waits for its end; the call's end in the background starts
+    /// nothing there.
+    @Test func aRunThatBeginsDuringACallWaitsForItsEnd() {
+        var rules = SoundtrackRules()
+        #expect(rules.handle(.call(true)) == [])
+        #expect(rules.handle(.begin(run: 1, cue: .splash, otherAudio: false, pageAudio: false)) == [])
+        #expect(rules.audibility == .silent(.interrupted))
+        _ = rules.handle(.foreground(false))
+        #expect(rules.handle(.call(false)) == [])
+        #expect(rules.handle(.foreground(true)) == [.start(generation: 1, audio: true, cue: .splash, ducked: false, music: .on)])
+    }
+
     /// A run that begins with the music Off keeps the clock (so the haptic music), and its
     /// audibility lets the music glyph show.
     @Test func offAtTheStartIsALiveClockRun() {

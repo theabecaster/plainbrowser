@@ -149,6 +149,9 @@ actor SoundtrackPlayer {
     private var ours: (category: AVAudioSession.Category, options: AVAudioSession.CategoryOptions)?
     #endif
     private var observers: [any NSObjectProtocol] = []
+    #if os(iOS)
+    private var callWatch: CallWatch?
+    #endif
 
     init(
         directory: URL? = nil, silent: Bool, hub: SoundtrackEventHub, inbox: AsyncStream<Message>.Continuation,
@@ -169,6 +172,9 @@ actor SoundtrackPlayer {
             handle(.cutAll)
             for observer in observers { NotificationCenter.default.removeObserver(observer) }
             observers = []
+            #if os(iOS)
+            callWatch = nil
+            #endif
         }
         for await message in messages {
             switch message {
@@ -187,6 +193,9 @@ actor SoundtrackPlayer {
             case let .otherAudioHint(begin):
                 otherAudioHint(begin)
             case let .event(event):
+                // What ends a call or an interruption may start the sound: never over the user's
+                // own audio, which can have begun unheard meanwhile.
+                if rules.audibility == .silent(.interrupted) { handle(.otherAudio(otherAudioIsPlaying)) }
                 handle(event)
             case let .refill(stem, generation):
                 refill(stem: stem, generation: generation)
@@ -589,9 +598,9 @@ actor SoundtrackPlayer {
 
     /// Playback mixed with others, always (owner, 2026-12-05: the ringer does not matter): heard
     /// whether the ringer is on or off, mixed with the user's audio, never interrupting or ducking
-    /// it. Starting the engine activates the session. Plain never deactivates it and never puts
+    /// it. Starting the engine activates the session. The music never deactivates it and never puts
     /// a category back. If someone else has changed the category since Plain set it (a page
-    /// playing, dictation), the session is theirs.
+    /// playing, dictation until it ends and puts this one back), the session is theirs.
     private func takeSession() throws {
         #if os(iOS)
         let session = AVAudioSession.sharedInstance()
@@ -614,6 +623,8 @@ actor SoundtrackPlayer {
 
     private func observeSession() {
         #if os(iOS)
+        // A run that makes no sound is never in a call's way.
+        if !silent { callWatch = CallWatch { [inbox] in inbox.yield(.event(.call($0))) } }
         let center = NotificationCenter.default
         func observe(_ name: Notification.Name, _ body: @escaping @Sendable (Notification) -> Message?) {
             observers.append(center.addObserver(forName: name, object: nil, queue: nil) { [inbox] notification in

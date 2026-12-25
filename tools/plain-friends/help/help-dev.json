@@ -16125,6 +16125,23 @@
      "text": "Plain opens a little faster again."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "find-on-page",
+     "text": "Find on Page stays open and keeps your typing when you press Command-F on a keyboard that was asleep."
+    },
+    {
+     "kind": "Fixed",
+     "article": "intro-music",
+     "text": "The introduction has its music again after you dictate, and stays quiet until a phone call ends."
+    }
+   ]
   }
  ]
 }

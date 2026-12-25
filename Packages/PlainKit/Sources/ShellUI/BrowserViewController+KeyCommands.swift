@@ -331,6 +331,7 @@ extension BrowserViewController {
     /// GameController promises no thread for its notification.
     @objc nonisolated private func hardwareKeyboardConnected() {
         DispatchQueue.main.async { [weak self] in
+            self?.engineUI.find?.keyboardConnected()
             self?.claimKeyFocusIfFree()
             // UI tests read it: the claim above, on the next turn, has run.
             DispatchQueue.main.async { TestIsolation.note("keyboardConnected") }

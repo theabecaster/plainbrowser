@@ -177,6 +177,35 @@ final class GestureTests: XCTestCase {
         closeFind(app)
     }
 
+    /// A tab switch ends Find: it opens over neither tab again, and the bar is back.
+    func testATabSwitchEndsFind() throws {
+        let app = try launch(["-PlainTestHardwareKeyboard"])
+        openAThenB(app)
+        try app.typeKeyReachingPlain("t", modifierFlags: .command)
+        try openFindWithCommandF(app)
+        try app.typeKeyReachingPlain("1", modifierFlags: .command)
+        app.waitForPage("Page B")
+        checkFindStaysClosed(app)
+        try app.typeKeyReachingPlain("2", modifierFlags: .command)
+        app.waitForPage("Key Count Two")
+        checkFindStaysClosed(app)
+    }
+
+    /// Find closed by hand stays closed, also right after a keyboard connected.
+    func testFindClosedWithAKeyboardConnectedStaysClosed() throws {
+        let app = try launch(["-PlainTestKeyboardConnects"])
+        try openFindWithCommandF(app)
+        connectKeyboard(app)
+        closeFind(app)
+        checkFindStaysClosed(app)
+    }
+
+    private func checkFindStaysClosed(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(app.buttons["addressPill"].firstMatch.waitFor(timeout: 3), "the bar is back", file: file, line: line)
+        XCTAssertFalse(findBarClose(app).waitForExistence(timeout: 2), "Find came back", file: file, line: line)
+        XCTAssertTrue(app.buttons["addressPill"].firstMatch.exists, "the bar stays", file: file, line: line)
+    }
+
     private func findBarClose(_ app: XCUIApplication) -> XCUIElement {
         app.buttons.matching(NSPredicate(format: "label IN {'Done', 'Close'}")).firstMatch
     }

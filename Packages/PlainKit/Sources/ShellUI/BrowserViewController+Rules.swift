@@ -121,19 +121,14 @@ extension BrowserViewController {
     }
 
     /// The system find bar shows over the page or the reader.
-    var isFindOpen: Bool { findInteraction?.isFindNavigatorVisible == true || findBarLostTheKeys }
+    var isFindOpen: Bool {
+        if findInteraction?.isFindNavigatorVisible == true { return true }
+        guard let find = engineUI.find, find.watch.isLost else { return false }
+        return find.interaction === findInteraction
+    }
 
     var findInteraction: UIFindInteraction? {
         (engineUI.reader.webView ?? currentTab.flatMap { session.pool.webView(for: $0) })?.findInteraction
-    }
-
-    /// The find bar is on screen and the system says it is not: a keyboard that connects as it opens
-    /// (one that wakes with Command-F) makes UIKit rebuild the keyboard's area, which holds the bar, and
-    /// its field loses the keys. Its own Close does nothing then (iOS 27.2). `watchFindBar` mends it.
-    var findBarLostTheKeys: Bool {
-        guard let field = engineUI.findField, let window = field.window,
-              window.bounds.intersects(field.convert(field.bounds, to: nil)) else { return false }
-        return findInteraction?.isFindNavigatorVisible != true
     }
 
     /// Find is open, or was asked for and is on its way (`watchFindBar`).

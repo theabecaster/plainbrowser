@@ -8781,6 +8781,7 @@ the later rules of the intro's music replaced the design's:
   its own; History or Messages in the side pane at Full Width as a place; quiet on hearing-device
   routes; a duck under Plain's own UI sounds (there are none).
 - No dependency added: CallKit's `CXCallObserver` is a system framework, made at the first place.
+  The call watch must be switched off or replaced before Plain is ever offered in mainland China.
 
 ## Messages: the interface (2026-12-05, msg-ui lane)
 

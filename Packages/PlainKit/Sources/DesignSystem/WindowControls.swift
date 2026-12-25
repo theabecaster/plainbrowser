@@ -14,7 +14,9 @@ public enum WindowControls {
     /// layout settles. Read from the view, the added inset moved it below the controls, the corner
     /// no longer reached in from the side, the answer was 0, the inset came off and the next pass
     /// put it back: a narrow iPad window froze (card-side-close, 2026-12-21).
-    public static func topInset(in view: UIView, limit: CGFloat) -> CGFloat {
+    ///
+    /// `onRight`: only controls on that side of the window count, for a column at one edge; nil for either.
+    public static func topInset(in view: UIView, onRight: Bool? = nil, limit: CGFloat) -> CGFloat {
         // Window controls exist only on a window smaller than its screen (an iPad window in
         // Windowed Apps or Stage Manager). A window filling its screen has none: phones in either
         // orientation and the Duo's outer screen (plain safe top 0, while the corner-adaptive top
@@ -29,7 +31,7 @@ public enum WindowControls {
         let horizontal = window.edgeInsets(for: .safeArea(cornerAdaptation: .horizontal))
         return topInset(
             safeTop: safe.top, clearTop: vertical.top, leftReach: horizontal.left - safe.left, rightReach: horizontal.right - safe.right,
-            hasControls: view.traitCollection.userInterfaceIdiom == .pad, limit: limit
+            hasControls: view.traitCollection.userInterfaceIdiom == .pad, onRight: onRight, limit: limit
         )
     }
 
@@ -39,9 +41,10 @@ public enum WindowControls {
     /// an iPad in Arabic or Hebrew, whichever way the app itself runs. Elsewhere (the Duo) such a
     /// corner is the status items'.
     static func topInset(
-        safeTop: CGFloat, clearTop: CGFloat, leftReach: CGFloat, rightReach: CGFloat, hasControls: Bool, limit: CGFloat
+        safeTop: CGFloat, clearTop: CGFloat, leftReach: CGFloat, rightReach: CGFloat, hasControls: Bool, onRight: Bool? = nil, limit: CGFloat
     ) -> CGFloat {
         guard hasControls, clearTop - safeTop > 0.5, abs(leftReach - rightReach) > 0.5, max(leftReach, rightReach) > 0.5 else { return 0 }
+        if let onRight, onRight != (rightReach > leftReach) { return 0 }
         return min(clearTop - safeTop, limit)
     }
 

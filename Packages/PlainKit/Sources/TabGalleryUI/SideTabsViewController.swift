@@ -170,9 +170,11 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
     /// Where the first row (New Tab) is centered, from this view's top, or nil for just under the
     /// safe area. The column runs from the screen's top edge; beside an empty status zone (the
     /// Duo's inner screen, status items in the other corner) its first row sits on the top bar's
-    /// row, so no empty paper stands above it.
-    public func setFirstRowCenter(_ center: CGFloat?) {
+    /// row, so no empty paper stands above it. `controlsInset`: how much lower the tabs start under
+    /// the safe area, past an iPad window's controls over this column (`WindowControls.topInset`).
+    public func setFirstRowCenter(_ center: CGFloat?, controlsInset: CGFloat = 0) {
         loadViewIfNeeded()
+        if contentUnderSafeArea.constant != controlsInset { contentUnderSafeArea.constant = controlsInset }
         if let center {
             let top = center - SideTabMetrics.rowHeight / 2 - Spacing.xs
             if contentFromTop.constant != top { contentFromTop.constant = top }

@@ -253,6 +253,28 @@ public enum FixedChoices {
     public static let splashDiveHapticIntensity: (from: Double, to: Double) = (0.5, 1.0)
     public static let splashDiveHapticSharpness: (from: Double, to: Double) = (0.3, 0.9)
 
+    // MARK: First run: one logo (docs/decisions.md, "First run: one logo")
+
+    /// On a first run there is no dive: the icon's paper opens outward from under the mark's ring onto the
+    /// intro, in this long. About the dive's 0.66 s, so the way in takes as long as on every other start.
+    public static let introSheetOpening: TimeInterval = 0.62
+    /// The mark starts for its place on the first page, and the dawn out of its window, this long after
+    /// the paper started to open: the ring of new paper round the mark is seen first, and the mark never
+    /// leaves it (at once, on the open Duo, it ran out of the hole to the left).
+    public static let introSheetLead: TimeInterval = 0.16
+    /// The hole and the dawn start as large as the ring, which covers them but at its cut corner: there
+    /// they come in within two frames, so nothing sticks out of the fold by itself.
+    public static let introCornerFade: TimeInterval = 2.0 / 60
+    /// The splash's picture of the mark gives way to the intro's own mark, which differs only in its
+    /// softer shadow, in this long: done while the mark moves, so the change is not seen.
+    public static let introMarkChange: TimeInterval = 0.4
+    /// The opening is felt as a build-up like the dive's, in fewer taps for the shorter way: one each time
+    /// the hole has grown by the same amount, so closer and closer, the last and strongest as its edge
+    /// passes the screen's farthest edge. Then nothing: no landing follows.
+    public static let introSheetHapticTaps = 6
+    public static let introSheetHapticIntensity: (from: Double, to: Double) = (0.45, 1.0)
+    public static let introSheetHapticSharpness: (from: Double, to: Double) = (0.3, 0.8)
+
     // MARK: First run
 
     /// A short intro on first launch only (the owner's choice, docs/ui-reference.md, "First run"),

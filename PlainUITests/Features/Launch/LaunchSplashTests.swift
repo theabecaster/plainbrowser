@@ -4,7 +4,8 @@ import XCTest
 /// world and dives through the P into the app, which is whole and takes touches underneath.
 /// An isolated run plays it only with `-PlainSplash`. When it has ended, the app's window carries
 /// an element (`plainLaunchSplash`) whose value says how: "metal" (the GPU dive), "iris" (Core
-/// Animation), "crossfade" (Reduce Motion), "skipped" (a touch, a link) or "left", then who
+/// Animation), "handed" (a first run: the
+/// intro has the mark), "crossfade" (Reduce Motion), "skipped" (a touch, a link) or "left", then who
 /// whether the mark rose out of its imprint ("imprint", "imprint missed") and who
 /// drew the fold that every splash plays after it ("fold gpu", "fold ca") or "fold missed" (its
 /// pictures were not drawn by the first frame, which never waits for them on a normal launch).
@@ -218,16 +219,28 @@ final class LaunchSplashTests: XCTestCase {
         XCTAssertTrue(app.keyboards.firstMatch.waitFor(timeout: 10), "the keyboard did not come once the splash ended")
     }
 
-    /// The first run: the dive opens onto the intro.
+    /// The first run: no dive. The splash's mark goes on as the intro's own.
     func testTheIntroComesAfterTheSplash() {
         let app = XCUIApplication.isolated()
         app.launchArguments += ["-PlainShowIntro", "-PlainSplash"]
         app.launch()
         let how = ending(app)
-        XCTAssertTrue(how.hasPrefix("metal") || how.hasPrefix("iris"), how)
+        XCTAssertTrue(how.hasPrefix("handed"), how)
         // Its first frame waits for the pictures, the imprint too.
         assertFolded(how, needsImprint: true)
         XCTAssertTrue(app.buttons["introSkip"].waitFor(timeout: 5), "the intro is not under the splash")
+    }
+
+    /// A touch while a first run's mark comes up: the splash goes and the intro comes, its mark written.
+    func testATouchOnTheFirstRunsSplashBringsTheIntro() {
+        let app = XCUIApplication.isolated()
+        app.launchArguments += ["-PlainShowIntro", "-PlainSplash", "-PlainSplashHold", "20"]
+        app.launch()
+        // The held splash is up a moment before the touch; nothing on screen marks it.
+        pause(1)
+        app.tapInWindow(CGVector(dx: 0.5, dy: 0.5))
+        XCTAssertTrue(ending(app, within: 2).hasPrefix("skipped"))
+        XCTAssertTrue(app.buttons["introSkip"].waitFor(timeout: 5))
     }
     #endif
 

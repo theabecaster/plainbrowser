@@ -17,7 +17,7 @@ final class StemMarkView: UIView {
     /// The 1024 canvas, scaled to fit the mark's box into the view.
     private let canvas = CALayer()
     /// The assembly's timed steps (mask off, landing, done), cancelled by a skip.
-    private var pending: [Task<Void, Never>] = []
+    private(set) var pending: [Task<Void, Never>] = []
     private let viewLayer = CALayer()
     private let sky = CAGradientLayer()
     /// The sun's haze along the horizon, and the sun with its corona (`SunArt`).
@@ -258,6 +258,51 @@ final class StemMarkView: UIView {
         }
     }
 
+    // MARK: From the splash
+
+    /// The splash's pictures of the mark, over this one while it takes their place.
+    private var worn: CALayer?
+
+    /// Shows the splash's own pictures, where this mark's own parts lie.
+    func wear(_ handover: SplashHandover) {
+        let l = handover.layout, box = StemGeometry.box
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        // One picture: faded each by itself, the dawn would show through the ring.
+        let group = CALayer()
+        group.frame = canvas.bounds
+        for (picture, rect) in [(handover.art.view, l.viewRect), (handover.art.mark, l.tileRect)] {
+            let layer = CALayer()
+            layer.contents = picture.image
+            layer.frame = CGRect(x: box.minX + (rect.minX - l.markRect.minX) / l.unit, y: box.minY + (rect.minY - l.markRect.minY) / l.unit,
+                                 width: rect.width / l.unit, height: rect.height / l.unit)
+            group.addSublayer(layer)
+        }
+        canvas.addSublayer(group)
+        worn = group
+        // Nothing of this mark shows past the pictures' edges until they go.
+        for layer in [ringGroup, viewLayer, shade, halo] { layer.opacity = 0 }
+        CATransaction.commit()
+    }
+
+    /// The splash's pictures fade off this mark, over `duration`.
+    func shed(duration: CFTimeInterval) {
+        guard let old = worn else { return }
+        let now = CACurrentMediaTime()
+        worn = nil
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        CATransaction.setCompletionBlock { old.removeFromSuperlayer() }
+        for layer in [ringGroup, viewLayer, shade, halo] { layer.opacity = 1 }
+        for layer in [shade, halo] { layer.add(basic("opacity", from: 0, to: 1, at: now, duration: duration), forKey: "shed") }
+        old.add(basic("opacity", from: 1, to: 0, at: now, duration: duration, timing: CAMediaTimingFunction(name: .easeInEaseOut)), forKey: "shed")
+        old.opacity = 0
+        CATransaction.commit()
+    }
+
+    /// The side of the square this view must have for the mark to be `unit` points per canvas unit.
+    static func side(unit: CGFloat) -> CGFloat { max(StemGeometry.box.width, StemGeometry.box.height) * unit }
+
     // MARK: States
 
     /// Removes every animation: the mark as the icon shows it.
@@ -358,9 +403,10 @@ final class StemMarkView: UIView {
         after(Self.assembleDuration, completion)
     }
 
-    /// The window's circle, where the dawn shows through the ring, in `target`'s coordinates.
-    func windowRect(in target: UIView) -> CGRect {
-        let c = StemGeometry.center, r = StemGeometry.inner
+    /// The ring's circle, just inside its outer edge (`IntroSheetOpening.ring`), in `target`'s
+    /// coordinates: where the dawn starts, to come out from behind the ring all round at once.
+    func ringRect(in target: UIView) -> CGRect {
+        let c = StemGeometry.center, r = IntroSheetOpening.ring
         return canvas.convert(CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r), to: target.layer)
     }
 

@@ -52,6 +52,31 @@ final class SplashViewController: UIViewController {
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .all }
 }
 
+/// The paper's grain: its tile, repeated over the screen from the mark's corner (`SplashGrain`).
+final class SplashGrainLayers {
+    let group = CAReplicatorLayer()
+    private let row = CAReplicatorLayer(), tile = CALayer()
+
+    init(_ picture: SplashBitmap) {
+        tile.contents = picture.image
+        // Its pixels are the screen's.
+        tile.magnificationFilter = .nearest
+        row.addSublayer(tile)
+        group.addSublayer(row)
+    }
+
+    func layout(_ layout: SplashLayout) {
+        let side = CGFloat(SplashGrain.side) / layout.scale, from = layout.markRect.origin
+        let left = (from.x / side).rounded(.up), above = (from.y / side).rounded(.up)
+        group.frame = CGRect(origin: .zero, size: layout.size)
+        tile.frame = CGRect(x: from.x - left * side, y: from.y - above * side, width: side, height: side)
+        row.instanceCount = Int(((layout.size.width - tile.frame.minX) / side).rounded(.up))
+        row.instanceTransform = CATransform3DMakeTranslation(side, 0, 0)
+        group.instanceCount = Int(((layout.size.height - tile.frame.minY) / side).rounded(.up))
+        group.instanceTransform = CATransform3DMakeTranslation(0, side, 0)
+    }
+}
+
 /// The splash: the chosen icon's world, three pictures drawn once (`SplashArt`) in three layers.
 /// Core Animation shows it from the first frame; for the dive the GPU renderer's layer takes its
 /// place (`show(_:)`), its first frame the same pixels. When the renderer isn't ready in time,
@@ -80,7 +105,7 @@ final class LaunchSplashView: UIView {
     private let field = CALayer()
     private let dawn = CALayer()
     private let depth = CALayer()
-    private var grain: GrainLayers?
+    private var grain: SplashGrainLayers?
     /// The mark still in the paper (nil: the splash opens with the mark as it is).
     private let imprint: ImprintLayers?
     /// When the mark will lie flat, once the rise is scheduled.
@@ -95,31 +120,6 @@ final class LaunchSplashView: UIView {
     private let castOutside = CAShapeLayer()
     /// The fold before the dive (nil when its pictures missed the first frame, or Reduce Motion).
     private let fold: FoldLayers?
-
-    /// The paper's grain: its tile, repeated over the screen from the mark's corner (`SplashGrain`).
-    private final class GrainLayers {
-        let group = CAReplicatorLayer()
-        private let row = CAReplicatorLayer(), tile = CALayer()
-
-        init(_ picture: SplashBitmap) {
-            tile.contents = picture.image
-            // Its pixels are the screen's.
-            tile.magnificationFilter = .nearest
-            row.addSublayer(tile)
-            group.addSublayer(row)
-        }
-
-        func layout(_ layout: SplashLayout) {
-            let side = CGFloat(SplashGrain.side) / layout.scale, from = layout.markRect.origin
-            let left = (from.x / side).rounded(.up), above = (from.y / side).rounded(.up)
-            group.frame = CGRect(origin: .zero, size: layout.size)
-            tile.frame = CGRect(x: from.x - left * side, y: from.y - above * side, width: side, height: side)
-            row.instanceCount = Int(((layout.size.width - tile.frame.minX) / side).rounded(.up))
-            row.instanceTransform = CATransform3DMakeTranslation(side, 0, 0)
-            group.instanceCount = Int(((layout.size.height - tile.frame.minY) / side).rounded(.up))
-            group.instanceTransform = CATransform3DMakeTranslation(0, side, 0)
-        }
-    }
 
     /// The light on the mark pressed up from under the paper.
     private final class ImprintLayers {
@@ -210,7 +210,7 @@ final class LaunchSplashView: UIView {
         for layer in [field, dawn, depth] { layer.contentsGravity = .resize }
         cover.addSublayer(field)
         if let picture = art.grain {
-            let grain = GrainLayers(picture)
+            let grain = SplashGrainLayers(picture)
             cover.addSublayer(grain.group)
             self.grain = grain
         }

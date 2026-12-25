@@ -280,6 +280,8 @@ nonisolated final class SplashRenderer: NSObject, CAMetalDisplayLinkDelegate, @u
     /// The dive's start on `CACurrentMediaTime()`'s clock, the base of the Core Animation `beginTime`s.
     private let t0: CFTimeInterval
     /// Debug slow motion: 1 is normal speed.
+    /// False on a first run: it draws the fold and rests on the landed mark.
+    private let dives: Bool
     private let slow: Double
     /// The corner folds first (`SplashFold`), ending `SplashFold.settle` before the dive's start.
     /// Nil when this renderer draws the dive alone.
@@ -307,10 +309,11 @@ nonisolated final class SplashRenderer: NSObject, CAMetalDisplayLinkDelegate, @u
     private let onFinish: @Sendable (SplashStats) -> Void
 
     private init(surface: SplashLayer, kit: SplashKit, timeline: SplashTimeline, mesh: MTLBuffer, t0: CFTimeInterval, slow: Double,
-                 fold: SplashFoldKit?, onLanded: (@Sendable () -> Void)?, onFinish: @escaping @Sendable (SplashStats) -> Void) {
+                 fold: SplashFoldKit?, dives: Bool, onLanded: (@Sendable () -> Void)?, onFinish: @escaping @Sendable (SplashStats) -> Void) {
         self.surface = surface
         self.kit = kit
         self.fold = fold
+        self.dives = dives
         self.onLanded = onLanded
         self.timeline = timeline
         self.mesh = mesh
@@ -335,7 +338,7 @@ nonisolated final class SplashRenderer: NSObject, CAMetalDisplayLinkDelegate, @u
     /// `grained`: the still splash it takes over from shows the grain.
     /// the fold before the dive (`onLanded` once it has landed, from the render thread).
     static func make(surface: SplashLayer, kit: SplashKit, layout: SplashLayout, t0: CFTimeInterval, slow: Double, wanted: SplashFlag,
-                     folds: Bool = false, grained: Bool = true, onLanded: (@Sendable () -> Void)? = nil,
+                     folds: Bool = false, dives: Bool = true, grained: Bool = true, onLanded: (@Sendable () -> Void)? = nil,
                      onFinish: @escaping @Sendable (SplashStats) -> Void) throws -> SplashRenderer {
         guard wanted.isSet else { throw SplashError(description: "not wanted any more") }
         guard !folds || kit.fold != nil else { throw SplashError(description: "no fold kit") }
@@ -347,7 +350,7 @@ nonisolated final class SplashRenderer: NSObject, CAMetalDisplayLinkDelegate, @u
             throw SplashError(description: "no mesh")
         }
         let r = SplashRenderer(surface: surface, kit: kit, timeline: SplashTimeline(layout: layout, theme: kit.art.theme, textured: grained && kit.grain != nil), mesh: mesh, t0: t0,
-                               slow: slow, fold: folds ? kit.fold : nil, onLanded: onLanded, onFinish: onFinish)
+                               slow: slow, fold: folds ? kit.fold : nil, dives: dives, onLanded: onLanded, onFinish: onFinish)
         let begin = CACurrentMediaTime()
         guard let drawable = r.layer.nextDrawable(), let cb = r.encode(t: -1, into: drawable.texture) else {
             throw SplashError(description: "no first frame")
@@ -430,6 +433,8 @@ nonisolated final class SplashRenderer: NSObject, CAMetalDisplayLinkDelegate, @u
         // Cancelled: stop without drawing.
         guard running, !cancelled.load(ordering: .relaxed) else { return finish() }
         let t = (update.targetPresentationTimestamp - t0) / slow
+        // The first run: the landed mark stays as it is until the intro has it.
+        guard dives || t < 0 else { return }
         let done = t >= SplashTimeline.duration
         // Until the dive starts, the first frame (presented on the main thread) is still right;
         // with a fold, the fold is drawn first, then its landed frame once.

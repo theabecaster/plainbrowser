@@ -962,6 +962,16 @@ a later one:
 | First frame (ms) | 442.9 | 453.4 | -0.2 (-0.0%) | -28.1 to +27.7 | 12 | inconclusive |
 | First frame with the last tab (ms) | 357.9 | 363.6 | +8.0 (+2.2%) | -1.2 to +17.3 | 10 | same |
 
+The same host, dev (`8e37cc11c`) against `ba759133a`, load 1.98-8.17:
+
+| | dev | new | Difference | 95% interval | Rounds | Verdict |
+|---|---|---|---|---|---|---|
+| First frame (ms) | 456.2 | 447.9 | -0.5 (-0.1%) | -37.1 to +36.2 | 8 | inconclusive |
+| Search field ready (ms) | 269.7 | 261.3 | -7.6 (-2.8%) | -12.9 to -2.4 | 7 | same |
+| First frame with the last tab (ms) | 386.3 | 364.4 | -35.4 (-9.2%) | -54.4 to -16.4 | 5 | better |
+| Address bar tap to keyboard at rest (ms) | 466.7 | 468.1 | +0.7 (+0.1%) | -3.0 to +4.3 | 5 | same |
+| New Tab to keyboard at rest (ms) | 471.7 | 470.2 | -1.6 (-0.3%) | -10.1 to +7.0 | 5 | same |
+
 - **Under `xcodebuild` the loader waits for the test runner** at every framework that loads, and other work waits
   for its lock. Samples put about all of the 27 ms the first frame seemed to be behind the baseline there;
   started by the system it is 2 behind.
@@ -969,3 +979,25 @@ a later one:
   Mac's keyboard. Told there is none, New Tab was level (+1.9) and the search field +3.3.
 - **Left:** 2 to 4 ms to the baseline on the phone, and its address bar tap to keyboard, 15 ms over the baseline
   on dev and here alike (measured under `xcodebuild` only).
+
+## Address bar tap and New Tab to keyboard, on the phone (2026-12-24, lane `perf-keyboard`)
+
+Test iPhone (iPhone 14 Pro), Release, without `xcodebuild`: the app called what the address bar's tap and the
+New Tab button call, and timed the keyboard's own notices. 4 rounds with the arms rotated, 10 of each a round
+after one that is not counted, ms (the rounds' medians in brackets):
+
+| Keyboard at rest | perf-baseline | 1.0 | dev (`20ded050d`) |
+|---|---|---|---|
+| Address bar tap | 515.0 (520.5, 514.1, 509.8, 516.0) | 517.5 (517.0, 505.2, 518.3, 518.1) | 532.3 (530.4, 534.1, 524.8, 537.0) |
+| New Tab | 501.7 (503.1, 497.1, 502.8, 500.7) | 499.4 (496.8, 496.8, 502.1, 503.2) | 504.0 (505.4, 505.0, 502.8, 503.0) |
+
+- **The keyboard starts at the same time in all three**, 105 to 111 ms after either.
+- **New Tab's 10 ms under `xcodebuild` are 2 without it.**
+- **The tap's 17 ms are the notice, not the keyboard.** Once the search sheet has settled the page's address is
+  selected, and the system's select-all holds the main thread for 20 to 25 ms, on the baseline too. The notice that
+  the keyboard rests waits behind it. The sheet starts with the keyboard since 23 December, so it settles, and
+  selects, about 14 ms later than it did. In the two sampled taps of ten that show no selection before it, the
+  notice came at 500 and 507 ms, as New Tab's does, which selects nothing.
+- **After the keyboard starts, dev does less on the main thread than the baseline:** 38 ms against 56.
+- **Left as it is.** The time inside the selection is the system's. Selecting earlier would show the highlight on a
+  moving field; selecting after the notice would only move the number.

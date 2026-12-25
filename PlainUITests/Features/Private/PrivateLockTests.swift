@@ -331,14 +331,7 @@ final class PrivateLockTests: XCTestCase {
             // `goingInactiveCoversAndGivesBack`'s, in a window of that size.
             throw XCTSkip("covered; Control Center stays open on the open screen")
         }
-        if isDuoDevice {
-            // The Duo simulator drops Home presses: a swipe up from the bottom edge closes it.
-            let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-            springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.999))
-                .press(forDuration: 0.05, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)))
-        } else {
-            XCUIDevice.shared.press(.home)
-        }
+        XCUIApplication.goHome()
         XCTAssertTrue(waitForGone(app.otherElements["privateShield"], timeout: 5), "active again: the cover goes")
         XCTAssertEqual(app.state, .runningForeground)
     }

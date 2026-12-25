@@ -1310,11 +1310,12 @@ extension BrowserViewController {
                 guard let self, !Task.isCancelled else { return }
                 let isCovered = self.isEditingAddress || self.presentedViewController != nil
                 let isOn = self.engineUI.find?.isStillOn(self.findInteraction, isCovered: isCovered) == true
+                // Before the look below: a lost bar that is let go counts as open until then.
+                if !isOn { self.engineUI.find = nil }
                 // Bar gestures follow the rules, which read the find bar when they are applied.
                 if self.isFindOpen != self.rules.state.isFindOpen { self.updateButtons() }
                 if isOn { continue }
                 self.engineUI.findWatch = nil
-                self.engineUI.find = nil
                 self.setChromeHiddenForFind(false)
                 // A tab shown meanwhile asked for the keys while Find still held them.
                 self.claimKeyFocusIfFree()

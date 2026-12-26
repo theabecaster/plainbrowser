@@ -1,5 +1,5 @@
 import BrowserCore
-import DesignSystem
+@testable import DesignSystem
 @testable import FeatureUI
 import Foundation
 import Testing
@@ -132,7 +132,7 @@ import UIKit
                 let ink = try #require(InkFillView(frame: window.bounds, toPrivate: toPrivate, scale: 3, mirrored: false))
                 window.addSubview(ink)
                 let first = picture()
-                ink.play(toPrivate: toPrivate, picture: first) {}
+                ink.play(toPrivate: toPrivate, picture: first, finished: {})
                 (held.view, held.picture, held.renderer) = (ink, first, ink.rendererForTests)
                 held.layer = ink.rendererForTests?.layer
             }

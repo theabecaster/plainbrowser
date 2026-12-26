@@ -515,7 +515,11 @@ public final class EmptyTabView: UIView {
     }
 
     private func applyGlow() {
+        // At once: a bare layer fades by itself, and the regular glow showed green under private's.
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         glow.colors = Self.glowColors(private: isPrivate, traits: traitCollection)
+        CATransaction.commit()
     }
 
     /// The wash toward the bottom: clear down to `glowLocations[0]` of the height, then rising to

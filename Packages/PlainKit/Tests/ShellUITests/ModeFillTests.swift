@@ -246,6 +246,7 @@ struct ModeFillTests {
             let felt = Felt(browser)
             for toPrivate in [true, false] {
                 gallery.showPrivate(toPrivate)
+                browser.view.window?.layoutIfNeeded() // the motion starts with the commit
                 let ink = try #require(browser.modeFillUI.ink)
                 #expect(ink.toPrivate == toPrivate && tabs.isShowingPrivateTabs == toPrivate)
                 #expect(tabs.tabs.map(\.id) == [toPrivate ? hidden.id : regular.id])

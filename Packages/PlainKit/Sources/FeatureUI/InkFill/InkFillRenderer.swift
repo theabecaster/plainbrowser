@@ -124,6 +124,20 @@ nonisolated final class InkFillRenderer: PaperLinkRenderer, @unchecked Sendable 
 
     func set(_ move: InkFill.Move) { self.move.withLock { $0 = move } }
 
+    /// The surface as it stands at the start, on the main thread, in the transaction that puts the band on the
+    /// screen: the link's first frame comes a frame or two after it, and the band's ends must not show.
+    @MainActor func drawFirst() {
+        layer.presentsWithTransaction = true
+        defer { layer.presentsWithTransaction = false }
+        autoreleasepool {
+            guard let drawable = layer.nextDrawable(), let cb = kit.queue.makeCommandBuffer() else { return }
+            _ = draw(into: drawable.texture, at: move.withLock { $0.start }, with: cb)
+            cb.commit()
+            cb.waitUntilScheduled()
+            drawable.present()
+        }
+    }
+
     override func draw(into target: MTLTexture, at time: Double, with cb: MTLCommandBuffer) -> Bool {
         let move = move.withLock { $0 }
         kit.encode(

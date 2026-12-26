@@ -53,7 +53,11 @@ extension BrowserViewController {
             endModeFill()
             return nil
         }
-        if let picture = inkPicture(in: window) { return .window(picture) }
+        if let picture = inkPicture(in: window) {
+            // Before anything of the new mode asks for its own.
+            modeFillUI.holdsClock = true
+            return .window(picture)
+        }
         endModeFill()
         guard let cover = panes.view.snapshotView(afterScreenUpdates: false) else { return nil }
         cover.bounds = panes.view.bounds
@@ -142,18 +146,21 @@ extension BrowserViewController {
             modeFillUI.ink = ink
             modeFillUI.interval = Signposts.signposter.beginInterval(Signposts.privateModeSwitch, "\(toPrivate ? "in" : "out", privacy: .public)")
         }
-        let plays = ink.play(toPrivate: toPrivate, picture: picture) { [weak self, weak ink] in
+        holdClock(toPrivate: toPrivate)
+        let plays = ink.play(toPrivate: toPrivate, picture: picture, started: { [weak self, weak ink] in
+            guard let self, let ink, modeFillUI.ink === ink else { return }
+            modeFillUI.haptics.play(with: ink, in: view)
+            turnClock(with: ink)
+        }, finished: { [weak self, weak ink] in
             guard let self, let ink, modeFillUI.ink === ink else { return }
             endModeFill()
             modeFillUI.picturesPrivate = false
-        }
+        })
         // Turned back before it was drawn: it is over already.
         guard plays else {
             modeFillUI.picturesPrivate = false
             return endModeFill()
         }
-        modeFillUI.haptics.play(with: ink, in: view)
-        turnClock(with: ink)
     }
 
     /// Bare private ground in the place of the page area's picture, for the crossfade.
@@ -194,26 +201,28 @@ extension BrowserViewController {
 
     /// The clock turns once at most, whole, as the surface passes it. What it turns to is said outright: the
     /// system reads the color behind the clock and would follow the ink itself, there and back.
-    private func turnClock(with ink: InkFillView) {
+    private func holdClock(toPrivate: Bool) {
         // Not over the switcher: its ground says it, and the system follows.
-        guard !isShowingGallery else { return }
-        let toPrivate = ink.toPrivate, isInBand = duo.topGeometry != nil
+        guard !isShowingGallery else { return modeFillUI.holdsClock = false }
         modeFillUI.holdsClock = true
-        let middle: CGFloat = if isInBand {
+        guard modeFillUI.clockStyle == nil else { return }
+        if duo.topGeometry != nil {
+            // As it already looks: a clock still on the system's own choice (private entered under the
+            // lock) faded out and in at the band's step.
+            setClock(bandClock(inPrivate: !toPrivate))
+        } else if !toPrivate {
+            // The private start screen's is light until the surface passes. Over a page nobody knows
+            // which it is, and the ink is behind it at once: the new one's from the first frame.
+            setClock(tabsUI.prefersLightStatusBar ? .lightContent : clockAfterChange())
+        }
+    }
+
+    private func turnClock(with ink: InkFillView) {
+        guard modeFillUI.holdsClock else { return }
+        let middle: CGFloat = if duo.topGeometry != nil {
             ink.convert(CGPoint(x: 0, y: duo.top.band.bounds.midY), from: duo.top.band).y
         } else {
             view.safeAreaInsets.top / 2
-        }
-        if modeFillUI.clockStyle == nil {
-            if isInBand {
-                // As it already looks: a clock still on the system's own choice (private entered under the
-                // lock) faded out and in at the band's step.
-                setClock(bandClock(inPrivate: !toPrivate))
-            } else if !toPrivate {
-                // The private start screen's is light until the surface passes. Over a page nobody knows
-                // which it is, and the ink is behind it at once: the new one's from the first frame.
-                setClock(tabsUI.prefersLightStatusBar ? .lightContent : clockAfterChange())
-            }
         }
         let generation = modeFillUI.generation
         guard let time = ink.time(passing: middle) else { return settleModeClock() }
@@ -260,16 +269,18 @@ extension BrowserViewController {
     /// The ink ends now, with its picture; what is under it is already the new mode.
     /// `isReplaced`: another takes over from it, and the clock keeps its color until that one's surface.
     func endModeFill(isReplaced: Bool = false) {
-        modeFillUI.holdsClock = false
+        let heldClock = modeFillUI.holdsClock
+        modeFillUI.holdsClock = isReplaced && heldClock
         // The band stays dark while private does: left to the system there, the clock went black and
         // out before it came back light. Said again here: ink dropped before its surface reached the
         // band still has the clock of the mode left.
         if !isReplaced { setClock(showsPrivateMode && duo.topGeometry != nil ? .lightContent : nil) }
-        guard let ink = modeFillUI.ink else { return }
+        let ink = modeFillUI.ink
         modeFillUI.ink = nil
         modeFillUI.haptics.cancel()
-        ink.removeFromSuperview()
-        if !isReplaced { updateStatusBarForStart() }
+        ink?.removeFromSuperview()
+        if !isReplaced, heldClock || ink != nil { updateStatusBarForStart() }
+        guard let ink else { return }
         if let interval = modeFillUI.interval {
             modeFillUI.interval = nil
             Signposts.signposter.endInterval(Signposts.privateModeSwitch, interval, "\(ink.drawn, privacy: .public)")

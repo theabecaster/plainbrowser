@@ -19,9 +19,14 @@ public final class InkFillView: UIView {
     public private(set) var toPrivate: Bool
     /// The change is over and the view gone; never for one that was taken off before.
     private var finished: (() -> Void)?
+    private var started: (() -> Void)?
 
     private var path: InkFill.Path
+    /// The change under way, or the one about to start (`isWaiting`).
     private var move: InkFill.Move
+    /// The one the screen shows.
+    private var onScreen: InkFill.Move?
+    private var isWaiting = false
     private var renderer: InkFillRenderer?
     var rendererForTests: InkFillRenderer? { renderer }
     /// The picture's window, and what moves with the surface: the ink and the band.
@@ -87,40 +92,82 @@ public final class InkFillView: UIView {
     isolated deinit { renderer?.stop() }
 
     /// The screen left, in the window's coordinates; nil for one that may not be shown (private locks as it is
-    /// left): only ink drains then. `finished` runs when the change is
-    /// over and the view gone.
+    /// left): only ink drains then. `started` runs as the motion starts, which is as the screen it belongs to
+    /// is committed: everything a tap does comes before that, and none of it is taken from the way.
+    /// `finished` runs when the change is over and the view gone.
     ///
     /// Returns false where nothing is left to move: turned back before anything was drawn.
     @discardableResult
-    public func play(toPrivate: Bool, picture: UIView?, finished: @escaping () -> Void) -> Bool {
-        let now = CACurrentMediaTime(), isFirst = move.start == 0
-        let from = isFirst ? move.from : min(max(move.share(at: now), 0), 1)
-        let speed = isFirst ? (toPrivate ? FixedChoices.inkPourSpeeds.starts : -FixedChoices.inkDrainSpeeds.starts) : move.speed(at: now)
-        run += 1
+    public func play(
+        toPrivate: Bool, picture: UIView?, started: @escaping () -> Void = {}, finished: @escaping () -> Void
+    ) -> Bool {
         self.picture?.removeFromSuperview()
         self.picture = nil
-        // Nothing of the surface is in the window: before its first frame, or as good as over.
-        guard isFirst || (toPrivate ? from < path.drains : from > path.share(at: bounds.height)) else {
-            removeFromSuperview()
-            return false
+        let now = CACurrentMediaTime()
+        if let onScreen {
+            let share = onScreen.share(at: now)
+            guard toPrivate ? share < path.drains : share > path.share(at: bounds.height) else { return leave() }
+        } else if self.toPrivate != toPrivate {
+            return leave()
         }
-        var next = InkFill.Move(from: from, toPrivate: toPrivate, velocity: speed, start: now, rocked: isFirst ? nil : move.start)
-        #if DEBUG
-        next.pace = SpringDriver.debugTimeScale
-        #endif
+        run += 1
         self.toPrivate = toPrivate
+        self.started = started
         self.finished = finished
-        move = next
-        renderer?.set(next)
+        move = next(at: now)
         PaperStage.take(motion: self)
         if let picture {
             picture.frame = bounds
             clip.addSubview(picture)
             self.picture = picture
         }
-        pose(isFirst: isFirst)
-        if isFirst { renderer?.start() }
+        if onScreen == nil {
+            renderer?.set(move)
+            renderer?.drawFirst()
+        }
+        isWaiting = true
+        setNeedsLayout()
         return true
+    }
+
+    /// Nothing of the surface is in the window: before its first frame, or as good as over.
+    private func leave() -> Bool {
+        removeFromSuperview()
+        return false
+    }
+
+    /// The change asked for, starting at `now` from what is on the screen then.
+    private func next(at now: CFTimeInterval) -> InkFill.Move {
+        var next: InkFill.Move
+        if let onScreen {
+            next = InkFill.Move(from: min(max(onScreen.share(at: now), 0), 1), toPrivate: toPrivate, velocity: onScreen.speed(at: now),
+                                start: now, rocked: onScreen.start)
+        } else {
+            next = InkFill.Move(from: toPrivate ? path.pours : path.drains, toPrivate: toPrivate,
+                                velocity: toPrivate ? FixedChoices.inkPourSpeeds.starts : -FixedChoices.inkDrainSpeeds.starts, start: now)
+        }
+        #if DEBUG
+        next.pace = SpringDriver.debugTimeScale
+        if onScreen == nil { next.velocity *= next.pace }
+        #endif
+        return next
+    }
+
+    /// The last layout of the turn, just before it is committed (the ink lies over all of the browser): the
+    /// motion starts here.
+    override public func layoutSubviews() {
+        super.layoutSubviews()
+        guard isWaiting, window != nil else { return }
+        isWaiting = false
+        let isFirst = onScreen == nil
+        move = next(at: CACurrentMediaTime())
+        renderer?.set(move)
+        pose(isFirst: isFirst)
+        onScreen = move
+        if isFirst { renderer?.start() }
+        let started = started
+        self.started = nil
+        started?()
     }
 
     // MARK: The one clock
@@ -219,6 +266,8 @@ public final class InkFillView: UIView {
         super.willMove(toSuperview: newSuperview)
         guard newSuperview == nil else { return }
         run += 1
+        isWaiting = false
+        started = nil
         finished = nil
         picture?.removeFromSuperview()
         picture = nil

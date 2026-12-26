@@ -248,7 +248,7 @@ public final class ToastView: UIView, UIGestureRecognizerDelegate {
         NSLayoutConstraint.activate(fit(in: host.safeAreaLayoutGuide) + [bottomAnchor.constraint(equalTo: bottom, constant: -Spacing.s)])
     }
 
-    /// Coal paper with a mint button while a private tab is on screen.
+    /// Lifted Coal with a button in its ink while a private tab is on screen.
     public func setPrivate(_ isPrivate: Bool) {
         self.isPrivate = isPrivate
         setPrivateLook(isPrivate)

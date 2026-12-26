@@ -1554,7 +1554,7 @@ final class AddressPill: UIView {
     private var darkPagesShown: Bool { showsDarkPages && reloadFade == 1 }
 
     /// Bubbles in the ink (Coal: the private glyph's light), as Reload; selected, filled in the
-    /// accent (Coal's mint ink), as the side pane's chosen segment is the section on screen.
+    /// accent (Coal's ink), as the side pane's chosen segment is the section on screen.
     private func applyMessagesLook(_ button: UIButton) {
         let selected = messagesFace == .selected
         let color: UIColor = selected ? (isPrivateTint ? Palette.privateAccent : Palette.accentOnGlass) : reloadTint
@@ -1645,7 +1645,7 @@ final class AddressPill: UIView {
     }
 
     /// Outline in the ink while the code is not saved (an action, as Site Comments); filled in the
-    /// accent once saved (Coal's mint ink), the state the save left, as Messages' selected glyph
+    /// accent once saved (Coal's ink), the state the save left, as Messages' selected glyph
     /// and the chat strip's saved glyph are. VoiceOver names the action or the state.
     private func applyPackageLook(_ button: UIButton) {
         // Leaving, it keeps the face it had (a saved box fades as a saved box).
@@ -1668,7 +1668,7 @@ final class AddressPill: UIView {
     // MARK: Listen to Page
 
     /// The Listen glyph (`ControlRules.pillListen`): `headphones`, the page sheet's row's symbol,
-    /// in the accent while the voice reads (Coal's mint ink) and in the ink while it is paused. A
+    /// in the accent while the voice reads (Coal's ink) and in the ink while it is paused. A
     /// tap opens the controls (the shell's menu: Previous Paragraph, Pause or Play, Next Paragraph, Speed, Stop
     /// Listening). After Messages, before the page's own glyphs: it is about what the app is doing
     /// now, and it never yields its room (the voice must always be in reach).
@@ -1714,7 +1714,7 @@ final class AddressPill: UIView {
         applyListenTint(button)
     }
 
-    /// Accent while it reads (Coal's mint ink: the private chrome's one light), the ink
+    /// Accent while it reads (Coal's ink: the private chrome's one light), the ink
     /// while paused, as Page Appearance's glyph is in the accent while Plain changes the page.
     private func applyListenTint(_ button: UIButton) {
         // Leaving, it keeps the face it had (a playing disc fades as a disc, not as paused).
@@ -1760,7 +1760,7 @@ final class AddressPill: UIView {
     }
 
     /// The glyph's colour: the ink for Off; while Plain changes the page, Lagoon on Paper glass
-    /// and Coal's mint ink (a private tab), the private chrome's one light, never Lagoon's
+    /// and Coal's ink (a private tab), the private chrome's one light, never Lagoon's
     /// blue on it.
     private func applyPageAppearanceTint(_ appearance: PageAppearance) {
         darkPagesButton.configuration?.baseForegroundColor = appearance == .off
@@ -2339,7 +2339,7 @@ final class AddressPill: UIView {
     func coverWithMode() {
         fieldCover?.removeFromSuperview()
         let cover = UIView()
-        cover.backgroundColor = isPrivateTint ? Palette.coalDeep : Palette.fieldOnSheet
+        cover.backgroundColor = isPrivateTint ? Palette.coalRaised : Palette.fieldOnSheet
         cover.cornerConfiguration = .capsule()
         cover.isUserInteractionEnabled = false
         fieldCover = cover

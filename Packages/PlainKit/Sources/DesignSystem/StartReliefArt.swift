@@ -79,8 +79,8 @@ package nonisolated enum StartReliefArt {
         )
         /// Private: the lit edge in Coal's own ink.
         package static let coal = Look(
-            sheet: .coal, paper: [23 / 255, 54 / 255, 46 / 255], shade: [1.35, 1.35, 1.35], foot: [1.3, 1.3, 1.3],
-            sheen: [0.65, 0.90, 0.81], sheenGain: 3.25, fibre: 0.13, sheenLeaves: 0.75
+            sheet: .coal, paper: [18 / 255, 18 / 255, 18 / 255], shade: [1.35, 1.35, 1.35], foot: [1.3, 1.3, 1.3],
+            sheen: [0.93, 0.93, 0.93], sheenGain: 3.25, fibre: 0.13, sheenLeaves: 0.75
         )
     }
 

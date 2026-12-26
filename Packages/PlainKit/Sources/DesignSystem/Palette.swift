@@ -12,7 +12,7 @@ public enum Palette {
     public static let accent = UIColor(regular: lagoon, private: coalInk)
     /// Lagoon Blue itself, whatever the view (the brand's gradients).
     public static let lagoon = UIColor(rgb: 0x2973FF)
-    /// Words on a button filled with `accent`: white on Lagoon, dark Coal on mint.
+    /// Words on a button filled with `accent`: white on Lagoon, black on Coal's ink.
     public static let onAccent = UIColor(regular: .white, private: coalDeep)
     /// Shallows Mint, the light end of the focus rim and progress gradient.
     public static let mint = UIColor(rgb: 0x33DBC7)
@@ -91,45 +91,48 @@ public enum Palette {
     // MARK: Private browsing: Coal
 
     // Private reads at a glance by three things that are not colour alone: the chrome turns to
-    // Coal (deep green paper, in a light app and a dark one), the private mark and the word
+    // Coal (black paper, in a light app and a dark one), the private mark and the word
     // "Private" lead the address, and the shown side of the Private | Tabs switch is filled in
-    // Coal's ink. Owner, 2026-12-22: the graphite read brown and the orange light did not fit;
-    // before that the violet "gives AI-slop vibes". Green alone, so it is never the dark app's
-    // navy, a dark page's black, or the regular mint-to-blue rim (docs/decisions.md, "Private in
-    // Coal, with its own mark").
+    // Coal's ink. Owner, 2026-12-26: "replace that green with just black textured with the paper
+    // texture". Neutral in every step: no navy (the dark app), no brown, no green, no regular
+    // mint-to-blue rim. On black a deeper step cannot be seen, so what stands on Coal is lifted
+    // (docs/decisions.md, "Private in black paper").
 
-    /// Coal: deep green paper, the ground of everything private.
-    public static let coal = UIColor(rgb: 0x17362E)
+    /// Coal: black paper, the ground of everything private.
+    public static let coal = UIColor(rgb: 0x121212)
     /// Coal a step lifted: a card or the tab on screen, on Coal.
-    public static let coalLifted = UIColor(rgb: 0x21483D)
-    /// Coal a step deeper: the address capsule and the floating buttons on Coal, and words on
-    /// mint.
-    public static let coalDeep = UIColor(rgb: 0x122B24)
-    /// The ink on Coal: a pale mint. The private mark, the word "Private", the filled Private
+    public static let coalLifted = UIColor(rgb: 0x2C2C2C)
+    /// Half that step: the address capsule and the floating buttons on Coal.
+    public static let coalRaised = UIColor(rgb: 0x212121)
+    /// The deepest black: words on Coal's ink, and the foot of the private mark's window.
+    public static let coalDeep = UIColor(rgb: 0x0C0C0C)
+    /// The ink on Coal: a pale paper white, neutral. The private mark, the word "Private", the filled Private
     /// side. 8:1 or more on the private glass over any page.
-    public static let coalInk = UIColor(rgb: 0xA6E6CF)
+    public static let coalInk = UIColor(rgb: 0xECECEC)
+    /// Text and hairlines on Coal, thinned as Paper's cream is by night: that cream turns brown on black.
+    public static let coalPaper = UIColor(rgb: 0xF4F4F4)
     /// The underside of a folded sheet of Coal, crease to free edge.
-    public static let coalUnderside: [UIColor] = [UIColor(rgb: 0x35695A), UIColor(rgb: 0x1D4237)]
+    public static let coalUnderside: [UIColor] = [UIColor(rgb: 0x565656), UIColor(rgb: 0x303030)]
 
     /// A live glyph on the private (Coal) glass: the bar's buttons and the pill's Reload and
     /// Stop. Pure white, fixed: the glass picks its content's style from the page behind it, and a
     /// glyph left to it drew dark or dimmed on the private glass. Only white itself keeps its full
-    /// light there under Increase Contrast: a white with a trace of green came out a fifth dimmer.
+    /// light there under Increase Contrast: any other light came out a fifth dimmer.
     /// 10:1 or more on it over any page, with or without Increase Contrast.
     public static let privateGlyph = UIColor.white
 
     /// A bar glyph that cannot act right now, on the private (Coal) glass: about half of a live
-    /// glyph's light. Plainly dimmer than a live one, and still a chevron you can read (5:1 on
+    /// glyph's light. Plainly dimmer than a live one, and still a chevron you can read (6:1 on
     /// Coal): a dimmed Back alone in its capsule must not look like empty glass.
     public static let privateGlyphDimmed = privateGlyph.withAlphaComponent(0.55)
 
-    /// The glass tint of the chrome while a private tab is on screen: Coal in both appearances,
-    /// drawn with the dark style (light text and glyphs), as Safari darkens its bar. Text on it is
+    /// The glass tint of the chrome while a private tab is on screen: raised Coal in both
+    /// appearances, drawn with the dark style (light text and glyphs), as Safari darkens its bar. Text on it is
     /// 10:1 or more over a white page.
-    public static let privateGlassTint = coalDeep.withAlphaComponent(0.92)
+    public static let privateGlassTint = coalRaised.withAlphaComponent(0.92)
 
     /// The top band's private tint: Coal itself, so the band and the sidebar beside it are one
-    /// sheet and the capsules on it, a step deeper, read as their own layer; drawn dark like them
+    /// sheet and the capsules on it, a step lifted, read as their own layer; drawn dark like them
     /// (`TopBand.setPrivate`). Solid: at 0.94 a white page washed it out beside the sidebar.
     public static let privateBandGlassTint = coal
 
@@ -155,17 +158,17 @@ public enum Palette {
 
     /// The background of what is private and drawn dark (the gallery's private list, the private
     /// start screen, the sidebar in private): Coal, a step deeper than the glass. In a light app
-    /// the strip behind the status bar takes the light step: Paper in a green shadow.
-    public static let privateBackground = UIColor(light: UIColor(rgb: 0xE4EAE5), dark: coal)
+    /// the strip behind the status bar takes the light step: a neutral pale grey.
+    public static let privateBackground = UIColor(light: UIColor(rgb: 0xE8E8E8), dark: coal)
 
     /// The search sheet's card in a private tab: Coal over the blur, drawn dark (opaque under
     /// Increase Contrast), so the field, the rows and the dark keyboard read as one private surface.
     public static let privateSheetTint = UIColor.anyThread { traits in
-        UIColor(rgb: 0x17362E, alpha: traits.accessibilityContrast == .high ? 1 : 0.96)
+        UIColor(rgb: 0x121212, alpha: traits.accessibilityContrast == .high ? 1 : 0.96)
     }
 
     /// The private start screen's glow: Coal's ink, low at the bottom.
-    public static let privateGlow = coalInk.withAlphaComponent(0.1)
+    public static let privateGlow = coalInk.withAlphaComponent(0.05)
 
     /// Lagoon Blue for text and symbols on glass: in dark mode a lighter step of the same blue,
     /// so labels keep their contrast on the dark glass.
@@ -187,14 +190,14 @@ public enum Palette {
     /// A row or button under the finger.
     public static let pressed = UIColor(
         regular: UIColor(light: UIColor(rgb: 0x2973FF, alpha: 0.10), dark: UIColor(rgb: 0x2973FF, alpha: 0.22)),
-        private: UIColor(rgb: 0xA6E6CF, alpha: 0.16)
+        private: coalInk.withAlphaComponent(0.16)
     )
 
     /// What dims the page and the bar under the sidebar's drawer (portrait), so the drawer reads as
     /// a layer over them: Deep Lagoon, lighter than the gallery's dim.
     public static let drawerScrim = UIColor(
         regular: UIColor(light: UIColor(rgb: 0x0A2133, alpha: 0.22), dark: UIColor(rgb: 0x000000, alpha: 0.4)),
-        private: UIColor(rgb: 0x061511, alpha: 0.4)
+        private: UIColor(rgb: 0x000000, alpha: 0.44)
     )
 
     // MARK: Tab plates
@@ -205,28 +208,40 @@ public enum Palette {
     /// card's weight: the tab on screen stays the one solid card.
     public static let tabPlate = UIColor(light: UIColor(rgb: 0xFFFFFF, alpha: 0.5), dark: UIColor(rgb: 0x16344A, alpha: 0.55))
     /// A private tab's plate: Coal lifted, as its glass (the private list is drawn dark).
-    public static let privateTabPlate = UIColor(light: UIColor(rgb: 0xE4EAE5, alpha: 0.85), dark: UIColor(rgb: 0x21483D, alpha: 0.55))
+    public static let privateTabPlate = UIColor(light: UIColor(rgb: 0xE8E8E8, alpha: 0.85), dark: coalLifted.withAlphaComponent(0.55))
     /// The hairline around a tab's plate: it keeps the plate's edge over a white page or a dark one.
-    public static let tabPlateEdge = UIColor(light: UIColor(rgb: 0x0A2133, alpha: 0.12), dark: UIColor(rgb: 0xFFF6E6, alpha: 0.14))
+    public static let tabPlateEdge = UIColor(
+        regular: UIColor(light: UIColor(rgb: 0x0A2133, alpha: 0.12), dark: UIColor(rgb: 0xFFF6E6, alpha: 0.14)),
+        private: coalPaper.withAlphaComponent(0.16)
+    )
     /// The hairline at a switcher card's edge in the dark: the paper's light tone, so a dark page
     /// or a site card on Deep Lagoon keeps its edge on the switcher's ground, as a light card does,
     /// without a heavier shadow. The system separator vanished there (cards-archive design review,
     /// 2026-12-01). Unused in the light, where the shadow lifts the card.
-    public static let cardEdge = UIColor(light: UIColor(rgb: 0x0A2133, alpha: 0.12), dark: UIColor(rgb: 0xFFF6E6, alpha: 0.24))
+    public static let cardEdge = UIColor(
+        regular: UIColor(light: UIColor(rgb: 0x0A2133, alpha: 0.12), dark: UIColor(rgb: 0xFFF6E6, alpha: 0.24)),
+        private: coalPaper.withAlphaComponent(0.24)
+    )
 
     // MARK: Site icons
 
     /// The small plate behind a site icon that is one dark shape on a clear ground (a black logo),
     /// only where it would vanish: on a dark ground (dark appearance, a private list). Light in
     /// both appearances, since it is only ever drawn on dark.
-    public static let iconTileForDarkMark = UIColor(light: UIColor(rgb: 0xDCE5EC), dark: UIColor(rgb: 0xDCE5EC))
+    public static let iconTileForDarkMark = UIColor(regular: UIColor(rgb: 0xDCE5EC), private: UIColor(rgb: 0xE4E4E4))
     /// The small plate behind a site icon that is one light shape on a clear ground (a white logo),
     /// only where it would vanish: on a light ground. Deep Lagoon in both appearances.
     public static let iconTileForLightMark = UIColor(light: UIColor(rgb: 0x16344A), dark: UIColor(rgb: 0x16344A))
     /// The hairline at a square site icon's own edge, so a white square keeps its edge on white.
-    public static let iconTileEdge = UIColor(light: UIColor(rgb: 0x0A2133, alpha: 0.10), dark: UIColor(rgb: 0xFFF6E6, alpha: 0.12))
+    public static let iconTileEdge = UIColor(
+        regular: UIColor(light: UIColor(rgb: 0x0A2133, alpha: 0.10), dark: UIColor(rgb: 0xFFF6E6, alpha: 0.12)),
+        private: coalPaper.withAlphaComponent(0.12)
+    )
     /// The faint plate under a site's letter while it has no icon: a quiet mark, not a box.
-    public static let iconLetterFill = UIColor(light: UIColor(rgb: 0x0A2133, alpha: 0.07), dark: UIColor(rgb: 0xFFF6E6, alpha: 0.10))
+    public static let iconLetterFill = UIColor(
+        regular: UIColor(light: UIColor(rgb: 0x0A2133, alpha: 0.07), dark: UIColor(rgb: 0xFFF6E6, alpha: 0.10)),
+        private: coalPaper.withAlphaComponent(0.10)
+    )
 
     // MARK: Text and symbols
 
@@ -240,8 +255,14 @@ public enum Palette {
     /// Increase Contrast takes `inkSecondary`'s firmer step too.
     public static let placeholderInk = UIColor.anyThread { traits in
         traits.userInterfaceStyle == .dark
-            ? UIColor(rgb: 0xFFF6E6, alpha: traits.accessibilityContrast == .high ? 0.9 : 0.76)
+            ? darkInk(traits).withAlphaComponent(traits.accessibilityContrast == .high ? 0.9 : 0.76)
             : UIColor.secondaryLabel.resolvedColor(with: traits)
+    }
+
+    /// The light ink a dark surface thins for its supporting text and lines: Paper's cream, or Coal's
+    /// neutral white inside what is private.
+    private nonisolated static func darkInk(_ traits: UITraitCollection) -> UIColor {
+        UIColor(rgb: traits[PrivateLook.self] ? 0xF4F4F4 : 0xFFF6E6)
     }
 
     // MARK: Paper sheets
@@ -250,8 +271,11 @@ public enum Palette {
     // (`PaperBackground()`) with their rows grouped on flat cards a hair lifted from it. Each color
     // also has an Increase Contrast step: flatter, plainer cards and stronger lines.
 
-    /// Ink on paper: the sheets' text. Deep Lagoon ink by day, Paper by night.
-    public static let ink = UIColor(light: UIColor(rgb: 0x0A2133), dark: UIColor(rgb: 0xFFF6E6))
+    /// Ink on paper: the sheets' text. Deep Lagoon ink by day, Paper by night,
+    /// a neutral white inside what is private.
+    public static let ink = UIColor(
+        regular: UIColor(light: UIColor(rgb: 0x0A2133), dark: UIColor(rgb: 0xFFF6E6)), private: coalPaper
+    )
 
     /// Ink for a control that is there but can't act now (Back with nowhere to go, in the wide
     /// top bar): the system's disabled weight of it (`tertiaryLabel` is 30%), a step firmer under
@@ -259,7 +283,7 @@ public enum Palette {
     public static let inkDisabled = UIColor.anyThread { traits in
         let high = traits.accessibilityContrast == .high
         return traits.userInterfaceStyle == .dark
-            ? UIColor(rgb: 0xFFF6E6, alpha: high ? 0.5 : 0.32)
+            ? darkInk(traits).withAlphaComponent(high ? 0.5 : 0.32)
             : UIColor(rgb: 0x0A2133, alpha: high ? 0.5 : 0.3)
     }
 
@@ -268,7 +292,7 @@ public enum Palette {
     public static let inkSecondary = UIColor.anyThread { traits in
         let high = traits.accessibilityContrast == .high
         return traits.userInterfaceStyle == .dark
-            ? UIColor(rgb: 0xFFF6E6, alpha: high ? 0.9 : 0.76)
+            ? darkInk(traits).withAlphaComponent(high ? 0.9 : 0.76)
             : UIColor(rgb: 0x0A2133, alpha: high ? 0.88 : 0.72)
     }
 
@@ -279,7 +303,7 @@ public enum Palette {
     /// the accent 4.7:1 on it. Increase Contrast keeps white cards.
     public static let paperCard = UIColor.anyThread { traits in
         let high = traits.accessibilityContrast == .high
-        if traits[PrivateLook.self] { return UIColor(rgb: high ? 0x2A584B : 0x21483D) }
+        if traits[PrivateLook.self] { return UIColor(rgb: high ? 0x3A3A3A : 0x2C2C2C) }
         return traits.userInterfaceStyle == .dark
             ? UIColor(rgb: high ? 0x1A3850 : 0x11293D)
             : UIColor(rgb: high ? 0xFFFFFF : 0xFFF9EE)
@@ -289,7 +313,7 @@ public enum Palette {
     public static let paperHairline = UIColor.anyThread { traits in
         let high = traits.accessibilityContrast == .high
         return traits.userInterfaceStyle == .dark
-            ? UIColor(rgb: 0xFFF6E6, alpha: high ? 0.42 : 0.14)
+            ? darkInk(traits).withAlphaComponent(high ? 0.42 : 0.14)
             : UIColor(rgb: 0x0A2133, alpha: high ? 0.38 : 0.12)
     }
 
@@ -307,7 +331,7 @@ public enum Palette {
     public static let sheetGrabber = UIColor { traits in
         let high = traits.accessibilityContrast == .high
         return traits.userInterfaceStyle == .dark
-            ? UIColor(rgb: 0xFFF6E6, alpha: high ? 0.75 : 0.5)
+            ? darkInk(traits).withAlphaComponent(high ? 0.75 : 0.5)
             : UIColor(rgb: 0x0A2133, alpha: high ? 0.65 : 0.42)
     }
 
@@ -315,44 +339,44 @@ public enum Palette {
     /// dimmer, so the sheet is in front and the page is clearly a place to tap back to.
     public static let sheetScrim = UIColor(
         regular: UIColor(light: UIColor(rgb: 0x0A2133, alpha: 0.22), dark: UIColor(rgb: 0x000000, alpha: 0.36)),
-        private: UIColor(rgb: 0x061511, alpha: 0.36)
+        private: UIColor(rgb: 0x000000, alpha: 0.4)
     )
 
     /// Lagoon Blue for actions and checkmarks on paper: a step deeper by day (`#2366F0`, 4.7:1 on
     /// the card, where Lagoon itself gives 4.1:1) and the lighter glass step by night.
     public static let accentOnPaper = UIColor.anyThread { traits in
-        if traits[PrivateLook.self] { return UIColor(rgb: 0xA6E6CF) }
+        if traits[PrivateLook.self] { return UIColor(rgb: 0xECECEC) }
         let high = traits.accessibilityContrast == .high
         return traits.userInterfaceStyle == .dark
             ? UIColor(rgb: high ? 0xB3CEFF : 0x8DB6FF)
             : UIColor(rgb: high ? 0x1A52D0 : 0x2366F0)
     }
     /// Words and digits on a fill of `accentOnPaper`: white by day, the paper's own dark by night
-    /// and dark Coal on mint, where white is 2:1 or less.
+    /// and black on Coal's ink, where white is 2:1 or less.
     public static let onAccentOnPaper = UIColor(regular: UIColor(light: .white, dark: background), private: coalDeep)
 
     // MARK: Gradients
 
     /// The URL field's rim while it is focused, start to end.
     public static let focusRim: [UIColor] = [mint, lagoon]
-    /// The URL field's rim in a private tab: Coal's ink into a leaf green. Green alone, never the
+    /// The URL field's rim in a private tab: Coal's ink into a mid grey, never the
     /// regular rim's blue.
-    public static let privateFocusRim: [UIColor] = [coalInk, UIColor(rgb: 0x5DB58C)]
+    public static let privateFocusRim: [UIColor] = [coalInk, UIColor(rgb: 0x8C8C8C)]
     /// The load-progress bar, start to end. It ends in a coral tip.
     public static let progress: [UIColor] = [mint, lagoon, coral]
-    /// The load-progress bar in a private tab: leaf green into Coal's ink, with a white tip. No
+    /// The load-progress bar in a private tab: mid grey into Coal's ink, with a white tip. No
     /// blue inside private.
-    public static let privateProgress: [UIColor] = [UIColor(rgb: 0x5DB58C), coalInk, privateGlyph]
+    public static let privateProgress: [UIColor] = [UIColor(rgb: 0x8C8C8C), coalInk, privateGlyph]
     /// Pull to refresh's color loop: dawn teal, Lagoon, the icon's violet bloom, Curl Coral, the
     /// order the icon's dawn runs (the shell keeps each in a lightness band that reads on its
     /// ground).
     public static let pullCycle: [UIColor] = [mint, lagoon, BrandArt.bloomViolet, coral]
-    /// The same loop in a private tab: Coal's ink and two deeper steps of the same green, as the
+    /// The same loop in a private tab: Coal's ink and two deeper greys, as the
     /// private chrome.
-    public static let privatePullCycle: [UIColor] = [coalInk, UIColor(rgb: 0x5DB58C), UIColor(rgb: 0x3A8F6B)]
-    /// An armed pull's fill in a private tab, where a regular tab's is Lagoon: Coal, with the
-    /// white arrow on it (16:1).
-    public static let privatePullFill = coal
+    public static let privatePullCycle: [UIColor] = [coalInk, UIColor(rgb: 0xA6A6A6), UIColor(rgb: 0x6A6A6A)]
+    /// An armed pull's fill in a private tab, where a regular tab's is Lagoon: lifted Coal,
+    /// so it stands on a black page too, with the white arrow on it (13:1).
+    public static let privatePullFill = coalLifted
     /// The pull's one color under Reduce Motion in a private tab: Coal by day, its ink by night,
     /// for contrast on the page.
     public static let privatePullRest = UIColor(light: coal, dark: coalInk)

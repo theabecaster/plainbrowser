@@ -120,7 +120,7 @@ final class InkContrastTests: XCTestCase {
         }
     }
 
-    // MARK: Coal, the private look (docs/decisions.md, "Private in Coal, with its own mark")
+    // MARK: Coal, the private look (docs/decisions.md, "Private in black paper")
 
     /// The private chrome over a white and a black page, in the light and the dark app, with and
     /// without Increase Contrast: words and live glyphs 10:1, the mark and "Private" 8:1, a glyph
@@ -170,9 +170,13 @@ final class InkContrastTests: XCTestCase {
         child.updateTraitsIfNeeded()
         let t = child.traitCollection
         XCTAssertEqual(t.userInterfaceStyle, .dark)
-        for color in [Palette.accent, Palette.accentOnGlass, Palette.accentOnPaper, Palette.pressed, Palette.surface, Palette.paperCard, Palette.onAccent] {
-            let c = components(color, t).rgb
-            XCTAssertTrue(c.g > c.r && c.g > c.b, "\(c)")
+        for color in [
+            Palette.accent, Palette.accentOnGlass, Palette.accentOnPaper, Palette.pressed, Palette.surface, Palette.paperCard, Palette.onAccent,
+            Palette.onAccentOnPaper, Palette.ink, Palette.inkSecondary, Palette.inkDisabled, Palette.placeholderInk, Palette.paperHairline,
+            Palette.sheetGrabber, Palette.tabPlateEdge, Palette.cardEdge, Palette.iconTileEdge, Palette.iconLetterFill, Palette.iconTileForDarkMark,
+            Palette.sheetScrim, Palette.drawerScrim,
+        ] {
+            assertNeutral(components(color, t).rgb)
         }
         XCTAssertGreaterThanOrEqual(contrast(components(Palette.onAccent, t).rgb, components(Palette.accent, t).rgb), 10)
         for ink in [Palette.accentOnPaper, Palette.ink, Palette.inkSecondary] {
@@ -186,21 +190,38 @@ final class InkContrastTests: XCTestCase {
         XCTAssertEqual(components(Palette.accent, child.traitCollection).rgb.b, 255, accuracy: 1, "the regular blue is back")
     }
 
-    /// Everything private is green: green leads red and blue in each color, so no brown, orange or
-    /// violet is left, and neither the focus rim nor the loading line ends in the regular one's blue. Live
-    /// glyphs and titles are white.
-    func testEverythingPrivateIsGreen() {
+    private func assertNeutral(_ c: RGB, line: UInt = #line) {
+        XCTAssertEqual(c.r, c.g, accuracy: 0.5, "\(c)", line: line)
+        XCTAssertEqual(c.g, c.b, accuracy: 0.5, "\(c)", line: line)
+    }
+
+    /// Everything private is black, grey or white: no channel leads in any color, so no green, navy,
+    /// brown or violet is left, and neither the focus rim nor the loading line ends in the regular one's
+    /// blue.
+    func testEverythingPrivateIsNeutral() {
         let colors = [
             Palette.privateGlassTint, Palette.privateBandGlassTint, Palette.privateBarGround, Palette.privateBackground,
             Palette.privateSheetTint, Palette.privateTabPlate, Palette.privateGlow, Palette.privateAccent,
             Palette.privateSelection, Palette.privateSelectionInk, Palette.privatePullFill, Palette.privatePullRest,
-        ] + Palette.privateFocusRim + Palette.privateProgress.dropLast() + Palette.privatePullCycle + Palette.coalUnderside
+        ] + Palette.privateFocusRim + Palette.privateProgress + Palette.privatePullCycle + Palette.coalUnderside
+            + [Palette.coalLifted, Palette.coalRaised, Palette.coalPaper]
         for style in [UIUserInterfaceStyle.light, .dark] {
             for color in colors {
-                let c = components(color, traits(style)).rgb
-                XCTAssertTrue(c.g > c.r && c.g > c.b, "\(c)")
+                assertNeutral(components(color, traits(style)).rgb)
             }
         }
+    }
+
+    /// A deeper step cannot be seen on black: what stands on the ground is lifted from it, a card more
+    /// than the address, and a card in Increase Contrast more again.
+    func testWhatStandsOnCoalIsLifted() {
+        let t = traits(.dark)
+        let steps = [Palette.coal, Palette.coalRaised, Palette.coalLifted].map { components($0, t).rgb.r }
+        XCTAssertEqual(steps, steps.sorted())
+        XCTAssertGreaterThanOrEqual(steps[1] - steps[0], 12)
+        XCTAssertGreaterThanOrEqual(steps[2] - steps[1], 9)
+        let high = UITraitCollection { $0.userInterfaceStyle = .dark; $0.accessibilityContrast = .high; $0[PrivateLook.self] = true }
+        XCTAssertGreaterThan(components(Palette.paperCard, high).rgb.r, steps[2])
     }
 }
 #endif

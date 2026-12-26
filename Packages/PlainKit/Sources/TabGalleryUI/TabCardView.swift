@@ -150,7 +150,7 @@ final class TabCardView: UIView {
 
         isAccessibilityElement = true
         accessibilityIdentifier = "tabCard"
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (card: TabCardView, _) in
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, PrivateLook.self]) { (card: TabCardView, _) in
             card.applyColors()
         }
         applyColors()

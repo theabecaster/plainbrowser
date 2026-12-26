@@ -1342,8 +1342,8 @@ public enum FixedChoices {
     /// theme's hue and the system's status items their contrast over any page (a black page
     /// under Paper, a white one under Deep Lagoon or Coal); low enough that a white page
     /// lightens the paper and a dark one deepens it. Coal's is the densest: at 0.9 a white page
-    /// washed the column to a grey green beside the private capsule (measured (46,74,67) for
-    /// Coal's (23,54,46)), and private has to read as green paper at arm's length.
+    /// would wash the column from (18,18,18) to a grey (42,42,42) beside the private capsule, and
+    /// private has to read as black paper at arm's length.
     public static let verticalBarVeil: (light: Double, dark: Double, coal: Double) = (0.86, 0.86, 0.96)
     /// Beside the page the ground lets this much more of the page's color through, fading out
     /// over this width, so the page meets a short ramp rather than a hard step. Kept faint and

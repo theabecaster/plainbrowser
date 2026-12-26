@@ -22,7 +22,7 @@ final class PaperTextureTests: XCTestCase {
 
     /// The sheet averages to the flat Paper color, so it matches the launch screen.
     func testAveragesToThePaperColor() {
-        for (sheet, base) in [(PaperTexture.Sheet.day, (255.0, 246.0, 230.0)), (.night, (10.0, 33.0, 51.0)), (.coal, (23.0, 54.0, 46.0))] {
+        for (sheet, base) in [(PaperTexture.Sheet.day, (255.0, 246.0, 230.0)), (.night, (10.0, 33.0, 51.0)), (.coal, (18.0, 18.0, 18.0))] {
             let p = PaperTexture.pixels(sheet)
             let count = Double(side * side)
             let mean = (0 ..< 3).map { c in (0 ..< side * side).reduce(0.0) { $0 + Double(p[$1 * 4 + c]) } / count }
@@ -35,7 +35,8 @@ final class PaperTextureTests: XCTestCase {
     }
 
     /// Visible as paper, never as dirt: the spread sits inside the "material, not dirt" band
-    /// (docs/decisions.md, "Paper texture"), night weaker than day. The owner found the first
+    /// (docs/decisions.md, "Paper texture"), night weaker than day, black between them
+    /// (a level is seen less there). The owner found the first
     /// recipe (σ 1.2 / 0.8 levels, about 1.6 % / 1.0 % noise opacity) barely visible, so the
     /// lower bounds keep it from sliding back there; the upper bounds keep the strongest strands
     /// a shade, not a mark, and secondary text's contrast within a few percent of the flat paper.
@@ -46,10 +47,16 @@ final class PaperTextureTests: XCTestCase {
             let spread = l.map { abs($0 - mean) }.sorted()
             let p999 = spread[Int(Double(spread.count) * 0.999)]
             let deviation = (l.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / Double(l.count)).squareRoot()
-            XCTAssertLessThan(p999, sheet == .day ? 12 : 10, "\(sheet) 99.9th percentile")
-            XCTAssertLessThan(deviation, sheet == .day ? 2.8 : 1.9, "\(sheet) standard deviation")
-            XCTAssertGreaterThan(deviation, sheet == .day ? 1.8 : 1.2, "\(sheet) visible as paper")
+            XCTAssertLessThan(p999, sheet == .night ? 10 : 12, "\(sheet) 99.9th percentile")
+            XCTAssertLessThan(deviation, sheet == .night ? 1.9 : 2.8, "\(sheet) standard deviation")
+            XCTAssertGreaterThan(deviation, sheet == .night ? 1.2 : 1.8, "\(sheet) visible as paper")
         }
+    }
+
+    /// Black paper has no hue: every grain is the same in all three channels.
+    func testCoalIsNeutral() {
+        let p = PaperTexture.pixels(.coal)
+        XCTAssertTrue(stride(from: 0, to: p.count, by: 4).allSatisfy { p[$0] == p[$0 + 1] && p[$0 + 1] == p[$0 + 2] })
     }
 
     /// No repeat: what is left after an arm's-length blur (about 4 pt) is the part of the sheet
@@ -76,7 +83,7 @@ final class PaperTextureTests: XCTestCase {
             let low = blur(blur(l))
             let mean = low.reduce(0, +) / Double(low.count)
             let deviation = (low.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / Double(low.count)).squareRoot()
-            XCTAssertLessThan(deviation, sheet == .day ? 0.5 : 0.3, "\(sheet) tile-scale cloud")
+            XCTAssertLessThan(deviation, sheet == .day ? 0.5 : sheet == .coal ? 0.4 : 0.3, "\(sheet) tile-scale cloud")
         }
     }
 

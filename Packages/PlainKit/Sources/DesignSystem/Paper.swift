@@ -85,8 +85,8 @@ public enum Paper {
     private nonisolated enum Flat {
         static let day = UIColor(red: 1, green: 246 / 255, blue: 230 / 255, alpha: 1)
         static let night = UIColor(red: 10 / 255, green: 33 / 255, blue: 51 / 255, alpha: 1)
-        static let coalDay = UIColor(red: 228 / 255, green: 234 / 255, blue: 229 / 255, alpha: 1)
-        static let coal = UIColor(red: 23 / 255, green: 54 / 255, blue: 46 / 255, alpha: 1)
+        static let coalDay = UIColor(red: 232 / 255, green: 232 / 255, blue: 232 / 255, alpha: 1)
+        static let coal = UIColor(red: 18 / 255, green: 18 / 255, blue: 18 / 255, alpha: 1)
     }
 }
 

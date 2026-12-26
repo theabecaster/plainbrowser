@@ -37,7 +37,7 @@ final class StartPictureTests: XCTestCase {
     /// Each look's own paper, within its grain: navy and Coal are both dark, so brightness alone
     /// would pass one for the other.
     func testRestingCopyTakesTheAppearanceItIsGiven() {
-        let day = [255.0, 246, 230], navy = [10.0, 33, 51], coal = [23.0, 54, 46]
+        let day = [255.0, 246, 230], navy = [10.0, 33, 51], coal = [18.0, 18, 18]
         for (isPrivate, style, expected, name) in [
             (false, UIUserInterfaceStyle.light, day, "day paper"), (false, .dark, navy, "navy after a switch to Dark"),
             (false, .light, day, "day paper again"), (true, .light, coal, "Coal in a light app"), (true, .dark, coal, "Coal in a dark app"),

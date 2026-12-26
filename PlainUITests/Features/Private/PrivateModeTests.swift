@@ -694,9 +694,9 @@ final class PrivateModeTests: XCTestCase {
         XCTAssertFalse(app.buttons["emptyNewTab"].exists, "\(why): a card, not an empty list", file: file, line: line)
         XCTAssertEqual(app.buttons["galleryRegular"].value as? String, "1 tab", "\(why): the regular page waits",
                        file: file, line: line)
-        // Coal is dark and green alone; the regular list's ground is a grey blue, paper is bright.
+        // Coal is black with no hue; the regular list's ground is a grey blue, paper is bright.
         let top = topColor(app)
-        XCTAssertTrue(top.g > top.r + 0.04 && top.g > top.b && top.g < 0.4, "\(why): Coal, not the regular look (\(top))",
+        XCTAssertTrue(max(top.r, top.g, top.b) - min(top.r, top.g, top.b) < 0.02 && top.g < 0.15, "\(why): Coal, not the regular look (\(top))",
                       file: file, line: line)
     }
 

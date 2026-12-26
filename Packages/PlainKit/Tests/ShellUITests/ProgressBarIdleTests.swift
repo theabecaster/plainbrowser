@@ -30,7 +30,7 @@ import UIKit
     }
 
     /// No blue inside private: the bar takes Coal's colors with the private look, and leaves them with it.
-    @Test func thePrivateLookTurnsTheBarGreen() throws {
+    @Test func thePrivateLookTurnsTheBarNeutral() throws {
         let (bar, window) = bar()
         defer { withExtendedLifetime(window) {} }
         let gradient = try #require(try fill(bar) as? CAGradientLayer)

@@ -995,9 +995,8 @@ final class FramelessTests: XCTestCase {
         XCTAssertFalse(app.textFields["searchField"].waitFor(timeout: 1), "a double tap brings the bar back and no more")
     }
 
-    /// A way in or back that is cut off (turned round at once, the window turned, the app left, a private
-    /// page locked) leaves no paper and no picture on screen and never holds the bar, with the paper and
-    /// under Reduce Motion, and an ordinary scroll still moves the bar.
+    /// A way in or back that is cut off (turned round at once, the window turned, the app left) leaves no paper
+    /// and no picture on screen and never holds the bar, with the paper and under Reduce Motion, and an ordinary scroll still moves the bar.
     func testCutOffCrossfadesNeverHoldTheBar() throws {
         addTeardownBlock { await MainActor.run { XCUIDevice.shared.orientation = .portrait } }
         for motion in [["-PlainReduceMotion"], []] {
@@ -1013,6 +1012,10 @@ final class FramelessTests: XCTestCase {
             XCTAssertTrue(waitUntil(timeout: 3) { self.barShows(app) }, "and brings it back")
             app.terminate()
         }
+    }
+
+    /// The same for a private page that is locked meanwhile.
+    func testACutUnderThePrivateShieldLeavesNothing() throws {
         let locked = try launch("/long", heading: "Long Read", isPrivate: true, ["-PlainPrivateLock", "faceID", "-PlainPrivateLockAnswer", "unlock"])
         enterAndCut(locked, "away", "under the private shield")
     }

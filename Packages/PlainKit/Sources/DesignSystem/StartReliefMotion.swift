@@ -45,10 +45,6 @@ package nonisolated enum StartReliefMotion {
     package static let goingFelt = clock(.shortcuts).under * (1 - crest / rests)
     package static let comingFelt = clock(.shortcuts).rises + crest
 
-    /// A new tab's start screen is made in front of the person: the same way up, this many times
-    /// slower, 0.7 s in all.
-    package static let making = 1.6
-
     // MARK: Poses
 
     /// How a shape looks at one share.
@@ -117,11 +113,10 @@ package nonisolated enum StartReliefMotion {
         package static func resting(_ share: Double) -> Leg { Leg(from: share, to: share, begins: 0, length: 0) }
 
         /// `part` leaving `share` at `start`. Part of the way takes that part of the time, and of the
-        /// wait for its turn: a motion turned back answers at once. `pace`: how many times slower
-        /// than beside the sheet (`making`).
-        package init(_ part: Part, up: Bool, from share: Double, start: TimeInterval, pace: Double = 1) {
+        /// wait for its turn: a motion turned back answers at once.
+        package init(_ part: Part, up: Bool, from share: Double, start: TimeInterval) {
             let clock = StartReliefMotion.clock(part)
-            let way = (up ? 1 - share : share) * pace
+            let way = up ? 1 - share : share
             self.init(
                 from: share, to: up ? 1 : 0,
                 begins: start + (up ? clock.rises : clock.sinks) * way, length: (up ? clock.up : clock.under) * way
@@ -159,11 +154,11 @@ package nonisolated enum StartReliefMotion {
 
         /// The part leaves for one of its ends at `start`, from where it is then. What was planned
         /// after that is off, and so is what `now` has left behind.
-        package mutating func turn(_ part: Part, up: Bool, at start: TimeInterval, now: TimeInterval, pace: Double = 1) {
+        package mutating func turn(_ part: Part, up: Bool, at start: TimeInterval, now: TimeInterval) {
             let from = share(at: start)
             stretches.removeAll { $0.since >= start }
             if let current = stretches.lastIndex(where: { $0.since <= now }) { stretches.removeFirst(current) }
-            stretches.append(Stretch(since: start, leg: Leg(part, up: up, from: from, start: start, pace: pace)))
+            stretches.append(Stretch(since: start, leg: Leg(part, up: up, from: from, start: start)))
         }
 
         /// The corners of the way in time, and points between them `step` apart at most.

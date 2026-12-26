@@ -778,7 +778,7 @@ extension EmptyTabView {
     /// The blank paper of a new tab becomes its start screen, from `start`.
     public func make(at start: TimeInterval) {
         guard isImprinted, isMaking else { return }
-        relief.play(up: true, from: start, pace: StartReliefMotion.making)
+        relief.play(up: true, from: start)
         madeFelt = relief.felt(.shortcuts)
         feel("startMade", [
             (relief.felt(.mark), .soft, FixedChoices.imprintHapticSoft), (relief.felt(.shortcuts), .light, FixedChoices.imprintHapticLight),

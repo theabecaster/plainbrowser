@@ -2909,6 +2909,9 @@ final class AddressPill: UIView {
     /// open field and the resting pill (`setMorphScale`).
     private var morphShare: CGSize?
     private var morphAnimator: UIViewPropertyAnimator?
+    /// The name UIKit gave that animation of the glass's size: "bounds.size", or a numbered one while
+    /// the glass still moves for something else (the bar's new shape).
+    private var morphKey: String?
     private var glassStandsAway = false
     /// The glass is on its way (`playMorph`).
     var playsMorph: Bool { morphAnimator?.state == .active }
@@ -3013,13 +3016,15 @@ final class AddressPill: UIView {
         UIView.performWithoutAnimation { setMorphScale(x: from.width, y: from.height, restWidth: restWidth, landing: true) }
         let animator = UIViewPropertyAnimator(duration: 0, timingParameters: spring)
         animator.addAnimations { self.setMorphScale(x: to.width, y: to.height, restWidth: restWidth, landing: true, animated: true) }
+        let others = Set(glass.layer.animationKeys() ?? [])
         animator.startAnimation(afterDelay: delay)
         morphAnimator = animator
+        morphKey = glass.layer.animationKeys()?.first { $0.hasPrefix("bounds.size") && !others.contains($0) }
     }
 
     /// The glass's animation as UIKit made it (`playMorph`), and its layer: when it starts.
     var glassMotion: (CAAnimation, CALayer)? {
-        guard playsMorph, let motion = glass.layer.animation(forKey: "bounds.size") else { return nil }
+        guard playsMorph, let morphKey, let motion = glass.layer.animation(forKey: morphKey) else { return nil }
         return (motion, glass.layer)
     }
     /// When that animation began, in media time: 0 until it is committed, nil without one.
@@ -3031,6 +3036,7 @@ final class AddressPill: UIView {
     func endMorph() {
         guard let animator = morphAnimator else { return }
         morphAnimator = nil
+        morphKey = nil
         guard animator.state == .active else { return }
         animator.stopAnimation(true)
         // It stands where it was seen: the next size is set even where it is the one asked for last.

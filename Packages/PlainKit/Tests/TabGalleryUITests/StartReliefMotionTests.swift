@@ -43,10 +43,9 @@ import Testing
         for part in Motion.Part.allCases {
             #expect(Motion.Leg(part, up: true, from: 0, start: 0).ends <= 0.45)
             #expect(Motion.Leg(part, up: false, from: 1, start: 0).ends <= 0.125)
-            let made = Motion.Leg(part, up: true, from: 0, start: 0, pace: Motion.making).ends
-            #expect(made <= 0.8)
+            // A new tab's is whole before its sheet comes.
+            #expect(Motion.Leg(part, up: true, from: 0, start: 0).ends < FixedChoices.newTabSheetDelay)
         }
-        #expect((0.6...0.8).contains(Motion.Leg(.captions, up: true, from: 0, start: 0, pace: Motion.making).ends))
     }
 
     @Test func theTapsAreOnTheMotionsOwnMoments() {
@@ -70,12 +69,12 @@ import Testing
         }
     }
 
-    /// A new tab: made slowly, and bound for the sheet before it is all there. One way, no jump, and
+    /// A new tab: made, and bound for the sheet from the start. One way, no jump, and
     /// its points say the same as the way itself.
     @Test func aPartIsMadeAndThenGoesUnderWithNoJump() {
         for part in Motion.Part.allCases {
             var way = Motion.Way(resting: 0)
-            way.turn(part, up: true, at: 10, now: 10, pace: Motion.making)
+            way.turn(part, up: true, at: 10, now: 10)
             way.turn(part, up: false, at: 10.5, now: 10)
             #expect(way.stretches.count == 3 || way.stretches.count == 2)
             #expect(way.leg.to == 0)
@@ -96,7 +95,7 @@ import Testing
     /// A key at 0.2 s: the sheet that was to come at 0.5 s comes now, and what was planned is off.
     @Test func aKeyBringsTheSheetFromWhereThePartsAre() {
         var way = Motion.Way(resting: 0)
-        way.turn(.mark, up: true, at: 10, now: 10, pace: Motion.making)
+        way.turn(.mark, up: true, at: 10, now: 10)
         way.turn(.mark, up: false, at: 10.5, now: 10)
         let there = way.share(at: 10.2)
         way.turn(.mark, up: false, at: 10.2, now: 10.2)
@@ -107,10 +106,10 @@ import Testing
     }
 
     @Test func aNewTabIsFeltAsItsMarkAndItsLastShapeComeUp() throws {
-        let mark = try #require(Motion.felt(on: .init(.mark, up: true, from: 0, start: 0, pace: Motion.making)))
-        let last = try #require(Motion.felt(on: .init(.shortcuts, up: true, from: 0, start: 0, pace: Motion.making)))
-        #expect(abs(mark - 0.256) < 0.001)
-        #expect(abs(last - 0.464) < 0.001)
+        let mark = try #require(Motion.felt(on: .init(.mark, up: true, from: 0, start: 0)))
+        let last = try #require(Motion.felt(on: .init(.shortcuts, up: true, from: 0, start: 0)))
+        #expect(abs(mark - 0.160) < 0.001)
+        #expect(abs(last - 0.290) < 0.001)
         #expect(last < FixedChoices.newTabSheetDelay)
         #expect(Motion.felt(on: .init(.shortcuts, up: true, from: 0.9, start: 0)) == nil, "past it already")
         #expect(abs((Motion.felt(on: .init(.shortcuts, up: false, from: 1, start: 0)) ?? 0) - Motion.goingFelt) < 1e-9)

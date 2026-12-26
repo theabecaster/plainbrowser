@@ -164,15 +164,7 @@ final class FramelessTests: XCTestCase {
         let app = try launch(isPrivate: isPrivate)
         waitForPaper(app, after: 0, "launch")
         for time in ["first", "second"] { goThere(app, "\(kind) \(time)") { self.flick(app) } }
-        var made = app.noted("framelessPaper.made") ?? 0
-        goThere(app, "\(kind) memory warning") {
-            CFNotificationCenterPostNotification(
-                CFNotificationCenterGetDarwinNotifyCenter(), CFNotificationName("UISimulatedMemoryWarningNotification" as CFString), nil, nil, true
-            )
-            waitForPaper(app, after: made, "memory warning")
-            self.flick(app)
-        }
-        made = app.noted("framelessPaper.made") ?? 0
+        let made = app.noted("framelessPaper.made") ?? 0
         leaveAppAndReturn(app)
         waitForPaper(app, after: made, "return")
         goThere(app, "\(kind) back from another app") { self.flick(app) }

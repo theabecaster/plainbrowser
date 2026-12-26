@@ -20,7 +20,8 @@ extension WebViewPool {
             return isBack()
         }
         let mode = slot.contentMode
-        guard !(modeChecks.panesChanging && mode.readsPlace && !mode.placeUnheld && mode.placeChange == modeChecks.changeID) else {
+        // From the change's first notice on: the window's new size may be announced later.
+        guard !(modeChecks.changeOpen && mode.readsPlace && !mode.placeUnheld && mode.placeChange == modeChecks.changeID) else {
             return isBack()
         }
         // The shell tells the pool of this change too: nothing else holds the page's place meanwhile.
@@ -36,6 +37,7 @@ extension WebViewPool {
             isBack()
         }
         // A page too busy to answer is left where it is.
+        let asked = ContinuousClock.now
         let limit = (wait ?? 0) + FixedChoices.framelessPageWait
         DispatchQueue.main.asyncAfter(deadline: .now() + limit) { isBack() }
         let top = Double(webView.obscuredContentInsets.top / max(webView.scrollView.zoomScale, 0.01))
@@ -44,16 +46,18 @@ extension WebViewPool {
         ) { [weak webView] result in
             guard let webView, isCurrent(), webView.url == url, let answer = (try? result.get()) as? [String: Any],
                   !webView.scrollView.isTracking, !webView.scrollView.isDecelerating else { return isBack() }
+            // What is left of it when the page answers, counted on in the page's own time from its answer.
+            let left = limit - (ContinuousClock.now - asked) / .seconds(1)
             let putBack = { @MainActor [weak webView] in
                 guard let webView, isCurrent() else { return isBack() }
                 // The same lines at the same height on screen. The page counts from under what covers its top, and
                 // that may have changed too: the Duo's outer screen has no status items over the page beside its column.
                 let now = Double(webView.obscuredContentInsets.top / max(webView.scrollView.zoomScale, 0.01))
-                var arguments = ContentModeProbe(answer).restoreArguments(top: top + (top - now))
+                var arguments = ContentModeProbe(answer).restoreArguments(top: top)
                 arguments["shift"] = top - now
                 arguments["time"] = answer["time"]
                 arguments["scrolled"] = answer["scrolled"]
-                arguments["limit"] = limit * 1000
+                arguments["left"] = left * 1000
                 webView.callAsyncJavaScript(Self.readingPlaceBack, arguments: arguments, in: nil, in: UserScripts.world) { _ in isBack() }
             }
             guard let wait else { return putBack() }
@@ -99,10 +103,9 @@ extension WebViewPool {
         const move = () => { reading.moved = true; };
         reading.stop = () => { move(); for (const kind of kinds) removeEventListener(kind, move, { capture: true }); };
         for (const kind of kinds) addEventListener(kind, move, { capture: true, passive: true });
-        // The line a fold would hold. Zoomed in, or without text there, the share of the element stands for it.
+        // The line a fold would hold, or the part of a picture. Zoomed in, the share of the element stands for it.
         try {
-          const line = Math.abs((visualViewport ? visualViewport.scale : 1) - 1) < 0.01 ? findLine() : null;
-          if (line && line.offset !== undefined) reading.line = line;
+          if (Math.abs((visualViewport ? visualViewport.scale : 1) - 1) < 0.01) reading.line = findLine();
         } catch (e) {}
         globalThis.plainReading = reading;
         return { anchor, fraction: range > 0 ? scrollY / range : 0, scrolled: scrollY > 0, time: reading.time };
@@ -129,11 +132,14 @@ extension WebViewPool {
         for (let frame = 0; frame < 12 && !reading.moved && innerWidth === reading.width; frame++) {
           await new Promise((done) => requestAnimationFrame(done));
         }
-        if (scrolled && !reading.moved && performance.now() - time < limit && (innerWidth !== reading.width || innerHeight !== reading.height)) {
+        if (scrolled && !reading.moved && (innerWidth !== reading.width || innerHeight !== reading.height)) {
           const line = reading.line, top = line ? lineTop(line) : null;
-          const y = top === null ? goal()
-            : Math.min(Math.max(0, scrollY + top - line.top - shift), Math.max(0, scroller.scrollHeight - innerHeight));
-          scrollTo(Math.min(reading.x, Math.max(0, scroller.scrollWidth - innerWidth)), y);
+          const y = (top === null ? aim() : scrollY + top - line.top) - shift;
+          const place = {
+            left: Math.min(reading.x, Math.max(0, scroller.scrollWidth - innerWidth)),
+            top: Math.min(Math.max(0, y), Math.max(0, scroller.scrollHeight - innerHeight)), behavior: 'instant'
+          };
+          if (performance.now() - time < left) scrollTo(place);
         }
         reading.stop();
         await frames();

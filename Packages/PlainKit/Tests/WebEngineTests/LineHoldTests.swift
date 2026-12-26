@@ -21,6 +21,11 @@ struct LineHoldTests {
         case "/columns": "html{scroll-behavior:smooth}@media(min-width:700px){nav{float:left;width:220px;height:900px}main{margin-left:270px;font-size:19px}}"
         default: ""
         }
+        if request.path == "/pictures" {
+            let picture = "<img width=1200 height=700 src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1200' height='700'/%3E\">"
+            return .html("<!doctype html><meta name=viewport content='width=device-width'><style>body{margin:0}img{display:block;width:100%;height:auto}</style>"
+                + "<main>\(String(repeating: picture, count: 60))</main>")
+        }
         let paragraphs = (1...60).map {
             "<p>Para \($0). " + String(repeating: "The text sets the pace and the margins give it <a href='#'>room</a> to breathe. ", count: 2 + $0 % 5) + "</p>"
         }
@@ -260,11 +265,12 @@ struct LineHoldTests {
 
     /// A change of the window's size that is under way keeps its hold: frameless's own change in the middle of it
     /// starts nothing.
-    @Test func aWindowsChangeKeepsItsHoldFromFrameless() async throws {
+    @Test(arguments: [true, false])
+    func aWindowsChangeKeepsItsHoldFromFrameless(_ isAnnounced: Bool) async throws {
         let (harness, tab, webView) = try await open("/text", scrolledTo: 3210)
         defer { harness.cleanUp() }
         let before = try await markLine(harness, tab)
-        harness.pool.panesWillChange()
+        if isAnnounced { harness.pool.panesWillChange() } else { harness.pool.panesMayChange() }
         var isBack = false
         harness.pool.keepReadingPlace(of: tab) { isBack = true }
         #expect(isBack, "at once")
@@ -272,6 +278,33 @@ struct LineHoldTests {
         try await fold(harness, tab, to: Self.inner)
         #expect(try await isHeld(webView))
         #expect(abs(try await lineTop(harness, tab) - before) <= 3)
+        harness.pool.keepReadingPlace(of: tab) {}
+        #expect(harness.pool.slot(for: tab)?.contentMode.framelessKeepsPlace == true, "the change is over")
+    }
+
+    /// A picture at the page's top, or text whose letter is gone, keeps its height on the screen too, also where
+    /// an inset comes that was not there.
+    @Test(arguments: ["/pictures", "/text"])
+    func framelessKeepsWhatHasNoLetter(_ path: String) async throws {
+        let (harness, tab, _) = try await open(path, scrolledTo: 3210)
+        defer { harness.cleanUp() }
+        // The share of the element at the page's top edge, and where that is now. New nodes: the letter is gone.
+        _ = try await harness.evaluate("""
+            window.all = () => [...document.querySelectorAll('main > *')];
+            scrollTo({ top: scrollY + all()[20].getBoundingClientRect().top + 40, behavior: 'instant' });
+            window.share = (() => { const rect = all()[20].getBoundingClientRect(); return (1 - rect.top) / rect.height; })();
+            if ('\(path)' === '/text') addEventListener('resize', () => { const main = document.querySelector('main'); main.innerHTML = main.innerHTML; }, { once: true }); 1
+            """, in: tab)
+        var isBack = false
+        harness.pool.keepReadingPlace(of: tab) { isBack = true }
+        let insets = UIEdgeInsets(top: 82, left: 0, bottom: 0, right: 0)
+        harness.pool.setInsets(for: tab, obscured: insets, minimumViewport: insets, maximumViewport: UIEdgeInsets(top: 83, left: 0, bottom: 0, right: 0))
+        harness.container.frame.size.width = 466
+        harness.container.layoutIfNeeded()
+        try await waitUntil("back in place") { isBack }
+        let after = try #require(try await harness.evaluate("(() => { const rect = all()[20].getBoundingClientRect(); return rect.top + rect.height * share - 1; })()", in: tab) as? Double)
+        report("frameless \(path): at \(after + 82) on the screen, was 0")
+        #expect(abs(after + 82) <= 3)
     }
 
     /// A page that does not answer, or that goes away, does not keep the next change from its hold.

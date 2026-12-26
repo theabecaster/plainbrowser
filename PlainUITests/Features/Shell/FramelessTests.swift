@@ -970,7 +970,7 @@ final class FramelessTests: XCTestCase {
     func testFoldingStaysFrameless() throws {
         try skipUnlessFolded()
         let app = try launch()
-        staysThroughAnotherBar(app, toCompact: { self.fold(app, "Closed") }, toWide: { self.fold(app, "Open") })
+        try staysThroughAnotherBar(app, toCompact: { self.fold(app, "Closed") }, toWide: { self.fold(app, "Open") })
     }
 
     /// The same for an iPad window made narrow and wide again.
@@ -980,7 +980,7 @@ final class FramelessTests: XCTestCase {
         let app = try launch()
         addTeardownBlock { @MainActor in self.widenWindow(of: app) }
         // Its lines wrap again at every width on the way: the page drifts, and the paragraph stays on screen.
-        staysThroughAnotherBar(app, within: 300, toCompact: { self.narrowWindow(of: app) }, toWide: { self.widenWindow(of: app) })
+        try staysThroughAnotherBar(app, within: 300, toCompact: { self.narrowWindow(of: app) }, toWide: { self.widenWindow(of: app) })
     }
 
     /// A page that changes between its desktop and its mobile site reloads under its own picture: until that is
@@ -994,24 +994,22 @@ final class FramelessTests: XCTestCase {
         }, "the page has the site for its width")
     }
 
-    private func staysThroughAnotherBar(_ app: XCUIApplication, within points: CGFloat = 20, toCompact: @escaping () -> Void, toWide: @escaping () -> Void) {
+    private func staysThroughAnotherBar(_ app: XCUIApplication, within points: CGFloat = 20, toCompact: @escaping () -> Void, toWide: @escaping () -> Void) throws {
         // It stands at a fixed distance under the page's top edge.
         let mark = app.webViews.links["Elsewhere"].firstMatch
         enter(app)
         pause(3)
         for (name, change) in [("compact", toCompact), ("wide", toWide), ("compact-again", toCompact)] {
-            let window = app.windows.firstMatch, top = window.frame.minY, before = readingLine(app, below: top + 40), markBefore = mark.frame.minY
+            let window = app.windows.firstMatch, top = window.frame.minY, before = try XCTUnwrap(readingLine(app, below: top + 40)), markBefore = mark.frame.minY
             let hint = app.staticTexts["Tap the bottom edge to show controls"].firstMatch, hadHint = hint.exists
             change()
             waitForTheSwitch(app)
             shot(name)
             XCTAssertFalse(barShows(app), "\(name): no bar comes back")
-            if let before {
-                // Under the page's own edge, as with the bars: the Duo's outer screen covers 82 points of the page's top.
-                let y = line(before.label, in: app).frame.minY, markAfter = mark.frame.minY
-                print("FRAMELESS \(name): \(before.label.prefix(12)) from \(before.y - top) to \(y - window.frame.minY) in \(window.frame.size), the page's edge moved \(markAfter - window.frame.minY - markBefore + top)")
-                XCTAssertEqual(y - markAfter, before.y - markBefore, accuracy: points, "\(name): the same paragraph at the top")
-            }
+            // Under the page's own edge, as with the bars: the Duo's outer screen covers 82 points of the page's top.
+            let y = line(before.label, in: app).frame.minY, markAfter = mark.frame.minY
+            print("FRAMELESS \(name): \(before.label.prefix(12)) from \(before.y - top) to \(y - window.frame.minY) in \(window.frame.size), the page's edge moved \(markAfter - window.frame.minY - markBefore + top)")
+            XCTAssertEqual(y - markAfter, before.y - markBefore, accuracy: points, "\(name): the same paragraph at the top")
             XCTAssertEqual(hint.exists, hadHint, "\(name): the hint")
             if hadHint {
                 XCTAssertTrue(window.frame.insetBy(dx: 0, dy: 20).contains(hint.frame), "\(name): \(hint.frame)")

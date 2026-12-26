@@ -21847,8 +21847,8 @@ default-browser offer when Plain is the default".
   under the page's top edge, which moves with the controls: `WebViewPool.keepReadingPlace` does that one,
   and the hold does not start. A fold, a turn or a resize that comes meanwhile takes over with the hold.
   It keeps the same letter as the hold (`ContentModeScripts.lineSource`). It kept the share of the
-  paragraph before, up to 35 points off on the Duo's outer screen; that is left for a page zoomed in or
-  without text at its top.
+  paragraph before, up to 35 points off on the Duo's outer screen; that is left for a page zoomed in,
+  or one that has replaced the text meanwhile.
 - **The bar can go first.** A closing Duo can lose its top bar a moment before the window has its new size.
   The insets that follow move the page's top edge (0 to 82 points while frameless), so the shell tells the
   pool of a top bar that comes or goes too (`notePaneSizes`), and the line is read before that.

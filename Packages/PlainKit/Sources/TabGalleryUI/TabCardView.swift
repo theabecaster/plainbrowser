@@ -39,7 +39,10 @@ final class TabCardView: UIView {
     /// The site the card shows (its host), for the icon's letter until the icon arrives
     /// (`setFavicon`).
     private var siteHostName: String?
-    private let privateIcon = UIImageView(image: UIImage(glyph: .privateMark))
+    /// Drawn in its own colour, not as a tint: under Increase Contrast the tint came out blue.
+    private let privateIcon = UIImageView(
+        image: UIImage(glyph: .privateMark)?.withTintColor(Palette.privateAccent, renderingMode: .alwaysOriginal)
+    )
     private let titleLabel = UILabel()
     /// The title row's text when the title doesn't fit (`ShortTitleBinding`).
     private lazy var titleBinding = ShortTitleBinding(label: titleLabel)
@@ -123,7 +126,6 @@ final class TabCardView: UIView {
         headerContent.addSubview(faviconView)
 
         privateIcon.contentMode = .scaleAspectFit
-        privateIcon.tintColor = Palette.privateAccent
         privateIcon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .footnote)
         headerContent.addSubview(privateIcon)
 

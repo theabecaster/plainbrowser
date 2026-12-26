@@ -20,13 +20,15 @@ extension WebViewPool {
             return isBack()
         }
         let mode = slot.contentMode
-        // From the change's first notice on: the window's new size may be announced later.
-        guard !(modeChecks.changeOpen && mode.readsPlace && !mode.placeUnheld && mode.placeChange == modeChecks.changeID) else {
+        guard !(modeChecks.panesChanging && mode.readsPlace && !mode.placeUnheld && mode.placeChange == modeChecks.changeID) else {
             return isBack()
         }
         // The shell tells the pool of this change too: nothing else holds the page's place meanwhile.
         slot.contentMode.framelessPlaceToken += 1
         slot.contentMode.framelessKeepsPlace = true
+        // The first notice of a change can be frameless's own, or the window's before its new size is announced.
+        // This one goes on; once announced, the window's takes the place over.
+        slot.contentMode.placeUnheld = true
         let token = slot.contentMode.framelessPlaceToken
         let isCurrent = { @MainActor [weak slot] in slot?.contentMode.framelessPlaceToken == token }
         var isOver = false

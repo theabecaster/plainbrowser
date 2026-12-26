@@ -216,12 +216,14 @@ struct LineHoldTests {
     }
 
     /// Frameless puts the page back after its own change of width: the line it read is back at its height on the
-    /// screen, wherever in its paragraph it stands.
-    @Test func framelessKeepsTheLineToo() async throws {
+    /// screen, wherever in its paragraph it stands. The shell can tell the pool of that change first.
+    @Test(arguments: [false, true])
+    func framelessKeepsTheLineToo(_ isNoticedFirst: Bool) async throws {
         let (harness, tab, webView) = try await open("/text", scrolledTo: 3210)
         defer { harness.cleanUp() }
         for width in [466.0, 382, 466, 382] {
             let before = try await markLine(harness, tab)
+            if isNoticedFirst { harness.pool.panesMayChange() }
             var isBack = false
             harness.pool.keepReadingPlace(of: tab) { isBack = true }
             let insets = UIEdgeInsets(top: width == 466 ? 30 : 0, left: 0, bottom: 0, right: 0)
@@ -264,7 +266,7 @@ struct LineHoldTests {
     }
 
     /// A change of the window's size that is under way keeps its hold: frameless's own change in the middle of it
-    /// starts nothing.
+    /// starts nothing. Noticed and not announced yet, it takes the place over from frameless.
     @Test(arguments: [true, false])
     func aWindowsChangeKeepsItsHoldFromFrameless(_ isAnnounced: Bool) async throws {
         let (harness, tab, webView) = try await open("/text", scrolledTo: 3210)
@@ -273,13 +275,12 @@ struct LineHoldTests {
         if isAnnounced { harness.pool.panesWillChange() } else { harness.pool.panesMayChange() }
         var isBack = false
         harness.pool.keepReadingPlace(of: tab) { isBack = true }
-        #expect(isBack, "at once")
-        #expect(harness.pool.slot(for: tab)?.contentMode.framelessKeepsPlace == false)
+        #expect(isBack == isAnnounced, "at once, where the new size is announced")
+        #expect(harness.pool.slot(for: tab)?.contentMode.framelessKeepsPlace == !isAnnounced)
         try await fold(harness, tab, to: Self.inner)
         #expect(try await isHeld(webView))
         #expect(abs(try await lineTop(harness, tab) - before) <= 3)
-        harness.pool.keepReadingPlace(of: tab) {}
-        #expect(harness.pool.slot(for: tab)?.contentMode.framelessKeepsPlace == true, "the change is over")
+        #expect(isBack)
     }
 
     /// A picture at the page's top, or text whose letter is gone, keeps its height on the screen too, also where

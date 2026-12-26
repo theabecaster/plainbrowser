@@ -16214,6 +16214,18 @@
      "text": "On an iPad held sideways, the address is back in the middle and the bar stays clear of the window buttons."
     }
    ]
+  },
+  {
+   "build": 2612252039,
+   "order": 2612252039,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "about-plain",
+     "text": "The line you are reading stays in place when you fold or unfold your iPhone, or turn your iPhone or iPad."
+    }
+   ]
   }
  ]
 }

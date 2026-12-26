@@ -33,6 +33,7 @@ nonisolated class PaperLinkRenderer: NSObject, CAMetalDisplayLinkDelegate, @unch
     private let frameRates: CAFrameRateRange
     private let recorded = Mutex(Record())
     private let wanted = Atomic(true)
+    private let started = Atomic(false)
     /// Held to stop, and to send a frame off: none is sent after `stop`.
     private let sending = Mutex(())
     private let loop = Mutex<CFRunLoop?>(nil)
@@ -65,7 +66,7 @@ nonisolated class PaperLinkRenderer: NSObject, CAMetalDisplayLinkDelegate, @unch
     func recordAgain() { recorded.withLock { $0 = Record() } }
 
     func start() {
-        guard wanted.load(ordering: .relaxed) else { return }
+        guard wanted.load(ordering: .relaxed), !started.exchange(true, ordering: .relaxed) else { return }
         let thread = Thread { [self] in run() }
         thread.name = name
         thread.qualityOfService = .userInteractive
@@ -85,6 +86,8 @@ nonisolated class PaperLinkRenderer: NSObject, CAMetalDisplayLinkDelegate, @unch
 
     private func run() {
         loop.withLock { $0 = CFRunLoopGetCurrent() }
+        // Stopped before the thread began.
+        guard wanted.load(ordering: .relaxed) else { return loop.withLock { $0 = nil } }
         let link = makeLink()
         while wanted.load(ordering: .relaxed) {
             _ = RunLoop.current.run(mode: .default, before: .distantFuture)

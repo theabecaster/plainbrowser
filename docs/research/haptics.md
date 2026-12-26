@@ -766,6 +766,7 @@ merged. Where the code had moved on:
   is none: every key command goes through `performShortcut`, `sidePaneKeyCommands` or the search
   field's Escape, already silent).
 - **Left for the private-mode lane, done there (2026-11-28, docs/research/private-mode-edges.md):**
+  (superseded 2026-12-26: every change of mode is ink, felt twice; docs/ui-reference.md, "Haptics")
   the switcher's Private | Tabs keeps its tick (a segmented choice; the strip's and sidebar's
   switch is gone). New Private Tab from every entry (the "+" long press, the tabs menu, More, the
   start screen's Private Tab, a link's Open in Private Tab, ⇧⌘N), Leave Private, and the

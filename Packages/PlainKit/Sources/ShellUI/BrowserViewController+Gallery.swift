@@ -314,6 +314,7 @@ extension BrowserViewController: GalleryHost {
         let gallery = TabGalleryViewController(dataSource: tabs)
         gallery.shortTitles = session.shortTitles
         gallery.onLastTabClosed = { [weak self] in self?.galleryLastTabClosed() }
+        gallery.onPresent = { [weak self] in self?.dropModeCrossfades() }
         addChild(gallery)
         gallery.view.frame = view.bounds
         gallery.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]

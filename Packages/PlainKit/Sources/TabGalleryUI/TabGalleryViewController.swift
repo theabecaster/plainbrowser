@@ -276,6 +276,14 @@ public final class TabGalleryViewController: UIViewController {
         finishClosing()
     }
 
+    /// A sheet or a question comes up over the cards.
+    public var onPresent: (() -> Void)?
+
+    override public func present(_ viewController: UIViewController, animated: Bool, completion: (() -> Void)? = nil) {
+        onPresent?()
+        super.present(viewController, animated: animated, completion: completion)
+    }
+
     private func finishClosing() {
         for entry in Array(departing.values) { entry.card.finishFlight() }
     }

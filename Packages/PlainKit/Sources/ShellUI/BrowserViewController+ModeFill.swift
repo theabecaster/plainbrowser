@@ -51,7 +51,11 @@ extension BrowserViewController {
         modeFillUI.generation += 1
         modeFillUI.fieldFollows = fieldFollows || isEditingAddress
         modeFillUI.fills = false
-        guard tabsUI.isLaunchDone, let window = view.window, !isShowingGallery, !panes.view.isHidden, !isUnderPrivateShield else {
+        // The clock of a wide band this window has no more.
+        if modeFillUI.ink == nil, duo.topGeometry == nil { setClock(nil) }
+        // Into locked private nothing pours: unlocking has its own motion.
+        let locked = !showsPrivateMode && privateLock.isLocked
+        guard tabsUI.isLaunchDone, let window = view.window, !isShowingGallery, !panes.view.isHidden, !isUnderPrivateShield, !locked else {
             endModeFill()
             return nil
         }
@@ -131,7 +135,8 @@ extension BrowserViewController {
         guard let ink = modeFillUI.ink, !isUnderPrivateShield else { return endModeFill() }
         holdClock(toPrivate: toPrivate)
         ink.screenIsReady(ground: toPrivate ? pageGround() : nil, keepsPicture: !locks)
-        if toPrivate { turnClock(with: ink) }
+        // One not laid out yet has no start: it turns the clock as it gets one.
+        if toPrivate, ink.isUnderWay { turnClock(with: ink) }
     }
 
     // MARK: The change
@@ -198,7 +203,7 @@ extension BrowserViewController {
             guard let self, let ink, modeFillUI.ink === ink else { return }
             if isFelt { modeFillUI.haptics.play(with: ink, in: view) }
             // Which color it turns to is known with the new screen.
-            if !holds || !toPrivate { turnClock(with: ink) }
+            if !ink.holds { turnClock(with: ink) }
         }, finished: { [weak self, weak ink] in
             guard let self, let ink, modeFillUI.ink === ink else { return }
             endModeFill()
@@ -342,7 +347,10 @@ extension BrowserViewController {
         modeFillUI.ink = nil
         modeFillUI.haptics.cancel()
         ink?.removeFromSuperview()
-        if !isReplaced { tabsUI.start.isBare = false }
+        if !isReplaced {
+            tabsUI.start.isBare = false
+            modeFillUI.picturesPrivate = false
+        }
         if !isReplaced, heldClock || ink != nil { updateStatusBarForStart() }
         guard let ink else { return }
         if let interval = modeFillUI.interval {

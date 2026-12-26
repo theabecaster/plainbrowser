@@ -230,7 +230,7 @@ struct ModeFillTests {
                 return browser.modeFillUI.ink == nil
             }
             #expect(changes >= 1 && browser.preferredStatusBarStyle != left && !browser.modeFillUI.holdsClock)
-            #expect(at >= passes - 0.1, "with the surface, not with the tap")
+            #expect(at >= passes - 0.02, "with the surface, not with the tap")
         }
     }
 

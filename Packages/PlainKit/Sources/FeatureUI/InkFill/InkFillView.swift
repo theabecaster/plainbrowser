@@ -27,8 +27,10 @@ public final class InkFillView: UIView {
     /// The one the screen shows.
     private var onScreen: InkFill.Move?
     private var isWaiting = false
+    /// It has its start: `start` and the times read from it hold.
+    public var isUnderWay: Bool { onScreen != nil && !isWaiting }
     /// Started before the new mode is on the screen under it (`screenIsReady`), which is hidden whole until then.
-    private var holds = false
+    public private(set) var holds = false
     /// Media time it was there; only of a change that held.
     private var ready: CFTimeInterval?
     private var renderer: InkFillRenderer?
@@ -151,7 +153,10 @@ public final class InkFillView: UIView {
     /// The new mode is on the screen under a change that `holds`. `keepsPicture`: false where the screen left
     /// may not be shown after all.
     public func screenIsReady(ground: UIView? = nil, keepsPicture: Bool = true) {
-        guard holds, superview != nil else { return }
+        guard holds, superview != nil else {
+            ground?.removeFromSuperview()
+            return
+        }
         holds = false
         self.ground = ground
         if !keepsPicture {
@@ -174,6 +179,8 @@ public final class InkFillView: UIView {
 
     /// Nothing of the surface is in the window: before its first frame, or as good as over.
     private func leave() -> Bool {
+        ground?.removeFromSuperview()
+        ground = nil
         removeFromSuperview()
         return false
     }

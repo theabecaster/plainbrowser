@@ -132,6 +132,8 @@ extension BrowserViewController {
             step = ProfileStep(from: galleryTabs.shownProfile, to: profile, isForward: to > from)
         }
         galleryTabs.setShowingProfile(profile)
+        // One motion at a time: ink still on its way ends where the cards turn.
+        if step != nil { dropModeCrossfades() }
         tabsUI.gallery?.showList(tick: tick, turning: step)
     }
 

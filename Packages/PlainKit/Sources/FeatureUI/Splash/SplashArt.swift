@@ -100,7 +100,7 @@ nonisolated struct SplashArt: Sendable {
     /// neighbouring pixels still differ by less than one 8-bit step.
     static let fieldSize = 256
     /// Bumped whenever the bitmap recipe changes so cached bitmaps regenerate cleanly.
-    static let cacheRecipeVersion: UInt32 = 1
+    static let cacheRecipeVersion: UInt32 = 2
 
     static func draw(
         theme: SplashTheme,
@@ -263,11 +263,11 @@ nonisolated struct SplashArt: Sendable {
 
     // MARK: View
 
-    /// The part of the canvas the dawn is drawn in: the window and its overscan, cut at the
-    /// crease, past which the ring's paper is folded away and the field shows.
+    /// The part of the canvas the dawn is drawn in: the window and its overscan, cut
+    /// where the ring's paper can bend: past the crease it is folded away and the field shows.
     static func viewClip() -> CGPath {
         let c = StemGeometry.center, r = StemGeometry.inner + SplashLayout.viewOverscan
-        let side = StemGeometry.polygon(SplashGeometry.side(of: StemGeometry.creaseDistance, outward: false))
+        let side = StemGeometry.polygon(SplashGeometry.side(of: SplashFold.bendsFrom, outward: false))
         return CGPath(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r), transform: nil).intersection(side)
     }
 

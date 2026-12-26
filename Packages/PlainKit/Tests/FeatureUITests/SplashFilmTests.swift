@@ -246,6 +246,18 @@ enum SplashFilm {
             }
             #expect(Double(sum) / Double(count) < 4, "step \(step): \(Double(sum) / Double(count))")
             #expect(Double(far) / Double(count) < 0.02, "step \(step): \(far) of \(count)")
+            // The corner's shadow on the ring beside it, where the paper is up (its red: the underside has all of its own).
+            guard step == 7.3 else { continue }
+            func shadow(_ frame: SplashFilm.Frame) -> Int {
+                var least = 255
+                for along in stride(from: CGFloat(150), through: 205, by: 2) {
+                    for across in stride(from: CGFloat(150), through: 200, by: 2) where (222...290).contains(hypot(along, across)) {
+                        least = min(least, Self.pixel(along, across, in: frame).x)
+                    }
+                }
+                return least
+            }
+            #expect(shadow(a) < 246 && abs(shadow(a) - shadow(b)) < 14, "\(shadow(a)) \(shadow(b))")
         }
     }
     #endif

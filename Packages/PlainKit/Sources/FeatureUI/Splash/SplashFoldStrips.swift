@@ -114,7 +114,8 @@ import simd
         around.fillRule = .evenOdd
         window.path = circle
         window.fillColor = CGColor(gray: 0, alpha: CGFloat(SplashFold.castOverWindow))
-        mask.frame = near
+        mask.bounds = near
+        mask.position = CGPoint(x: near.midX, y: near.midY)
         for layer in [around, window] { layer.contentsScale = 1 / pixel }
         mask.addSublayer(around)
         mask.addSublayer(window)

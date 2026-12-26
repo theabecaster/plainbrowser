@@ -169,6 +169,32 @@ ends there and gets the second try. A 60 s wait on Plain is never touched: it is
 otherwise (`-PlainIdleProbe`, docs/development.md). The line above the "App animations complete
 notification not received" in the log names the app that was waited for.
 
+## "Observation tracking feedback loop detected"
+
+UIKit prints this thousands of times in the iOS package tests (about 7,000 in `ShellUITests`). It
+is not a loop in Plain, and nothing works around it in the tests. Measured on iOS 27.2 simulators,
+2026-12-25 and 26:
+
+- UIKit tracks the `@Observable` values a view or controller reads in its layout methods. After 42
+  invalidations of one object it prints the message **and stops calling that object's layout when a
+  value changes**. Waiting, a new layout pass, or leaving the window did not bring it back. Apple's
+  documentation states no limit.
+- In the package tests the count never went down, even at one change a second, and it stayed with
+  the memory address: a new object at the address of a stopped one printed the message at its first
+  layout. That is why it names views just created. Why the count behaves differently there than in
+  the app is not known. A package test must not rely on a value change alone to lay out a view.
+- In the app, Debug and Release, 70 changes 50 ms to 1 s apart were all followed, also after the
+  background. Only a burst did it: 42 rounds of change and forced layout in one turn of the run
+  loop, and then the view stayed stopped.
+- No screen came near it: at most 8 changes in one turn, in the browser's root controller
+  (`TabStore.windows`), with up to 60 tabs asked for at launch, 70 tab switches, 100 switcher
+  toggles, scrolling, search and a chat, on iPhone 17 and iPad mini. The open Duo was not measured.
+
+So the message in a run of **the app** is a real bug: some view no longer follows its data. The
+usual cause is a layout method that changes a value it, or another view's layout, reads. Set the
+view from one observation outside layout instead (`TabObservation`, `MessagesObservation.track`),
+which has no such limit.
+
 ## The feature map
 
 `PlainUITests/features.json`: `feature: {about, paths, classes}`. Paths are globs (`*` inside a

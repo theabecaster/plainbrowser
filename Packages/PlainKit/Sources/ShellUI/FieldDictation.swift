@@ -406,8 +406,8 @@ final class FieldDictation {
     nonisolated private struct NoInput: Error {}
 
     /// Dictation's hold on the audio session: how the session was set before, to put it back. Left
-    /// on record, the intro's music takes the session for someone else's and stays silent until
-    /// Plain starts again (`SoundtrackPlayer.takeSession`).
+    /// on record, an intro's music stays silent: it takes that for dictation still going
+    /// (`SoundtrackPlayer.isRecording`).
     nonisolated struct SessionLoan {
         private let category: AVAudioSession.Category
         private let mode: AVAudioSession.Mode

@@ -2896,7 +2896,8 @@ extension WebViewPool {
             // no frame's script reports the playing elements (a player outside the document).
             let scriptsSeePlaying = frameMedia.values.contains { $0.playing }
             let audible = frameMedia.values.contains { $0.audible } || (media == .playing && !scriptsSeePlaying)
-            // The session is the page's from here: the intro's music, if any is still ringing, goes.
+            // The session is the page's while it is heard: the intro's music, if any, goes.
+            PageAudio.setHeard(audible, by: tab.id)
             if audible, !tab.isPlayingAudibly { NotificationCenter.default.post(name: PageAudio.began, object: nil) }
             tab.set(\.isPlayingAudibly, audible)
             tab.set(\.isInPictureInPicture, frameMedia.values.contains { $0.pictureInPicture })

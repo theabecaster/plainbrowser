@@ -518,7 +518,7 @@ public final class IntroViewController: UIViewController {
     /// sun rises beside them, not under them. 0 where there is no glyph (the sun was always clear
     /// of Skip alone) and in a right-to-left layout (they are on the left).
     private var trailingControls: CGFloat {
-        let shown = HapticCompanion.shared.isAvailable || Soundtrack.shared.canChooseMusic
+        let shown = Soundtrack.shared.sound.button != .hidden
         // On wide screens they are on the paper over the words, not in the window.
         guard shown, !model.mode.isWide, view.effectiveUserInterfaceLayoutDirection == .leftToRight else { return 0 }
         // Skip's inset and width (which grows with the text size), then the glyph's target. An

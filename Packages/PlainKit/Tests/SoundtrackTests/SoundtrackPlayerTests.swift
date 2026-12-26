@@ -1,16 +1,17 @@
+import BrowserCore
 import Foundation
 import os
 @testable import Soundtrack
 import Testing
 
-/// The player with the clock alone (the music off from the start: no engine, no sound), and what it
-/// tells a follower.
+/// The player with a stand-in for the session (the clock runs with no engine), and what it tells a
+/// follower.
 @Suite struct SoundtrackPlayerTests {
-    private func collect(_ messages: [SoundtrackPlayer.Message], directory: URL? = nil, until done: @escaping @Sendable (SoundtrackEvent) -> Bool) async throws -> [SoundtrackEvent] {
+    private func collect(_ messages: [SoundtrackPlayer.Message], directory: URL? = nil, standIn: SoundtrackPlayer.StandIn? = { (false, false) }, until done: @escaping @Sendable (SoundtrackEvent) -> Bool) async throws -> [SoundtrackEvent] {
         let hub = SoundtrackEventHub()
         let events = hub.stream()
         let (stream, continuation) = AsyncStream.makeStream(of: SoundtrackPlayer.Message.self)
-        let player = SoundtrackPlayer(directory: directory ?? SoundtrackScore.directory, silent: true, hub: hub, inbox: continuation) { _ in }
+        let player = SoundtrackPlayer(directory: directory ?? SoundtrackScore.directory, silent: true, standIn: standIn, hub: hub, inbox: continuation) { _ in }
         let running = Task { await player.run(stream) }
         for message in messages { continuation.yield(message) }
         // Bounded: a missing last event fails the test instead of hanging the suite.
@@ -25,6 +26,8 @@ import Testing
                 Issue.record("timed out after \(seen)")
                 break
             }
+            // What an intro sounds has its own tests (IntroSoundTests).
+            if case .sound = event { continue }
             seen.append(event)
             if done(event) { break }
         }
@@ -42,8 +45,7 @@ import Testing
     @Test func aFollowerGetsTheClockAndEveryTransitionWithNoSound() async throws {
         let before = HostClock.now
         let events = try await collect([
-            .event(.music(.off)),
-            .begin(run: 1, cue: .messages, pageAudio: false),
+            .begin(run: 1, cue: .messages),
             .event(.move(run: 1, cue: .passportHandle)),
             .event(.accent(run: 1, .stamp)),
             // Inside two beats of the first: the mix moves, no second figure.
@@ -56,7 +58,7 @@ import Testing
             Issue.record("the first event is not started")
             return
         }
-        #expect(timeline.generation == 1 && !timeline.hasAudio && timeline.bpm == 96 && timeline.loopBeats == 64)
+        #expect(timeline.generation == 1 && timeline.bpm == 96 && timeline.loopBeats == 64)
         #expect(timeline.beatZeroHostTime >= before)
         #expect(events[1] == .scene(generation: 1, scene: "messages", atBeat: 0))
 
@@ -101,8 +103,7 @@ import Testing
 
     @Test func aFadeEndsByItselfAndCancelsWhatWasWaiting() async throws {
         let events = try await collect([
-            .event(.music(.off)),
-            .begin(run: 1, cue: .update(slide: 0, of: 3), pageAudio: false),
+            .begin(run: 1, cue: .update(slide: 0, of: 3)),
             .event(.move(run: 1, cue: .update(slide: 1, of: 3))),
             .event(.end(run: 1, .fade)),
         ], until: isStopped)
@@ -114,47 +115,9 @@ import Testing
         #expect(events.last == .stopped(generation: 1, reason: .ended))
     }
 
-    @Test func aRunOverTheUsersAudioSaysNothing() async throws {
-        // A page's audio: no transport, so a follower hears nothing; the next run is heard.
-        let events = try await collect([
-            .event(.music(.off)),
-            .begin(run: 1, cue: .messages, pageAudio: true),
-            .event(.move(run: 1, cue: .passportHandle)),
-            .event(.end(run: 1, .resolve)),
-            .begin(run: 2, cue: .splash, pageAudio: false),
-            .event(.end(run: 2, .cut)),
-        ], until: isStopped)
-        #expect(events.count == 3)
-        #expect(events[1] == .scene(generation: 1, scene: "splash", atBeat: 0))
-        #expect(events[2] == .stopped(generation: 1, reason: .ended))
-    }
-
-    /// The manifest alone (the audio files missing): the clock still runs and an ending still ends.
-    @Test func withoutItsAudioFilesTheClockStillRunsAndEnds() async throws {
-        let source = try #require(SoundtrackScore.directory)
-        let folder = FileManager.default.temporaryDirectory.appending(path: "soundtrack-test-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
-        try FileManager.default.copyItem(at: source.appending(path: "score.json"), to: folder.appending(path: "score.json"))
-        // No VoiceOver here: the rules ask for sound, the files fail, the clock takes over.
-        let events = try await collect([
-            .begin(run: 1, cue: .splash, pageAudio: false),
-            .event(.move(run: 1, cue: .promise)),
-            .event(.end(run: 1, .fade)),
-        ], directory: folder, until: isStopped)
-        guard case let .started(timeline) = try #require(events.first) else {
-            Issue.record("no clock: \(events)")
-            return
-        }
-        #expect(!timeline.hasAudio)
-        #expect(events.contains(.ending(generation: timeline.generation, .fade)))
-        #expect(events.last == .stopped(generation: timeline.generation, reason: .ended))
-    }
-
     @Test func aCommandCutsARingingEnd() async throws {
         let events = try await collect([
-            .event(.music(.off)),
-            .begin(run: 1, cue: .splash, pageAudio: false),
+            .begin(run: 1, cue: .splash),
             .event(.end(run: 1, .resolve)),
             .event(.cutAll),
         ], until: isStopped)
@@ -162,22 +125,36 @@ import Testing
         #expect(events.last == .stopped(generation: 1, reason: .ended))
     }
 
-    /// No manifest at all: nothing runs, and an ending is still over (the next run is heard).
-    @Test func withNoManifestAnEndingStillEnds() async throws {
+    /// No manifest, or its audio files missing: silent for a failed engine, tried again, and the
+    /// run's end is over at once.
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true]) func withoutItsFilesARunIsSilentAndEnds(_ manifest: Bool) async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "soundtrack-empty-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
+        if manifest {
+            let source = try #require(SoundtrackScore.directory)
+            try FileManager.default.copyItem(at: source.appending(path: "score.json"), to: folder.appending(path: "score.json"))
+        }
         let hub = SoundtrackEventHub()
+        let events = hub.stream()
         let (stream, continuation) = AsyncStream.makeStream(of: SoundtrackPlayer.Message.self)
-        let states = OSAllocatedUnfairLock(initialState: [SoundtrackAudibility]())
-        let player = SoundtrackPlayer(directory: folder, silent: true, hub: hub, inbox: continuation) { state in states.withLock { $0.append(state) } }
+        let (states, state) = AsyncStream.makeStream(of: IntroSound.self)
+        let player = SoundtrackPlayer(directory: folder, silent: true, hub: hub, inbox: continuation) { state.yield(IntroSound.decide($0)) }
         let running = Task { await player.run(stream) }
-        continuation.yield(.begin(run: 1, cue: .splash, pageAudio: false))
+        continuation.yield(.begin(run: 1, cue: .splash))
+        // The first try and the one at the due look.
+        var tries = 0
+        for await event in events where event == .sound(IntroSound(reason: .failed)) {
+            tries += 1
+            if tries == 2 { break }
+        }
         continuation.yield(.event(.end(run: 1, .resolve)))
-        // Off by the ending itself, while the player still runs (ending the stream would cut).
-        for _ in 0 ..< 200 where states.withLock({ $0.last }) != .off { try await Task.sleep(for: .milliseconds(10)) }
-        #expect(states.withLock { $0 } == [.silent(.failed), .off])
         continuation.finish()
         await running.value
+        state.finish()
+        let seen = await states.reduce(into: [IntroSound]()) { $0.append($1) }
+        #expect(seen.contains { $0.reason == .failed } && seen.last?.reason == nil)
+        // The button never blinks for a try.
+        #expect(seen.allSatisfy { $0.button == .hidden }, "\(seen)")
     }
 }

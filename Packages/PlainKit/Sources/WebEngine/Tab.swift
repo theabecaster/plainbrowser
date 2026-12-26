@@ -447,6 +447,7 @@ public final class Tab: Identifiable {
     func resetMediaState() {
         set(\.isPlayingMedia, false)
         set(\.isPlayingAudibly, false)
+        PageAudio.setHeard(false, by: id)
         set(\.isInPictureInPicture, false)
         set(\.isFullscreen, false)
         set(\.isCapturingMedia, false)

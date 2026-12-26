@@ -241,34 +241,22 @@ Ring/Silent switch" (Apple QA1417); `AVAudioSession.isOutputMuted` (iOS 26) is t
 (intro-sound §6). The known workaround times a short system sound's completion: undocumented,
 breakable by any release, and it plays a sound to find out. Plain does not ship guesses.
 
-So the companion plays whenever the music's clock runs and the glyph is on:
+The music is heard whatever the switch says (`.playback`), so the companion needs to know nothing
+about it.
 
-- **Silent on:** the system mutes the `.ambient` soundtrack; the companion is the music.
-- **Silent off:** it plays along with the music it was made from: the owner's second option
-  ("something that complements the music so it can also be played along"), and the HIG's ideal
-  ("When visual, auditory, and tactile feedback are in harmony ... the user experience is more
-  coherent").
+**Felt with the music, or not at all.** What an intro sounds, feels and shows is one answer
+(`IntroSound`, intro-sound "One answer"). The companion gets it with the soundtrack's events
+(`sound`) and keeps no conditions of its own but a sheet or the keyboard over the step. What it does
+with each reason:
 
-`Soundtrack.silentSwitchOn` stays nil (§4.4, item 6).
-
-Since 2026-12-05 one glyph drives both the sound and the companion (intro-sound, "The music
-glyph"): the music is felt and heard, or neither. `HapticCompanion` follows `Soundtrack.music`
-and has no choice of its own.
-
-Per the soundtrack's `Audibility`:
-
-| Audibility | Companion | Why |
-|---|---|---|
-| `.playing` | Plays | Plays along |
-| `.silent(.silentSwitch)` | Plays | Never reported (nil input), listed for completeness |
-| `.silent(.voiceOver)` | **Plays**, on a graphless transport (§4.4, item 2) | The sound steps aside for speech; a felt rhythm does not compete with speech, and for a blind user it is the music |
-| `.silent(.otherAudio)`, `.silent(.pageAudio)` | Off for the run | A rhythm in the hand against the user's song or the page's sound is two songs at once |
-| `.silent(.inactive)` / `ducked(true)` | Muted, keeping its place; back with `ducked(false)` | A system sheet, Control Center |
-| `.silent(.interrupted)` | Off; back with the next `started` | A call; the soundtrack restarts from bar 1 |
-| `.silent(.routeLost)` | Plays | Headphones pulled: the sound is gone for the run, the engine still runs, the feel carries it (as on Silent) |
-| `.silent(.muted)` | Fades out with the sound (1.2 s), then stops; back in with it (1.6 s) | The music glyph Off turns off the music and its feel together (owner, 2026-12-05) |
-| `.silent(.failed)` | Plays if a timeline exists (§4.4, item 2), else off | The music broke; the feel need not |
-| `.off` | Off | No soundtrack, no clock |
+| The answer | The companion |
+|---|---|
+| Heard and felt | Plays along; comes in on the fade-in (1.6 s) |
+| `muted` (Off) | Fades out with the sound (1.2 s), then the pattern stops; the engine idles |
+| `volume` (at zero, or not read yet) | Stops at once: there is nothing heard to fade with; the engine idles |
+| `resting` (Low Power Mode, a hot phone) | Stops at once and releases the engine |
+| `inactive` | Out over 0.5 s with the sound (`ducked`), keeping its place |
+| `otherAudio`, `pageAudio`, `interrupted`, `failed` | The sound's own stop (`stopped`) says so: out over 0.8 s for another app, cut for the rest. Back with the next `started` |
 
 ---
 
@@ -277,8 +265,8 @@ Per the soundtrack's `Audibility`:
 | Condition | Behavior | Notes |
 |---|---|---|
 | No Taptic Engine (every iPad, the simulator): `CHHapticEngine.capabilitiesForHardware().supportsHaptics == false` | No engine, no glyph | Unlike UI haptics (haptics.md §1: no gate), the companion gates: an engine costs a start and a server connection for nothing |
-| Low Power Mode (`ProcessInfo.isLowPowerModeEnabled`, `NSProcessInfoPowerStateDidChange`) | Off; glyph hidden. Back at the next bar when it turns off | Decided: the user asked the phone to save power; a decorative loop is the first thing to drop |
-| Thermal state `.serious` or `.critical` | Off; glyph hidden; back at `.fair` or lower | Same |
+| Low Power Mode (`ProcessInfo.isLowPowerModeEnabled`, `NSProcessInfoPowerStateDidChange`) | Off; back when it turns off | Decided: the user asked the phone to save power; a decorative loop is the first thing to drop |
+| Thermal state `.serious` or `.critical` | Off; back at `.fair` or lower | Same |
 | Sounds & Haptics > System Haptics off; Haptics "Don't Play in Silent Mode" / "Never Play" | Whatever iOS does to Core Haptics, Plain follows. No API reads these, and Apple documents no effect on Core Haptics | P5 logs the engine side; the glyph is the way out |
 | Accessibility > Touch > Vibration off | iOS turns off all vibration; no API reads it; the engine plays to nothing | One idle engine for the intro; accepted |
 | VoiceOver | Plays (§2.7). The glyph is a toggle button | — |
@@ -286,8 +274,8 @@ Per the soundtrack's `Audibility`:
 | Background | Players and engine stopped on the `stopped` event (or `stoppedHandler(.applicationSuspended)`, whichever comes first). On return: rebuilt on the next `started` | — |
 | Plain inactive (a system sheet, Face ID for a passkey, Control Center, a fold that resigns) | Muted (the players' `isMuted`), keeping their place; unmuted on `ducked(false)` | Matches the soundtrack |
 | Duo fold or unfold, rotation | Nothing: the companion belongs to the run, not to views; the glyph is rebuilt from the stored choice | intro.md: the rebuild keeps state |
-| The haptic engine stops by itself (`stoppedHandler`: `.audioSessionInterrupt`, `.systemError`, `.engineDestroyed`, `.idleTimeout`) or resets (`resetHandler`) | If the run is still live: re-read every gate, restart the engine once, re-make the player, take a new clock offset, schedule from the next bar of the current timeline. A second failure in the run: off for the run, glyph hidden | Apple: the reset handler runs "after recovering from a haptic server error". `init(audioSession: nil)` gives "default UIKit audio behavior", not the soundtrack's session, so the haptic engine's stops are handled on their own, not inferred from the soundtrack's |
-| Engine start or player error | Off for the run; glyph hidden; logged | The intro matters more |
+| The haptic engine stops by itself (`stoppedHandler`: `.audioSessionInterrupt`, `.systemError`, `.engineDestroyed`, `.idleTimeout`) or resets (`resetHandler`) | If the run is still live: restart the engine once, re-make the player, take a new clock offset, schedule from the next bar of the current timeline. A second failure in the run: off for the run | Apple: the reset handler runs "after recovering from a haptic server error". `init(audioSession: nil)` gives "default UIKit audio behavior", not the soundtrack's session, so the haptic engine's stops are handled on their own, not inferred from the soundtrack's |
+| Engine start or player error | Off for the run; logged | The intro matters more |
 | Late engine start (no splash: the update intro, Passport; a tapped-through or Reduce Motion splash) | Nothing waits. The scene's pattern starts as a suffix from the first eighth at least the scheduling lead after the engine is ready | — |
 | A sheet of Plain's over the step | Muted while it is up | — |
 | Camera or microphone (none on these screens today) | A future step that captures stops the companion first | HIG: haptics can disturb "the camera, gyroscope, or microphone" |
@@ -308,9 +296,9 @@ or WebKit. FeatureUI wires it to the screens, the glyph and `Haptic.observe`.
 | Piece | What | Tested where |
 |---|---|---|
 | `HapticScore` | Pure: notes → AHAP values (Codable, Sendable): a scene's pattern from any start beat, stingers merged in, the ending (§5) | `swift test` |
-| `HapticCompanionRules` | Pure state machine. Inputs: toggle, hardware, Low Power, thermal, audibility, soundtrack events (with generation), app active, Plain sheet, engine stops, terminal ends. Outputs: commands (schedule segment, set level, duck until, stop at, teardown) and `isAvailable` | `swift test` |
+| `HapticCompanionRules` | Pure state machine. Inputs: hardware, the soundtrack's events (its answer, and the rest with generation), a sheet or the keyboard over the step, engine stops, terminal ends. Outputs: commands (schedule segment, set level, duck until, stop at, teardown) | `swift test` |
 | `HapticCompanionPlayer` | An actor whose executor is its own `DispatchSerialQueue`. Owns the `CHHapticEngine` and the one current player; runs commands | Duo proofs (no engine in the simulator) |
-| `HapticCompanion` | `@MainActor` facade: `isAvailable` (observable, for the glyph). Follows `Soundtrack.music` (the music glyph), `audibility` and `Soundtrack.events()`; installs the Haptic observer | Soundtrack |
+| `HapticCompanion` | `@MainActor` facade: the calls a screen makes. Follows `Soundtrack.events()` | Soundtrack |
 
 ### 4.2 Engine settings
 
@@ -542,9 +530,8 @@ the UI haptic's kind, actor latency in ms), `introHaptics.drop` (event), `introH
 
 With `scripts/proofs-duo.sh` (docs/research/messages-proofs.md). A UI test drives each journey on
 the Duo with `-PlainShowIntro -PlainIntroHaptics live-log`; the app logs every command, engine
-call, handler and segment, with times, to the result bundle. Conditions that cannot be flipped
-unattended (Low Power, thermal) are injected by Debug arguments through the same rule inputs
-(`-PlainIntroHapticsInject lowPower,serious`).
+call, handler and segment, with times, to the result bundle. Low Power Mode and heat cannot
+be flipped unattended; their rows are unit tests (`IntroSoundTests`, `HapticCompanionRulesTests`).
 
 | # | Proof | Pass |
 |---|---|---|
@@ -622,7 +609,7 @@ before Skip; §6 follows it.
 | Notes to touches, the merge, the limits, AHAP | `Soundtrack/HapticScore.swift` |
 | The decisions (pure) | `Soundtrack/HapticCompanionRules.swift` |
 | The engine, on its own queue; the recorder | `Soundtrack/HapticCompanionPlayer.swift` |
-| The main actor's face: `isAvailable`, `begin`, `end` | `Soundtrack/HapticCompanion.swift` |
+| The main actor's face: `begin`, `end` | `Soundtrack/HapticCompanion.swift` |
 | One run for sound and feel, the UI-haptic observer | `FeatureUI/Intro/IntroMusic.swift` (`IntroMusic.begin`, `IntroMusicRun`) |
 | The glyph | The music's one glyph, `FeatureUI/Intro/MusicToggle.swift`; in the intro's top row (`IntroSteps.swift`) |
 | `Haptic.observe` | `DesignSystem/Haptic.swift` |
@@ -676,7 +663,7 @@ itself.
     run's end never ends a newer run's feel, and a transport start that arrives after the run's
     end does nothing. An ending's pluck does not outlive the glyph turned off, Low Power or heat.
 11. **Not run in this round:** the Duo proofs of §9 (this round was simulator only). The
-    `-PlainIntroHaptics live-log` mode and `-PlainIntroHapticsInject lowPower,serious` are built
+    `-PlainIntroHaptics live-log` mode is built
     for them; `introHapticsEnergy` has no budget yet.
 
 **Measured (simulator, iPhone 17, Debug, 2026-12-04).** A/B against `messages`, three

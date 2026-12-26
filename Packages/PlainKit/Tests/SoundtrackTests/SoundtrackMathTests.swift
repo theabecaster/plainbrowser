@@ -65,7 +65,7 @@ import Testing
 
     @Test func theTimelineConvertsBeatsAndHostTimesBothWays() {
         let start = HostClock.now
-        let timeline = SoundtrackTimeline(generation: 3, beatZeroHostTime: start, bpm: 96, loopBeats: 32, outputLatency: 0.02, hasAudio: true)
+        let timeline = SoundtrackTimeline(generation: 3, beatZeroHostTime: start, bpm: 96, loopBeats: 32, outputLatency: 0.02)
         #expect(timeline.hostTime(ofBeat: 0) == start)
         // A beat at 96 BPM is 625 ms.
         let oneBeat = timeline.hostTime(ofBeat: 1) - start

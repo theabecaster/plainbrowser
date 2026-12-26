@@ -355,14 +355,11 @@ public enum FixedChoices {
     /// Moving levels are stepped this often; the mixer smooths between steps (a 0.4 s ramp stays
     /// within -40 dB of the ideal one, SoundtrackGraphTests).
     public static let soundtrackLevelStep: Double = 0.005
-    /// Plain's own audio changes (the music glyph's category, the engines starting or stopping)
-    /// can reach Plain as "other audio" (the silence-secondary-audio hint): for this long after
-    /// one the hint is not believed, and only whether another app plays is asked afterwards
-    /// (owner's Duo, 2026-12-05: one tap on the glyph silenced the run for good).
-    public static let soundtrackOwnChangeQuiet: Double = 1.0
-    /// While the user's own audio keeps the run silent, Plain asks this often whether it still
-    /// plays (one property read), so the music and both glyphs come back when it stops.
-    public static let soundtrackOtherAudioPoll: Double = 2.0
+    /// While an intro is silent for anything but the user's own Off, Plain looks this often whether
+    /// that is over (a few property reads, and a new try of a failed engine), so the music comes
+    /// back when it is. Also how long another app must be reported before the music button shows
+    /// Off: iOS can report an app that has just stopped for about a second (measured, 2026-12-25).
+    public static let soundtrackLook: Double = 2.0
     /// The engine is released this long after a fade has ended, so its last buffer is out.
     public static let soundtrackReleasePadding: Double = 0.03
     /// A slide change's figure is skipped when the last one began under this many beats before:

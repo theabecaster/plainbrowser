@@ -5,16 +5,21 @@ import Testing
 @Suite struct SoundtrackRulesTests {
     private typealias Command = SoundtrackRules.Command
 
-    private func live(_ cue: SoundtrackCue = .splash, otherAudio: Bool = false, pageAudio: Bool = false) -> (SoundtrackRules, [Command]) {
+    private func live(_ cue: SoundtrackCue = .splash) -> (SoundtrackRules, [Command]) {
         var rules = SoundtrackRules()
-        let commands = rules.handle(.begin(run: 1, cue: cue, otherAudio: otherAudio, pageAudio: pageAudio))
+        _ = rules.handle(.volume(silent: false))
+        let commands = rules.handle(.begin(run: 1, cue: cue))
         return (rules, commands)
+    }
+
+    private func look(otherAudio: Bool = false, pageSound: Bool = false, due: Bool = false) -> SoundtrackRules.Event {
+        .look(otherAudio: otherAudio, pageSound: pageSound, due: due)
     }
 
     @Test func beginStartsWithSound() {
         let (rules, commands) = live()
-        #expect(commands == [.start(generation: 1, audio: true, cue: .splash, ducked: false, music: .on)])
-        #expect(rules.audibility == .playing)
+        #expect(commands == [.start(generation: 1, cue: .splash, ducked: false)])
+        #expect(rules.answer.sound == .playing)
     }
 
     @Test func movesAndAccentsOnlyForTheLiveRun() {
@@ -30,78 +35,21 @@ import Testing
         #expect(rules.phase == .live(run: 1, cue: .promise))
     }
 
-    @Test func theUsersOwnAudioKeepsTheRunSilent() {
-        var (rules, commands) = live(otherAudio: true)
-        #expect(commands == [])
-        #expect(rules.audibility == .silent(.otherAudio))
-        // Nothing sounds, so nothing is scheduled.
-        #expect(rules.handle(.move(run: 1, cue: .promise)) == [])
-        #expect(rules.handle(.accent(run: 1, .stamp)) == [])
-        // Ending a silent run is just over.
-        #expect(rules.handle(.end(run: 1, .resolve)) == [])
-        #expect(rules.phase == .idle)
-    }
-
-    @Test func otherAudioBeginningMidRunFadesOutUntilItEnds() {
-        var (rules, _) = live()
-        #expect(rules.handle(.otherAudio(true)) == [.stop(.otherAudio, .quick)])
-        #expect(rules.handle(.active(true)) == [])
-        // Its end brings the music back, from bar 1 with the fade-in (the player asks while the
-        // run is silent, and at the hint's end).
-        #expect(rules.handle(.otherAudio(false)) == [.start(generation: 2, audio: true, cue: .splash, ducked: false, music: .on)])
-        #expect(rules.audibility == .playing)
-        // Again, and this time it ends while Plain is away: a return looks again, on the scene
-        // the run is on now.
-        _ = rules.handle(.otherAudio(true))
-        _ = rules.handle(.move(run: 1, cue: .inside))
-        _ = rules.handle(.foreground(false))
-        #expect(rules.handle(.otherAudio(false)) == [])
-        #expect(rules.handle(.foreground(true)) == [.start(generation: 3, audio: true, cue: .inside, ducked: false, music: .on)])
-    }
-
-    @Test func otherAudioEndingNeverRestartsARunningTransportsDecision() {
-        var (rules, _) = live()
-        // "Not playing" while the music runs changes nothing.
-        #expect(rules.handle(.otherAudio(false)) == [])
-        #expect(rules.audibility == .playing)
-    }
-
-    @Test func aFailureGoesOnWithTheClock() {
-        var (rules, _) = live()
-        #expect(rules.handle(.failed(generation: 1)) == [.stop(.failed, .cut), .start(generation: 2, audio: false, cue: .splash, ducked: false, music: .on)])
-        #expect(rules.audibility == .silent(.failed))
-        // The clock's own generation cannot fail again; a stale one is ignored.
-        #expect(rules.handle(.failed(generation: 1)) == [])
-        #expect(rules.handle(.failed(generation: 2)) == [])
-        // The next run tries sound again.
-        _ = rules.handle(.end(run: 1, .cut))
-        #expect(rules.handle(.begin(run: 2, cue: .splash, otherAudio: false, pageAudio: false))
-            == [.start(generation: 3, audio: true, cue: .splash, ducked: false, music: .on)])
-    }
-
-    @Test func headphonesPulledIsSilentForTheRestOfTheRun() {
-        var (rules, _) = live()
-        #expect(rules.handle(.routeLost) == [.stop(.routeLost, .cut), .start(generation: 2, audio: false, cue: .splash, ducked: false, music: .on)])
-        #expect(rules.audibility == .silent(.routeLost))
-        _ = rules.handle(.foreground(false))
-        #expect(rules.handle(.foreground(true)) == [.start(generation: 3, audio: false, cue: .splash, ducked: false, music: .on)])
-    }
-
     @Test func notActiveDucksAndKeepsItsPlace() {
         var (rules, _) = live()
         #expect(rules.handle(.active(false)) == [.duck(true)])
-        #expect(rules.audibility == .silent(.inactive))
+        #expect(rules.answer.reason == .inactive)
         #expect(rules.handle(.active(false)) == [])
         #expect(rules.handle(.active(true)) == [.duck(false)])
-        #expect(rules.audibility == .playing)
+        #expect(rules.answer.sound == .playing)
         #expect(rules.generation == 1)
     }
 
     @Test func beginWhileNotActiveStartsDucked() {
         var rules = SoundtrackRules()
         _ = rules.handle(.active(false))
-        #expect(rules.handle(.begin(run: 1, cue: .splash, otherAudio: false, pageAudio: false))
-            == [.start(generation: 1, audio: true, cue: .splash, ducked: true, music: .on)])
+        #expect(rules.handle(.begin(run: 1, cue: .splash))
+            == [.start(generation: 1, cue: .splash, ducked: true)])
         #expect(rules.handle(.active(true)) == [.duck(false)])
     }
 
@@ -109,42 +57,30 @@ import Testing
         var (rules, _) = live()
         _ = rules.handle(.active(false))
         #expect(rules.handle(.foreground(false)) == [.stop(.inactive, .cut)])
-        #expect(rules.handle(.foreground(true)) == [.start(generation: 2, audio: true, cue: .splash, ducked: true, music: .on)])
+        #expect(rules.handle(.foreground(true)) == [.start(generation: 2, cue: .splash, ducked: true)])
         #expect(rules.handle(.active(true)) == [.duck(false)])
     }
 
     @Test func anInterruptionStopsAndResumesOnlyWhenEverythingAllows() {
         var (rules, _) = live()
         #expect(rules.handle(.interrupted(true)) == [.stop(.interrupted, .cut)])
-        #expect(rules.audibility == .silent(.interrupted))
-        // The glyph turned the music off meanwhile: the resumption starts the clock alone.
+        #expect(rules.answer.reason == .interrupted)
+        // The button turned the music off meanwhile: the resumption starts nothing.
         _ = rules.handle(.music(.off))
-        #expect(rules.handle(.interrupted(false)) == [.start(generation: 2, audio: false, cue: .splash, ducked: false, music: .off)])
+        #expect(rules.handle(.interrupted(false)) == [])
     }
 
     @Test func anInterruptionWithNoResumptionEndsOnTheReturnToTheFront() {
         var (rules, _) = live()
         _ = rules.handle(.interrupted(true))
         _ = rules.handle(.foreground(false))
-        #expect(rules.handle(.foreground(true)) == [.start(generation: 2, audio: true, cue: .splash, ducked: false, music: .on)])
-    }
-
-    @Test func aPagesAudioHandsTheSessionOverForGood() {
-        var (rules, _) = live()
-        #expect(rules.handle(.pageAudioBegan) == [.stop(.pageAudio, .cut)])
-        #expect(rules.audibility == .silent(.pageAudio))
-        _ = rules.handle(.foreground(false))
-        #expect(rules.handle(.foreground(true)) == [])
-        // A run that begins over a playing page never starts.
-        let (silent, commands) = live(pageAudio: true)
-        #expect(commands == [])
-        #expect(silent.audibility == .silent(.pageAudio))
+        #expect(rules.handle(.foreground(true)) == [.start(generation: 2, cue: .splash, ducked: false)])
     }
 
     @Test func aNewRouteRebuildsFromBarOne() {
         var (rules, _) = live()
         _ = rules.handle(.move(run: 1, cue: .icon))
-        #expect(rules.handle(.configurationChanged(generation: 1)) == [.stop(.routeChanged, .cut), .start(generation: 2, audio: true, cue: .icon, ducked: false, music: .on)])
+        #expect(rules.handle(.configurationChanged(generation: 1)) == [.stop(.routeChanged, .cut), .start(generation: 2, cue: .icon, ducked: false)])
         // A stale engine's notice is ignored.
         #expect(rules.handle(.configurationChanged(generation: 1)) == [])
     }
@@ -163,7 +99,7 @@ import Testing
         #expect(rules.handle(.endingFinished(generation: 0)) == [])
         #expect(rules.handle(.endingFinished(generation: 1)) == [.stop(.ended, .cut)])
         #expect(rules.phase == .idle)
-        #expect(rules.audibility == .off)
+        #expect(rules.answer.button == .hidden)
         // Nothing sounds again: not on a return to the front, not on a late finish.
         #expect(rules.handle(.foreground(true)) == [])
         #expect(rules.handle(.endingFinished(generation: 1)) == [])
@@ -183,7 +119,7 @@ import Testing
         #expect(rules.phase == .idle)
         #expect(rules.handle(.cutAll) == [])
         // A ringing end too.
-        _ = rules.handle(.begin(run: 2, cue: .splash, otherAudio: false, pageAudio: false))
+        _ = rules.handle(.begin(run: 2, cue: .splash))
         _ = rules.handle(.end(run: 2, .resolve))
         #expect(rules.handle(.cutAll) == [.stop(.ended, .takeover)])
     }
@@ -207,8 +143,8 @@ import Testing
     @Test func aNewRunCutsARingingOne() {
         var (rules, _) = live()
         _ = rules.handle(.end(run: 1, .resolve))
-        #expect(rules.handle(.begin(run: 2, cue: .messages, otherAudio: false, pageAudio: false))
-            == [.stop(.replaced, .cut), .start(generation: 2, audio: true, cue: .messages, ducked: false, music: .on)])
+        #expect(rules.handle(.begin(run: 2, cue: .messages))
+            == [.stop(.replaced, .cut), .start(generation: 2, cue: .messages, ducked: false)])
         // The old run's late finish and its owner's release do nothing to the new one.
         #expect(rules.handle(.endingFinished(generation: 1)) == [])
         #expect(rules.handle(.released(run: 1)) == [])
@@ -216,102 +152,147 @@ import Testing
         #expect(rules.phase == .live(run: 2, cue: .messages))
     }
 
-    @Test func conditionsCombine() {
+    // MARK: Who else is heard
+
+    @Test func anotherAppBeginningMidRunFadesTheMusicUntilItEnds() {
+        var (rules, _) = live()
+        #expect(rules.handle(look(otherAudio: true)) == [.stop(.otherAudio, .quick)])
+        // Nothing sounds, so nothing is scheduled.
+        #expect(rules.handle(.move(run: 1, cue: .inside)) == [])
+        #expect(rules.handle(.accent(run: 1, .stamp)) == [])
+        // Its end brings the music back from bar 1, on the scene the run is on now.
+        #expect(rules.handle(look()) == [.start(generation: 2, cue: .inside, ducked: false)])
+        // Again, and this time it ends while Plain is away.
+        _ = rules.handle(look(otherAudio: true))
+        _ = rules.handle(.foreground(false))
+        #expect(rules.handle(look()) == [])
+        #expect(rules.handle(.foreground(true)) == [.start(generation: 3, cue: .inside, ducked: false)])
+        // Ending a silent run is just over.
+        _ = rules.handle(look(otherAudio: true))
+        #expect(rules.handle(.end(run: 1, .resolve)) == [])
+        #expect(rules.phase == .idle)
+    }
+
+    /// The button says Off only for a report that is still there at the due look.
+    @Test func onlyTheDueLookConfirmsAReport() {
+        var (rules, _) = live()
+        for _ in 0..<3 {
+            _ = rules.handle(look(otherAudio: true))
+            #expect(rules.answer.button == .on && rules.answer.sound == .none)
+        }
+        _ = rules.handle(look(otherAudio: true, due: true))
+        #expect(rules.answer.button == .off)
+        // A tap plays over it, and nothing reported later stops it again.
+        #expect(rules.handle(.music(.on)) == [.start(generation: 2, cue: .splash, ducked: false)])
+        #expect(rules.handle(look(otherAudio: true, due: true)) == [])
+        _ = rules.handle(.end(run: 1, .cut))
+        #expect(rules.handle(.begin(run: 2, cue: .messages)) == [.start(generation: 3, cue: .messages, ducked: false)])
+    }
+
+    /// Siri went away and iOS never said so.
+    @Test func anInterruptionWithNoEndIsTriedAgainAtTheDueLook() {
         var (rules, _) = live()
         _ = rules.handle(.interrupted(true))
-        // In the background nothing runs, whatever else holds.
+        #expect(rules.handle(look()) == [])
+        #expect(rules.handle(look(otherAudio: true, due: true)) == [])
+        #expect(rules.answer.reason == .interrupted)
+        #expect(rules.handle(look(due: true)) == [.start(generation: 2, cue: .splash, ducked: false)])
+        _ = rules.handle(.interrupted(true))
+        _ = rules.handle(.call(true))
+        #expect(rules.handle(look(due: true)) == [])
+    }
+
+    /// The next intro waits its own look before the button turns Off.
+    @Test func aReportIsNotCarriedToTheNextIntro() {
+        var (rules, _) = live()
+        _ = rules.handle(look(otherAudio: true))
+        _ = rules.handle(look(otherAudio: true, due: true))
+        #expect(rules.answer.button == .off)
+        _ = rules.handle(.end(run: 1, .cut))
+        _ = rules.handle(look(otherAudio: true))
+        _ = rules.handle(.begin(run: 2, cue: .messages))
+        #expect(rules.answer.button == .on && rules.answer.reason == .otherAudio)
+    }
+
+    @Test func aPagesSoundIsSilentWhileItIsHeard() {
+        var (rules, _) = live()
+        _ = rules.handle(.music(.on))
+        #expect(rules.handle(look(pageSound: true)) == [.stop(.pageAudio, .cut)])
+        #expect(rules.answer.button == .hidden)
+        #expect(rules.handle(look(pageSound: true, due: true)) == [])
+        #expect(rules.handle(look(due: true)) == [.start(generation: 2, cue: .splash, ducked: false)])
+    }
+
+    @Test func aFailedEngineIsTriedAgainAtTheDueLook() {
+        var (rules, _) = live()
+        #expect(rules.handle(.failed(generation: 1)) == [.stop(.failed, .cut)])
+        #expect(rules.answer.reason == .failed)
+        #expect(rules.handle(.failed(generation: 1)) == [])
+        #expect(rules.handle(look()) == [])
+        #expect(rules.handle(look(due: true)) == [.start(generation: 2, cue: .splash, ducked: false)])
+        // Its own late failure is not the new one's.
+        #expect(rules.handle(.failed(generation: 1)) == [])
+        // The next run tries at once.
+        _ = rules.handle(.failed(generation: 2))
+        #expect(rules.handle(.begin(run: 2, cue: .splash)) == [.start(generation: 3, cue: .splash, ducked: false)])
+    }
+
+    /// At once, never on the speaker; a tap brings it back.
+    @Test func headphonesPulledIsOff() {
+        var (rules, _) = live()
+        #expect(rules.handle(.routeLost) == [.stop(.routeLost, .cut)])
+        #expect(rules.answer.button == .off && rules.answer.reason == .muted)
         _ = rules.handle(.foreground(false))
-        #expect(rules.mode == .none)
-        _ = rules.handle(.routeLost)
-        #expect(rules.mode == .none)
-        // Back (the interruption is over with it): the route is still lost, so the clock alone.
-        #expect(rules.handle(.foreground(true)) == [.start(generation: 2, audio: false, cue: .splash, ducked: false, music: .on)])
-        // The user's audio wins over everything that only silences.
-        #expect(rules.handle(.otherAudio(true)) == [.stop(.otherAudio, .quick)])
-        #expect(rules.audibility == .silent(.otherAudio))
+        #expect(rules.handle(.foreground(true)) == [])
+        #expect(rules.handle(.music(.on)) == [.start(generation: 2, cue: .splash, ducked: false)])
     }
 
     @Test func nothingHappensWithNoRun() {
         var rules = SoundtrackRules()
-        for event: SoundtrackRules.Event in [.foreground(false), .foreground(true), .active(false), .interrupted(true),
-                                             .otherAudio(true), .routeLost, .pageAudioBegan, .failed(generation: 0),
+        for event: SoundtrackRules.Event in [.foreground(false), .foreground(true), .active(false), .active(true), .interrupted(true), .interrupted(false),
+                                             look(otherAudio: true), look(), .routeLost, .failed(generation: 0), .cutAll,
                                              .configurationChanged(generation: 0), .endingFinished(generation: 0), .released(run: 1)] {
             #expect(rules.handle(event) == [])
         }
-        #expect(rules.audibility == .off)
-        // Sticky conditions from before a run do not leak into it; the standing ones do.
-        _ = rules.handle(.interrupted(false))
-        _ = rules.handle(.active(true))
-        #expect(rules.handle(.begin(run: 1, cue: .splash, otherAudio: false, pageAudio: false))
-            == [.start(generation: 1, audio: true, cue: .splash, ducked: false, music: .on)])
+        #expect(rules.answer.button == .hidden)
+        #expect(rules.handle(.begin(run: 1, cue: .splash)) == [.start(generation: 1, cue: .splash, ducked: false)])
     }
 
-    // MARK: The music glyph
+    // MARK: The music button
 
-    @Test func theGlyphToggles() {
-        #expect(SoundtrackMusic.allCases == [.on, .off])
-        #expect(SoundtrackMusic.on.toggled == .off)
-        #expect(SoundtrackMusic.off.toggled == .on)
-        #expect(SoundtrackRules().conditions.music == .on)
-    }
-
-    @Test func offAtTheStartRunsTheClockAlone() {
+    @Test func offAtTheStartStartsNothingUntilItIsOn() {
         var rules = SoundtrackRules()
-        #expect(rules.handle(.music(.off)) == [])
-        #expect(rules.handle(.begin(run: 1, cue: .splash, otherAudio: false, pageAudio: false))
-            == [.start(generation: 1, audio: false, cue: .splash, ducked: false, music: .off)])
-        #expect(rules.audibility == .silent(.muted))
-        // Turned on: the sound starts from bar 1 with a new transport. Not an end: the haptic
-        // music follows the new clock.
-        #expect(rules.handle(.music(.on)) == [.stop(.music, .cut), .start(generation: 2, audio: true, cue: .splash, ducked: false, music: .on)])
-        #expect(rules.audibility == .playing)
-    }
-
-    @Test func mutingMidRunKeepsTheClock() {
-        var (rules, _) = live()
-        // Off: the sound fades out, the transport runs on.
-        #expect(rules.handle(.music(.off)) == [.music(.off)])
-        #expect(rules.mode == .audio && rules.generation == 1)
-        #expect(rules.audibility == .silent(.muted))
-        // Back on: fades in on the same clock.
-        #expect(rules.handle(.music(.on)) == [.music(.on)])
-        #expect(rules.generation == 1)
-        #expect(rules.audibility == .playing)
-        #expect(rules.handle(.music(.on)) == [])
-        // A new route while off rebuilds the clock with no sound.
         _ = rules.handle(.music(.off))
-        #expect(rules.handle(.configurationChanged(generation: 1)) == [.stop(.routeChanged, .cut), .start(generation: 2, audio: false, cue: .splash, ducked: false, music: .off)])
+        #expect(rules.handle(.begin(run: 1, cue: .splash)) == [])
+        #expect(rules.answer.button == .off)
+        _ = rules.handle(.active(false))
+        _ = rules.handle(.foreground(false))
+        _ = rules.handle(.foreground(true))
+        #expect(rules.handle(.active(true)) == [])
+        #expect(rules.handle(.music(.on)) == [.start(generation: 1, cue: .splash, ducked: false)])
     }
 
-    @Test func theUsersAudioStillWinsOverOn() {
-        var rules = SoundtrackRules()
-        _ = rules.handle(.music(.on))
-        #expect(rules.handle(.begin(run: 1, cue: .splash, otherAudio: true, pageAudio: false)) == [])
-        #expect(rules.audibility == .silent(.otherAudio))
+    @Test func offMidRunKeepsTheClock() {
+        var (rules, _) = live()
+        #expect(rules.handle(.music(.off)) == [.mute(true)])
+        #expect(rules.running && rules.answer.sound == .faded)
+        #expect(rules.handle(.music(.on)) == [.mute(false)])
+        #expect(rules.handle(.music(.on)) == [])
+        #expect(rules.generation == 1)
+        // A new route while off: nothing to rebuild.
+        _ = rules.handle(.music(.off))
+        #expect(rules.handle(.configurationChanged(generation: 1)) == [.stop(.routeChanged, .cut)])
     }
 
-    @Test func anEndingRingsOnWhateverTheGlyphSays() {
+    @Test func anEndingRingsOnWhateverTheButtonSays() {
         var (rules, _) = live()
         _ = rules.handle(.end(run: 1, .resolve))
-        #expect(rules.handle(.music(.off)) == [.music(.off)])
+        #expect(rules.handle(.music(.off)) == [.mute(true)])
         #expect(rules.phase == .ending(run: 1))
-        // A clock-only ending with the glyph turned on rings out as it is, also past the next
-        // change of conditions.
-        var clock = SoundtrackRules()
-        _ = clock.handle(.music(.off))
-        _ = clock.handle(.begin(run: 1, cue: .splash, otherAudio: false, pageAudio: false))
-        _ = clock.handle(.end(run: 1, .resolve))
-        #expect(clock.handle(.music(.on)) == [])
-        _ = clock.handle(.active(false))
-        #expect(!clock.handle(.active(true)).contains { if case .stop = $0 { true } else { false } })
-        #expect(clock.phase == .ending(run: 1))
-    }
-
-    @Test func soundGoneForTheRunIsNotMaskedByOff() {
-        var (rules, _) = live()
-        _ = rules.handle(.music(.off))
-        _ = rules.handle(.routeLost)
-        #expect(rules.audibility == .silent(.routeLost))
+        // A call ends it, and nothing starts it again.
+        #expect(rules.handle(.call(true)) == [.stop(.interrupted, .cut)])
+        #expect(rules.handle(.call(false)) == [])
+        #expect(rules.phase == .idle)
     }
 
     // MARK: Always recoverable (owner's Duo, 2026-12-05)
@@ -325,13 +306,13 @@ import Testing
             _ = rules.handle(.active(false))
             _ = rules.handle(.interrupted(true))
             _ = rules.handle(.foreground(false))
-            #expect(rules.mode == .none)
+            #expect(!rules.running)
             // The notice can come late, after the return to the front.
             _ = rules.handle(.foreground(true))
             if resumes { _ = rules.handle(.interrupted(false)) } else { _ = rules.handle(.interrupted(true)) }
             let back = rules.handle(.active(true))
-            #expect(rules.mode == .audio, "resumes: \(resumes) \(back)")
-            #expect(rules.audibility == .playing)
+            #expect(rules.running, "resumes: \(resumes) \(back)")
+            #expect(rules.answer.sound == .playing)
             #expect(rules.phase == .live(run: 1, cue: .inside))
         }
     }
@@ -342,7 +323,7 @@ import Testing
         var (rules, _) = live()
         _ = rules.handle(.active(false))
         #expect(rules.handle(.interrupted(true)) == [.stop(.interrupted, .cut)])
-        #expect(rules.handle(.active(true)) == [.start(generation: 2, audio: true, cue: .splash, ducked: false, music: .on)])
+        #expect(rules.handle(.active(true)) == [.start(generation: 2, cue: .splash, ducked: false)])
     }
 
     /// Back in Plain with the call still going: the music waits for the call's end, whatever Plain
@@ -356,10 +337,10 @@ import Testing
         #expect(rules.handle(.foreground(true)) == [])
         #expect(rules.handle(.active(true)) == [])
         #expect(rules.handle(.interrupted(false)) == [])
-        #expect(rules.mode == .none)
-        #expect(rules.audibility == .silent(.interrupted))
-        #expect(rules.handle(.call(false)) == [.start(generation: 2, audio: true, cue: .splash, ducked: false, music: .on)])
-        #expect(rules.audibility == .playing)
+        #expect(!rules.running)
+        #expect(rules.answer.reason == .interrupted)
+        #expect(rules.handle(.call(false)) == [.start(generation: 2, cue: .splash, ducked: false)])
+        #expect(rules.answer.sound == .playing)
     }
 
     /// A call that ends with Plain in front all along (declined on its banner): its end is the
@@ -367,19 +348,9 @@ import Testing
     @Test func aCallsEndEndsItsInterruption() {
         var (rules, _) = live()
         _ = rules.handle(.call(true))
-        #expect(rules.mode == .none)
+        #expect(!rules.running)
         _ = rules.handle(.interrupted(true))
-        #expect(rules.handle(.call(false)) == [.start(generation: 2, audio: true, cue: .splash, ducked: false, music: .on)])
-    }
-
-    /// The user's own audio began during the call (the player asks before it passes the end on).
-    @Test func aCallsEndNeverStartsOverTheUsersAudio() {
-        var (rules, _) = live()
-        _ = rules.handle(.call(true))
-        #expect(rules.handle(.otherAudio(true)) == [])
-        #expect(rules.handle(.call(false)) == [])
-        #expect(rules.audibility == .silent(.otherAudio))
-        #expect(rules.handle(.otherAudio(false)) == [.start(generation: 2, audio: true, cue: .splash, ducked: false, music: .on)])
+        #expect(rules.handle(.call(false)) == [.start(generation: 2, cue: .splash, ducked: false)])
     }
 
     /// A run that begins during a call waits for its end; the call's end in the background starts
@@ -387,33 +358,10 @@ import Testing
     @Test func aRunThatBeginsDuringACallWaitsForItsEnd() {
         var rules = SoundtrackRules()
         #expect(rules.handle(.call(true)) == [])
-        #expect(rules.handle(.begin(run: 1, cue: .splash, otherAudio: false, pageAudio: false)) == [])
-        #expect(rules.audibility == .silent(.interrupted))
+        #expect(rules.handle(.begin(run: 1, cue: .splash)) == [])
+        #expect(rules.answer.reason == .interrupted)
         _ = rules.handle(.foreground(false))
         #expect(rules.handle(.call(false)) == [])
-        #expect(rules.handle(.foreground(true)) == [.start(generation: 1, audio: true, cue: .splash, ducked: false, music: .on)])
-    }
-
-    /// A run that begins with the music Off keeps the clock (so the haptic music), and its
-    /// audibility lets the music glyph show.
-    @Test func offAtTheStartIsALiveClockRun() {
-        var rules = SoundtrackRules()
-        _ = rules.handle(.music(.off))
-        _ = rules.handle(.begin(run: 1, cue: .splash, otherAudio: false, pageAudio: false))
-        #expect(rules.mode == .clock && rules.phase == .live(run: 1, cue: .splash))
-        #expect(rules.audibility == .silent(.muted))
-        // Through a lock and back.
-        _ = rules.handle(.active(false))
-        _ = rules.handle(.foreground(false))
-        _ = rules.handle(.foreground(true))
-        _ = rules.handle(.active(true))
-        #expect(rules.mode == .clock && rules.audibility == .silent(.muted))
-    }
-
-    @Test func aHintSoonAfterPlainsOwnChangeIsOnlyAReasonToLookAgain() {
-        #expect(OtherAudioHint.decide(begin: true, sinceOwnChange: nil, quiet: 1) == .began)
-        #expect(OtherAudioHint.decide(begin: true, sinceOwnChange: 5, quiet: 1) == .began)
-        #expect(OtherAudioHint.decide(begin: true, sinceOwnChange: 0.25, quiet: 1) == .recheck(after: 0.75))
-        #expect(OtherAudioHint.decide(begin: false, sinceOwnChange: 0.1, quiet: 1) == .ended)
+        #expect(rules.handle(.foreground(true)) == [.start(generation: 1, cue: .splash, ducked: false)])
     }
 }

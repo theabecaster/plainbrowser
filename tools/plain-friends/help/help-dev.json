@@ -16395,8 +16395,8 @@
    ]
   },
   {
-   "build": 0,
-   "order": 0,
+   "build": 2612261623,
+   "order": 2612261623,
    "version": "1.1.0",
    "lines": [
     {
@@ -16408,6 +16408,23 @@
      "kind": "Fixed",
      "article": "first-launch-intro",
      "text": "The first page now opens evenly from behind the logo."
+    }
+   ]
+  },
+  {
+   "build": 2612261648,
+   "order": 2612261648,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "bar-shrinks",
+     "text": "On an open iPhone Duo and on iPad, a long address now stays inside the address bar while it shrinks."
+    },
+    {
+     "kind": "Fixed",
+     "article": "private-tabs",
+     "text": "In a private tab, the page that says a site can't open is black too."
     }
    ]
   }

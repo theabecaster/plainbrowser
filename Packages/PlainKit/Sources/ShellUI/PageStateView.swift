@@ -37,6 +37,8 @@ final class PageStateView: UIView {
         label.numberOfLines = 0
 
         button.configuration?.cornerStyle = .capsule
+        // Private's button is pale: white words would be lost on it.
+        button.configuration?.baseForegroundColor = Palette.onAccent
         button.tintColor = Palette.accent
         button.addAction(UIAction { [weak self] _ in self?.action?() }, for: .primaryActionTriggered)
         button.accessibilityIdentifier = "pageState.button"
@@ -64,6 +66,13 @@ final class PageStateView: UIView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    /// The tab's paper: private's Coal with its own ink, or the regular one.
+    func setPrivate(_ isPrivate: Bool) {
+        guard traitOverrides.contains(PrivateLook.self) != isPrivate else { return }
+        setPrivateLook(isPrivate)
+        Paper.apply(to: self, private: isPrivate)
+    }
 
     /// Shows `state`, or hides the view for nil.
     func show(_ state: State?) {

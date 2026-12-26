@@ -21846,6 +21846,9 @@ default-browser offer when Plain is the default".
   too, where they have a column. There the lines keep their height on the screen, not their distance
   under the page's top edge, which moves with the controls: `WebViewPool.keepReadingPlace` does that one,
   and the hold does not start. A fold, a turn or a resize that comes meanwhile takes over with the hold.
+- **The bar can go first.** A closing Duo can lose its top bar a moment before the window has its new size.
+  The insets that follow move the page's top edge (0 to 82 points while frameless), so the shell tells the
+  pool of a top bar that comes or goes too (`notePaneSizes`), and the line is read before that.
 - **Left alone:** a page at its top, moving, under a finger, zoomed in, being typed in, or with scroll
   snapping. A touch, a wheel or a key ends it. So does a page that scrolls itself in its own resize
   handler; one that does so later, within the 0.25 s, is overruled.

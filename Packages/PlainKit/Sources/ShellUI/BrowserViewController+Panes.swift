@@ -412,18 +412,20 @@ extension BrowserViewController {
     /// the pool reads where each reader is from the layout they still see (desktop or mobile
     /// across the fold). Called with the layout about to be applied, and with none when the safe
     /// area changed (`viewSafeAreaInsetsDidChange`): a fold changes the safe area first, which
-    /// alone makes the page wider, and announces the resize a few frames later.
+    /// alone makes the page wider, and announces the resize a few frames later. The top bar can go
+    /// before the resize too, with every pane's size as it was: the insets that follow move the page.
     func notePaneSizes(_ next: DuoLayout? = nil) {
         // A window resize and a divider drag say so themselves, once, when they start.
         guard let previous = duo.layout, view.bounds.width > 0, !duo.isResizing, sidePaneUI.divider?.activeSpan == nil
         else { return }
         let layout = next ?? DuoLayout(layoutInput())
-        guard previous.paneFrames.map(\.size) != layout.paneFrames.map(\.size) else { return }
+        let barMoves = previous.chromeOnTop != layout.chromeOnTop
+        guard barMoves || previous.paneFrames.map(\.size) != layout.paneFrames.map(\.size) else { return }
         let sizes = { (frames: [CGRect]) in frames.map { "\(Int($0.width))x\(Int($0.height))" }.joined(separator: ",") }
         let cause = next == nil ? "safe area" : "layout"
         DuoUIState.logger.notice("""
             panes \(sizes(previous.paneFrames), privacy: .public) to \(sizes(layout.paneFrames), privacy: .public) \
-            (\(cause, privacy: .public))
+            (\(cause, privacy: .public)\(barMoves ? ", top bar \(layout.chromeOnTop ? "comes" : "goes")" : "", privacy: .public))
             """)
         session.pool.panesMayChange()
     }

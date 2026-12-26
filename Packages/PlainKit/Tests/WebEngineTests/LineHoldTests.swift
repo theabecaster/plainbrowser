@@ -286,17 +286,24 @@ struct LineHoldTests {
     /// an inset comes that was not there.
     @Test(arguments: ["/pictures", "/text"])
     func framelessKeepsWhatHasNoLetter(_ path: String) async throws {
-        let (harness, tab, _) = try await open(path, scrolledTo: 3210)
+        let (harness, tab, webView) = try await open(path, scrolledTo: 3210)
         defer { harness.cleanUp() }
-        // The share of the element at the page's top edge, and where that is now. New nodes: the letter is gone.
-        _ = try await harness.evaluate("""
+        // The share of the element at the page's top edge, and where that is now. No links: the
+        // paragraph itself is at the edge, not a part of it.
+        let y = try #require(try await harness.evaluate("""
+            for (const link of [...document.querySelectorAll('main a')]) link.replaceWith(link.textContent);
             window.all = () => [...document.querySelectorAll('main > *')];
             scrollTo({ top: scrollY + all()[20].getBoundingClientRect().top + 40, behavior: 'instant' });
             window.share = (() => { const rect = all()[20].getBoundingClientRect(); return (1 - rect.top) / rect.height; })();
-            if ('\(path)' === '/text') addEventListener('resize', () => { const main = document.querySelector('main'); main.innerHTML = main.innerHTML; }, { once: true }); 1
-            """, in: tab)
+            scrollY
+            """, in: tab) as? Double)
+        try await waitUntil("the scroll in the scroll view") {
+            abs(webView.scrollView.contentOffset.y + webView.scrollView.adjustedContentInset.top - y) < 2
+        }
         var isBack = false
-        harness.pool.keepReadingPlace(of: tab) { isBack = true }
+        harness.pool.keepReadingPlace(of: tab, within: 5) { isBack = true }
+        // Once the place is read: the same text in new nodes.
+        if path == "/text" { _ = try await harness.evaluate("(() => { const main = document.querySelector('main'); main.innerHTML = main.innerHTML; })(); 1", in: tab) }
         let insets = UIEdgeInsets(top: 82, left: 0, bottom: 0, right: 0)
         harness.pool.setInsets(for: tab, obscured: insets, minimumViewport: insets, maximumViewport: UIEdgeInsets(top: 83, left: 0, bottom: 0, right: 0))
         harness.container.frame.size.width = 466

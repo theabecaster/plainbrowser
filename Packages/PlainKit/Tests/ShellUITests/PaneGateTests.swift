@@ -1798,6 +1798,91 @@ import WebEngine
         #expect(browser.currentTab === child2)
     }
 
+    // MARK: Ordinary links (owner, 2026-12-26)
+
+    /// A post closed after its viewer went on to a page: the card shows the post again, not that
+    /// page. One closed on the post is kept as it was.
+    @Test func aCardTappedAgainShowsItsPostNotThePageFollowedFromIt() async throws {
+        let model = MessagesFixtureModel(.standard)
+        let browser = try Self.makeBrowser()
+        let window = Self.makeWindow(frame: CGRect(x: 0, y: 0, width: 951, height: 669))
+        window.rootViewController = browser
+        window.isHidden = false
+        defer {
+            browser.dismissPostViewer()
+            browser.dropWarmPostViewerPage("test")
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        browser.show(browser.session.tabs.newTab(url: URL(string: "https://example.com/initial")!))
+        let controller = MessagesViewController(model: model, style: .pane)
+        let post = Self.makePost(url: URL(string: "https://www.instagram.com/p/followed-away/")!)
+
+        #expect(browser.openPostViewer(post, from: controller, cause: .user))
+        await Self.waitForPostViewerPhase(browser, .shown)
+        let first = try #require(browser.messagesUI.viewer.tab)
+        browser.closePostViewer()
+        await Self.waitForPostViewerPhase(browser, .closed)
+        #expect(browser.openPostViewer(post, from: controller, cause: .user))
+        #expect(browser.messagesUI.viewer.tab === first, "closed on the post: kept")
+
+        await Self.waitForPostViewerPhase(browser, .shown)
+        first.load(URL(string: "https://example.com/followed")!)
+        #expect(!first.showsPostFrame)
+        browser.closePostViewer()
+        await Self.waitForPostViewerPhase(browser, .closed)
+        #expect(browser.openPostViewer(post, from: controller, cause: .user))
+        let again = try #require(browser.messagesUI.viewer.tab)
+        #expect(again !== first, "the page followed from it is not back")
+        #expect(again.showsPostFrame)
+        #expect(browser.messagesUI.viewer.warmTab == nil)
+    }
+
+    /// An ordinary link's card beside the page: two quick taps ask iOS once. An app that takes it
+    /// leaves the tabs and the chat alone; with none, one new tab and the pane closes.
+    @Test func anOrdinaryLinkCardOpensOneTabOrItsApp() async throws {
+        let model = MessagesFixtureModel(.standard)
+        let opener = ControlledAppLinkOpener()
+        let previousOpener = AppLinkCenter.shared.opener
+        AppLinkCenter.shared.opener = opener
+        defer {
+            opener.answerAll(false)
+            AppLinkCenter.shared.opener = previousOpener
+        }
+        let browser = try Self.makeBrowser()
+        browser.view.bounds = CGRect(x: 0, y: 0, width: 951, height: 669)
+        let initial = browser.session.tabs.newTab(url: URL(string: "https://example.com/initial")!)
+        browser.show(initial)
+        browser.sidePaneUI.set(requested: true, section: .messages, cause: .user)
+        let before = browser.session.tabs.entries(private: false).count
+        let controller = MessagesViewController(model: model, style: .pane)
+        controller.open(MessagesFixtureModel.Conversation.ana, animated: false)
+        let url = URL(string: "https://example.com/ordinary")!
+        let post = Self.sendPost(url: url, in: model)
+
+        browser.messagesOpenPost(post, from: controller, cause: .user)
+        browser.messagesOpenPost(post, from: controller, cause: .user)
+        await opener.waitForRequestCount(1)
+        opener.answerNext(true)
+        await Self.waitUntil { !browser.messagesUI.isOfferingCardToApp }
+        #expect(opener.receivedCount == 1)
+        #expect(browser.currentTab === initial)
+        #expect(browser.session.tabs.entries(private: false).count == before)
+        #expect(browser.sidePaneUI.isRequested)
+
+        for count in 1...2 {
+            browser.sidePaneUI.set(requested: true, section: .messages, cause: .user)
+            browser.messagesOpenPost(post, from: controller, cause: .user)
+            await opener.waitForRequestCount(1 + count)
+            opener.answerNext(false)
+            await Self.waitUntil { !browser.messagesUI.isOfferingCardToApp }
+            #expect(!browser.isShowingPostViewer)
+            #expect(browser.currentTab?.url == url)
+            #expect(browser.session.tabs.entries(private: false).count == before + count)
+            #expect(!browser.sidePaneUI.isRequested)
+        }
+    }
+
     // MARK: Slip 1 — Refused repeat card tap keeps shown viewer without opening a duplicate tab
 
     @Test func tappingSameCardWhileShownKeepsViewerWithoutAddingTab() async throws {
@@ -2169,10 +2254,7 @@ import WebEngine
         appOpener.answerNext(false)
         await Self.waitUntil { !browser.messagesUI.isOfferingCardToApp }
         #expect(browser.currentTab?.url == linkURL)
-        #expect(browser.sidePaneUI.isRequested)
-        #expect(browser.sidePaneUI.section == .messages)
-        #expect(!browser.sidePaneUI.takesOver)
-        #expect(!browser.sidePaneUI.widthChoice.takesOver)
+        #expect(!browser.sidePaneUI.isRequested, "Messages goes away for the link's tab (owner, 2026-12-26)")
 
         // Wide pane POST open: late opener with a current ticket must leave the pane and post
         // viewer in the same state as a person's own `.user` card tap (`controller.onOpenPost`)

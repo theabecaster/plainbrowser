@@ -787,10 +787,13 @@ enum PageAsk: Equatable {
     /// the default browser), a universal link, the share extension's Open in Plain, a widget's
     /// or Shortcuts' page. As `.outside`, and Messages in every form goes: a side pane on Messages
     /// closes too, so no message shows over or beside the link's page (owner, 2026-12-18: "when I
-    /// click a link my messages aren't exposed"). Links tapped inside Plain never ask this.
+    /// click a link my messages aren't exposed").
     case linkFromOutside
-    /// A link or a card in a chat.
+    /// An ordinary link tapped in Messages, once its tab opens: as `.linkFromOutside` (owner,
+    /// 2026-12-26: "should open a new tab with that link and dismiss messages").
     case chat
+    /// A place on the page that a Plain Team card shows: the chat stays beside it.
+    case place
     /// A post's viewer takes the page area beside the chat, or becomes a tab: the viewer is the
     /// page, and stays.
     case post
@@ -828,10 +831,11 @@ extension BrowserViewController {
     /// - beside the page, a pane with the whole width (or settling to it) gives the page back:
     ///   the divider springs it there when it can move, else the state ends Full Width now and
     ///   the layout draws it (mid-resize the resize's own layout, no spring of its own);
-    /// - a link or a post from a chat also steps the pane down to Narrow, and the page comes out
-    ///   from under it (owner, 2026-12-07);
+    /// - a post from a chat (or a Plain Team place) also steps the pane down to Narrow, and the
+    ///   page comes out from under it (owner, 2026-12-07);
     /// - a page asked for in a split's other pane closes the side pane, which covers it;
-    /// - a link from outside Plain (`.linkFromOutside`) closes a side pane on Messages too.
+    /// - a link from outside Plain (`.linkFromOutside`) or from a chat (`.chat`) closes a side pane
+    ///   on Messages too.
     ///
     /// Inside the window, Messages' own coverings need no other door: the surface covers every
     /// control that could ask and owns the keys (`allowsShortcut`; one that asks for a page comes
@@ -866,9 +870,9 @@ extension BrowserViewController {
             }
         }
         guard sidePaneUI.isRequested else { return true }
-        // A link from outside never opens beside a chat: the pane on Messages closes with the
+        // A link from outside or from a chat never opens beside the chat: the pane on Messages closes with the
         // page's arrival, and keeps its place (which chat, its scroll, the draft) for next time.
-        if ask == .linkFromOutside, sidePaneUI.section == .messages {
+        if ask == .linkFromOutside || ask == .chat, sidePaneUI.section == .messages {
             return closeSidePane(animated: animated, cause: cause)
         }
         if ask == .otherPane {
@@ -882,7 +886,7 @@ extension BrowserViewController {
            duo.layout?.sidePaneCoversSecondPane == true {
             return closeSidePane(animated: animated, cause: cause)
         }
-        let fromChat = (ask == .chat || ask == .post) && isMessagesInPane
+        let fromChat = (ask == .place || ask == .post) && isMessagesInPane
         let narrowed = sidePaneGivesPageItsWidth(narrowing: fromChat && FixedChoices.messagesLinkNarrowsPane, cause: cause)
         guard fromChat else { return true }
         if narrowed {
@@ -894,7 +898,7 @@ extension BrowserViewController {
         return true
     }
 
-    /// Full Width (or the step to Narrow for a chat's page) ends: see `givePageItsRoom`. True
+    /// Full Width (or the step to Narrow for a chat's post) ends: see `givePageItsRoom`. True
     /// when the pane steps down to Narrow for it.
     @discardableResult
     private func sidePaneGivesPageItsWidth(narrowing: Bool, cause: PaneCause) -> Bool {

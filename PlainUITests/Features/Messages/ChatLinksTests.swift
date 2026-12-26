@@ -45,7 +45,9 @@ final class ChatLinksTests: XCTestCase {
         let app = launch()
         let before = tabCount(app)
         openChat(app)
+        shot(app, "card-tap-0-before")
         tapCard(app)
+        for index in 1...5 { shot(app, "card-tap-\(index)") }
         app.waitForPage("Page A")
         pause(1)
         shot(app, "card-new-tab")
@@ -98,11 +100,10 @@ final class ChatLinksTests: XCTestCase {
         pause(1)
         assertInATab(app, tabs: before + 1)
         XCTAssertFalse(app.keyboards.firstMatch.exists, "the chat's keyboard went")
-        if !app.descendants(matching: .any)["sidePane"].firstMatch.exists {
-            app.buttons["bar.messages"].firstMatch.tap()
-            XCTAssertTrue(app.descendants(matching: .any)["chat.conversation"].firstMatch.waitFor(timeout: 10), "Messages is on the same chat")
-            pause(1.5)
-        }
+        app.buttons["bar.messages"].firstMatch.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["chat.conversation"].firstMatch.waitFor(timeout: 10), "Messages is on the same chat")
+        pause(1.5)
+        shot(app, "chat-back-with-draft")
         XCTAssertEqual(field.value as? String, "See you at eight", "the draft is kept")
         tapCard(app)
         XCTAssertTrue(waitUntil(timeout: 10) { self.tabCount(app) == before + 2 }, "the same link again is one more tab")
@@ -152,13 +153,28 @@ final class ChatLinksTests: XCTestCase {
         app.terminate()
     }
 
+    /// A link whose site hands over to an app: no empty tab stays behind.
+    func testALinkThatEndsInAnAppLeavesNoTab() throws {
+        let app = launch(card: "/to-app")
+        let before = tabCount(app)
+        openChat(app)
+        tapCard(app)
+        XCTAssertTrue(app.waitForBackground(timeout: 20), "the app took it")
+        app.activate()
+        app.waitForPage("Long Read", timeout: 15)
+        pause(1.5)
+        shot(app, "back-from-the-app")
+        XCTAssertEqual(tabCount(app), before, "no empty tab")
+        app.terminate()
+    }
+
     // MARK: Steps
 
-    private func launch(_ extra: [String] = [], page: Bool = true) -> XCUIApplication {
+    private func launch(_ extra: [String] = [], page: Bool = true, card: String = "/a") -> XCUIApplication {
         let app = XCUIApplication.introSeen()
         app.launchArguments += [
             "-PlainMessagesDesign", "standard", "-PlainMessagesOpen", "conversation:3", "-PlainNoLaunchSearch",
-            "-PlainFixturePost", "http://" + server.address("/a"),
+            "-PlainFixturePost", "http://" + server.address(card),
         ] + extra
         app.launch()
         let chat = app.descendants(matching: .any)["chat.conversation"].firstMatch
@@ -219,9 +235,9 @@ final class ChatLinksTests: XCTestCase {
 
     private func assertInATab(_ app: XCUIApplication, tabs: Int) {
         XCTAssertFalse(app.descendants(matching: .any)["postViewer"].firstMatch.exists, "an ordinary link is a tab, not a look over the chat")
-        let wide = app.descendants(matching: .any)["sidePane"].firstMatch.exists
         let chat = app.descendants(matching: .any)["chat.conversation"].firstMatch
-        if !wide { XCTAssertFalse(chat.exists && app.showsInWindow(chat), "Messages is out of the way") }
+        XCTAssertFalse(chat.exists && app.showsInWindow(chat), "Messages is out of the way")
+        XCTAssertFalse(app.descendants(matching: .any)["sidePane"].firstMatch.exists, "beside the page too")
         XCTAssertTrue(waitUntil(timeout: 5) { self.tabCount(app) == tabs }, "one new tab (\(app.barTabCount()))")
         XCTAssertEqual(app.buttons["addressPill"].firstMatch.addressShown?.hasSuffix("/a"), true, "the bar shows the link")
     }

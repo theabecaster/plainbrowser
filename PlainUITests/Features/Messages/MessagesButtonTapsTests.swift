@@ -470,9 +470,9 @@ final class MessagesButtonTapsTests: XCTestCase {
     }
 
     /// A link tapped in a chat (owner, 2026-12-09: "it stays on the Messages sheet; it should
-    /// dismiss then and just show me the link I clicked in a tab"). Where Messages covers the
-    /// page it closes and the page shows in a new tab; beside the page (the pane) it stays and the
-    /// page loads beside it. At rest, while Messages is still arriving, twice in a row, and
+    /// dismiss then and just show me the link I clicked in a tab"; 2026-12-26: "should open a new tab
+    /// with that link and dismiss messages"). Over the page and beside it (the pane) Messages goes
+    /// and the page shows in a new tab. At rest, while Messages is still arriving, twice in a row, and
     /// after Done. The button shows the state throughout.
     func testALinkFromAChatGivesThePageBack() throws {
         let script = "1@0l900;1@0l90;1@0l900l40l40;1@0d60l40;3@70l300"
@@ -483,11 +483,10 @@ final class MessagesButtonTapsTests: XCTestCase {
         func tabs(_ line: Substring) -> Int {
             line.split(separator: " ").first { $0.hasPrefix("tabs=") }.flatMap { Int($0.dropFirst(5)) } ?? 0
         }
-        // One tab at the start; each link tapped with Messages open opens one. Over the page the
-        // first link closes Messages, so the two after it have no chat to be tapped in; beside
-        // the page all three open. The fourth run's link comes after Done.
-        let wide = lines.first?.contains("form=pane") == true
-        XCTAssertEqual(lines.map(tabs), wide ? [2, 3, 6, 6, 7] : [2, 3, 4, 4, 5], "each link opened its tab: \(text)")
+        // One tab at the start; each link tapped with Messages open opens one. The first link
+        // closes Messages, so the two after it have no chat to be tapped in. The fourth run's
+        // link comes after Done.
+        XCTAssertEqual(lines.map(tabs), [2, 3, 4, 4, 5], "each link opened its tab: \(text)")
         let page = app.webViews.staticTexts["Page A"].waitFor(timeout: 10)
         attachScreenInUse(app, "link-from-chat-end")
         XCTAssertTrue(page, "the link's page is on screen")

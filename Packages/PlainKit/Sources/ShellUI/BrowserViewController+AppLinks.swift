@@ -284,7 +284,8 @@ extension BrowserViewController {
                 self.show(tab)
                 openedTab = tab
             }, pane: {
-                self.givePageItsRoom(for: source == .chat ? .chat : .outside, cause: .late(ticket, door: door))
+                let isFromMessages = source == .chat || source == .packages
+                self.givePageItsRoom(for: isFromMessages ? .chat : .outside, cause: .late(ticket, door: door))
             })
             return .tab(openedTab)
         }

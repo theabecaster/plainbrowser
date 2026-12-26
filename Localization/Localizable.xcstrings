@@ -15177,16 +15177,6 @@
         }
       }
     },
-    "This Site Only" : {
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Solo este sitio"
-          }
-        }
-      }
-    },
     "This Week" : {
       "localizations" : {
         "es" : {

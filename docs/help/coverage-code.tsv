@@ -114,7 +114,6 @@ Page states	Form resubmission alert	(This page came from a form) | (and loading 
 Page states	Crashed page	(This page stopped working.)	A page whose process ended	dev		none	says Reload
 Page states	Pop-up blocked toast	Pop-up blocked | Open | (touch and hold Open) | Allow Pop-ups	Toast when a page opens a window	dev	popups	covered	
 Page states	Page Appearance suggestion card	Use Dark | No Thanks	Card after a few dark choices	dev	page-appearance-all	covered	card not mentioned
-Page states	First Page Appearance pick toast	This Site Only	Toast after the first pick	dev	page-appearance	covered	toast and This Site Only not mentioned
 Page states	Tab closed toast	Tab closed | Reopen	Toast after closing a tab	dev	reopen-tab	covered	
 Page states	Tabs closed toast	Tabs closed | Reopen	Toast after Close All	dev	close-tabs	covered	
 Page states	Wallet pass from a page	(Apple Wallet sheet)	Tap a site's Add to Apple Wallet	dev	passes-and-files	covered	boarding passes and tickets; system sheet

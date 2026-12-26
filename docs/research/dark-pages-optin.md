@@ -8,7 +8,7 @@ address field says so, and a tap turns it off or back on for that site. The app'
 never touched. Earlier work: docs/research/dark-mode.md (the engine).
 
 **Superseded (noted 2026-12-09):** the opt-in below became Page Appearance (Dark, Light or Off for
-websites, learned from the first pick) on 2026-11-28: section 7 of this note, and
+websites, learned from the first pick; the first-pick rule was replaced on 2026-12-26) on 2026-11-28: section 7 of this note, and
 `docs/decisions.md`, "Page appearance: Dark, Light or Off for websites, learned from the first
 pick".
 

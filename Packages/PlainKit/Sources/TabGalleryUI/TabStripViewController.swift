@@ -261,7 +261,8 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
             view.addSubview(label)
         }
         applyCountFont()
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (strip: TabStripViewController, _) in strip.applyCountFont() }
+        // The view's own: private's look is set on it, not on the controller (`setPrivate`).
+        view.registerForTraitChanges([UITraitUserInterfaceStyle.self, PrivateLook.self]) { [weak self] (_: UIView, _) in self?.applyCountFont() }
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (strip: TabStripViewController, previous) in
             strip.applyCountFont()
             // The first text size the strip learns (it joined a window) is no change: the tabs
@@ -527,7 +528,7 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         let size = StripLook.font(.caption2, compatibleWith: traitCollection).pointSize
         for label in [moreLeading, moreTrailing] {
             label.font = UIFont.monospacedDigitSystemFont(ofSize: size, weight: .semibold)
-            label.layer.borderColor = Palette.tabPlateEdge.resolvedColor(with: traitCollection).cgColor
+            label.layer.borderColor = Palette.tabPlateEdge.resolvedColor(with: view.traitCollection).cgColor
         }
     }
 
@@ -1264,9 +1265,11 @@ enum StripLook {
     }
 
     /// The hairlines that tell flat tabs apart (`FixedChoices.tabListHairlineInk`): the plates'
-    /// edge color (`Palette.tabPlateEdge`: 0A2133 light, FFF6E6 dark) at a stronger opacity.
+    /// edge color (`Palette.tabPlateEdge`: 0A2133 light, FFF6E6 dark, F4F4F4 private) at a
+    /// stronger opacity.
     static let hairline = UIColor { @Sendable traits in
-        traits.userInterfaceStyle == .dark
+        traits[PrivateLook.self] ? UIColor(white: 244 / 255, alpha: FixedChoices.tabListHairlineInk.dark)
+            : traits.userInterfaceStyle == .dark
             ? UIColor(red: 1, green: 246 / 255, blue: 230 / 255, alpha: FixedChoices.tabListHairlineInk.dark)
             : UIColor(red: 10 / 255, green: 33 / 255, blue: 51 / 255, alpha: FixedChoices.tabListHairlineInk.light)
     }

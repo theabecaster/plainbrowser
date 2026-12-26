@@ -31,6 +31,41 @@ public enum Glass {
         return view
     }
 
+    /// Private's lift and the line at the edge of a floating control. Its glass is black, and over a black
+    /// page it and the system's own rim cannot be seen: these make the bar one object there. One static
+    /// layer under the control's content; outside private it is hidden.
+    /// - Parameter framed: the glass and all in it are placed by their frames, none by a layout: the line
+    ///   goes along by its mask then, and lays nothing out as the glass is resized with a scroll.
+    public static func setPrivateEdge(_ isPrivate: Bool, on glass: UIVisualEffectView, framed: Bool = false) {
+        let shown = glass.contentView.subviews.lazy.compactMap { $0 as? GlassEdge }.first
+        guard isPrivate else {
+            shown?.isHidden = true
+            return
+        }
+        if let shown {
+            shown.isHidden = false
+            return
+        }
+        let edge = GlassEdge(frame: glass.contentView.bounds)
+        edge.cornerConfiguration = glass.cornerConfiguration
+        glass.contentView.insertSubview(edge, at: 0)
+        // Beside content in a layout it needs constraints: made before the glass had its width, a mask
+        // kept the difference, and the line stood short of the address capsule's end.
+        guard !framed else { return }
+        edge.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            edge.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor),
+            edge.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor),
+            edge.topAnchor.constraint(equalTo: glass.contentView.topAnchor),
+            edge.bottomAnchor.constraint(equalTo: glass.contentView.bottomAnchor),
+        ])
+    }
+
+    /// The line comes and goes with glass that does (`setPrivateEdge`).
+    public static func setPrivateEdge(alpha: CGFloat, on glass: UIVisualEffectView) {
+        for case let edge as GlassEdge in glass.contentView.subviews { edge.alpha = alpha }
+    }
+
     /// A container that renders the glass views inside its `contentView` as one combined surface
     /// (`UIGlassContainerEffect`). Controls go anywhere inside `contentView`; the container itself
     /// takes no touches, so it can cover the whole screen and let the page under it scroll.
@@ -40,6 +75,22 @@ public enum Glass {
         effect.spacing = spacing
         return PassthroughEffectView(effect: effect)
     }
+}
+
+/// See `Glass.setPrivateEdge`.
+final class GlassEdge: UIView {
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        backgroundColor = Palette.privateGlassLift
+        isUserInteractionEnabled = false
+        isAccessibilityElement = false
+        layer.borderWidth = 2.0 / 3
+        layer.borderColor = Palette.privateGlassEdge.cgColor
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
 }
 
 /// A visual effect view that passes touches on its empty area through to the views below.

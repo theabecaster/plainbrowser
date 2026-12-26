@@ -21916,6 +21916,12 @@ default-browser offer when Plain is the default".
 - **No work on ordinary scrolling:** it runs only when a pane is about to change size.
 - **Known limit:** a second change that starts after the hold ends and before the first one's settle check
   (0.45 s) moves as it did before: the place is read once per change.
+- **Known limit:** a fold's resize that comes later than that check, after its first notice, counts as a
+  second change, and keeps the line only if nothing scrolled the page in between (hold-limit,
+  2026-12-26). On the simulator the resize came at most 0.09 s after the notice in 30 folds, and in 30
+  more with the Mac busy at most 0.13 s but once 0.457 s. All 60 kept their line. Left as it is: a page
+  cannot tell WebKit's scroll from a tap on the status bar or its own, and holding the older line would
+  pull it back from where the reader went.
 - **Safari** (same simulator, same kinds of page) moved the line by up to about 400 pt.
 - Rejected: scrolling from the app after the change. The app hears of the new layout after it is drawn,
   so the reader would see the page move twice.
@@ -21961,6 +21967,12 @@ shapes, motion, words, the mark and the contrast floors there stand. In code Pin
 - **Steps go up, not down.** On Pine the address capsule was a step deeper. On black that cannot be seen: the
   capsule is lifted (`#212121`), a card, the tab on screen and a toast one more (`#2C2C2C`), with the hairlines
   they already had.
+- **Floating glass has an edge line of its own in private** (`Glass.setPrivateEdge`). Dark glass hardly
+  shows a lighter tint (`#212121` drew 17, `#3A3A3A` 18.5), so a white veil of 6.5 % lifts it to the step, and a
+  hairline of paper white at 24 % draws its edge: the bar is one object on a black page and on the ground. On a
+  white page it is still black and the line is lost in the capsule's own dark edge. One still layer per capsule.
+  The Duo's top band has a veil of 7 %: its glass drew pure black, a hole beside the paper.
+  The switcher's capsules take the lighter tint (`#3A3A3A`) under the veil: on paper the bar's own came out at 18.
 - **The ink is a pale paper white** (`#ECECEC`): the mark, "Private", the filled side and buttons, with black
   words on them. Text and hairlines inside private take a neutral white too: the dark app's cream turned
   brown on black. A destructive or unread red stays red.
@@ -21970,6 +21982,8 @@ shapes, motion, words, the mark and the contrast floors there stand. In code Pin
 - **Light carries the folds.** A shadow cannot be seen on black, so the sheet's underside (`#565656` to
   `#303030`), its edge line and the lit walls of the pressed-in mark are what show the form. The frameless
   frame's sheen on Coal goes a little to white: black times any light stays black.
-- **The pull's armed disc is the lifted step,** so it stands on a black page.
+- **The pull's disc is lifted Coal in the light app too,** and a grey two steps up once armed, so the change
+  shows without a colour.
+- **The Duo's side bar has the grain too.** It was a flat fill in private; Paper's side bar always had it.
 - **No old green can come back from a cache:** private pictures live in memory or in files without a name, and
   the splash's cache holds no private colour.

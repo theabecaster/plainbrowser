@@ -126,18 +126,34 @@ public enum Palette {
     /// Coal): a dimmed Back alone in its capsule must not look like empty glass.
     public static let privateGlyphDimmed = privateGlyph.withAlphaComponent(0.55)
 
-    /// The glass tint of the chrome while a private tab is on screen: raised Coal in both
-    /// appearances, drawn with the dark style (light text and glyphs), as Safari darkens its bar. Text on it is
-    /// 10:1 or more over a white page.
-    public static let privateGlassTint = coalRaised.withAlphaComponent(0.92)
+    /// The glass tint of the chrome while a private tab is on screen, in both appearances, drawn with the
+    /// dark style (light text and glyphs), as Safari darkens its bar. Dark glass hardly shows a
+    /// lighter tint (measured: this one draws 17, 0x3A3A3A 18.5), so the step it should show is made by
+    /// `privateGlassLift`. Text on it is 10:1 or more over a white page.
+    public static let privateGlassTint = coalRaised.withAlphaComponent(0.96)
+
+    /// The same on the switcher's paper, where the glass draws darker: with the bar's tint its three
+    /// capsules came out at 18, the ground's own light.
+    public static let privateGlassTintOnPaper = UIColor(rgb: 0x3A3A3A, alpha: 0.96)
+
+    /// What lifts that glass to the raised step on screen (about 33): without it the capsule sank into
+    /// the paper and into a black page.
+    public static let privateGlassLift = UIColor.white.withAlphaComponent(0.065)
+
+    /// The line at that glass's edge (`Glass.setPrivateEdge`): it stands out on a black page, and is lost
+    /// in the capsule's own dark edge on a white one.
+    public static let privateGlassEdge = coalPaper.withAlphaComponent(0.24)
 
     /// The top band's private tint: Coal itself, so the band and the sidebar beside it are one
     /// sheet and the capsules on it, a step lifted, read as their own layer; drawn dark like them
     /// (`TopBand.setPrivate`). Solid: at 0.94 a white page washed it out beside the sidebar.
     public static let privateBandGlassTint = coal
+    /// What brings the band up to Coal on screen: its glass draws Coal's tint as pure black (measured on
+    /// the Duo: 0), a hole beside the paper under it.
+    public static let privateBandLift = UIColor.white.withAlphaComponent(0.07)
 
-    /// The Duo outer screen's side bar in a private tab (`VerticalBarGround`): Coal, a step
-    /// lifted in the dark app, as the private glass.
+    /// The Duo outer screen's side bar in a private tab (`VerticalBarGround`) where it is
+    /// flat: Coal. Its veil is the textured `Paper.privateBackground`.
     public static let privateBarGround = coal
 
     /// The private mark on the private glass and the start screen: Coal's ink.
@@ -374,12 +390,12 @@ public enum Palette {
     /// The same loop in a private tab: Coal's ink and two deeper greys, as the
     /// private chrome.
     public static let privatePullCycle: [UIColor] = [coalInk, UIColor(rgb: 0xA6A6A6), UIColor(rgb: 0x6A6A6A)]
-    /// An armed pull's fill in a private tab, where a regular tab's is Lagoon: lifted Coal,
-    /// so it stands on a black page too, with the white arrow on it (13:1).
-    public static let privatePullFill = coalLifted
-    /// The pull's one color under Reduce Motion in a private tab: Coal by day, its ink by night,
-    /// for contrast on the page.
-    public static let privatePullRest = UIColor(light: coal, dark: coalInk)
+    /// An armed pull's fill in a private tab, where a regular tab's is Lagoon: a grey two
+    /// steps over the disc's lifted Coal, so the change shows, with the white arrow on it (7:1).
+    public static let privatePullFill = UIColor(rgb: 0x565656)
+    /// The pull's one color under Reduce Motion in a private tab: Coal's ink, on the disc
+    /// of lifted Coal.
+    public static let privatePullRest = coalInk
 }
 
 extension UIColor {

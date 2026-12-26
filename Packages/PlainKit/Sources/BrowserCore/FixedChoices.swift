@@ -1338,7 +1338,7 @@ public enum FixedChoices {
     /// A flat tab's title in the strip (not on screen, a regular tab): the label's ink at this
     /// opacity, light and dark. One step over the system's secondary ink (0.6), which read faint
     /// on the band, most in dark on its grey (design review, 2026-11-30). Dark matches Coal's
-    /// inactive title (`Palette.privateInactiveTitle`, 0.78), so the two modes scan alike.
+    /// inactive title (`Palette.privateInactiveTitle`, 0.8), so the two modes scan alike.
     public static let tabStripFlatTitleInk: (light: CGFloat, dark: CGFloat) = (0.62, 0.78)
     /// The hairlines that tell flat tabs apart in the strip and the sidebar: between two flat
     /// tabs, around a parked split's joined icons, around a parked split's row. Ink at this

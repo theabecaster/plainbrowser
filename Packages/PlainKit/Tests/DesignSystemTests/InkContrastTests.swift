@@ -66,7 +66,7 @@ final class InkContrastTests: XCTestCase {
 
     /// The lowest contrast of the ink over every box of `sheet`, under the glow.
     private func worstContrast(_ sheet: PaperTexture.Sheet, strength: Double) -> Double {
-        let t = traits(sheet == .day ? .light : .dark)
+        let t = sheet == .coal ? PrivateLook.traits : traits(sheet == .day ? .light : .dark)
         let ink = components(Palette.inkSecondary, t)
         let glow = components(sheet == .coal ? Palette.privateGlow : Palette.startGlow, t)
         return boxMeans(sheet, strength: strength).map { paper in
@@ -109,7 +109,7 @@ final class InkContrastTests: XCTestCase {
 
     /// The private start screen is drawn dark on its own paper, with its own glow.
     func testSecondaryInkKeepsBodyContrastOnPrivatePaper() {
-        let t = traits(.dark)
+        let t = PrivateLook.traits
         let paper = components(Palette.privateBackground, t).rgb
         let glow = components(Palette.privateGlow, t)
         let ink = components(Palette.inkSecondary, t)
@@ -124,7 +124,7 @@ final class InkContrastTests: XCTestCase {
 
     /// The private chrome over a white and a black page, in the light and the dark app, with and
     /// without Increase Contrast: words and live glyphs 10:1, the mark and "Private" 8:1, a glyph
-    /// that cannot act 4:1. The glass is modeled as its tint over the page.
+    /// that cannot act 4:1. The glass is modeled as its tint over the page, with its lift.
     func testCoalKeepsItsContrastOverAnyPage() {
         let pages: [RGB] = [(255, 255, 255), (0, 0, 0)]
         for style in [UIUserInterfaceStyle.light, .dark] {
@@ -135,7 +135,11 @@ final class InkContrastTests: XCTestCase {
                     ("glass", Palette.privateGlassTint), ("sheet", Palette.privateSheetTint), ("band", Palette.privateBandGlassTint),
                 ] {
                     for page in pages {
-                        let ground = over(components(tint, t).rgb, alpha: components(tint, t).alpha, page)
+                        var ground = over(components(tint, t).rgb, alpha: components(tint, t).alpha, page)
+                        if surface != "sheet" {
+                            let lift = components(surface == "glass" ? Palette.privateGlassLift : Palette.privateBandLift, t)
+                            ground = over(lift.rgb, alpha: lift.alpha, ground)
+                        }
                         for ((name, color), least) in zip([
                             ("glyph", Palette.privateGlyph), ("mark", Palette.privateAccent),
                             ("inactive title", Palette.privateInactiveTitle), ("dimmed", Palette.privateGlyphDimmed),
@@ -190,6 +194,44 @@ final class InkContrastTests: XCTestCase {
         XCTAssertEqual(components(Palette.accent, child.traitCollection).rgb.b, 255, accuracy: 1, "the regular blue is back")
     }
 
+    /// Private's lift and line cover the whole glass, also when the glass gets its width after them, and
+    /// go outside private.
+    func testPrivatesEdgeFollowsTheGlass() throws {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 200))
+        let host = UIViewController()
+        window.rootViewController = host
+        window.isHidden = false
+        defer { window.isHidden = true }
+        let glass = Glass.makeView()
+        glass.translatesAutoresizingMaskIntoConstraints = false
+        host.view.addSubview(glass)
+        let width = glass.widthAnchor.constraint(equalToConstant: 180)
+        NSLayoutConstraint.activate([
+            glass.leadingAnchor.constraint(equalTo: host.view.leadingAnchor), glass.topAnchor.constraint(equalTo: host.view.topAnchor),
+            glass.heightAnchor.constraint(equalToConstant: 48), width,
+        ])
+        Glass.setPrivateEdge(true, on: glass)
+        let edge = try XCTUnwrap(glass.contentView.subviews.first as? GlassEdge)
+        for points in [180.0, 240, 120] {
+            width.constant = points
+            window.layoutIfNeeded()
+            XCTAssertEqual(edge.frame, CGRect(x: 0, y: 0, width: points, height: 48))
+        }
+        Glass.setPrivateEdge(false, on: glass)
+        XCTAssertTrue(edge.isHidden)
+
+        // Placed by its frame (the band's host capsule, the switcher's three).
+        let placed = Glass.makeView()
+        host.view.addSubview(placed)
+        Glass.setPrivateEdge(true, on: placed, framed: true)
+        let line = try XCTUnwrap(placed.contentView.subviews.first as? GlassEdge)
+        for points in [180.0, 240, 120] {
+            placed.frame = CGRect(x: 0, y: 60, width: points, height: 48)
+            window.layoutIfNeeded()
+            XCTAssertEqual(line.frame, CGRect(x: 0, y: 0, width: points, height: 48))
+        }
+    }
+
     private func assertNeutral(_ c: RGB, line: UInt = #line) {
         XCTAssertEqual(c.r, c.g, accuracy: 0.5, "\(c)", line: line)
         XCTAssertEqual(c.g, c.b, accuracy: 0.5, "\(c)", line: line)
@@ -200,7 +242,7 @@ final class InkContrastTests: XCTestCase {
     /// blue.
     func testEverythingPrivateIsNeutral() {
         let colors = [
-            Palette.privateGlassTint, Palette.privateBandGlassTint, Palette.privateBarGround, Palette.privateBackground,
+            Palette.privateGlassTint, Palette.privateGlassTintOnPaper, Palette.privateBandGlassTint, Palette.privateBarGround, Palette.privateBackground,
             Palette.privateSheetTint, Palette.privateTabPlate, Palette.privateGlow, Palette.privateAccent,
             Palette.privateSelection, Palette.privateSelectionInk, Palette.privatePullFill, Palette.privatePullRest,
         ] + Palette.privateFocusRim + Palette.privateProgress + Palette.privatePullCycle + Palette.coalUnderside

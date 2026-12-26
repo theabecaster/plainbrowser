@@ -104,7 +104,7 @@ final class DidYouMeanView: UIView {
             content.widthAnchor.constraint(equalTo: frame.widthAnchor),
         ])
 
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: DidYouMeanView, _) in
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, PrivateLook.self]) { (view: DidYouMeanView, _) in
             for card in [view.suggestionCard, view.actionCard] {
                 card.layer.borderColor = Palette.paperHairline.resolvedColor(with: view.traitCollection).cgColor
             }

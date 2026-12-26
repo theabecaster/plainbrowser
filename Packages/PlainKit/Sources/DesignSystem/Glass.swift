@@ -47,8 +47,11 @@ public enum Glass {
         let edge = GlassEdge(frame: glass.contentView.bounds)
         edge.cornerConfiguration = glass.cornerConfiguration
         glass.contentView.insertSubview(edge, at: 0)
-        // Constraints, not an autoresizing mask: made before the glass had its width, a mask kept the
-        // difference, and the line stood short of the capsule's end.
+        // Glass placed by its frame carries the line along by mask: it lays nothing out as it is resized
+        // with a scroll. Glass in a layout needs constraints: made before the glass had its width, a mask
+        // kept the difference, and the line stood short of the capsule's end.
+        guard !glass.translatesAutoresizingMaskIntoConstraints else { return }
+        edge.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
             edge.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor),
             edge.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor),
@@ -77,7 +80,7 @@ public enum Glass {
 final class GlassEdge: UIView {
     override init(frame: CGRect) {
         super.init(frame: frame)
-        translatesAutoresizingMaskIntoConstraints = false
+        autoresizingMask = [.flexibleWidth, .flexibleHeight]
         backgroundColor = Palette.privateGlassLift
         isUserInteractionEnabled = false
         isAccessibilityElement = false

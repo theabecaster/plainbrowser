@@ -144,6 +144,9 @@ public enum Palette {
     /// sheet and the capsules on it, a step lifted, read as their own layer; drawn dark like them
     /// (`TopBand.setPrivate`). Solid: at 0.94 a white page washed it out beside the sidebar.
     public static let privateBandGlassTint = coal
+    /// What brings the band up to Coal on screen: its glass draws Coal's tint as pure black (measured on
+    /// the Duo: 0), a hole beside the paper under it.
+    public static let privateBandLift = UIColor.white.withAlphaComponent(0.07)
 
     /// The Duo outer screen's side bar in a private tab (`VerticalBarGround`) where it is
     /// flat: Coal. Its veil is the textured `Paper.privateBackground`.

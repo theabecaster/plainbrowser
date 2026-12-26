@@ -188,6 +188,7 @@ final class TopBand: UIView {
         let effect = UIGlassEffect(style: .regular)
         effect.tintColor = isPrivate ? Palette.privateBandGlassTint : Palette.bandGlassTint
         glass.effect = effect
+        glass.contentView.backgroundColor = isPrivate ? Palette.privateBandLift : nil
         let capsule = UIGlassEffect(style: .regular)
         capsule.tintColor = isPrivate ? Palette.privateGlassTint : Palette.glassTint
         hostCapsule.effect = capsule

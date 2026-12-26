@@ -1,6 +1,7 @@
 #if canImport(UIKit)
 import BrowserCore
 import Foundation
+import os
 import QuickLook
 import Testing
 import UIKit
@@ -398,6 +399,78 @@ struct CompletenessTests {
         try await waitUntil("heard") { tab.isPlayingAudibly }
         _ = try await harness.evaluate("document.getElementById('a').muted = true; 0", in: tab)
         try await waitUntil("muted again") { !tab.isPlayingAudibly }
+    }
+
+    /// A muted video that pauses, ends or is taken away was never heard, so nothing may be told
+    /// that a page began to sound (it cut the intro's music for good, 2026-12-24).
+    @Test func aMutedPlayersEndIsNotSoundBeginning() async throws {
+        let harness = try await Harness(route: M4Pages.route)
+        defer { harness.cleanUp() }
+        let tab = try await harness.loadedTab("/media")
+        let began = OSAllocatedUnfairLock(initialState: 0)
+        let observer = NotificationCenter.default.addObserver(forName: PageAudio.began, object: nil, queue: nil) { _ in
+            began.withLock { $0 += 1 }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        for round in 1...2 {
+            _ = try await harness.evaluate("document.getElementById('a').muted = true; document.getElementById('a').play(); 0", in: tab)
+            try await waitUntil("playing, round \(round)") { tab.isPlayingMedia }
+            // WebKit's own answer is in: it says "playing" and nothing about muted.
+            await tab.refreshMediaState()
+            _ = try await harness.evaluate("document.getElementById('a').pause(); 0", in: tab)
+            try await waitUntil("paused, round \(round)") { !tab.isPlayingMedia }
+            #expect(!tab.isPlayingAudibly)
+        }
+        // The same with a question still out: its late "playing" is about the player that has ended.
+        let slot = try #require(harness.pool.slot(for: tab))
+        _ = try await harness.evaluate("document.getElementById('a').play(); 0", in: tab)
+        try await waitUntil("playing, asked") { tab.isPlayingMedia }
+        await tab.refreshMediaState()
+        let asked = slot.mediaQuestion
+        _ = try await harness.evaluate("document.getElementById('a').pause(); 0", in: tab)
+        try await waitUntil("ended, unanswered") { slot.mediaQuestion != asked }
+        slot.receiveMediaAnswer(.playing, to: asked)
+        try await waitUntil("paused, asked") { !tab.isPlayingMedia }
+        #expect(!tab.isPlayingAudibly)
+        #expect(began.withLock { $0 } == 0, "a muted player's pause was told as sound")
+        // One that is heard still says so.
+        _ = try await harness.evaluate("document.getElementById('a').muted = false; document.getElementById('a').play(); 0", in: tab)
+        try await waitUntil("heard") { tab.isPlayingAudibly }
+        #expect(began.withLock { $0 } == 1)
+    }
+
+    /// A sound the scripts can't see (`new Audio()`) goes on beside a muted video that starts, and only
+    /// WebKit's newest answer counts.
+    @Test func aMutedVideoDoesNotHideAnUnseenSound() async throws {
+        let harness = try await Harness(route: M4Pages.route)
+        defer { harness.cleanUp() }
+        let tab = try await harness.loadedTab("/media")
+        let slot = try #require(harness.pool.slot(for: tab))
+        // All in one turn: nothing of the real page's own answers comes between.
+        slot.receiveMediaAnswer(.playing, to: slot.askAboutMedia())
+        #expect(tab.isPlayingAudibly, "nothing else plays, so it is a player nobody sees")
+        slot.receiveMediaReport(frame: "video", playing: true, audible: false, pictureInPicture: false)
+        #expect(tab.isPlayingAudibly, "the muted video says nothing about it")
+        slot.receiveMediaAnswer(.playing, to: slot.askAboutMedia())
+        #expect(tab.isPlayingAudibly)
+        // Another tab shows: WebKit is asked anew, and until it answers the player is still there.
+        harness.pool.detach(tab)
+        slot.receiveMediaReport(frame: "video", playing: true, audible: false, pictureInPicture: false)
+        #expect(tab.isPlayingAudibly, "a tab leaving the screen says nothing about it")
+        slot.receiveMediaAnswer(.playing, to: slot.askAboutMedia())
+        #expect(tab.isPlayingAudibly)
+        slot.receiveMediaAnswer(.none, to: slot.askAboutMedia(), isAnswer: false)
+        #expect(tab.isPlayingAudibly, "WebKit gave no answer in time")
+        let late = slot.askAboutMedia()
+        slot.receiveMediaAnswer(.none, to: slot.askAboutMedia())
+        #expect(!tab.isPlayingAudibly, "WebKit says that nothing plays")
+        slot.receiveMediaReport(frame: "video", playing: false, audible: false, pictureInPicture: false)
+        slot.receiveMediaAnswer(.playing, to: late)
+        #expect(!tab.isPlayingMedia, "an older question's answer")
+        let first = slot.askAboutMedia(), second = slot.askAboutMedia()
+        slot.receiveMediaAnswer(.none, to: second)
+        slot.receiveMediaAnswer(.playing, to: first)
+        #expect(!tab.isPlayingMedia, "the same moment, asked twice")
     }
 
     @Test func playingMediaIsReportedAndKeepsTheTabFromBeingDiscarded() async throws {

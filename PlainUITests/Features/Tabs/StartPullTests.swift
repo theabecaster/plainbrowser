@@ -37,14 +37,15 @@ final class StartPullTests: XCTestCase {
                 let handle = app.buttons["search.close"].firstMatch
                 let top = handle.frame.midY, travel = mark.maxY - top + (app.frame.maxY - mark.maxY) * share
                 let keys = app.keyboards.firstMatch.frame.minY
-                let held = holding(app, from: handle, by: travel)
+                // By the screen's top edge (a phone on its side) the drag would be the system's: from the field.
+                let held = holding(app, from: top < 40 ? field : handle, by: travel)
                 keep(held, "start-pull-\(kind)-\(label)")
                 // Let go, the sheet goes to one of its two ends.
                 pause(1.5)
                 // What stands clear of the sheet, whose top is about under the finger, and of the keyboard.
                 let line = min(top + travel - 30, keys)
                 let due = [mark, button].filter { $0.maxY < line }.map { colored(in: $0, of: rest) }.reduce(0, +)
-                let above = CGRect(x: mark.minX - 20, y: 60, width: mark.width + 40, height: line - 60)
+                let above = CGRect(x: mark.minX - 20, y: mark.minY, width: mark.width + 40, height: line - mark.minY)
                 let seen = colored(in: above, of: held)
                 print("STARTPULL \(kind) \(label) \(String(format: "%.2f", Double(seen) / Double(max(due, 1))))")
                 XCTAssertGreaterThan(due, 0, "\(kind), \(label): nothing was uncovered")
@@ -83,10 +84,15 @@ final class StartPullTests: XCTestCase {
     /// How many points of `frame` have a strong color: the mark and the button do, the paper and a
     /// blank imprint do not.
     private func colored(in frame: CGRect, of image: UIImage) -> Int {
-        let scale = image.scale, width = Int(frame.width), height = Int(frame.height)
-        guard let cut = image.cgImage?.cropping(to: frame.applying(CGAffineTransform(scaleX: scale, y: scale))) else { return 0 }
+        let width = Int(frame.width), height = Int(frame.height)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        // Drawn, not cropped: the picture of a phone on its side is stored upright.
+        let cut = UIGraphicsImageRenderer(size: CGSize(width: width, height: height), format: format).image { _ in
+            image.draw(at: CGPoint(x: -frame.minX, y: -frame.minY))
+        }
         var data = [UInt8](repeating: 0, count: width * height * 4)
-        guard let context = CGContext(
+        guard let cut = cut.cgImage, let context = CGContext(
             data: &data, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
             space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ) else { return 0 }

@@ -662,7 +662,9 @@ extension EmptyTabView {
             }
             return ink.cgImage.map { StartReliefArt.Part(frame: box, stamps: [.ink($0)], wall: .symbols) }
         }
-        let captions = items.flatMap { item in item.subviews.filter { $0 !== item.imageView }.map(\.layer) }
+        // The words alone: a view of the button's that holds its symbol too would keep the color back
+        // until the captions' turn.
+        let captions = items.compactMap { $0.titleLabel?.layer }
         return (
             StartRelief.Shape(art: art, tracks: symbols.map { .color($0.0.layer, rank: 0.9) }), box,
             captions, items.map { $0.accessibilityIdentifier ?? "" }

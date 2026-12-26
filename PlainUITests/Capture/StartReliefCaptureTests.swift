@@ -59,7 +59,8 @@ final class StartReliefCaptureTests: XCTestCase {
             rest(2)
             // Let go in a swipe: nothing of the paper is seen.
             step("\(kind)-swipe-close")
-            app.buttons["search.close"].swipeDown(velocity: .fast)
+            let handle = app.buttons["search.close"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            handle.press(forDuration: 0.05, thenDragTo: handle.withOffset(CGVector(dx: 0, dy: app.frame.height * 0.5)), withVelocity: 1500, thenHoldForDuration: 0)
             rest(2)
             page()
         }

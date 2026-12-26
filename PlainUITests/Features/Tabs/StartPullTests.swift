@@ -15,6 +15,11 @@ final class StartPullTests: XCTestCase {
         app.launch()
         let field = app.textFields["searchField"]
         XCTAssertTrue(field.waitFor(timeout: 20))
+        // Under a top bar (an iPad) the sheet hangs from the bar with Cancel: no handle, and no pull
+        // that could uncover anything (docs/state-rules.md, "The way out").
+        let handle = app.buttons["search.close"].firstMatch, cancel = app.buttons["search.cancel"].firstMatch
+        XCTAssertTrue(waitUntil(timeout: 5) { handle.exists || cancel.exists }, "search has a way out")
+        try XCTSkipIf(cancel.exists && !handle.exists, "a top bar's sheet has no swipe")
         for kind in ["regular", "private"] {
             if kind == "private" {
                 let toPrivate = app.buttons["start.privateTab"].firstMatch

@@ -182,18 +182,21 @@ import UIKit
         let ink = try #require(InkFillView(frame: window.bounds, toPrivate: false, scale: 3, mirrored: false))
         window.addSubview(ink)
         var starts = 0
-        ink.play(toPrivate: false, picture: UIView(), started: { starts += 1 }, finished: {})
+        let picture = UIView()
+        ink.play(toPrivate: false, picture: picture, started: { starts += 1 }, finished: {})
         window.layoutIfNeeded()
         CATransaction.flush()
         // All of it is in this one commit: nothing after it waits for the main thread.
         #expect(starts == 1 && ink.start > CACurrentMediaTime() + 0.04, "its surface stands")
         let band = try #require(ink.rendererForTests).layer
-        var seen: [(time: CFTimeInterval, veil: Float, band: Float)] = []
+        let clip = try #require(picture.superview).layer
+        var seen: [(top: CGFloat, veil: Float, band: Float)] = []
         try await Self.wait {
-            seen.append((CACurrentMediaTime(), ink.veilForTests, band.presentation()?.opacity ?? 1))
+            seen.append((clip.presentation()?.position.y ?? 0, ink.veilForTests, band.presentation()?.opacity ?? 1))
             return CACurrentMediaTime() > ink.start + 0.05
         }
         #expect(seen.allSatisfy { $0.band == 0 || $0.veil > 0.95 }, "\(seen)")
+        #expect(seen.allSatisfy { $0.band > 0 || $0.top <= 0 }, "the picture reaches the window's top until the band is there: \(seen)")
         #expect(seen.contains { $0.band == 0 } && seen.last?.band == 1 && (seen.last?.veil ?? 0) > 0.99)
         try await Self.wait { ink.superview == nil }
     }

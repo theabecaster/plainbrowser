@@ -369,16 +369,23 @@ public final class InkFillView: UIView {
         }
         if lead > 0 {
             self.shade(from: Float(shade), to: 1, over: lead)
-            // The band and the ink's own edge are not seen before the picture is ink.
-            for part in [body, renderer?.layer].compactMap({ $0 }) {
-                let hidden = CABasicAnimation(keyPath: "opacity")
-                hidden.fromValue = 0
-                hidden.toValue = 0
-                hidden.beginTime = part.convertTime(move.start - lead, from: nil)
-                hidden.duration = part.convertTime(move.start, from: nil) - hidden.beginTime
-                hidden.fillMode = .backwards
-                part.add(hidden, forKey: "ink.lead")
+            /// What a layer has until the surface moves, over its keyframes.
+            func waits(_ layer: CALayer, _ keyPath: String, _ value: CGFloat) {
+                let hold = CABasicAnimation(keyPath: keyPath)
+                hold.fromValue = value
+                hold.toValue = value
+                hold.beginTime = layer.convertTime(move.start - lead, from: nil)
+                hold.duration = layer.convertTime(move.start, from: nil) - hold.beginTime
+                hold.fillMode = .backwards
+                layer.add(hold, forKey: "ink.lead." + keyPath)
             }
+            // The band and the ink's own edge are not seen before the picture is ink. It lies over the picture's
+            // end, so until it is there picture and shade reach the window's top: a strip of the new screen
+            // stood light above them.
+            for part in [body, renderer?.layer].compactMap({ $0 }) { waits(part, "opacity", 0) }
+            waits(clip.layer, "position.y", 0)
+            if let picture { waits(picture.layer, "position.y", 0) }
+            waits(veil, "position.y", veil.position.y - (tops.first ?? 0))
         } else {
             animate(veil, "opacity", veils)
         }

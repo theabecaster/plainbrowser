@@ -142,7 +142,7 @@ final class FramelessTests: XCTestCase {
             CFNotificationCenterPostNotification(
                 CFNotificationCenterGetDarwinNotifyCenter(), CFNotificationName("UISimulatedMemoryWarningNotification" as CFString), nil, nil, true
             )
-            self.pause(8)
+            pause(8)
             self.flick(app)
         }
         leaveAppAndReturn(app)

@@ -101,7 +101,7 @@ extension AppDatabase {
             (.archiveAfter, settings.archiveAfter.rawValue),
             (.appearance, settings.appearance.rawValue),
         ]
-        // Empty while never chosen, so an undone first pick ("This Site Only") clears it again.
+        // Empty while never chosen, so saving none clears what was stored.
         pairs.append((.pageAppearance, settings.pageAppearance?.rawValue ?? ""))
         if settings.searchEngine.isCustom {
             let stored = StoredCustomEngine(name: settings.searchEngine.name, template: settings.searchEngine.template)

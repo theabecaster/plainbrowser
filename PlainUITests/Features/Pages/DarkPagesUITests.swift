@@ -1,7 +1,7 @@
 import XCTest
 
-/// Page appearance (docs/decisions.md, "Page appearance"): Dark, Light or Off per site, learned as
-/// the default from the first pick, separate from Plain's own Appearance; the one suggestion by
+/// Page appearance (docs/decisions.md, "Page appearance"): Dark, Light or Off, a pick on a page
+/// for that site alone, the default set on purpose, separate from Plain's own Appearance; the one suggestion by
 /// the address bar (Dark on a light page in dark colors, Light on a dark page in light colors);
 /// the control in the pill and its menu; Site Settings; the Settings row. The conversion itself,
 /// both ways, is tested in WebEngineTests (DarkPagesTests).
@@ -370,7 +370,7 @@ final class DarkPagesUITests: XCTestCase {
         XCTAssertFalse(control(app).exists)
         app.go(to: otherSite("/dark-only-site"), heading: "Dark Only", timeout: 15)
         pickFromSiteSettings(app, "light")
-        XCTAssertTrue(waitForValue(shown(app), "Light, all sites"), "the first pick is the default")
+        XCTAssertTrue(waitForValue(shown(app), "Light, this site"), "the first pick is this site's")
         control(app).tap()
         for (item, line) in [("dark", "Light sites turn dark"), ("light", "Dark sites turn light"), ("off", "As the site made it")] {
             let button = app.buttons["pageAppearance.\(item)"]
@@ -382,7 +382,31 @@ final class DarkPagesUITests: XCTestCase {
         pause(0.6)
         attachEveryScreen("pt-light-menu")
         app.buttons["pageAppearance.light"].tap()
-        XCTAssertTrue(waitForValue(shown(app), "Light, all sites"))
+        XCTAssertTrue(waitForValue(shown(app), "Light, this site"))
+    }
+
+    /// A pick on a page is that site's alone, the first one too (owner, 2026-12-26): another site
+    /// shows as made, Settings keeps Original, and Use for All Sites is the menu's way to all.
+    func testTheFirstPickStaysOnItsSite() throws {
+        let app = try launch()
+        // Plain light over a light page: no card.
+        chooseAppearance(app, "Light")
+        app.go(to: server.address("/light-site"), heading: "Light Only", timeout: 15)
+        pickFromSiteSettings(app, "dark")
+        XCTAssertTrue(waitForValue(shown(app), "Dark, this site"))
+        XCTAssertFalse(app.buttons["This Site Only"].waitFor(timeout: 2), "no first-pick toast")
+        control(app).tap()
+        XCTAssertTrue(app.buttons["pageAppearance.useForAll"].waitFor(timeout: 3), "Use for All Sites is offered")
+        // Settle before the shot.
+        pause(0.8)
+        attachEveryScreen("site-look-menu")
+        app.buttons["pageAppearance.dark"].tap()
+        app.go(to: otherSite("/light-site"), heading: "Light Only", timeout: 15)
+        XCTAssertFalse(control(app).waitFor(timeout: 3), "the other site is as it was made")
+        openSettings(app)
+        XCTAssertTrue(pageAppearanceRow(app).waitFor(timeout: 3))
+        XCTAssertTrue(pageAppearanceRow(app).label.contains("Original"), "no default was set: \(pageAppearanceRow(app).label)")
+        app.buttons["Done"].tap()
     }
 
     /// The question beside a chat in the side pane, where the pill is narrowest: whole words, in
@@ -431,8 +455,6 @@ final class DarkPagesUITests: XCTestCase {
         pause(0.6)
         attachEveryScreen("pt-app-light-0-suggestion")
         app.buttons["darkPagesSuggestion.noThanks"].tap()
-        // A default of Off chosen by hand, so each pick below is for its site only.
-        for choice in ["Dark", "Original"] { choosePageDefault(app, choice) }
         for (appearance, tag) in [("Light", "app-light"), ("Dark", "app-dark")] {
             if appearance == "Dark" { chooseAppearance(app, "Dark") }
             let pages = [(server.address("/dark-only-site"), "Dark Only", "dark-site"), (otherSite("/light-site"), "Light Only", "light-site")]

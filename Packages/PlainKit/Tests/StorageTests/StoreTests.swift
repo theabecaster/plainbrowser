@@ -95,8 +95,8 @@ import Testing
         #expect(try await database.settings() == settings)
     }
 
-    /// No page appearance until the user chooses one, upgraders too; a choice comes back, and an
-    /// undone first pick clears it again.
+    /// No page appearance until the user chooses one, upgraders too; a choice comes back, and
+    /// saving none clears it again.
     @Test func pageAppearanceStartsUnchosenAndIsRemembered() async throws {
         let database = try AppDatabase.inMemory()
         #expect(try await database.settings().pageAppearance == nil)

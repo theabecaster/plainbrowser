@@ -19,8 +19,8 @@ public enum PageAppearance: String, Sendable, Equatable, Codable, CaseIterable {
 
 /// The default for every site, and the sites with a choice of their own.
 public struct PageAppearanceChoices: Sendable, Equatable, Codable {
-    /// The default for every site that has no choice of its own; nil until the user first picks
-    /// one (it then behaves as `.off`).
+    /// The default for every site that has no choice of its own; nil until the user sets one for
+    /// all sites (it then behaves as `.off`).
     public var defaultAppearance: PageAppearance?
     /// Each site's own choice (an exception to the default).
     public var sites: [String: PageAppearance]
@@ -38,35 +38,11 @@ public struct PageAppearanceChoices: Sendable, Equatable, Codable {
     /// Whether `site` has a choice of its own (the control says "This Site").
     public func hasOwnChoice(_ site: String) -> Bool { sites[site] != nil }
 
-    /// What a pick from the control did.
-    public enum Outcome: Sendable, Equatable {
-        /// The first pick ever: it became the default for every site.
-        case becameDefault(previous: PageAppearance?)
-        /// It applies to this site only.
-        case thisSite
-    }
-
-    /// A pick from the control on a page of `site` (docs/decisions.md, "Page appearance"):
-    /// - The first pick ever, while there is no default yet, becomes the default for every site
-    ///   (the choice is learned: "save it for other pages").
-    /// - After that, a pick is for this site only; picking what the default already is clears the
-    ///   site's own choice, so it follows the default again.
-    @discardableResult
-    public mutating func choose(_ appearance: PageAppearance, for site: String) -> Outcome {
-        guard let current = defaultAppearance else {
-            defaultAppearance = appearance
-            sites[site] = nil
-            return .becameDefault(previous: nil)
-        }
-        sites[site] = appearance == current ? nil : appearance
-        return .thisSite
-    }
-
-    /// Undoes a first pick that became the default: the default goes back to `previous` and the
-    /// pick stays for `site` only ("This Site Only" on the toast).
-    public mutating func keepForThisSiteOnly(_ appearance: PageAppearance, site: String, previous: PageAppearance?) {
-        defaultAppearance = previous
-        sites[site] = appearance == (previous ?? .off) ? nil : appearance
+    /// A pick from the control on a page of `site` (docs/decisions.md, "Page appearance") is for
+    /// that site only and never changes the default. Picking what the default already is (Off
+    /// with none) clears the site's own choice, so it follows the default again.
+    public mutating func choose(_ appearance: PageAppearance, for site: String) {
+        sites[site] = appearance == (defaultAppearance ?? .off) ? nil : appearance
     }
 
     /// "Use for All Sites": what `site` shows becomes the default. Other sites' own choices stay.

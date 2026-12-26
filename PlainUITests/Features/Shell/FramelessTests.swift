@@ -109,11 +109,12 @@ final class FramelessTests: XCTestCase {
         XCTAssertEqual(after, before.y, accuracy: accuracy, "the lines being read stay where they were")
     }
 
-    /// The first push after a launch folds its paper in, however quick the finger is, and so do the next ones.
+    /// The first push after a launch folds its paper in, however quick the finger is, and so do the next ones. Its
+    /// shader was never compiled before, as after an update.
     func testTheFirstPushHasItsPaper() throws {
         for isPrivate in [false, true] {
             let kind = isPrivate ? "private" : "regular"
-            let app = try launch(isPrivate: isPrivate)
+            let app = try launch(isPrivate: isPrivate, ["-PlainPaperCold", "0"])
             XCTAssertTrue(app.waitForNote("framelessPaper.made", after: 0, timeout: 15), "\(kind): made before anybody pushes")
             for time in 1...2 {
                 flick(app)
@@ -126,6 +127,26 @@ final class FramelessTests: XCTestCase {
                 pause(1)
             }
             XCTAssertEqual(app.noted("framelessPaper.made"), 1, "\(kind): made once, and kept")
+            app.terminate()
+        }
+    }
+
+    /// A push that ends before its paper is made: the bars leave alone and the paper joins them on that same way.
+    /// It prints when each flick came, for the films.
+    func testAPushThatBeatsThePaperGetsItOnItsWay() throws {
+        for isPrivate in [false, true] {
+            let kind = isPrivate ? "private" : "regular"
+            let app = try launch(isPrivate: isPrivate, ["-PlainPaperCold", "0.3"])
+            pause(1)
+            print("[paper] \(kind) joined at=\(Date().timeIntervalSince1970)")
+            flick(app)
+            XCTAssertTrue(app.waitForNote("framelessFold.in.joined", after: 0, timeout: 4), "\(kind): on the same way")
+            XCTAssertEqual(app.noted("framelessFold.in.notReady"), 1, "\(kind): the push was first")
+            XCTAssertTrue(waitUntil(timeout: 4) { !self.barShows(app) }, "\(kind): in")
+            pause(1.5)
+            tapEdge(app)
+            XCTAssertTrue(waitUntil(timeout: 4) { self.barShows(app) }, "\(kind): back")
+            XCTAssertTrue(app.waitForNote("framelessFold.back.paper", after: 0, timeout: 4), "\(kind): with paper")
             app.terminate()
         }
     }

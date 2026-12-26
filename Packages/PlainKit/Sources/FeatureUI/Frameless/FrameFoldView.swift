@@ -14,7 +14,9 @@ import UIKit
 /// One number says where it is, `progress`: 0 the bars, 1 frameless. `move` springs it to an end from
 /// where it is drawn and hands every frame's value to the shell, for the bars; `hold` puts it under a
 /// finger. Where nothing folds (Reduce Motion, Low Power Mode, a hot phone) `move` is the app's 0.2 s
-/// crossfade; where the paper is not ready, or another paper figure is on screen, the bars move alone.
+/// crossfade; where another paper figure is on screen the bars move alone. Paper that is not ready for a
+/// way in joins it once it is made: it starts from past the window's edges, where nothing shows, and so
+/// ends a little after the bars.
 @available(iOSApplicationExtension, unavailable)
 public final class FrameFoldView: UIView, PaperFigure {
     /// Where the way is on screen.
@@ -61,6 +63,9 @@ public final class FrameFoldView: UIView, PaperFigure {
     /// earnest meanwhile goes ahead of it.
     public func prepare(private isPrivate: Bool, atIdle: Bool = false) {
         guard Motion.playsPaper else { return }
+        #if DEBUG
+        if atIdle, FrameFoldKit.debugMakesAtPush { return }
+        #endif
         let look = look(private: isPrivate)
         guard self.look != look || paper == nil && (warming == nil || warmsAtIdle && !atIdle) else { return }
         // The same one at a quiet moment's pace goes on: whichever is there first is taken.
@@ -74,7 +79,9 @@ public final class FrameFoldView: UIView, PaperFigure {
             guard let self, asked == own, self.paper == nil else { return }
             self.paper = paper
             self.warming = nil
-            if paper != nil { TestIsolation.note("framelessPaper.made") }
+            guard paper != nil else { return }
+            TestIsolation.note("framelessPaper.made")
+            joinWay()
         }
     }
 
@@ -101,6 +108,8 @@ public final class FrameFoldView: UIView, PaperFigure {
     public func pressBegan() {
         guard Motion.playsPaper, window != nil, !isMoving else { return }
         haptics.prepare([.medium, .rigid], in: self)
+        // Paper that joined late is still on its way: a tap turns it from where it is.
+        guard !hasJoined else { return }
         currentMove = nil
         guard progress == 0 else {
             _ = draw(.held(Double(progress)))
@@ -110,7 +119,7 @@ public final class FrameFoldView: UIView, PaperFigure {
     }
 
     public func pressCancelled() {
-        guard !isMoving else { return }
+        guard !isMoving, !hasJoined else { return }
         guard progress == 0, renderer != nil else { return endPaper() }
         slide(to: 0) { [weak self] in self?.rest() }
     }
@@ -191,6 +200,8 @@ public final class FrameFoldView: UIView, PaperFigure {
         // Where they are now, not at the last frame.
         let from = isMoving ? barsMove?.value(at: begun) ?? Double(driver.value) : Double(driver.value)
         let speed = velocity.map(Double.init) ?? (isMoving ? Double(driver.velocity) : 0)
+        hasJoined = false
+        awaitsPaper = false
         let paperFrom = paper(at: begun), paperSpeed = velocity.map(Double.init) ?? currentMove?.speed(at: begun) ?? 0
         press.stop()
         lead = 0
@@ -200,7 +211,11 @@ public final class FrameFoldView: UIView, PaperFigure {
             self?.nudge()
             alongside(value)
         }, completion: { [weak self] in
-            self?.rest()
+            // Paper that joined late goes on to its own end.
+            if let self {
+                awaitsPaper = false
+                if !hasJoined { rest() }
+            }
             completion()
         })
         guard isMoving else { return }
@@ -209,6 +224,7 @@ public final class FrameFoldView: UIView, PaperFigure {
         currentMove = move
         movedAt = begun
         let folds = (withPaper || renderer != nil) && draw(.move(move))
+        awaitsPaper = entering && withPaper && !folds && paper == nil
         if felt {
             let figure = folds ? FrameFold.figure(for: move) : FrameFold.crossfadeFigure(in: entering)
             if let figure { haptics.play(figure, in: self, from: move.start) }
@@ -218,14 +234,45 @@ public final class FrameFoldView: UIView, PaperFigure {
         FrameFoldKit.logger.debug("fold start: \(entering ? "in" : "back", privacy: .public) \(drawn, privacy: .public) main \((CACurrentMediaTime() - begun) * 1000, format: .fixed(precision: 2), privacy: .public) ms")
     }
 
+    /// The bars are on their way in and the paper is still being made.
+    private var awaitsPaper = false
+    /// The paper came after the bars had left, and is on a way of its own.
+    private(set) var hasJoined = false
+
+    /// The paper is made with the way in under way: it goes its whole way, from past the window's edges.
+    private func joinWay() {
+        guard awaitsPaper, isMoving, renderer == nil else { return }
+        awaitsPaper = false
+        let bars = currentMove, spring = FrameFold.spring(to: 1)
+        press.jump(to: 0)
+        press.animate(to: 1, velocity: 0, spring: spring, in: self, onFrame: { [weak self] _ in self?.nudge() }, completion: { [weak self] in
+            guard let self else { return }
+            hasJoined = false
+            if !isMoving { rest() }
+        })
+        guard press.isRunning else { return }
+        let move = paced(FrameFold.Move(from: 0, to: 1, velocity: 0, spring: spring, start: press.startsAt))
+        currentMove = move
+        guard draw(.move(move)) else {
+            press.stop()
+            currentMove = bars
+            return
+        }
+        hasJoined = true
+        movedAt = CACurrentMediaTime()
+        TestIsolation.note("framelessFold.in.joined")
+    }
+
     /// The paper's move, and the bars': the same spring, the paper from where a press brought it.
-    private var currentMove: FrameFold.Move?
+    private(set) var currentMove: FrameFold.Move?
     private var barsMove: FrameFold.Move?
 
     /// Under a finger: stays at `progress` until the next call. The caller places its bars itself.
     public func hold(at progress: CGFloat) {
         generation += 1
         haptics.cancel()
+        hasJoined = false
+        awaitsPaper = false
         let progress = min(max(progress, 0), 1)
         if currentMove != nil {
             // Taken over by the finger: the paper stays where it is and goes on from there.
@@ -302,6 +349,8 @@ public final class FrameFoldView: UIView, PaperFigure {
     }
 
     private func rest() {
+        hasJoined = false
+        awaitsPaper = false
         currentMove = nil
         barsMove = nil
         lead = 0

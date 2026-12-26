@@ -1045,7 +1045,8 @@ and back, regular and private, so 40 ways in and 40 back for each build. Medians
 | Late frames of the paper, in / back | 0 / 40 | 0 / 40 |
 
 - **No difference where the shader was compiled before.** The paper is made in 20 to 50 ms, within a quick push.
-  The first push after an install, where it takes 379 ms, was not measured here.
+  The first push after a new install, where it takes 379 ms, was not measured here. The first making after
+  installing over an older copy took 47 to 52 ms: the compiled shader was still there.
 - **The one late frame of every way back (25 ms) is on dev too.**
 - **Making it at rest:** 0.04 ms of the main thread, no late frame, 5 to 6 MB kept the first time and up to about
   0.3 MB for a new look.

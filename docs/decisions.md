@@ -21508,7 +21508,8 @@ item was read, and a video over about eight minutes was prepared for minutes and
   is made sends the bars off alone: in the simulator (Debug) every quick push did, the first after a launch
   and the later ones, regular and private. The test iPhone makes it in 20 to 50 ms once its shader was
   compiled before, and had it on 40 of 40 pushes; the first time after an install takes 379 ms (below), longer
-  than a quick push, so there it is that push that misses it (worked out, not filmed). Hide Controls waits for the paper, and the way back asks as the finger
+  than a quick push, so there it is that push that misses it (worked out, not filmed; an install over an
+  older copy with the same shader took 47 to 52 ms, so an update alone does not explain every miss). Hide Controls waits for the paper, and the way back asks as the finger
   comes down, so those had it. Now it is made ahead, off the main thread at a low priority, once the bar
   rests on a page that has drawn, the launch is over, nobody has touched the window for half a second, and
   nothing scrolls, moves or is typed (`FramelessPaperMoment`, `keepFramelessPaper`). It is kept through pushes, tabs, turns and folds:
@@ -21520,9 +21521,12 @@ item was read, and a video over about eight minutes was prepared for minutes and
   (Metal's pipelines), which the first push used to take and which stay after a warning, now also for
   someone who never pushes; each paper after it is 256 KB. The call takes the main thread 0.04 ms, and no
   frame is late meanwhile.
-- **A push that beats it does not get it late.** The sides come in within the way's first tenth of a second:
-  joining after that, they would pop up half turned.
-- **Not ready is no wait.** A push before the paper is made, or while another paper figure is on screen
+- **A push that beats it gets it on the same way.** Metal compiles the shader anew where it has not seen it
+  (a first install, changed shader text), which takes longer than a quick push. The bars leave at once; the paper, once made, starts a whole way of its own from
+  past the window's edges, where nothing shows, so nothing pops up half turned. It ends a little after the bars
+  (`FrameFoldView.joinWay`). Turned back meanwhile, it goes back from where it is. Made after the bars have
+  come to rest, it waits for the next way.
+- **Not ready is no wait.** A push before the paper is made (which then joins it), or while another paper figure is on screen
   (`PaperStage`: one at a time; the launch splash and the start screen's moving paper count too),
   moves the bars alone, with one tap felt.
 - **One fallback:** `Motion.playsPaper`. Reduce Motion, Low Power Mode or a hot phone gets the 0.2 s

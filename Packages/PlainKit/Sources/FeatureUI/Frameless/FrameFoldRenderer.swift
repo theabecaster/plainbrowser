@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import BrowserCore
 import DesignSystem
 import Metal
 import os
@@ -65,7 +66,11 @@ nonisolated final class FrameFoldKit: @unchecked Sendable {
         }
         self.device = device
         self.queue = queue
-        let library = try device.makeLibrary(source: frameFoldShaderSource, options: nil)
+        var source = frameFoldShaderSource
+        #if DEBUG
+        if let salt = Self.debugCold.withLock({ $0.salt }) { source += "\n// " + salt }
+        #endif
+        let library = try device.makeLibrary(source: source, options: nil)
         paper = try PaperMetal.pipeline(device: device, library: library, vertex: "paper_vertex", fragment: "paper_fragment", archive: nil).0
         shade = try PaperMetal.pipeline(device: device, library: library, vertex: "shade_vertex", fragment: "shade_fragment", archive: nil).0
         paperDepth = try PaperMetal.depthState(device: device, .less, write: true)
@@ -138,6 +143,30 @@ nonisolated final class FrameFoldKit: @unchecked Sendable {
     }
 
     private static let shared = Mutex<FrameFoldKit?>(nil)
+
+    #if DEBUG
+    /// As after an update: no kit, and a shader Metal has not compiled before. `takes`: the paper is made at the
+    /// push only and takes this long at least, so the push beats it.
+    struct DebugCold {
+        var salt: String?
+        var takes = 0.0
+    }
+
+    /// `-PlainPaperCold <seconds>`, isolated runs.
+    static let debugCold = Mutex<DebugCold>({
+        let arguments = ProcessInfo.processInfo.arguments
+        guard TestIsolation.isActive, let at = arguments.firstIndex(of: "-PlainPaperCold"), arguments.indices.contains(at + 1) else { return DebugCold() }
+        return DebugCold(salt: UUID().uuidString, takes: Double(arguments[at + 1]) ?? 0)
+    }())
+
+    static var debugMakesAtPush: Bool { debugCold.withLock { $0.takes > 0 } }
+
+    static func debugForget(takes: Double = 0) {
+        debugCold.withLock { $0 = DebugCold(salt: UUID().uuidString, takes: takes) }
+        shared.withLock { $0 = nil }
+    }
+    #endif
+
     static let logger = Logger(subsystem: "dev.abrahamgonzalez.plainbrowser", category: "frameless")
 
     /// The paper of `look`, made off the main thread. With a finger on the bar or the edge, ahead of the
@@ -145,6 +174,9 @@ nonisolated final class FrameFoldKit: @unchecked Sendable {
     static func load(_ look: FrameFoldLook, at pace: DispatchQoS.QoSClass = .userInitiated) async -> FrameFoldPaper? {
         await withCheckedContinuation { done in
             DispatchQueue.global(qos: pace).async {
+                #if DEBUG
+                Thread.sleep(forTimeInterval: debugCold.withLock { $0.takes })
+                #endif
                 let interval = Signposts.signposter.beginInterval(Signposts.framelessFoldKit), begun = CACurrentMediaTime()
                 let kit = shared.withLock { kit -> FrameFoldKit? in
                     if kit == nil { kit = try? FrameFoldKit() }

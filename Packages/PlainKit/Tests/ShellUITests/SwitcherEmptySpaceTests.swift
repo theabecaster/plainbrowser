@@ -156,7 +156,7 @@ struct SwitcherEmptySpaceTests {
 
     /// Under the private shield (the cover here, the locked screen in the same window) the switcher's
     /// empty space gets no touch: every point is the shield's, in a window over the browser's.
-    @Test func underTheShieldTheEmptySpaceGetsNoTouch() async throws {
+    @Test(.ownMotion) func underTheShieldTheEmptySpaceGetsNoTouch() async throws {
         let (browser, window) = try await Walk.makeHost(width: .phone, layout: .above)
         defer { Walk.tearDown(browser, in: window) }
         if window.windowScene == nil {

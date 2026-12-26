@@ -48,7 +48,7 @@ struct DictationAskAgainTests {
     }
 
     /// The field closes, or Plain comes back to the front: asked again, and the next opening has it.
-    @Test(arguments: [false, true])
+    @Test(.ownMotion, arguments: [false, true])
     func theNextOpeningHasTheMicrophone(_ fromTheBackground: Bool) async throws {
         let (browser, window, phone) = try Self.host()
         defer { Self.tearDown(browser, in: window) }

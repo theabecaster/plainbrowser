@@ -59,9 +59,12 @@ final class StartReliefCaptureTests: XCTestCase {
             rest(2)
             // Let go in a swipe: nothing of the paper is seen.
             step("\(kind)-swipe-close")
-            let handle = app.buttons["search.close"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            // By the screen's top edge (a phone on its side) the drag would be the system's: from the field.
+            let grabber = app.buttons["search.close"]
+            let handle = (grabber.frame.midY < 40 ? field : grabber).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
             handle.press(forDuration: 0.05, thenDragTo: handle.withOffset(CGVector(dx: 0, dy: app.frame.height * 0.5)), withVelocity: 1500, thenHoldForDuration: 0)
             rest(2)
+            XCTAssertFalse(field.exists && field.hasKeyboardFocus, "\(kind): the swipe closed search")
             page()
         }
         print("[start-relief]\n\(log.joined(separator: "\n"))\n[start-relief end]")

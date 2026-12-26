@@ -10,7 +10,7 @@ import UIKit
 
 /// The clock's color after unlocking private tabs: from the moment the locked screen starts to leave,
 /// it is the color of the screen under it, never the locked screen's own.
-@MainActor @Suite(.serialized, .ownMessages, .timeLimit(.minutes(2)))
+@MainActor @Suite(.serialized, .ownMessages, .ownMotion, .timeLimit(.minutes(2)))
 struct PrivateClockTests {
     private typealias Walk = PrivateFlowWalkTests
 

@@ -46,7 +46,7 @@ struct ModeFoldTests {
             let held = browser.modeFoldUI.held
             #expect(held.count == 2 && held.allSatisfy { $0.superview != nil && !$0.isUserInteractionEnabled })
             #expect(strip.view.layer.mask != nil && strip.view.isUserInteractionEnabled)
-            #expect(!Self.hasTransition(browser.view.layer), "one list's titles would lie over the other's")
+            #expect(Self.transitions(in: browser.view.layer) == [], "one list's titles would lie over the other's")
             let fold = try #require(browser.modeFoldUI.fold)
             #expect(fold.frame.minY > browser.panes.view.frame.minY, "no paper passes under the band's glass")
             try await Self.wait { !browser.modeFoldUI.holdsChrome }
@@ -55,7 +55,7 @@ struct ModeFoldTests {
             #expect(browser.pill.isPrivateTint == toPrivate)
             #expect(browser.pill.restingHostText?.string != left, "the address and its mark come with the colours")
             #expect((strip.view.overrideUserInterfaceStyle == .dark) == toPrivate)
-            #expect(!Self.hasTransition(browser.view.layer), "one list's titles would lie over the other's")
+            #expect(Self.transitions(in: browser.view.layer) == [], "one list's titles would lie over the other's")
         }
     }
 
@@ -544,9 +544,14 @@ struct ModeFoldTests {
         browser.view.subviews.count { $0.tag == BrowserViewController.modeCoverTag }
     }
 
-    private static func hasTransition(_ layer: CALayer) -> Bool {
-        (layer.animationKeys() ?? []).contains { layer.animation(forKey: $0) is CATransition }
-            || (layer.sublayers ?? []).contains { hasTransition($0) }
+    private static func hasTransition(_ layer: CALayer) -> Bool { !transitions(in: layer).isEmpty }
+
+    /// The views that fade in place, by class, name and the animation's key.
+    private static func transitions(in layer: CALayer) -> [String] {
+        let view = layer.delegate as? UIView
+        let name = "\(view.map { String(describing: type(of: $0)) } ?? "layer") \(view?.accessibilityIdentifier ?? "")"
+        return (layer.animationKeys() ?? []).filter { layer.animation(forKey: $0) is CATransition }.map { "\(name) \($0)" }
+            + (layer.sublayers ?? []).flatMap { transitions(in: $0) }
     }
 
     private static func putUpShield(_ browser: BrowserViewController) {

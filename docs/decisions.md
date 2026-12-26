@@ -21043,6 +21043,9 @@ Mac jobs stopped starting and the API limit ran out once.
 
 ## Private folds, profiles turn (2026-12-22, mode-motion)
 
+Superseded for private on 2026-12-26 by "Private pours in as ink": the fold, its tokens and its tests are
+gone. The privacy rules below and the profiles' turn stand.
+
 Owner, choosing from three filmed prototypes (Fold, Leaf, Horizon): Fold for private, in and out;
 Horizon's sideways turn for profiles.
 
@@ -21084,6 +21087,69 @@ Horizon's sideways turn for profiles.
   Turned back, dropped or covered, the taps still ahead are cancelled; one the main thread is too late
   for is dropped.
 
+## Private pours in as ink (owner, 2026-12-26, private-fill)
+
+Owner: "replacing the fold with an effect where the private colors fill up the screen like a liquid filling
+a cup ... when private is left then it does the inverse and the fluid flushes down to reveal regular mode";
+"performant GPU graphics and motion so it feels 3D and premium"; "subtle yet realistic shadows and
+reflections if needed, don't overdo it, do it just right". Of the fold: "I just didn't like how the fold
+came out." Supersedes "Private folds"; there is no switch between the two.
+
+- **The whole window.** The live screen is in the new mode at once and takes every touch. Over it lies one
+  picture of the screen left, taken by the render server, and the ink. Coming, the picture stands above the
+  surface and what is black in private (the bars, the search sheet, the start screen) clears out of the ink
+  below it. A page does not: it stays under whole ink until the window is full, then the ink thins over all of
+  it at once (`FixedChoices.inkThins`), whatever of the page is there by then. Clearing a page from the surface
+  down read as smoke over a white one. Going, the regular screen is above the surface from the
+  first frame and the picture darkens to ink at once. So no bar changes in a step of its own any more, and
+  the held pictures of the bars are gone. The keyboard, a sheet and a menu on their way out are other windows
+  or containers, over the ink. Where search opens with the change, the start screen shows only its ground
+  until the ink is gone: its mark on the way into the paper ghosted through.
+- **It starts before the tap's work.** A change of mode takes the main thread some 60 ms. The picture is taken
+  first and the ink goes to the screen with it (`InkFillView.play(holds:)`), before anything of the new mode is
+  made. A pour rises over it with whole ink below its surface; a drain's picture darkens evenly, and its surface waits at
+  the top. Then the new screen is there (`screenIsReady`), and the same motion goes on. A drain's surface never
+  starts before its picture is whole ink (0.08 s), the switcher's too: over a light page the band at the
+  window's top showed as a black bar. On the test iPhone a
+  pour's first ink came 18 to 44 ms sooner than the fold's first frame, and the new screen itself 3 to 15 ms later
+  than the fold's (the window's picture takes about 10 ms, and the bars change at once). 5 of the last 120 changes had
+  one late frame (docs/perf-log.md). Accepted by the lead. The switcher waits
+  for its new cards instead: they take 35 ms, and started before them 10 of 24 changes there had a late frame.
+- **Who draws what.** The surface and its light are one Metal pass over a band of 114 points
+  (`InkFillRenderer`); the picture's edge, the ink under it and the band itself hang on one set of Core
+  Animation keyframes (`InkFillView`). Metal content reaches the screen a frame off UIKit's, so nothing
+  that must meet is split between them: the picture ends 36 points inside solid ink, and a late Metal frame
+  only holds a ripple still. No page is copied into a texture. The render server runs the way, so a busy
+  main thread holds no frame.
+- **The surface** is a height for every x: two sines and a lean, worked out in the shader with their slope,
+  so the edge is exact without samples (the idea is GPU Gems 1, chapter 1; no code is taken). Waves are in
+  points: a wide window shows more of them, not bigger ones. They travel sideways with the surface's own
+  way, are nearly flat at the foot, highest midway and calm at the top. A simulation of water was not used:
+  it has no end known beforehand, cannot be turned round, and nobody could tell in half a second.
+- **The light** is black lacquer's, at the surface only: a thin rim brighter where the crest turns to the top
+  left (Schlick's Fresnel, simplified), a very soft highlight, and one shade on the page above, gone in 24
+  points. It comes with the pour and goes as it settles. A far edge behind the crest was tried and dropped:
+  it read as a second cut-out sheet. Nothing reflects the page.
+- **120 Hz and nothing less** (`InkFillRenderer.frameRates`), for the ink's own link and animations only. With
+  80 allowed, the system took the whole display down to 80 Hz as the keyboard came, one 25 ms gap and then 12.5 ms
+  frames: 24 of 24 changes that open search on the test iPhone, against 0 of 16 with the new request. It goes with
+  the view. A 60 Hz screen runs at its own rate.
+- **One clock.** `InkFill.Move` is a cubic with the speed it has at its start, on the media clock. The
+  picture, the surface, the status clock and the haptics are all read from it. A second change starts a new
+  one at the same place and speed on the same view; turned back before a frame was drawn, nothing moves.
+- **The clock and battery** turn once at most, as the surface passes them. What they turn to is said
+  outright: the system's own choice follows the ink, there and back.
+- **The switcher's Private | Tabs pours too** (it crossfaded under the fold). Its cards are pages: ink lies on
+  them as on a page, and they come up evenly.
+- **Privacy** is as it was under "Private folds": where leaving locks private, no picture of it is made
+  part of the ink, and only bare ink drains.
+- **Felt:** a soft tap at the foot, a lighter one at the top; the other way round on the way out.
+- **What it keeps.** One pipeline, with no texture and no buffer (`InkFillKit`), made off the main thread at
+  a quiet moment after launch or as a press that may change the mode begins, stored in the pipeline archive,
+  and let go on a memory warning and in the background. Until it is there the mode crossfades. The view, its thread, drawables and
+  picture live only as long as the motion.
+- **Fallback.** Reduce Motion, Low Power Mode and a phone at `serious` heat keep the crossfade.
+
 ## The start screen, pressed into the paper (owner, 2026-12-23, start-relief)
 
 Owner: "I like C", "build it", "also show it when a new tab is added or created", and "the imprint paper
@@ -21109,8 +21175,8 @@ effect needs to work the same in private tabs too".
   (`FixedChoices.startMakingRest`; the rule is `StartMaking`). So do the swipe past the last tab, whose
   card already showed the start screen, and the wide layouts, whose search card covers the mark.
 - **One motion at a time.** A new tab of the other mode comes with the fold ("Private folds, profiles
-  turn"), which plays alone with its own taps: the start screen is at rest under it. The keyboard comes
-  at once and the sheet after the same 0.5 s, or at the first key or tap (`StartMaking.restsThenSearch`).
+  turn"), which plays alone with its own taps. Since 2026-12-26 that is private's ink, and the keyboard and the
+  sheet come at once under it.
 - **Private is no variant.** Same motion, times, depth, light, haptics and moments, on Pine, with the
   closed-eye P. Only the strength of light and shadow is Pine's own, because the paper is dark.
 - **Two pictures, no filters.** `StartReliefArt` draws a part's shade and its light once, off the main

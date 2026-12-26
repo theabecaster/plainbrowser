@@ -220,7 +220,7 @@ public final class FrameFoldView: UIView, PaperFigure {
         rest()
     }
 
-    /// The private fold or the cards' turn starts: the bars go on alone.
+    /// Private's ink or the cards' turn starts: the bars go on alone.
     public func yieldPaper() { endPaper() }
 
     // MARK: Paper

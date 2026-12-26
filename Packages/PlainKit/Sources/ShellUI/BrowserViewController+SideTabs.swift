@@ -200,7 +200,7 @@ extension BrowserViewController {
             setSidebar(layout.sidebar == .expanded ? .rail : .expanded, flicked: false)
         }
         // The footer: what left the skinny bar (owner, 2026-12-01). Each closes a drawer first.
-        sidebar.onPressPrivate = { [weak self] in self?.modeFoldUI.haptics.prepare(in: self?.view) }
+        sidebar.onPressPrivate = { [weak self] in self?.modeFillUI.haptics.prepare(in: self?.view) }
         sidebar.onTogglePrivate = { [weak self] in self?.sidebarTogglePrivate() }
         sidebar.onShowAllTabs = { [weak self] in
             guard let self else { return }
@@ -344,7 +344,7 @@ extension BrowserViewController {
         }
         // The fold is felt by itself, and so is Reduce Motion's crossfade; a locked page plays nothing.
         defer {
-            if modeFoldUI.fold == nil, !Motion.prefersCrossfade, !isUnderPrivateShield { Haptic.selection.play(in: view) }
+            if modeFillUI.ink == nil, !Motion.prefersCrossfade, !isUnderPrivateShield { Haptic.selection.play(in: view) }
         }
         collapseFloatingSidebar()
         if isEditingAddress { endAddressEditing() }

@@ -464,6 +464,22 @@ public final class EmptyTabView: UIView {
         Motion.animate(Motion.even(Motion.reflowSpring), crossfading: self, changes: changes)
     }
 
+    /// Only the ground shows: search comes with a change of mode, and the mark and the buttons on their way
+    /// into the paper would ghost through its ink. Their own state goes on under it.
+    public var isBare = false {
+        didSet {
+            guard isBare != oldValue else { return }
+            if !isBare, window != nil {
+                let fade = CATransition()
+                fade.duration = Motion.startStandsFade
+                layer.add(fade, forKey: "plain.bare")
+            }
+            // A mask with nothing in it: the opacities are the motions' own.
+            stack.layer.mask = isBare ? CALayer() : nil
+            relief.isOutOfSight = isBare
+        }
+    }
+
     /// The mark and its company stepped back for typed suggestions, or gone into the paper.
     public private(set) var isReceded = false
 
@@ -515,7 +531,11 @@ public final class EmptyTabView: UIView {
     }
 
     private func applyGlow() {
+        // At once: a bare layer fades by itself, and the regular glow showed green under private's.
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         glow.colors = Self.glowColors(private: isPrivate, traits: traitCollection)
+        CATransaction.commit()
     }
 
     /// The wash toward the bottom: clear down to `glowLocations[0]` of the height, then rising to

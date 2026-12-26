@@ -124,7 +124,7 @@ extension BrowserViewController {
         guard let galleryTabs = tabsUI.galleryTabs, galleryTabs.shownProfile != profile || galleryTabs.isShowingPrivateTabs
         else { return }
         Signposts.signposter.emitEvent(Signposts.profileShow)
-        // Sideways, by the menu's order; from the private list the cards crossfade.
+        // Sideways, by the menu's order; from the private list the ink drains.
         let order = session.tabs.profiles.map(\.id)
         var step: ProfileStep?
         if !galleryTabs.isShowingPrivateTabs, let from = order.firstIndex(of: galleryTabs.shownProfile),
@@ -132,6 +132,8 @@ extension BrowserViewController {
             step = ProfileStep(from: galleryTabs.shownProfile, to: profile, isForward: to > from)
         }
         galleryTabs.setShowingProfile(profile)
+        // One motion at a time: ink still on its way ends where the cards turn.
+        if step != nil { dropModeCrossfades() }
         tabsUI.gallery?.showList(tick: tick, turning: step)
     }
 

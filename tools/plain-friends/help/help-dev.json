@@ -16422,6 +16422,18 @@
      "text": "In a private tab, the page that says a site can't open is black too."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "private-tabs",
+     "text": "Private now pours in like black ink and drains away when you leave."
+    }
+   ]
   }
  ]
 }

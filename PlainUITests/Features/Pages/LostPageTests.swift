@@ -70,8 +70,11 @@ final class LostPageTests: XCTestCase {
         tapPage(app)
         wait("the fourth gap", 40) { self.plane(app).value as? String == "4" }
         wait("Try Again after the round", 30) { self.tryAgain(app).exists && self.tryAgain(app).isHittable }
-        tapPage(app)
-        XCTAssertTrue(tryAgain(app).waitForNonExistence(timeout: 5))
+        // Just after the loss a tap is still the lost round's (`FixedChoices.lostPageRestDelay`).
+        wait("a second run", 10) {
+            self.tapPage(app)
+            return self.tryAgain(app).waitForNonExistence(timeout: 1)
+        }
         wait("a passed gap of the second run", 30) { self.plane(app).value as? String == "1" }
     }
 

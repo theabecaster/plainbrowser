@@ -679,7 +679,8 @@ final class FramelessTests: XCTestCase {
         }
         // The page loses and takes the focus as it would by a script: entering has forgiven the first one.
         app.webViews.buttons["Focus soon"].firstMatch.tap()
-        pause(2.5)
+        // With a keyboard connected to the simulator this focus can bring one on screen, and then the bars are right to come.
+        try XCTSkipIf(app.keyboards.firstMatch.waitFor(timeout: 3), "here the page's focus brings the keyboard on screen")
         XCTAssertFalse(barShows(app), "its own focus alone brings nothing")
         signal()
         XCTAssertTrue(app.waitForNote("framelessPaused.field", after: 0, timeout: 4), "a keyboard is there")

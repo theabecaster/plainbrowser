@@ -11,6 +11,16 @@ extension FixedChoices {
     public static let framelessPushRoomShare: Double = 0.7
     /// But never less than this, in points: a slipping tap moves about 10.
     public static let framelessPushLeast: Double = 12
+    /// The paper is made once nobody has touched the window for this long, in seconds: after a lift, and before
+    /// the next thing done.
+    public static let framelessPaperRest: Double = 0.5
+    /// The moment is looked for this often, in seconds, and so many times: 20 s. After that whatever ends (a load,
+    /// a scroll, a field's focus) asks again, and nothing wakes up for a page that never comes to rest.
+    public static let framelessPaperLook: Double = 0.25
+    public static let framelessPaperLooks = 80
+    /// Memory was short: the paper is made again after this long at the earliest, in seconds, when whatever needed
+    /// the memory has had it.
+    public static let framelessPaperAfterWarning: Double = 5
     /// Or let go this fast that way, in points per second; the same speed back cancels. The bar's other
     /// flick, the switcher's.
     public static let framelessPushFlick = galleryFlickSpeed

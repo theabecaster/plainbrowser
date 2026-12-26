@@ -1051,3 +1051,5 @@ and back, regular and private, so 40 ways in and 40 back for each build. Medians
 - **Making it at rest:** 0.04 ms of the main thread, no late frame, 5 to 6 MB kept the first time and up to about
   0.3 MB for a new look.
 - A simulator A/B of launch, link tap and memory with ten tabs (3 rounds) had level medians and was inconclusive.
+- Measured with the paper made at a low priority. It is made at the push's own priority since, off the main thread
+  still; not measured again.

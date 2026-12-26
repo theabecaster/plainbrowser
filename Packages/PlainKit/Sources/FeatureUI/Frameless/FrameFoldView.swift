@@ -86,6 +86,9 @@ public final class FrameFoldView: UIView, PaperFigure {
         Task { _ = await FrameFoldKit.load(look) }
         return true
     }
+
+    /// The bars' spring and the paper's own, for tests whose window gets no display frames.
+    var debugSprings: (bars: SpringDriver, paper: SpringDriver) { (driver, press) }
     #endif
 
     /// A way now would find no paper of this look, made or on its way.

@@ -23,9 +23,11 @@ import UIKit
         #expect(fold.isReady, "made with no push")
         try await Self.push(browser)
         #expect(!fold.isHidden && !fold.hasJoined, "the first push has it from its first frame")
-        await Self.until(5) { !browser.framelessUI.showsMotion }
+        await Self.settle(browser)
+        #expect(fold.isHidden && fold.isReady, "kept for the next one")
         browser.endFrameless(.edge)
-        await Self.until(5) { !browser.framelessUI.showsMotion && !browser.framelessUI.isOn }
+        await Self.settle(browser)
+        try #require(!browser.framelessUI.isOn)
 
         // A finger just now: the next look waits for it.
         window.overrideUserInterfaceStyle = window.traitCollection.userInterfaceStyle == .dark ? .light : .dark
@@ -77,12 +79,13 @@ import UIKit
         await Self.until(5) { fold.hasJoined }
         let joined = try #require(fold.currentMove)
         #expect(fold.hasJoined && !fold.isHidden && joined.from == 0 && joined.velocity == 0 && joined.to == 1)
-        await Self.until(5) { !fold.isMoving }
-        #expect(ui.isOn, "the bars are away")
-        await Self.until(5) { fold.isHidden }
-        #expect(fold.isHidden && !fold.hasJoined, "its way ends by itself")
+        fold.debugSprings.bars.complete()
+        #expect(ui.isOn && !fold.isMoving && fold.hasJoined && !fold.isHidden, "the bars are away, and the paper goes on")
+        fold.debugSprings.paper.complete()
+        #expect(fold.isHidden && !fold.hasJoined, "until its own end")
         browser.endFrameless(.edge)
-        await Self.until(5) { !ui.showsMotion && !ui.isOn }
+        await Self.settle(browser)
+        try #require(!ui.isOn)
 
         // Turned back meanwhile: it goes back from where it is.
         fold.discard()
@@ -93,7 +96,7 @@ import UIKit
         browser.endFrameless(.edge)
         let back = try #require(fold.currentMove)
         #expect(back.to == 0 && back.from >= place && back.from < 1 && !fold.hasJoined && !fold.isHidden)
-        await Self.until(5) { !ui.showsMotion && !ui.isOn }
+        await Self.settle(browser)
         #expect(fold.isHidden && !ui.isOn)
     }
 
@@ -102,6 +105,8 @@ import UIKit
         Motion.debugPlaysPaper = true
         browser.tabsUI.isLaunchDone = true
         browser.endAddressEditing()
+        // The launch's own search: its closing holds the bar until its spring ends.
+        browser.sheetUI.driver.complete()
         return (browser, window)
     }
 
@@ -120,9 +125,26 @@ import UIKit
     /// A flick that lets go in the turn it began.
     private static func push(_ browser: BrowserViewController) async throws {
         await until(5) { browser.mayPushBar }
-        try #require(browser.beginFramelessPush(landedAt: browser.view.bounds.height - 60))
+        // What a refusal is about.
+        let state = """
+        hides \(browser.mayHideControls) free \(browser.isBarFree) edits \(browser.isEditingAddress) sheet \(browser.sheetUI.isLaidOutOpen) \
+        rules \(browser.currentRules().acceptsBarGestures) under \(browser.isUnderPresentation) snaps \(browser.isChromeSnapping) \
+        rest \(browser.chromeRest) at \(browser.collapseProgress)
+        """
+        try #require(browser.beginFramelessPush(landedAt: browser.view.bounds.height - 60), "\(state)")
         browser.releaseFramelessPush(60, speed: 1500, ended: true)
         try #require(browser.framelessUI.isOn)
+    }
+
+    /// No spring gets a display frame in this window: each is ended by hand.
+    private static func settle(_ browser: BrowserViewController) async {
+        let ui = browser.framelessUI
+        await until(5) {
+            ui.fold.debugSprings.bars.complete()
+            ui.fold.debugSprings.paper.complete()
+            return !ui.showsMotion
+        }
+        #expect(!ui.showsMotion, "at rest")
     }
 
     /// A bounded poll.

@@ -82,13 +82,16 @@ nonisolated struct LostPageFlight: Equatable, Sendable {
     private(set) var width: Double
     private(set) var height: Double
     let planeX: Double
+    private let firstStrip: Double
     private var made = 0
     private var random: UInt64
     private var unspent = 0.0
     private var drift = 1.0
 
-    /// A new run in a field of this size. The first puff is part of it.
-    init(width: Double, height: Double = Rule.leastHeight, planeX: Double = 110, seed: UInt64) {
+    /// A new run in a field of this size. The first puff is part of it. `firstStrip`: how far ahead of
+    /// the plane the first strip's middle stands.
+    init(width: Double, height: Double = Rule.leastHeight, planeX: Double = 110, firstStrip: Double = Rule.firstStrip, seed: UInt64) {
+        self.firstStrip = firstStrip
         self.width = width
         self.height = max(height, Rule.leastHeight)
         self.planeX = planeX
@@ -204,7 +207,7 @@ nonisolated struct LostPageFlight: Equatable, Sendable {
         let last = strips.last
         let from = last?.gapY ?? y
         let gapY = min(high, max(low, from + (unit() * 2 - 1) * Rule.gapStep))
-        strips.append(Strip(id: made, x: last.map { $0.x + Rule.spacing } ?? planeX + Rule.firstStrip, gapY: gapY, gap: gap))
+        strips.append(Strip(id: made, x: last.map { $0.x + Rule.spacing } ?? planeX + firstStrip, gapY: gapY, gap: gap))
     }
 
     private mutating func unit() -> Double {

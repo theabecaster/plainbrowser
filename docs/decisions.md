@@ -21959,6 +21959,9 @@ save on it, every run is a new run."
 - **The sentence is part of the world:** it goes by with the ground, and is back the moment the round is lost.
 - **Back online in a run** the page does not load by itself: a quiet line says so, and the button is Open Page
   once the round is over. With nobody flying it still loads at once.
+- **The first strip stands clear of the words** (40 pt past the widest line, or at the page's edge), never under
+  them, and is reached 1.5 s after take-off at the earliest. A wide page has several strips in view at once:
+  they slide in from the top edge and from behind the ground, nearest first, and never fade into the open sky.
 - **The hill drifts at a tenth of the ground's speed** (`FixedChoices.lostPageHillSpeed`), the sun stays. Each hill
   ends under the ground's edge, so no seam shows where the next one begins. With Reduce Motion it stands still.
 - **Layers, not a game engine.** Measured on a Mac without a screen: the first frame took 0.5 to 0.7 ms with

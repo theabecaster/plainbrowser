@@ -31,6 +31,32 @@ import Testing
         #expect(place.height >= LostPageFlight.Rule.leastHeight - 0.001)
     }
 
+    /// At take-off no strip stands under the words, wherever they end, and there is time to find the
+    /// tap before the first gap. The phone's own start stays as it was.
+    @Test(arguments: [320.0, 375, 402, 440, 466, 744, 820, 874, 951, 1032, 1210, 1376], [114.0, 240, 330, 600])
+    func theFirstStripIsClearOfTheWords(width: Double, words: Double) throws {
+        guard words < width else { return }
+        let size = CGSize(width: width, height: 900), end = CGFloat(width + words) / 2
+        let place = try #require(LostPageLayout(size: size, words: CGRect(x: 0, y: 300, width: 1, height: 1), top: 60, bottom: 80))
+        let half = LostPageFlight.Rule.stripWidth / 2, planeX = Double(place.planeX / place.unit)
+        for seed in 1 ... 20 as ClosedRange<UInt64> {
+            var flight = LostPageFlight(
+                width: place.width, height: place.height, planeX: planeX, firstStrip: place.firstStrip(wordsEnd: end), seed: seed
+            )
+            let first = CGFloat(try #require(flight.strips.first).x - half) * place.unit
+            #expect(first >= min(size.width, end + 40) - 0.001)
+            if width < 700, words == 114 { #expect(place.firstStrip(wordsEnd: end) == LostPageFlight.Rule.firstStrip) }
+            // Level with the first gap all the way: when does its edge reach the nose?
+            var time = 0.0
+            while flight.phase == .flying, let strip = flight.strips.first, strip.x - half > planeX + 25, time < 20 {
+                if flight.velocity < 60, flight.y < strip.gapY - 16 { flight.puff() }
+                _ = flight.advance(by: 1 / 120)
+                time += 1 / 120
+            }
+            #expect(time >= 1.5)
+        }
+    }
+
     /// The largest text: the sentence and its buttons win.
     @Test func noRoomNoWorld() {
         let size = CGSize(width: 402, height: 874)

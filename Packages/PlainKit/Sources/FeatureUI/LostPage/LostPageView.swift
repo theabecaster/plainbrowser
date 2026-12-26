@@ -39,6 +39,8 @@ public final class LostPageView: UIView {
     /// The way from where the plane lay into its flight, 0 to 1.
     private var takeOff = 1.0
     private var takeOffFrom = CGPoint.zero
+    /// The strips of a new run on a wide page are still to come in.
+    private var stripsEnter = false
     private var shownPose: LostPageArt.Pose?
 
     private let world = CALayer(), dawn = CALayer(), hillHost = CALayer(), stripHost = CALayer(), veil = CAGradientLayer(), groundHost = CALayer()
@@ -124,6 +126,9 @@ public final class LostPageView: UIView {
             make()
         }
     }
+
+    /// Where the widest of the error page's words ends: no strip of a new run stands under them.
+    public var wordsEnd: CGFloat = 0
 
     /// The top of the page is under the clock, with no bar over it: the strips fade out there.
     public var isUnderClock = false {
@@ -305,7 +310,8 @@ public final class LostPageView: UIView {
         (wentGround, wentHills) = (groundWay, hillsWay)
         hillsDrift = !Motion.prefersCrossfade
         flight = LostPageFlight(
-            width: place.width, height: place.height, planeX: Double(place.planeX / place.unit), seed: seed
+            width: place.width, height: place.height, planeX: Double(place.planeX / place.unit),
+            firstStrip: place.firstStrip(wordsEnd: wordsEnd), seed: seed
         )
         takeOffFrom = plane.position
         takeOff = Motion.prefersCrossfade ? 1 : 0
@@ -314,10 +320,12 @@ public final class LostPageView: UIView {
         stripHost.removeAllAnimations()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        stripHost.opacity = 1
+        stripHost.opacity = place.isWide ? 0 : 1
         CATransaction.commit()
-        // On a wide page the first strips are in view at once.
-        stripHost.add(Self.fade(from: 0, to: 1), forKey: "opacity")
+        // A phone sees the first strip's edge at most. A wide page has several in view at once: they
+        // come in as paper does (`enterStrips`), with their pictures.
+        stripsEnter = place.isWide
+        if !place.isWide { stripHost.add(Self.fade(from: 0, to: 1), forKey: "opacity") }
         if run == nil, making == nil, let key {
             making = Task { [weak self] in
                 let run = await Self.drawRun(key)
@@ -419,6 +427,7 @@ public final class LostPageView: UIView {
         Signposts.signposter.emitEvent(Signposts.lostPage, "end")
         Haptic.close.play(in: self)
         phase = .over
+        stripsEnter = false
         layoutLabels()
         // The sentence comes back to a clear page.
         CATransaction.begin()
@@ -460,6 +469,7 @@ public final class LostPageView: UIView {
         }
         renderPlane(flight, in: place)
         renderStrips(flight, in: place)
+        if stripsEnter, run != nil { enterStrips(in: place) }
         if phase == .flying { groundMoved?(moved) }
     }
 
@@ -512,6 +522,29 @@ public final class LostPageView: UIView {
                 pair.standing.contents = run.standing[kind]
             }
         }
+    }
+
+    /// The strips in view slide in, the hanging ones down from the top and the standing ones up from
+    /// behind the ground, the nearest first. With Reduce Motion they are there.
+    private func enterStrips(in place: LostPageLayout) {
+        stripsEnter = false
+        stripHost.opacity = 1
+        guard !Motion.prefersCrossfade else { return }
+        for (i, pair) in strips.enumerated() where !pair.hanging.isHidden {
+            Self.slide(pair.hanging, from: -pair.hanging.frame.maxY, after: i)
+            Self.slide(pair.standing, from: place.ground - pair.standing.frame.minY, after: i)
+        }
+    }
+
+    private static func slide(_ strip: CALayer, from distance: CGFloat, after count: Int) {
+        let slide = CABasicAnimation(keyPath: "transform.translation.y")
+        slide.fromValue = distance
+        slide.toValue = 0
+        slide.duration = 0.3
+        slide.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        slide.beginTime = strip.convertTime(CACurrentMediaTime(), from: nil) + Double(count) * 0.04
+        slide.fillMode = .backwards
+        strip.add(slide, forKey: "enters")
     }
 
     private static func turn(_ degrees: Double) -> CATransform3D {

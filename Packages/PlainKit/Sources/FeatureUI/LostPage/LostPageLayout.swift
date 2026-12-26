@@ -17,6 +17,7 @@ public nonisolated struct LostPageLayout: Equatable, Sendable {
     public var planeX: CGFloat
 
     static let fullUnit: CGFloat = 1.15
+    private static let wide: CGFloat = 700
     /// Half the plane's drawn length, in units: its outline for a touch is smaller (`LostPageFlight.outline`).
     static let planeHalf: CGFloat = 34.5
 
@@ -31,7 +32,7 @@ public nonisolated struct LostPageLayout: Equatable, Sendable {
         unit = min(Self.fullUnit, (ground - ceiling) / LostPageFlight.Rule.leastHeight)
         // Smaller than this the plane is a speck.
         guard unit >= 0.8 else { return nil }
-        planeX = size.width >= 700 ? 210 : 126
+        planeX = size.width >= Self.wide ? 210 : 126
         guard words.minY >= top, !words.insetBy(dx: -12, dy: -8).intersects(restingFrame) else { return nil }
     }
 
@@ -39,6 +40,16 @@ public nonisolated struct LostPageLayout: Equatable, Sendable {
     public var restingFrame: CGRect {
         let half = Self.planeHalf * unit
         return CGRect(x: planeX - half, y: ground - half, width: 2 * half, height: half + 4)
+    }
+
+    /// Several strips are in view at once.
+    var isWide: Bool { size.width >= Self.wide }
+
+    /// How far ahead of the plane a run's first strip stands, in units: near, but never under the
+    /// words, which end at `wordsEnd` and are still being read. At the latest it comes in at the edge.
+    func firstStrip(wordsEnd: CGFloat) -> Double {
+        let clear = min(size.width, wordsEnd + 40) + LostPageFlight.Rule.stripWidth * unit / 2
+        return max(LostPageFlight.Rule.firstStrip, Double((clear - planeX) / unit))
     }
 
     var width: Double { Double(size.width / unit) }

@@ -206,6 +206,7 @@ final class PageStateView: UIView, UIGestureRecognizerDelegate {
         world.frame = bounds
         world.isUnderClock = room.isUnderClock
         world.place = place
+        world.wordsEnd = words.maxX
         updateAccessibility()
     }
 

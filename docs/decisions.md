@@ -21677,3 +21677,6 @@ play. Lead's decisions on the design; the logic is in `docs/research/intro-sound
 - **Headphones pulled count as Off.** A tap plays on the speaker.
 - **No guess at silence in another app's stream.** No public API tells it from sound.
 - **Every build logs why an intro is silent** (category `soundtrack`), with nothing about the user.
+- **Replaces** the music glyph hidden under other audio, the second in which Plain's own audio changes
+  were ignored (measured: iOS does not report them as other audio), the clock that ran with no sound,
+  and the haptic music's own conditions (entries of 2026-12-05 and 2026-12-17).

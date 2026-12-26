@@ -147,9 +147,11 @@ extension BrowserViewController {
             modeFillUI.interval = Signposts.signposter.beginInterval(Signposts.privateModeSwitch, "\(toPrivate ? "in" : "out", privacy: .public)")
         }
         holdClock(toPrivate: toPrivate)
+        // A key command is felt nowhere, and is over when the motion starts.
+        let isFelt = !Haptic.isSuppressed
         let plays = ink.play(toPrivate: toPrivate, picture: picture, started: { [weak self, weak ink] in
             guard let self, let ink, modeFillUI.ink === ink else { return }
-            modeFillUI.haptics.play(with: ink, in: view)
+            if isFelt { modeFillUI.haptics.play(with: ink, in: view) }
             turnClock(with: ink)
         }, finished: { [weak self, weak ink] in
             guard let self, let ink, modeFillUI.ink === ink else { return }

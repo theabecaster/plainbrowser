@@ -63,6 +63,8 @@ struct PrivateClockTests {
         defer { Walk.tearDown(browser, in: window) }
         browser.openNewTab(private: true)
         await Walk.rest(browser)
+        // The clock turns with the change of mode, not with the tap.
+        while browser.isChangingMode || browser.modeFillUI.ink != nil { await Task.yield() }
         #expect(browser.preferredStatusBarStyle == .lightContent)
         Motion.debugReducesMotion = reduceMotion
         defer { Motion.debugReducesMotion = false }

@@ -661,6 +661,7 @@ struct ModeFillTests {
             #expect(browser.view.subviews.count == before + 1, "the page's picture is up")
             browser.show(other)
             #expect(browser.framelessUI.covers == nil && released == nil)
+            browser.endModeFill()
             #expect(browser.view.window?.subviews.count == inWindow)
         }
     }

@@ -14,8 +14,11 @@ import Testing
         #expect(!FramelessRules.mayHide(with { $0.url = nil }))
         #expect(!FramelessRules.mayHide(with { $0.url = url("about:blank") }))
         #expect(!FramelessRules.mayHide(with { $0.url = url("file:///a.html") }))
-        #expect(FramelessRules.mayHide(with { $0.condition = .loading }), "the last of its ads may take a minute more")
-        #expect(!FramelessRules.mayHide(with { $0.condition = .loading; $0.isReadable = false }))
+        #expect(FramelessRules.mayHide(with { $0.condition = .loading; $0.hasDrawn = false }), "however far its load is")
+        #expect(FramelessRules.mayHide(with { $0.isInPageField = true }), "a push says more than a focus nobody types in")
+        #expect(FramelessRules.mayReturn(reading) && FramelessRules.mayReturn(with { $0.condition = .loading }))
+        #expect(!FramelessRules.mayReturn(with { $0.isInPageField = true }))
+        #expect(!FramelessRules.mayReturn(with { $0.condition = .loading; $0.hasDrawn = false }))
         for condition in [PageCondition.failed, .crashed, .awaitingResubmit] {
             #expect(!FramelessRules.mayHide(with { $0.condition = condition }))
         }
@@ -36,7 +39,7 @@ import Testing
             (.panes, { $0.hasOtherPane = true }),
         ]
         let pauses: [(FramelessPause, Change)] = [
-            (.question, { $0.hasOpenQuestion = true }), (.field, { $0.isPageFieldFocused = true }), (.reader, { $0.isReaderOpen = true }),
+            (.question, { $0.hasOpenQuestion = true }), (.field, { $0.isKeyboardUp = true }), (.reader, { $0.isReaderOpen = true }),
         ]
         for (reason, change) in ends {
             let state = with(change)
@@ -179,8 +182,7 @@ import Testing
         let origin = try #require(FramelessOrigin(reading.url))
         #expect(FramelessRules.pushGoesOn(reading, from: origin))
         #expect(!FramelessRules.pushGoesOn(with { $0.url = url("https://other.example/") }, from: origin))
-        #expect(!FramelessRules.pushGoesOn(with { $0.condition = .loading; $0.isReadable = false }, from: origin))
-        #expect(!FramelessRules.pushGoesOn(with { $0.isPageFieldFocused = true }, from: origin))
+        #expect(!FramelessRules.pushGoesOn(with { $0.isKeyboardUp = true }, from: origin))
     }
 
     @Test func hintShowsUntilItWasReadAndTheEdgeUsed() throws {

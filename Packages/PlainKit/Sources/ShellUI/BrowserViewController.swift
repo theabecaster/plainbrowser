@@ -2018,10 +2018,10 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         if isUnderPresentation {
             return revealChrome(.keyboard)
         }
-        // Nor are Find's. A fold announces a keyboard of no height for a page that merely has the keys of one
-        // on a desk: its fields say for themselves when they take them (`onFieldFocus`).
+        // Nor are Find's. A page that merely has the keys of a keyboard on a desk announces one of no height, or
+        // of its bar of shortcuts: its fields say for themselves when they take them (`onFieldFocus`).
         let keyboard = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect
-        if keyboard?.height != 0, !(framelessUI.isOn && isFinding) { framelessKeyboard(isUp: true) }
+        if (keyboard?.height ?? 0) >= CGFloat(FixedChoices.framelessKeyboardLeast), !(framelessUI.isOn && isFinding) { framelessKeyboard(isUp: true) }
         revealChrome(.keyboard)
     }
 

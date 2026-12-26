@@ -88,10 +88,12 @@ public struct FramelessState: Equatable, Sendable {
     /// The page's address: the committed one, or the one a load is about to show.
     public var url: URL?
     public var condition = PageCondition.loaded
-    /// The page has drawn something and can be scrolled, whatever of it still loads.
-    public var isReadable = true
-    /// A field of the page has the keys, on screen or on a keyboard.
-    public var isPageFieldFocused = false
+    /// The page has drawn something, whatever of it still loads.
+    public var hasDrawn = true
+    /// The keyboard is on screen for the page.
+    public var isKeyboardUp = false
+    /// The person is in a field of the page. A page that only put the focus there itself has nobody typing.
+    public var isInPageField = false
     /// Plain has something of its own over or instead of the page: the address field, item picking,
     /// the switcher, Messages, the post viewer, Post View.
     public var isCovered = false
@@ -108,14 +110,15 @@ public struct FramelessState: Equatable, Sendable {
     public var isInFront = true
 
     public init(
-        url: URL? = nil, condition: PageCondition = .loaded, isReadable: Bool = true, isPageFieldFocused: Bool = false, isCovered: Bool = false,
-        isFindOpen: Bool = false, isReaderOpen: Bool = false, hasOpenQuestion: Bool = false,
+        url: URL? = nil, condition: PageCondition = .loaded, hasDrawn: Bool = true, isKeyboardUp: Bool = false,
+        isInPageField: Bool = false, isCovered: Bool = false, isFindOpen: Bool = false, isReaderOpen: Bool = false, hasOpenQuestion: Bool = false,
         hasOtherPane: Bool = false, usesAssistiveTech: Bool = false, isInFront: Bool = true
     ) {
         self.url = url
         self.condition = condition
-        self.isReadable = isReadable
-        self.isPageFieldFocused = isPageFieldFocused
+        self.hasDrawn = hasDrawn
+        self.isKeyboardUp = isKeyboardUp
+        self.isInPageField = isInPageField
         self.isCovered = isCovered
         self.isFindOpen = isFindOpen
         self.isReaderOpen = isReaderOpen
@@ -124,17 +127,22 @@ public struct FramelessState: Equatable, Sendable {
         self.usesAssistiveTech = usesAssistiveTech
         self.isInFront = isInFront
     }
-
-    /// There is a page to be alone with. The last of its ads may take a minute more.
-    var isReady: Bool { condition == .loaded || condition == .loading && isReadable }
 }
 
 public enum FramelessRules {
-    /// Whether the person may go frameless, by whichever way: a web page that can be read, with nothing in the way,
-    /// wherever the bar is.
+    /// Whether the person may go frameless, by whichever way: any web page on screen with nothing in the way, short
+    /// or long, loading or not, and wherever the bar is. Asking for it says more than a field with the focus and no
+    /// keyboard up.
     public static func mayHide(_ state: FramelessState) -> Bool {
-        guard state.isInFront, state.isReady, !state.isFindOpen, let origin = FramelessOrigin(state.url) else { return false }
+        var state = state
+        state.isInPageField = false
+        guard state.isInFront, !state.isFindOpen, let origin = FramelessOrigin(state.url) else { return false }
         return outcome(state, origin: origin) == .stay
+    }
+
+    /// Whether the bars may go again by themselves: there is something to see once they are gone.
+    public static func mayReturn(_ state: FramelessState) -> Bool {
+        mayHide(state) && !state.isInPageField && (state.condition == .loaded || state.hasDrawn)
     }
 
     /// What becomes of frameless, begun on `origin`: an end wins over a pause. A load on the same site is
@@ -149,7 +157,7 @@ public enum FramelessRules {
         if state.isCovered { return .end(.screen) }
         if state.hasOtherPane { return .end(.panes) }
         if state.hasOpenQuestion { return .pause(.question) }
-        if state.isPageFieldFocused { return .pause(.field) }
+        if state.isKeyboardUp || state.isInPageField { return .pause(.field) }
         if state.isReaderOpen { return .pause(.reader) }
         return .stay
     }

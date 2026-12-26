@@ -57,8 +57,12 @@ final class FramelessUIState {
     /// The page that has drawn something.
     fileprivate var drawn: (tab: TabID, navigation: Int)?
     fileprivate var drawing: Task<Void, Never>?
-    /// A field of the page has the keys, as the page says.
+    /// A field of the page has the focus, as the page says.
     fileprivate var isPageFieldFocused = false
+    /// The person put it there: a finger, or the keyboard is or was up for it.
+    fileprivate var isFieldByHand = false
+    /// When a finger last came down on this page, in the touches' own time.
+    fileprivate var pageTouch: TimeInterval?
     /// The keyboard is up for this window's page: it says so where the page cannot.
     fileprivate var isKeyboardUp = false
     /// Frameless stepped aside, for a field, a question or the reader, and comes back here by itself.
@@ -171,8 +175,8 @@ extension BrowserViewController {
     /// The window as the rules see it. `rules` is the cached state, so a scroll may ask.
     private var framelessState: FramelessState {
         FramelessState(
-            url: currentTab?.url, condition: rules.state.condition, isReadable: isPageReadable,
-            isPageFieldFocused: framelessUI.isPageFieldFocused || framelessUI.isKeyboardUp,
+            url: currentTab?.url, condition: rules.state.condition, hasDrawn: hasFramelessPageDrawn,
+            isKeyboardUp: framelessUI.isKeyboardUp, isInPageField: isInPageField,
             isCovered: isEditingAddress || isHidingItems || isShowingGallery
                 || isMessagesSurfaceOpen || isShowingPostViewer || currentTab?.showsPostFrame == true,
             isFindOpen: rules.state.isFindOpen, isReaderOpen: isShowingReader,
@@ -183,10 +187,9 @@ extension BrowserViewController {
         )
     }
 
-    /// The page on screen has drawn something and is longer than the screen.
-    private var isPageReadable: Bool {
-        guard hasFramelessPageDrawn, let page = pageScrollView else { return false }
-        return page.contentSize.height > page.bounds.height
+    /// A focus the page took by itself shows no keyboard, so nobody types there, but on a keyboard of the device's own.
+    private var isInPageField: Bool {
+        framelessUI.isPageFieldFocused && (framelessUI.isFieldByHand || Self.hardwareKeyboardAttached())
     }
 
     var hasFramelessPageDrawn: Bool {
@@ -263,8 +266,15 @@ extension BrowserViewController {
         endFrameless(.tab)
         dropFramelessPause()
         framelessUI.pauses = FramelessPauses()
-        framelessUI.isPageFieldFocused = false
+        forgetFramelessField()
         watchForFramelessPage()
+    }
+
+    /// Another page or tab: nothing is typed there yet.
+    private func forgetFramelessField() {
+        framelessUI.isPageFieldFocused = false
+        framelessUI.isFieldByHand = false
+        framelessUI.pageTouch = nil
     }
 
     // MARK: In
@@ -299,6 +309,11 @@ extension BrowserViewController {
         let ui = framelessUI
         guard let tab = currentTab, let origin = FramelessOrigin(tab.url) else { return }
         dropFramelessPause()
+        // A field the page still has the focus in is what the person turned away from.
+        if !returning {
+            ui.isPageFieldFocused = false
+            ui.isFieldByHand = false
+        }
         ui.generation += 1
         ui.phase = .entering
         ui.clockWaits = false
@@ -498,7 +513,7 @@ extension BrowserViewController {
 
     /// Where the page rests, once the bars could go; nil while anything still moves or is open.
     private var framelessRestingOffset: Double? {
-        guard mayHideControls, framelessUI.push == nil, framelessUI.fieldQuestion == nil, !isUnderPresentation, engineUI.findWatch == nil,
+        guard !framelessUI.ownsChrome, FramelessRules.mayReturn(framelessState), framelessUI.push == nil, framelessUI.fieldQuestion == nil, !isUnderPresentation, engineUI.findWatch == nil,
               !session.pool.isKeyboardMoving, !screenTouches.isDown, !duo.isResizing, !tabsUI.swipe.isSwitchingTabs,
               let page = pageScrollView, !page.isDecelerating, !page.isZooming, isPageWithinItsRange else { return nil }
         return Double(page.contentOffset.y)
@@ -508,11 +523,27 @@ extension BrowserViewController {
     /// they are told about them goes.
     func framelessWindowTouched(_ touch: UITouch) {
         interruptFramelessTip()
-        guard framelessUI.isPaused || framelessUI.tip.since != nil, !isUnderPresentation, let touched = touch.view,
-              touched.isDescendant(of: view) && !touched.isDescendant(of: webContainer)
+        guard !isUnderPresentation, let touched = touch.view else { return }
+        if touched.isDescendant(of: webContainer) { return framelessPageTouched(at: touch.timestamp) }
+        guard framelessUI.isPaused || framelessUI.tip.since != nil,
+              touched.isDescendant(of: view)
                 || usesVerticalBar && verticalBarGround.bounds.contains(touch.location(in: verticalBarGround)) else { return }
         if !touched.isDescendant(of: tabsUI.toast) { endFramelessTip() }
         framelessControlsUsed(at: touch.timestamp)
+    }
+
+    /// A focus that comes now is this finger's. One that shows no keyboard may go without a word, as an element that is
+    /// taken out of its page never says it: the page is asked once the finger has done what it came for.
+    private func framelessPageTouched(at time: TimeInterval) {
+        let ui = framelessUI
+        guard time != ui.pageTouch else { return }
+        ui.pageTouch = time
+        guard ui.isPaused, ui.isPageFieldFocused, !ui.isKeyboardUp else { return }
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(FixedChoices.framelessReturnWait))
+            guard let self, framelessUI.pageTouch == time, framelessUI.isPaused else { return }
+            askPageForFramelessField()
+        }
     }
 
     /// The person uses the bars: they stay. The reader's way out is there, so it tells once the reader has
@@ -540,7 +571,8 @@ extension BrowserViewController {
             guard let self, !Task.isCancelled else { return }
             framelessUI.fieldQuestion = nil
             guard let hasKeys else { return dropFramelessPause() }
-            framelessFieldFocus(hasKeys)
+            if hasKeys != framelessUI.isPageFieldFocused { return framelessFieldFocus(hasKeys) }
+            checkFrameless()
         }
     }
 
@@ -708,7 +740,7 @@ extension BrowserViewController {
     func framelessPageArriving(_ url: URL?, committed: Bool) {
         cancelFramelessPush()
         let ui = framelessUI
-        ui.isPageFieldFocused = false
+        forgetFramelessField()
         // An open question was put to the document that is gone.
         let asksAgain = committed && ui.fieldQuestion != nil
         if asksAgain {
@@ -738,7 +770,7 @@ extension BrowserViewController {
 
     /// The process that draws the page ended: there is nothing to be alone with.
     func framelessPageLost() {
-        framelessUI.isPageFieldFocused = false
+        forgetFramelessField()
         endFrameless(.page, animated: false)
         dropFramelessPause()
     }
@@ -780,9 +812,12 @@ extension BrowserViewController {
         if !Motion.playsPaper { duo.top.band.layer.removeAllAnimations() }
     }
 
-    /// A field of the page took the keys, or lost them.
+    /// A field of the page took the focus, or lost it.
     func framelessFieldFocus(_ focused: Bool) {
-        framelessUI.isPageFieldFocused = focused
+        let ui = framelessUI
+        ui.isPageFieldFocused = focused
+        let isTouched = ui.pageTouch.map { ProcessInfo.processInfo.systemUptime - $0 <= FixedChoices.framelessFieldTouch } ?? false
+        ui.isFieldByHand = focused && (ui.isFieldByHand || ui.isKeyboardUp || isTouched)
         checkFrameless()
     }
 
@@ -792,6 +827,7 @@ extension BrowserViewController {
         // One that was never this page's says nothing about it by going.
         guard isUp || framelessUI.isKeyboardUp else { return }
         framelessUI.isKeyboardUp = isUp
+        if isUp { framelessUI.isFieldByHand = framelessUI.isPageFieldFocused }
         // A field that was taken out of its page never says that it lost the keys. With a keyboard of
         // its own the device still has them there.
         if !isUp, leftField, !Self.hardwareKeyboardAttached() {

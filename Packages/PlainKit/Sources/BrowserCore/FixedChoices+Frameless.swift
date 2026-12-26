@@ -77,4 +77,10 @@ extension FixedChoices {
     /// does not keeps the bars. A page at rest answers in a few milliseconds.
     public static let framelessFieldWait: Double = 1
     public static let framelessPauseWindow: Double = 30
+    /// A focus this soon after a finger came down on the page is that finger's, in seconds: a tap and what a slow page
+    /// makes of it. Any other the page took by itself.
+    public static let framelessFieldTouch: Double = 1
+    /// A keyboard is one from this height on, in points: a keyboard on a desk leaves a bar of shortcuts of about 70
+    /// on screen, and the lowest real one, on a phone on its side, takes about 160.
+    public static let framelessKeyboardLeast: Double = 120
 }

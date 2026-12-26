@@ -21384,8 +21384,10 @@ item was read, and a video over about eight minutes was prepared for minutes and
   push, the words say what for. Three times at most, once in a launch, and never again once a push has worked. It comes to
   a still screen with the whole bar, not over reading, and costs no touch. The dip is drawn over the bar and changes
   none of its state, so a tap in the middle of it finds the address where it rests. Two dips: one can be missed.
-- **A page is ready once it can be read,** not when the last of its ads has loaded: some never end. The same
-  for More's Hide Controls and the push.
+- **Any web page can be alone** (2026-12-26). The push and Hide Controls used to wait for a page that had drawn something
+  and was longer than the screen, and for no field with the focus. A page that put the focus in its own search box
+  then refused both for as long as it was open, with nothing to say why. Whoever pushes has seen the page: only what the
+  bars are needed for says no. By themselves the bars still go only once the page shows something.
 - **A push of the address is the quick way in** (2026-12-24): off its own edge, down at the bottom and up at
   the top. It starts on the bar and not on the screen's edge, where the system's swipes and misfires are.
   The bar follows the finger and the paper starts at the release. The small pill and the slim band take it too
@@ -21396,7 +21398,10 @@ item was read, and a video over about eight minutes was prepared for minutes and
   it back. No pull from the top: that edge is the system's.
 - **Its bars come back by themselves** before another site shows and as soon as a field has the keys, so no page can draw
   an address bar of its own over typing. A closed shadow root says nothing of what is in it: a focused
-  element that may hold one counts as a field, unless it is a plain control. Ending too often is the safe side.
+  element that may hold one counts as a field, unless it is a plain control. A focus counts with a keyboard on
+  screen, a finger that has just put it there, or a keyboard of the device's own; one the page took by itself has nobody
+  typing (2026-12-26). An element with the focus that is taken out of its page never says it: the page is asked after
+  the next touch.
 - **A sheet over the page leaves it frameless** (owner, 2026-12-24: it ended after every summary). A sheet
   has its own container above the browser, so frameless has nothing to do for it: the page is there as it
   was when the sheet goes, with no bar, motion or haptic in between. What ends it under a sheet (another

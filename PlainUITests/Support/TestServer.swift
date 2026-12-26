@@ -877,7 +877,7 @@ final class TestServer: @unchecked Sendable {
                     + "repeating-linear-gradient(45deg,#2f7d4a 0 14px,#d9d2c3 14px 22px,#8a3b2e 22px 40px),"
                     + "linear-gradient(#5aa0e0,#1c2a3a);background-attachment:fixed}"
             }
-            return ("200 OK", styled("Plain Ground", css, "<h1>Ground</h1>" + paragraphs.joined(),
+            return ("200 OK", styled("Plain Ground", css, "<h1>Ground</h1><p><a style=\"color:inherit\" href=\"\(path)\">The same ground</a></p>" + paragraphs.joined(),
                                      head: path == "/ground-dark" ? "<meta name=\"color-scheme\" content=\"dark\">" : ""))
         case "/long-viewport":
             // The layout viewport as the page sees it: a bar that moves without relaying out the

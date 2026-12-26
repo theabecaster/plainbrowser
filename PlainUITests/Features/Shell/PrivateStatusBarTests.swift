@@ -311,16 +311,33 @@ final class PrivateStatusBarTests: XCTestCase {
             pause(6)
             return app
         }
-        var app = launched("/opener")
-        app.webViews.links["Read the long page"].firstMatch.press(forDuration: 1.2)
-        let item = app.buttons["Open in Private Tab"]
-        XCTAssertTrue(item.waitFor(timeout: 8))
-        pause(2)
-        item.tap()
-        pause(6)
-        // The last private tab closes: back on the page.
-        app.pickInTabsMenu("menu.closeTab")
-        pause(5)
+        // Over a page and back to it, from a private page of the same ground.
+        for (path, link) in [("/opener", "Read the long page"), ("/ground-dark", "The same ground"), ("/ground-busy", "The same ground")] {
+            let app = launched(path)
+            app.webViews.links[link].firstMatch.press(forDuration: 1.2)
+            let item = app.buttons["Open in Private Tab"]
+            XCTAssertTrue(item.waitFor(timeout: 8))
+            pause(2)
+            item.tap()
+            pause(6)
+            if path == "/opener" {
+                // The switcher's two sides.
+                app.openSwitcher()
+                pause(4)
+                app.buttons["galleryRegular"].firstMatch.tap()
+                pause(4)
+                app.buttons["galleryPrivate"].firstMatch.tap()
+                pause(4)
+                app.scrollViews["tabGallery"].descendants(matching: .any).matching(identifier: "tabCard").firstMatch.tap()
+                pause(5)
+            }
+            // The last private tab closes: back on the page.
+            app.pickInTabsMenu("menu.closeTab")
+            pause(5)
+            app.terminate()
+        }
+        // The start screen, search opening with it.
+        let app = launched("/opener")
         app.pickInTabsMenu("menu.newTab")
         pause(4)
         app.closeSearchSheet()
@@ -331,14 +348,5 @@ final class PrivateStatusBarTests: XCTestCase {
         pause(4)
         leave(app)
         app.terminate()
-        for path in ["/ground-dark", "/ground-busy"] {
-            app = launched(path)
-            app.pickInTabsMenu("menu.newPrivateTab")
-            pause(5)
-            app.closeSearchSheet()
-            pause(4)
-            leave(app)
-            app.terminate()
-        }
     }
 }

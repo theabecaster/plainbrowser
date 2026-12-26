@@ -2900,7 +2900,8 @@ GPU mesh used for the sticker peel. We don't need a sticker peel." Rules in docs
   happen, each with a reason:
   1. *The dawn clears* (0–0.12 s): the dawn in the window comes a little nearer and fades. The
      mark's window is "a window onto the web"; now it is one, and the app is behind it.
-  2. *The window's cut edge turns back* (0.02–0.26 s), underside up: the icon's fold, all the
+  2. (Replaced 2026-12-26: nothing rolls; "Launch splash: one sheet of paper".) *The window's cut
+     edge turns back* (0.02–0.26 s), underside up: the icon's fold, all the
      way round. The fold line moves 8 pt out from the edge and the paper inside it wraps round
      a small roll (1.8 pt, flattening as the camera closes in) and lies back over the ring,
      showing the paper's underside in the fold's own color (coral; Lagoon blue for Coral). It
@@ -2951,7 +2952,7 @@ GPU mesh used for the sticker peel. We don't need a sticker peel." Rules in docs
 - **The fallback is Core Animation.** If the renderer is not ready 80 ms before the dive
   (`splashRendererLead`), or Metal fails, the dive is a plain iris scheduled whole on the
   render server: the dawn fades, the three layers scale about the pivot with the same zoom
-  curve, and a depth bitmap in the opening (shadow and a lit rim, `SplashIrisArt`) stands in
+  curve, and a depth bitmap in the opening (shadow; its lit rim went on 2026-12-26, `SplashIrisArt`) stands in
   for the rolled rim. No roll, same timing. The dive never waits for a shader. (Should even the
   iris's own pictures be missing, the splash fades.)
 - **The app never waits for the splash.** The browser is built exactly as before, in the same
@@ -3023,6 +3024,7 @@ Leave the start-up animation playing as it does now; don't force it anywhere." N
   design review found the intro mark's own curve (0.5, 0, 0.2, 1) put the shape change in a few
   frames, so the roll read as a flap appearing. The fold's contact shadow comes in over the
   turn's last part. 0.1 s later the dive starts exactly as before. Added: 0.46 s.
+- (The drawing below is replaced since 2026-12-26: "Launch splash: one sheet of paper".)
 - **Drawn with Pteron's sticker peel, in the splash's own renderer** (owner, 2026-12-05: "for the
   logo fold, use the same method Pteron uses; it's light, smooth and performant"). Pteron is the
   owner's app (~/pteron, AGPL-3.0, compatible with Plain's AGPL-3.0-only); its
@@ -21951,3 +21953,49 @@ shapes, motion, words, the mark and the contrast floors there stand. In code Pin
 - **The Duo's side bar has the grain too.** It was a flat fill in private; Paper's side bar always had it.
 - **No old green can come back from a cache:** private pictures live in memory or in files without a name, and
   the splash's cache holds no private colour.
+
+## Launch splash: one sheet of paper (owner, 2026-12-26, logo-fold)
+
+Owner: "The fold on the logo in the intro and maybe other places is terrible, needs to be fixed. In the
+app Pteron, that has a similar intro animation, the sticker folds perfectly. Look at these images: the
+circle does weird shape shifts, the shadows don't make sense, the fold looks weird."
+
+- **Why the old fold failed.** Three separate causes:
+  1. *The renderer's corner was a piece of its own*, a square grid of 1.6 pt cells bent on a 45° diagonal
+     round a roll that tightened from 5 pt to nothing. Once the roll was smaller than a cell, the crease
+     became a saw's edge with broken pixels and a dark line. Its shadow was a second mesh, cut off by the
+     window's edge and the ring's, which left two pale wedges at the ends of the crease.
+  2. *Core Animation's corner turned the wrong way*, away from the viewer, as one stiff plate: behind the
+     ring, so coral showed only through the window and a gray shape lay over the ring until the finished
+     mark took its place in one frame. That is the fold of a fresh install, whose shaders are not
+     compiled in time. The intro's own mark had the same fault.
+  3. *The dive rolled the window's whole edge back* in coral, and cut that roll off beside the fold: a red
+     rim, uneven, with notches, and an opening that changed shape.
+- **One shape for every fold** (`SplashFoldShape`). The corner is one sheet that bends along the crease's
+  normal. Its slope is a smooth step, so there is no line where the bend starts. The bend is as wide as the
+  corner (92 canvas units) at first, starts near the tip, travels to the crease and tightens there. The
+  ring's paper may bend from 2.5 units outside the window on, so the window is a still circle and the
+  paper beside the crease follows the corner a little.
+- **Drawn three times from it, to look the same.** The renderer draws one strip of about 50 rows whose outline is
+  the ring's circle itself, not a picture's soft edge. Core Animation (`SplashFoldStrips`) draws 29 narrow
+  strips, 26 of them with an underside, each with keyframes and made only when they are needed, played whole on the render server; it stays because a fresh install's
+  first splash cannot wait for shaders. The intro's mark (`StemMarkView.assemble`) plays the same
+  strips. `bothPathsDrawTheSameFold` compares the two.
+- **One light, one shadow.** Both sides take the light of `PaperLight`. Paper lets some light through, so
+  its side stays warm in the shade; the underside goes toward its own darker color, never gray. Only the
+  paper that hangs over the ring casts a shadow: wide and faint while it is up, tight as it lands, half as
+  strong over the window, where the dawn is far behind. The icon's resting shadow then takes over. The
+  shadow is drawn between the paper that faces the viewer and the paper that hangs over it.
+- **The dive rolls nothing.** The opening is the window less the fold, and only grows. The paper's thin cut
+  edge takes the light along the window, 0.9 pt at first and never a rim. The sheet's shadow in the opening
+  is a third lighter than it was (0.28, was 0.42): with no rim over it, it read as a dark ring on a light page.
+  Core Animation's dive loses its white rim (it outlined the flap) and its 3 % veil, so it looks as the renderer's.
+- **From Pteron:** one continuous sheet, light per pixel, a shadow from the height, the picture's own pixels
+  while flat. Not taken: its roll grows and its corner never lies down, so it never needs a crease.
+- **Unchanged:** the fold's 0.36 s, its curve and tap, the 0.1 s after it, the dive's 0.66 s, the camera,
+  the sound, Reduce Motion and Low Power Mode. The splash no longer needs a mesh, an index buffer or a
+  depth buffer.
+- Rejected: a finer grid (the crease is a line, and any grid is coarser than a line); a longer fold (the
+  splash may not get longer); waiting for the shaders on a fresh install (the first frame would be late).
+- Tests: `SplashFoldTests`, `SplashFoldFrameTests` (drawn off screen on a Mac), and frame strips from
+  `PLAIN_FOLD_FILM=<folder> swift test --filter SplashFilm`.

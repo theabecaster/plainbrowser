@@ -30,52 +30,62 @@ import simd
         // Eased at both ends and even through the middle, so the roll is seen travelling.
         #expect(SplashFold.progress(at: SplashFold.duration * 0.2) < 0.15)
         #expect(abs(SplashFold.progress(at: SplashFold.duration * 0.5) - 0.5) < 0.01)
-        // The roll stays round for most of the travel, then tightens to the crease.
-        #expect(SplashFold.radius(0) == SplashFold.roll.from && SplashFold.radius(SplashFold.rollHolds) == SplashFold.roll.from)
-        #expect(abs(SplashFold.radius(1) - SplashFold.roll.to) < 1e-4)
         // It lands late in the turn, as the intro's mark does (0.40 of 0.46 s).
         #expect(SplashFold.landTime / SplashFold.duration > 0.8 && SplashFold.landTime / SplashFold.duration < 0.95)
         #expect(abs(SplashFold.progress(at: SplashFold.landTime) - SplashFold.landedProgress) < 1e-4)
-        let angles = SplashFold.angles
-        #expect(angles.count == SplashFold.steps + 1 && angles.first == 0 && abs((angles.last ?? 0) - .pi) < 1e-12)
-        #expect(SplashFold.shadowFrom < SplashFold.landTime / SplashFold.duration)
+        // The resting shadow has taken over by the landing, and is not there before the flap is.
+        #expect(SplashFold.resting(0.6) == 0 && SplashFold.resting(SplashFold.landedProgress) > 0.999)
     }
 
-    // MARK: The roll (Pteron's sticker peel, on the P's corner)
+    // MARK: The bend
 
-    /// The shader's `bend`, in Swift: where a point of the corner goes.
-    private func bend(_ x: SIMD2<Float>, _ u: SplashFoldUniforms) -> SIMD3<Float> {
-        let d = SIMD2(u.peel.z, u.peel.w), p = u.curl.x, r = u.curl.y, phiMax = u.curl.z
-        let s = p - simd_dot(x - SIMD2(u.peel.x, u.peel.y), d)
-        guard s > 0 else { return SIMD3(x, 0) }
-        let phi = min(s / r, phiMax), e = s - r * phi
-        let along = r * sin(phi) + e * cos(phi)
-        let xy = x + d * (s - along)
-        return SIMD3(xy.x, xy.y, r * (1 - cos(phi)) + e * sin(phi))
-    }
+    private let unit = SplashLayout.unit
 
     @Test func theCornerStartsFlatAndLandsAsTheFold() {
-        let layout = SplashLayout(size: CGSize(width: 402, height: 874), scale: 3)
-        let g = StemGeometry()
-        // A point of the corner, past the crease, and its mirror over the crease (the flap's).
-        let q = CGPoint(x: g.creasePoint.x + g.normal.x * 40 + g.axis.x * 60, y: g.creasePoint.y + g.normal.y * 40 + g.axis.y * 60)
-        let m = CGPoint(x: g.creasePoint.x - g.normal.x * 40 + g.axis.x * 60, y: g.creasePoint.y - g.normal.y * 40 + g.axis.y * 60)
-        func screen(_ c: CGPoint) -> SIMD2<Float> {
-            let p = SplashLayout.point(c, from: layout.markRect.origin)
-            return SIMD2(Float(p.x), Float(p.y))
+        let u = Float(unit), crease = Float(StemGeometry.creaseDistance) * u, tip = Float(StemGeometry.outer) * u
+        let flat = SplashFold.shape(0, unit: unit), landed = SplashFold.shape(1, unit: unit)
+        for paper in stride(from: Float(SplashFold.bendsFrom) * u, through: tip, by: 0.25) {
+            let before = flat.place(paper), after = landed.place(paper)
+            #expect(before.height == 0 && abs(before.along - paper) < 1e-3)
+            // Mirrored over the crease, lying on the ring.
+            #expect(abs(after.along - (paper > crease ? 2 * crease - paper : paper)) < 0.01 && after.height < 0.01, "\(paper)")
         }
-        let start = bend(screen(q), SplashFold.uniforms(at: 0, layout: layout))
-        #expect(start == SIMD3(screen(q), 0))
-        let end = bend(screen(q), SplashFold.uniforms(at: SplashFold.duration, layout: layout))
-        #expect(simd_distance(SIMD2(end.x, end.y), screen(m)) < 0.3)
-        #expect(end.z < 0.2)
-        // Midway it is up off the ring, toward the viewer.
-        let tip = CGPoint(x: g.creasePoint.x + g.normal.x * 70, y: g.creasePoint.y + g.normal.y * 70)
-        #expect(bend(screen(tip), SplashFold.uniforms(at: SplashFold.duration * 0.5, layout: layout)).z > 2)
-        // The ring itself (inside the crease) never moves.
-        let ring = CGPoint(x: g.creasePoint.x - g.normal.x * 10, y: g.creasePoint.y - g.normal.y * 10)
-        #expect(bend(screen(ring), SplashFold.uniforms(at: SplashFold.duration, layout: layout)).z == 0)
-        #expect(MemoryLayout<SplashFoldUniforms>.stride == 7 * 16)
+        // Midway it is well up off the ring.
+        #expect(SplashFold.shape(0.5, unit: unit).place(tip).height > 6)
+        #expect(MemoryLayout<SplashFoldUniforms>.stride == 13 * 16)
+    }
+
+    /// One sheet: nowhere does the paper tear, stretch or turn a corner, at any moment.
+    @Test func thePaperIsOneSmoothSheet() {
+        let u = Float(unit), from = Float(SplashFold.bendsFrom) * u, tip = Float(StemGeometry.outer) * u
+        for step in 0...60 {
+            let shape = SplashFold.shape(Double(step) / 60, unit: unit)
+            #expect(shape.start >= from - 1e-4)
+            var last = shape.place(from)
+            #expect(last.height == 0)
+            var paper = from
+            while paper < tip {
+                paper += 0.05
+                let next = shape.place(paper)
+                #expect(hypot(next.along - last.along, next.height - last.height) < 0.0505)
+                #expect(next.turned >= last.turned - 1e-5 && next.height >= -1e-4)
+                // Its slope changes little by little while the paper is up.
+                if step <= 45 { #expect(next.turned - last.turned < 0.1) }
+                last = next
+            }
+        }
+    }
+
+    /// The corner moves one way, never back, and not in jumps.
+    @Test func theCornerTurnsEvenly() {
+        let tip = Float(StemGeometry.outer) * Float(unit)
+        var last = SplashFold.shape(0, unit: unit).place(tip)
+        for step in 1...100 {
+            let next = SplashFold.shape(Double(step) / 100, unit: unit).place(tip)
+            #expect(next.along <= last.along + 0.02, "\(step)")
+            #expect(hypot(next.along - last.along, next.height - last.height) < 1.6, "\(step)")
+            last = next
+        }
     }
 
     // MARK: Every splash (owner, 2026-12-07: "All should do this")
@@ -185,6 +195,15 @@ import simd
                 let p = SplashLayout.point(q)
                 return bitmap.pixel(x: Int(((p.x - frame.minX) * scale).rounded(.down)), y: Int(((p.y - frame.minY) * scale).rounded(.down)))
             }
+            let cell = SplashFoldArt.stripCell(unit: SplashLayout.unit, pixel: 1 / scale)
+            /// One of the level pictures where the paper at `q` is.
+            func strip(_ part: Int, at q: CGPoint) -> (r: Int, g: Int, b: Int, a: Int) {
+                let d = q - StemGeometry.center, u = SplashLayout.unit
+                let x = (d.x * g.axis.x + d.y * g.axis.y) * u, y = (d.x * g.normal.x + d.y * g.normal.y) * u
+                let row = fold.strips.height / 4, height = row - SplashFoldArt.stripGap
+                return fold.strips.pixel(x: Int((x + cell.half) / (2 * cell.half) * CGFloat(fold.strips.width)),
+                                         y: part * row + Int((cell.to - y) / (cell.to - cell.from) * CGFloat(height)))
+            }
             var checked = 0, flap = 0
             for py in stride(from: 1, to: art.mark.height - 1, by: 7) {
                 for px in stride(from: 1, to: art.mark.width - 1, by: 7) {
@@ -197,15 +216,17 @@ import simd
                                     y: StemGeometry.center.y + g.normal.y * 2 * StemGeometry.creaseDistance)
                     let flapEdge = abs(hypot(q.x - m.x, q.y - m.y) - StemGeometry.outer)
                     if abs(r - StemGeometry.inner) < edge || abs(r - StemGeometry.outer) < edge || abs(a - StemGeometry.creaseDistance) < edge
+                        || (a > SplashFold.bendsFrom - edge && a < StemGeometry.creaseDistance)
                         || flapEdge < edge { continue }
                     let mark = art.mark.pixel(x: px, y: py)
                     if SplashGeometry.flapContains(q) {
-                        // The coral back, where the corner lay before its half turn.
+                        // The coral underside, where the corner lay before its half turn.
                         let k = 2 * (StemGeometry.creaseDistance - a)
                         let lay = CGPoint(x: q.x + g.normal.x * k, y: q.y + g.normal.y * k)
-                        let back = pixel(lay, in: fold.back, frame: cap)
+                        let back = strip(1, at: lay)
                         #expect(back.a == 255 && mark.a == 255, "\(choice) flap at \(q)")
-                        #expect(abs(back.r - mark.r) + abs(back.g - mark.g) + abs(back.b - mark.b) <= 9, "\(choice) flap \(back) mark \(mark)")
+                        // Within a pixel's step of the gradient: the two pictures' pixels do not line up.
+                        #expect(abs(back.r - mark.r) + abs(back.g - mark.g) + abs(back.b - mark.b) <= 16, "\(choice) flap \(back) mark \(mark)")
                         flap += 1
                     } else {
                         // Base, then the contact shadow over it.
@@ -221,10 +242,11 @@ import simd
             #expect(checked > 1000 && flap > 20, "\(choice): \(checked) \(flap)")
             // The corner's paper side is the ring's paper, where it continues past the crease.
             let lay = CGPoint(x: g.creasePoint.x + g.normal.x * 6 + g.axis.x * 60, y: g.creasePoint.y + g.normal.y * 6 + g.axis.y * 60)
-            let inside = CGPoint(x: g.creasePoint.x - g.normal.x * 6 + g.axis.x * 60, y: g.creasePoint.y - g.normal.y * 6 + g.axis.y * 60)
-            let front = pixel(lay, in: fold.front, frame: cap), ring = pixel(inside, in: fold.base, frame: tile)
+            let inside = CGPoint(x: g.creasePoint.x - g.normal.x * 14 + g.axis.x * 70, y: g.creasePoint.y - g.normal.y * 14 + g.axis.y * 70)
+            let front = pixel(lay, in: fold.front, frame: cap), ring = pixel(inside, in: fold.base, frame: tile), level = strip(0, at: lay)
             #expect(front.a == 255 && ring.a == 255)
             #expect(abs(front.r - ring.r) + abs(front.g - ring.g) + abs(front.b - ring.b) < 12, "\(choice): \(front) \(ring)")
+            #expect(level.a == 255 && abs(front.r - level.r) + abs(front.g - level.g) + abs(front.b - level.b) < 6, "\(choice): \(front) \(level)")
         }
     }
 }

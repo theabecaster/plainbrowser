@@ -19,8 +19,8 @@ import simd
     }
 
     @Test func theSplashShadersAreUnchanged() {
-        #expect(Self.sha(splashShaderSource) == "10caf6a72c050d4a0ae5404d5f9c800da571376141aad389a49b499bcdcf98e3")
-        #expect(Self.sha(splashFoldShaderSource) == "2b3ef96ea0a58b0b6d243da561ff9ddb99b13ab4fd5e6cb743013caae7c9ddb5")
+        #expect(Self.sha(splashShaderSource) == "4dffdaaf085326f627935a51847f4cda9f52fcdfec2c7d0fd07206f10e61fa9b")
+        #expect(Self.sha(splashFoldShaderSource) == "ce1f986ab810b569b70bb793e36975d54146d0da9ce9788f3b8bd1cbd9b22508")
     }
 
     @Test func theCardIsLitByTheSplashsLight() {
@@ -28,8 +28,8 @@ import simd
         #expect(paperCardShaderSource.contains(PaperMetal.lightSource))
     }
 
-    @Test func theGridIsTheFoldsGrid() {
-        let n = SplashFold.grid
+    @Test func aGridIsWholeAndFacesTheViewer() {
+        let n = 48
         let idx = PaperMetal.gridIndices(columns: n, rows: n)
         #expect(idx.count == (n - 1) * (n - 1) * 6)
         #expect(Array(idx.prefix(6)) == [0, 1, UInt16(n), 1, UInt16(n + 1), UInt16(n)])

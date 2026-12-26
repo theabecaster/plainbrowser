@@ -1,0 +1,173 @@
+import Foundation
+
+/// The flight of the lost page (the error page's small game): where the plane and the torn strips
+/// are, and nothing about how they look. No UIKit, so its rules are tested on macOS.
+///
+/// The world is 240 units high, whatever the screen: y runs up from the floor, x from the field's
+/// leading edge. Time moves in fixed steps, so a run is the same at 60 and at 120 Hz.
+nonisolated struct LostPageFlight: Equatable, Sendable {
+    enum Phase: Equatable, Sendable {
+        case flying
+        /// The round is lost: the plane sinks to the floor and the strips come to rest.
+        case falling
+        /// It lies there. The next tap starts a new run.
+        case down
+    }
+
+    /// One strip of paper with its middle torn out.
+    struct Strip: Equatable, Sendable {
+        /// The strip's middle.
+        var x: Double
+        /// The middle of its gap.
+        var gapY: Double
+        var gap: Double
+        var isPassed = false
+    }
+
+    /// What happened while time moved, for the haptics and the score.
+    struct Events: Equatable, Sendable {
+        var passed = 0
+        var ended = false
+    }
+
+    enum Rule {
+        static let height = 240.0
+        static let step = 1.0 / 240
+        /// A longer pause between two frames than this is not caught up: the run goes on from where it was.
+        static let longestFrame = 0.05
+        static let planeX = 110.0
+        static let gravity = 400.0
+        /// The upward speed a tap gives: about 30 units of climb.
+        static let puff = 155.0
+        /// It is paper: it glides down, never drops like a stone.
+        static let sinkLimit = -115.0
+        static let stripWidth = 46.0
+        static let spacing = 200.0
+        /// Time to find the tap before the first strip.
+        static let firstStrip = 330.0
+        static let gap = (first: 136.0, last: 104.0)
+        static let speed = (first: 88.0, last: 122.0)
+        /// Passed strips until the gap and the speed reach their last values.
+        static let easyStrips = 24.0
+        /// How far one gap may lie from the one before it.
+        static let gapStep = 44.0
+        static let gapMargin = 16.0
+    }
+
+    /// The plane's outline for a touch, a little inside its paper: from its middle, level flight.
+    static let outline: [SIMD2<Double>] = [[25, 0], [6, 11], [-17, 13], [-21, 0], [-17, -11], [8, -7]]
+
+    private(set) var phase = Phase.flying
+    private(set) var y: Double
+    private(set) var velocity = 0.0
+    /// Degrees, nose up positive. It follows the speed.
+    private(set) var tilt = 0.0
+    /// 0 to 1: how much of the last puff the wings still feel.
+    private(set) var lift = 0.0
+    private(set) var score = 0
+    private(set) var strips: [Strip] = []
+    /// How far the world has moved, for what lies far behind.
+    private(set) var travelled = 0.0
+
+    let width: Double
+    private var random: UInt64
+    private var unspent = 0.0
+    private var drift = 1.0
+
+    /// A new run in a field `width` units wide. The first puff is part of it.
+    init(width: Double, seed: UInt64) {
+        self.width = width
+        random = seed
+        y = Rule.height * 0.55
+        while (strips.last?.x ?? 0) < width + Rule.stripWidth { addStrip() }
+        puff()
+    }
+
+    mutating func puff() {
+        guard phase == .flying else { return }
+        velocity = Rule.puff
+        lift = 1
+    }
+
+    /// Moves the run on by `elapsed` seconds.
+    mutating func advance(by elapsed: Double) -> Events {
+        var events = Events()
+        guard phase != .down else { return events }
+        unspent += min(max(elapsed, 0), Rule.longestFrame)
+        while unspent >= Rule.step, phase != .down {
+            unspent -= Rule.step
+            step(&events)
+        }
+        return events
+    }
+
+    /// The plane's height now, between two steps: smooth at any frame rate.
+    var shownY: Double { phase == .down ? y : y + velocity * unspent }
+
+    private mutating func step(_ events: inout Events) {
+        let dt = Rule.step
+        let progress = min(1, Double(score) / Rule.easyStrips)
+        if phase == .falling { drift = max(0, drift - dt * 2.2) }
+        let moved = (Rule.speed.first + (Rule.speed.last - Rule.speed.first) * progress) * drift * dt
+        travelled += moved
+
+        let limit = phase == .falling ? Rule.sinkLimit * 0.7 : Rule.sinkLimit
+        velocity = max(limit, velocity - Rule.gravity * dt)
+        y += velocity * dt
+        if y > Rule.height - 12 {
+            y = Rule.height - 12
+            velocity = min(velocity, 0)
+        }
+        lift = max(0, lift - dt * 4)
+        // The nose goes up fast and tips over slowly.
+        let wanted = velocity > 0 ? velocity / Rule.puff * 20 : velocity / -Rule.sinkLimit * 24
+        tilt += (wanted - tilt) * min(1, dt * (wanted > tilt ? 16 : 6))
+
+        for i in strips.indices {
+            strips[i].x -= moved
+            if phase == .flying, !strips[i].isPassed, strips[i].x + Rule.stripWidth / 2 < Rule.planeX - 20 {
+                strips[i].isPassed = true
+                score += 1
+                events.passed += 1
+            }
+        }
+        if let first = strips.first, first.x < -Rule.stripWidth { strips.removeFirst() }
+        if (strips.last?.x ?? 0) < width + Rule.stripWidth { addStrip() }
+
+        if phase == .flying, touches() {
+            phase = .falling
+            velocity = min(velocity, 30)
+            events.ended = true
+        }
+        if phase == .falling, y <= 12 {
+            y = 12
+            velocity = 0
+            phase = .down
+        }
+    }
+
+    private func touches() -> Bool {
+        let angle = tilt * .pi / 180, c = cos(angle), s = sin(angle)
+        for p in Self.outline {
+            let px = Rule.planeX + p.x * c - p.y * s, py = y + p.x * s + p.y * c
+            if py <= 0 { return true }
+            for strip in strips where abs(px - strip.x) < Rule.stripWidth / 2 && abs(py - strip.gapY) > strip.gap / 2 { return true }
+        }
+        return false
+    }
+
+    private mutating func addStrip() {
+        let progress = min(1, Double(score + strips.count) / Rule.easyStrips)
+        let gap = Rule.gap.first + (Rule.gap.last - Rule.gap.first) * progress
+        let low = gap / 2 + Rule.gapMargin, high = Rule.height - low
+        let last = strips.last
+        let from = last?.gapY ?? Rule.height / 2
+        let gapY = min(high, max(low, from + (unit() * 2 - 1) * Rule.gapStep))
+        strips.append(Strip(x: last.map { $0.x + Rule.spacing } ?? Rule.firstStrip, gapY: gapY, gap: gap))
+    }
+
+    private mutating func unit() -> Double {
+        random = random &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+        return Double(random >> 33) / Double(1 << 31)
+    }
+}

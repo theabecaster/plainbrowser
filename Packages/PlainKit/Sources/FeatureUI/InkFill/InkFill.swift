@@ -43,12 +43,13 @@ nonisolated enum InkFill {
         /// it dries to the paper under it.
         func body(_ share: CGFloat) -> CGFloat {
             let out = self.share(at: -Band.above)
-            return min(max((1 - share) / (1 - out), 0), 1)
+            let left = min(max((1 - share) / (1 - out), 0), 1)
+            return left * left
         }
         /// A drain is over: the crests are out of the window.
         var isEmpty: CGFloat { share(at: height + Band.above) }
         /// A pour is over: what is left of the ink is under one level of 255.
-        static let isFull: CGFloat = 0.985
+        static let isFull: CGFloat = 0.995
     }
 
     // MARK: Time

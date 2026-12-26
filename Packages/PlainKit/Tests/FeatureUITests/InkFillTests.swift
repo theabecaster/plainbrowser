@@ -26,7 +26,8 @@ import UIKit
         let end = toPrivate ? InkFill.Path.isFull : path.isEmpty
         let level = path.level(end)
         #expect(toPrivate ? level + InkFill.Band.height - InkFill.Band.above < 0 : level - InkFill.Band.above >= height)
-        if toPrivate { #expect(path.body(end) < 1.0 / 8) }
+        // It has cleared over a third of `clearing` by the window's top.
+        if toPrivate { #expect(path.body(end) * 0.7 < 1.0 / 255) }
         #expect(move.time(passing: end) != nil)
     }
 

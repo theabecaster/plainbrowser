@@ -119,7 +119,7 @@ Paths are under `Packages/PlainKit/Sources`.
 | Hint counting | `SwitcherHintRecord` (`BrowserCore`): shown count, retired once the gesture is used |
 | One tip per launch | `FeatureTips.claimLaunchSlot()` (`ShellUI/FeatureTips.swift`) |
 | Motion | `SpringDriver`, `Motion.toolbarHide`, `Motion.toolbarSnap`, `Motion.statusItemsFade`, `Motion.crossfade` |
-| Haptics | `HapticFigure` with `HapticFigurePlayer`; `PaperHaptics` shows how taps follow a motion |
+| Haptics | `HapticFigure` with `HapticFigurePlayer`; `InkHaptics` shows how taps follow a motion |
 | Edge effects | `hideChromeEdgeEffects()`, `showStatusEdgeEffect(_:)` (`ShellUI/BrowserViewController+Tab.swift`, 1736 and 1746) |
 
 `ToastView` is Plain's one look for short messages (`docs/ui-reference.md`, "The toast"). It is paper, has one

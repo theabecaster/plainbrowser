@@ -275,17 +275,20 @@ everywhere".
 | A split's focused pane | a new tab of its own, alone in the window; the split stays an entry | its start screen; a tap on the split's entry brings the split back | New Tab from a split is a tab of its own (docs/research/split-tab-entry.md). |
 | Duo inner, outer, iPad, iPhone | the same on every screen; the phone has no "+" (the page sheet's chip, the tabs menu, ⌘T) | the same | One path: `openNewTab`; `dismissSearchSheet` only ends the field. |
 
-**Changing mode folds the page** (owner, 2026-12-22; docs/decisions.md, "Private folds"): the
-regular page folds away to show private, and folds back on the way out. Under the private lock and
-on every way out of it nothing folds or fades. With Reduce Motion, Low Power Mode or a hot phone
-the change is the crossfade below.
+**Changing mode pours ink over the window** (owner, 2026-12-26; docs/decisions.md, "Private pours in as
+ink"): private rises as black ink from the window's foot, and drains out of it on the way back, over
+the page, the bars, the sidebar and both panes, and over the switcher when its Private | Tabs changes.
+Under the private lock and on every way out of it nothing pours or fades. It ends at once, with no
+picture left, when the lock closes or the shield comes up, the app leaves the front, the window changes
+size, the switcher opens, or a sheet or a question comes up. With Reduce Motion, Low Power Mode or a hot
+phone the change is the crossfade below.
 
 **The crossfade** (owner, 2026-12-07: "the transition when I tap leave
 private is too abrupt make it smoother"). Every way into private or out of it outside the switcher
 (Leave Private from More, the start screen or the locked screen; New Private Tab; a link opened
 in a private tab; the sidebar's switch) turns the whole screen Coal to paper, or back, in one
 0.35 s ease in and out (`Motion.modeChangeDuration`, `Motion.modeChange`): the page area
-crossfades from its picture (`beginModeCrossfade`, a render-server snapshot, nothing drawn on
+crossfades from its picture (`beginModeChange`, a render-server snapshot, nothing drawn on
 the main thread), the chrome's material and the ground ease on the same curve, and the strip's
 and the sidebar's rows swap in the same crossfade. The pill turns in `quick` and the search sheet
 at once, since the field rises from them; the clock's color turns once, halfway. The field it opens with rises inside it, so
@@ -1318,7 +1321,7 @@ phone bar the Tabs slot column is the grabber (§3), with the page sheet's Show 
 | Duo outer (system vertical bar) | dim when none | dim when none | per table, dim instead of hide inside Page | ✓ | ✓ | same | same | same | same | same | same |
 | Duo inner and iPad (top bar), single pane | always shown; dim when none, on Start too | always shown; dim when none, on Start too | the rest as Duo outer | | | off (up from a top bar's address hides the controls; Tabs and the strip are at hand) | pill, sideways | | | | |
 | Tab Layout Above | | | | | | | | | | | the tab row shows under the top bar's controls, on its band, one tab too (D7 A, owner 2026-11-30; `FixedChoices.tabRowShowsWithOneTab`): it is part of the bar, so it never comes or goes as tabs open and close, but for the last: with no tabs there is no row and no empty band (2026-12-22). The tabs share the row's width equally down to 140 pt, then it scrolls. A split is one entry, one tab's width (owner, 2026-12-01: "the tab bar tabs should also only take one tab space on the bar on top"): both sites' icons joined side by side, then the focused half's title; "+N" counts it once |
-| Tab Layout Above, private (wide) | | | | | | | | | | | the row lists the shown mode's tabs only, on the band's Coal; no switch on it (owner, 2026-11-28: the switcher's Private \| Tabs is the mode control). A change of mode crossfades the list in place; nothing slides. A split shows one mode: a tab of the other kind takes the whole window, and the split stays one entry in its own mode's list; an empty pane beside a private page is private (its field types into a private tab). Open in Other Pane is offered only for the window's own mode. |
+| Tab Layout Above, private (wide) | | | | | | | | | | | the row lists the shown mode's tabs only, on the band's Coal; no switch on it (owner, 2026-11-28: the switcher's Private \| Tabs is the mode control). A change of mode changes the list at once under the ink, or crossfades it in place; nothing slides. A split shows one mode: a tab of the other kind takes the whole window, and the split stays one entry in its own mode's list; an empty pane beside a private page is private (its field types into a private tab). Open in Other Pane is offered only for the window's own mode. |
 | Duo split | per focused pane | | | | | | | | | | Open in Other Pane shown; Close Tab acts on the focused pane and ends the split: the page left takes the whole window, never an empty pane or an empty tab in the closed one's place (owner, 2026-11-29). Another tab chosen shows alone; the split stays one entry in the list and a tap on it brings it back. The entry has one close button while the split is on screen (strip; the sidebar's row always): Close Split, both as one close (owner, 2026-12-01; replaces each half's own button of 2026-11-30, whose per-half close stays in the menu). A tap on the entry shows the split with the half used last focused; it drags as one entry. The entry's menu: Separate Tabs, Swap Sides, Close for each half, Close Split (both as one close, one Reopen), Close N Other Tabs (keeps both halves) |
 | Side tabs, Rail or Expanded | the skinny bar: the toggle, Back, Forward, the pill | | the toggle: shows or hides the sidebar; long press for the tabs menu | | | off (up from a top bar's address hides the controls; the sidebar is the switcher) | neighbours | when last | | | the sidebar shows in landscape and portrait from the first tab (`FixedChoices.sidebarShowsWithOneTab`, owner 2026-12-01) unless its toggle hid it; see "The sidebar" below |
 | Book pose | as the pane's state; pills and toasts avoid the fold | | | | | | | | | | |

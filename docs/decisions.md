@@ -21037,6 +21037,9 @@ Mac jobs stopped starting and the API limit ran out once.
 
 ## Private folds, profiles turn (2026-12-22, mode-motion)
 
+Superseded for private on 2026-12-26 by "Private pours in as ink": the fold, its tokens and its tests are
+gone. The privacy rules below and the profiles' turn stand.
+
 Owner, choosing from three filmed prototypes (Fold, Leaf, Horizon): Fold for private, in and out;
 Horizon's sideways turn for profiles.
 
@@ -21077,6 +21080,50 @@ Horizon's sideways turn for profiles.
   (`HapticCue`) stays with the splash and the intro: Apple documents no effect of that switch on it.
   Turned back, dropped or covered, the taps still ahead are cancelled; one the main thread is too late
   for is dropped.
+
+## Private pours in as ink (owner, 2026-12-26, private-fill)
+
+Owner: "replacing the fold with an effect where the private colors fill up the screen like a liquid filling
+a cup ... when private is left then it does the inverse and the fluid flushes down to reveal regular mode";
+"performant GPU graphics and motion so it feels 3D and premium"; "subtle yet realistic shadows and
+reflections if needed, don't overdo it, do it just right". Of the fold: "I just didn't like how the fold
+came out." Supersedes "Private folds"; there is no switch between the two.
+
+- **The whole window.** The live screen is in the new mode at once and takes every touch. Over it lies one
+  picture of the screen left, taken by the render server, and the ink. Coming, the picture stands above the
+  surface and private clears out of the ink below it; going, the regular screen is above the surface from the
+  first frame and the picture darkens to ink at once. So no bar changes in a step of its own any more, and
+  the held pictures of the bars are gone. The keyboard and a sheet on its way out are other windows or
+  containers, over the ink.
+- **Who draws what.** The surface and its light are one Metal pass over a band of 114 points
+  (`InkFillRenderer`); the picture's edge, the ink under it and the band itself hang on one set of Core
+  Animation keyframes (`InkFillView`). Metal content reaches the screen a frame off UIKit's, so nothing
+  that must meet is split between them: the picture ends 36 points inside solid ink, and a late Metal frame
+  only holds a ripple still. No page is copied into a texture. The render server runs the way, so a busy
+  main thread holds no frame.
+- **The surface** is a height for every x: two sines and a lean, worked out in the shader with their slope,
+  so the edge is exact without samples (the idea is GPU Gems 1, chapter 1; no code is taken). Waves are in
+  points: a wide window shows more of them, not bigger ones. They travel sideways with the surface's own
+  way, are nearly flat at the foot, highest midway and calm at the top. A simulation of water was not used:
+  it has no end known beforehand, cannot be turned round, and nobody could tell in half a second.
+- **The light** is black lacquer's, at the surface only: a thin rim brighter where the crest turns to the top
+  left (Schlick's Fresnel, simplified), a very soft highlight, and one shade on the page above, gone in 24
+  points. It comes with the pour and goes as it settles. A far edge behind the crest was tried and dropped:
+  it read as a second cut-out sheet. Nothing reflects the page.
+- **One clock.** `InkFill.Move` is a cubic with the speed it has at its start, on the media clock. The
+  picture, the surface, the status clock and the haptics are all read from it. A second change starts a new
+  one at the same place and speed on the same view; turned back before a frame was drawn, nothing moves.
+- **The clock and battery** turn once at most, as the surface passes them. What they turn to is said
+  outright: the system's own choice follows the ink, there and back.
+- **The switcher's Private | Tabs pours too** (it crossfaded under the fold).
+- **Privacy** is as it was under "Private folds": where leaving locks private, no picture of it is made
+  part of the ink, and only bare ink drains.
+- **Felt:** a soft tap at the foot, a lighter one at the top; the other way round on the way out.
+- **What it keeps.** One pipeline, with no texture and no buffer (`InkFillKit`), made off the main thread at
+  a quiet moment after launch or as a press that may change the mode begins, stored in the pipeline archive,
+  and let go on a memory warning. Until it is there the mode crossfades. The view, its thread, drawables and
+  picture live only as long as the motion.
+- **Fallback.** Reduce Motion, Low Power Mode and a phone at `serious` heat keep the crossfade.
 
 ## The start screen, pressed into the paper (owner, 2026-12-23, start-relief)
 

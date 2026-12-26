@@ -188,7 +188,9 @@ public final class FrameFoldView: UIView, PaperFigure {
             let figure = folds ? FrameFold.figure(for: move) : FrameFold.crossfadeFigure(in: entering)
             if let figure { haptics.play(figure, in: self, from: move.start) }
         }
-        FrameFoldKit.logger.debug("fold start: \(entering ? "in" : "back", privacy: .public) paper \(folds, privacy: .public) main \((CACurrentMediaTime() - begun) * 1000, format: .fixed(precision: 2), privacy: .public) ms")
+        let drawn = folds ? "paper" : paper == nil ? "notReady" : "occupied"
+        TestIsolation.note((entering ? "framelessFold.in." : "framelessFold.back.") + drawn)
+        FrameFoldKit.logger.debug("fold start: \(entering ? "in" : "back", privacy: .public) \(drawn, privacy: .public) main \((CACurrentMediaTime() - begun) * 1000, format: .fixed(precision: 2), privacy: .public) ms")
     }
 
     /// The paper's move, and the bars': the same spring, the paper from where a press brought it.

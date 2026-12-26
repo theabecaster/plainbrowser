@@ -109,6 +109,61 @@ final class FramelessTests: XCTestCase {
         XCTAssertEqual(after, before.y, accuracy: accuracy, "the lines being read stay where they were")
     }
 
+    /// Which ways in and back had their paper, launch by launch and after all that throws it away. For
+    /// `scripts/matrix.sh --record`: it prints when each flick came, to find it in the film.
+    func testCaptureThePaperOfEveryPush() throws { try captureThePaperOfEveryPush(isPrivate: false) }
+    func testCaptureThePaperOfEveryPrivatePush() throws { try captureThePaperOfEveryPush(isPrivate: true) }
+
+    private func captureThePaperOfEveryPush(isPrivate: Bool) throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        addTeardownBlock { await MainActor.run { XCUIDevice.shared.orientation = .portrait } }
+        func goThere(_ app: XCUIApplication, _ what: String, push: () -> Void) {
+            func paper(_ way: String) -> [Int] { ["paper", "notReady", "occupied"].map { app.noted("framelessFold.\(way).\($0)") ?? 0 } }
+            func said(_ way: String, since before: [Int]) -> String {
+                let new = zip(paper(way), before).map { $0 - $1 }
+                return "paper \(new[0]) notReady \(new[1]) occupied \(new[2])"
+            }
+            let into = paper("in"), back = paper("back")
+            print("[paper] \(what) at=\(Date().timeIntervalSince1970)")
+            push()
+            _ = waitUntil(timeout: 4) { !self.barShows(app) }
+            pause(1.5)
+            print("[paper] \(what) in: \(said("in", since: into))")
+            tapEdge(app)
+            _ = waitUntil(timeout: 4) { self.barShows(app) }
+            pause(1)
+            print("[paper] \(what) back: \(said("back", since: back))")
+        }
+        let kind = isPrivate ? "private" : "regular"
+        let app = try launch(isPrivate: isPrivate)
+        pause(3)
+        for time in ["first", "second"] { goThere(app, "\(kind) \(time)") { self.flick(app) } }
+        goThere(app, "\(kind) memory warning") {
+            CFNotificationCenterPostNotification(
+                CFNotificationCenterGetDarwinNotifyCenter(), CFNotificationName("UISimulatedMemoryWarningNotification" as CFString), nil, nil, true
+            )
+            self.pause(8)
+            self.flick(app)
+        }
+        leaveAppAndReturn(app)
+        pause(3)
+        goThere(app, "\(kind) back from another app") { self.flick(app) }
+        app.terminate()
+        let menu = try launch(isPrivate: isPrivate)
+        goThere(menu, "\(kind) Hide Controls first") { self.hideControlsFromMore(menu) }
+        XCUIDevice.shared.orientation = .landscapeLeft
+        pause(3)
+        goThere(menu, "\(kind) turned") { self.flick(menu) }
+        XCUIDevice.shared.orientation = .portrait
+        pause(3)
+        let look = XCUIDevice.shared.appearance
+        XCUIDevice.shared.appearance = look == .dark ? .light : .dark
+        pause(3)
+        goThere(menu, "\(kind) other appearance") { self.flick(menu) }
+        XCUIDevice.shared.appearance = look
+        menu.terminate()
+    }
+
     /// The way in and back on a private page, for `scripts/matrix.sh --record`: the paper that folds
     /// is coal.
     func testCaptureInAndBackInPrivate() throws {
@@ -387,6 +442,12 @@ final class FramelessTests: XCTestCase {
     private func push(_ app: XCUIApplication, _ distance: CGFloat, hold: TimeInterval = 0.3) {
         let start = pill(app).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         start.press(forDuration: 0.02, thenDragTo: start.withOffset(CGVector(dx: 0, dy: isBarOnTop(app) ? -distance : distance)), withVelocity: 120, thenHoldForDuration: hold)
+    }
+
+    /// As a hand does it: a flick, which leaves no time to make anything on the way.
+    private func flick(_ app: XCUIApplication) {
+        let start = pill(app).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)), way = reach(app)
+        start.press(forDuration: 0.02, thenDragTo: start.withOffset(CGVector(dx: 0, dy: isBarOnTop(app) ? -way : way)), withVelocity: 1500, thenHoldForDuration: 0)
     }
 
     /// Past the push's line, and still on the screen.

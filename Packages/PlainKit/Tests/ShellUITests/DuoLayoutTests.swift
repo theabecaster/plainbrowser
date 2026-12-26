@@ -546,15 +546,11 @@ struct TopChromeGeometryTests {
             let s = bar.pillTransform(progress: p).scale
             #expect(abs(shell.width - pill.width * s) < 0.0001 && abs(shell.height - pill.height * s) < 0.0001)
         }
-        // With a host font rounded off the pill's times the scale, the text still has the pill's size.
-        let ratio: CGFloat = 17 / 13.5
-        #expect(abs(TopChromeGeometry.hostScale(progress: 0.4, textRatio: ratio) * 13.5 - 17 * bar.pillTransform(progress: 0.4).scale) < 0.0001)
+        // The band draws the pill's own text, at the pill's scale all the way.
         for step in 0...10 {
             let p = CGFloat(step) / 10
-            let pillTextScale = bar.pillTransform(progress: p).scale
-            #expect(abs(TopChromeGeometry.hostScale(progress: p) * TopChromeGeometry.compactScale - pillTextScale) < 0.0001)
+            #expect(abs(TopChromeGeometry.hostScale(progress: p) - bar.pillTransform(progress: p).scale) < 0.0001)
         }
-        #expect(TopChromeGeometry.hostScale(progress: 1) == 1)
         // The pill starts to fade only once the host under it is whole: the address is all there
         // at every step of the collapse and of the way back.
         for step in 0...40 {

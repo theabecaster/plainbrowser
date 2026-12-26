@@ -16415,6 +16415,16 @@
      "kind": "New",
      "article": "page-errors",
      "text": "When a page cannot be reached, tap beside Try Again to fly a paper plane while you wait."
+    },
+    {
+     "kind": "Fixed",
+     "article": "bar-shrinks",
+     "text": "On an open iPhone Duo and on iPad, a long address now stays inside the address bar while it shrinks."
+    },
+    {
+     "kind": "Fixed",
+     "article": "private-tabs",
+     "text": "In a private tab, the page that says a site can't open is black too."
     }
    ]
   }

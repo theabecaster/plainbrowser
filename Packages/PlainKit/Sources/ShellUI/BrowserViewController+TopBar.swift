@@ -981,8 +981,6 @@ extension BrowserViewController {
         // the status zone, moving to the host's row under a full-width status bar) and its size.
         let pillMove = geometry.pillTransform(progress: reading)
         let pillCenter = geometry.rowTop + TopChromeGeometry.rowHeight / 2 + pillMove.translationY
-        // The pill's text as drawn: its offset from the pill's center scales with the pill.
-        let text = pill.hostTextOffset
         // Last, once the band and the strip are placed: a change of a page's obscured top can
         // lay the view out at once, and a pass that comes back here must find this one finished,
         // or this one's tail would undo it (the strip left hidden with its progress at 0).
@@ -997,7 +995,7 @@ extension BrowserViewController {
         top.band.apply(
             progress: reading, translation: geometry.bandTranslation(reading: driver, strip: strip) - bandLift,
             pillSize: pill.drawnSize, pillCenterOffset: pillCenter - geometry.hostCenterY - bandLift,
-            pillText: CGPoint(x: text.x * pillMove.scale, y: text.y * pillMove.scale)
+            pillText: pill.hostTextOffset
         )
         guard let stripView = duo.strip?.view else { return }
         stripView.transform = CGAffineTransform(translationX: 0, y: geometry.stripTranslation(reading: driver, strip: strip) - lift)

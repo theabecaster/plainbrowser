@@ -344,7 +344,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         pill.onEscape = { [weak self] in self?.dismissSearchSheet(.escape) }
         installInlineCompletion()
         pill.onDisplay = { [weak self] url, lead, isPrivate in self?.duo.top.band.describe(url: url, lead: lead, isPrivate: isPrivate) }
-        pill.onHostLayout = { [weak self] in self.map { $0.duo.top.band.show($0.pill.hostDrawing) } }
+        pill.onHostLayout = { [weak self] in self.map { $0.duo.top.band.show($0.pill.hostDrawing, offset: $0.pill.hostTextOffset) } }
         pill.searchQuery = { [weak self] url in self?.data.searchEngine.query(inResults: url) }
         pill.onLongPress = { [weak self] in
             guard let self else { return }

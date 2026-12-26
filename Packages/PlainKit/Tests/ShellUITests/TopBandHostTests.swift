@@ -95,8 +95,12 @@ struct TopBandHostTests {
         let (browser, window) = try TopBarPairsTests.host(size, corner: TopBarPairsTests.corner(size))
         defer { TopBarPairsTests.tearDown(browser, in: window) }
         for p in [CGFloat(0.3), 0.45, 0.7, 1] {
+            show(Self.pages[4], in: browser)
+            try check(browser, at: p, Self.pages[4])
             for page in Self.pages {
                 show(page, in: browser)
+                // As the finger holds the bar there: no step of the collapse has run since.
+                try check(browser, at: p, page, applying: false)
                 try check(browser, at: p, page)
             }
             let last = try #require(Self.pages.last)
@@ -128,10 +132,10 @@ struct TopBandHostTests {
         return text.string.contains("Not Secure") || text.string.filter { $0 == "\u{FFFC}" }.count >= (isPrivate ? 2 : 1)
     }
 
-    private func check(_ browser: BrowserViewController, at p: CGFloat, _ page: Page) throws {
+    private func check(_ browser: BrowserViewController, at p: CGFloat, _ page: Page, applying: Bool = true) throws {
         let note = "\(page)"
         let geometry = try #require(browser.duo.topGeometry)
-        browser.applyTopBarCollapse(p, geometry: geometry)
+        if applying { browser.applyTopBarCollapse(p, geometry: geometry) }
         browser.duo.top.band.layoutIfNeeded()
         let band = browser.duo.top.band, pill = browser.pill
         let pillText = pill.hostLabelView, bandText = band.hostLabel

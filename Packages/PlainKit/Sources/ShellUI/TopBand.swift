@@ -45,6 +45,8 @@ final class TopBand: UIView {
     /// The step's inputs, not its size: a new address or text size recomputes the size from the
     /// text as it is then.
     private var hostShell: (progress: CGFloat, pill: CGSize, offset: CGFloat) = (0, .zero, 0)
+    /// The pill's text's center from the pill's center, untransformed (`AddressPill.hostTextOffset`).
+    private var hostOffset = CGPoint.zero
     /// A tap on the collapsed band.
     var onTap: () -> Void = {}
     /// The pointer moved onto the collapsed band (iPad), or a drag arrived at it: like a tap,
@@ -121,6 +123,11 @@ final class TopBand: UIView {
         if hostCapsule.center != center { hostCapsule.center = center }
         if hostLabel.center != center { hostLabel.center = center }
         hostCapsule.transform = CGAffineTransform(translationX: 0, y: hostShell.offset)
+        // On the pill's text while the pill shows, then settling on the capsule's center.
+        let scale = TopChromeGeometry.hostScale(progress: hostShell.progress)
+        let follow = scale * (1 - TopChromeGeometry.hostSettle(progress: hostShell.progress))
+        hostLabel.transform = CGAffineTransform(translationX: hostOffset.x * follow, y: hostShell.offset + hostOffset.y * follow)
+            .scaledBy(x: scale, y: scale)
     }
 
     /// Around the host inside its capsule: about Safari's (its capsule is 23 pt high around
@@ -128,8 +135,12 @@ final class TopBand: UIView {
     static let hostPadding = CGSize(width: 14, height: 6)
 
     /// The address as the pill draws it now, asked for whenever the pill's label lays out
-    /// (`AddressPill.onHostLayout`): a new page, a mode, another fit, another text size.
-    func show(_ drawing: AddressPill.HostDrawing?) {
+    /// or moves (`AddressPill.onHostLayout`): a new page, a mode, another fit, another text size.
+    func show(_ drawing: AddressPill.HostDrawing?, offset: CGPoint) {
+        if offset != hostOffset {
+            hostOffset = offset
+            placeHostCapsule()
+        }
         guard drawing != hostDrawing else { return }
         hostDrawing = drawing
         hostLabel.font = drawing?.font
@@ -176,7 +187,7 @@ final class TopBand: UIView {
     /// (`pillCenterOffset` from the host's row, the pill's untransformed `pillSize`), the capsule
     /// shrinking from the pill's size to its own and the text with the pill, while they
     /// fade in as the pill fades out. They are inside the glass, so they move back down by
-    /// `translation`. `pillText`: the pill's text center from the pill's center as drawn now
+    /// `translation`. `pillText`: the pill's text center from the pill's center, untransformed
     /// (`AddressPill.hostTextOffset`), so until the pill is gone the host's text, the same drawing
     /// at the same scale, lies on the pill's and the swap shows nothing; from there
     /// it settles on its capsule's center (`TopChromeGeometry.hostSettle`).
@@ -187,11 +198,8 @@ final class TopBand: UIView {
         glass.transform = CGAffineTransform(translationX: 0, y: translation)
         let alpha = TopChromeGeometry.hostAlpha(progress: progress)
         let offset = -translation + pillCenterOffset
-        let scale = TopChromeGeometry.hostScale(progress: progress)
-        let follow = 1 - TopChromeGeometry.hostSettle(progress: progress)
-        hostLabel.transform = CGAffineTransform(translationX: pillText.x * follow, y: offset + pillText.y * follow)
-            .scaledBy(x: scale, y: scale)
         hostShell = (progress, pillSize, offset)
+        hostOffset = pillText
         placeHostCapsule()
         hostCapsule.alpha = alpha
         hostLabel.alpha = alpha

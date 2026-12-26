@@ -338,7 +338,11 @@ final class AddressPill: UIView {
         hostLabel.adjustsFontForContentSizeCategory = true
         hostLabel.textAlignment = .center
         hostLabel.onDrawingChange = { [weak self] in self?.hostDrawingChanged() }
-        hostLabel.onLayout = { [weak self] in self?.onHostLayout() }
+        hostLabel.onLayout = { [weak self] in
+            // The phone bar's widening glass moves the label every frame; there is no top band then.
+            guard let self, collapseOutset == 0 else { return }
+            onHostLayout()
+        }
         // Drawn at its size, never stretched to a frame on its way somewhere: a pill that
         // narrows inside a spring (the side pane opening) moved a label whose text was already
         // drawn for the new width, and the default `.redraw` scaled that drawing with the frame.
@@ -2739,7 +2743,7 @@ final class AddressPill: UIView {
             lineBreakMode: hostLabel.lineBreakMode, size: hostLabel.bounds.size
         )
     }
-    /// The resting label laid out: its text, its host or its room may be new (`hostDrawing`). Never
+    /// The resting label laid out or moved: its place, its text, its host or its room may be new (`hostDrawing`). Never
     /// called by the collapse's own frames, which move the pill by transform.
     var onHostLayout: () -> Void = {}
 
@@ -3301,8 +3305,13 @@ final class HostLabel: UILabel {
     /// Called when what the label draws changes (its text, font or host): the pill's small-pill
     /// drawing follows it (`AddressPill.hostDrawingChanged`).
     var onDrawingChange: (() -> Void)?
-    /// Called at each layout of the label: a new text, host or width all ask for one.
+    /// Called at each layout of the label (a new text, host or width all ask for one), and when it moves.
     var onLayout: (() -> Void)?
+
+    override var center: CGPoint {
+        didSet { if center != oldValue { onLayout?() } }
+    }
+
     /// Called when a trait changed the line's pixels: a label never shown itself (the small
     /// pill's shared line, copied into `HostReveal`) has its copy made again through it.
     var onTraitRedraw: (() -> Void)?

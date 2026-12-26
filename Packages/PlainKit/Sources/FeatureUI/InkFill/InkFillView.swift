@@ -35,6 +35,8 @@ public final class InkFillView: UIView {
     private let body = CAGradientLayer()
     private let veil = CALayer()
     private(set) var picture: UIView?
+    /// What of the window the picture's window covers, as it moves (tests).
+    var coverForTests: CGRect { clip.layer.presentation()?.frame ?? clip.frame }
     /// Bumped by every change, so an earlier one's end does nothing.
     private var run = 0
 
@@ -225,9 +227,10 @@ public final class InkFillView: UIView {
             layer.add(animation, forKey: "ink." + keyPath)
         }
         // The picture's window ends at the seam, or starts there; the picture stands still in it.
-        let tops = levels.map { toPrivate ? $0 + seam - height : $0 + seam }
+        // Twice the window's height: with the surface still under the window's foot it reaches past its top.
+        let tops = levels.map { toPrivate ? $0 + seam - height * 2 : $0 + seam }
         clip.layer.anchorPoint = .zero
-        clip.bounds = bounds
+        clip.bounds = CGRect(x: 0, y: 0, width: bounds.width, height: height * 2)
         clip.layer.position = CGPoint(x: 0, y: tops.last ?? 0)
         animate(clip.layer, "position.y", tops)
         if let picture {

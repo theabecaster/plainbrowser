@@ -156,6 +156,34 @@ import UIKit
         #expect(grown < 6_000_000, "memory grew by \(grown) bytes over a hundred changes")
     }
 
+    /// The screen left is whole over the live one until the ink reaches it: nothing of the new mode shows
+    /// above the surface, nor of the old one below it.
+    @Test(arguments: [true, false]) func thePictureReachesFromTheSurfaceToTheWindowsEnd(toPrivate: Bool) async throws {
+        Motion.debugPlaysPaper = true
+        defer { Motion.debugPlaysPaper = nil }
+        InkFillView.warm(now: true)
+        try await Self.wait { InkFillView.isReady }
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = UIViewController()
+        window.isHidden = false
+        defer { window.isHidden = true }
+        let ink = try #require(InkFillView(frame: window.bounds, toPrivate: toPrivate, scale: 3, mirrored: false))
+        window.addSubview(ink)
+        var ended = false
+        ink.play(toPrivate: toPrivate, picture: UIView(), finished: { ended = true })
+        window.layoutIfNeeded()
+        var looks = 0
+        try await Self.wait {
+            if !ended, ink.superview != nil {
+                let cover = ink.coverForTests
+                #expect(toPrivate ? cover.minY <= 0 : cover.maxY >= 874, "\(cover)")
+                looks += 1
+            }
+            return ended
+        }
+        #expect(ended && looks > 3)
+    }
+
     @Test func theKitGoesOnAMemoryWarningAndComesBack() async throws {
         Motion.debugPlaysPaper = true
         defer { Motion.debugPlaysPaper = nil }

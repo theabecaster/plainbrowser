@@ -31,8 +31,8 @@ public enum Glass {
         return view
     }
 
-    /// Private's line at the edge of a floating control. Its glass is black, and over a black page the
-    /// system's own rim cannot be seen: the line is what makes the bar one object there. One static
+    /// Private's lift and the line at the edge of a floating control. Its glass is black, and over a black
+    /// page it and the system's own rim cannot be seen: these make the bar one object there. One static
     /// layer under the control's content; outside private it is hidden.
     public static func setPrivateEdge(_ isPrivate: Bool, on glass: UIVisualEffectView) {
         let shown = glass.contentView.subviews.lazy.compactMap { $0 as? GlassEdge }.first
@@ -47,6 +47,14 @@ public enum Glass {
         let edge = GlassEdge(frame: glass.contentView.bounds)
         edge.cornerConfiguration = glass.cornerConfiguration
         glass.contentView.insertSubview(edge, at: 0)
+        // Constraints, not an autoresizing mask: made before the glass had its width, a mask kept the
+        // difference, and the line stood short of the capsule's end.
+        NSLayoutConstraint.activate([
+            edge.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor),
+            edge.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor),
+            edge.topAnchor.constraint(equalTo: glass.contentView.topAnchor),
+            edge.bottomAnchor.constraint(equalTo: glass.contentView.bottomAnchor),
+        ])
     }
 
     /// The line comes and goes with glass that does (`setPrivateEdge`).
@@ -66,10 +74,11 @@ public enum Glass {
 }
 
 /// See `Glass.setPrivateEdge`.
-private final class GlassEdge: UIView {
+final class GlassEdge: UIView {
     override init(frame: CGRect) {
         super.init(frame: frame)
-        autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        translatesAutoresizingMaskIntoConstraints = false
+        backgroundColor = Palette.privateGlassLift
         isUserInteractionEnabled = false
         isAccessibilityElement = false
         layer.borderWidth = 2.0 / 3

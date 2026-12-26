@@ -21911,10 +21911,10 @@ shapes, motion, words, the mark and the contrast floors there stand. In code Pin
 - **Steps go up, not down.** On Pine the address capsule was a step deeper. On black that cannot be seen: the
   capsule is lifted (`#212121`), a card, the tab on screen and a toast one more (`#2C2C2C`), with the hairlines
   they already had.
-- **Floating glass has an edge line of its own in private** (`Glass.setPrivateEdge`). The bar's glass takes a
-  lighter tint than the step it should show (`#3A3A3A`), since dark glass gives back about half of what it is
-  given, and a hairline of paper white at 24 %, so the bar is one object on a black page and on the ground.
-  On a white page the line is lost in the capsule's own dark edge. One still border layer per capsule.
+- **Floating glass has an edge line of its own in private** (`Glass.setPrivateEdge`). Dark glass hardly
+  shows a lighter tint (`#212121` drew 17, `#3A3A3A` 18.5), so a white veil of 6.5 % lifts it to the step, and a
+  hairline of paper white at 24 % draws its edge: the bar is one object on a black page and on the ground. On a
+  white page it is still black and the line is lost in the capsule's own dark edge. One still layer per capsule.
 - **The ink is a pale paper white** (`#ECECEC`): the mark, "Private", the filled side and buttons, with black
   words on them. Text and hairlines inside private take a neutral white too: the dark app's cream turned
   brown on black. A destructive or unread red stays red.

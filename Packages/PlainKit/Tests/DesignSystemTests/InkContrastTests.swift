@@ -124,7 +124,7 @@ final class InkContrastTests: XCTestCase {
 
     /// The private chrome over a white and a black page, in the light and the dark app, with and
     /// without Increase Contrast: words and live glyphs 10:1, the mark and "Private" 8:1, a glyph
-    /// that cannot act 4:1. The glass is modeled as its tint over the page.
+    /// that cannot act 4:1. The glass is modeled as its tint over the page, with its lift.
     func testCoalKeepsItsContrastOverAnyPage() {
         let pages: [RGB] = [(255, 255, 255), (0, 0, 0)]
         for style in [UIUserInterfaceStyle.light, .dark] {
@@ -135,7 +135,11 @@ final class InkContrastTests: XCTestCase {
                     ("glass", Palette.privateGlassTint), ("sheet", Palette.privateSheetTint), ("band", Palette.privateBandGlassTint),
                 ] {
                     for page in pages {
-                        let ground = over(components(tint, t).rgb, alpha: components(tint, t).alpha, page)
+                        var ground = over(components(tint, t).rgb, alpha: components(tint, t).alpha, page)
+                        if surface == "glass" {
+                            let lift = components(Palette.privateGlassLift, t)
+                            ground = over(lift.rgb, alpha: lift.alpha, ground)
+                        }
                         for ((name, color), least) in zip([
                             ("glyph", Palette.privateGlyph), ("mark", Palette.privateAccent),
                             ("inactive title", Palette.privateInactiveTitle), ("dimmed", Palette.privateGlyphDimmed),
@@ -188,6 +192,33 @@ final class InkContrastTests: XCTestCase {
         XCTAssertFalse(view.traitCollection[PrivateLook.self])
         child.updateTraitsIfNeeded()
         XCTAssertEqual(components(Palette.accent, child.traitCollection).rgb.b, 255, accuracy: 1, "the regular blue is back")
+    }
+
+    /// Private's lift and line cover the whole glass, also when the glass gets its width after them, and
+    /// go outside private.
+    func testPrivatesEdgeFollowsTheGlass() throws {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 200))
+        let host = UIViewController()
+        window.rootViewController = host
+        window.isHidden = false
+        defer { window.isHidden = true }
+        let glass = Glass.makeView()
+        glass.translatesAutoresizingMaskIntoConstraints = false
+        host.view.addSubview(glass)
+        let width = glass.widthAnchor.constraint(equalToConstant: 180)
+        NSLayoutConstraint.activate([
+            glass.leadingAnchor.constraint(equalTo: host.view.leadingAnchor), glass.topAnchor.constraint(equalTo: host.view.topAnchor),
+            glass.heightAnchor.constraint(equalToConstant: 48), width,
+        ])
+        Glass.setPrivateEdge(true, on: glass)
+        let edge = try XCTUnwrap(glass.contentView.subviews.first as? GlassEdge)
+        for points in [180.0, 240, 120] {
+            width.constant = points
+            window.layoutIfNeeded()
+            XCTAssertEqual(edge.frame, CGRect(x: 0, y: 0, width: points, height: 48))
+        }
+        Glass.setPrivateEdge(false, on: glass)
+        XCTAssertTrue(edge.isHidden)
     }
 
     private func assertNeutral(_ c: RGB, line: UInt = #line) {

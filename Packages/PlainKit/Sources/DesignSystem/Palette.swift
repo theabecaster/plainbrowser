@@ -127,11 +127,14 @@ public enum Palette {
     public static let privateGlyphDimmed = privateGlyph.withAlphaComponent(0.55)
 
     /// The glass tint of the chrome while a private tab is on screen, in both appearances, drawn with the
-    /// dark style (light text and glyphs), as Safari darkens its bar. Dark glass shows its tint at a little
-    /// over half its light, so this is lighter than the raised step it shows (`coalRaised`): with that step
-    /// itself the capsule sank into the paper and into a black page. Text on it is 10:1 or more over a
-    /// white page.
-    public static let privateGlassTint = UIColor(rgb: 0x3A3A3A, alpha: 0.96)
+    /// dark style (light text and glyphs), as Safari darkens its bar. Dark glass hardly shows a
+    /// lighter tint (measured: this one draws 17, 0x3A3A3A 18.5), so the step it should show is made by
+    /// `privateGlassLift`. Text on it is 10:1 or more over a white page.
+    public static let privateGlassTint = coalRaised.withAlphaComponent(0.96)
+
+    /// What lifts that glass to the raised step on screen (about 33): without it the capsule sank into
+    /// the paper and into a black page.
+    public static let privateGlassLift = UIColor.white.withAlphaComponent(0.065)
 
     /// The line at that glass's edge (`Glass.setPrivateEdge`): it stands out on a black page, and is lost
     /// in the capsule's own dark edge on a white one.

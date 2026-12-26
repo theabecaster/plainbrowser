@@ -109,6 +109,22 @@ final class FramelessTests: XCTestCase {
         XCTAssertEqual(after, before.y, accuracy: accuracy, "the lines being read stay where they were")
     }
 
+    /// The way in and back on a private page, for `scripts/matrix.sh --record`: the paper that folds
+    /// is coal.
+    func testCaptureInAndBackInPrivate() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        let app = try launch(isPrivate: true)
+        print("[frameless-private] in at=\(Date().timeIntervalSince1970)")
+        enter(app)
+        pause(3)
+        shot("private")
+        print("[frameless-private] back at=\(Date().timeIntervalSince1970)")
+        tapEdge(app)
+        XCTAssertTrue(waitUntil(timeout: 10) { self.barShows(app) }, "a tap on the bottom edge brings the bar back")
+        pause(3)
+        shot("private-back")
+    }
+
     /// Only a clean tap on the bottom edge is the way back: a scroll that begins there, a long press
     /// and a swipe along it leave Plain frameless, and one tap after them brings the bar back.
     func testOnlyATapOnTheEdgeComesBack() throws {

@@ -732,8 +732,13 @@ final class PageSheetController: UIViewController {
         card.backgroundColor = Palette.paperCard
         card.layer.cornerRadius = Radius.large
         card.layer.cornerCurve = .continuous
-        card.layer.borderColor = Palette.paperHairline.cgColor
         card.layer.borderWidth = 0.5
+        // A layer's color is fixed when it is set: again where the card lands, dark or private.
+        let edge = { (card: UIView, _: UITraitCollection) in
+            card.layer.borderColor = Palette.paperHairline.resolvedColor(with: card.traitCollection).cgColor
+        }
+        edge(card, card.traitCollection)
+        card.registerForTraitChanges([UITraitUserInterfaceStyle.self, PrivateLook.self], handler: edge)
         return card
     }
 

@@ -21911,6 +21911,10 @@ shapes, motion, words, the mark and the contrast floors there stand. In code Pin
 - **Steps go up, not down.** On Pine the address capsule was a step deeper. On black that cannot be seen: the
   capsule is lifted (`#212121`), a card, the tab on screen and a toast one more (`#2C2C2C`), with the hairlines
   they already had.
+- **Floating glass has an edge line of its own in private** (`Glass.setPrivateEdge`). The bar's glass takes a
+  lighter tint than the step it should show (`#3A3A3A`), since dark glass gives back about half of what it is
+  given, and a hairline of paper white at 24 %, so the bar is one object on a black page and on the ground.
+  On a white page the line is lost in the capsule's own dark edge. One still border layer per capsule.
 - **The ink is a pale paper white** (`#ECECEC`): the mark, "Private", the filled side and buttons, with black
   words on them. Text and hairlines inside private take a neutral white too: the dark app's cream turned
   brown on black. A destructive or unread red stays red.
@@ -21920,6 +21924,8 @@ shapes, motion, words, the mark and the contrast floors there stand. In code Pin
 - **Light carries the folds.** A shadow cannot be seen on black, so the sheet's underside (`#565656` to
   `#303030`), its edge line and the lit walls of the pressed-in mark are what show the form. The frameless
   frame's sheen on Coal goes a little to white: black times any light stays black.
-- **The pull's armed disc is the lifted step,** so it stands on a black page.
+- **The pull's disc is lifted Coal in the light app too,** and a grey two steps up once armed, so the change
+  shows without a colour.
+- **The Duo's side bar has the grain too.** It was a flat fill in private; Paper's side bar always had it.
 - **No old green can come back from a cache:** private pictures live in memory or in files without a name, and
   the splash's cache holds no private colour.

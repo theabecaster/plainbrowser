@@ -142,8 +142,8 @@ public enum Palette {
     /// (`TopBand.setPrivate`). Solid: at 0.94 a white page washed it out beside the sidebar.
     public static let privateBandGlassTint = coal
 
-    /// The Duo outer screen's side bar in a private tab (`VerticalBarGround`): Coal, a step
-    /// lifted in the dark app, as the private glass.
+    /// The Duo outer screen's side bar in a private tab (`VerticalBarGround`) where it is
+    /// flat: Coal. Its veil is the textured `Paper.privateBackground`.
     public static let privateBarGround = coal
 
     /// The private mark on the private glass and the start screen: Coal's ink.
@@ -380,12 +380,12 @@ public enum Palette {
     /// The same loop in a private tab: Coal's ink and two deeper greys, as the
     /// private chrome.
     public static let privatePullCycle: [UIColor] = [coalInk, UIColor(rgb: 0xA6A6A6), UIColor(rgb: 0x6A6A6A)]
-    /// An armed pull's fill in a private tab, where a regular tab's is Lagoon: lifted Coal,
-    /// so it stands on a black page too, with the white arrow on it (13:1).
-    public static let privatePullFill = coalLifted
-    /// The pull's one color under Reduce Motion in a private tab: Coal by day, its ink by night,
-    /// for contrast on the page.
-    public static let privatePullRest = UIColor(light: coal, dark: coalInk)
+    /// An armed pull's fill in a private tab, where a regular tab's is Lagoon: a grey two
+    /// steps over the disc's lifted Coal, so the change shows, with the white arrow on it (7:1).
+    public static let privatePullFill = UIColor(rgb: 0x565656)
+    /// The pull's one color under Reduce Motion in a private tab: Coal's ink, on the disc
+    /// of lifted Coal.
+    public static let privatePullRest = coalInk
 }
 
 extension UIColor {

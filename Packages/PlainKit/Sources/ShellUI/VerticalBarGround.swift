@@ -149,7 +149,9 @@ final class VerticalBarGround: UIView {
 
     private func apply() {
         let solid = isSolid
-        let ground = isPrivate ? Palette.privateBarGround : Paper.background
+        // Coal's paper is drawn dark in a light app too.
+        veil.overrideUserInterfaceStyle = isPrivate ? .dark : .unspecified
+        let ground = isPrivate ? Paper.privateBackground : Paper.background
         if veil.backgroundColor !== ground { veil.backgroundColor = ground }
         veil.alpha = veilAlpha
         // Under the veil: the page's color, or the theme's own where no page shows.

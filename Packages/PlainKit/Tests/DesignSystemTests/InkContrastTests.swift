@@ -66,7 +66,7 @@ final class InkContrastTests: XCTestCase {
 
     /// The lowest contrast of the ink over every box of `sheet`, under the glow.
     private func worstContrast(_ sheet: PaperTexture.Sheet, strength: Double) -> Double {
-        let t = traits(sheet == .day ? .light : .dark)
+        let t = sheet == .coal ? PrivateLook.traits : traits(sheet == .day ? .light : .dark)
         let ink = components(Palette.inkSecondary, t)
         let glow = components(sheet == .coal ? Palette.privateGlow : Palette.startGlow, t)
         return boxMeans(sheet, strength: strength).map { paper in
@@ -109,7 +109,7 @@ final class InkContrastTests: XCTestCase {
 
     /// The private start screen is drawn dark on its own paper, with its own glow.
     func testSecondaryInkKeepsBodyContrastOnPrivatePaper() {
-        let t = traits(.dark)
+        let t = PrivateLook.traits
         let paper = components(Palette.privateBackground, t).rgb
         let glow = components(Palette.privateGlow, t)
         let ink = components(Palette.inkSecondary, t)

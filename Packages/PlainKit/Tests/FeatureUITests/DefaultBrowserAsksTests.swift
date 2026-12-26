@@ -231,6 +231,20 @@ extension DefaultBrowserStatusTests {
         }
     }
 
+    /// The check fails at every visit, a little over a day apart: the ask is there as Plain opens, before
+    /// the next failure comes in.
+    @Test func aCheckThatFailsAtEveryVisitDoesNotHideTheAsk() async {
+        let phone = await phoneWithPlainAsDefault()
+        await open(phone, date(3, 7, 9), system: .unavailable)
+        #expect(ask(phone, date(3, 8, 10)), "its retry date has passed, and nothing answered")
+        #expect(await open(phone, date(3, 8, 10), system: .unavailable))
+        #expect(ask(phone, date(3, 9, 11)))
+        // A link ends it, and the old refusal says nothing about the next silence.
+        #expect(DefaultBrowserStatus.recordLinkFromAnotherApp(
+            [URL(string: "https://example.com")!], now: date(3, 9, 12), arguments: [], defaults: phone, entitled: true, onMac: false))
+        #expect(why(phone, date(3, 14, 13)) == .isDefault, "the system is asked first")
+    }
+
     /// Plain is the default after all, and links are rare: the ask that was closed keeps its waits.
     @Test func aRareLinkDoesNotBringAClosedAskBackSooner() async {
         let phone = await phoneWithPlainAsDefault()

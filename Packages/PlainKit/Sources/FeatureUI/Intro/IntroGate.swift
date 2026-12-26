@@ -305,9 +305,13 @@ public nonisolated enum DefaultBrowserStatus {
             : (FixedChoices.defaultBrowserProofLasts, FixedChoices.defaultBrowserYearlyAnswers)
         let since = known == true ? defaults.object(forKey: answeredAtKey) as? Date
             : trip ?? IntroGate.finishedAt(now: now, defaults: defaults)
-        // The system can be asked: its answer decides, not a guess.
-        guard since.map({ isOld($0, after: lasts, now: now) }) ?? true, !mayAnswer(now: now, limit: limit, defaults: defaults)
-        else { return known == true ? .isDefault : .unanswered }
+        // A refusal stands until a real answer, past its retry date too: between that date and the next
+        // refusal the offers would otherwise leave, just as Plain opens. Not refused and answers left:
+        // the system's answer decides, not a guess.
+        let isRefused = defaults.object(forKey: retryAtKey) != nil || !mayAnswer(now: now, limit: limit, defaults: defaults)
+        guard since.map({ isOld($0, after: lasts, now: now) }) ?? true, isRefused else {
+            return known == true ? .isDefault : .unanswered
+        }
         return .unknown
     }
 
@@ -390,12 +394,16 @@ public nonisolated enum DefaultBrowserStatus {
         if defaults.object(forKey: answerDatesKey) == nil {
             defaults.set(answers(since: now.addingTimeInterval(-budgetSpan), defaults: defaults), forKey: answerDatesKey)
         }
-        let known = standing(now: now, defaults: defaults) == .isDefault
+        // News where an offer may be in sight: the last proof was too old to rule one out.
+        let answered = defaults.object(forKey: answeredAtKey) as? Date
+        let known = cached(defaults: defaults) == true && answered.map { !isOld($0, after: belief(defaults).lasts, now: now) } == true
         if cached(defaults: defaults) != true {
             defaults.removeObject(forKey: quietChecksKey)
             DefaultBrowserPrompts.resetAsks(now: now, defaults: defaults)
         }
-        // The system's retry date stands: it said nothing.
+        // The system's retry date stands, as it said nothing; one that has passed is no refusal of
+        // the next check.
+        if let retry = defaults.object(forKey: retryAtKey) as? Date, now >= retry { defaults.removeObject(forKey: retryAtKey) }
         keep(isDefault: true, now: now, askedAt: nil, defaults: defaults)
         return !known
     }

@@ -21871,7 +21871,8 @@ between "Safari is the default" and a visible ask, and whether a person could be
 - **Silence is not proof.** The system answers four times a year and may refuse for months. When a check
   is owed and can't be had, Plain stops claiming to know (`DefaultBrowserStatus.standing`): the ask shows,
   once per wait, and Settings has its row. The words offer to open the setting and claim nothing, so they
-  are true for someone who already chose Plain. A link from another app ends it. While the system can
+  are true for someone who already chose Plain. A link from another app ends it. A refusal stands until a
+  real answer or a link, past its retry date too; while the system can
   still be asked, its answer decides.
 - **The fresh search counts as an empty field** (lead). After hours away Plain opens the field by itself
   over the last page; the sheet is what the person looks at, and nobody was reading the page. "Never over

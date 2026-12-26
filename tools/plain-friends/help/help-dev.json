@@ -1809,8 +1809,8 @@
     "es": "En la app Settings de tu iPhone: Apps › Default Apps › Browser App, y elige Plain."
    },
    "body": {
-    "en": "In your iPhone's Settings app: Apps › Default Apps › Browser App, then Plain. Links from other apps then open in Plain, with blocking on.\n\nPlain's own Settings has Set as Default Browser, which opens that list. While another browser is your default, the search field and the start screen offer it too, now and then. Once Plain is the default, they stop.\n\nThe × closes that offer for a few weeks. The row in Plain's Settings stays until Plain is your default.",
-    "es": "En la app Settings de tu iPhone: Apps › Default Apps › Browser App, y elige Plain.\n\nEn Settings de Plain, Set as Default Browser abre esa lista. Mientras uses otro navegador predeterminado, el campo de búsqueda y la pantalla de inicio también lo ofrecen de vez en cuando. Cuando Plain ya es el predeterminado, dejan de hacerlo.\n\nLa × cierra esa oferta por unas semanas. La fila en Settings sigue ahí hasta que Plain sea el predeterminado."
+    "en": "In your iPhone's Settings app: Apps › Default Apps › Browser App, then Plain. Links from other apps then open in Plain, with blocking on.\n\nPlain's own Settings has Set as Default Browser, which opens that list. While another browser is your default, the search field and the start screen offer it too, now and then. They stop once links from other apps open in Plain.\n\nThe × closes that offer for a few weeks. The row in Plain's Settings stays until Plain is your default.",
+    "es": "En la app Settings de tu iPhone: Apps › Default Apps › Browser App, y elige Plain.\n\nEn Settings de Plain, Set as Default Browser abre esa lista. Mientras uses otro navegador predeterminado, el campo de búsqueda y la pantalla de inicio también lo ofrecen de vez en cuando. Dejan de hacerlo cuando los enlaces de otras apps abren en Plain.\n\nLa × cierra esa oferta por unas semanas. La fila en Settings sigue ahí hasta que Plain sea el predeterminado."
    },
    "changed": []
   },

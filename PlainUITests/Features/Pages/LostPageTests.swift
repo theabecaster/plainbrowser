@@ -48,6 +48,17 @@ final class LostPageTests: XCTestCase {
         XCTAssertTrue(app.staticTexts[L("You're offline.")].waitFor(timeout: 10))
     }
 
+    /// Private's black paper, plane and all.
+    func testCapturePrivateLostPage() {
+        let app = launch(gaps: 1, ["-PlainPrivate"])
+        shot("lost-page-private-1-start")
+        tapPage(app)
+        wait("a passed gap", 30) { self.plane(app).value as? String == "1" }
+        shot("lost-page-private-2-flying")
+        wait("Try Again after the round", 30) { self.tryAgain(app).exists && self.tryAgain(app).isHittable }
+        shot("lost-page-private-3-over")
+    }
+
     /// A swipe and a long press leave the page as it is; a tap flies, and nobody tapping any more
     /// brings Try Again back.
     func testOnlyATapStartsAndTryAgainComesBack() {

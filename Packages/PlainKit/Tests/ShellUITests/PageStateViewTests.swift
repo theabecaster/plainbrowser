@@ -53,6 +53,11 @@ import UIKit
         state.layoutIfNeeded()
     }
 
+    /// The words on screen.
+    private func lines(_ view: UIView) -> [UILabel] {
+        view.isHidden ? [] : view.subviews.flatMap { ($0 as? UILabel).map { [$0] } ?? lines($0) }.filter { !$0.isHidden }
+    }
+
     private func button(_ state: PageStateView) throws -> UIButton {
         func find(_ view: UIView) -> UIView? {
             view.accessibilityIdentifier == "pageState.button" ? view : view.subviews.lazy.compactMap(find).first
@@ -71,9 +76,12 @@ import UIKit
         state.show(.init(message: "This page stopped working.", button: "Reload", action: {}))
         state.layoutIfNeeded()
         #expect(state.lostPage == nil)
+        #expect(lines(state).map(\.text).contains("This page stopped working."))
+        #expect(!lines(state).contains { $0.text == "You can still play." })
         show(state)
         let world = try #require(state.lostPage)
         #expect(!world.isRunning, "nothing runs at rest")
+        #expect(lines(state).contains { $0.text == "You can still play." && $0.bounds.height > 10 })
         show(state)
         #expect(state.lostPage === world, "the same failed load again changes nothing")
         show(state, id: 2)

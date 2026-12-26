@@ -93,6 +93,7 @@ final class PageStateView: UIView, UIGestureRecognizerDelegate {
         secondaryButton.accessibilityIdentifier = "pageState.secondary"
         secondaryButton.addAction(UIAction { [weak self] _ in self?.secondaryAction?() }, for: .primaryActionTriggered)
 
+        playLabel.text = String(localized: "You can still play.")
         playLabel.font = .preferredFont(forTextStyle: .subheadline)
         playLabel.adjustsFontForContentSizeCategory = true
         playLabel.textColor = Palette.inkSecondary

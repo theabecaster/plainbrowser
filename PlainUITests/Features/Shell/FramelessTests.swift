@@ -114,7 +114,7 @@ final class FramelessTests: XCTestCase {
     func testTheFirstPushHasItsPaper() throws {
         for isPrivate in [false, true] {
             let kind = isPrivate ? "private" : "regular"
-            let app = try launch(isPrivate: isPrivate, ["-PlainPaperCold", "0"])
+            let app = try launch(isPrivate: isPrivate, ["-PlainPaperCold"])
             XCTAssertTrue(app.waitForNote("framelessPaper.made", after: 0, timeout: 15), "\(kind): made before anybody pushes")
             for time in 1...2 {
                 flick(app)
@@ -136,7 +136,7 @@ final class FramelessTests: XCTestCase {
     func testAPushThatBeatsThePaperGetsItOnItsWay() throws {
         for isPrivate in [false, true] {
             let kind = isPrivate ? "private" : "regular"
-            let app = try launch(isPrivate: isPrivate, ["-PlainPaperCold", "0.3"])
+            let app = try launch(isPrivate: isPrivate, ["-PlainPaperTakes", "0.3"])
             pause(1)
             print("[paper] \(kind) joined at=\(Date().timeIntervalSince1970)")
             flick(app)

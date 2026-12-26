@@ -61,11 +61,12 @@ import UIKit
         #expect(fold.isReady, "made again on the return")
     }
 
-    /// The shader is compiled as the finger pushes and takes longer than the push: the bars leave alone, and the
+    /// The paper is made as the finger pushes and takes longer than the push: the bars leave alone, and the
     /// paper joins them from past the window's edges, where nothing shows, so nothing jumps.
     @Test func aPushThatBeatsThePaperGetsItOnItsWay() async throws {
-        FrameFoldKit.debugForget(takes: 0.2)
-        defer { FrameFoldKit.debugForget() }
+        _ = await FrameFoldKit.load(FrameFoldLook(sheet: .day, isFlat: false))
+        FrameFoldKit.debugCold.withLock { $0.takes = 0.2 }
+        defer { FrameFoldKit.debugCold.withLock { $0.takes = 0 } }
         let (browser, window) = try await Self.host()
         defer { Walk.tearDown(browser, in: window) }
         let ui = browser.framelessUI, fold = ui.fold
@@ -85,7 +86,6 @@ import UIKit
 
         // Turned back meanwhile: it goes back from where it is.
         fold.discard()
-        FrameFoldKit.debugForget(takes: 0.2)
         try await Self.push(browser)
         await Self.until(5) { fold.hasJoined && (fold.currentMove?.value(at: CACurrentMediaTime()) ?? 0) > 0.1 }
         try #require(fold.hasJoined)

@@ -145,24 +145,28 @@ nonisolated final class FrameFoldKit: @unchecked Sendable {
     private static let shared = Mutex<FrameFoldKit?>(nil)
 
     #if DEBUG
-    /// As after an update: no kit, and a shader Metal has not compiled before. `takes`: the paper is made at the
-    /// push only and takes this long at least, so the push beats it.
+    /// `salt`: a shader Metal has not compiled before, as after a first install (`-PlainPaperCold`). `takes`: the
+    /// paper is made at the push only and takes so many seconds, so the push beats it (`-PlainPaperTakes <seconds>`).
     struct DebugCold {
         var salt: String?
         var takes = 0.0
     }
 
-    /// `-PlainPaperCold <seconds>`, isolated runs.
+    /// The arguments work in isolated runs only.
     static let debugCold = Mutex<DebugCold>({
         let arguments = ProcessInfo.processInfo.arguments
-        guard TestIsolation.isActive, let at = arguments.firstIndex(of: "-PlainPaperCold"), arguments.indices.contains(at + 1) else { return DebugCold() }
-        return DebugCold(salt: UUID().uuidString, takes: Double(arguments[at + 1]) ?? 0)
+        guard TestIsolation.isActive else { return DebugCold() }
+        let at = arguments.firstIndex(of: "-PlainPaperTakes").map { $0 + 1 }
+        return DebugCold(
+            salt: arguments.contains("-PlainPaperCold") ? UUID().uuidString : nil,
+            takes: at.flatMap { arguments.indices.contains($0) ? Double(arguments[$0]) : nil } ?? 0
+        )
     }())
 
     static var debugMakesAtPush: Bool { debugCold.withLock { $0.takes > 0 } }
 
-    static func debugForget(takes: Double = 0) {
-        debugCold.withLock { $0 = DebugCold(salt: UUID().uuidString, takes: takes) }
+    static func debugForget() {
+        debugCold.withLock { $0 = DebugCold(salt: UUID().uuidString) }
         shared.withLock { $0 = nil }
     }
     #endif
@@ -174,9 +178,6 @@ nonisolated final class FrameFoldKit: @unchecked Sendable {
     static func load(_ look: FrameFoldLook, at pace: DispatchQoS.QoSClass = .userInitiated) async -> FrameFoldPaper? {
         await withCheckedContinuation { done in
             DispatchQueue.global(qos: pace).async {
-                #if DEBUG
-                Thread.sleep(forTimeInterval: debugCold.withLock { $0.takes })
-                #endif
                 let interval = Signposts.signposter.beginInterval(Signposts.framelessFoldKit), begun = CACurrentMediaTime()
                 let kit = shared.withLock { kit -> FrameFoldKit? in
                     if kit == nil { kit = try? FrameFoldKit() }
@@ -185,6 +186,9 @@ nonisolated final class FrameFoldKit: @unchecked Sendable {
                 let paper = kit.flatMap { kit in (try? kit.grain(for: look)).map { FrameFoldPaper(kit: kit, look: look, grain: $0) } }
                 Signposts.signposter.endInterval(Signposts.framelessFoldKit, interval)
                 logger.debug("fold kit: ready \(paper != nil, privacy: .public) in \((CACurrentMediaTime() - begun) * 1000, format: .fixed(precision: 1), privacy: .public) ms")
+                #if DEBUG
+                Thread.sleep(forTimeInterval: max(0, begun + debugCold.withLock { $0.takes } - CACurrentMediaTime()))
+                #endif
                 done.resume(returning: paper)
             }
         }

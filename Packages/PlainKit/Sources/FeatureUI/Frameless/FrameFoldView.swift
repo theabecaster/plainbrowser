@@ -63,10 +63,14 @@ public final class FrameFoldView: UIView, PaperFigure {
     /// earnest meanwhile goes ahead of it.
     public func prepare(private isPrivate: Bool, atIdle: Bool = false) {
         guard Motion.playsPaper else { return }
-        #if DEBUG
-        if atIdle, FrameFoldKit.debugMakesAtPush { return }
-        #endif
         let look = look(private: isPrivate)
+        #if DEBUG
+        // The pipelines only, so the push's own making takes the time it was given and no more.
+        if atIdle, FrameFoldKit.debugMakesAtPush {
+            Task { _ = await FrameFoldKit.load(look, at: .utility) }
+            return
+        }
+        #endif
         guard self.look != look || paper == nil && (warming == nil || warmsAtIdle && !atIdle) else { return }
         // The same one at a quiet moment's pace goes on: whichever is there first is taken.
         if self.look != look { asked += 1 }

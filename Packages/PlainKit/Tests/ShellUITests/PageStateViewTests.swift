@@ -25,13 +25,14 @@ import UIKit
         state.updateTraitsIfNeeded()
         #expect(state.traitCollection[PrivateLook.self])
         #expect(state.traitCollection.userInterfaceStyle == .dark)
-        #expect(colour(state) == Paper.resolved(for: state.traitCollection, private: true))
+        // The paper itself, not its colour now: its texture arrives when it is ready.
+        #expect(state.backgroundColor == Paper.privateBackground)
         #expect(Palette.onAccent.resolvedColor(with: state.traitCollection) != Palette.accent.resolvedColor(with: state.traitCollection))
         let coal = colour(state)
         state.setPrivate(false)
         state.updateTraitsIfNeeded()
         #expect(!state.traitCollection[PrivateLook.self])
-        #expect(colour(state) == Paper.resolved(for: state.traitCollection))
+        #expect(state.backgroundColor == Paper.background)
         #expect(colour(state) != coal)
     }
 
@@ -142,7 +143,11 @@ import UIKit
     @Test func backOnlineWaitsForTheRoundToEnd() throws {
         let (_, state) = page()
         var ended = 0
-        state.runEnded = { ended += 1 }
+        // As the browser does: what the page says now is shown again.
+        state.runEnded = { [unowned state] in
+            ended += 1
+            show(state, message: "You're back online.", isReady: true)
+        }
         show(state)
         let world = try #require(state.lostPage)
         world.start(seed: 1)
@@ -150,6 +155,7 @@ import UIKit
         #expect(state.lostPage === world)
         #expect(world.phase == .flying)
         #expect(world.note == "You're back online.")
+        #expect(try button(state).configuration?.title == "Try Again", "the sentence on its way out keeps its words")
         lose(world)
         #expect(ended == 1)
         #expect(try button(state).configuration?.title == "Open Page")

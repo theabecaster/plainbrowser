@@ -28,7 +28,9 @@ public final class LostPageView: UIView {
 
     private var key: LostPagePictures.Key?
     private var still: LostPagePictures.Still?
+    private var stillKey: LostPagePictures.Key?
     private var run: LostPagePictures.Run?
+    /// The pictures under way; nil once they are there.
     private var making: Task<Void, Never>?
 
     private var flight: LostPageFlight?
@@ -83,15 +85,18 @@ public final class LostPageView: UIView {
         noteLabel.font = .preferredFont(forTextStyle: .subheadline)
         noteLabel.adjustsFontForContentSizeCategory = true
         noteLabel.textColor = Palette.ink
+        noteLabel.numberOfLines = 0
         // The plane passes in front of the score, and the strips behind it.
         layer.addSublayer(plane)
         plane.opacity = 0
         registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitDisplayScale.self, PrivateLook.self]) { (view: LostPageView, _) in
             view.make()
         }
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (view: LostPageView, _) in view.layoutLabels() }
         let center = NotificationCenter.default
-        center.addObserver(self, selector: #selector(pause), name: UIApplication.willResignActiveNotification, object: nil)
-        center.addObserver(self, selector: #selector(dropSpare), name: UIApplication.didEnterBackgroundNotification, object: nil)
+        // The window's own scene: on iPad another window may stay in front.
+        center.addObserver(self, selector: #selector(sceneLeaves(_:)), name: UIScene.willDeactivateNotification, object: nil)
+        center.addObserver(self, selector: #selector(sceneLeaves(_:)), name: UIScene.didEnterBackgroundNotification, object: nil)
         center.addObserver(self, selector: #selector(dropSpare), name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
     }
 
@@ -152,8 +157,17 @@ public final class LostPageView: UIView {
         making = Task(priority: .userInitiated) { [weak self] in
             let still = await Self.drawStill(next)
             Signposts.signposter.endInterval(Signposts.lostPageMake, interval)
-            guard !Task.isCancelled, let still else { return }
+            guard !Task.isCancelled else { return }
+            guard let still else {
+                self?.making = nil
+                return
+            }
             self?.show(still)
+            // In the background only what a run needs: made when one starts.
+            guard self?.window?.windowScene?.activationState != .background else {
+                self?.making = nil
+                return
+            }
             // Nothing holds the view while its pictures are drawn: an error page that leaves is gone.
             let run = await Self.drawRun(next)
             self?.take(run, for: next)
@@ -169,7 +183,9 @@ public final class LostPageView: UIView {
     }
 
     private func take(_ made: LostPagePictures.Run?, for wanted: LostPagePictures.Key) {
-        guard !Task.isCancelled, wanted == key, let made else { return }
+        guard !Task.isCancelled, wanted == key else { return }
+        making = nil
+        guard let made else { return }
         run = made
         shownPose = nil
         for i in strips.indices { strips[i].kind = nil }
@@ -178,13 +194,14 @@ public final class LostPageView: UIView {
 
     private func show(_ still: LostPagePictures.Still) {
         self.still = still
+        stillKey = key
         defer { appeared?() }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         dawn.contents = still.dawn
         for hill in hills { hill.contents = still.hill }
         for ground in grounds { ground.contents = still.ground }
-        if flight == nil { plane.contents = still.plane }
+        if flight == nil || plane.contents == nil { plane.contents = still.plane }
         CATransaction.commit()
         guard world.opacity == 0 else { return }
         for part in [world, plane] {
@@ -201,9 +218,19 @@ public final class LostPageView: UIView {
         return fade
     }
 
+    @objc private func sceneLeaves(_ notification: Notification) {
+        guard let scene = notification.object as? UIScene, scene === window?.windowScene else { return }
+        if notification.name == UIScene.didEnterBackgroundNotification { dropSpare() } else { pause() }
+    }
+
     /// Not in front, or short of memory: what only a run needs goes, and is made again for the next.
     @objc private func dropSpare() {
         guard phase != .flying else { return }
+        // Pictures of a run still under way would come after this; the resting page's are kept.
+        if hasAppeared, stillKey == key {
+            making?.cancel()
+            making = nil
+        }
         run = nil
         for i in strips.indices {
             strips[i].hanging.contents = nil
@@ -230,6 +257,7 @@ public final class LostPageView: UIView {
         Self.fill(&hills, to: hillsPlace.count, in: hillHost, with: still?.hill)
         plane.bounds.size = LostPageArt.planeSize(half: key.half)
         layoutLabels()
+        showScore()
         CATransaction.commit()
         render()
     }
@@ -248,8 +276,9 @@ public final class LostPageView: UIView {
         guard let place else { return }
         let middle = place.ceiling + (place.size.height < 500 ? 34 : 48)
         scoreLabel.frame = CGRect(x: 0, y: middle - 28, width: place.size.width, height: 56)
-        noteLabel.sizeToFit()
-        noteLabel.frame = CGRect(x: 0, y: scoreLabel.frame.maxY, width: place.size.width, height: noteLabel.bounds.height)
+        let width = max(0, place.size.width - 2 * Spacing.l)
+        let height = noteLabel.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
+        noteLabel.frame = CGRect(x: Spacing.l, y: scoreLabel.frame.maxY, width: width, height: height)
         noteLabel.isHidden = note == nil || phase != .flying
     }
 
@@ -270,7 +299,7 @@ public final class LostPageView: UIView {
 
     /// The plane takes off. Every run is a new one.
     public func start(seed: UInt64 = .random(in: 1 ... .max)) {
-        guard let place, phase != .flying else { return }
+        guard let place, phase != .flying, !isCovered() else { return }
         (wentGround, wentHills) = (groundWay, hillsWay)
         hillsDrift = !Motion.prefersCrossfade
         flight = LostPageFlight(
@@ -287,8 +316,7 @@ public final class LostPageView: UIView {
         CATransaction.commit()
         // On a wide page the first strips are in view at once.
         stripHost.add(Self.fade(from: 0, to: 1), forKey: "opacity")
-        if run == nil, let key, still != nil {
-            making?.cancel()
+        if run == nil, making == nil, let key {
             making = Task { [weak self] in
                 let run = await Self.drawRun(key)
                 self?.take(run, for: key)
@@ -304,6 +332,7 @@ public final class LostPageView: UIView {
     public func puff() {
         guard phase == .flying else { return }
         if isPaused {
+            guard !isCovered() else { return }
             Signposts.signposter.emitEvent(Signposts.lostPage, "resume")
             setRunning(true)
         }
@@ -353,6 +382,11 @@ public final class LostPageView: UIView {
 
     private func step(to time: CFTimeInterval) {
         if isCovered() { return pause() }
+        // Pictures under way (a tap at once, a turn, another paper): the run waits these few frames.
+        guard run != nil || making == nil else {
+            lastFrame = time
+            return
+        }
         let elapsed = lastFrame == 0 ? 0 : time - lastFrame
         lastFrame = time
         advance(by: elapsed)
@@ -463,12 +497,12 @@ public final class LostPageView: UIView {
             let isAway = x > place.size.width
             pair.hanging.isHidden = isAway
             pair.standing.isHidden = isAway
-            guard !isAway, let run else { continue }
-            let kind = strip.id % LostPagePictures.Run.kinds
+            guard !isAway else { continue }
             let top = place.point(0, strip.gapY + strip.gap / 2).y, bottom = place.point(0, strip.gapY - strip.gap / 2).y
             pair.hanging.frame = CGRect(origin: CGPoint(x: x, y: top - length), size: size)
             pair.standing.frame = CGRect(origin: CGPoint(x: x, y: bottom - margin), size: size)
-            if pair.kind != kind {
+            let kind = strip.id % LostPagePictures.Run.kinds
+            if let run, pair.kind != kind {
                 strips[i].kind = kind
                 pair.hanging.contents = run.hanging[kind]
                 pair.standing.contents = run.standing[kind]

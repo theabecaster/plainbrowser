@@ -58,7 +58,9 @@ final class LostPageTests: XCTestCase {
         shot("lost-page-4-over")
         XCTAssertEqual(plane(app).value as? String, "2")
         tryAgain(app).tap()
-        XCTAssertTrue(app.staticTexts[L("You're offline.")].waitFor(timeout: 10))
+        // Another failed load is another lost page, with no score yet.
+        wait("a new error page", 10) { self.plane(app).exists && self.plane(app).value as? String != "2" }
+        XCTAssertTrue(app.staticTexts[L("You're offline.")].exists)
     }
 
     /// One whole run for a film (`matrix.sh --record`): a few gaps, a loss, the words back, and a

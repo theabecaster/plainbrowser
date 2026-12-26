@@ -54,6 +54,26 @@ import Testing
         }
     }
 
+    /// A turn in a run: the plane stays in the field, and in the gap it is flying through.
+    @Test func aTurnKeepsTheRound() {
+        for seed in 1 ... 40 as ClosedRange<UInt64> {
+            var flight = LostPageFlight(width: 350, height: 620, seed: seed)
+            func inGap() -> LostPageFlight.Strip? { flight.strips.first { abs($0.x - flight.planeX) < 10 } }
+            for _ in 0 ..< 2000 where flight.phase == .flying && inGap() == nil {
+                let next = flight.strips.first { $0.x + LostPageFlight.Rule.stripWidth / 2 > flight.planeX - 20 }
+                if flight.velocity < 60, flight.y < (next?.gapY ?? 0) - 16 { flight.puff() }
+                _ = flight.advance(by: 1 / 120)
+            }
+            guard let before = inGap() else { continue }
+            let offset = flight.y - before.gapY
+            flight.setField(width: 700, height: 240)
+            #expect(flight.y <= 240 - 12)
+            #expect(abs(flight.y - (inGap()?.gapY ?? 0) - offset) < 0.001 || flight.y == 240 - 12)
+            flight.puff()
+            #expect(!flight.advance(by: 1 / 120).ended)
+        }
+    }
+
     /// The pictures come out for every paper, and stay within their memory.
     @Test(arguments: LostPageArt.Look.allCases) func picturesOfAPhone(look: LostPageArt.Look) throws {
         let place = try #require(layout(402, 874, top: 62, bottom: 84))

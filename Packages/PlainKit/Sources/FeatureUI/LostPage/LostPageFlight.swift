@@ -103,9 +103,12 @@ nonisolated struct LostPageFlight: Equatable, Sendable {
         self.width = width
         self.height = max(height, Rule.leastHeight)
         for i in strips.indices {
-            let low = strips[i].gap / 2 + Rule.gapMargin
-            strips[i].gapY = min(self.height - low, max(low, strips[i].gapY))
+            let low = strips[i].gap / 2 + Rule.gapMargin, before = strips[i].gapY
+            strips[i].gapY = min(self.height - low, max(low, before))
+            // In a gap the plane moves with it, so a turn never costs the round.
+            if phase == .flying, abs(strips[i].x - planeX) < Rule.stripWidth { y += strips[i].gapY - before }
         }
+        y = min(y, self.height - 12)
         while (strips.last?.x ?? 0) < width + Rule.stripWidth { addStrip() }
     }
 

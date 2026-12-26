@@ -1092,7 +1092,11 @@ extension BrowserViewController {
         }
         state.setPrivate(tab.isPrivate)
         updateLostPageRoom()
-        if engineUI.corrections.ready == tab.id, tab.loadError == nil || tab.isLoading { engineUI.corrections.ready = nil }
+        let failedLoad = LostPageID(tab: tab.id, failures: tab.loadFailures)
+        // Another failed load, or no network again: nothing is ready any more.
+        if engineUI.corrections.ready?.tab == tab.id, engineUI.corrections.ready != failedLoad || !session.pool.systemAccess.isOnline {
+            engineUI.corrections.ready = nil
+        }
         if engineUI.crashedTabs.contains(tab.id) {
             hideDidYouMean()
             state.show(.init(message: String(localized: "This page stopped working."), button: String(localized: "Reload")) { [weak tab] in
@@ -1160,12 +1164,12 @@ extension BrowserViewController {
                 }
             } else {
                 // The network came back while the person flew the lost page: the page waits for their tap.
-                let isReady = engineUI.corrections.ready == tab.id
+                let isReady = engineUI.corrections.ready == failedLoad
                 let message = isReady ? String(localized: "You're back online.")
                     : isOffline ? LoadFailure.offline.message : PageStateView.message(for: error)
                 state.show(.init(
                     message: message, button: isReady ? String(localized: "Open Page") : String(localized: "Try Again"), action: tryAgain,
-                    lostPage: isOffline || error.failure.isUnreachable ? LostPageID(tab: tab.id, failures: tab.loadFailures) : nil,
+                    lostPage: isOffline || error.failure.isUnreachable ? failedLoad : nil,
                     isReady: isReady
                 ))
             }
@@ -1178,7 +1182,7 @@ extension BrowserViewController {
     }
 
     /// One failed load: another one is another error page.
-    private struct LostPageID: Hashable {
+    struct LostPageID: Hashable {
         var tab: UUID
         var failures: Int
     }
@@ -1192,7 +1196,7 @@ extension BrowserViewController {
     /// the reader, the address bar at work, Messages or a side pane, a fold or a turn under way.
     private var coversLostPage: Bool {
         presentedViewController != nil || MenuPresence.isOpen || isShowingGallery || isShowingReader || isEditingAddress
-            || isPageCovered || duo.isResizing
+            || isPageCovered || duo.isResizing || tabsUI.galleryTransition != nil || tabsUI.swipe.isActive
     }
 
     // MARK: Insets

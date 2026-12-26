@@ -196,22 +196,6 @@ final class PostViewerView: UIView, UIGestureRecognizerDelegate {
         Motion.animate(Motion.quick, changes: { cover.alpha = 0 }, completion: Motion.ensured(Motion.quickSpring) { cover.removeFromSuperview() })
     }
 
-    /// The card's picture on the page's ground, at the page's top: what a page's cover shows.
-    static func pictureCover(_ image: UIImage?, size: CGSize) -> UIView {
-        let view = UIView(frame: CGRect(origin: .zero, size: size))
-        view.backgroundColor = Palette.background
-        view.clipsToBounds = true
-        if let image, image.size.width > 0 {
-            let imageView = UIImageView(image: image)
-            imageView.contentMode = .scaleAspectFill
-            imageView.clipsToBounds = true
-            imageView.frame = CGRect(x: 0, y: 0, width: size.width, height: size.width * image.size.height / image.size.width)
-            imageView.autoresizingMask = [.flexibleWidth]
-            view.addSubview(imageView)
-        }
-        return view
-    }
-
     /// A picture of the viewer as it opens, for the zoom from the card: the header and the
     /// cover, never live.
     static func standIn(title: String?, url: URL?, cover: UIView, size: CGSize, safeTop: CGFloat) -> UIView {

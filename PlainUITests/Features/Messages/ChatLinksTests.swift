@@ -80,9 +80,81 @@ final class ChatLinksTests: XCTestCase {
         app.terminate()
     }
 
+    /// Two quick taps are one tab; the same link later is one more. Closing it lands on the page
+    /// that was there, and Messages opened again is the same chat with its draft.
+    func testQuickTapsOpenOneTabAndTheWayBackIsKept() throws {
+        let app = launch()
+        let before = tabCount(app)
+        openChat(app)
+        let field = app.textViews["chat.composer.field"].firstMatch
+        XCTAssertTrue(field.waitFor(timeout: 5), "the chat's field")
+        app.tapMiddle(of: field)
+        field.typeText("See you at eight")
+        let card = card(app)
+        XCTAssertTrue(card.waitFor(timeout: 10), "the link's card")
+        let middle = app.point(in: card)
+        middle.doubleTap()
+        app.waitForPage("Page A")
+        pause(1)
+        assertInATab(app, tabs: before + 1)
+        XCTAssertFalse(app.keyboards.firstMatch.exists, "the chat's keyboard went")
+        if !app.descendants(matching: .any)["sidePane"].firstMatch.exists {
+            app.buttons["bar.messages"].firstMatch.tap()
+            XCTAssertTrue(app.descendants(matching: .any)["chat.conversation"].firstMatch.waitFor(timeout: 10), "Messages is on the same chat")
+            pause(1.5)
+        }
+        XCTAssertEqual(field.value as? String, "See you at eight", "the draft is kept")
+        tapCard(app)
+        XCTAssertTrue(waitUntil(timeout: 10) { self.tabCount(app) == before + 2 }, "the same link again is one more tab")
+        app.waitForPage("Page A")
+        pause(1)
+        app.pickInTabsMenu("menu.closeTab")
+        pause(1)
+        app.pickInTabsMenu("menu.closeTab")
+        app.waitForPage("Long Read")
+        app.terminate()
+    }
+
+    /// With no tab of the user's (the start screen), the link's tab is the only one: no empty
+    /// tab is left beside it. A link that cannot load says so in that tab.
+    func testALinkFromTheStartScreenIsTheOnlyTab() throws {
+        let app = launch(page: false)
+        openChat(app)
+        tapCard(app)
+        app.waitForPage("Page A")
+        pause(1)
+        shot(app, "start-screen")
+        assertInATab(app, tabs: 1)
+        server.stop()
+        openChat(app)
+        tapCard(app)
+        XCTAssertTrue(waitUntil(timeout: 15) { self.tabCount(app) == 2 }, "a link that cannot load has its tab")
+        pause(2)
+        shot(app, "cannot-load")
+        XCTAssertFalse(app.webViews.staticTexts["Page A"].firstMatch.exists, "never the page before it")
+        app.terminate()
+    }
+
+    /// In a private window the link's tab is private too: the window keeps its mode.
+    func testALinkFromAPrivateWindowStaysPrivate() throws {
+        let app = launch()
+        app.pickInTabsMenu("menu.newPrivateTab")
+        app.go(to: server.address("/b"), heading: "Page B")
+        let before = tabCount(app)
+        openChat(app)
+        tapCard(app)
+        app.waitForPage("Page A")
+        pause(1)
+        shot(app, "private")
+        assertInATab(app, tabs: before + 1)
+        app.pickInTabsMenu("menu.closeTab")
+        app.waitForPage("Page B")
+        app.terminate()
+    }
+
     // MARK: Steps
 
-    private func launch(_ extra: [String] = []) -> XCUIApplication {
+    private func launch(_ extra: [String] = [], page: Bool = true) -> XCUIApplication {
         let app = XCUIApplication.introSeen()
         app.launchArguments += [
             "-PlainMessagesDesign", "standard", "-PlainMessagesOpen", "conversation:3", "-PlainNoLaunchSearch",
@@ -92,27 +164,41 @@ final class ChatLinksTests: XCTestCase {
         let chat = app.descendants(matching: .any)["chat.conversation"].firstMatch
         XCTAssertTrue(chat.waitFor(timeout: 30), "the chat")
         pause(1.5)
-        let done = app.buttons["messages.done"].firstMatch
-        if done.exists, done.isHittable { done.tap() }
-        pause(1)
-        app.go(to: server.address("/long"), heading: "Long Read")
+        // Over the page Messages covers the bar: back to the list, then Done. Beside it, it stays.
+        if !app.descendants(matching: .any)["sidePane"].firstMatch.exists {
+            app.buttons["chat.back"].firstMatch.tap()
+            let done = app.buttons["messages.done"].firstMatch
+            XCTAssertTrue(waitUntil(timeout: 5) { done.exists && done.isHittable }, "the list's Done")
+            done.tap()
+            pause(1)
+        }
+        if page { app.go(to: server.address("/long"), heading: "Long Read") }
         return app
     }
 
-    /// Messages from the bar, on the chat it was left on; nothing where the chat is on screen.
+    /// The chat with the link: on screen already, where Messages was left, or from the list.
     private func openChat(_ app: XCUIApplication) {
         let chat = app.descendants(matching: .any)["chat.conversation"].firstMatch
         if !(chat.exists && app.showsInWindow(chat)) {
             let button = app.buttons["bar.messages"].firstMatch
             XCTAssertTrue(button.waitFor(timeout: 10), "the bar has Messages")
             button.tap()
+            pause(1.5)
+            if !(chat.exists && app.showsInWindow(chat)) {
+                app.descendants(matching: .any).matching(identifier: "messages.row")
+                    .matching(NSPredicate(format: "label CONTAINS %@", "Mia")).firstMatch.tap()
+            }
         }
-        XCTAssertTrue(chat.waitFor(timeout: 10), "the same chat")
+        XCTAssertTrue(chat.waitFor(timeout: 10), "the chat")
         pause(1.5)
     }
 
+    private func card(_ app: XCUIApplication) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Ivy Tran")).firstMatch
+    }
+
     private func tapCard(_ app: XCUIApplication) {
-        let card = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Ivy Tran")).firstMatch
+        let card = card(app)
         XCTAssertTrue(card.waitFor(timeout: 10), "the link's card")
         app.tapMiddle(of: card)
     }

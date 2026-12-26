@@ -157,7 +157,7 @@ import WebEngine
         ))
         browser.sidePaneUI.set(requested: true, section: .messages, cause: .user)
 
-        let postURL = URL(string: "https://example.com/delayed-card-post")!
+        let postURL = URL(string: "https://www.instagram.com/p/delayed-card-post/")!
         let card = PostCard(
             url: postURL, platform: nil, authorName: nil, handle: nil,
             caption: nil, title: "Delayed Post", imageAspect: nil, isVideo: false, durationSeconds: nil
@@ -225,7 +225,7 @@ import WebEngine
         let tabCountBefore = browser.session.tabs.entries(private: false).count
 
         browser.sidePaneUI.set(requested: true, section: .messages, cause: .user)
-        let postURL = URL(string: "https://example.com/late-card-while-history")!
+        let postURL = URL(string: "https://www.instagram.com/p/late-card-while-history/")!
         let model = MessagesFixtureModel(.standard)
         let controller = MessagesViewController(model: model, style: .pane)
         browser.messagesOpenPost(Self.sendPost(url: postURL, in: model), from: controller, cause: .user)
@@ -1492,7 +1492,7 @@ import WebEngine
         browser.show(tab)
         browser.setMessagesOpen(true, motion: .instant, cause: .user)
         let surface = try #require(browser.messagesUI.surface)
-        let post = Self.makePost(url: URL(string: "https://example.com/over-messages-post")!)
+        let post = Self.makePost(url: URL(string: "https://www.instagram.com/p/over-messages-post/")!)
         #expect(browser.openPostViewer(post, from: surface, cause: .user))
         #expect(browser.isShowingPostViewer)
         #expect(browser.messagesUI.viewer.placement == .overMessages)
@@ -1592,7 +1592,7 @@ import WebEngine
         let staleTicket = browser.sidePaneUI.ticket()
         browser.sidePaneUI.set(requested: true, section: .messages, cause: .user)
         let controller = MessagesViewController(model: model, style: .pane)
-        let postURL = URL(string: "https://example.com/viewer-stays")!
+        let postURL = URL(string: "https://www.instagram.com/p/viewer-stays/")!
         #expect(browser.openPostViewer(Self.makePost(url: postURL), from: controller, cause: .user))
         #expect(browser.isShowingPostViewer)
 
@@ -1651,9 +1651,9 @@ import WebEngine
         #expect(browser.isMessagesInPane)
 
         let controller = MessagesViewController(model: model, style: .pane)
-        let urlA = URL(string: "https://example.com/post-a")!
-        let urlB = URL(string: "https://example.com/post-b")!
-        let urlC = URL(string: "https://example.com/post-c")!
+        let urlA = URL(string: "https://www.instagram.com/p/post-a/")!
+        let urlB = URL(string: "https://www.instagram.com/p/post-b/")!
+        let urlC = URL(string: "https://www.instagram.com/p/post-c/")!
 
         // 1. Viewer A opens beside Messages and settles to `.shown`.
         #expect(browser.openPostViewer(Self.makePost(url: urlA), from: controller, cause: .user))
@@ -1740,7 +1740,7 @@ import WebEngine
         let controller = MessagesViewController(model: model, style: .pane)
 
         // 1. Popup replay child arrives DURING the automatic close fade.
-        #expect(browser.openPostViewer(Self.makePost(url: URL(string: "https://example.com/viewer-fade")!), from: controller, cause: .user))
+        #expect(browser.openPostViewer(Self.makePost(url: URL(string: "https://www.instagram.com/p/viewer-fade/")!), from: controller, cause: .user))
         await Self.waitForPostViewerPhase(browser, .shown)
         let opener1 = try #require(browser.messagesUI.viewer.tab)
         let replayTicket1 = browser.sidePaneUI.ticket()
@@ -1762,7 +1762,7 @@ import WebEngine
         // 2. Popup replay child arrives AFTER the automatic close fade completes (opener is warm).
         browser.sidePaneUI.set(requested: true, section: .messages, cause: .user)
         #expect(browser.isMessagesInPane)
-        #expect(browser.openPostViewer(Self.makePost(url: URL(string: "https://example.com/viewer-warm")!), from: controller, cause: .user))
+        #expect(browser.openPostViewer(Self.makePost(url: URL(string: "https://www.instagram.com/p/viewer-warm/")!), from: controller, cause: .user))
         await Self.waitForPostViewerPhase(browser, .shown)
         let opener2 = try #require(browser.messagesUI.viewer.tab)
         let replayTicket2 = browser.sidePaneUI.ticket()
@@ -1785,7 +1785,7 @@ import WebEngine
 
         // 3. Explicit user close still refuses a child tab (dev parity).
         browser.sidePaneUI.set(requested: true, section: .messages, cause: .user)
-        #expect(browser.openPostViewer(Self.makePost(url: URL(string: "https://example.com/viewer-explicit")!), from: controller, cause: .user))
+        #expect(browser.openPostViewer(Self.makePost(url: URL(string: "https://www.instagram.com/p/viewer-explicit/")!), from: controller, cause: .user))
         await Self.waitForPostViewerPhase(browser, .shown)
         let opener3 = try #require(browser.messagesUI.viewer.tab)
         browser.closePostViewer()
@@ -1839,7 +1839,7 @@ import WebEngine
         #expect(browser.isMessagesInPane)
 
         let controller = MessagesViewController(model: model, style: .pane)
-        let post = Self.sendPost(url: URL(string: "https://example.com/same-card")!, in: model)
+        let post = Self.sendPost(url: URL(string: "https://www.instagram.com/p/same-card/")!, in: model)
 
         // 1. First tap opens the post viewer beside Messages and settles to `.shown`.
         browser.messagesOpenPost(post, from: controller, cause: .user)
@@ -1906,7 +1906,7 @@ import WebEngine
         #expect(browser.isMessagesInPane)
 
         let controller = MessagesViewController(model: model, style: .pane)
-        #expect(browser.openPostViewer(Self.makePost(url: URL(string: "https://example.com/pre-close-popup")!), from: controller, cause: .user))
+        #expect(browser.openPostViewer(Self.makePost(url: URL(string: "https://www.instagram.com/p/pre-close-popup/")!), from: controller, cause: .user))
         await Self.waitForPostViewerPhase(browser, .shown)
         let opener = try #require(browser.messagesUI.viewer.tab)
 
@@ -1968,7 +1968,7 @@ import WebEngine
         #expect(browser.isMessagesInPane)
 
         let controller = MessagesViewController(model: model, style: .pane)
-        #expect(browser.openPostViewer(Self.makePost(url: URL(string: "https://example.com/warm-fresh-popup")!), from: controller, cause: .user))
+        #expect(browser.openPostViewer(Self.makePost(url: URL(string: "https://www.instagram.com/p/warm-fresh-popup/")!), from: controller, cause: .user))
         await Self.waitForPostViewerPhase(browser, .shown)
         let opener = try #require(browser.messagesUI.viewer.tab)
 
@@ -2058,6 +2058,9 @@ import WebEngine
 
         let linkURL = URL(string: "https://example.com/gallery-stale-link")!
         linkOpener.openLink(linkURL)
+        await appOpener.waitForRequestCount(1)
+        appOpener.answerNext(false)
+        await Self.waitUntil { !browser.messagesUI.isOfferingCardToApp }
         #expect(browser.currentTab?.url == linkURL)
         #expect(browser.sidePaneUI.isRequested)
         #expect(browser.sidePaneUI.section == .history)
@@ -2072,9 +2075,9 @@ import WebEngine
         browser.sidePaneUI.set(requested: true, section: .history, takesOver: true, cause: .user)
         #expect(browser.sidePaneUI.section == .history && browser.sidePaneUI.takesOver)
 
-        let postURL = URL(string: "https://example.com/gallery-stale-post")!
+        let postURL = URL(string: "https://www.instagram.com/p/gallery-stale-post/")!
         postOpener.openPost(Self.sendPost(url: postURL, in: model))
-        await appOpener.waitForRequestCount(1)
+        await appOpener.waitForRequestCount(2)
         appOpener.answerNext(false)
         await Self.waitUntil { !browser.messagesUI.isOfferingCardToApp }
 
@@ -2111,6 +2114,9 @@ import WebEngine
 
         let phoneStaleURL = URL(string: "https://example.com/gallery-phone-stale-link")!
         staleSurfaceOpener.openLink(phoneStaleURL)
+        await appOpener.waitForRequestCount(3)
+        appOpener.answerNext(false)
+        await Self.waitUntil { !phone.messagesUI.isOfferingCardToApp }
         #expect(phone.currentTab?.url == phoneStaleURL)
         #expect(phone.isMessagesSurfaceOpen)
     }
@@ -2159,6 +2165,9 @@ import WebEngine
         let linkOpener = takeLateOpener()
         let linkURL = URL(string: "https://example.com/gallery-current-link")!
         linkOpener.openLink(linkURL)
+        await appOpener.waitForRequestCount(1)
+        appOpener.answerNext(false)
+        await Self.waitUntil { !browser.messagesUI.isOfferingCardToApp }
         #expect(browser.currentTab?.url == linkURL)
         #expect(browser.sidePaneUI.isRequested)
         #expect(browser.sidePaneUI.section == .messages)
@@ -2226,9 +2235,9 @@ import WebEngine
             )
         }
 
-        let postURL = URL(string: "https://example.com/gallery-current-post")!
-        let userPostState = try await openWidePost(url: postURL, expectedRequestCount: 1, viaLateOpener: false)
-        let latePostState = try await openWidePost(url: postURL, expectedRequestCount: 2, viaLateOpener: true)
+        let postURL = URL(string: "https://www.instagram.com/p/gallery-current-post/")!
+        let userPostState = try await openWidePost(url: postURL, expectedRequestCount: 2, viaLateOpener: false)
+        let latePostState = try await openWidePost(url: postURL, expectedRequestCount: 3, viaLateOpener: true)
 
         #expect(userPostState.isShowingPostViewer)
         #expect(userPostState.viewerURL == postURL)
@@ -2264,6 +2273,9 @@ import WebEngine
 
         let phoneLinkURL = URL(string: "https://example.com/gallery-phone-current-link")!
         currentSurfaceOpener.openLink(phoneLinkURL)
+        await appOpener.waitForRequestCount(4)
+        appOpener.answerNext(false)
+        await Self.waitUntil { !phone.messagesUI.isOfferingCardToApp }
         #expect(phone.currentTab?.url == phoneLinkURL)
         #expect(!phone.isMessagesSurfaceOpen)
     }
@@ -2322,7 +2334,7 @@ import WebEngine
         #expect(browser.currentTab === initialTab)
 
         // 3. Turn Hide Media on while iOS checks its universal link.
-        let hidesMediaPost = Self.sendPost(url: URL(string: "https://example.com/hides-media-card")!, in: model, conversation: chat)
+        let hidesMediaPost = Self.sendPost(url: URL(string: "https://www.instagram.com/p/hides-media-card/")!, in: model, conversation: chat)
         browser.messagesOpenPost(hidesMediaPost, from: controller, cause: .user)
         await opener.waitForRequestCount(3)
         model.setHidesMedia(true, for: chat)

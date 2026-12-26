@@ -852,14 +852,11 @@ extension BrowserViewController {
     @discardableResult
     func givePageItsRoom(for ask: PageAsk, animated: Bool = true, cause: PaneCause) -> Bool {
         guard sidePaneUI.allows(cause) else { return false }
-        // A card's zoom into its tab is already putting a page on screen. (The post viewer's own
-        // zoom is not: the viewer goes, below.)
         // Back's zoom into a chat's card is the other way: it puts Messages on screen, so the
         // page asked for meanwhile gets its room when that zoom lands (`messagesBackEnded`).
-        if ask != .post, messagesUI.zoom != nil, !isShowingPostViewer {
-            if messagesUI.isZoomingBack {
-                messagesUI.pageAskedDuringBack = (ask, animated, cause.ticket ?? sidePaneUI.ticket())
-            }
+        // (The post viewer's own zoom does not hold it: the viewer goes, below.)
+        if ask != .post, messagesUI.isZoomingBack, !isShowingPostViewer {
+            messagesUI.pageAskedDuringBack = (ask, animated, cause.ticket ?? sidePaneUI.ticket())
             return true
         }
         if ask != .post {

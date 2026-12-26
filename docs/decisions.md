@@ -21129,6 +21129,11 @@ effect needs to work the same in private tabs too".
     under a held sheet. They stand whole too.
   - While it stands it takes no touches, and it keeps its resting place until the keyboard is gone: above a
     keyboard the plain column would sit higher and slide down as the keyboard leaves.
+- **No shape waits long for its color** (2026-12-25). The measure is whether somebody would think the screen
+  has not finished loading: about 0.1 s of outline is a motion, more is a wait. The shortcuts' symbols stood
+  blank for 0.2 s after a tap closed search, because the captions' fade was put on every view of the button but
+  its image view, and one of those holds the symbol too. The captions' fade is now on the words alone, so the
+  symbols get their color on their own clock, as the mark and the button do.
 - **No blank outline is left standing.** Every layer already holds the value of its end, and a motion is only
   played over it, so whatever stops one leaves the start screen whole or covered: a finger that takes the
   sheet midway (whole), a second tap (it turns around from where it is), a turn, a fold or another screen on

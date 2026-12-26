@@ -93,6 +93,18 @@ import UIKit
         #expect(try #require(light.reliefScene()).key == keys[0])
     }
 
+    /// The words fade in last, and nothing with its own color waits for them.
+    @Test(arguments: Sheet.allCases) func noColorWaitsForTheWords(_ sheet: Sheet) throws {
+        let (window, view) = Self.start(Self.phone, sheet)
+        defer { window.isHidden = true }
+        let scene = try #require(view.reliefScene())
+        let captions = try #require(scene.words[.captions]), symbols = try #require(scene.shapes[.shortcuts]).tracks.map(\.layer)
+        #expect(!symbols.isEmpty && captions.count == symbols.count)
+        for symbol in symbols {
+            for layer in sequence(first: symbol, next: \.superlayer) { #expect(!captions.contains { $0 === layer }) }
+        }
+    }
+
     @Test func anOfferKeepsThePlainMotion() {
         let (window, view) = Self.start()
         defer { window.isHidden = true }

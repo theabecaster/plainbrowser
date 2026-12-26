@@ -13,6 +13,13 @@ final class LostPageTests: XCTestCase {
         app.launchArguments += ["-PlainNetworkPath", "offline", "-PlainLostPagePilot", String(gaps)] + extra
         app.launch()
         let field = app.textFields["searchField"]
+        // A private tab opens on its start screen, the field at rest.
+        if extra.contains("-PlainPrivate") {
+            let pill = app.buttons["addressPill"]
+            XCTAssertTrue(pill.waitFor(timeout: 15))
+            pill.waitForStableFrame()
+            pill.tap()
+        }
         XCTAssertTrue(field.waitFor(timeout: 5))
         // A reserved name: it is never found, and offline is why.
         field.typeText("http://lost-page.invalid/\n")
@@ -31,7 +38,13 @@ final class LostPageTests: XCTestCase {
     }
 
     private func tapPage(_ app: XCUIApplication) {
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.3)).tap()
+        point(app, 0.8, 0.3).tap()
+    }
+
+    /// In the window, not the app: on the Duo's inner screen a point of the app's frame is off the
+    /// screen (`tapOutsideOverlay`).
+    private func point(_ app: XCUIApplication, _ x: CGFloat, _ y: CGFloat) -> XCUICoordinate {
+        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y))
     }
 
     func testCaptureLostPage() {
@@ -63,8 +76,8 @@ final class LostPageTests: XCTestCase {
     /// brings Try Again back.
     func testOnlyATapStartsAndTryAgainComesBack() {
         let app = launch(gaps: 0)
-        let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
-        from.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55)))
+        let from = point(app, 0.5, 0.3)
+        from.press(forDuration: 0.05, thenDragTo: point(app, 0.5, 0.55))
         XCTAssertTrue(tryAgain(app).isHittable, "a swipe started a run")
         from.press(forDuration: 1)
         XCTAssertTrue(tryAgain(app).isHittable, "a long press started a run")

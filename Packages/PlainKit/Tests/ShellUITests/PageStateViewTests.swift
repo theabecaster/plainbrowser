@@ -18,14 +18,21 @@ import UIKit
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
         let state = PageStateView(frame: window.bounds)
         window.addSubview(state)
+        window.isHidden = false
         state.show(.init(message: "Message", button: "Button", action: {}))
         state.setPrivate(true)
+        // UIKit applies an override on its next update pass.
+        state.updateTraitsIfNeeded()
         #expect(state.traitCollection[PrivateLook.self])
         #expect(state.traitCollection.userInterfaceStyle == .dark)
         #expect(colour(state) == Paper.resolved(for: state.traitCollection, private: true))
+        #expect(Palette.onAccent.resolvedColor(with: state.traitCollection) != Palette.accent.resolvedColor(with: state.traitCollection))
+        let coal = colour(state)
         state.setPrivate(false)
+        state.updateTraitsIfNeeded()
         #expect(!state.traitCollection[PrivateLook.self])
         #expect(colour(state) == Paper.resolved(for: state.traitCollection))
+        #expect(colour(state) != coal)
     }
 
     // MARK: The lost page

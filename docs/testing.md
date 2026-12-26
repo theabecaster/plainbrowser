@@ -371,6 +371,14 @@ and what replaced them (lane flaky-load):
     no Messages (`offerForTest`).
   - A spring reads the real clock when something takes it over. A test that needs it mid-way slows it
     (`SpringDriver.debugTimeScale`) and puts the speed back before its next `await`.
+- **A page's own scroll can jump for a moment under load.** A page that scrolls itself again and again
+  found itself elsewhere for one tick, up to three seconds after Plain's last move (3 of 8 runs with the
+  Mac busy, 2026-12-26). Recorded beside it, the scroll view never went back and none of Plain's scripts
+  moved the page. Four of the five jumps recorded put the page 50 to 150 pt back, exactly where the
+  scroll view then stood: most likely WebKit brings the page the position the app side has, older than
+  the page's newest scroll. The fifth read one window's height too far, for a reason not found. To judge
+  who moves a page, count the moves (`LineHoldTests` wraps `scrollTo` in the world of Plain's scripts and
+  watches the scroll view), not the page's `scrollY`.
 - **A UI test that turns the device says which way it starts** (`startUpright`): a sideways row
   already lies the way it turns to, and then nothing turns.
 - **Give site-setting stores and `LiveBrowsingDataClearer` a private `NotificationCenter()`** (`scripts/lib/test_notices.py` enforces this): sharing `NotificationCenter.default` lets a clear in one test empty stores in a parallel test.

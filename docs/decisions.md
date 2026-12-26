@@ -21502,9 +21502,11 @@ item was read, and a video over about eight minutes was prepared for minutes and
 - **Nothing at rest but the paper itself.** The view is hidden and empty: no layer, thread or display link.
   Ending the motion waits for nobody: the render thread cleans up after itself.
 - **The paper is there before the push** (2026-12-26, frameless-paper). It used to be asked for as a push began
-  and thrown away after each way back and each push given up. A quick finger lets go sooner than the paper
-  is made, so the bars left alone: in the simulator on every quick push, the first after a launch and the
-  later ones, regular and private. Hide Controls waits for the paper, and the way back asks as the finger
+  and thrown away after each way back and each push given up. A finger that lets go sooner than the paper
+  is made sends the bars off alone: in the simulator (Debug) every quick push did, the first after a launch
+  and the later ones, regular and private. The test iPhone makes it in 20 to 50 ms once its shader was
+  compiled before, and had it on 40 of 40 pushes; the first time after an install takes 379 ms (below), longer
+  than a quick push, so there it is that push that misses it (worked out, not filmed). Hide Controls waits for the paper, and the way back asks as the finger
   comes down, so those had it. Now it is made ahead, off the main thread at a low priority, once the bar
   rests on a page that has drawn, the launch is over, nobody has touched the window for half a second, and
   nothing scrolls, moves or is typed (`FramelessPaperMoment`, `keepFramelessPaper`). It is kept through pushes, tabs, turns and folds:
@@ -21512,8 +21514,10 @@ item was read, and a video over about eight minutes was prepared for minutes and
   Contrast, Reduce Transparency) makes another in its place. A memory warning and the background
   give it back; it is made again 5 s after the warning at the earliest, or once the window is back. A push
   before that makes its own, as it always did. Where the bars go or come by themselves, for a field, a
-  question or a load, they still do it without paper. It
-  costs one tile of 256 KB, and the pipelines that the first push used to make.
+  question or a load, they still do it without paper. On the test iPhone the first making keeps 5 to 6 MB
+  (Metal's pipelines), which the first push used to take and which stay after a warning, now also for
+  someone who never pushes; each paper after it is 256 KB. The call takes the main thread 0.04 ms, and no
+  frame is late meanwhile.
 - **A push that beats it does not get it late.** The sides come in within the way's first tenth of a second:
   joining after that, they would pop up half turned.
 - **Not ready is no wait.** A push before the paper is made, or while another paper figure is on screen

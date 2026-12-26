@@ -6,7 +6,8 @@ import UIKit
 import WebEngine
 
 /// The paper of the way in and back is there before the push: made at a quiet moment, kept for as long as Plain
-/// is on screen (docs/decisions.md, "Frameless: the frame opens"). One tile of 256 KB for the look in use; the
+/// is on screen (docs/decisions.md, "Frameless: the frame opens"). One tile of 256 KB for the look in use, on
+/// top of the 5 to 6 MB of pipelines the first one makes, which stay; the
 /// window's size and the bar's side change nothing of it.
 struct FramelessPaperState {
     /// The quiet moment is being waited for.

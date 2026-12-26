@@ -1001,3 +1001,25 @@ after one that is not counted, ms (the rounds' medians in brackets):
 - **After the keyboard starts, dev does less on the main thread than the baseline:** 38 ms against 56.
 - **Left as it is.** The time inside the selection is the system's. Selecting earlier would show the highlight on a
   moving field; selecting after the notice would only move the number.
+
+## Frameless's push with the paper made ahead, on the phone (2026-12-26, lane `frameless-paper`)
+
+Test iPhone (iPhone 14 Pro, 120 Hz), Release, isolated runs, no `xcodebuild`. The app called what the finger's
+push and the tap on the edge call: a quick push is 44 pt in 50 ms, a slow one 110 pt in 500 ms; ten of each, in
+and back, regular and private, so 40 ways in and 40 back for each build. Medians, regular / private:
+
+| | dev | paper made ahead |
+|---|---|---|
+| Paper there before the push | 0 of 40 | 40 of 40 |
+| Paper drawn, in and back | 80 of 80 | 80 of 80 |
+| Quick push to the bar's first moved frame, ms | 32.2 / 31.7 | 31.7 / 31.9 |
+| Quick push let go to the paper's first frame, ms | 44.0 / 39.9 | 44.2 / 43.2 |
+| Main thread in the turn it lets go, quick / slow, regular, ms | 3.5 / 8.9 | 3.9 / 8.8 |
+| Late frames of the paper, in / back | 0 / 40 | 0 / 40 |
+
+- **No difference where the shader was compiled before.** The paper is made in 20 to 50 ms, within a quick push.
+  The first push after an install, where it takes 379 ms, was not measured here.
+- **The one late frame of every way back (25 ms) is on dev too.**
+- **Making it at rest:** 0.04 ms of the main thread, no late frame, 5 to 6 MB kept the first time and up to about
+  0.3 MB for a new look.
+- A simulator A/B of launch, link tap and memory with ten tabs (3 rounds) had level medians and was inconclusive.

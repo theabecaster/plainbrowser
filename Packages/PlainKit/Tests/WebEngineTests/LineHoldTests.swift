@@ -148,26 +148,40 @@ struct LineHoldTests {
 
     /// A page that keeps growing (a feed, an answer being written) and follows its own end does not
     /// renew the hold: it is over within its limit, and the page's own scroll stands from then on.
+    ///
+    /// Judged by Plain's own moves, of the page and of its scroll view, not by where the page finds itself: on a busy Mac WebKit now and then
+    /// has the page elsewhere for a moment, mostly at the scroll view's last position, a few steps behind the page's own
+    /// scroll (docs/testing.md, "A page's own scroll can jump for a moment under load").
     @Test func aPageThatKeepsGrowingEndsTheHold() async throws {
-        let (harness, tab, _) = try await open("/text", scrolledTo: 3210)
+        let (harness, tab, webView) = try await open("/text", scrolledTo: 3210)
         defer { harness.cleanUp() }
-        // `overruled`: when, after the new size, the page last found itself moved from where it went.
         _ = try await harness.evaluate("""
-            window.overruled = 0; window.ticks = 0; window.grown = false;
+            window.ticks = 0; window.grown = false;
             addEventListener('resize', () => {
               const began = performance.now();
-              let went = null;
               const timer = setInterval(() => {
-                const now = performance.now() - began;
-                if (went !== null && Math.abs(scrollY - went) > 1) window.overruled = now;
-                if (now > 4000) { clearInterval(timer); window.grown = true; return; }
+                if (performance.now() - began > 4000) { clearInterval(timer); window.grown = true; return; }
                 document.querySelector('main').insertAdjacentHTML('beforeend', '<p>One more line.</p>');
                 scrollTo(0, document.documentElement.scrollHeight);
-                went = scrollY;
                 window.ticks += 1;
               }, 50);
             }, { once: true }); 1
             """, in: tab)
+        // Plain's scripts have a world of their own: only their moves pass here, by the time since the new size.
+        _ = try await webView.callAsyncJavaScript("""
+            const move = globalThis.scrollTo.bind(globalThis);
+            let began = null;
+            globalThis.plainMoves = [];
+            addEventListener('resize', () => { began = performance.now(); globalThis.plainBegan = Date.now(); }, { capture: true, once: true });
+            globalThis.scrollTo = (...to) => { plainMoves.push(began === null ? 0 : performance.now() - began); move(...to); };
+            """, contentWorld: UserScripts.world)
+        // The page only ever scrolls down: a step up of the scroll view is somebody else's.
+        var steppedUp: Date?
+        let watch = webView.scrollView.observe(\.contentOffset, options: [.old, .new]) { _, change in
+            guard let from = change.oldValue?.y, let to = change.newValue?.y, to < from - 1 else { return }
+            MainActor.assumeIsolated { steppedUp = Date() }
+        }
+        defer { watch.invalidate() }
         harness.pool.panesWillChange()
         harness.container.frame.size = Self.inner
         harness.container.layoutIfNeeded()
@@ -175,13 +189,22 @@ struct LineHoldTests {
         try await waitUntilAsync("the page done growing") {
             try await harness.evaluate("grown", in: tab) as? Bool == true
         }
-        let overruled = try #require(try await harness.evaluate("overruled", in: tab) as? Double)
+        let moves = try #require(try await webView.callAsyncJavaScript("return plainMoves", contentWorld: UserScripts.world) as? [Double])
         let ticks = try #require(try await harness.evaluate("ticks", in: tab) as? Int)
-        report("growing page: last overruled \(Int(overruled)) ms after the resize, \(ticks) ticks")
+        let last = try #require(moves.last, "the hold moved the page")
+        let began = try #require(try await webView.callAsyncJavaScript("return plainBegan", contentWorld: UserScripts.world) as? Double)
+        let up = steppedUp.map { $0.timeIntervalSince1970 * 1000 - began } ?? 0
+        report("growing page: \(moves.count) moves, the last \(Int(last)) ms after the resize, the scroll view's last step up \(Int(up)) ms, \(ticks) ticks")
         #expect(ticks > 5)
-        #expect(overruled < 2000, "the hold still moved the page \(overruled) ms after the resize")
-        let left = try await harness.evaluate("document.documentElement.scrollHeight - innerHeight - scrollY", in: tab) as? Double
-        #expect(abs(try #require(left)) <= 2, "the page ends where it scrolled itself")
+        #expect(last < 2000, "the hold still moved the page \(last) ms after the resize")
+        #expect(up < 2000, "the scroll view still went back \(up) ms after the resize")
+        try await waitUntilAsync("the page's end, where it scrolled itself") {
+            let left = try await harness.evaluate("document.documentElement.scrollHeight - innerHeight - scrollY", in: tab) as? Double
+            return abs(try #require(left)) <= 2
+        }
+        // A move of Plain's this late is seen: the limit above can fail.
+        let late = try await webView.callAsyncJavaScript("scrollTo(0, scrollY); return plainMoves.at(-1)", contentWorld: UserScripts.world) as? Double
+        #expect(try #require(late) > 2000)
     }
 
     /// A page that replaces its text in one change is held again in the next.

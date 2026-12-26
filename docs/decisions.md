@@ -21101,8 +21101,10 @@ came out." Supersedes "Private folds"; there is no switch between the two.
   until the ink is gone: its mark on the way into the paper ghosted through.
 - **It starts before the tap's work.** A change of mode takes the main thread some 60 ms. The picture is taken
   first and the ink goes to the screen with it (`InkFillView.play(holds:)`), before anything of the new mode is
-  made. A pour rises over it with whole ink below its surface; a drain's picture darkens, and its surface waits at
-  the top. Then the new screen is there (`screenIsReady`), and the same motion goes on. On the test iPhone a
+  made. A pour rises over it with whole ink below its surface; a drain's picture darkens evenly, and its surface waits at
+  the top. Then the new screen is there (`screenIsReady`), and the same motion goes on. A drain's surface never
+  starts before its picture is whole ink (0.08 s), the switcher's too: over a light page the band at the
+  window's top showed as a black bar. On the test iPhone a
   pour's first ink came 22 to 51 ms sooner than the fold's first frame, and the new screen itself 4 to 14 ms later
   than the fold's (the window's picture takes about 10 ms, and the bars change at once). 7 of 96 changes had one
   late frame as the new screen landed, with the ink barely over the foot. Accepted by the lead. The switcher waits

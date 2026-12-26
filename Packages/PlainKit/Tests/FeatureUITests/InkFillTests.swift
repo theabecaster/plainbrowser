@@ -149,8 +149,10 @@ import UIKit
         let start = ink.start, share = ink.shareOnScreen
         if !toPrivate { #expect(try #require(ink.time(passing: 100)) > CACurrentMediaTime() + 10, "its surface stands") }
         ink.screenIsReady()
-        window.layoutIfNeeded()
-        #expect(starts == 1)
+        try await Self.wait {
+            window.layoutIfNeeded()
+            return starts == 1
+        }
         if toPrivate { #expect(ink.start == start && ink.shareOnScreen >= share) } else { #expect(abs(ink.start - CACurrentMediaTime()) < 0.1) }
         // It goes on from there, to its own end.
         let there = CACurrentMediaTime()
@@ -158,6 +160,28 @@ import UIKit
         #expect(ink.superview === window)
         try await Self.wait { ink.superview == nil }
         #expect(CACurrentMediaTime() - (toPrivate ? start : ink.start) > 0.3)
+    }
+
+    /// The new screen there at once, as in the switcher: a drain's surface still waits for whole ink, or the
+    /// band at the window's top is a black bar over a light page.
+    @Test func aDrainStartsOverWholeInk() async throws {
+        Motion.debugPlaysPaper = true
+        defer { Motion.debugPlaysPaper = nil }
+        InkFillView.warm(now: true)
+        try await Self.wait { InkFillView.isReady }
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = UIViewController()
+        window.isHidden = false
+        defer { window.isHidden = true }
+        let ink = try #require(InkFillView(frame: window.bounds, toPrivate: false, scale: 3, mirrored: false))
+        window.addSubview(ink)
+        var veils: [Float] = []
+        ink.play(toPrivate: false, picture: UIView(), started: { [weak ink] in veils.append(ink?.veilForTests ?? 0) }, finished: {})
+        window.layoutIfNeeded()
+        #expect(veils.isEmpty, "its surface stands")
+        try await Self.wait { !veils.isEmpty }
+        #expect(veils.count == 1 && veils[0] > 0.99)
+        try await Self.wait { ink.superview == nil }
     }
 
     @Test func aHundredChangesLeaveNothing() async throws {

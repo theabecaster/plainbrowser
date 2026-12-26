@@ -31,6 +31,9 @@ public final class InkFillView: UIView {
     public var isUnderWay: Bool { onScreen != nil && !isWaiting }
     /// Started before the new mode is on the screen under it (`screenIsReady`), which is hidden whole until then.
     public private(set) var holds = false
+    /// A drain's picture is on its way to ink, or is ink, and the surface has not moved yet.
+    private var stood = false
+    private var isInked = false
     /// Media time it was there; only of a change that held.
     private var ready: CFTimeInterval?
     private var renderer: InkFillRenderer?
@@ -166,15 +169,20 @@ public final class InkFillView: UIView {
         // Not drawn yet: it starts as any other.
         guard !isWaiting else { return }
         ready = CACurrentMediaTime()
+        guard toPrivate else { return drains() }
         // The keyframes are laid anew: the end of the ones they replace is not the ink's.
         run += 1
-        if toPrivate {
-            pose(isFirst: false)
-        } else {
-            onScreen = nil
-            isWaiting = true
-            setNeedsLayout()
-        }
+        pose(isFirst: false)
+    }
+
+    /// The surface goes down once the new screen is there and the picture is whole ink: over one still light,
+    /// the band at the window's top came as a black bar.
+    private func drains() {
+        guard stood, !holds, isInked || picture == nil, superview != nil else { return }
+        run += 1
+        onScreen = nil
+        isWaiting = true
+        setNeedsLayout()
     }
 
     /// Nothing of the surface is in the window: before its first frame, or as good as over.
@@ -208,10 +216,10 @@ public final class InkFillView: UIView {
         super.layoutSubviews()
         guard isWaiting, window != nil else { return }
         isWaiting = false
-        let isFirst = onScreen == nil && ready == nil
+        let isFirst = onScreen == nil && !stood
         move = next(at: CACurrentMediaTime())
-        // Its surface stands over the window's top until the screen under it is the new one.
-        let stands = holds && !toPrivate
+        // Its surface stands over the window's top until its picture is ink and the screen under it the new one.
+        let stands = !toPrivate && isFirst && (holds || picture != nil)
         if stands { move.start += 60 }
         renderer?.set(move)
         if stands { darken() } else { pose(isFirst: isFirst) }
@@ -256,10 +264,17 @@ public final class InkFillView: UIView {
     /// The time a picture takes to be ink.
     private static let darkens = 0.08
 
-    /// A drain that holds: the picture, whole, turns to ink.
+    /// A drain begins: the picture, whole and evenly, turns to ink.
     private func darken() {
+        stood = true
+        let own = run
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        CATransaction.setCompletionBlock { [weak self] in
+            guard let self, run == own else { return }
+            isInked = true
+            drains()
+        }
         let top = path.level(path.drains)
         clip.frame = bounds
         picture?.frame = clip.bounds
@@ -267,15 +282,17 @@ public final class InkFillView: UIView {
         // All of it at once: the band, which stands whole at the window's top already, waits.
         veil.frame.origin.y = -top
         renderer?.layer.opacity = 0
-        for part in [veil, body] {
-            part.opacity = 1
-            guard picture != nil else { continue }
+        body.opacity = 0
+        veil.opacity = 1
+        if picture != nil {
             let fade = CABasicAnimation(keyPath: "opacity")
             fade.fromValue = 0
             fade.toValue = 1
-            fade.duration = Self.darkens / move.pace
+            // In the layer's own time, as the keyframes.
+            let now = CACurrentMediaTime()
+            fade.duration = veil.convertTime(now + Self.darkens / move.pace, from: nil) - veil.convertTime(now, from: nil)
             fade.preferredFrameRateRange = InkFillRenderer.frameRates
-            part.add(fade, forKey: "ink.opacity")
+            veil.add(fade, forKey: "ink.opacity")
         }
         CATransaction.commit()
     }

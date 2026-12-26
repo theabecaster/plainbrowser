@@ -153,11 +153,7 @@ extension BrowserViewController {
             guard let self else { return false }
             return await self.session.pool.setPageAppearance(own, forSite: site, isPrivate: isPrivate, source: source)
         }
-        if tab.siteKey == site {
-            crossfadeDarkPages(for: tab, change: change)
-        } else {
-            Task { _ = await change() }
-        }
+        crossfadeDarkPages(for: tab, change: change)
         if let newDefault {
             Task { [weak self] in await self?.sheets.setDefaultPageAppearance(newDefault) }
         }

@@ -117,6 +117,66 @@ final class ReadingPlaceTests: XCTestCase {
         }
     }
 
+    /// The controls are hidden: a fold holds the line as with them, and brings none of them back. Hiding them and
+    /// getting them back is Plain's own change of the page's width where they have a column: the line keeps its
+    /// height on the screen, and only one of the two keepers moves the page.
+    func testAFoldKeepsTheLineFrameless() throws {
+        try XCTSkipUnless(isDuoDevice && ProcessInfo.processInfo.environment["PLAIN_DUO_STEPS"] == "1", "the Duo, folded by the job through Device Hub")
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainPaneProbe"]
+        app.launch()
+        app.go(to: server.address("/place/text"), heading: "Place")
+        pause(1)
+        let first = try read(app, .middle)
+        _ = try fold(app, "O", "frameless, the bars here", from: first)
+        _ = try fold(app, "C", "frameless, the bars here", from: first)
+        // The top bar goes before or after the window's new size, as it happens: several times.
+        for round in 1...4 {
+            try inPlace(app, "hidden closed \(round)") { hideControls(app) }
+            let closed = try read(app, .nearTop)
+            _ = try fold(app, "O", "frameless closed read \(round)", from: closed)
+            XCTAssertFalse(barShows(app), "the fold brings no bar back")
+            try inPlace(app, "back open \(round)") { showControls(app) }
+            try inPlace(app, "hidden open \(round)") { hideControls(app) }
+            let open = try read(app, .nearTop)
+            _ = try fold(app, "C", "frameless open read \(round)", from: open)
+            XCTAssertFalse(barShows(app), "nor does the way back")
+            try inPlace(app, "back closed \(round)") { showControls(app) }
+        }
+    }
+
+    /// `change` leaves the line being read at its height on the screen. A page whose width stays says nothing.
+    private func inPlace(_ app: XCUIApplication, _ name: String, _ change: () -> Void) throws {
+        let edge = { app.webViews.images["Place edge"].firstMatch.frame.minY }
+        let before = try read(app, .nearTop), was = edge() + (before.line ?? .nan), count = notes().count
+        change()
+        guard waitUntil(timeout: 5, { self.notes().dropFirst(count).contains { $0.kind == "resize" } }) else {
+            return print("PLACE \(name): the width stayed")
+        }
+        let after = try note(after: count, "resize"), now = edge() + (after.line ?? .nan)
+        print("PLACE \(name): from \(was) to \(now) on the screen, \(Int(before.width)) to \(Int(after.width)) wide, text '\(after.text)'")
+        XCTAssertEqual(now, was, accuracy: 4, "\(name): the line's height on the screen")
+    }
+
+    private func barShows(_ app: XCUIApplication) -> Bool {
+        let pill = app.buttons["addressPill"].firstMatch
+        return pill.exists && app.windows.firstMatch.frame.contains(CGPoint(x: pill.frame.midX, y: pill.frame.midY))
+    }
+
+    private func hideControls(_ app: XCUIApplication) {
+        let pill = app.buttons["addressPill"].firstMatch, window = app.windows.firstMatch.frame
+        let up = pill.frame.midY < window.midY
+        let distance = min(44, (up ? pill.frame.midY : window.maxY - pill.frame.midY) - 2)
+        let start = pill.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.02, thenDragTo: start.withOffset(CGVector(dx: 0, dy: up ? -distance : distance)), withVelocity: 120, thenHoldForDuration: 0.3)
+        XCTAssertTrue(waitUntil(timeout: 4) { !self.barShows(app) }, "a push hides the controls")
+    }
+
+    private func showControls(_ app: XCUIApplication) {
+        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 1)).withOffset(CGVector(dx: 0, dy: -36)).tap()
+        XCTAssertTrue(waitUntil(timeout: 4) { self.barShows(app) }, "the bottom edge brings them back")
+    }
+
     // MARK: A turn
 
     func testATurnKeepsTheLine() throws {

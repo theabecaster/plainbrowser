@@ -13,6 +13,8 @@ nonisolated public struct WaitingToasts<Element> {
 
     public init() {}
 
+    public var isEmpty: Bool { items.isEmpty }
+
     public mutating func add(_ element: Element, id: String? = nil, isFailure: Bool = false, at now: ContinuousClock.Instant = .now) {
         if let id { remove(id) }
         items.append(Item(element: element, id: id, isFailure: isFailure, since: now))

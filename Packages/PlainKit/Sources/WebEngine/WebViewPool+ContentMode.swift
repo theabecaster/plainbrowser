@@ -54,6 +54,20 @@ struct SlotContentMode {
     var placeBeforeChange: ContentModeProbe?
     /// A place is being read or was read for the change under way: one read per change.
     var readsPlace = false
+    /// That read did not hold the page's line: frameless put the page back itself.
+    var placeUnheld = false
+    /// Frameless is putting the page back after its own change of width (`keepReadingPlace`), until it has or the
+    /// window's own change of size takes over.
+    var framelessKeepsPlace = false
+    /// Which of frameless's changes that is. An answer to an earlier one moves nothing.
+    var framelessPlaceToken = 0
+
+    /// Another document, a dead process, or an answer that did not come in time.
+    mutating func endFramelessPlace() {
+        framelessPlaceToken += 1
+        framelessKeepsPlace = false
+    }
+
     /// Which read a reply belongs to: bumped by every read and every reset, so a late reply from
     /// an earlier change (or an earlier page) is dropped.
     var placeToken = 0
@@ -174,6 +188,11 @@ final class ContentModeSwitch: NSObject {
 extension WebViewPool {
     nonisolated static let contentModeLogger = Logger(subsystem: "dev.abrahamgonzalez.plainbrowser", category: "contentMode")
 
+    /// Where a switch reads the place and puts it back: the page's own top edge. The page already counts
+    /// from under what covers its top (`obscuredContentInsets`). Added here again, a cover that differs
+    /// between the two widths moved the page by twice the difference, 106 pt with the bars hidden.
+    private static let switchEdge = 0.0
+
     // MARK: Events from the shell
 
     /// The first sign that a pane's size is changing, before its web view has the new size: the
@@ -207,6 +226,13 @@ extension WebViewPool {
         scheduleContentModeCheck(after: modeChecks.settleDelay)
     }
 
+    #if DEBUG
+    /// For tests: a pane change is not settled yet, or the page reloads for it under its picture.
+    public func isSwitchingContentMode(_ tab: Tab) -> Bool {
+        modeChecks.panesChanging || modeChecks.pendingDeadline != nil || slot(for: tab)?.contentMode.running != nil
+    }
+    #endif
+
     func scheduleContentModeCheck(after delay: Duration) {
         guard FixedChoices.contentModeFollowsFold, !modeChecks.panesChanging else { return }
         let now = ContinuousClock.now
@@ -239,17 +265,23 @@ extension WebViewPool {
             WebViewPool.contentModeLogger.notice("pane change \(self.modeChecks.changeID) begins (\(notice, privacy: .public))")
         }
         let change = modeChecks.changeID
-        for slot in attachedSlots() where !slot.contentMode.readsPlace || slot.contentMode.placeChange != change {
-            readPlace(of: slot)
+        for slot in attachedSlots() {
+            let isRead = slot.contentMode.readsPlace && slot.contentMode.placeChange == change
+            // One that frameless kept in place was not held. The window's own change takes over from it.
+            let mayHold = !slot.contentMode.framelessKeepsPlace || notice == "will"
+            if !isRead || slot.contentMode.placeUnheld && mayHold { readPlace(of: slot, mayHold: mayHold) }
         }
     }
 
-    private func readPlace(of slot: Slot) {
+    /// `mayHold`: false while frameless puts the page back itself (`keepReadingPlace`): one change of size has one keeper.
+    private func readPlace(of slot: Slot, mayHold: Bool) {
         let webView = slot.webView
         guard let url = webView.url, url.scheme == "http" || url.scheme == "https", !webView.isLoading else { return }
         slot.contentMode.readsPlace = true
         slot.contentMode.placeChange = modeChecks.changeID
         slot.contentMode.placeToken += 1
+        slot.contentMode.placeUnheld = !mayHold
+        if mayHold { slot.contentMode.framelessKeepsPlace = false }
         let token = slot.contentMode.placeToken
         let zoom = max(webView.scrollView.zoomScale, 0.01)
         let top = Double(webView.obscuredContentInsets.top / zoom)
@@ -262,10 +294,10 @@ extension WebViewPool {
         )
         // A page under a finger, coasting or scrolling itself keeps its own way.
         let scrollView = webView.scrollView
-        let holds = !scrollView.isTracking && !scrollView.isDragging && !scrollView.isDecelerating
+        let holds = mayHold && !scrollView.isTracking && !scrollView.isDragging && !scrollView.isDecelerating
             && !scrollView.isZooming && !scrollView.isZoomBouncing && !scrollView.isScrollAnimating
         webView.callAsyncJavaScript(
-            ContentModeScripts.place, arguments: ["topInset": top, "holds": holds], in: nil, in: UserScripts.world
+            ContentModeScripts.place, arguments: ["topInset": Self.switchEdge, "holds": holds], in: nil, in: UserScripts.world
         ) { [weak slot] result in
             guard let slot, slot.contentMode.placeToken == token, slot.webView.url == url,
                   let answer = (try? result.get()) as? [String: Any] else {
@@ -346,7 +378,7 @@ extension WebViewPool {
             fallback: nil as ContentModeProbe?, timeout: FixedChoices.contentModeProbeTimeout
         ) { done in
             webView.callAsyncJavaScript(
-                ContentModeScripts.probe, arguments: ["topInset": top], in: nil, in: UserScripts.world
+                ContentModeScripts.probe, arguments: ["topInset": Self.switchEdge], in: nil, in: UserScripts.world
             ) { result in
                 if case .failure(let error) = result {
                     WebViewPool.contentModeLogger.error("probe failed: \(error.localizedDescription, privacy: .public)")
@@ -391,7 +423,7 @@ extension WebViewPool {
                 anchor \(anchor, privacy: .public) now at \(current, privacy: .public)
                 """)
             forgetPlace(of: slot)
-            let restore = place.flatMap { $0.isScrolled ? $0.restoreArguments(top: top) : nil } ?? [:]
+            let restore = place.flatMap { $0.isScrolled ? $0.restoreArguments(top: Self.switchEdge) : nil } ?? [:]
             // Before the change and still now: a reader who has scrolled since is not sent back up.
             let wasAtTop = place?.isScrolled == false && answer?.isScrolled == false
             beginSwitch(slot, to: target, restore: restore, wasAtTop: wasAtTop, generation: generation)

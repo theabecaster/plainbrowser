@@ -881,10 +881,11 @@ extension BrowserViewController: GalleryHost {
     /// The next toast that waited: when what covered the page closes, and when the one before it is
     /// gone. One whose page has gone shows nothing, so the one after it comes.
     func showPendingToast() {
-        guard !isShowingGallery, presentedViewController == nil else { return }
+        guard !isShowingGallery, presentedViewController == nil, !isUnderPresentation else { return }
         while !tabsUI.toast.isBusy, let show = tabsUI.waitingToasts.next() { show() }
         // One that stays never comes back over the search: its close asks again.
         if !sheetUI.isLaidOutOpen { tabsUI.toast.resume() }
+        readFramelessHint()
     }
 
     /// The system's share sheet tells no presentation delegate that it is gone.

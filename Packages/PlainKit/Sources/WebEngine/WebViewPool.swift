@@ -142,6 +142,13 @@ public final class WebViewPool {
     let translator: (any PageTranslator)?
     /// A translation failed after it started (the page is back to its own text): the shell says so.
     public var onTranslationFailed: ((Tab) -> Void)?
+    /// A field in one of the tab's frames took the keys (true) or lost them.
+    public var onFieldFocus: ((Tab, Bool) -> Void)?
+    /// The tab is about to have another page: its answer is in, after every redirect, or it commits (true).
+    /// Called before anything of it is drawn.
+    public var onPageArriving: ((Tab, Bool) -> Void)?
+    /// The process that draws the tab's page ended. Called before the pool loads the page again.
+    public var onPageLost: ((Tab) -> Void)?
     /// False without the web-browser entitlement (Plain Dev: Apple granted it to the TestFlight
     /// app's id only, 2026-12-02): pages then get `SignInScripts`' passkey fallback
     /// (`FixedChoices.passkeysEnabled`).
@@ -188,7 +195,7 @@ public final class WebViewPool {
     /// Memory warnings received: a rewarm scheduled before the latest one never runs.
     private var memoryWarnings = 0
     /// Between `keyboardWill…` and `keyboardDid…`: the keyboard is rising or falling.
-    private var isKeyboardMoving = false
+    public private(set) var isKeyboardMoving = false
     /// Hidden web views lent out (`makeHiddenWebView`), with their controllers, so their content
     /// rules are released when they are.
     var hiddenWebViews: [ObjectIdentifier: WKUserContentController] = [:]
@@ -2294,7 +2301,7 @@ public final class WebViewPool {
         if let slot = slot(for: tab) { popupsProcessEnded(slot) }
         Signposts.signposter.emitEvent(Signposts.tabCrash)
         guard let slot = slots[tab.id] else { return }
-        slot.clearMediaReports()
+        slot.documentIsGone()
         // A form's result never reloads on its own (that would send the form again), shown or
         // kept hidden (busy): it waits for the user's reload.
         if !tab.showsPostFrame, tab.isFormResult || tab.isAwaitingResubmit || slot.holdsForm {
@@ -2786,9 +2793,20 @@ extension WebViewPool {
         /// Bumped whenever media state is reset (new document, crash, teardown), so a WebKit
         /// playback answer requested before it is dropped instead of overwriting the reset.
         private var mediaGeneration = 0
+        /// How many reports the page's scripts have made, and which of them WebKit's last answer
+        /// was asked after: an older answer is about the players before the report.
+        private var mediaReports = 0
+        private var mediaAnsweredReport = 0
+        /// How often WebKit was asked: only the newest question's answer counts.
+        private var mediaQuestions = 0
+        /// A player the scripts can't see sounds, as WebKit said while no other played. A muted video that
+        /// starts beside it says nothing about it, nor does a tab leaving the screen: it lasts until WebKit
+        /// says that nothing plays, or a new document.
+        private var hearsUnseenPlayer = false
 
         /// A frame's media script reported (`UserScripts.mediaSource`).
         func receiveMediaReport(frame id: String, playing: Bool, audible: Bool, pictureInPicture: Bool) {
+            mediaReports += 1
             if playing || pictureInPicture {
                 frameMedia[id] = (playing, audible, pictureInPicture)
             } else {
@@ -2883,11 +2901,14 @@ extension WebViewPool {
         /// page's own.
         private var convertedOverscroll: UIColor?
 
-        /// A new main-frame document committed (the old frames are gone) or the process died.
-        func clearMediaReports() {
+        /// A new main-frame document committed (the old frames are gone) or the process died: nothing that the
+        /// old one said counts any more, nor what it was still asked.
+        func documentIsGone() {
             mediaGeneration += 1
             frameMedia = [:]
             media = .idle
+            hearsUnseenPlayer = false
+            contentMode.endFramelessPlace()
             publishMedia()
         }
 
@@ -2896,9 +2917,14 @@ extension WebViewPool {
             let playing = media == .playing || frameMedia.values.contains { $0.playing }
             tab.set(\.isPlayingMedia, playing)
             // WebKit's answer can't tell muted playback from sound: it counts as heard only when
-            // no frame's script reports the playing elements (a player outside the document).
+            // no frame's script reports the playing elements (a player outside the document). Only
+            // a fresh answer can make a quiet page a sounding one: right after a muted video
+            // pauses or ends, the old answer still says "playing", and it told the app that a page
+            // had begun to sound.
             let scriptsSeePlaying = frameMedia.values.contains { $0.playing }
-            let audible = frameMedia.values.contains { $0.audible } || (media == .playing && !scriptsSeePlaying)
+            let maybeUnseen = media == .playing && !scriptsSeePlaying
+            if maybeUnseen, mediaAnsweredReport == mediaReports { hearsUnseenPlayer = true }
+            let audible = frameMedia.values.contains { $0.audible } || hearsUnseenPlayer || (maybeUnseen && tab.isPlayingAudibly)
             // The session is the page's while it is heard: the intro's music, if any, goes.
             PageAudio.setHeard(audible, by: tab.id)
             if audible, !tab.isPlayingAudibly { NotificationCenter.default.post(name: PageAudio.began, object: nil) }
@@ -3064,12 +3090,30 @@ extension WebViewPool {
         /// A frozen process that never answers counts as not playing.
         func refreshMediaPlayback() async {
             let webView = self.webView
-            let generation = mediaGeneration
-            let state = await withWebKitTimeout(fallback: WKMediaPlaybackState.none) { done in
-                webView.requestMediaPlaybackState(completionHandler: done)
+            let asked = askAboutMedia()
+            let (state, isAnswer) = await withWebKitTimeout(fallback: (WKMediaPlaybackState.none, false)) { done in
+                webView.requestMediaPlaybackState { done(($0, true)) }
             }
-            guard generation == mediaGeneration else { return }
+            receiveMediaAnswer(state, to: asked, isAnswer: isAnswer)
+        }
+
+        typealias MediaQuestion = (generation: Int, report: Int, number: Int)
+
+        /// The newest question to WebKit, and the moment it is about.
+        var mediaQuestion: MediaQuestion { (mediaGeneration, mediaReports, mediaQuestions) }
+
+        func askAboutMedia() -> MediaQuestion {
+            mediaQuestions += 1
+            return mediaQuestion
+        }
+
+        /// WebKit's answer. One that a newer report or question has overtaken is dropped: it was asked again.
+        /// Without an answer in time (`isAnswer`) an unseen player may still sound.
+        func receiveMediaAnswer(_ state: WKMediaPlaybackState, to asked: MediaQuestion, isAnswer: Bool = true) {
+            guard asked == mediaQuestion else { return }
             media = state == .playing ? .playing : .idle
+            if media == .idle, isAnswer { hearsUnseenPlayer = false }
+            mediaAnsweredReport = asked.report
             publishMedia()
         }
 
@@ -3116,7 +3160,12 @@ extension WebViewPool {
                 if let press = message.body as? [String: Any], let time = press["at"] as? Double {
                     slot?.receiveSubframePress(at: time, imageSource: press["src"] as? String, link: press["href"] as? String)
                 }
-                if message.body as? String == "typed" { slot?.contentMode.subframeTyped = true }
+                switch message.body as? String {
+                case "typed": slot?.contentMode.subframeTyped = true
+                case "field": slot?.handler.fieldFocusChanged(true)
+                case "noField": slot?.handler.fieldFocusChanged(false)
+                default: break
+                }
                 return
             }
             if message.name == UserScripts.blockedLoadsHandlerName {

@@ -264,7 +264,6 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     /// A splash that ended before the scene was active (a missed one, before the first frame):
     /// the update intro hears of it once the scene is.
     var updateIntroEndingWaitsForActive: String?
-    var replayObserver: (any NSObjectProtocol)?
     var showedUpdateIntro = false
     /// The scene went to the background: on its return a cut-short update intro tries again.
     var updateIntroReturning = false
@@ -345,12 +344,13 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             scene: windowScene, arguments: arguments, launchedForCommand: !pendingCommands.isEmpty || pendingImportToken != nil,
             isNewWindow: newWindowRequest != nil, firstRun: showsIntro
         )
+        // No other paper figure beside the start; it goes with the splash.
+        FrameFoldView.waits(for: launchSplash)
         launchSplash?.onEnd = { [weak self] ending in
             self?.launchSplash = nil
             // The update intro comes in as the splash goes (§3.4).
             self?.updateIntroSplashEnded(ending.rawValue)
         }
-        observeUpdateIntroReplay(in: windowScene)
         if showsIntro {
             showIntro(in: windowScene)
         } else {
@@ -823,7 +823,6 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             updateIntroCoveredScene = nil
             BrowserViewController.setSceneCover(.updateIntro, in: sceneID, covered: false)
         }
-        if let replayObserver { NotificationCenter.default.removeObserver(replayObserver) }
         CommandInbox.shared.handler = nil
         browser?.privateSceneDidLeave()
         session?.sceneDidDisconnect()

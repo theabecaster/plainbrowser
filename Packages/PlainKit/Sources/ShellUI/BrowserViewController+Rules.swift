@@ -132,7 +132,7 @@ extension BrowserViewController {
     }
 
     /// Find is open, or was asked for and is on its way (`watchFindBar`).
-    var isFinding: Bool { isFindOpen || engineUI.findWatch != nil }
+    var isFinding: Bool { isFindOpen || engineUI.isOpeningFind || engineUI.findWatch != nil }
 
     /// Applies the rules to the bar: each control shown, dimmed or hidden in place, and the tabs
     /// slot's face. Called whenever the tab on screen or the tab list changes.

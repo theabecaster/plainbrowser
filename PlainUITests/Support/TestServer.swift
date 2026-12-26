@@ -60,6 +60,8 @@ import UIKit
 /// - `/to-app`, `/hop-app`, `/hop-b`: redirects (302), for links that end in an app: to a
 ///   link the simulator's Shortcuts claims (`TestServer.appLink`), to `/to-app` (a two-hop
 ///   chain), and to `/b` (a tracker that ends on a plain page).
+/// - `/frameless-link?<address>` and its kin (`-focus`, `-short`, `-inner`, `-endless`, `-menu`): pages of FramelessTests
+///   with one link to that address; `/frameless-hop?<address>` gets to the short one, on the other site, by two redirects.
 /// - `/schemes`: links to other apps' schemes (`spotify:`, `shortcuts:`, `mailto:`), and buttons
 ///   whose script clicks one a moment later with no touch (AppLinkTests).
 /// - `/carrier/<carrier host>/<path>`: "Carrier Tracking", a carrier's page at that address for the
@@ -152,7 +154,10 @@ final class TestServer: @unchecked Sendable {
                 self.serveDownload(connection, path: path)
                 return
             }
-            if let location = Self.redirects[path] {
+            // Another site that sends on to one of its pages, in two hops.
+            let hop = path.hasPrefix("/frameless-hop?") ? "/frameless-hop-on?" + path.dropFirst(15)
+                : path.hasPrefix("/frameless-hop-on?") ? "http://127.0.0.1:\(self.port)/frameless-short?" + path.dropFirst(18) : nil
+            if let location = hop ?? Self.redirects[path] {
                 let header = "HTTP/1.1 302 Found\r\nLocation: \(location)\r\nContent-Length: 0\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
                 connection.send(content: Data(header.utf8), completion: .contentProcessed { _ in connection.cancel() })
                 return
@@ -504,6 +509,7 @@ final class TestServer: @unchecked Sendable {
             if let note = String(path.dropFirst(12)).removingPercentEncoding { placeNotes.append(note) }
             return ("200 OK", "")
         }
+        let route = path
         // Query strings don't change the page (tests use long tracking addresses).
         let path = path.split(separator: "?", maxSplits: 1).first.map(String.init) ?? path
         // `/tab<n>`: a page in its own strong color with a big number, so frames of the switcher's
@@ -793,6 +799,69 @@ final class TestServer: @unchecked Sendable {
                 "<p>Paragraph \($0). A browser shows pages, and Plain promises nothing extra: the page gets the screen, and the chrome steps aside while you read.</p>"
             }
             return ("200 OK", html("Plain Long Read", "<h1>Long Read</h1>" + paragraphs.joined()))
+        case "/frameless", "/frameless-greedy", "/frameless-asks-late", "/frameless-fields":
+            // A long page with everything that must end frameless mode in reach (FramelessTests), and a
+            // count of the taps the page got. The greedy one takes every touch once it is scrolled; the late one
+            // asks for another app 12 s after its component took the keys. The one with fields has them in the page
+            // itself, one of them without a keyboard on screen, as with a real one.
+            let paragraphs = (1...80).map {
+                "<p>Paragraph \($0). A browser shows pages, and Plain promises nothing extra: the page gets the screen.</p>"
+            }
+            let css = "nav{position:fixed;top:100px;right:0;width:150px;background:#fff;padding:8px}"
+                + "nav>x-box{height:0;margin:0}nav>:not(x-box){display:block;width:130px;height:40px;font-size:17px;margin:6px 0}nav>span{height:24px!important}iframe{border:0}"
+                // All of it within reach on a phone on its side.
+                + "@media(max-height:500px){nav{top:8px;width:290px;columns:2}}"
+            let greedy = path == "/frameless-greedy"
+                ? "addEventListener('touchstart',(e)=>{if(scrollY>600)e.preventDefault()},{passive:false});" : ""
+            let late = path == "/frameless-asks-late" ? "setTimeout(()=>{location='shortcuts://run-shortcut?name=Plain'},12000)" : ""
+            let fields = path == "/frameless-fields"
+                ? "<input aria-label=\"Page field\"><input aria-label=\"Quiet field\" inputmode=\"none\">"
+                : "<iframe src=\"http://127.0.0.1:\(port)/frameless-field\"></iframe>"
+            return ("200 OK", styled("Frameless", css, """
+                <h1>Frameless Page</h1>
+                <nav><a href="http://127.0.0.1:\(port)/b">Elsewhere</a><button onclick="alert('Asked')">Ask</button>
+                <button onclick="inside.focus();\(late)">Component</button><x-box></x-box>
+                <button onclick="setTimeout(()=>{location='http://127.0.0.1:\(port)/b'},1500)">Leave soon</button>
+                <button onclick="location='shortcuts://run-shortcut?name=Plain'">Other app</button>
+                <span id="taps">Taps 0</span>\(fields)</nav>
+                <script>const root=document.querySelector('x-box').attachShadow({mode:'closed'}),inside=document.createElement('p');inside.tabIndex=0;root.append(inside);let taps=0;document.addEventListener('click',()=>{document.getElementById('taps').textContent='Taps '+(++taps)});\(greedy)</script>
+                """ + paragraphs.joined()))
+        case "/frameless-article", "/frameless-article-leaves", "/frameless-article-asks":
+            // An article to pinch wherever it is scrolled; a while after two fingers touched it the second one
+            // goes to another site by itself, and the third asks for another app, then something in its own name.
+            let paragraphs = (1...40).map {
+                "<p>Paragraph \($0) of the article. Reading on a phone should feel calm: the text sets the pace, the "
+                    + "margins give it room, and nothing moves unless you ask it to.</p>"
+            }
+            let leaves = path.hasSuffix("leaves")
+                ? "<script>let gone=0;addEventListener('touchstart',(e)=>{if(e.touches.length>1&&!gone++)setTimeout(()=>{location='http://127.0.0.1:\(port)/b'},3000)},{passive:true})</script>" : ""
+            let asks = path.hasSuffix("asks")
+                ? "<script>let asked=0;addEventListener('touchstart',(e)=>{if(e.touches.length<2||asked++)return;"
+                    + "setTimeout(()=>{location='shortcuts://run-shortcut?name=Plain'},3000);setTimeout(()=>{alert('Still here')},5000)},{passive:true})</script>" : ""
+            return ("200 OK", html("Frameless Article", "<article><h1>Frameless Article</h1><p class=\"byline\">By Plain Tester</p>"
+                + paragraphs.joined() + "</article>" + leaves + asks))
+        case "/frameless-link", "/frameless-focus", "/frameless-short", "/frameless-inner", "/frameless-endless", "/frameless-menu":
+            // Pages to go to and from while frameless. One link leads where `?` says ("+" before it: in a new
+            // tab), and one button goes back. One page takes the keys for a search field by itself, one is shorter
+            // than the screen, one scrolls inside an element, and one never ends its load. One has a menu in an
+            // element that takes the focus and is gone once the menu is closed.
+            let query = path == route ? "" : String(route.dropFirst(path.count + 1))
+            let isNewTab = query.hasPrefix("+")
+            let link = query.isEmpty ? "" : "<a href=\"\((isNewTab ? String(query.dropFirst()) : query).removingPercentEncoding ?? "")\"\(isNewTab ? " target=\"_blank\"" : "")>Onward</a>"
+            let css = "nav{position:fixed;top:110px;right:0;z-index:1;background:#fff;padding:14px}"
+                + "nav>*{display:block;font-size:20px;margin:10px 0}#menu{padding:20px;border:1px solid}"
+            let paragraphs = (1...(path == "/frameless-short" ? 1 : 60)).map { "<p>Paragraph \($0). The page gets the screen, on this site and on the next one.</p>" }.joined()
+            let body = switch path {
+            case "/frameless-focus": "<input id=\"q\" aria-label=\"Search field\" autofocus><button style=\"font-size:20px\" onclick=\"q.blur();setTimeout(()=>q.focus(),1500)\">Focus soon</button>" + paragraphs + "<script>document.getElementById('q').focus()</script>"
+            case "/frameless-inner": "<div style=\"position:fixed;inset:0;overflow:auto\">" + paragraphs + "</div>"
+            case "/frameless-endless": paragraphs + "<img src=\"/held\">"
+            case "/frameless-menu": "<button style=\"font-size:20px\" onclick=\"openMenu()\">Open menu</button>" + paragraphs
+                + "<script>function openMenu(){const m=document.createElement('div');m.id='menu';m.tabIndex=0;m.innerHTML='<button style=\"font-size:20px\" onclick=\"menu.remove()\">Close menu</button>';document.querySelector('nav').append(m);m.focus()}</script>"
+            default: paragraphs
+            }
+            return ("200 OK", styled("Frameless Way", css, "<h1>\(path.dropFirst("/frameless-".count).capitalized) Page</h1><nav>\(link)<button onclick=\"history.length > 1 ? history.back() : window.close()\">Return</button></nav>" + body))
+        case "/frameless-field":
+            return ("200 OK", html("Field", "<input aria-label=\"Framed field\" style=\"width:100px;height:30px;font-size:17px\">"))
         case "/ground-dark", "/ground-grey", "/ground-busy":
             // Grounds under the phone bar's grabber (GrabberCaptureTests): a page of its own dark
             // design, a mid-grey one (the grabber's own tone), and a busy, photo-like one.

@@ -180,6 +180,7 @@ struct StepView: View {
         case .messages: MessagesPage(model: model)
         case .defaultBrowser: DefaultBrowserStep(model: model)
         case .packages: PackagesStep(model: model)
+        case .frameless: FramelessStep()
         }
     }
 

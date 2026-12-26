@@ -67,6 +67,7 @@ More menu	Chip: Send	Send	More › Send	dev	send-page	covered
 More menu	Chip: Comments	Comments | Site Comments	More › Comments	dev	site-comments	covered	
 More menu	Row: Listen to Page	Listen to Page	More › Listen to Page	dev	listen	covered	
 More menu	Row: Site Settings	Site Settings	More › Site Settings	dev	site-settings	covered	
+More menu	Row: Hide Controls	Hide Controls	More › Hide Controls	dev	hide-controls	covered	
 More menu	Row: Save PDF to Files	Save PDF to Files	More › Save PDF to Files (PDF pages)	dev	share	covered	
 More menu	Row: Leave Private	Leave Private	More › Leave Private (private tabs)	dev	leave-private	covered	
 More menu	Row: Downloads	Downloads	More › Downloads (while a download is listed)	dev	downloads	covered	
@@ -148,7 +149,6 @@ Settings	About	About	Settings › About	dev	about-plain	covered
 Settings	About: Share Plain	Share Plain	Settings › About › Share Plain	dev	about-plain	covered	
 Settings	About: links	Source Code | Privacy Policy | Terms of Use | Support	Settings › About	dev	about-plain	covered	
 Settings	About: Intro Music credits	Intro Music	Settings › About › Intro Music	dev	about-plain	covered	the onboarding music's credits
-Settings	About: Show Update Intro	Show Update Intro	Settings › About (Plain Dev only)	dev		none	dev builds only
 AutoFill	Card bar over the keyboard	Fill | Scan Card | Add Card	Tap a card field on a secure page	dev	autofill	covered	article names Add Card and Scan Card in Settings; the bar's Fill is not described
 AutoFill	Save prompt	(Save this address?) | Save	After filling a form by hand	dev	autofill	covered	
 AutoFill	Passcode required	(Set a passcode to save cards.)	Saving a card with no passcode	dev	autofill	covered	

@@ -142,6 +142,8 @@ extension BrowserViewController {
             default: return false
             }
         }
+        // Escape brings the bars back; without them it is the page's.
+        if shortcut == .dismiss, framelessUI.isOn { return true }
         // Rarely one to redo: the rules are not read for it.
         if shortcut == .redoTabChange, !gestureUI.closeUndo.canRedo { return false }
         let rules = currentRules()
@@ -222,6 +224,7 @@ extension BrowserViewController {
         case .stop:
             currentTab?.stopLoading()
         case .back:
+            framelessKeyPressed()
             goBack()
         case .forward:
             goForward()
@@ -257,7 +260,10 @@ extension BrowserViewController {
         case .showAllTabs:
             if isShowingGallery { tabsButtonTapped() } else { presentGallery(source: "key") }
         case .reader:
-            isShowingReader ? closeReader(animated: true) : openReader()
+            guard isShowingReader else { return openReader() }
+            framelessKeyPressed()
+            readerClosedByHand()
+            closeReader(animated: true)
         case .zoomIn:
             currentTab?.zoomIn()
         case .zoomOut:
@@ -267,6 +273,8 @@ extension BrowserViewController {
         case .history:
             showHistory(cause: .user)
         case .dismiss:
+            // Escape closes what is open first.
+            if framelessUI.isOn { return isFinding ? closeFind() : endFrameless(.escape) }
             // The open search sheet's Escape is its own (`searchKeyCommands`); here the overview.
             if isShowingGallery { tabsButtonTapped() }
             if isHidingItems { endHidingItems(keep: false) }
@@ -323,6 +331,9 @@ extension BrowserViewController {
         NotificationCenter.default.addObserver(
             self, selector: #selector(hardwareKeyboardConnected), name: .GCKeyboardDidConnect, object: nil
         )
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(hardwareKeyboardDisconnected), name: .GCKeyboardDidDisconnect, object: nil
+        )
         #if DEBUG
         KeyboardStandIn.connectsWhenAsked()
         #endif
@@ -333,9 +344,16 @@ extension BrowserViewController {
         DispatchQueue.main.async { [weak self] in
             self?.engineUI.find?.keyboardConnected()
             self?.claimKeyFocusIfFree()
+            // A field with the focus has somebody typing now.
+            self?.checkFrameless()
             // UI tests read it: the claim above, on the next turn, has run.
             DispatchQueue.main.async { TestIsolation.note("keyboardConnected") }
         }
+    }
+
+    /// A field with the focus and no keyboard at all has nobody typing: the page may be alone again.
+    @objc nonisolated private func hardwareKeyboardDisconnected() {
+        DispatchQueue.main.async { [weak self] in self?.checkFrameless() }
     }
 
     /// A tab switch took off screen the page that held the keys, still holding them, hidden
@@ -645,8 +663,10 @@ private extension KeyShortcut {
             CFNotificationCenterGetDarwinNotifyCenter(), nil,
             { _, _, _, _, _ in
                 Task { @MainActor in
-                    KeyboardStandIn.isAttached = true
-                    NotificationCenter.default.post(name: .GCKeyboardDidConnect, object: nil)
+                    // The next one takes it away again.
+                    let connects = KeyboardStandIn.isAttached != true
+                    KeyboardStandIn.isAttached = connects
+                    NotificationCenter.default.post(name: connects ? .GCKeyboardDidConnect : .GCKeyboardDidDisconnect, object: nil)
                 }
             },
             connects as CFString, nil, .deliverImmediately

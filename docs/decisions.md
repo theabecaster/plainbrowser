@@ -4363,6 +4363,10 @@ Research and sources: `docs/research/content-mode.md`.
   fades the picture without restoring. A reload adds no history entry. Leaving the screen, moving
   to another pane or closing ends a switch at once; a fold during a switch checks again once it
   settles. A tab attached right after a fold never shortens the fold's settle time.
+  The top edge is the page's own (2026-12-25): it already lies under what covers the page's top
+  (`obscuredContentInsets`). That cover was added once more, so where it differed between the two
+  widths the page moved by twice the difference: on an iPad with the controls hidden 0 pt wide and
+  53 pt narrow, 106 pt each way.
 - **The place is read at the first notice of a change, before any reflow.** On the Duo an unfold
   changes the safe area first (the outer screen's page goes from 382 to 466 pt wide and reflows)
   and announces the resize about 30 ms later, so a place read at `viewWillTransition` was the
@@ -8107,13 +8111,9 @@ instance, `messages-2026-12`). Decisions taken building it:
 - **Onboarding's Messages step** (placement §7): after Browse for Me, before the default-browser
   step; Skip stays; Not Now goes on (or ends the intro when it is the last step); a finished
   Passport trip goes on. `-PlainIntroMessages` (Debug, isolated runs) adds it anywhere for tests.
-- **Replaying it: Settings > About > Show Update Intro, Plain Dev and Debug builds only.** A
-  fresh install is a new user whose onboarding marks the intro seen, so the owner would never see
-  it. The row closes the sheet (and any keyboard: it draws above every window) and shows the
-  current intro now over the browser. A launch argument alone would not reach the owner's Plain
-  Dev, which he opens from the Home Screen. Rejected: clearing "seen" for the next calm startup
-  (a relaunch within 4 hours opens the last tab, so it would not come).
-  `-PlainShowUpdateIntro` stays the tests' way (Debug, isolated runs).
+- **No way back to one** (owner, 2026-12-25: "it should only be visible once, to update users"). Settings > About
+  had a replay in Plain Dev and Debug builds; it is gone. `-PlainShowUpdateIntro` stays the tests' way
+  (Debug, isolated runs).
 - **Test arguments override the ships flag.** `-PlainShowUpdateIntro`, `-PlainUpdateIntroDue` and
   `-PlainRespectUpdateIntroSeen` would otherwise do nothing in any build where it is off.
 - **The launch-search token is read as the state it stands for:** the field open and empty, the
@@ -21401,6 +21401,129 @@ item was read, and a video over about eight minutes was prepared for minutes and
   nothing. No private process id is read; the tests read one to end the right process.
 - Tests: `StopTests`.
 
+## Frameless: only the page (2026-12-24, frameless)
+
+- **The order.** Owner, 2026-12-23: a floating icon "at the appropriate time"; pressed, "ALL UI that isn't
+  the website goes away". No setting and no off switch. The rules are in docs/state-rules.md ("Frameless"),
+  the plan and what was built otherwise in docs/research/frameless-plan.md.
+- **The push is the way in, and no button floats over the page** (owner, 2026-12-25: "there should be a gesture to
+  activate it, not a button"). The builds before had a round icon that came up at a pause in reading. It took four
+  rounds of rules (when, where, how often, after how many refusals) and was either in the way or not found; people
+  dislike a button over what they read (docs/research/frameless-voices.md). The push is always there, on the thing it
+  moves, and a page left frameless can be made so again at once, as often as wanted.
+- **The bar teaches the push** (owner, 2026-12-25: it "wasn't ever obvious to me, but I do like that gesture"). The
+  address dips toward its edge and springs back, twice, with one line of words beside it: the motion shows where to
+  push, the words say what for. Three times at most, once in a launch, and never again once a push has worked. It comes to
+  a still screen with the whole bar, not over reading, and costs no touch. The dip is drawn over the bar and changes
+  none of its state, so a tap in the middle of it finds the address where it rests. Two dips: one can be missed.
+- **Any web page can be alone** (2026-12-26). The push and Hide Controls used to wait for a page that had drawn something
+  and was longer than the screen, and for no field with the focus. A page that put the focus in its own search box
+  then refused both for as long as it was open, with nothing to say why. Whoever pushes has seen the page: only what the
+  bars are needed for says no. By themselves the bars still go only once the page shows something.
+- **A push of the address is the quick way in** (2026-12-24): off its own edge, down at the bottom and up at
+  the top. It starts on the bar and not on the screen's edge, where the system's swipes and misfires are.
+  The bar follows the finger and the paper starts at the release. The small pill and the slim band take it too
+  (2026-12-25), from where they stand and back to there: a push that only worked on the whole bar would fail
+  while reading, which is when it is wanted. No second gesture for a hidden bar: a
+  hold or a double tap on the bottom edge would do the opposite of the tap there.
+- **One way back by touch:** a tap on the bottom 44 pt, read on the browser's root view, so no page can hold
+  it back. No pull from the top: that edge is the system's.
+- **Only the person ends it** (owner, 2026-12-26: "frameless mode shouldn't be auto turned off"). A link to another site
+  used to end it, and a new tab, a failed page or the search field too. Now it is a mode of the window: it goes along to
+  the next site and the next tab, through the load too, and what needs the bars has them for a while. The address is one
+  tap away, and it is there whenever something is typed or a question needs it.
+- **Typing brings the bars** (2026-12-24), before the first letter. A closed shadow root says nothing of what is in it: a
+  focused element that may hold one counts as a field, unless it is a plain control. A focus counts with a keyboard on
+  screen, a finger that has just put it there, or a keyboard of the device's own; one the page took by itself has nobody
+  typing (2026-12-26). An element with the focus that is taken out of its page never says it: the page is asked after
+  the next touch.
+- **A sheet over the page leaves it frameless** (owner, 2026-12-24: it ended after every summary). A sheet
+  has its own container above the browser, so frameless has nothing to do for it: the page is there as it
+  was when the sheet goes, with no bar, motion or haptic in between.
+- **A question that names its site leaves the page alone** (2026-12-24): there the address adds nothing. It
+  comes back for a question with something to type and for one that names no site, such as opening another
+  app, and goes again after the answer. Over a sheet there is no address to bring back, so that one is not
+  asked: it counts as Cancel. The same for one that another tab asks, or a page that has left. With the bars
+  here nothing is dropped.
+- **One place makes the window ready for such a question** (`showAddressForQuestion`): whatever had the
+  address away (frameless, a push, Find, a way back that was not over) ends at once, without motion.
+- **A sheet hides what the page does with its fields,** so as it closes the page is asked whether one has the
+  keys, and nothing goes away until it answers. No answer within 1 s, or keys in a frame: what it said last holds,
+  and it is asked again after 2 s, 4 s and so on, as a page that was only busy would keep the bars for good.
+- **The certificate warning belongs to the tab on screen** (2026-12-26): where the bars are away, one for a tab behind it
+  or under a sheet is not asked, and the load does not go on. The address that comes back would be another page's.
+- **Find stays, and `<select>` is no field:** Find has its own bar and its own keys, and picking from a list
+  types nothing.
+- **What needs the bars is an aside, not an end** (2026-12-24 for a field, a question and the reader; 2026-12-26 for all of
+  it): the person chose the page alone, and typing one word or a page that failed did not change that. No paper on the
+  way: it marks a choice of theirs, and this is Plain stepping aside. Anyone who touches the bars over a page wants them, so
+  they stay. On Start, a failed page and in Plain's own screens they are the only way on, and touching them says nothing.
+- **The limits against flicker only wait, they never end it** (2026-12-26). A page that took the keys three times in half a
+  minute, or that never came to rest within 10 s, used to keep the bars for good, which nobody could explain.
+- **A fold keeps the page alone** (2026-12-24). The person chose the page, not the screen it was on. The new
+  screen's bar is held away from its first layout, and comes back as that screen's own. A fold in the middle
+  of a motion lands it, takes back a push, and leaves a field, a question or the reader with the new bars.
+  iOS announces a keyboard of no height on a fold when the page has a real keyboard's keys: that alone is no
+  field in use, since a field says for itself when it takes them. The other way round a fold takes the
+  keyboard away from a field that keeps the keys, so the page is asked once the new size has settled, and
+  again when the keyboard goes late or another document comes first.
+  The closed Duo's column is remembered on the device by the window's size (`FramelessColumns`): while Plain
+  holds the vertical bar off, the system does not say that the new screen has one, and it popped in on the way back.
+  The very first time nothing is known of it: it still pops in, and a picture of the page stays over the page until
+  its lines are back in place, 0.4 s at most. Where no column comes within a second, the page is left where it is.
+- **The hint is learned by reading it.** An early tap on the edge, before the hint had come, used to count as
+  knowing the way for good. Now the hint must have been up for 2 s first, and it comes as the frame leaves
+  the screen, not once everything rests.
+- **No picture of a page outlives its tab.** The motion's pictures go before another tab or mode shows, and
+  none is made under the private shield.
+- **Update intro and Help.** The owner ordered the intro (2026-12-23) and approved every word
+  (2026-12-24): `frameless-2026-12`, sequence 4, one slide. It shows the push. It waits while VoiceOver or
+  Switch Control runs, where nothing hides the controls.
+
+## Frameless: the frame opens (2026-12-24, frameless-motion)
+
+- **The idea.** The page is a picture in a paper frame. Going frameless, the frame's four sides fold
+  outward on hinges at the window's edges and are gone; on the way back they fold in and the bars
+  settle. The sides slide in from the window's edges as the finger goes down, already lifting, and on the
+  way back they slide out again: a movement at both ends, never a fade or a pop. They are 10 to 12 pt
+  wide on a phone and at most 16 elsewhere, inside a page's margin. The page itself never moves, scales or becomes a picture, and takes touches throughout.
+- **One number drives it,** 0 for the bars and 1 for frameless: the paper, the bars and the taps read
+  it, so it can be dragged, interrupted and turned round from where it is drawn.
+- **Metal, not Core Animation.** Stiff paper gives a little along its length before it turns. Flat
+  layers would crack at the corners; one small grid of points bends. It is built from the parts the
+  Passport card uses (`PaperMetal`), under the one light (`PaperLight`), where flat paper is exactly the app's
+  flat paper color, with the app's own grain laid on the sheet.
+- **Its own thread.** The renderer and the main thread's `SpringDriver` each work out the same spring,
+  so a busy main thread delays the bars, not the paper.
+- **Nothing at rest.** The view is hidden and empty: no layer, thread or display link. The paper is made
+  off the main thread when the icon shows (`prepare`) and given back when it leaves (`discard`). Ending it
+  waits for nobody: the render thread cleans up after itself.
+- **Not ready is no wait.** A tap before the paper is made, or while another paper figure is on screen
+  (`PaperStage`: one at a time; the launch splash and the start screen's moving paper count too),
+  moves the bars alone, with one tap felt.
+- **One fallback:** `Motion.playsPaper`. Reduce Motion, Low Power Mode or a hot phone gets the 0.2 s
+  crossfade and one tap.
+- **A change on every frame.** In the simulator the paper's display link falls silent when nothing else
+  on screen changes, so each frame of a move also changes the layer's opacity by a thousandth.
+- **Dark paper stays paper.** Under light, night's and Pine's sheets brighten in their own hue; going to
+  white made them look like plastic. Their grain shows three times as strongly, and the cut edge is lit.
+- **No pipeline archive.** On the test iPhone the paper takes 379 ms to make the first time after an
+  install, 319 of it compiling the shader's text, and 43 ms or less later. An archive holds pipelines (29 ms
+  of it), not that compile. Shaders compiled at build time would save it.
+- **On the test iPhone (120 Hz, 2026-12-24, optimized Debug):** the first way in after a cold start showed 51
+  frames, none late; the tap's work on the main thread was 0.4 to 0.6 ms, then 0.2. The bars alone and the
+  bars with the paper were the same on the main thread. The way back missed two single frames with two
+  drawables; it now has three, not yet measured on the phone.
+- **The closed Duo's column slides in a picture.** The system only switches its vertical bar on or off, and
+  the page takes its new width in one step. So a picture of the column moves on the frame's progress, and
+  the page as it was lies over the page until its lines are at their place in the new width, 0.4 s at
+  most, then crossfades (`FramelessCovers`). A touch, a fold, leaving the app, another tab or mode, or the
+  private shield takes the pictures away at once.
+- **The underside is barely seen.** A side hinged at the window's edge is edge-on, off the screen, before
+  its back faces the eye.
+- **Not proven:** how the taps feel, and the Duo's own screen at 120 Hz.
+- Tests: `FrameFoldTests`.
+
 ## What is picked opens before it is sent (2026-12-23, media-send-feel, part C)
 
 The owner: "there should be a way to view the videos once I've picked them and haven't sent yet,
@@ -21719,6 +21842,16 @@ default-browser offer when Plain is the default".
   | iPhone 17, turned and back | 620 | 1 |
   | iPad Pro 13, turned and back | 280 | 1 |
 
+- **Frameless keeps its own.** Hiding the controls, and bringing them back, can widen or narrow the page
+  too, where they have a column. There the lines keep their height on the screen, not their distance
+  under the page's top edge, which moves with the controls: `WebViewPool.keepReadingPlace` does that one,
+  and the hold does not start. A fold, a turn or a resize that comes meanwhile takes over with the hold.
+  It keeps the same letter as the hold (`ContentModeScripts.lineSource`). It kept the share of the
+  paragraph before, up to 35 points off on the Duo's outer screen; that is left for a page zoomed in,
+  or one that has replaced the text meanwhile.
+- **The bar can go first.** A closing Duo can lose its top bar a moment before the window has its new size.
+  The insets that follow move the page's top edge (0 to 82 points while frameless), so the shell tells the
+  pool of a top bar that comes or goes too (`notePaneSizes`), and the line is read before that.
 - **Left alone:** a page at its top, moving, under a finger, zoomed in, being typed in, or with scroll
   snapping. A touch, a wheel or a key ends it. So does a page that scrolls itself in its own resize
   handler; one that does so later, within the 0.25 s, is overruled.

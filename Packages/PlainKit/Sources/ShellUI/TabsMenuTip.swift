@@ -105,6 +105,8 @@ final class TabsTipPresenter {
     func showIfPossible(in browser: BrowserViewController) {
         guard wantsToShow, popover == nil, browser.presentedViewController == nil, !browser.isShowingGallery,
               !browser.isEditingAddress, browser.rules.tabsSlot == .tabs, browser.view.window != nil,
+              // Never at a Tabs that frameless holds off the screen.
+              !browser.framelessUI.ownsChrome,
               // Never at a Tabs that rests beside Messages.
               !browser.rules.barRestsForMessages,
               // The phone bar's grabber has no button to point at, and the tip's words would be

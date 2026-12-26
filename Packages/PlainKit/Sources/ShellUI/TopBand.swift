@@ -13,7 +13,7 @@ import UIKit
 /// It moves by transform and alpha only: the glass rises from the expanded chrome's bottom to the
 /// collapsed band's (`TopChromeGeometry.bandTranslation`), and the host fades in on the status row
 /// as the pill's text shrinks into it. A tap on the collapsed band brings the bar back
-/// (`onTap`); expanded, the band takes the taps between the controls so they never reach the page
+/// (`onTap`), a push up hides it all (`TabSwipe`); expanded, the band takes the taps between the controls so they never reach the page
 /// under the glass. Taps below the glass's current bottom go to the page.
 final class TopBand: UIView {
     /// Looked up once: the band sets them while a page scrolls.

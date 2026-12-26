@@ -24,6 +24,8 @@ final class TopBarLayout {
     /// far from the hand: it sits over the keyboard, never lower than above the resting pill, so
     /// nothing moves as the search closes under it. Made on first need, as `toastLow`.
     var toastOverRestingPill: NSLayoutConstraint?
+    /// A toast that hangs under a top bar. Made on first need.
+    var toastUnderBar: NSLayoutConstraint?
     /// Where the Page Appearance card centers (it belongs to no button; the toast is always on
     /// the lane): the pill over the bottom row, the chrome's lane under a top bar. There the
     /// pill stands left of the middle, between unequal buttons and beside the status items, and
@@ -128,6 +130,8 @@ final class TopBarLayout {
     /// The pages' obscured top as last set: the band's visible bottom
     /// (`TopChromeGeometry.pageObscuredTop`); nil before the band was first placed.
     var pageObscuredTop: CGFloat?
+    /// How far frameless has taken the bar off the top, 0 in place to 1 gone (`+Frameless`).
+    var away: CGFloat = 0
     /// The status items were asked back and their region may not have returned yet: the bar
     /// keeps the latched corner and does not hide them again until it has (`endStatusRestore`).
     var statusRestoring = false
@@ -416,6 +420,7 @@ extension BrowserViewController {
         // Hidden with the collapse, the status items report no region: the bar keeps the corner
         // it was laid out with until they show again (`updateStatusItems`).
         if duo.top.statusItemsHidden || duo.top.statusRestoring, let latch = duo.top.statusLatch { return latch.corner }
+        if framelessUI.safeTop != nil { return framelessUI.statusCorner }
         #if DEBUG
         // Captures on the simulator, whose status bar spans the width: the device's corner.
         if let forced = Self.debugStatusCorner {
@@ -664,9 +669,22 @@ extension BrowserViewController {
         centerToast()
         let top = duo.top
         guard top.isPillOnTop, let rest = top.toastLowRest else { return }
+        if tabsUI.toast.hangsUnderBar {
+            let under = top.toastUnderBar ?? tabsUI.toast.topAnchor.constraint(equalTo: view.topAnchor)
+            top.toastUnderBar = under
+            Self.set(under, topBarBottom + Spacing.s)
+            NSLayoutConstraint.deactivate([rest, top.toastLow].compactMap { $0 })
+            under.isActive = true
+            return
+        }
+        top.toastUnderBar?.isActive = false
+        // Clear of the strip that brings the bars back, which is taller than a low safe area.
+        let strip = framelessUI.ownsChrome ? max(0, CGFloat(FixedChoices.framelessEdgeHeight) - view.safeAreaInsets.bottom) : 0
+        Self.set(rest, -Spacing.s - strip)
         let overKeyboard = tabsUI.toast.isShowing && autoFillUI.shown == nil
         if overKeyboard {
             let low = lowToastOverKeyboard()
+            Self.set(low, -Spacing.s - strip)
             guard !low.isActive || rest.isActive else { return }
             NSLayoutConstraint.deactivate([rest])
             NSLayoutConstraint.activate([low])
@@ -676,6 +694,15 @@ extension BrowserViewController {
             if let low { NSLayoutConstraint.deactivate([low]) }
             NSLayoutConstraint.activate([rest])
         }
+    }
+
+    /// Where a top bar ends as it is drawn: its row, its glass and the tab strip.
+    private var topBarBottom: CGFloat {
+        let band = duo.top.band, strip = duo.strip?.view
+        return max(
+            pill.frame.maxY, duo.top.isBarOnTop ? buttonBar.frame.maxY : 0, band.isHidden ? 0 : band.frame.minY + band.glass.frame.maxY,
+            strip.map { $0.isHidden || $0.alpha < 0.01 ? 0 : $0.convert($0.bounds, to: view).maxY } ?? 0
+        )
     }
 
     /// Puts the pill and the buttons in the top bar, or gives them back to the bottom row. The
@@ -690,7 +717,7 @@ extension BrowserViewController {
                 NSLayoutConstraint.activate(top.pill + [top.overlayOnLane])
                 placeLowToast()
             } else {
-                NSLayoutConstraint.deactivate(top.pill + [top.overlayOnLane, top.toastLowRest, top.toastLow].compactMap { $0 })
+                NSLayoutConstraint.deactivate(top.pill + [top.overlayOnLane, top.toastLowRest, top.toastLow, top.toastUnderBar].compactMap { $0 })
                 NSLayoutConstraint.activate([top.toastOverPill, top.overlayOnPill])
             }
             top.pillHeight.constant = pillOnTop ? TopChromeGeometry.rowHeight : ChromeGeometry.pillHeight
@@ -735,6 +762,8 @@ extension BrowserViewController {
     func applyTopBarCollapse(_ progress: CGFloat, geometry: TopChromeGeometry) {
         let editing = isEditingAddress
         let reading = min(progress, ChromeRest.pill.progress)
+        // Frameless takes the row up with the band (`applyTopBand`).
+        let lift = geometry.pageObscuredTop(reading: reading, strip: duo.top.stripProgress) * duo.top.away
         if editing {
             // The sheet owns the band; when it closes the push starts fresh from what is drawn.
             duo.top.pushReading = nil
@@ -745,7 +774,7 @@ extension BrowserViewController {
             pill.setCollapse(0)
         } else {
             let move = geometry.pillTransform(progress: reading)
-            pill.transform = CGAffineTransform(translationX: 0, y: move.translationY).scaledBy(x: move.scale, y: move.scale)
+            pill.transform = CGAffineTransform(translationX: 0, y: move.translationY - lift).scaledBy(x: move.scale, y: move.scale)
             pill.isCompact = progress > 0
             // The slim band shows the host alone: Reload fades out with the pill.
             pill.setCollapse(reading)
@@ -762,6 +791,7 @@ extension BrowserViewController {
         // The buttons ride with the pill: its rise, and its shrink about its center.
         let pillOffset = CGPoint(x: pill.center.x - buttonBar.center.x, y: pill.center.y - buttonBar.center.y)
         buttonBar.transform = geometry.buttonsTransform(progress: reading, pillOffset: pillOffset)
+            .concatenating(CGAffineTransform(translationX: 0, y: -lift))
         if !editing { buttonBar.alpha = TopChromeGeometry.buttonsAlpha(progress: reading) }
         updateStatusItems(reading: editing ? 0 : reading, geometry: geometry)
     }
@@ -798,7 +828,38 @@ extension BrowserViewController {
     /// Moves the pages on screen that no finger holds down by `growth`, the band's growth over
     /// them this frame, never past their tops (`TopChromeGeometry.pushedOffset`).
     private func pushPages(by growth: CGFloat) {
-        guard growth > 0.01 else { return }
+        // Coming back from frameless the bar covers the page like a menu would: the lines being
+        // read stay (`pushPageTop` has a page at its top).
+        guard growth > 0.01, !framelessUI.ownsChrome else { return }
+        movePages(down: growth)
+    }
+
+    /// Frameless comes or goes with the page at its top: it moves with the band, so its first lines
+    /// end under the bar and not behind it, or at the screen's top. `growth` is the band's this frame.
+    private func pushPageTop(by growth: CGFloat) {
+        guard framelessUI.movesPageTop, !framelessUI.placesPageTop else { return }
+        if growth > 0.01 {
+            // The scroll view rounds every step to a pixel, and the steps would end a point short: a page right
+            // under the band goes to where the band ends.
+            let last = duo.top.pageObscuredTop ?? 0
+            guard let page = pageScrollView, abs(page.contentOffset.y + last) <= 1 else { return movePages(down: growth) }
+            return movePages(down: page.contentOffset.y + last + growth)
+        }
+        guard growth < -0.01, framelessUI.isOn, let page = pageScrollView, !page.isTracking else { return }
+        duo.top.isPushingPages = true
+        defer { duo.top.isPushingPages = false }
+        page.contentOffset.y = max(page.contentOffset.y, min(0, page.contentOffset.y - growth))
+    }
+
+    /// The same after a push, which had moved the band alone: the page goes all of its way with the paper.
+    func placePageTop(at y: CGFloat) {
+        guard let page = pageScrollView, !page.isTracking, page.contentOffset.y < y else { return }
+        duo.top.isPushingPages = true
+        defer { duo.top.isPushingPages = false }
+        page.contentOffset.y = y
+    }
+
+    private func movePages(down growth: CGFloat) {
         let top = duo.top
         // The move is the bar's, not the page's: `keepPageTopUnderBar` leaves it alone even where
         // it lands on WebKit's top.
@@ -889,7 +950,7 @@ extension BrowserViewController {
     var layoutSafeTop: CGFloat {
         let top = duo.top
         if top.statusItemsHidden || top.statusRestoring, let latch = top.statusLatch { return latch.safeTop }
-        return view.safeAreaInsets.top
+        return framelessUI.safeTop ?? view.safeAreaInsets.top
     }
 
     /// The band and the strip for the bar's collapse (`reading`, 0 to 1) and the strip's share
@@ -902,14 +963,15 @@ extension BrowserViewController {
     /// the latch is left as it is.
     private func applyTopBand(_ geometry: TopChromeGeometry, reading: CGFloat, reveal: CGFloat, editing: Bool = false) {
         let top = duo.top
-        top.stripReveal = reveal
+        let holdsStrip = !editing && holdsStripForPush
+        if !holdsStrip { top.stripReveal = reveal }
         // Under Reduce Motion nothing slides with the finger: the band's strip part and the strip
         // follow the bar's resting state, which changes inside the bar's crossfade.
         let driver = Motion.prefersCrossfade && !editing ? min(chromeRestProgress, ChromeRest.pill.progress) : reading
         // Without a strip there is nothing to tuck: the page's scroll view is not asked.
         let pageAlone = duo.strip != nil && isPageAloneUnderExpandedBar
-        var strip = editing ? 0 : top.tuck.update(collapse: driver, reveal: reveal, pageAlone: pageAlone)
-        if Motion.prefersCrossfade, !editing {
+        var strip = editing ? 0 : holdsStrip ? top.stripProgress : top.tuck.update(collapse: driver, reveal: reveal, pageAlone: pageAlone)
+        if Motion.prefersCrossfade, !editing, !holdsStrip {
             // Nothing slides: a latched strip following the page's top is out or tucked, and
             // the change crossfades (the bar's own changes already run inside its crossfade).
             strip = strip >= 0.5 ? 1 : 0
@@ -929,14 +991,21 @@ extension BrowserViewController {
         // Last, once the band and the strip are placed: a change of a page's obscured top can
         // lay the view out at once, and a pass that comes back here must find this one finished,
         // or this one's tail would undo it (the strip left hidden with its progress at 0).
-        defer { followBandWithPages(geometry.pageObscuredTop(reading: driver, strip: strip), geometry: geometry) }
+        let bandBottom = geometry.pageObscuredTop(reading: driver, strip: strip)
+        // Frameless takes the band, the host and the strip off the top as one piece.
+        let lift = bandBottom * top.away
+        let bandLift = lift + CGFloat(FixedChoices.framelessBandClearance) * top.away
+        defer {
+            pushPageTop(by: bandBottom - lift - (top.pageObscuredTop ?? 0))
+            followBandWithPages(bandBottom - lift, geometry: geometry)
+        }
         top.band.apply(
-            progress: reading, translation: geometry.bandTranslation(reading: driver, strip: strip),
-            pillSize: pill.drawnSize, pillCenterOffset: pillCenter - geometry.hostCenterY,
+            progress: reading, translation: geometry.bandTranslation(reading: driver, strip: strip) - bandLift,
+            pillSize: pill.drawnSize, pillCenterOffset: pillCenter - geometry.hostCenterY - bandLift,
             pillText: (CGPoint(x: text.offset.x * pillMove.scale, y: text.offset.y * pillMove.scale), text.fontSize)
         )
         guard let stripView = duo.strip?.view else { return }
-        stripView.transform = CGAffineTransform(translationX: 0, y: geometry.stripTranslation(reading: driver, strip: strip))
+        stripView.transform = CGAffineTransform(translationX: 0, y: geometry.stripTranslation(reading: driver, strip: strip) - lift)
         let visible = geometry.stripVisibleFraction(reading: driver, strip: strip)
         // All of it under the line: hidden, so its glass, plates and fade draw nothing.
         if let well = top.stripWell, well.isHidden != (visible <= 0) { well.isHidden = visible <= 0 }
@@ -971,6 +1040,9 @@ extension BrowserViewController {
 
     /// The bar and the strip back together: the reader asked for the chrome.
     func revealWholeBar(_ reason: ChromeRevealReason) {
+        // A post that opens asks for the bar too: nobody used it.
+        if reason != .postViewer { framelessControlsUsed() }
+        cancelFramelessPush()
         releaseStripTuck()
         revealChrome(reason)
     }
@@ -997,6 +1069,25 @@ extension BrowserViewController {
             if let well = top.stripWell { Motion.crossfade(well, changes: apply) } else { apply() }
             return
         }
+        springStripOut(from: from)
+    }
+
+    /// A push is over (`holdsStripForPush`): the strip goes to where the page has it by now, out in its own
+    /// spring. Mostly it is there already.
+    func settleStripAfterPush() {
+        let top = duo.top
+        guard duo.strip != nil, !isEditingAddress, !holdsStripForPush, let geometry = duo.topGeometry else { return }
+        let from = top.stripProgress
+        var tuck = top.tuck
+        let place = tuck.update(
+            collapse: min(collapseProgress, ChromeRest.pill.progress), reveal: currentStripReveal(geometry), pageAlone: isPageAloneUnderExpandedBar
+        )
+        guard place < from - 0.001, !Motion.prefersCrossfade else { return redrawTopBand() }
+        springStripOut(from: from)
+    }
+
+    private func springStripOut(from: CGFloat) {
+        let top = duo.top
         // The spring runs the strip's own progress: a release during one already running from
         // where the strip is keeps its velocity.
         let driver = top.stripReleaseDriver
@@ -1158,6 +1249,8 @@ extension BrowserViewController {
     /// a split, so the lower of the two: a pane mid-page keeps the strip off its fixed header.
     func currentStripReveal(_ geometry: TopChromeGeometry) -> CGFloat {
         guard geometry.stripHeight > 0 else { return 1 }
+        // Coming back from frameless a page at its top moves down with the band, so the strip can't wait for it.
+        if framelessUI.phase == .leaving, framelessUI.movesPageTop { return 1 }
         var reveal = pageScrollView.map { stripReveal(geometry, for: $0) } ?? 1
         let panes = session.tabs.panes
         // A second pane under the side pane is off screen: its scroll position hides nothing.
@@ -1194,7 +1287,7 @@ extension BrowserViewController {
     /// reader): the strip follows the pages' tops in and out, frame by frame (transform and alpha
     /// only), whatever the bar's state. Left alone while the search sheet holds the bar.
     func topBarPageDidScroll(_ geometry: TopChromeGeometry) {
-        guard geometry.stripHeight > 0, duo.strip != nil, !isEditingAddress, !sheetUI.isLaidOutOpen else { return }
+        guard geometry.stripHeight > 0, duo.strip != nil, !isEditingAddress, !sheetUI.isLaidOutOpen, !holdsStripForPush else { return }
         let reveal = currentStripReveal(geometry)
         guard abs(reveal - duo.top.stripReveal) > 0.001 else { return }
         applyTopBand(geometry, reading: min(collapseProgress, ChromeRest.pill.progress), reveal: reveal)
@@ -1211,10 +1304,10 @@ extension BrowserViewController {
         if let tab = currentTab { applyTopBarInsets(geometry, to: tab) }
         let insets = topBarInsets(geometry)
         engineUI.reader.setInsets(obscured: insets.obscured, minimumViewport: insets.minimum, maximumViewport: insets.maximum)
-        setPageTopStart(geometry.expandedInset, for: engineUI.reader.webView?.scrollView)
+        setPageTopStart(pageTopStart(geometry), leavesSafeArea: true, for: engineUI.reader.webView?.scrollView)
         engineUI.reader.webView?.scrollView.showStatusEdgeEffect(false)
         engineUI.reader.webView?.scrollView.followObscuredBottom(pageBottomInset)
-        duo.top.pullIndicatorTop.constant = geometry.expandedInset + Spacing.s
+        duo.top.pullIndicatorTop.constant = pageTopStart(geometry) + Spacing.s
         for slot in self.panes.slots { slot.setRingTopInset(geometry.expandedInset) }
         // A split's other pane follows a change of the bar's height (the strip coming or going).
         let panes = session.tabs.panes
@@ -1231,7 +1324,7 @@ extension BrowserViewController {
         let insets = topBarInsets(geometry)
         session.pool.setInsets(for: tab, obscured: insets.obscured, minimumViewport: insets.minimum, maximumViewport: insets.maximum)
         let scrollView = session.pool.scrollView(for: tab)
-        setPageTopStart(geometry.expandedInset, for: scrollView)
+        setPageTopStart(pageTopStart(geometry), leavesSafeArea: true, for: scrollView)
         scrollView?.showStatusEdgeEffect(false)
         // Nothing of Plain's rests at the bottom; the page and its fixed footers stop above the home indicator.
         scrollView?.followObscuredBottom(pageBottomInset)
@@ -1239,7 +1332,7 @@ extension BrowserViewController {
 
     private func topBarInsets(_ geometry: TopChromeGeometry) -> (obscured: UIEdgeInsets, minimum: UIEdgeInsets, maximum: UIEdgeInsets) {
         (UIEdgeInsets(top: pageObscuredTop(geometry), left: 0, bottom: pageBottomInset, right: 0),
-         UIEdgeInsets(top: geometry.obscuredInset, left: 0, bottom: pageBottomInset, right: 0),
+         UIEdgeInsets(top: framelessUI.insetsEdge ? 0 : geometry.obscuredInset, left: 0, bottom: pageBottomInset, right: 0),
          UIEdgeInsets(top: geometry.maximumViewportInset, left: 0, bottom: pageBottomInset, right: 0))
     }
 
@@ -1256,8 +1349,12 @@ extension BrowserViewController {
         }
         let reading = min(collapseProgress, ChromeRest.pill.progress)
         let driver = Motion.prefersCrossfade ? min(chromeRestProgress, ChromeRest.pill.progress) : reading
-        return geometry.pageObscuredTop(reading: driver, strip: duo.top.stripProgress)
+        return geometry.pageObscuredTop(reading: driver, strip: duo.top.stripProgress) * (1 - duo.top.away)
     }
+
+    /// Where a page's top rests under a top bar: below the whole bar, or at the screen's top while
+    /// frameless.
+    private func pageTopStart(_ geometry: TopChromeGeometry) -> CGFloat { framelessUI.insetsEdge ? 0 : geometry.expandedInset }
 
     /// Where a page's top rests: under the expanded top bar, so its first lines show below it and
     /// slide under it as the page scrolls. `obscuredContentInsets` alone leaves the scroll range
@@ -1270,20 +1367,31 @@ extension BrowserViewController {
     /// scroll view leaves the safe area out of its insets (it would push the page under the whole
     /// zone, 81 pt on the Duo's inner screen, below the row that sits in it): the inset is
     /// measured from the top edge, and the bottom follows `pageBottomInset`.
-    func setPageTopStart(_ inset: CGFloat, for scrollView: UIScrollView?) {
+    func setPageTopStart(_ inset: CGFloat, leavesSafeArea: Bool = false, for scrollView: UIScrollView?) {
         guard let scrollView else { return }
-        let behavior: UIScrollView.ContentInsetAdjustmentBehavior = inset > 0 ? .never : .automatic
+        let behavior: UIScrollView.ContentInsetAdjustmentBehavior = leavesSafeArea ? .never : .automatic
         guard scrollView.contentInset.top != inset || scrollView.contentInsetAdjustmentBehavior != behavior else { return }
-        let wasAtTop = scrollView.contentOffset.y <= -scrollView.adjustedContentInset.top + 0.5
+        let start = scrollView.adjustedContentInset.top
+        let offset = scrollView.contentOffset.y
+        let wasAtTop = offset <= -start + 0.5
         scrollView.contentInsetAdjustmentBehavior = behavior
         scrollView.contentInset.top = inset
         scrollView.verticalScrollIndicatorInsets.top = inset
-        if wasAtTop { scrollView.contentOffset.y = -scrollView.adjustedContentInset.top }
+        // Only who keeps the top clear changed: the page stays where it is.
+        if abs(scrollView.adjustedContentInset.top - start) < 0.01 {
+            if scrollView.contentOffset.y != offset { scrollView.contentOffset.y = offset }
+            return
+        }
+        // Coming back from frameless the page's top moves with the bar instead (`pushPageTop`).
+        if wasAtTop, !framelessUI.ownsChrome { scrollView.contentOffset.y = -scrollView.adjustedContentInset.top }
     }
 
     /// Under a top bar nothing of Plain's rests at the bottom: the page's end stops above the home
     /// indicator (the scroll view leaves the safe area out, `setPageTopStart`).
-    var pageBottomInset: CGFloat { view.safeAreaInsets.bottom }
+    /// While frameless it stops above the strip that brings the bars back.
+    var pageBottomInset: CGFloat {
+        max(view.safeAreaInsets.bottom, framelessUI.insetsEdge ? CGFloat(FixedChoices.framelessEdgeHeight) : 0)
+    }
 
     // MARK: The tab list's tab count
 

@@ -40,6 +40,9 @@ public enum Glyph: String, CaseIterable, Sendable {
     /// Pop-ups: a window a page opens over itself (the notice's Allow Pop-ups, Site Settings).
     case popups = "rectangle.on.rectangle.angled"
 
+    /// Frameless: the page alone on screen. Its four corner brackets are the icon's flight too.
+    case frameless = "viewfinder"
+
     // MARK: Actions on a message, a link or a page (menus, swipes, buttons)
 
     case reply = "arrowshape.turn.up.left"

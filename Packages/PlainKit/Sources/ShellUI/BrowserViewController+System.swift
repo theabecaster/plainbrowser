@@ -68,10 +68,12 @@ extension BrowserViewController {
         runWaitingForClearScreen()
     }
 
+    /// A sheet, menu or alert is over the browser, or on its way out.
+    var isUnderPresentation: Bool { (navigationController ?? self).presentedViewController != nil }
+
     /// `clearScreen` for a browser that runs commands already: with nothing over it, `act` runs now.
     private func whenClear(_ act: @escaping () -> Void) {
-        let isCovered = (navigationController ?? self).presentedViewController != nil
-        if isCovered || !waitingForClearScreen.isEmpty { clearScreen(then: act) } else { act() }
+        if isUnderPresentation || !waitingForClearScreen.isEmpty { clearScreen(then: act) } else { act() }
     }
 
     /// Runs `act` now, or after the commands that still wait for a sheet to close: a page asked for

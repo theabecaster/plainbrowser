@@ -77,6 +77,7 @@ More menu › Chip: Send		sends this page to friends in a Plain chat	on any page
 More menu › Chip: Comments		opens this site's public comments	on a loaded page or in Reader, when the site can have a thread; never in a private tab (by design); not while loading, on a failed page, local or IP addresses	
 More menu › Row: Listen to Page		reads the article aloud; while it reads, this row holds its controls	on a loaded article Plain can read, and in Reader, private tabs too; not while loading, on a PDF, an error page or the start screen	4. The page sheet | Listen to Page#30316fdc
 More menu › Row: Site Settings		opens what Plain remembers for this site: zoom, blocking, appearance and more	on a web page, a failed one too; not in Reader or on the start screen	4. The page sheet | Zoom#1a36e745; 4. The page sheet | Desktop Site#1bfa1778
+More menu › Row: Hide Controls		leaves only the page on screen; a tap on the bottom edge brings the controls back	on a web page that finished loading; not on the start screen or a failed page, in Reader, Find or Post View, with a split or the side pane, or while VoiceOver or Switch Control is on	4. The page sheet | Hide Controls#49464ee9
 More menu › Row: Save PDF to Files		saves this PDF to the Files app	on a PDF that finished loading; not in Reader	4. The page sheet | Save PDF to Files#e7e1f427
 More menu › Row: Leave Private		goes back to your regular tabs; private tabs stay in the tab switcher	on every private tab, its start screen too; never on a regular tab (by design)	4. The page sheet | Leave Private#365272dd
 More menu › Row: Downloads		opens the list of files you downloaded	while the list has a download running, or a finished one whose file is still in Files	4. The page sheet | Downloads#228604db
@@ -183,7 +184,6 @@ Settings › About		shows Plain's version and its links	always, in Settings
 Settings › About: Share Plain		shares a link to get Plain	always, in About	Add Friends | Share Plain#20acf62f
 Settings › About: links		open Plain's source code, privacy policy, terms and support pages	always, in About	
 Settings › About: Intro Music credits		lists the credits for the music in Plain's welcome	always, in About	
-Settings › About: Show Update Intro		replays this version's what's-new screen	in About only in Plain Dev, when this version has a what's-new screen; never in the app people install (by design)	
 AutoFill › Card bar over the keyboard	Fill	fills your saved card after Face ID, Touch ID or your passcode	on a card field of a secure page when a card is saved and the iPhone has a passcode; never on plain http pages or the security code field	
 AutoFill › Card bar over the keyboard	Scan Card|Add Card	adds your first card so it can fill next time	on a card field with no card saved, in a regular tab; Add Card where the camera can't read cards; never in a private tab (by design) or with no passcode	
 AutoFill › Save prompt		offers to keep an address or card you typed by hand, for next time	once, after you send a form you filled by hand with new details, in a regular tab; never in private tabs (by design), for what Plain filled, or after three ignored offers	

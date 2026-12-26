@@ -44,6 +44,8 @@ struct ChromeGeometry: Equatable {
     var safeBottom: CGFloat
     /// Whether the bottom button bar shows under the pill (iPhones without a vertical bar).
     var hasButtonBar: Bool
+    /// The bottom strip that brings the bars back while frameless; 0 otherwise.
+    var framelessEdge: CGFloat = 0
 
     static let pillHeight: CGFloat = 48
     static let barHeight: CGFloat = 48
@@ -89,7 +91,10 @@ struct ChromeGeometry: Equatable {
     /// The top of the strip a hidden bar leaves along the bottom edge: the home-indicator zone,
     /// where a tap brings the bar back. The page scrolls under it, and the page's inset covers
     /// only it, so a fixed footer rests just above the indicator.
-    var hiddenTop: CGFloat { viewHeight - max(safeBottom, Self.revealEdgeMinimum) }
+    var hiddenTop: CGFloat { viewHeight - max(safeBottom, Self.revealEdgeMinimum, framelessEdge) }
+
+    /// How far the small pill sinks to be off the screen.
+    var pillSink: CGFloat { viewHeight - collapsedTop + Self.hiddenClearance }
 
     /// The pill's vertical translation and scale at collapse `progress` (0 expanded, 1 the pill,
     /// 2 hidden), for a transform about its center. Past 1 it sinks below the bottom edge.
@@ -98,7 +103,7 @@ struct ChromeGeometry: Equatable {
         let scale = 1 - (1 - Self.compactScale) * p
         let bottom = pillRestBottom + (collapsedBottom - pillRestBottom) * p
         let restCenter = pillRestBottom - Self.pillHeight / 2
-        let sink = (viewHeight - collapsedTop + Self.hiddenClearance) * min(max(progress - 1, 0), 1)
+        let sink = pillSink * min(max(progress - 1, 0), 1)
         return (bottom - Self.pillHeight * scale / 2 - restCenter + sink, scale)
     }
 

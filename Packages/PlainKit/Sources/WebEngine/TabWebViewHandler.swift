@@ -184,6 +184,7 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
         if response.isForMainFrame, decision == .allow, let tab, let slot = pool?.slot(for: tab) {
             slot.pendingNavigationIsPDF = NavigationRules.isPDF(mimeType: response.response.mimeType)
         }
+        if response.isForMainFrame, decision == .allow, let tab { pool?.onPageArriving?(tab, false) }
         switch decision {
         case .allow: decisionHandler(.allow)
         case .download:
@@ -221,6 +222,10 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
         pool?.downloads.adopt(download, from: tab, isPrivate: isPrivate, privateSession: privateSession, in: pool)
     }
 
+    func fieldFocusChanged(_ focused: Bool) {
+        if let tab { pool?.onFieldFocus?(tab, focused) }
+    }
+
     // MARK: - Navigation progress
 
     /// The warm web view's own empty page, not the tab's (`Slot.warmUpNavigation`): its callbacks
@@ -244,6 +249,7 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         if isWarmUp(navigation) { return }
         signposter.webView(webView, didCommit: navigation)
+        if let tab { pool?.onPageArriving?(tab, true) }
         if let tab, let pool, let slot = pool.slot(for: tab) {
             // A page of the tab's is in: the warm-up page is gone, whether or not WebKit says so,
             // and the address the URL observer held back while it was (`about:blank`) is the tab's.
@@ -269,7 +275,7 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
             slot.pendingNavigationIsPDF = false
             // The old document's frames, and their media, are gone; the new one reports its own
             // dark pages state.
-            slot.clearMediaReports()
+            slot.documentIsGone()
             slot.forgetSubframes()
             slot.beginTrackerDocument(rules: pool.contentRules)
             slot.receiveDarkPagesState(.inactive)
@@ -318,7 +324,9 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
         if let tab, let pool, let slot = pool.slot(for: tab) {
             // A form sent that never committed (failed, or a download) marks no later document. The
             // late end of the load before it says nothing about the form.
-            if !slot.hasNewerNavigation(than: navigation) { slot.pendingNavigationIsFormSubmission = false }
+            if !slot.hasNewerNavigation(than: navigation) {
+                slot.pendingNavigationIsFormSubmission = false
+            }
             pool.navigationLeftProvisional(slot, navigation)
             pool.appLinkNavigationEnded(navigation, in: slot, committed: false)
             pool.contentModeDidFail(slot, navigation: navigation)
@@ -362,6 +370,7 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         guard let tab else { return }
         signposter.webViewWebContentProcessDidTerminate(webView)
+        pool?.onPageLost?(tab)
         if let pool, let slot = pool.slot(for: tab), pool.stoppedFirstPageDied(slot) { return }
         // WebKit may report no end for a navigation its process died under.
         if let slot = pool?.slot(for: tab) { pool?.navigationLeftProvisional(slot, nil) }

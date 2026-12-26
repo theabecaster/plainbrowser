@@ -185,9 +185,18 @@ bars, the top bar and the skinny bar keep the button (`tabsButton`).
   the swipe must keep one meaning.
 - **A top bar has no swipe up** (the Duo's inner screen, iPad-size windows; docs/decisions.md,
   "Duo inner screen: Safari's top bar": it would pull away from the page). Tabs, with the same
-  predicate, is the way to the switcher there. A swipe up on the top bar's pill does nothing: it
-  moves nothing, plays nothing and never opens search (the few points from the pill to the
-  screen's top edge must not pass for a tap).
+  predicate, is the way to the switcher there. It never opens search either.
+- **Pushing the address off its own edge hides the controls** (2026-12-24): down on a bottom bar, up on a
+  top bar's address. One meaning on both, though up is the switcher at the bottom. Its
+  menu equal is More's Hide Controls, and it follows the same condition (`FramelessRules.mayHide`); where
+  that says no, the page gives a few points and plays "nothing there". Past 24 pt or with a flick it goes
+  on when let go; short of that, turned back or cancelled, the bar returns (`FramelessPush`).
+- **The small pill and a top bar's slim band take that push too** (2026-12-25), on their own glass, and with their
+  tap nothing else: no sideways swipe, no swipe up, no hold. It counts from 24 pt, or from 70 % of the room between the
+  finger and the edge where that is less, never under 12 pt. Given up, the pill is the pill again and the band the band.
+- **A push has the bar and the strip for itself.** A finger on the page, a reveal, a resize or a fold takes them from
+  it. None begins while a snap moves the bar, or during a resize or a fold. With the bar hidden there is nothing to
+  push: a short scroll up brings it.
 
 ### A page covered by Messages: the bar belongs to the page (design lead, 2026-12-18; the outer screen: owner, 2026-12-22)
 
@@ -243,7 +252,7 @@ On a phone the surface hides the bar (§3): none of this applies there.
 | Pull to refresh | off | on a loaded or loading page; off on failed and crashed pages (their Try Again / Reload owns it) and in the reader | Off | Nothing to reload on Start; a second reload control next to Try Again is noise. The reloaded page comes back at its top, where the pull started (`Tab.reloadAtTop`). |
 | Bar swipe sideways | to neighbours in `list` | to neighbours in `list` | Rubber-band with no neighbour | The same gesture as on a page. An empty neighbour slides in as its start screen (its picture), and leaving an empty tab keeps it. |
 | New Tab card past the last tab | when the tab is last in `list` | when the tab is last in `list` | Not offered | New Tab always adds a tab, past an empty one too (until 2026-11-29: from a page only). It commits only while armed (80 pt, `threshold` haptic; a tick if pulled back under 70 pt) and only when the finger lets go: a touch the system cancels springs back. |
-| Collapsed pill | n/a | taps only | | It sits in the home-indicator zone. |
+| Collapsed pill | n/a | taps, and the push off its edge ("Frameless") | | It sits in the home-indicator zone. |
 
 ### New Tab: where it lands, and what closing its field does
 
@@ -320,7 +329,7 @@ docs/research/scroll-chrome.md). `ChromeCollapse` and `ControlRules.chromeMayHid
 | State | On screen | Page inset (`obscuredContentInsets.bottom`) | Gets there | Leaves |
 |---|---|---|---|---|
 | Expanded | the phone bar's one row: the pill between its capsules (Duo: pill; the system's vertical bar keeps its buttons) | the expanded chrome | the top, a reveal (below) | scrolling down: 1:1 into the pill over 56 pt |
-| Pill | the small pill in the home-indicator zone, taps only | the pill | scrolling down 56 pt; a release snaps to the nearer state, or follows a clear flick | a tap or scrolling up: 1:1 back out; reading on: hidden |
+| Pill | the small pill in the home-indicator zone: taps, and the push off its edge ("Frameless") | the pill | scrolling down 56 pt; a release snaps to the nearer state, or follows a clear flick | a tap or scrolling up: 1:1 back out; reading on: hidden |
 | Hidden | nothing; the home-indicator strip under the focused pane takes taps | the strip only (the home indicator, at least 16 pt) | 120 pt more reading past the pill (one drag, several, or a coast), or a flick whose coast will carry that far, in one motion | any reveal |
 
 **Reveal** (back to Expanded, whole): an upward drag of 24 pt (or 8 pt at 0.3 pt/ms), an upward
@@ -400,6 +409,56 @@ base URL, and that sets a boundary there"; docs/research/safari-duo-top.md).
 - Under a full-width status bar (iPad-size windows) the band runs from the top edge to under the
   row; while reading it is the status bar plus a 30 pt host row.
 
+### Frameless: the page alone (docs/research/frameless-plan.md)
+
+The way in is the push of the address off its own edge (§3), or More's **Hide Controls** at any time, once the sheet
+has gone (`FramelessRules.mayHide`): on any web page on screen, short or long, loading or not, and whatever the page
+put the focus in. It says no only where it would take away what is needed there: on Start and other pages with no web
+address, on a failed, crashed or resend page (the ways on are in the bars), with the keyboard up, while Editing, in Find
+(which has a bar on that edge), in the reader (its way out is in the bar), under any surface of Plain's over the page,
+Post View too, with an open question, a split or a side pane, or with VoiceOver or Switch Control.
+
+| Control | Shows when | Hidden when |
+|---|---|---|
+| The bars, the status items, the sidebar, the Duo's vertical bar | not frameless | frameless |
+| The lesson of the push, with its × | the whole bar and the page have been still for 1 s, on a page that scrolls by more than half a screen and may go frameless, with nothing over it, no other toast and no Dark Pages card; once in a launch, three times in all | after 5 s; at once with the bar touched or going, another page, tab or size, or anything over the page; from 2 s on with a scroll; for this launch with its ×; for good once a push has hidden the controls |
+| The hint, with its × | on each way in, as the frame leaves the screen, until it was up for 2 s and the bottom edge then brought the bars back | after that; the ×, the way out, or a scroll once it has had its time |
+| A thin load line at the top edge | a page loads while frameless | otherwise |
+
+**The lesson** (`FramelessTip`): the address dips toward its edge twice, and a line beside the bar says "Push the address
+bar down to hide controls" ("up" under a top bar). It takes no touch but on its ×: the rest is the page's. Up for less than 2 s
+it does not count, and the next still moment has it again, twice more at most in a launch. All windows share the one showing, private
+tabs too. The taught swipe up (§4.6 of docs/ui-motion.md) goes first, and the 1 s starts over after it. More's Hide Controls
+does not end it: it says nothing about knowing the push. Never with VoiceOver or Switch Control, where nothing hides the
+controls; under Reduce Motion the words come alone.
+
+**Back**: one tap on the bottom 44 pt, whatever the page does with touches; Escape on a keyboard does the same, after
+it has closed Find. A scroll, a swipe or a long press that begins there is the page's or the system's. Only the person
+ends it, and VoiceOver or Switch Control (`FramelessEnd`). A new launch begins with the bars.
+
+**It stays** (`FramelessRules.outcome`) through everything else that leaves a web page on screen: the page's top and end,
+a load, a link to another site, a redirect, Back and Forward, a link's new tab, another tab, turning the phone, folding or
+unfolding the Duo, an iPad window of another size, Find, a list of the page's to pick from, an alert or a permission
+question that names its site, and a sheet over the page (a summary, Downloads, Settings). A new size lands a running
+motion at once, takes back a push and gives the hint its time again.
+
+**The bars come for a while** (`FramelessPause`) for what needs them:
+
+- a field of the page: the keyboard is up, a finger has just put the focus there, or the device has a keyboard of its
+  own. A focus the page took by itself shows no keyboard and brings nothing;
+- a question that needs the address: one with something to type, the certificate warning (only for the tab on screen, with no sheet over it), or one that names no site.
+  The address is whole before it shows, whatever had it away, and Find closes;
+- the reader;
+- no web page: Start, a failed, crashed or resend page, and a tab a page opened that is still empty after 1 s;
+- one of Plain's screens in place of the page (the search field, All Tabs, Messages, a post), and a split or side pane.
+
+Once that is over and a page that shows something has been quiet for 0.4 s, on whatever site or tab, the bars go again:
+alone, with no paper, nothing felt, and no hint that was read before. A page that is never quiet is looked at every 2 s
+after the first 10. At the third time for a field of one page within 30 s they wait until those are over.
+They stay when the person used them meanwhile over a page that could be alone, or during a field: a touch on the bar, the
+sidebar or the Duo's vertical bar, not on a toast or a card over the page; the pointer on the slim band; in the reader, all but the touch or key that closes it. On
+Start, a failed page, in Plain's screens and beside a pane they are the only way on, and using them there says nothing.
+
 ## 4. The page sheet (More, and a long press on the pill)
 
 Order is fixed (docs/ui-reference.md, "Page sheet"; docs/decisions.md, "The page sheet,
@@ -435,7 +494,7 @@ and Site Comments ("Comments"); then the page's rows: Listen to Page on an artic
 page is read, the same row is its controls), Site Settings (Zoom, Hide Distracting Items, Desktop Site, blocking,
 cookie banners, Page Appearance captioned "Appearance" under the site's name, permissions; a
 choice closes the sheet, a zoom step keeps it open and redraws it),
-Save PDF to Files; then the window's chips (Open in Other Pane or Swap Panes and Close Pane, Side
+Hide Controls, Save PDF to Files; then the window's chips (Open in Other Pane or Swap Panes and Close Pane, Side
 Pane, Other Windows) where a wide screen has them; then Leave Private on a private tab;
 Downloads; then the places: New Tab first where the bar has no "+" (the phone bar, on a page and on Start, with no tabs too,
 `ControlRules.moreNewTab`), History, Reading List, Packages, Favorites and Settings. Where the phone bar's
@@ -452,6 +511,7 @@ holds the rows from the window's chips on.
 | Show / Hide Reader | — | — | when readerable | — | — | Hide Reader | Safari: "Show Reader (if available)". |
 | Summarize Page | — | — | when readerable, in a language the user reads, and the on-device model can run | — | — | shown (summarizes the article), same language rule | A tile with Find and Reader ("Summarize"), before Share; Translate takes that place on a foreign page. Not on a foreign page: the summary would be in the page's language, Translate Page is what helps, and a fourth item in the row would push the menu off the Duo's outer screen. Left out, never dimmed, where the model can't run (ineligible phone, Apple Intelligence off, model not ready, language not supported): it appears by itself once the model is ready. Also left out on a page whose language the model doesn't write in, even one the user reads (2026-12-02): it could only fail there; a language not known yet keeps it. A pinch in on the page at its smallest zoom does the same, on every screen (owner, 2026-12-02), wherever this item shows. A page Reader can't read has no article to summarize. Private tabs: shown; nothing is saved. Opens the summary sheet (§6, Sheets). |
 | Listen to Page | — | — | when readerable (Reader's own test: it is the article that is read) | — | — | shown (reads the article) | `ControlRules.listenToPage`. A row (`headphones`), not a tile: the tiles are full, and it is used less than Find or Reader. Reads the article aloud in the page's language (the text's own when the page says nothing or is translated), the pill's glyph showing at once. While this tab's page is read the row is its controls instead: "Listen to Page", subtitled "Playing" or "Paused", a menu with Previous Paragraph, Pause or Play, Next Paragraph, Speed and Stop Listening. Another tab's page shows Listen to Page: a tap there reads this page instead. Not while loading (the article is not all there), on PDFs, error pages or a post frame. Private tabs: shown; the lock screen says "Private Page" only. |
+| Hide Controls (row, after Site Settings) | — | — | web page, with nothing in the way (`FramelessRules.mayHide`) | — | — | — | Goes frameless once the sheet has gone. Hidden with a split or side pane, VoiceOver or Switch Control. |
 | Save PDF to Files | — | — | on a PDF | — | — | — | |
 | Translate Page / Show Original | — | Show Original while translated | Translate Page when the page's language is one the user doesn't read and the device can translate it; Show Original while translated | — | — | Translate Page on a foreign page; Show Original while translated (acts on the article and the page) | Subtitled with the pair ("French to English"), "Translating…" while the first text is on its way. The tab keeps translating its next pages in that language until Show Original. The reader follows the page's translation; its meta-line site name is never translated. One toast the first time ever a foreign page shows, then only the menu. |
 | Print, Save as PDF (share sheet) | — | — | shown (http(s) or a PDF; Save as PDF not on a PDF, which has Save PDF to Files) | — | — | shown (prints the article) | In the share sheet as Plain's own actions, wherever Share opens it (page menu, the inner screen's Share button). Nothing finished to print while loading; an error page is Plain's message, not the site's. |
@@ -679,7 +739,7 @@ feature (rarely a few), with "New in Plain" in the rings' place, and Done. The f
 | One slide | "New in Plain", the music's glyph; no Skip (the slide's own Not Now or Done is the way out) | Two exits would repeat each other |
 | Two or more slides | The rings after "New in Plain", Skip on every slide but the last | As onboarding |
 | The setup intro (`setup-2026-12`) | The setup pages this person lacks, looking as in the intro ("Setup"; no "New in Plain", no Skip); none lacked: never | Setup is not news |
-| Plain Dev or a Debug build | Settings > About has "Show Update Intro", which shows it now | A fresh install is a new user and would never see it |
+| Any build | No row, link or Help button shows one again | Once (owner, 2026-12-25) |
 
 While it is up, no tip starts (it takes the launch's tip slot) and the later default-browser
 asks stay away for the launch. A link from another app ends it at once.
@@ -1256,11 +1316,11 @@ phone bar the Tabs slot column is the grabber (§3), with the page sheet's Show 
 | Recently closed empty / not | | | | | | | | | | | Reopen Closed Tab hidden / shown (§5, §6) |
 | Downloads list empty / active / has rows | | | | | Downloads hidden / shown "1 in progress" / shown | | | | | | toast on finish |
 | Duo outer (system vertical bar) | dim when none | dim when none | per table, dim instead of hide inside Page | ✓ | ✓ | same | same | same | same | same | same |
-| Duo inner and iPad (top bar), single pane | always shown; dim when none, on Start too | always shown; dim when none, on Start too | the rest as Duo outer | | | off (no swipe up from a top bar; Tabs and the strip are at hand) | pill, sideways | | | | |
+| Duo inner and iPad (top bar), single pane | always shown; dim when none, on Start too | always shown; dim when none, on Start too | the rest as Duo outer | | | off (up from a top bar's address hides the controls; Tabs and the strip are at hand) | pill, sideways | | | | |
 | Tab Layout Above | | | | | | | | | | | the tab row shows under the top bar's controls, on its band, one tab too (D7 A, owner 2026-11-30; `FixedChoices.tabRowShowsWithOneTab`): it is part of the bar, so it never comes or goes as tabs open and close, but for the last: with no tabs there is no row and no empty band (2026-12-22). The tabs share the row's width equally down to 140 pt, then it scrolls. A split is one entry, one tab's width (owner, 2026-12-01: "the tab bar tabs should also only take one tab space on the bar on top"): both sites' icons joined side by side, then the focused half's title; "+N" counts it once |
 | Tab Layout Above, private (wide) | | | | | | | | | | | the row lists the shown mode's tabs only, on the band's Pine; no switch on it (owner, 2026-11-28: the switcher's Private \| Tabs is the mode control). A change of mode crossfades the list in place; nothing slides. A split shows one mode: a tab of the other kind takes the whole window, and the split stays one entry in its own mode's list; an empty pane beside a private page is private (its field types into a private tab). Open in Other Pane is offered only for the window's own mode. |
 | Duo split | per focused pane | | | | | | | | | | Open in Other Pane shown; Close Tab acts on the focused pane and ends the split: the page left takes the whole window, never an empty pane or an empty tab in the closed one's place (owner, 2026-11-29). Another tab chosen shows alone; the split stays one entry in the list and a tap on it brings it back. The entry has one close button while the split is on screen (strip; the sidebar's row always): Close Split, both as one close (owner, 2026-12-01; replaces each half's own button of 2026-11-30, whose per-half close stays in the menu). A tap on the entry shows the split with the half used last focused; it drags as one entry. The entry's menu: Separate Tabs, Swap Sides, Close for each half, Close Split (both as one close, one Reopen), Close N Other Tabs (keeps both halves) |
-| Side tabs, Rail or Expanded | the skinny bar: the toggle, Back, Forward, the pill | | the toggle: shows or hides the sidebar; long press for the tabs menu | | | off (no swipe up from a top bar; the sidebar is the switcher) | neighbours | when last | | | the sidebar shows in landscape and portrait from the first tab (`FixedChoices.sidebarShowsWithOneTab`, owner 2026-12-01) unless its toggle hid it; see "The sidebar" below |
+| Side tabs, Rail or Expanded | the skinny bar: the toggle, Back, Forward, the pill | | the toggle: shows or hides the sidebar; long press for the tabs menu | | | off (up from a top bar's address hides the controls; the sidebar is the switcher) | neighbours | when last | | | the sidebar shows in landscape and portrait from the first tab (`FixedChoices.sidebarShowsWithOneTab`, owner 2026-12-01) unless its toggle hid it; see "The sidebar" below |
 | Book pose | as the pane's state; pills and toasts avoid the fold | | | | | | | | | | |
 | Phone bar (every iPhone but the Duo, upright or on its side) | as Page | — / ✓: joins Back's capsule; its place waits while a finger is on the bar | as Page | —: the page sheet's New Tab chip, the tabs menu (More's long press), the card, the switcher's "+", ⌘T | ✓ (New Tab chip first, on a page and on Start; Show All Tabs beside it while the switcher has a card) | same | same | same | same | same | same |
 | Phone landscape (compact height) | the phone bar; no side tabs | | | | | | | | | | |

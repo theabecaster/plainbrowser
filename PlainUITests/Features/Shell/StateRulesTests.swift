@@ -79,7 +79,7 @@ final class StateRulesTests: XCTestCase {
 
     /// Swipes up on the bar's pill and checks that neither the switcher nor the search field
     /// came of it: the swipe with nothing to open (the start screen alone), and every swipe up on
-    /// a top bar, which has none (a short swipe to the screen's top edge must not pass for a tap).
+    /// a top bar, where it hides the controls of a page (a short swipe to the screen's top edge must not pass for a tap).
     private func swipeUpOpensNothing(_ app: XCUIApplication, _ why: String, file: StaticString = #filePath, line: UInt = #line) {
         app.buttons["addressPill"].swipeUp(velocity: .fast)
         XCTAssertFalse(app.scrollViews["tabGallery"].waitFor(timeout: 1), "no switcher: \(why)", file: file, line: line)
@@ -88,12 +88,14 @@ final class StateRulesTests: XCTestCase {
     }
 
     /// Opens the switcher from a page the way this screen's bar does: the swipe up on the pill
-    /// where the bar is at the bottom. A top bar has no swipe up ("it would pull away from the
-    /// page", docs/decisions.md), so there the swipe must open nothing and Tabs is the way in,
-    /// with the same predicate (state rules, principle 3).
+    /// where the bar is at the bottom. Up from a top bar's address hides the controls instead
+    /// (state rules, section 3): they come back by the bottom edge, and Tabs is the way in, with
+    /// the same predicate (principle 3).
     private func openSwitcherFromTheBar(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         if barIsOnTop(app) {
-            swipeUpOpensNothing(app, "a top bar has no swipe up", file: file, line: line)
+            swipeUpOpensNothing(app, "a top bar", file: file, line: line)
+            app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 1)).withOffset(CGVector(dx: 0, dy: -36)).tap()
+            XCTAssertTrue(waitUntil(timeout: 3) { app.buttons["addressPill"].isHittable }, "the bar is back", file: file, line: line)
             app.openSwitcher()
         } else {
             app.buttons["addressPill"].swipeUp(velocity: .fast)
@@ -197,7 +199,7 @@ final class StateRulesTests: XCTestCase {
         XCTAssertTrue(app.buttons["start.privateTab"].exists, "a private tab is always one tap away")
         XCTAssertFalse(app.buttons["start.reopenClosedTab"].exists, "nothing was closed")
 
-        // A swipe up on the bar bumps (a top bar has no swipe up at all); it never opens the
+        // A swipe up on the bar bumps (a top bar's too: no controls to hide here); it never opens the
         // gallery or the search field.
         swipeUpOpensNothing(app, "nothing is open")
 

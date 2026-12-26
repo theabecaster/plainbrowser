@@ -142,6 +142,10 @@ public enum Signposts {
     /// Event: a hidden or collapsed bar comes back whole. Message: what brought it back (scroll
     /// up, edge tap, status bar, page end, navigation...).
     public static let toolbarReveal: StaticString = "toolbar.reveal"
+    /// Interval: from the push let go, or More's Hide Controls, to nothing of Plain's on screen.
+    public static let framelessEnter: StaticString = "frameless.enter"
+    /// Interval: from frameless ending to the bars at rest. Message: why it ended.
+    public static let framelessLeave: StaticString = "frameless.leave"
     /// Event: the tab strip, part way under the top bar's band with the bar already out, comes the
     /// rest of the way out in its own spring (another tab shown, the reader asking for the tabs).
     public static let stripRelease: StaticString = "toolbar.stripRelease"

@@ -64,19 +64,30 @@ struct LineHoldTests {
         try #require(try await harness.evaluate("letterTop(...marked)", in: tab) as? Double)
     }
 
-    /// A fold as the shell reports it; ends once the page has the new width and the hold is over.
+    /// A fold as the shell reports it; ends once the page has the new width and has then stood still
+    /// for longer than the hold lasts (0.25 s), by the page's own frames.
     private func fold(_ harness: Harness, _ tab: Tab, to size: CGSize) async throws {
+        _ = try await harness.evaluate("""
+            window.atRest = false;
+            (() => {
+              let y = scrollY, wide = innerWidth, since = performance.now();
+              const look = () => {
+                if (scrollY !== y || innerWidth !== wide) { y = scrollY; wide = innerWidth; since = performance.now(); }
+                window.atRest = wide === \(Int(size.width)) && performance.now() - since > 400;
+                if (!window.atRest) requestAnimationFrame(look);
+              };
+              requestAnimationFrame(look);
+            })(); 1
+            """, in: tab)
         harness.pool.panesWillChange()
         harness.container.frame.size = size
         harness.container.layoutIfNeeded()
         harness.pool.panesDidChange()
-        let deadline = ContinuousClock.now + .seconds(30)
-        while try await harness.evaluate("innerWidth", in: tab) as? Int != Int(size.width) {
-            if ContinuousClock.now > deadline { throw Timeout(what: "the page \(size.width) pt wide") }
-            try await Task.sleep(for: .milliseconds(20))
+        try await waitUntilAsync("the page at rest, \(size.width) pt wide") {
+            try await harness.evaluate("atRest", in: tab) as? Bool == true
         }
-        // Past the hold's end (0.25 s): what moves the page later would show here.
-        try await Task.sleep(for: .milliseconds(900))
+        // Until then a new size belongs to the same change, and the place is not read again.
+        try await waitUntil("the end of the change") { !harness.pool.modeChecks.changeOpen }
     }
 
     private func isHeld(_ webView: WKWebView) async throws -> Bool {

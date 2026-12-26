@@ -21681,6 +21681,9 @@ default-browser offer when Plain is the default".
   snapping. A touch, a wheel or a key ends it. So does a page that scrolls itself in its own resize
   handler; one that does so later, within the 0.25 s, is overruled.
 - **No work on ordinary scrolling:** it runs only when a pane is about to change size.
+- **Known limit:** a second change that starts after the hold ends and before the first one's settle check
+  (0.45 s) moves as it did before: the place is read once per change.
+- **Safari** (same simulator, same kinds of page) moved the line by up to about 400 pt.
 - Rejected: scrolling from the app after the change. The app hears of the new layout after it is drawn,
   so the reader would see the page move twice.
 - Tests: `LineHoldTests`, `ReadingPlaceTests`.

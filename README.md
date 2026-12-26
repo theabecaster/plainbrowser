@@ -19,6 +19,8 @@ its controls small and quiet, so the page gets the screen.
 - **Ad, tracker and cookie-banner blocking** on every site, with a switch for each site.
 - **Page Appearance:** show every website dark (or light), even sites made in only one style.
   Pictures and video stay as they are.
+- **Hide Controls** while you read: only the page is left, and a tap on the bottom edge brings the
+  controls back.
 - **Reader** for clean, readable articles, plus **Find on Page**, **Translate** and **Zoom**.
 - **Summarize Page** and **Browse for Me**, written on your phone by Apple Intelligence where your
   phone supports it.

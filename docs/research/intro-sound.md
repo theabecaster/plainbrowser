@@ -313,6 +313,8 @@ A new leaf target `Soundtrack` (depends on `BrowserCore` for `FixedChoices` and 
   Listen to Page). Each says when it starts and stops; `PageAudio.began` stops the music at once,
   and the looks (below) bring it back when nobody is heard any more. The music then sets its own
   category again, whatever it was left on.
+  A muted video that pauses or ends is no sound: WebKit's answer counts only when it is newer than what the
+  page's own script last said (`WebViewPool.publishMedia`).
 
 ### Pieces
 

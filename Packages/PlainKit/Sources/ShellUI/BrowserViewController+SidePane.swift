@@ -1155,6 +1155,7 @@ extension BrowserViewController {
     var sidePaneSwipeMayBegin: Bool {
         duo.layout?.sidePaneAvailable == true && !sidePaneUI.isRequested && !isEditingAddress && !isShowingGallery
             && presentedViewController == nil && !sidePaneUI.isAnimating && !edgeSwipeGoesForward && !isMessagesSurfaceOpen
+            && !framelessUI.ownsChrome
     }
 
     /// The pane's section has a screen to go back from (a conversation over Messages' list).

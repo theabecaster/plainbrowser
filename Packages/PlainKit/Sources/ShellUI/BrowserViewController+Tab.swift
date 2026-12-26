@@ -52,6 +52,8 @@ final class EngineUIState {
     /// Checks a few times a second, while the find bar is open, whether it has closed: UIKit
     /// tells no one when the system find bar goes away (it can close without the keyboard).
     var findWatch: Task<Void, Never>?
+    /// Find was asked for and its bar is on its way in: the keyboard that comes with it is its own.
+    var isOpeningFind = false
     /// From the moment Find is asked for until it closes.
     var find: FindBar?
     #if DEBUG
@@ -146,6 +148,7 @@ extension BrowserViewController {
             return postBackToConversation(tab, cause: .user)
         }
         if isShowingReader {
+            readerClosedByHand()
             closeReader(animated: true)
         } else if tab.canGoBack {
             tab.goBack()
@@ -422,6 +425,8 @@ extension BrowserViewController {
             Signposts.signposter.emitEvent(Signposts.profileKept)
             return Haptic.nothingThere.play(in: view)
         }
+        // A picture of the page that leaves (frameless's way back) never lies over the one that comes.
+        framelessUI.dropCovers()
         if keepingSwipeQueue {
             // Handoff from a finished swipe: end any visual slide while keeping queued presses.
             tabsUI.swipe.cancelSlide(resume: false)
@@ -523,6 +528,7 @@ extension BrowserViewController {
         tab.onProgress = { [weak self, weak tab] progress in
             guard let self, let tab, tab.isLoading, tab === self.currentTab else { return }
             self.pill.progressBar.setProgress(progress)
+            self.showFramelessProgress(progress)
         }
         tab.onVisit = { [weak self, weak tab] url, title in
             guard let self, let tab else { return }
@@ -942,6 +948,7 @@ extension BrowserViewController {
 
     /// The chrome's private tint, and private suggestions (no remote ones) in the search field.
     func setPrivateChrome(_ isPrivate: Bool) {
+        if data.isPrivate != isPrivate { framelessUI.dropCovers() }
         data.isPrivate = isPrivate
         pullIndicator.isPrivate = isPrivate
         // The lock hears every change of mode on screen (leaving private locks it; arriving
@@ -1019,15 +1026,22 @@ extension BrowserViewController {
             // The page went somewhere else under the reader: the article no longer belongs to it.
             closeReader(animated: true)
         }
+        if old == nil { framelessTabChanged() }
         if old?.isLoading != new.isLoading {
             if new.isLoading {
                 // A new load brings the bar back. Same-document URL changes (pushState) do not.
                 if old != nil { expandForNewPage() }
                 pill.progressBar.begin()
+                beginFramelessProgress()
+                showFramelessProgress(currentTab?.progress ?? 0)
                 pill.progressBar.setProgress(max(0.1, currentTab?.progress ?? 0))
                 if let tab = currentTab { engineUI.crashedTabs.remove(tab.id) }
             } else if old != nil {
                 pill.progressBar.finish()
+                finishFramelessProgress()
+                #if DEBUG
+                FramelessWatch.endSoon()
+                #endif
                 pullIndicator.endRefreshing()
                 pullIndicator.prepareColors()
                 // A typed load that ended without a new page (it failed): later visits are links.
@@ -1162,10 +1176,10 @@ extension BrowserViewController {
         if let tab = currentTab {
             session.pool.setInsets(for: tab, obscured: obscured, minimumViewport: minimum, maximumViewport: maximum)
             session.pool.scrollView(for: tab)?.followObscuredBottom(obscuredBottom)
-            session.pool.scrollView(for: tab)?.showStatusEdgeEffect(top > 0)
+            session.pool.scrollView(for: tab)?.showStatusEdgeEffect(showsStatusEdgeEffect)
         }
         engineUI.reader.setInsets(obscured: obscured, minimumViewport: minimum, maximumViewport: maximum)
-        engineUI.reader.webView?.scrollView.showStatusEdgeEffect(top > 0)
+        engineUI.reader.webView?.scrollView.showStatusEdgeEffect(showsStatusEdgeEffect)
         updateStatusGround()
     }
 
@@ -1176,10 +1190,10 @@ extension BrowserViewController {
     /// strip above it (docs/decisions.md, "The status area over a page darkened in place"). In the
     /// focused pane's container, over the page, so it goes wherever the page goes (the switcher's
     /// zoom, a crossfade), and under the reader, which opens over the page with its own top. The
-    /// top bar has its own band.
+    /// top bar has its own band, and frameless has no clock to keep a ground for.
     func updateStatusGround() {
         let cover = engineUI.statusGround
-        let color = chromeOnTop ? nil : currentTab?.statusGround
+        let color = chromeOnTop || framelessUI.isOn ? nil : currentTab?.statusGround
         let height = pageStatusInset
         guard let color, height > 0 else {
             if !cover.isHidden { cover.isHidden = true }
@@ -1224,7 +1238,7 @@ extension BrowserViewController {
     /// page's first line starts under the status bar too: that is the scroll view's safe-area
     /// adjustment (`setPageTopStart(0)`), the same height, so WebKit's own top and the scroll
     /// range's start agree and nothing needs moving after a load.
-    var pageStatusInset: CGFloat { view.safeAreaInsets.top }
+    var pageStatusInset: CGFloat { framelessUI.safeTop ?? view.safeAreaInsets.top }
 
     // MARK: Page commands
 
@@ -1258,15 +1272,33 @@ extension BrowserViewController {
         if engineUI.find == nil || engineUI.find?.interaction !== findInteraction {
             engineUI.find = FindBar(on: findInteraction, over: view)
         }
+        // Only this mark comes before the find bar: the keyboard that comes with it is not the page's. Plain's own
+        // bars change after it, while UIKit is not putting the bar in.
+        engineUI.isOpeningFind = true
         if let reader = engineUI.reader.webView {
             Signposts.signposter.emitEvent(Signposts.findOnPage)
             reader.findInteraction?.presentFindNavigator(showingReplace: false)
         } else {
             currentTab?.beginFind()
         }
-        // The find bar replaces the bar; when it closes, the whole bar is back.
+        // The find bar replaces the bar; when it closes, the whole bar is back, but for frameless.
         revealChrome(.find)
         watchFindBar()
+        engineUI.isOpeningFind = false
+    }
+
+    /// Puts the find bar away; `watchFindBar` sees it go.
+    func closeFind() {
+        // A bar UIKit lost (`FindBarWatch`) has nothing to put away, and is not asked for again.
+        if engineUI.find?.watch.isLost == true { engineUI.find = nil }
+        findInteraction?.dismissFindNavigator()
+    }
+
+    /// Frameless ends with Find open: the bars that come back are there to be seen and used, now.
+    func closeFindForBars() {
+        guard isFinding else { return }
+        closeFind()
+        setChromeHiddenForFind(false, animated: false)
     }
 
     /// The find bar replaces the page's bar while it is open (state rules §7): the pill and the
@@ -1286,11 +1318,12 @@ extension BrowserViewController {
                 guard let self, !Task.isCancelled else { return }
                 let isCovered = self.isEditingAddress || self.presentedViewController != nil
                 let isOn = self.engineUI.find?.isStillOn(self.findInteraction, isCovered: isCovered) == true
+                // Before the look below: a lost bar that is let go counts as open until then.
+                if !isOn { self.engineUI.find = nil }
                 // Bar gestures follow the rules, which read the find bar when they are applied.
                 if self.isFindOpen != self.rules.state.isFindOpen { self.updateButtons() }
                 if isOn { continue }
                 self.engineUI.findWatch = nil
-                self.engineUI.find = nil
                 self.setChromeHiddenForFind(false)
                 // A tab shown meanwhile asked for the keys while Find still held them.
                 self.claimKeyFocusIfFree()
@@ -1299,7 +1332,7 @@ extension BrowserViewController {
         }
     }
 
-    func setChromeHiddenForFind(_ hidden: Bool) {
+    func setChromeHiddenForFind(_ hidden: Bool, animated: Bool = true) {
         let content = chromeGlass.contentView
         content.isUserInteractionEnabled = !hidden
         let alpha: CGFloat = hidden ? 0 : 1
@@ -1310,6 +1343,10 @@ extension BrowserViewController {
         if !hidden { chromeGlass.isHidden = isShowingGallery }
         // The top band holds nothing while the find bar stands in for the bar.
         duo.top.isHiddenForFind = hidden
+        guard animated else {
+            content.alpha = alpha
+            return updateTopBandAlpha()
+        }
         Motion.animate(Motion.quick, changes: { content.alpha = alpha; self.updateTopBandAlpha() }, completion: Motion.ensured(Motion.quickSpring) { [weak self] in
             guard let self, content.alpha == 0, engineUI.findWatch != nil else { return }
             chromeGlass.isHidden = true
@@ -1428,6 +1465,7 @@ extension BrowserViewController {
         case .hide:
             let hide = UIAction(title: String(localized: "Hide Reader"), image: UIImage(systemName: "doc.plaintext")) { [weak self] _ in
                 Signposts.signposter.emitEvent(Signposts.readerToggle, "hide")
+                self?.readerClosedByHand()
                 self?.closeReader(animated: true)
             }
             hide.accessibilityIdentifier = "menu.reader"
@@ -1505,7 +1543,7 @@ extension BrowserViewController {
 
     /// Puts `article` in the reader view over `tab`'s page; `shown` runs once it is on screen.
     private func presentReader(_ article: ReaderArticle, over tab: Tab, shown: (() -> Void)? = nil) async {
-        expandChrome(animated: true)
+        framelessUI.isOn ? pauseFrameless(.reader) : expandChrome(animated: true)
         let reader = engineUI.reader
         reader.onOpenLink = { [weak self] url in
             guard let self, let tab = self.currentTab else { return }

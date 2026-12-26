@@ -128,7 +128,15 @@
         "Packages/PlainKit/Sources/ShellUI/BrowserRootView.swift",
         "Packages/PlainKit/Sources/BrowserCore/SwitcherHintRecord.swift",
         "Packages/PlainKit/Sources/PerfSignposts/Signposts+PhoneBar.swift",
-        "Packages/PlainKit/Sources/BrowserCore/ControlRules.swift"
+        "Packages/PlainKit/Sources/BrowserCore/ControlRules.swift",
+        "Packages/PlainKit/Sources/ShellUI/FramelessCovers.swift",
+        "Packages/PlainKit/Sources/FeatureUI/Frameless/**",
+        "Packages/PlainKit/Sources/BrowserCore/FixedChoices+FramelessMotion.swift",
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+Frameless.swift",
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+FramelessTip.swift",
+        "Packages/PlainKit/Sources/BrowserCore/FramelessRules.swift",
+        "Packages/PlainKit/Sources/BrowserCore/FramelessTip.swift",
+        "Packages/PlainKit/Sources/BrowserCore/FixedChoices+Frameless.swift"
       ],
       "classes": [
         "ShellTests",
@@ -143,6 +151,7 @@
         "StickyHeaderTests",
         "LargeContentViewerTests",
         "BarScrollMotionTests",
+        "FramelessTests",
         "NoticesTests/testRemovalToastShowsAboveTheKeyboardUnderATopBar"
       ]
     },
@@ -362,6 +371,7 @@
         "Packages/PlainKit/Sources/WebEngine/ContentModeRules.swift",
         "Packages/PlainKit/Sources/WebEngine/ContentModeScripts.swift",
         "Packages/PlainKit/Sources/WebEngine/WebViewPool+ContentMode.swift",
+        "Packages/PlainKit/Sources/WebEngine/WebViewPool+ReadingPlace.swift",
         "Packages/PlainKit/Sources/WebEngine/LinkMenu.swift",
         "Packages/PlainKit/Sources/WebEngine/LinkMenuRules.swift",
         "Packages/PlainKit/Sources/WebEngine/FaviconRules.swift",

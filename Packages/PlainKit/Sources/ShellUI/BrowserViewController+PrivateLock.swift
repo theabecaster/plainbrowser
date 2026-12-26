@@ -219,7 +219,12 @@ extension BrowserViewController {
         // which later leaves with nothing to settle.
         if look != .locked { settleUnderShield() }
         // No picture of a page moves under it, and the bars take the mode with nothing fading.
-        if privateLockUI.shield == nil { UIView.performWithoutAnimation { dropModeCrossfades() } }
+        if privateLockUI.shield == nil {
+            UIView.performWithoutAnimation {
+                dropModeCrossfades()
+                finishFramelessMotion()
+            }
+        }
         guard let scene = privateLockUI.browserWindow?.windowScene else { return }
         let isNew = privateLockUI.shield == nil
         let shield = privateLockUI.shield ?? makePrivateShield(in: scene)
@@ -363,6 +368,8 @@ extension BrowserViewController {
                 self.privateLockUI.coveredScene = nil
             }
             Self.setSceneCover(.privateShield, in: coveredScene, covered: false)
+            // The page is in front again: what frameless waited with may go on.
+            self?.checkFrameless()
         }
         // Longer than the fade: the tabs-changed pass comes a turn later, also after a shield that
         // goes at once (not animated, Reduce Motion).

@@ -58,6 +58,26 @@ import UIKit
         #expect(browser.inAppNoticeUI.visit == visit, "one being made ready is let in too")
     }
 
+    /// The browser's first layout makes nothing of the lesson of the push: it waits for a window in front.
+    @Test func theFirstLayoutMakesNothingOfTheFramelessTip() throws {
+        FramelessTip.loadedRecord = nil
+        let browser = try Self.makeBrowser()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = browser
+        window.isHidden = false
+        window.layoutIfNeeded()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        browser.awaitFramelessTip()
+        #expect(FramelessTip.loadedRecord == nil, "its record is not read either")
+        #expect(browser.framelessUI.tip.watch == nil && browser.tabsUI.toast.isFree)
+        #expect(browser.duo.top.toastUnderBar == nil && browser.pill.layer.animationKeys()?.isEmpty != false)
+        _ = FramelessTip.mayShow
+        #expect(FramelessTip.loadedRecord != nil, "asked for here it is read: the check above means something")
+    }
+
     /// An opening that focuses the field shows its options whole on that very frame; the ones it
     /// doesn't show come after it, before a finger can ask for them.
     @Test func theFocusedFieldHasItsOptionsAtOnce() async throws {

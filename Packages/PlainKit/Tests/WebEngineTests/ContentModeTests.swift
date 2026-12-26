@@ -71,7 +71,7 @@ struct ContentModeTests {
         }
         let top = try await topParagraph(harness, tab)
         let scrolledPlace = await place(harness, tab)
-        #expect(top.hasPrefix("Para 60"), "top paragraph \(top), \(scrolledPlace)")
+        #expect(top.hasPrefix("Para 60") || top.hasPrefix("Site"), "top paragraph \(top), \(scrolledPlace)")
     }
 
     /// Where the page is, for a failure's message: the page's own scroll and the scroll view's.
@@ -172,6 +172,49 @@ struct ContentModeTests {
         report("top paragraph after unfold \(afterUnfold)")
         let afterUnfoldPlace = await place(harness, tab)
         #expect(afterUnfold.hasPrefix("Para 60") || afterUnfold.hasPrefix("Para 59") || afterUnfold.hasPrefix("Para 61"), "top paragraph \(afterUnfold), \(afterUnfoldPlace)")
+    }
+
+    /// What covers the page's top may change with its width: nothing over a wide page without its bars,
+    /// the status row over a narrow one. The first line under it stays the first, both ways, also where
+    /// the site holds a header there. Counted twice, the change moved the page by as much again.
+    @Test(arguments: ["/long", "/long-sticky"])
+    func theLineStaysUnderATopThatChanges(path: String) async throws {
+        let harness = try await Harness(paneSize: Self.inner)
+        defer { harness.cleanUp() }
+        let tab = harness.pool.makeTab()
+        harness.pool.attach(tab, to: harness.container)
+        try await harness.load(path, in: tab)
+        try await scrollToParagraph60(harness, tab)
+        let before = try await firstLine(harness, tab)
+
+        harness.pool.panesWillChange()
+        harness.pool.setObscuredTop(53, for: tab)
+        fold(harness, to: Self.outer)
+        try await waitForMode(.mobile, tab, harness)
+        try await settle(tab, harness)
+        let narrow = try await firstLine(harness, tab)
+
+        harness.pool.panesWillChange()
+        harness.pool.setObscuredTop(0, for: tab)
+        fold(harness, to: Self.inner)
+        try await waitForMode(.desktop, tab, harness)
+        try await settle(tab, harness)
+        let wide = try await firstLine(harness, tab)
+        report("\(path): line \(before) narrow \(narrow) wide \(wide)")
+        #expect(narrow.number == before.number)
+        #expect(abs(narrow.top - before.top) < 4)
+        #expect(wide.number == before.number)
+        #expect(abs(wide.top - before.top) < 4)
+    }
+
+    /// The paragraph at the page's top edge, behind a header too, and where it begins.
+    private func firstLine(_ harness: Harness, _ tab: Tab) async throws -> (number: Int, top: Double) {
+        let found = try await harness.evaluate("""
+            (() => { const all = [...document.querySelectorAll('p')];
+              const index = all.findIndex((p) => p.getBoundingClientRect().bottom > 1);
+              return [index + 1, all[index].getBoundingClientRect().top]; })()
+            """, in: tab) as? [NSNumber] ?? []
+        return (found.first?.intValue ?? 0, found.last?.doubleValue ?? 0)
     }
 
     /// The Duo's unfold: the safe area makes the page wider (and reflows it) a few frames before

@@ -23,8 +23,8 @@ private enum PillWords {
 /// press the page sheet. Editing, it is the search field, with the mint-to-blue focus rim.
 /// The same view does both, so focusing is the bar growing, not a second view appearing.
 ///
-/// Collapsed (`isCompact`), it takes taps only: it sits in the home-indicator zone, where swipes
-/// and holds belong to the system. Every other gesture attaches to the expanded pill.
+/// Collapsed (`isCompact`), it takes taps and the push off its edge (`TabSwipe`) only: it sits in the
+/// home-indicator zone, where the other swipes and holds belong to the system.
 ///
 /// At its leading edge, while Dark Pages is applied to the page (or the user turned it off on
 /// this site), a small indicator toggles it for the site (docs/state-rules.md, section 3).
@@ -3218,8 +3218,8 @@ final class AddressPill: UIView {
         return textField.becomeFirstResponder()
     }
 
-    /// Collapsed, only the tap begins: no hold, no swipe (the context menu's and any later
-    /// gesture's recognizers are turned away here, in one place).
+    /// Collapsed, only the tap and the bar's swipe begin, of which `TabSwipe` lets the push alone through: no
+    /// hold (the context menu's and any later gesture's recognizers are turned away here, in one place).
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         // A tap or hold on Reload is the glyph's own (its action, its menu), never the pill's
         // search or page sheet. A swipe that starts there is still the bar's.
@@ -3238,7 +3238,7 @@ final class AddressPill: UIView {
             }
         }
         guard isCompact, !isEditing else { return super.gestureRecognizerShouldBegin(gestureRecognizer) }
-        return gestureRecognizer is UITapGestureRecognizer && gestureRecognizer.view === self
+        return gestureRecognizer.view === self && (gestureRecognizer is UITapGestureRecognizer || gestureRecognizer.name == TabSwipe.panName)
     }
 
     @objc private func tapped(_ tap: UITapGestureRecognizer) {

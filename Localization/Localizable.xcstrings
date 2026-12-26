@@ -7056,6 +7056,16 @@
         }
       }
     },
+    "Hide Controls" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ocultar controles"
+          }
+        }
+      }
+    },
     "Hide Distracting Items" : {
       "localizations" : {
         "es" : {
@@ -7428,6 +7438,16 @@
         }
       }
     },
+    "It's too late to change that message" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ya no se puede cambiar ese mensaje"
+          }
+        }
+      }
+    },
     "Its %lld open tabs, archived tabs, history, favorites, logins and site data go too. This can't be undone." : {
       "localizations" : {
         "en" : {
@@ -7498,16 +7518,6 @@
         }
       }
     },
-    "It's too late to change that message" : {
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ya no se puede cambiar ese mensaje"
-          }
-        }
-      }
-    },
     "Join" : {
       "localizations" : {
         "es" : {
@@ -7535,6 +7545,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Te uniste"
+          }
+        }
+      }
+    },
+    "Just the *page*" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Solo la *página*"
           }
         }
       }
@@ -11410,6 +11430,36 @@
         }
       }
     },
+    "Push the address bar down to hide controls" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Empuja la barra de direcciones hacia abajo para ocultar los controles"
+          }
+        }
+      }
+    },
+    "Push the address bar off the screen, or tap Hide Controls in More: the clock and every control go away. Tap the bottom edge to bring them back." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Empuja la barra de direcciones fuera de la pantalla, o toca Ocultar controles en Más: se van la hora y todos los controles. Toca el borde inferior para que vuelvan."
+          }
+        }
+      }
+    },
+    "Push the address bar up to hide controls" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Empuja la barra de direcciones hacia arriba para ocultar los controles"
+          }
+        }
+      }
+    },
     "Questions: %@" : {
       "localizations" : {
         "es" : {
@@ -13465,16 +13515,6 @@
         }
       }
     },
-    "Show Update Intro" : {
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mostrar las novedades"
-          }
-        }
-      }
-    },
     "Show Website" : {
       "localizations" : {
         "es" : {
@@ -14673,6 +14713,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Toca un número de rastreo para abrir la página de la paquetería, o guárdalo con un nombre."
+          }
+        }
+      }
+    },
+    "Tap the bottom edge to show controls" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toca el borde inferior para ver los controles"
           }
         }
       }

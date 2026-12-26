@@ -75,6 +75,8 @@ Packages/PlainKit/Sources/FeatureUI/AboutInfo.swift	Plain	the app's name, the fa
 Packages/PlainKit/Sources/FeatureUI/AboutInfo.swift	Rhodes	an instrument's proper name (the Rhodes piano), stays as written
 Packages/PlainKit/Sources/FeatureUI/AutoFill/AutoFillSettingsModel.swift	address deleted	signpost label (StaticString), never shown
 Packages/PlainKit/Sources/FeatureUI/AutoFill/AutoFillSettingsModel.swift	card deleted	signpost label (StaticString), never shown
+Packages/PlainKit/Sources/FeatureUI/Frameless/FrameFoldRenderer.swift	no Metal device	an error for the log: the paper is left out
+Packages/PlainKit/Sources/FeatureUI/Frameless/FrameFoldRenderer.swift	no index buffer	an error for the log: the paper is left out
 Packages/PlainKit/Sources/FeatureUI/Intro/SoundtrackLog.swift	*	UI-test log on a hidden element, only in isolated test runs, never shown
 Packages/PlainKit/Sources/FeatureUI/Intro/StemMark.swift	Plain	the app's name as the mark's VoiceOver label; stays in English
 Packages/PlainKit/Sources/FeatureUI/Messages/ChatMeasurer.swift	A\nA	sample letters measured for a line height, never shown
@@ -330,6 +332,7 @@ Packages/PlainKit/Sources/WebEngine/WebViewPool+ContentMode.swift	reload commit	
 Packages/PlainKit/Sources/WebEngine/WebViewPool+ContentMode.swift	reload finish: restore \(…)	log text, never shown
 Packages/PlainKit/Sources/WebEngine/WebViewPool+ContentMode.swift	reload start: \(…) covered \(…)	log text, never shown
 Packages/PlainKit/Sources/WebEngine/WebViewPool+ContentMode.swift	restore: scrollY \(…) view \(…) offset \(…)	log text, never shown
+Packages/PlainKit/Sources/WebEngine/WebViewPool+ReadingPlace.swift	return plainFieldHasKeys()	JavaScript, never shown
 Packages/PlainKit/Sources/WebEngine/WebViewPool+Translation.swift	new page	signpost reasons, never shown
 Packages/PlainKit/Sources/WebEngine/WebViewPool+Translation.swift	not ready	signpost reasons, never shown
 Packages/PlainKit/Sources/WebEngine/WebViewPool+Translation.swift	show original	signpost reasons, never shown

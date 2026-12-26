@@ -21,6 +21,11 @@ struct LineHoldTests {
         case "/columns": "html{scroll-behavior:smooth}@media(min-width:700px){nav{float:left;width:220px;height:900px}main{margin-left:270px;font-size:19px}}"
         default: ""
         }
+        if request.path == "/pictures" {
+            let picture = "<img width=1200 height=700 src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1200' height='700'/%3E\">"
+            return .html("<!doctype html><meta name=viewport content='width=device-width'><style>body{margin:0}img{display:block;width:100%;height:auto}</style>"
+                + "<main>\(String(repeating: picture, count: 60))</main>")
+        }
         let paragraphs = (1...60).map {
             "<p>Para \($0). " + String(repeating: "The text sets the pace and the margins give it <a href='#'>room</a> to breathe. ", count: 2 + $0 % 5) + "</p>"
         }
@@ -190,6 +195,174 @@ struct LineHoldTests {
         let before = try await markLine(harness, tab)
         try await fold(harness, tab, to: Self.outer)
         #expect(abs(try await lineTop(harness, tab) - before) <= 3)
+    }
+
+    /// A bar can leave a moment before the window has its new size, and its inset moves the page's top edge: the line is
+    /// the one read before that, also where the new size comes only after the first change was over.
+    @Test(arguments: [false, true])
+    func theLineIsReadBeforeTheBarsInsetMoves(_ isLate: Bool) async throws {
+        let (harness, tab, webView) = try await open("/text", scrolledTo: 3210)
+        defer { harness.cleanUp() }
+        let before = try await markLine(harness, tab)
+        harness.pool.panesMayChange()
+        let insets = UIEdgeInsets(top: 82, left: 0, bottom: 0, right: 0)
+        harness.pool.setInsets(for: tab, obscured: insets, minimumViewport: insets, maximumViewport: UIEdgeInsets(top: 83, left: 0, bottom: 0, right: 0))
+        #expect(webView.obscuredContentInsets.top == 82)
+        if isLate { try await waitUntil("the end of the first change") { !harness.pool.modeChecks.changeOpen } }
+        try await fold(harness, tab, to: Self.inner)
+        let after = try await lineTop(harness, tab)
+        report("inset first, \(isLate ? "late" : "soon"): line at \(after), was \(before)")
+        #expect(abs(after - before) <= 3)
+    }
+
+    /// Frameless puts the page back after its own change of width: the line it read is back at its height on the
+    /// screen, wherever in its paragraph it stands. The shell can tell the pool of that change first.
+    @Test(arguments: [false, true])
+    func framelessKeepsTheLineToo(_ isNoticedFirst: Bool) async throws {
+        let (harness, tab, webView) = try await open("/text", scrolledTo: 3210)
+        defer { harness.cleanUp() }
+        for width in [466.0, 382, 466, 382] {
+            let before = try await markLine(harness, tab)
+            if isNoticedFirst { harness.pool.panesMayChange() }
+            var isBack = false
+            harness.pool.keepReadingPlace(of: tab) { isBack = true }
+            let insets = UIEdgeInsets(top: width == 466 ? 30 : 0, left: 0, bottom: 0, right: 0)
+            let was = webView.obscuredContentInsets.top
+            harness.pool.setInsets(for: tab, obscured: insets, minimumViewport: insets, maximumViewport: UIEdgeInsets(top: insets.top + 1, left: 0, bottom: 0, right: 0))
+            harness.container.frame.size.width = width
+            harness.container.layoutIfNeeded()
+            try await waitUntil("back in place") { isBack }
+            let after = try await lineTop(harness, tab)
+            report("frameless \(Int(width)): line at \(after + insets.top) on the screen, was \(before + was)")
+            #expect(abs(after + insets.top - before - was) <= 3, "\(width) pt wide")
+            _ = try await harness.evaluate("scrollBy({ top: 137, behavior: 'instant' }); 1", in: tab)
+        }
+    }
+
+    /// Frameless puts the page back after its own change of width: the hold leaves it that one, and takes over
+    /// when the window itself changes meanwhile.
+    @Test func framelessAndTheHoldNeverBothMoveThePage() async throws {
+        let (harness, tab, webView) = try await open("/text", scrolledTo: 3210)
+        defer { harness.cleanUp() }
+        var isBack = false
+        harness.pool.keepReadingPlace(of: tab) { isBack = true }
+        harness.pool.panesMayChange()
+        harness.container.frame.size.width += 80
+        harness.container.layoutIfNeeded()
+        #expect(try await !isHeld(webView), "frameless's own change")
+        try await waitUntil("back in place") { isBack }
+        #expect(try await !isHeld(webView))
+        #expect(harness.pool.slot(for: tab)?.contentMode.framelessKeepsPlace == false)
+        try await waitUntil("the end of the change") { !harness.pool.modeChecks.changeOpen }
+
+        let before = try await markLine(harness, tab)
+        isBack = false
+        harness.pool.keepReadingPlace(of: tab, within: 5) { isBack = true }
+        harness.pool.panesMayChange()
+        try await fold(harness, tab, to: Self.inner)
+        #expect(try await isHeld(webView), "the window's own change")
+        #expect(abs(try await lineTop(harness, tab) - before) <= 3)
+        #expect(isBack)
+    }
+
+    /// A change of the window's size that is under way keeps its hold: frameless's own change in the middle of it
+    /// starts nothing. Noticed and not announced yet, it takes the place over from frameless.
+    @Test(arguments: [true, false])
+    func aWindowsChangeKeepsItsHoldFromFrameless(_ isAnnounced: Bool) async throws {
+        let (harness, tab, webView) = try await open("/text", scrolledTo: 3210)
+        defer { harness.cleanUp() }
+        let before = try await markLine(harness, tab)
+        if isAnnounced { harness.pool.panesWillChange() } else { harness.pool.panesMayChange() }
+        var isBack = false
+        harness.pool.keepReadingPlace(of: tab) { isBack = true }
+        #expect(isBack == isAnnounced, "at once, where the new size is announced")
+        #expect(harness.pool.slot(for: tab)?.contentMode.framelessKeepsPlace == !isAnnounced)
+        try await fold(harness, tab, to: Self.inner)
+        #expect(try await isHeld(webView))
+        #expect(abs(try await lineTop(harness, tab) - before) <= 3)
+        #expect(isBack)
+    }
+
+    /// A picture at the page's top, or text whose letter is gone, keeps its height on the screen too, also where
+    /// an inset comes that was not there.
+    @Test(arguments: ["/pictures", "/text"])
+    func framelessKeepsWhatHasNoLetter(_ path: String) async throws {
+        let (harness, tab, webView) = try await open(path, scrolledTo: 3210)
+        defer { harness.cleanUp() }
+        // The share of the element at the page's top edge, and where that is now. No links: the
+        // paragraph itself is at the edge, not a part of it.
+        let y = try #require(try await harness.evaluate("""
+            for (const link of [...document.querySelectorAll('main a')]) link.replaceWith(link.textContent);
+            window.all = () => [...document.querySelectorAll('main > *')];
+            scrollTo({ top: scrollY + all()[20].getBoundingClientRect().top + 40, behavior: 'instant' });
+            window.share = (() => { const rect = all()[20].getBoundingClientRect(); return (1 - rect.top) / rect.height; })();
+            scrollY
+            """, in: tab) as? Double)
+        try await waitUntil("the scroll in the scroll view") {
+            abs(webView.scrollView.contentOffset.y + webView.scrollView.adjustedContentInset.top - y) < 2
+        }
+        var isBack = false
+        harness.pool.keepReadingPlace(of: tab, within: 5) { isBack = true }
+        // Once the place is read: the same text in new nodes.
+        if path == "/text" { _ = try await harness.evaluate("(() => { const main = document.querySelector('main'); main.innerHTML = main.innerHTML; })(); 1", in: tab) }
+        let insets = UIEdgeInsets(top: 82, left: 0, bottom: 0, right: 0)
+        harness.pool.setInsets(for: tab, obscured: insets, minimumViewport: insets, maximumViewport: UIEdgeInsets(top: 83, left: 0, bottom: 0, right: 0))
+        harness.container.frame.size.width = 466
+        harness.container.layoutIfNeeded()
+        try await waitUntil("back in place") { isBack }
+        let after = try #require(try await harness.evaluate("(() => { const rect = all()[20].getBoundingClientRect(); return rect.top + rect.height * share - 1; })()", in: tab) as? Double)
+        report("frameless \(path): at \(after + 82) on the screen, was 0")
+        #expect(abs(after + 82) <= 3)
+    }
+
+    /// A page that does not answer, or that goes away, does not keep the next change from its hold.
+    @Test func framelessLetsGoOfAPageThatDoesNotAnswer() async throws {
+        let (harness, tab, webView) = try await open("/text", scrolledTo: 3210)
+        defer { harness.cleanUp() }
+        let slot = try #require(harness.pool.slot(for: tab))
+        // Not waited for: the page is at it when frameless asks.
+        webView.evaluateJavaScript("(() => { const began = performance.now(); while (performance.now() - began < 3000); window.awake = true; })(); 1", completionHandler: nil)
+        var isBack = false
+        harness.pool.keepReadingPlace(of: tab) { isBack = true }
+        let asked = ContinuousClock.now
+        #expect(slot.contentMode.framelessKeepsPlace)
+        try await waitUntil("an end without an answer") { isBack }
+        #expect(!slot.contentMode.framelessKeepsPlace)
+        #expect(ContinuousClock.now - asked < .seconds(2.5), "before the page could answer")
+        try await waitUntilAsync("the page answers again") { try await harness.evaluate("window.awake === true", in: tab) as? Bool == true }
+        let before = try await markLine(harness, tab)
+        try await fold(harness, tab, to: Self.inner)
+        #expect(try await isHeld(webView))
+        #expect(abs(try await lineTop(harness, tab) - before) <= 3)
+
+        harness.pool.keepReadingPlace(of: tab, within: 60) {}
+        #expect(slot.contentMode.framelessKeepsPlace)
+        try await harness.load("/header", in: tab)
+        #expect(!slot.contentMode.framelessKeepsPlace, "another document")
+    }
+
+    /// A reload in the other mode looks after its place for some frames. A newer keeper ends that.
+    @Test(arguments: ["nobody", "frameless", "window"])
+    func aNewerKeeperEndsTheReloadsWayBack(_ keeper: String) async throws {
+        let (harness, tab, webView) = try await open("/text", scrolledTo: 3210)
+        defer { harness.cleanUp() }
+        _ = try await webView.callAsyncJavaScript(
+            ContentModeScripts.restore, arguments: ["topInset": 0, "fraction": 0.5, "anchor": NSNull()], contentWorld: UserScripts.world
+        )
+        switch keeper {
+        case "frameless": harness.pool.keepReadingPlace(of: tab, within: 5) {}
+        case "window": harness.pool.panesWillChange()
+        default: break
+        }
+        // The page is sent elsewhere, and looked at once the reload's checks are over.
+        _ = try await harness.evaluate("""
+            window.over = false; scrollTo(0, 700);
+            (() => { let left = 60; const look = () => { if (--left) requestAnimationFrame(look); else window.over = true; }; requestAnimationFrame(look); })(); 1
+            """, in: tab)
+        try await waitUntilAsync("sixty frames") { try await harness.evaluate("over", in: tab) as? Bool == true }
+        let y = try #require(try await harness.evaluate("scrollY", in: tab) as? Double)
+        #expect((abs(y - 700) < 2) == (keeper != "nobody"), "\(keeper): the page is at \(y)")
+        if keeper == "window" { harness.pool.panesDidChange() }
     }
 
     @Test func aPageThatMovesOrIsTypedInIsLeftAlone() async throws {

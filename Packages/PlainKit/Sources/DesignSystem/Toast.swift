@@ -50,6 +50,12 @@ public struct Toast {
     public var announcement: String?
     /// Swiped away. Not in `init`: beside `action` it would take the trailing closure.
     public var swiped: (() -> Void)?
+    /// It is no longer what the toast says, whoever ended it. Not in `init` either.
+    public var ended: (() -> Void)?
+    /// It tells about something else on screen and is in nobody's way: around its button the page is under the finger.
+    public var takesOnlyItsButton = false
+    /// It hangs under a bar at the top, whose host places it there, and grows downward.
+    public var hangsUnderBar = false
     public var action: (() -> Void)?
     /// Tells two toasts with the same words apart.
     let made = ContinuousClock.now
@@ -104,7 +110,7 @@ public struct Toast {
 
 /// Plain's one toast: a capsule of paper over whatever it belongs to. The host gives this view the
 /// room (`fit(in:)`) and the line its bottom stands on; the capsule is as wide as its words, in the
-/// middle of the room, and grows upward. Only the capsule takes touches. Nothing runs at rest.
+/// middle of the room, and grows upward (`Toast.hangsUnderBar`: downward). Only the capsule takes touches. Nothing runs at rest.
 public final class ToastView: UIView, UIGestureRecognizerDelegate {
     private enum Phase { case hidden, up, leaving }
 
@@ -148,6 +154,10 @@ public final class ToastView: UIView, UIGestureRecognizerDelegate {
     public var isOnScreen: Bool { phase != .hidden }
     /// What it says now (nil once hidden).
     public var message: String? { isShowing ? toast?.text : nil }
+    /// Nothing is on screen, and nothing waits to come back.
+    public var isFree: Bool { phase == .hidden && aside.isEmpty }
+    /// Its place is under the bar, not over the page's bottom.
+    public var hangsUnderBar: Bool { toast?.hangsUnderBar == true }
     /// It shows one that goes by itself: another that waited lets it finish.
     public var isBusy: Bool { isShowing && !stays(toast) }
 
@@ -321,9 +331,10 @@ public final class ToastView: UIView, UIGestureRecognizerDelegate {
 
     private func present(_ toast: Toast, animated: Bool = true) {
         willShow?()
-        let before = phase
+        let before = phase, ended = phase == .up ? self.toast?.ended : nil
         self.toast = toast
         phase = .up
+        ended?()
         placementChanged?()
         scheduleHide()
         guard before == .up else {
@@ -337,7 +348,7 @@ public final class ToastView: UIView, UIGestureRecognizerDelegate {
             layoutPaper()
             if before == .hidden {
                 isHidden = false
-                if !Motion.prefersCrossfade { paper.transform = CGAffineTransform(translationX: 0, y: 12) }
+                if !Motion.prefersCrossfade { paper.transform = CGAffineTransform(translationX: 0, y: toast.hangsUnderBar ? -12 : 12) }
             }
             return animated ? arrive() : UIView.performWithoutAnimation(settle)
         }
@@ -466,6 +477,8 @@ public final class ToastView: UIView, UIGestureRecognizerDelegate {
     private func go(animated: Bool, comesBack: Bool, next: Bool = false) {
         hideTask?.cancel()
         guard phase != .hidden else { return }
+        let ended = phase == .up ? toast?.ended : nil
+        defer { ended?() }
         guard animated else {
             paper.layer.removeAllAnimations()
             paper.alpha = 0
@@ -482,7 +495,7 @@ public final class ToastView: UIView, UIGestureRecognizerDelegate {
         pressed = nil
         Motion.animate(Motion.quick, crossfading: self, changes: {
             self.paper.alpha = 0
-            if !Motion.prefersCrossfade { self.paper.transform = CGAffineTransform(translationX: 0, y: 8) }
+            if !Motion.prefersCrossfade { self.paper.transform = CGAffineTransform(translationX: 0, y: self.hangsUnderBar ? -8 : 8) }
         }, completion: Motion.ensured(Motion.quickSpring) { [weak self] in
             guard let self, phase == .leaving else { return }
             gone()
@@ -516,7 +529,7 @@ public final class ToastView: UIView, UIGestureRecognizerDelegate {
         guard !isHidden, isUserInteractionEnabled, self.point(inside: point, with: event) else { return nil }
         // Asked by frame: a view on its way out has no opacity to be hit by.
         let isOnButton = !button.isHidden && !isChangingWords && (phase == .up || canComeBack) && button.bounds.contains(button.convert(point, from: self))
-        return isOnButton ? button : self
+        return isOnButton ? button : toast?.takesOnlyItsButton == true ? nil : self
     }
 
     /// A finger on it: it waits, or comes back.
@@ -585,7 +598,7 @@ public final class ToastView: UIView, UIGestureRecognizerDelegate {
             CGSize(width: ceil(text.width) + chrome, height: max(textHeight, isBeside ? buttonHeight : 0))
         }
         paper.bounds.size = size
-        paper.center = CGPoint(x: bounds.midX, y: bounds.maxY - size.height / 2)
+        paper.center = CGPoint(x: bounds.midX, y: toast.hangsUnderBar ? size.height / 2 : bounds.maxY - size.height / 2)
         paper.layer.cornerRadius = min(size.height, Metrics.tapTarget + Spacing.s) / 2
         paper.layer.shadowPath = isReshaping ? nil : UIBezierPath(roundedRect: paper.bounds, cornerRadius: paper.layer.cornerRadius).cgPath
         words.frame = paper.bounds

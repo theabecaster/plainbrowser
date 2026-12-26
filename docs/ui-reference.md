@@ -72,6 +72,7 @@ principle 3); with nothing to do a gesture bumps, a key does nothing.
 |---|---|---|---|
 | Swipe the address bar left / right | Next / previous tab; past the last, New Tab | Every bottom bar; the pill in the top bar | Tabs menu: Previous Tab, Next Tab |
 | Swipe up from the address bar | All tabs. On the phone bar the page follows from the finger's first points | Bottom bars (not the top bar, not with side tabs) | Tabs button (the phone bar: the page sheet's Show All Tabs), Show All Tabs |
+| Push the address off its own edge | Hides the controls. The bar follows the finger; let go short of 24 pt and it returns | Down on a bottom bar or its small pill, up on a top bar's address or its slim band; web pages | More: Hide Controls |
 | Edge swipe from the leading edge | Back: in Reader, closes it (the reader follows the finger); then the page's history; on a link's first page, back to its opener | Every page | Back |
 | Edge swipe, or a swipe toward the trailing edge from anywhere (iOS 26's full-width swipe) | Back to the screen before, following the finger; let go short and it stays. In a conversation a swipe right on a message is a reply; off a message, or from the edge, it is Back (iMessage's rule) | Every pushed screen: Messages' conversations (also in the side pane, where it goes before the pane's close swipe), Settings' and the Passport's pages, About's credits | Back |
 | Swipe down on a sheet | Close it (the system's) | Every sheet without a Back; a sheet that must not lose work holds (Report while sending) | Done |
@@ -391,6 +392,21 @@ Every text field's Return says what it does and does it, as iOS users expect:
   New Tab hides on the start screen, which is already a new tab. A New Tab whose field the user
   closes untouched goes back to the page it came from (docs/research/new-tab.md).
 
+### Hide Controls (frameless, 2026-12-24)
+
+- The way in is a push of the address off its own edge ("Gestures", above), whole, small pill or slim band. More's Hide
+  Controls, a row with its glyph after Site Settings, is there for whoever does not push. No button floats over the page.
+- The bar teaches the push itself, three times at most: the address dips toward its edge, with the words "Push the address
+  bar down to hide controls" ("up" under a top bar) beside it, over a bottom bar and under a top one. When: docs/state-rules.md, "Frameless".
+- Frameless leaves only the page: no bar, sidebar, status items or home indicator. A load on the same site
+  shows a thin line at the top edge.
+- A tap on the bottom 44 pt brings everything back; Escape does the same on a keyboard.
+- Felt clearly while reading, on the frame's own moments: a full tap and a crisp one on the way in, one
+  full tap on the way back (medium 0.85, rigid 0.9; medium 1.0). Owner, 2026-12-24: the soft taps before
+  them were too weak in the hand.
+- The words: "Hide Controls" (More) and "Tap the
+  bottom edge to show controls" (the hint, Plain's one toast with an ×, as the frame leaves the screen, until it was read once and the edge used after it).
+
 ### The toast (2026-12-22, one-toast)
 
 One look for every short message: `ToastView` in DesignSystem, for the page, the switcher, the Passport,
@@ -401,6 +417,7 @@ Site Comments and Messages. Never a second one.
   a chat's bubbles. With Increase Contrast the hairline is a full point.
 - **Place:** at the bottom, in the middle of what it belongs to (the page, the pane, the sheet), 8 pt
   above the lowest control there, else above the safe area. Over the open search, above the keyboard, in the middle of its panel. The top belongs to incoming messages.
+  One exception: the lesson of the push hangs under a top bar, beside the address it speaks of, and lets every touch through but its ×.
 - **Width:** its words, at most the room less 16 pt a side, and 420 pt. Words are never cut, except a
   long file name, in its middle, so its ending shows.
 - **Time:** 4 s; 8 s when it asks for a decision, says what to do, or tells of something Plain did

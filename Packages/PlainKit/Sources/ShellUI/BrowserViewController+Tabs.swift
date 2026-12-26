@@ -14,10 +14,13 @@ import WebEngine
 extension BrowserViewController {
     /// The bar's gestures (swipe between tabs, swipe up to the gallery) apply: the bar is expanded
     /// and nothing covers it.
-    var acceptsBarGestures: Bool {
+    var acceptsBarGestures: Bool { !isChromeCollapsed && isBarFree }
+
+    /// Nothing covers the bar, collapsed or not.
+    var isBarFree: Bool {
         // Not while the search sheet still holds the pill (the last frames of its close).
         !isEditingAddress && !sheetUI.isLaidOutOpen && !isShowingGallery && presentedViewController == nil
-            && !isChromeCollapsed && currentRules().acceptsBarGestures
+            && currentRules().acceptsBarGestures
     }
 
     /// The tabs slot (docs/state-rules.md §3): the gallery whenever it has a card, one page tab

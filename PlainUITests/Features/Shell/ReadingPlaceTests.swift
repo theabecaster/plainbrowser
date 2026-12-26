@@ -130,7 +130,8 @@ final class ReadingPlaceTests: XCTestCase {
         let first = try read(app, .middle)
         _ = try fold(app, "O", "frameless, the bars here", from: first)
         _ = try fold(app, "C", "frameless, the bars here", from: first)
-        for round in 1...2 {
+        // The top bar goes before or after the window's new size, as it happens: several times.
+        for round in 1...4 {
             try inPlace(app, "hidden closed \(round)") { hideControls(app) }
             let closed = try read(app, .nearTop)
             _ = try fold(app, "O", "frameless closed read \(round)", from: closed)

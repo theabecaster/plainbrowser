@@ -995,19 +995,22 @@ final class FramelessTests: XCTestCase {
     }
 
     private func staysThroughAnotherBar(_ app: XCUIApplication, within points: CGFloat = 20, toCompact: @escaping () -> Void, toWide: @escaping () -> Void) {
+        // It stands at a fixed distance under the page's top edge.
+        let mark = app.webViews.links["Elsewhere"].firstMatch
         enter(app)
         pause(3)
         for (name, change) in [("compact", toCompact), ("wide", toWide), ("compact-again", toCompact)] {
-            let window = app.windows.firstMatch, top = window.frame.minY, before = readingLine(app, below: top + 40)
+            let window = app.windows.firstMatch, top = window.frame.minY, before = readingLine(app, below: top + 40), markBefore = mark.frame.minY
             let hint = app.staticTexts["Tap the bottom edge to show controls"].firstMatch, hadHint = hint.exists
             change()
             waitForTheSwitch(app)
             shot(name)
             XCTAssertFalse(barShows(app), "\(name): no bar comes back")
             if let before {
-                let y = line(before.label, in: app).frame.minY - window.frame.minY
-                print("FRAMELESS \(name): \(before.label.prefix(12)) from \(before.y - top) to \(y) in \(window.frame.size)")
-                XCTAssertEqual(y, before.y - top, accuracy: points, "\(name): the same paragraph at the top")
+                // Under the page's own edge, as with the bars: the Duo's outer screen covers 82 points of the page's top.
+                let y = line(before.label, in: app).frame.minY, markAfter = mark.frame.minY
+                print("FRAMELESS \(name): \(before.label.prefix(12)) from \(before.y - top) to \(y - window.frame.minY) in \(window.frame.size), the page's edge moved \(markAfter - window.frame.minY - markBefore + top)")
+                XCTAssertEqual(y - markAfter, before.y - markBefore, accuracy: points, "\(name): the same paragraph at the top")
             }
             XCTAssertEqual(hint.exists, hadHint, "\(name): the hint")
             if hadHint {

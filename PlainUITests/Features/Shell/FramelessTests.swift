@@ -996,22 +996,24 @@ final class FramelessTests: XCTestCase {
     }
 
     /// A way in or back that is cut off (turned round at once, the window turned, the app left) leaves no paper
-    /// and no picture on screen and never holds the bar, with the paper and under Reduce Motion, and an ordinary scroll still moves the bar.
-    func testCutOffCrossfadesNeverHoldTheBar() throws {
+    /// and no picture on screen and never holds the bar, and an ordinary scroll still moves the bar.
+    func testCutOffFoldsNeverHoldTheBar() throws { try cutOff([]) }
+
+    /// The same under Reduce Motion.
+    func testCutOffCrossfadesNeverHoldTheBar() throws { try cutOff(["-PlainReduceMotion"]) }
+
+    private func cutOff(_ motion: [String]) throws {
         addTeardownBlock { await MainActor.run { XCUIDevice.shared.orientation = .portrait } }
-        for motion in [["-PlainReduceMotion"], []] {
-            let app = try launch("/long", heading: "Long Read", motion)
-            for cut in ["tap", "turn", "away"] {
-                enterAndCut(app, cut, "\(motion) \(cut)")
-                // The next way in starts from the page's top, however many went before.
-                app.webViews.firstMatch.swipeDown(velocity: .fast)
-            }
-            app.webViews.firstMatch.swipeUp(velocity: .fast)
-            XCTAssertTrue(waitUntil(timeout: 3) { !self.barShows(app) }, "an ordinary scroll still hides the bar")
+        let app = try launch("/long", heading: "Long Read", motion)
+        for cut in ["tap", "turn", "away"] {
+            enterAndCut(app, cut, "\(motion) \(cut)")
+            // The next way in starts from the page's top, however many went before.
             app.webViews.firstMatch.swipeDown(velocity: .fast)
-            XCTAssertTrue(waitUntil(timeout: 3) { self.barShows(app) }, "and brings it back")
-            app.terminate()
         }
+        app.webViews.firstMatch.swipeUp(velocity: .fast)
+        XCTAssertTrue(waitUntil(timeout: 3) { !self.barShows(app) }, "an ordinary scroll still hides the bar")
+        app.webViews.firstMatch.swipeDown(velocity: .fast)
+        XCTAssertTrue(waitUntil(timeout: 3) { self.barShows(app) }, "and brings it back")
     }
 
     /// The same for a private page that is locked meanwhile.

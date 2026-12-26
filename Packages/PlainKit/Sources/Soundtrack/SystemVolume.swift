@@ -6,7 +6,7 @@ import AVFAudio
 #endif
 
 /// The device's output volume, for the screens with music: at zero the music is not heard, so
-/// the haptic music stops and the music glyph shows Off (`FixedChoices.introHapticsSilentVolume`).
+/// the haptic music stops and the music button shows Off (`FixedChoices.introHapticsSilentVolume`).
 /// It follows the volume buttons both ways. Plain never sets the volume: the glyph opens the
 /// system's own slider for that.
 ///
@@ -25,13 +25,14 @@ public final class SystemVolume {
     }
 
     /// The last level read; nil before the first.
-    public private(set) var level: Float?
+    public private(set) var level: Float? {
+        didSet { if level != oldValue { onChange?(self) } }
+    }
+    /// Runs on every change of `level`, the first reading included.
+    @ObservationIgnored var onChange: ((SystemVolume) -> Void)?
     /// The device's volume is at zero: nothing Plain plays is heard. False until known (the glyph
     /// never flashes Off at a run's start).
     public var isSilent: Bool { level.map { $0 <= FixedChoices.introHapticsSilentVolume } ?? false }
-    /// The volume is known to be above zero. False until known: the haptic music waits for the
-    /// first reading (a few milliseconds; its engine takes longer to start).
-    public var isAudible: Bool { level.map { $0 > FixedChoices.introHapticsSilentVolume } ?? false }
     /// The level is a stand-in (`-PlainSystemVolume`): the glyph shows its own slider in place of
     /// the system's, which a simulator cannot draw.
     public var isFake: Bool { source.isFake }

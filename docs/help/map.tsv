@@ -381,7 +381,7 @@ Onboarding › Intro steps	Next|Skip	moves to the next intro screen, or goes str
 Onboarding › Intro steps	Not Now	moves on without turning that thing on	only on the Apple Intelligence, default browser and account screens	
 Onboarding › Turn On Apple Intelligence		opens iOS Settings to turn on Apple Intelligence	on its intro screen when Apple Intelligence is off on a device that can run it; the screen is skipped where it can't run	
 Onboarding › App icon in the intro		picks Plain's Home Screen icon	on its intro screen where the device can change app icons; later in Settings, App Icon	
-Onboarding › Music toggle		turns the intro music and its vibrations off or on	on intro screens at the top right; hidden only when neither music nor vibrations can play, such as an iPad while other sound plays	
+Onboarding › Music toggle		turns the intro music and its vibrations off or on	on intro screens at the top right; shows a slash while iOS reports another app's sound, and a tap plays the music; hidden during a call or while a page has the sound	
 Onboarding › Messages step		sets up Messages, or skips it for now	as an intro screen with the sign-in buttons and Not Now; not shown to someone already signed in	
 Onboarding › Update intro		shows what's new once after an update	once on the first launch after an update, to people who saw the intro before; not if that launch opened a link or they started something	
 Outside the app › Share extension: send to friends	Plain|(share sheet)|(friends)	sends a link or text from another app to friends in Plain	in any app's share sheet; faces of people you have a chat with show when signed in and Plain has loaded them	The share sheet | The grid#989ff55f; The share sheet | The line in the people's place#a9476af9

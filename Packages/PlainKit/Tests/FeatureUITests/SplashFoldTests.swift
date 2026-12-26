@@ -120,16 +120,6 @@ import simd
         }
     }
 
-    /// The taps follow the haptic music's rules on top of the plan: the music glyph off, Low
-    /// Power Mode, a hot phone and isolated test runs mean none.
-    @Test func theTapsFollowTheHapticMusicsRules() {
-        #expect(HapticCuePlayer.refusal(mode: .live, on: true, lowPower: false, hot: false) == nil)
-        #expect(HapticCuePlayer.refusal(mode: .live, on: false, lowPower: false, hot: false) != nil)
-        #expect(HapticCuePlayer.refusal(mode: .live, on: true, lowPower: true, hot: false) != nil)
-        #expect(HapticCuePlayer.refusal(mode: .live, on: true, lowPower: false, hot: true) != nil)
-        #expect(HapticCuePlayer.refusal(mode: HapticCompanion.launchMode(arguments: [TestIsolation.inMemoryArgument]), on: true, lowPower: false, hot: false) != nil)
-    }
-
     // MARK: Haptics
 
     @Test func theFoldIsOneCrispTapAsItLands() {

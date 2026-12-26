@@ -21,9 +21,9 @@ import SwiftUI
 /// On as always.
 ///
 /// Where it goes: immediately before Skip (trailing where there is no Skip), and in Passport's
-/// header before its close control. It shows while it can change what is heard or felt
-/// (`Soundtrack.canChooseMusic`, `HapticCompanion.isAvailable`): hidden, never dimmed, while the
-/// user's own audio or a page's sound has the run.
+/// header before its close control. Its face is the intro's one answer (`IntroSound.button`): Off
+/// too while iOS reports another app's audio, when a tap plays the music over it, and hidden,
+/// never dimmed, while a tap could change nothing (a call, a page's sound, a failed engine).
 public struct MusicToggle: View {
     /// What the glyph sits on.
     public enum Ground: Sendable {
@@ -49,11 +49,6 @@ public struct MusicToggle: View {
         self.ground = ground
     }
 
-    /// Off when the user turned the music off or the device's volume is at zero.
-    static func isOff(_ music: SoundtrackMusic, volumeSilent: Bool) -> Bool {
-        music == .off || volumeSilent
-    }
-
     static func symbol(off: Bool) -> String {
         off ? offSymbol : onSymbol
     }
@@ -70,9 +65,9 @@ public struct MusicToggle: View {
         case slider(open: Bool)
     }
 
-    static func tapAction(music: SoundtrackMusic, volumeSilent: Bool, sliderShown: Bool) -> TapAction {
-        if music == .off { return .toggle(openSlider: volumeSilent) }
-        if volumeSilent { return .slider(open: !sliderShown) }
+    static func tapAction(button: IntroSound.Button, volumeSilent: Bool, sliderShown: Bool) -> TapAction {
+        if button == .off { return .toggle(openSlider: volumeSilent) }
+        if button == .volumeOff { return .slider(open: !sliderShown) }
         return .toggle(openSlider: false)
     }
 
@@ -80,15 +75,15 @@ public struct MusicToggle: View {
     private var motion: Animation { reduceMotion ? IntroMotion.crossfade : Motion.quick }
 
     public var body: some View {
-        let soundtrack = Soundtrack.shared, companion = HapticCompanion.shared, volume = SystemVolume.shared
-        let shown = soundtrack.canChooseMusic || companion.isAvailable
-        let off = Self.isOff(soundtrack.music, volumeSilent: volume.isSilent)
+        let soundtrack = Soundtrack.shared, volume = SystemVolume.shared
+        let button = soundtrack.sound.button
+        let shown = button != .hidden, off = button != .on
         // It comes and goes in a short fade, and nothing beside it moves: Skip is after it, the
         // spacer before.
         Group {
             if shown {
                 Button {
-                    switch Self.tapAction(music: soundtrack.music, volumeSilent: volume.isSilent, sliderShown: sliderShown) {
+                    switch Self.tapAction(button: button, volumeSilent: volume.isSilent, sliderShown: sliderShown) {
                     case let .toggle(openSlider):
                         withAnimation(motion) { soundtrack.toggleMusic() }
                         if openSlider { setSlider(true) }
@@ -128,7 +123,6 @@ public struct MusicToggle: View {
                 }
                 .transition(.opacity)
                 .animation(motion, value: off)
-                .onAppear { volume.start() }
                 // Up again: the glyph shows On at once; the slider stays while it is still moving,
                 // then tucks away.
                 .task(id: volume.level) {

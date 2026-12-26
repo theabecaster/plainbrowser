@@ -3,21 +3,9 @@ import Testing
 @testable import BrowserCore
 @testable import Soundtrack
 
-/// A haptic cue with an animation (the first-run launch's fold and dive) plays only where the
-/// haptic music would: the glyph on, a real engine, not in Low Power Mode, not on a hot phone. Other audio and calls are no reason.
+/// A haptic cue with an animation (the first-run launch's fold and dive). Where it may play is
+/// `IntroSound.openingTaps` (IntroSoundTests).
 @Suite struct HapticCueTests {
-    @Test func cuesFollowTheMusicsRules() {
-        #expect(HapticCuePlayer.refusal(mode: .live, on: true, lowPower: false, hot: false) == nil)
-        #expect(HapticCuePlayer.refusal(mode: .liveLog, on: true, lowPower: false, hot: false) == nil)
-        // The intro's one glyph turns them off too.
-        #expect(HapticCuePlayer.refusal(mode: .live, on: false, lowPower: false, hot: false) != nil)
-        #expect(HapticCuePlayer.refusal(mode: .live, on: true, lowPower: true, hot: false) != nil)
-        #expect(HapticCuePlayer.refusal(mode: .live, on: true, lowPower: false, hot: true) != nil)
-        // Isolated test runs (off) and the recorder (fake: no engine on a simulator) have none.
-        #expect(HapticCuePlayer.refusal(mode: .off, on: true, lowPower: false, hot: false) != nil)
-        #expect(HapticCuePlayer.refusal(mode: .fake, on: true, lowPower: false, hot: false) != nil)
-    }
-
     @Test func limitsAreTheMusics() {
         let close = HapticCue("close", taps: [.init(time: 0, intensity: 1, sharpness: 0.5), .init(time: 0.05, intensity: 1, sharpness: 0.5)])
         #expect(!close.keepsLimits())

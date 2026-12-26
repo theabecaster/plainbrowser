@@ -185,7 +185,6 @@ final class CoreHapticsOutput: HapticOutput {
             }
             self.engine = engine
             log?("engine start \(generation)")
-            OwnAudioChanges.mark("haptic engine start")
             engine.start { [log] error in
                 Signposts.signposter.endInterval(Signposts.introHapticsStart, interval)
                 log?(error.map { "engine start failed: \($0.localizedDescription)" } ?? "engine started \(generation)")
@@ -307,7 +306,6 @@ final class CoreHapticsOutput: HapticOutput {
         let interval = Signposts.signposter.beginInterval(Signposts.introHapticsStop)
         // Kept until it has stopped, then released with this closure.
         nonisolated(unsafe) let stopping = engine
-        OwnAudioChanges.mark("haptic engine stop")
         engine.stop { [log] _ in
             Signposts.signposter.endInterval(Signposts.introHapticsStop, interval)
             log?("engine released")
@@ -337,7 +335,6 @@ actor HapticCompanionPlayer {
     /// Nil: the soundtrack's own resources (found on this queue, never on the main thread).
     private let directory: URL?
     private let inbox: AsyncStream<Message>.Continuation
-    private let onAvailable: @Sendable (Bool) -> Void
 
     private var rules = HapticCompanionRules()
     private var output: (any HapticOutput)?
@@ -345,11 +342,10 @@ actor HapticCompanionPlayer {
     private var muted = false
     private var checked = false
 
-    init(backend: HapticBackend, directory: URL? = nil, inbox: AsyncStream<Message>.Continuation, onAvailable: @escaping @Sendable (Bool) -> Void) {
+    init(backend: HapticBackend, directory: URL? = nil, inbox: AsyncStream<Message>.Continuation) {
         self.backend = backend
         self.directory = directory
         self.inbox = inbox
-        self.onAvailable = onAvailable
     }
 
     /// Handles messages until the stream ends (the facade went away): then the engine goes.
@@ -423,8 +419,6 @@ actor HapticCompanionPlayer {
                 try? await Task.sleep(for: .seconds(after))
                 inbox.yield(.event(.wake(wake)))
             }
-        case let .available(available):
-            onAvailable(available)
         }
     }
 }

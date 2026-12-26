@@ -268,7 +268,8 @@ import PerfSignposts
                     _ = await previous?.value
                     return await session.activate(ticket)
                 }
-                // A soundtrack running (Passport's sign-up) hands the session over.
+                // A soundtrack running (Passport's sign-up) goes silent.
+                PageAudio.isSpeaking = true
                 notices.post(name: PageAudio.began, object: self)
             case .deactivateSession:
                 let previous = sessionChain

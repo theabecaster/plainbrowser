@@ -18,6 +18,20 @@ struct WindowControlsRuleTests {
         #expect(inset(clearTop: 90, left: 66) == 60, "never past the limit")
     }
 
+    /// The tab sidebar at one edge clears only controls that are over it.
+    @Test func onlyTheControlsSideCountsForAColumn() {
+        func inset(left: CGFloat, right: CGFloat, onRight: Bool, iPad: Bool = true) -> CGFloat {
+            WindowControls.topInset(
+                safeTop: 10, clearTop: 53, leftReach: left, rightReach: right, hasControls: iPad, onRight: onRight, limit: 60
+            )
+        }
+        #expect(inset(left: 66, right: 9.5, onRight: false) == 43)
+        #expect(inset(left: 66, right: 9.5, onRight: true) == 0)
+        #expect(inset(left: 9.5, right: 66, onRight: true) == 43, "an iPad in Arabic or Hebrew")
+        #expect(inset(left: 9.5, right: 66, onRight: false) == 0)
+        #expect(inset(left: 66, right: 9.5, onRight: false, iPad: false) == 0)
+    }
+
     @Test func noCornerNoInset() {
         #expect(inset() == 0)
         #expect(inset(left: 9.5, right: 9.5) == 0, "both corners the same: the window's own rounding")

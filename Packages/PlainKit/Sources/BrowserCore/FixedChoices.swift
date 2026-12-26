@@ -1489,7 +1489,8 @@ public enum FixedChoices {
     /// arrives; both give the same row.
     public static let statusRegionAssumedWidth: Double = 144
     /// The most the page's top may move down to clear an iPad window's controls in the phone's
-    /// layout (`BrowserViewController.updateWindowControlsInset`): the controls are a 44 pt row
+    /// layout (`BrowserViewController.updateWindowControlsInset`), and the tab sidebar's first row
+    /// under them (`placeSidebarRows`): the controls are a 44 pt row
     /// at most, so anything past this is a reading gone wrong, not a corner to clear.
     public static let windowControlsInsetLimit: Double = 60
     /// Between the top bar's end (Tabs, Share and More) and the status items' left edge (the

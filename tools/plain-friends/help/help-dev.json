@@ -16238,6 +16238,18 @@
      "text": "The music button on the welcome screens stays when your iPhone reports sound from another app. Tap it to play the music."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "fix-control-missing",
+     "text": "In an iPad window, the + and the tabs in the left sidebar now sit below the window buttons instead of under them."
+    }
+   ]
   }
  ]
 }

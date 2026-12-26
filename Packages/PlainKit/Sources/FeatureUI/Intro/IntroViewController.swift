@@ -592,9 +592,6 @@ public final class IntroViewController: UIViewController {
         dawn.open(DawnOpening(from: StemMarkView.ring(in: from), to: StemMarkView.ring(in: to), target: target))
     }
 
-    /// Reduce Motion: the mark still fades out at its old place, and no layout moves it meanwhile.
-    private var markLeaves = false
-
     private func moveMark(to place: MarkPlace) {
         guard place != markPlace else { return }
         markPlace = place
@@ -613,15 +610,21 @@ public final class IntroViewController: UIViewController {
             return
         }
         if Motion.prefersCrossfade, !mark.isHidden {
-            // One mark at a time: it goes where it was, then comes at its place. A crossfade of the view showed both.
-            let half = Motion.crossfadeDuration / 2
-            markLeaves = true
-            UIView.animate(withDuration: half, delay: 0, options: [.curveEaseIn]) { self.mark.alpha = 0 } completion: { _ in
-                self.markLeaves = false
-                guard self.markPlace == place else { return }
-                self.layoutMark()
-                UIView.animate(withDuration: half, delay: 0, options: [.curveEaseOut]) { self.mark.alpha = 1 }
+            // One mark at a time: it goes where it was, then comes at its place. A crossfade of the view showed
+            // both. All of it runs in the render server: the page is being built just then.
+            let layer = mark.layer, old = (layer.position, layer.transform)
+            layoutMark()
+            for (key, value) in [("position", NSValue(cgPoint: old.0)), ("transform", NSValue(caTransform3D: old.1))] {
+                let stay = CABasicAnimation(keyPath: key)
+                stay.fromValue = value
+                stay.toValue = value
+                stay.duration = Motion.crossfadeDuration / 2
+                layer.add(stay, forKey: "stay " + key)
             }
+            let fade = CAKeyframeAnimation(keyPath: "opacity")
+            fade.values = [1, 0, 1]
+            fade.duration = Motion.crossfadeDuration
+            layer.add(fade, forKey: "crossfade")
             return
         }
         // Onto the promise step's place, on the same spring as the dawn opening behind it.
@@ -645,7 +648,7 @@ public final class IntroViewController: UIViewController {
     }
 
     private func layoutMark() {
-        guard !markLeaves, let target = markRect(at: markPlace) else { return }
+        guard let target = markRect(at: markPlace) else { return }
         // Moved by center and scale, so the layers inside never relayout mid-flight.
         let base = CGRect(x: 0, y: 0, width: 220, height: 220)
         if mark.bounds != base { mark.bounds = base }

@@ -93,6 +93,18 @@ import UIKit
         #expect(try #require(light.reliefScene()).key == keys[0])
     }
 
+    /// The words fade in last, and nothing with its own color waits for them.
+    @Test(arguments: Sheet.allCases) func noColorWaitsForTheWords(_ sheet: Sheet) throws {
+        let (window, view) = Self.start(Self.phone, sheet)
+        defer { window.isHidden = true }
+        let scene = try #require(view.reliefScene())
+        let captions = try #require(scene.words[.captions]), symbols = try #require(scene.shapes[.shortcuts]).tracks.map(\.layer)
+        #expect(!symbols.isEmpty && captions.count == symbols.count)
+        for symbol in symbols {
+            for layer in sequence(first: symbol, next: \.superlayer) { #expect(!captions.contains { $0 === layer }) }
+        }
+    }
+
     @Test func anOfferKeepsThePlainMotion() {
         let (window, view) = Self.start()
         defer { window.isHidden = true }
@@ -205,6 +217,62 @@ import UIKit
         #expect(view.reliefForTests.share(of: .mark) == 1)
     }
 
+    enum Before: CaseIterable { case under, sinking, making, plain }
+
+    /// A finger takes the sheet, whatever the start screen was doing: whole at once and unfelt, and it
+    /// stays so when the pictures go. Under the sheet again it is under the paper.
+    @Test(arguments: Sheet.allCases, Before.allCases) func aFingerFindsItWhole(_ sheet: Sheet, _ before: Before) async throws {
+        guard EmptyTabView.imprintPlays else { return }
+        let (window, view, other) = try await Self.live(sheet)
+        defer { for w in [window, other] { w.isHidden = true } }
+        let content = view.mark.superview!, rest = values(content.layer)
+        var felt: [HapticFigure?] = []
+        if before != .plain { #expect(view.takeImprint(blank: before == .making)) }
+        view.isSearchFieldActive = true
+        view.setReceded(true, animated: false)
+        switch before {
+        case .under: view.sinkAtOnce()
+        case .sinking: view.sink(at: CACurrentMediaTime())
+        case .making:
+            view.make(at: CACurrentMediaTime())
+            view.sink(at: CACurrentMediaTime() + FixedChoices.newTabSheetDelay)
+        case .plain: #expect(content.alpha == 0)
+        }
+        view.imprintFigures = { felt.append($0) }
+        view.stand()
+        #expect(view.stands && !view.isPaperMoving && view.showsButtons && !view.takesTouches)
+        #expect(values(content.layer) == rest)
+        // What was planned for the sheet it was under is off.
+        view.make(at: CACurrentMediaTime())
+        view.sink(at: CACurrentMediaTime())
+        #expect(values(content.layer) == rest && !view.isPaperMoving)
+        if before == .sinking { view.dropImprints() }
+        #expect(values(content.layer) == rest)
+        #expect(felt.allSatisfy { $0 == nil }, "nothing is felt")
+        view.cover()
+        #expect(!view.stands)
+        if before == .under || before == .making { #expect(view.reliefForTests.isUnder) }
+        view.setReceded(true, animated: false)
+        #expect((content.alpha == 0 || view.reliefForTests.isUnder) && !view.takesTouches)
+    }
+
+    /// Let go down: the sheet leaves, and the start screen has nothing left to do.
+    @Test(arguments: Sheet.allCases) func letGoDownNothingMorePlays(_ sheet: Sheet) async throws {
+        guard EmptyTabView.imprintPlays else { return }
+        let (window, view, other) = try await Self.live(sheet)
+        defer { for w in [window, other] { w.isHidden = true } }
+        #expect(view.takeImprint())
+        view.isSearchFieldActive = true
+        view.setReceded(true, animated: true)
+        view.sinkAtOnce()
+        view.stand()
+        var felt: [HapticFigure] = []
+        view.imprintFigures = { if let figure = $0 { felt.append(figure) } }
+        view.setReceded(false, animated: true)
+        view.isSearchFieldActive = false
+        #expect(!view.isPaperMoving && felt.isEmpty && view.showsButtons && view.takesTouches && !view.isImprinted && !view.stands)
+    }
+
     /// Its pictures gone while it is under the sheet, or its shortcuts changed: nothing shows there,
     /// and it comes back the plain way, whole.
     @Test(arguments: Sheet.allCases, [true, false]) func losingThePicturesUnderTheSheetShowsNothing(_ sheet: Sheet, dropped: Bool) async throws {
@@ -232,7 +300,7 @@ import UIKit
             // The paper's tile is made off the main thread, and nothing reports it to a view.
             try await Task.sleep(for: .milliseconds(500))
             let relief = try await Self.ready(view)
-            relief.hold(uncovered: 1)
+            relief.debugPlace(StartReliefMotion.breaks / StartReliefMotion.rests)
             try record(view, "\(screen.name)-\(sheet.rawValue)-imprint")
             for (name, share) in [("half", 0.43), ("nearly", 0.7), ("rest", 1.0)] {
                 relief.debugPlace(share)

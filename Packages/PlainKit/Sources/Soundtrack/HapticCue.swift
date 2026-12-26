@@ -74,9 +74,9 @@ public struct HapticCue: Sendable, Equatable {
 /// Plays the launch splash's `HapticCue`s at their animation's own times, on a haptic engine of its
 /// own, off the main thread. The splash is its only user.
 ///
-/// It keeps the haptic music's rules (`HapticCompanion`) but one: the intro's one glyph (off:
-/// nothing), no Taptic Engine, Low Power Mode, a hot phone and isolated test runs all mean no taps.
-/// Another app's audio or a call does not (owner, 2026-12-24): the opening is felt whatever is
+/// It plays where the intro's one answer allows (`IntroSound.openingTaps`): not with the music
+/// button off, in Low Power Mode or on a hot phone, nor with no Taptic Engine or in isolated test
+/// runs. Another app's audio or a call is no reason (owner, 2026-12-24): the opening is felt whatever is
 /// heard. The engine plays haptics only and no audio session is set or activated, so it cannot
 /// duck, pause or interrupt that audio. iOS may still mute every app's haptics while the
 /// microphone is in use, as in a call; nothing here can tell or change that.
@@ -113,16 +113,6 @@ public final class HapticCuePlayer: @unchecked Sendable {
     /// A cue, or what was left of it, has gone to an engine.
     private var played = false
 
-    /// Why cues may not play, from what the main actor knows; nil: they may. The device's own answer
-    /// (a Taptic Engine) is asked off the main thread when the engine starts.
-    static func refusal(mode: HapticCompanion.Mode, on: Bool, lowPower: Bool, hot: Bool) -> String? {
-        guard mode == .live || mode == .liveLog else { return "isolated test run" }
-        guard on else { return "the music glyph is off" }
-        if FixedChoices.introHapticsOffInLowPower, lowPower { return "Low Power Mode" }
-        if FixedChoices.introHapticsOffAtSeriousThermal, hot { return "the phone is hot" }
-        return nil
-    }
-
     /// What to do about a lost engine.
     enum Recovery: Equatable { case restart, giveUp, nothingLeft }
 
@@ -138,13 +128,11 @@ public final class HapticCuePlayer: @unchecked Sendable {
     /// A player whose engine starts now, off the main thread; nil when cues must not play.
     @MainActor
     public static func make(arguments: [String] = ProcessInfo.processInfo.arguments) -> HapticCuePlayer? {
-        let process = ProcessInfo.processInfo
-        let hot = process.thermalState == .serious || process.thermalState == .critical
-        if let why = refusal(
-            mode: HapticCompanion.launchMode(arguments: arguments), on: Soundtrack.shared.music != .off,
-            lowPower: process.isLowPowerModeEnabled, hot: hot
-        ) {
-            log.notice("no taps: \(why, privacy: .public)")
+        // No recorder stands in for the taps: isolated test runs have none.
+        let mode = HapticCompanion.launchMode(arguments: arguments)
+        guard mode == .live || mode == .liveLog else { return nil }
+        guard Soundtrack.shared.openingTaps else {
+            log.notice("no taps: the music is off, Low Power Mode or a hot phone")
             return nil
         }
         let player = HapticCuePlayer()

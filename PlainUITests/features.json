@@ -203,6 +203,7 @@
         "ShortTitleCaptureTests",
         "GalleryFeelCaptureTests",
         "StartReliefCaptureTests",
+        "StartPullTests",
         "StartReliefTests",
         "SwitcherBarCaptureTests",
         "TabCloseCaptureTests",
@@ -297,6 +298,7 @@
         "DuoTests",
         "WindowControlsTests",
         "RotationTests",
+        "ReadingPlaceTests",
         "TypeInPlaceTests/testTypingOnTheDuoInnerScreenLoadsInTheSameTab"
       ]
     },

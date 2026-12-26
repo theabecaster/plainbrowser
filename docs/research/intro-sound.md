@@ -264,9 +264,9 @@ A new leaf target `Soundtrack` (depends on `BrowserCore` for `FixedChoices` and 
 @MainActor @Observable public final class Soundtrack {
     public static let shared: Soundtrack
     public func prepare()                        // after the first frame; opens files off the main thread
-    public func begin(_ cue: SoundtrackCue, pageAudioPlaying: Bool = false) -> SoundtrackRun
-    public func pageAudioBegan()                 // any tab in any window became audible: hand the session over
-    public private(set) var audibility: SoundtrackAudibility
+    public func begin(_ cue: SoundtrackCue) -> SoundtrackRun
+    public func toggleMusic()                    // the music button's tap
+    public private(set) var sound: IntroSound    // what is heard, felt and shown: "One answer"
     public func events() -> AsyncStream<SoundtrackEvent>
 }
 @MainActor public final class SoundtrackRun {    // one presentation's music
@@ -282,7 +282,7 @@ A new leaf target `Soundtrack` (depends on `BrowserCore` for `FixedChoices` and 
   `begin` returns it; the presenting view controller keeps it and calls `end` once from the
   exit the user or the system took: finish, skip or the sheet closing (`.resolve` or `.fade`), a
   link's `dismissForCommand` or scene disconnection (`.cut`).
-  `.cut` is for a command or a disconnection: silent within 60 ms, no ending.
+  `.cut` is for a command or a disconnection: silent within 0.3 s, no ending.
 - **The ring-out belongs to `Soundtrack`, not to the screen.** After `end(.resolve)` or
   `end(.fade)` the run is *ending*: the player finishes the fade or the ending's ring and tears
   down by itself, whether or not the `Run` or its window still exist. An ordinary window teardown
@@ -308,26 +308,24 @@ A new leaf target `Soundtrack` (depends on `BrowserCore` for `FixedChoices` and 
   session interrupts nobody, so there is nothing to give back, and stale cleanup can then never
   undo a session WebKit took in the meantime. WebKit sets `.playback` itself when a page plays
   (`media-playback.md`); dictation sets its own, and puts back what it found once it ends and its
-  session is inactive (`FieldDictation.SessionLoan`): left on record, every later run of the launch
-  took the session for someone else's and stayed silent.
-- **Handing over to a page.** `begin(pageAudioPlaying: true)` never touches the session or the
-  engine. `pageAudioBegan()` (the shell calls it when any tab in any window becomes audible, also
-  during preparation or the ending's ring-out) cuts the run and marks it handed over: it changes
-  nothing until no page sounds (`PageAudio.isSounding`, asked every 2 s), then the music comes
-  back with its fade-in (2026-12-24; it was for good before). As a second guard, before the engine is started or restarted the category is
-  read: if it is no longer Plain's mixed `.playback` (a page's `.playback` does not mix), someone
-  else owns the session and the run goes silent, until the same question says it is free.
+  session is inactive (`FieldDictation.SessionLoan`): while it is on record, a run stays silent.
+- **Someone else in Plain is heard** (`PageAudio.isHeard`: a page in any tab, a chat's video,
+  Listen to Page). Each says when it starts and stops; `PageAudio.began` stops the music at once,
+  and the looks (below) bring it back when nobody is heard any more. The music then sets its own
+  category again, whatever it was left on.
 
 ### Pieces
 
-- `SoundtrackRules`: a pure state machine. Events in (begin, move, accent, end, every condition
-  below), commands out (start, ramp, schedule, stop). Unit tested.
+- `IntroSound`: the one answer, a pure function of the readings ("One answer", below).
+- `SoundtrackRules`: a pure state machine. It keeps the readings and brings the transport to the
+  answer: events in (begin, move, accent, end, every reading), commands out (start, ramp,
+  schedule, stop). Unit tested.
 - `SoundtrackGraph`: the engine, the nodes, loop and one-shot scheduling, gains. Not `Sendable`;
   it knows nothing about time of day. Used by the player in real time and by tests offline.
 - `SoundtrackPlayer`: an actor whose executor is its own `DispatchSerialQueue` (a custom
   `unownedExecutor`), so blocking audio calls never run on the main thread or the shared pool,
   and commands run in the order sent. It owns the graph and the session. Only `Sendable` values
-  cross: commands in, `Audibility`, `Timeline` and events out.
+  cross: commands in, the readings, `Timeline` and events out.
 - `Soundtrack` and `Run`: the main-actor face. They only send messages.
 
 ### The graph
@@ -370,16 +368,14 @@ A new leaf target `Soundtrack` (depends on `BrowserCore` for `FixedChoices` and 
 
 A haptic companion (Core Haptics, the next lane) follows the same music. What it gets:
 
-- **A transport is the clock, with or without sound.** While a run is live and in front, the
-  clock runs. With the glyph Off from the start, after an engine or file failure and after
-  headphones are pulled it runs **with no audio engine** (`hasAudio: false`): the same `started`, `scene`, `oneShot`
-  and `stopped` events, stingers chosen as if they sounded, so a follower keeps its accents.
-  With the user's own audio or a page's audio there is no transport at all.
+- **A transport is the clock and its sound.** While a run is live and the answer allows sound, it
+  runs; turned Off mid-run it runs on with no level. With no sound to make there is none.
 - **`SoundtrackTimeline`**, a `Sendable` value in `started`: `generation`, the host time of beat
-  0 (mach ticks), tempo, loop length in beats, the route's output latency, `hasAudio`. It
+  0 (mach ticks), tempo, loop length in beats, the route's output latency. It
   converts beat to host time and back. **Beat times are render times**, before output latency:
   a follower that wants to land with the sound heard adds `outputLatency`.
-- **`SoundtrackEvent`s**, in order, each with the generation: `started(timeline)`,
+- **`SoundtrackEvent`s**, in order: `sound(IntroSound)` (at each run's start and on every change,
+  before the transport follows it), then, each with the generation, `started(timeline)`,
   `scene(scene, atBeat)`, `oneShot(id, clip, atBeat, hostTime)`, `cancelled(ids)` (one-shots
   cleared before or while they sound), `ducked(Bool)`, `latency(seconds)` (a new route changed
   the output latency without restarting the engine; a route that restarts it gives `stopped`
@@ -392,45 +388,78 @@ A haptic companion (Core Haptics, the next lane) follows the same music. What it
   (`CHHapticEngine.currentTime`, seconds). The follower samples it together with the host clock
   to get an offset, converts host times through it, and takes a new offset whenever either
   engine restarts.
-- **`SoundtrackAudibility`**: `.playing`, `.silent(reason)` (`muted`, `otherAudio`,
-  `inactive`, `interrupted`, `routeLost`, `pageAudio`, `failed`) or `.off`. `muted` is the glyph
-  Off.
 - **The Silent switch is not in it.** `.playback` is heard whatever the switch says, and iOS
   has no supported API that reads it (`AVAudioSession.isOutputMuted`, iOS 26, is the app's own
-  mute). The music glyph's choice is an input (`SoundtrackMusic`).
+  mute).
 - **`score.json`** (§5) has `"version": 1`; for every stem and one-shot, each note's onset and
   length in beats (exact MIDI ticks) and in samples, instrument, MIDI pitch, velocity, and for
   the kit the piece's stable name (`shaker`, `sideStick` for the tap that answers the guitar,
   `brushGhost`, `brushSwirl`, `brushTap`); `wraps: true` on a note that rings past the loop's end; each one-shot's
   `accentBeats` (the ending's chord lands 1 beat into its clip); and each scene's gains.
 
-### Conditions
+### One answer
 
-Every condition is an input to `SoundtrackRules`. The engine runs only when the run is live and
-none of the stopping conditions holds; each time one clears, **all** of them are read again.
+`IntroSound.decide` says what an intro sounds, feels and shows: a pure function of the readings,
+and the only place that decides it. The music, the haptic music, the opening's taps and the music
+button (`MusicToggle`) read its answer. The first-run intro, every update intro and Passport's
+sign-up go through it (`IntroMusic.begin`).
 
-| Condition | Behavior | Why |
-|---|---|---|
-| Silent switch (ringer off) | Heard: `.playback` ignores it | Owner, 2026-12-05: the ringer does not matter; the glyph is the control |
-| The glyph Off | At `begin`: no sound and no feel, the clock runs alone (a live run: the glyph stays). Mid-run: the sound fades out over 1.2 s on the same clock (the engine keeps running, so the clock is unbroken), the haptic music fading with it. The session is not touched | The user's choice |
-| The glyph On | Mid-run with sound: the sound fades back in over 1.6 s. Mid-run with the clock alone (began Off): the sound starts from bar 1 with the fade-in, a new transport (`stopped(.music)`, then `started`) | The user's choice |
-| Other audio at `begin` (`isOtherAudioPlaying`) | Silent while it plays; the glyph hides. Asked again every 2 s (one property read) and on a return to the front; when it stops, the music comes back with the fade-in and the glyph returns | Never over their music, and always back (owner, 2026-12-05) |
-| Other audio begins mid-run (`silenceSecondaryAudioHintNotification`, begin) | Believed only if `isOtherAudioPlaying` says another app plays, and never within 1 s of Plain's own audio change (its engine, the haptic engine): then only a reason to ask again after that second. Fades out over 0.8 s; back as above. The hint's end asks at once. **Limit:** the hint is only sent for audio that does not mix; mixable audio from another app is not reported, and the two mix, as `.ambient` is meant to | The owner's Duo, 2026-12-05: Plain's own change was taken as other audio and the run stayed silent with both glyphs gone. "Its end is not waited for" was the old rule; it left no way back |
-| VoiceOver running | Heard, as for everyone; the glyph ("Music, On") is the first control in the top row's trailing end. Until 2026-12-05 Automatic was silent under VoiceOver; with Automatic gone that rule went with it. While VoiceOver runs the music plays about 8 dB lower (`soundtrackVoiceOverLevel`), moving there or back over 0.8 s when VoiceOver is turned on or off, so speech stays on top; the haptics are unchanged | Owner, 2026-12-05: plays unless the user turns it off |
-| Session became inactive (`didBecomeInactiveNotification`; a call, Siri, an alarm) | The run stops (iOS has already silenced it). On `resumptionRecommendationNotification` with `shouldResume`, or when Plain is active or in front again (a notice that never came cannot strand the run): from bar 1 with the fade-in. In front all the while without that notice, it stays silent: an activation that works proves nothing, since iOS allows it during a call. A call says itself when it is over: next row | iOS 27's lifecycle; the owner's Duo, 2026-12-05: after a lock nothing came back |
-| A call is going on (`CallWatch`: CallKit's `CXCallObserver`, which needs no permission and says only that there is a call; ringing, dialled, talking or held) | Silent until the last call ends, also with Plain in front and for a run that begins meanwhile; then from bar 1 with the fade-in, whether or not iOS reports the interruption's end | Plain can be active again with the call still going |
-| Plain not active (a system alert, Apple's sign-in sheet, Control Center, the app switcher, a lock, a fold if the system makes it one) | The mix fades to nothing over 0.5 s from `willResignActive` (iOS may suspend Plain first; fine) and the engine keeps its place; back over 1.6 s on return | Music only while Plain is in front; nothing is lost |
-| A link or a page takes over (a command arrived, the scene ended the run) | Fades out over 0.3 s | A fade, never a click |
-| Headphones pulled | Cut at once (60 ms) | The sound must never reach the speaker |
-| Background | Engine torn down. On return, if every condition allows: from bar 1, fade-in | No background audio |
-| Headphones pulled (`oldDeviceUnavailable`) | Silent until another output than the phone's own speaker comes (`newDeviceAvailable`) and neither other audio nor a page sounds, then from bar 1; the clock runs alone meanwhile | Sound must not jump to the speaker |
-| `AVAudioEngineConfigurationChange` (another route or rate) | Engine rebuilt, from bar 1, fade-in | The engine stops itself on a change |
-| Media services reset | As an engine error | The service is back in a second or two |
-| The engine stopped without a word (looked at every 2 s from its start) | As an engine error | A silence with "playing" on it had no way back |
-| A page is playing sound | "Handing over to a page", above | WebKit owns the session |
-| A fold, a rotation, Reduce Motion | Nothing | Not a scene change; sound is not motion |
-| Engine or file error | Silent; tried again every 2 s, `soundtrackFailureRetries` (3) times a run; the clock runs alone meanwhile | A passing failure must not silence the run for good (2026-12-24); a broken file does |
-| UI tests (isolated runs) | Off. `-PlainSoundtrack silent` runs the whole engine with the main mixer at zero | Test Macs and the owner's Mac stay quiet |
+| State | Heard | Felt | Button | It ends when |
+|---|---|---|---|---|
+| **On** | yes | yes | On | a row below applies |
+| **Off**: the user's tap, or headphones pulled | no | no | Off | a tap |
+| **Other audio**: iOS reports that another app plays, and the user has not tapped On in this session | no | no | Off | the report ends (the music comes in with its fade and the button turns On), or a tap (music and haptics play over it) |
+| **Blocked**: a call, Siri, an alarm; a page, a chat's video, Listen to Page or dictation has the sound; the engine failed | no | no | hidden | it is over; a failed engine is tried again |
+| **Away**: Plain is not in front | no | no | unchanged | Plain is back |
+
+- **The first row that applies wins, in this order:** Blocked, Other audio, Low Power Mode or heat,
+  volume zero, Off, Away.
+- **The device's volume at zero:** the music runs unheard, nothing is felt, the button shows Off and
+  its tap opens the volume slider.
+- **Low Power Mode or a hot phone:** nothing is felt; the music and the button are unchanged.
+- **The opening's taps** (the launch splash) need only the button not Off, no Low Power Mode and no
+  heat: they play over another app's audio and in a call (owner, 2026-12-24).
+- **The user's choice** is none yet, On or Off, for the app's session. On wins over Other audio for
+  the rest of the session, also in a second intro. It never wins over Blocked.
+- **Isolated test runs** have no soundtrack unless they ask (`-PlainSoundtrack silent`).
+
+**Readings.** One owner takes them, off the main thread (`SoundtrackPlayer`); none is kept past its
+cause.
+
+| Reading | From |
+|---|---|
+| Another app plays | `isOtherAudioPlaying`, read at `begin`, on the silence-secondary-audio hint, on a return to the front, and at each look |
+| Someone else in Plain is heard | `PageAudio.isHeard`, and the session's category on record (dictation) |
+| A call | `CallWatch` (CallKit's `CXCallObserver`: no permission, and only that there is a call) |
+| An interruption | `didBecomeInactiveNotification` to `resumptionRecommendationNotification`, or Plain active or in front again, or tried again at a look (in front, no call, nothing else heard): its end is not always reported |
+| The engine failed | A start that throws, media services reset |
+| Headphones pulled | `oldDeviceUnavailable` |
+| Volume, Low Power Mode, heat, in front | Their own notices |
+
+**One look.** While an intro is silent for Other audio or Blocked, everything is read again every 2 s
+(`soundtrackLook`) and a failed engine is tried again. There is no other timer.
+
+**What iOS reports is not always heard.** Measured on an iPhone, 2026-12-25: an app that keeps a
+stream of silence running is reported as playing for as long as it does, by
+`isOtherAudioPlaying` and the hint alike. An app that is idle, paused, stopped or recording is not.
+No public API tells silence from sound. That is why a tap plays over a report.
+
+**The button does not flicker.** An app that has just stopped can be reported for about a second. The
+music waits for it at once; the button turns Off only when the report is still there at the next look.
+
+**Every change is logged, in every build** (category `soundtrack`): what is heard, felt and shown, and
+the reason. So a silent start says why.
+
+Beyond the answer:
+
+| Condition | Behavior |
+|---|---|
+| Silent switch (ringer off) | Heard: `.playback` ignores it (owner, 2026-12-05) |
+| VoiceOver running | Heard, about 8 dB lower (`soundtrackVoiceOverLevel`), moving there or back over 0.8 s; the haptics are unchanged |
+| Plain not active (an alert, Control Center, the app switcher) | The engine keeps its place at no level |
+| Background | The engine is torn down; on return, from bar 1 |
+| `AVAudioEngineConfigurationChange` (another route or rate) | The engine is rebuilt, from bar 1 |
+| A fold, a rotation, Reduce Motion | Nothing |
 
 ### The music glyph
 
@@ -446,57 +475,19 @@ separate controls."
   reached from one.
 - **The music and the haptic music together.** Off fades both out over `soundtrackMuteFade`
   (1.2 s), the haptics on the music's envelope, then the pattern stops; On fades both in over
-  `soundtrackFadeIn` (1.6 s). `HapticCompanion` follows `Soundtrack.music`; it has no choice of
-  its own. With no Taptic Engine (an iPad) the glyph is the music's alone.
-- **On at every launch, never saved.** `Soundtrack.music` lives in memory for the app's session:
-  an intro, an update intro and Passport in the same session share it; the next launch starts
-  On. The keys earlier builds saved (`PlainIntroMusic`, `PlainIntroHapticsOff`) are deleted the
-  first time the soundtrack is made (`Soundtrack.retiredKeys`).
+  `soundtrackFadeIn` (1.6 s). With no Taptic Engine (an iPad) the glyph is the music's alone.
+- **On at every launch, never saved.** The choice lives in memory for the app's session: an intro,
+  an update intro and Passport in the same session share it; the next launch starts On. The keys
+  earlier builds saved (`PlainIntroMusic`, `PlainIntroHapticsOff`) are deleted the first time the
+  soundtrack is made (`Soundtrack.retiredKeys`).
 - **VoiceOver:** label "Music", value "On" or "Off", a toggle. No hint: the value says it all.
   The Large Content Viewer shows it past the largest text size.
 - **Motion:** the symbol's replace effect on `Motion.quick` (a crossfade under Reduce Motion).
   The glyph comes and goes in a short fade and never moves Skip. No tap haptic: the music and
   its feel changing are the answer.
 - **Mid-intro:** a run that began Off has no engine, so On starts the sound from bar 1 with the
-  fade-in; the clock (and the haptic music on it) runs either way.
-- **Never hidden for a choice:** Off shows Off, and one tap brings it back. Hidden only while it
-  changes nothing heard or felt: another app's audio (asked every 2 s) or a page's sound
-  (`Soundtrack.canChooseMusic` or `HapticCompanion.isAvailable`). Hidden, never dimmed.
-Decided by the owner on the Duo, 2026-12-05, over this lane's first answer (no control: the
-Silent switch and the volume buttons): someone on Silent should be able to tap to hear the
-music, and someone with sound to tap to mute it. `MusicToggle`, beside the haptics glyph through
-`IntroMusicGlyphs` (sound, haptics, then Skip), on the same size, color and placement rules.
-
-- **Three choices.** Automatic (the default, today's behavior: `.ambient`, the Silent switch
-  decides), Off (never heard), On (`.playback` with `.mixWithOthers`: heard even on Silent, still
-  mixed with the user's audio and silent under it, as before).
-- **One saved choice** (`FixedChoices.soundtrackMusicKey`), on disk across restarts: every
-  glyph (onboarding, the update intros and Passport's sign-up from an intro; the lobby music was
-  withdrawn on 2026-12-05) and
-  Settings > Music > Sound change the same value. The owner briefly chose glyphs local to the
-  screen showing (2026-12-05) and reversed it the same day ("too complicated"); that rule is
-  dropped.
-- **Two looks, one cycle.** iOS gives apps no Silent switch API, so the glyph cannot show what
-  is heard. Automatic shows as sound (`speaker.wave.2`): it plays wherever the phone is not on
-  Silent. The first tap goes to Off (`speaker.slash`), the next to On (`speaker.wave.2`), then
-  Off again. Automatic never comes back. Every tap changes the glyph, so no tap looks
-  unanswered: whoever hears the music mutes it with one tap; whoever is on Silent sees Off and
-  taps once more to hear it. The other order (Automatic to On first) would give the person who
-  hears the music a first tap that changes nothing they can see or hear.
-- **VoiceOver:** label "Music", value "Automatic", "On" or "Off"; a button (three states, not a
-  toggle). Hints tell the two alike-looking states apart: "Follows Silent Mode" (Automatic),
-  "Plays even in Silent Mode" (On). No on-screen toast: the symbol's change is the answer
-  (design review, 2026-12-05). The Large Content Viewer shows it past the largest text size.
-- **Motion and haptic:** the symbol's replace effect on `Motion.quick` (a crossfade under Reduce
-  Motion); the selection tick on each tap (on Silent the first tap changes nothing heard). The
-  glyph comes and goes in a short fade and never moves Skip.
-- **Mid-intro:** Off fades out over `soundtrackMuteFade` (1.2 s) and On fades in over
-  `soundtrackFadeIn` (1.6 s), the engine and the clock running on; a run that began Off has no
-  engine, so On starts the sound from bar 1 with the fade-in. The haptic music follows the
-  music's clock either way: the sound's level is not the feel's.
-- **Never hidden for a choice:** Off shows Off, and one tap brings it back. Hidden only for an
-  outside cause, and back when it ends: another app's audio playing (asked every 2 s), a page's
-  sound, a failed engine, headphones pulled (`Soundtrack.canChooseMusic`). Hidden, never dimmed.
+  fade-in.
+- **When it shows, and as what:** "One answer", above. Hidden, never dimmed.
 
 ### Fades (owner, 2026-12-05: "longer than expected, not so long it seems gone")
 
@@ -510,9 +501,9 @@ smoothstep. The haptic music follows each fade by intensity (intro-haptics.md, "
 | Mute (the glyph) | Out, 1.2 s, the haptic music with it | `soundtrackMuteFade` |
 | Another app's audio began | Out, 0.8 s | `soundtrackOtherAudioFade` |
 | Plain resigns (a lock, Control Center, the app switcher) | Out, 0.5 s | `soundtrackDuckFade` |
-| A link or a page takes over | Out, 0.3 s | `soundtrackTakeoverFade` |
+| A link takes over | Out, 0.3 s | `soundtrackTakeoverFade` |
 | A call or Siri | None: iOS has silenced it | — |
-| Headphones pulled | Cut, 60 ms | `soundtrackCutFade` |
+| A page, a chat's video or Listen to Page is heard; headphones pulled | Cut, 60 ms | `soundtrackCutFade` |
 
 **Warm-up hidden in the fade-in.** The engine starts at the run's begin (after the first frame,
 off the main thread) at zero gain. The fade-in's curve runs on the music clock from frame 0, the
@@ -532,13 +523,10 @@ is the only control, and nothing is kept across launches.
 
 ### Device trace (Debug)
 
-Debug builds (Plain Dev) always append, except in isolated test runs, and `-PlainSoundtrackTrace`
-adds a line per haptic touch. The log is kept across launches up to 256 KB, as
-`tmp/PlainSoundtrackTrace.log` in the app's container. It holds each
-audibility change with its cause and inputs (the hint, `isOtherAudioPlaying`, the category and
-options, the route), the hints received and what was decided, Plain's own audio changes, the
-first buffer's delay, each re-anchor, what stopped the haptic music, and (with the argument) each haptic touch's scheduled host time against its
-sound's output host time. Pull it with:
+`-PlainSoundtrackTrace` appends, to `tmp/PlainSoundtrackTrace.log` in the app's container, each
+change of the answer with its cause and inputs (the hint, `isOtherAudioPlaying`, the category and
+options, the route), the first buffer's delay, each re-anchor, and each haptic touch's scheduled
+host time against its sound's output host time. Pull it with:
 
 ```
 xcrun devicectl device copy from --device <device> --domain-type appDataContainer \
@@ -557,6 +545,7 @@ xcrun devicectl device copy from --device <device> --domain-type appDataContaine
 | `soundtrackSceneFade` | 0.6 s | Ends as a step's parts settle (0.72 s) |
 | `soundtrackEndFade` | 0.7 s | The step's lift (0.22 s) plus the dissolve (0.5 s): silent when the intro is gone |
 | `soundtrackDuckFade` / `soundtrackReturnFade` | 0.4 s / 0.6 s | Out faster than in |
+| `soundtrackLook` | 2 s | Back soon after a silence ends, for a few property reads; longer than the second iOS can go on reporting an app that has stopped |
 | `soundtrackStingerGapBeats` | 2 | One figure per tap at most when tapping fast |
 | `soundtrackCutFade` | 0.06 s | "At once" for sound without a click; also the least time before an ending chord |
 
@@ -576,7 +565,7 @@ code and the audio cannot disagree.
 | Surface | Calls | Built |
 |---|---|---|
 | First-run intro | `prepare` when the first frame has committed; `begin(.splash)` in `playSplash`; `move(to:)` in `stepChanged`; `end` when the model finishes | This lane |
-| Update intro (any feature, 1 to N slides) | `begin(.update(slide: 0, of: n), pageAudioPlaying:)` when its window shows; `move(to: .update(slide: i, of: n))` on each slide; for Messages `move` to `.passportHandle`, `.passportPrint`; `accent(.stamp)`; `end(.resolve)` on Done, `.fade` on Not Now and escape, `.cut` on `dismissForCommand` | Phase 1 of Messages |
+| Update intro (any feature, 1 to N slides) | `begin(.update(slide: 0, of: n))` when its window shows; `move(to: .update(slide: i, of: n))` on each slide; for Messages `move` to `.passportHandle`, `.passportPrint`; `accent(.stamp)`; `end(.resolve)` on Done, `.fade` on Not Now and escape, `.cut` on `dismissForCommand` | Phase 1 of Messages |
 | Passport sign-up from the chip | The same cues, only while signed out, ending when the sheet closes; at most once per launch, so a second visit is quiet. Not on Passport when signed in | Phase 1 of Messages |
 
 **The finish.** `IntroModel.finish(completed:)` today drops `completed` before the view
@@ -589,7 +578,7 @@ another chord. A link arriving and scene disconnection call `end(.cut)`. The win
 the dissolve calls nothing: the ending rings out under `Soundtrack`'s ownership (§6).
 
 Journeys: a new user (the whole intro); a new user who skips (fade); an updater (the Messages
-scene alone, once); someone with music playing (silence throughout); the Silent switch (heard since 2026-12-05);
+scene alone, once); someone with music playing (silent, the button Off); the Silent switch (heard since 2026-12-05);
 VoiceOver on, and turned on or off mid-intro; the Duo folded and unfolded mid-step, during a
 ramp and while a sign-in sheet is up; iPad; a call during the intro; leaving for Settings from
 the Browse for Me step and coming back (fade-in from bar 1); a link arriving while the update
@@ -602,7 +591,7 @@ slice is up (cut); reading one step for minutes (the loop holds); a second Passp
 | Audio files | `scripts/check-soundtrack.sh`: §4 on the shipped files. Peaks for the worst case that can sound: the full mix, plus two stingers 1.25 s apart, plus the stamp, at every eighth-note slot; and the ending plus the stamp over the fading mix |
 | Masters are periodic | In the render script: pass 2 against pass 3 of each stem, sample by sample, before the cut. If a stem is not periodic the script crossfades the loop's last 30 ms into the samples before its start and says so |
 | Scheduler math | Unit tests: next eighth with the lead, loop position, the stinger gap, timeline round trips, ramp values and retargeting |
-| State machine | Unit tests: every condition in §6 alone and combined, in each phase; stale generations; `end` in every phase including during preparation |
+| State machine | Unit tests: every row of "One answer" (`IntroSoundTests`), and what the transport does in each phase (`SoundtrackRulesTests`); stale generations; `end` in every phase including during preparation |
 | Manifest and score | Unit test: every cue has a scene, every file exists with the manifest's length, the note data covers every stem |
 | The real graph, offline | Unit test (`enableManualRenderingMode`, the shipped AAC files): five passes, so the refill path runs three times; all stems in sync on every pass; each seam as played has no click (the same detector as the script) and matches a continuous decode of the file; a one-shot lands on the asked sample; two overlapping stingers both ring; `end` clears a pending stinger; a ramp adds no zipper noise; stopping mid-pass queues nothing more |
 | If a seam clicks | Two different faults, told apart by the checks. **The asset** (the decoded file's own loop region clicks, in the script's check): the render script repairs the master (the 30 ms crossfade above) and re-encodes at a higher bitrate; if AAC still clicks, that stem ships as ALAC and the size budget is checked again. **The scheduling** (the file is clean but the engine's output differs from it at the seam): that stem is decoded to a PCM buffer and looped with `.loops` (7.7 MB each), and memory is measured again |

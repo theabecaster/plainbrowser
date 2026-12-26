@@ -413,7 +413,8 @@ nonisolated enum SplashRise {
     /// is pulled tighter, and gone little by little as the mark comes down, the fibres it shows on the mark
     /// with it.
     static func relief(at t: Double) -> Double {
-        let blank = StartReliefMotion.pose(StartReliefMotion.blank).relief
+        // The imprint's last moment before its color.
+        let blank = StartReliefMotion.pose(StartReliefMotion.breaks / StartReliefMotion.rests).relief
         return (blank + (1 - blank) * min(SplashPress.strain(at: min(t, burst)), 1)) * (1 - StartReliefMotion.ramp(t, burst + 0.02, burst + 0.2))
     }
 

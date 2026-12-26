@@ -185,15 +185,14 @@ final class CoreHapticsOutput: HapticOutput {
             }
             self.engine = engine
             log?("engine start \(generation)")
-            OwnAudioChanges.mark("haptic engine start")
             engine.start { [log] error in
                 Signposts.signposter.endInterval(Signposts.introHapticsStart, interval)
-                log?(error.map { "engine start failed: \(SoundtrackTrace.code($0))" } ?? "engine started \(generation)")
+                log?(error.map { "engine start failed: \($0.localizedDescription)" } ?? "engine started \(generation)")
                 report(error == nil ? .started(generation) : .failed(generation))
             }
         } catch {
             Signposts.signposter.endInterval(Signposts.introHapticsStart, interval)
-            log?("engine failed: \(SoundtrackTrace.code(error))")
+            log?("engine failed: \(error.localizedDescription)")
             report(.failed(generation))
         }
     }
@@ -249,7 +248,7 @@ final class CoreHapticsOutput: HapticOutput {
             log?("play \(segment.kind.rawValue) \(segment.scene) touches \(pattern.touches.count) lead \(lead) ms muted \(muted) main \(Thread.isMainThread)")
             return true
         } catch {
-            log?("play failed: \(SoundtrackTrace.code(error))")
+            log?("play failed: \(error.localizedDescription)")
             return false
         }
     }
@@ -307,7 +306,6 @@ final class CoreHapticsOutput: HapticOutput {
         let interval = Signposts.signposter.beginInterval(Signposts.introHapticsStop)
         // Kept until it has stopped, then released with this closure.
         nonisolated(unsafe) let stopping = engine
-        OwnAudioChanges.mark("haptic engine stop")
         engine.stop { [log] _ in
             Signposts.signposter.endInterval(Signposts.introHapticsStop, interval)
             log?("engine released")
@@ -337,7 +335,6 @@ actor HapticCompanionPlayer {
     /// Nil: the soundtrack's own resources (found on this queue, never on the main thread).
     private let directory: URL?
     private let inbox: AsyncStream<Message>.Continuation
-    private let onAvailable: @Sendable (Bool) -> Void
 
     private var rules = HapticCompanionRules()
     private var output: (any HapticOutput)?
@@ -345,11 +342,10 @@ actor HapticCompanionPlayer {
     private var muted = false
     private var checked = false
 
-    init(backend: HapticBackend, directory: URL? = nil, inbox: AsyncStream<Message>.Continuation, onAvailable: @escaping @Sendable (Bool) -> Void) {
+    init(backend: HapticBackend, directory: URL? = nil, inbox: AsyncStream<Message>.Continuation) {
         self.backend = backend
         self.directory = directory
         self.inbox = inbox
-        self.onAvailable = onAvailable
     }
 
     /// Handles messages until the stream ends (the facade went away): then the engine goes.
@@ -392,9 +388,7 @@ actor HapticCompanionPlayer {
         if case let .uiHaptic(at) = event {
             Signposts.signposter.emitEvent(Signposts.introHapticsDuck, "\(String(format: "%.2f", (now - at) * 1000), privacy: .public)")
         }
-        let commands = rules.handle(event, now: now)
-        if commands.contains(.stopEngine) { SoundtrackTrace.log("haptics stopped after \(event)") }
-        for command in commands { perform(command) }
+        for command in rules.handle(event, now: now) { perform(command) }
     }
 
     private func perform(_ command: HapticCompanionRules.Command) {
@@ -425,8 +419,6 @@ actor HapticCompanionPlayer {
                 try? await Task.sleep(for: .seconds(after))
                 inbox.yield(.event(.wake(wake)))
             }
-        case let .available(available):
-            onAvailable(available)
         }
     }
 }

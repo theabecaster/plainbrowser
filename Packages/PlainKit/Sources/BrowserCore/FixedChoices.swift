@@ -355,19 +355,11 @@ public enum FixedChoices {
     /// Moving levels are stepped this often; the mixer smooths between steps (a 0.4 s ramp stays
     /// within -40 dB of the ideal one, SoundtrackGraphTests).
     public static let soundtrackLevelStep: Double = 0.005
-    /// Plain's own audio changes (the music glyph's category, the engines starting or stopping)
-    /// can reach Plain as "other audio" (the silence-secondary-audio hint): for this long after
-    /// one the hint is not believed, and only whether another app plays is asked afterwards
-    /// (owner's Duo, 2026-12-05: one tap on the glyph silenced the run for good).
-    public static let soundtrackOwnChangeQuiet: Double = 1.0
-    /// While something keeps the run silent (the user's own audio, a page's sound, a
-    /// failed engine), Plain asks this often whether it still does, so the music and both glyphs
-    /// come back when it is over.
-    public static let soundtrackOtherAudioPoll: Double = 2.0
-    /// A run whose engine failed tries again, on that poll, this many times: enough for the system's
-    /// audio service to come back after a reset (a second or two). Files that are missing or
-    /// broken fail every time and stay silent.
-    public static let soundtrackFailureRetries = 3
+    /// While an intro is silent for anything but the user's own Off, Plain looks this often whether
+    /// that is over (a few property reads, and a new try of a failed engine), so the music comes
+    /// back when it is. Also how long another app must be reported before the music button shows
+    /// Off: iOS can report an app that has just stopped for about a second (measured, 2026-12-25).
+    public static let soundtrackLook: Double = 2.0
     /// The engine is released this long after a fade has ended, so its last buffer is out.
     public static let soundtrackReleasePadding: Double = 0.03
     /// A slide change's figure is skipped when the last one began under this many beats before:
@@ -1497,7 +1489,8 @@ public enum FixedChoices {
     /// arrives; both give the same row.
     public static let statusRegionAssumedWidth: Double = 144
     /// The most the page's top may move down to clear an iPad window's controls in the phone's
-    /// layout (`BrowserViewController.updateWindowControlsInset`): the controls are a 44 pt row
+    /// layout (`BrowserViewController.updateWindowControlsInset`), and the tab sidebar's first row
+    /// under them (`placeSidebarRows`): the controls are a 44 pt row
     /// at most, so anything past this is a reading gone wrong, not a corner to clear.
     public static let windowControlsInsetLimit: Double = 60
     /// Between the top bar's end (Tabs, Share and More) and the status items' left edge (the

@@ -295,7 +295,6 @@ Packages/PlainKit/Sources/Soundtrack/HapticCompanionPlayer.swift	*	trace log lin
 Packages/PlainKit/Sources/Soundtrack/HapticCue.swift	*	cue names and reasons in the log line of a silent opening, never shown
 Packages/PlainKit/Sources/Soundtrack/HapticScore.swift	*	Core Haptics AHAP dictionary keys, never shown
 Packages/PlainKit/Sources/Soundtrack/SoundtrackPlayer.swift	*	trace log lines, never shown
-Packages/PlainKit/Sources/Soundtrack/SoundtrackSessionWatch.swift	*	trace log lines, never shown
 Packages/PlainKit/Sources/Storage/AutoFillStore.swift	*	Keychain service names, DEBUG probe, and seed data only for isolated test runs (-PlainAutoFillSeed), never shown in Release use
 Packages/PlainKit/Sources/Storage/Favorites.swift	*	SQL, never shown
 Packages/PlainKit/Sources/Storage/History.swift	*	SQL and FTS patterns, never shown

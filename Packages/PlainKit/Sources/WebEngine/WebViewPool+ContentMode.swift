@@ -54,6 +54,13 @@ struct SlotContentMode {
     var placeBeforeChange: ContentModeProbe?
     /// A place is being read or was read for the change under way: one read per change.
     var readsPlace = false
+    /// That read did not hold the page's line: frameless put the page back itself.
+    var placeUnheld = false
+    /// Frameless is putting the page back after its own change of width (`keepReadingPlace`), until it has or the
+    /// window's own change of size takes over.
+    var framelessKeepsPlace = false
+    /// Which of frameless's changes that is.
+    var framelessPlaceToken = 0
     /// Which read a reply belongs to: bumped by every read and every reset, so a late reply from
     /// an earlier change (or an earlier page) is dropped.
     var placeToken = 0
@@ -126,6 +133,8 @@ struct ContentModeProbe: Sendable {
 final class ContentModeSwitch: NSObject {
     let target: ContentMode
     let restore: [String: Any]
+    /// The page was read at its top, so that is where it goes back to (`finishSwitch`).
+    let wasAtTop: Bool
     var cover: UIView?
     var deadline: Task<Void, Never>?
     let interval: OSSignpostIntervalState
@@ -156,9 +165,12 @@ final class ContentModeSwitch: NSObject {
         userScrolled = true
     }
 
-    init(target: ContentMode, restore: [String: Any], cover: UIView?, interval: OSSignpostIntervalState, generation: Int) {
+    init(
+        target: ContentMode, restore: [String: Any], wasAtTop: Bool, cover: UIView?, interval: OSSignpostIntervalState, generation: Int
+    ) {
         self.target = target
         self.restore = restore
+        self.wasAtTop = wasAtTop
         self.cover = cover
         self.interval = interval
         self.generation = generation
@@ -246,17 +258,23 @@ extension WebViewPool {
             WebViewPool.contentModeLogger.notice("pane change \(self.modeChecks.changeID) begins (\(notice, privacy: .public))")
         }
         let change = modeChecks.changeID
-        for slot in attachedSlots() where !slot.contentMode.readsPlace || slot.contentMode.placeChange != change {
-            readPlace(of: slot)
+        for slot in attachedSlots() {
+            let isRead = slot.contentMode.readsPlace && slot.contentMode.placeChange == change
+            // One that frameless kept in place was not held. The window's own change takes over from it.
+            let mayHold = !slot.contentMode.framelessKeepsPlace || notice == "will"
+            if !isRead || slot.contentMode.placeUnheld && mayHold { readPlace(of: slot, mayHold: mayHold) }
         }
     }
 
-    private func readPlace(of slot: Slot) {
+    /// `mayHold`: false while frameless puts the page back itself (`keepReadingPlace`): one change of size has one keeper.
+    private func readPlace(of slot: Slot, mayHold: Bool) {
         let webView = slot.webView
         guard let url = webView.url, url.scheme == "http" || url.scheme == "https", !webView.isLoading else { return }
         slot.contentMode.readsPlace = true
         slot.contentMode.placeChange = modeChecks.changeID
         slot.contentMode.placeToken += 1
+        slot.contentMode.placeUnheld = !mayHold
+        if mayHold { slot.contentMode.framelessKeepsPlace = false }
         let token = slot.contentMode.placeToken
         let zoom = max(webView.scrollView.zoomScale, 0.01)
         let top = Double(webView.obscuredContentInsets.top / zoom)
@@ -267,8 +285,12 @@ extension WebViewPool {
         WebViewPool.contentModeLogger.notice(
             "place request (change \(change)): view \(Int(bounds.width))x\(Int(bounds.height)) offset \(Int(offset)) top \(Int(top))"
         )
+        // A page under a finger, coasting or scrolling itself keeps its own way.
+        let scrollView = webView.scrollView
+        let holds = mayHold && !scrollView.isTracking && !scrollView.isDragging && !scrollView.isDecelerating
+            && !scrollView.isZooming && !scrollView.isZoomBouncing && !scrollView.isScrollAnimating
         webView.callAsyncJavaScript(
-            ContentModeScripts.place, arguments: ["topInset": Self.switchEdge], in: nil, in: UserScripts.world
+            ContentModeScripts.place, arguments: ["topInset": Self.switchEdge, "holds": holds], in: nil, in: UserScripts.world
         ) { [weak slot] result in
             guard let slot, slot.contentMode.placeToken == token, slot.webView.url == url,
                   let answer = (try? result.get()) as? [String: Any] else {
@@ -383,7 +405,7 @@ extension WebViewPool {
             kept(reason, slot: slot)
         case .reload(let target):
             // The place the reader saw before the change, else the one now. A page at its top
-            // needs no restore: the reload starts there.
+            // has no anchor to find again: `finishSwitch` keeps it there.
             let saved = slot.contentMode.placeChange == modeChecks.changeID ? slot.contentMode.placeBeforeChange : nil
             let place = saved ?? answer
             let source = saved != nil ? "read before the change" : "read now"
@@ -395,7 +417,9 @@ extension WebViewPool {
                 """)
             forgetPlace(of: slot)
             let restore = place.flatMap { $0.isScrolled ? $0.restoreArguments(top: Self.switchEdge) : nil } ?? [:]
-            beginSwitch(slot, to: target, restore: restore, generation: generation)
+            // Before the change and still now: a reader who has scrolled since is not sent back up.
+            let wasAtTop = place?.isScrolled == false && answer?.isScrolled == false
+            beginSwitch(slot, to: target, restore: restore, wasAtTop: wasAtTop, generation: generation)
         }
     }
 
@@ -421,7 +445,7 @@ extension WebViewPool {
 
     // MARK: The switch
 
-    private func beginSwitch(_ slot: Slot, to target: ContentMode, restore: [String: Any], generation: Int) {
+    private func beginSwitch(_ slot: Slot, to target: ContentMode, restore: [String: Any], wasAtTop: Bool, generation: Int) {
         let signposter = Signposts.signposter
         let interval = signposter.beginInterval(
             Signposts.contentModeSwitch, id: signposter.makeSignpostID(), "\(target.rawValue)"
@@ -436,7 +460,7 @@ extension WebViewPool {
             cover = picture
         }
         let change = ContentModeSwitch(
-            target: target, restore: restore, cover: cover, interval: interval, generation: generation
+            target: target, restore: restore, wasAtTop: wasAtTop, cover: cover, interval: interval, generation: generation
         )
         slot.contentMode.running = change
         slot.contentMode.lastStart = (ContinuousClock.now, cover != nil)
@@ -482,6 +506,18 @@ extension WebViewPool {
                         )
                         done(())
                     }
+                }
+            } else if change.wasAtTop, webView.traitCollection.userInterfaceIdiom == .pad {
+                // WebKit's reload does not always come back to the top: a full-size iPad window made
+                // narrow came back 42 pt down, its heading under the window controls (wide-ipad,
+                // 2026-12-25). It moves the page a few milliseconds after the load's end, so two frames on.
+                _ = await withWebKitTimeout(fallback: ()) { done in
+                    webView.callAsyncJavaScript(ContentModeScripts.twoFrames, in: nil, in: UserScripts.world) { _ in done(()) }
+                }
+                // Only about the top inset's height (up to 52 pt was seen): farther down, the page scrolled itself.
+                let top = -scrollView.adjustedContentInset.top, offset = scrollView.contentOffset.y
+                if slot.contentMode.running === change, !change.userScrolled, !scrollView.isTracking, offset > top + 0.5, offset < -top {
+                    scrollView.contentOffset.y = top
                 }
             }
         }

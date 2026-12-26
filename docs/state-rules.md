@@ -774,11 +774,12 @@ be one button, not two separate controls."
 | Off | `speaker.slash`; the sound fades out over 1.2 s and the feel with it. VoiceOver: "Music", "Off" | One tap from the default |
 | Its choice | Held for the app's session: the same on every later step, update intro and Passport in that launch; On again after a relaunch. Nothing is saved (earlier builds' saved choices are deleted) | Owner, 2026-12-05 |
 | No Taptic Engine (every iPad) | Shown; it is the music's alone | The sound is still there to turn off |
-| Low Power Mode, a hot phone, the haptic engine failed | Shown while the sound can change; the feel is off | The glyph still acts on the sound |
-| Another app's audio is playing, or a page is playing sound | Not shown while it plays (another app: back with the music's fade-in when it stops, asked every 2 s) | Silent whatever it says |
-| The sound failed or headphones were pulled, on a phone with the feel | Shown, in its state; the feel stops until the sound is back | Nothing heard, nothing felt (owner, 2026-12-17) |
+| Low Power Mode, a hot phone, the haptic engine failed | Shown, in its state; the feel is off | The glyph still acts on the sound |
+| iOS reports another app's audio, and the user has not tapped On in this session | `speaker.slash`; a tap plays the music and its feel over it, for the rest of the session. The report ends: the music comes in by itself and the glyph turns On (asked every 2 s). A report shorter than that never changes it | iOS reports an app that streams silence too (measured, 2026-12-25), and a hidden glyph left no way to the music |
+| A page, a chat's video, Listen to Page or dictation has the sound; a call, Siri, an alarm; the audio engine failed | Not shown until it is over (looked at every 2 s) | A tap could change nothing |
+| Headphones were pulled | `speaker.slash`; a tap plays on the speaker | Never on the speaker by itself |
 | The device's volume at zero | `speaker.slash`, live with the volume buttons both ways; the music's feel stops at once. VoiceOver: "Music", "Off". A tap opens the system's volume slider beside the glyph (grows out of it on `Motion.reveal`; a crossfade under Reduce Motion); once the volume is up the glyph shows On, the music is felt again, and the slider tucks away 1.2 s after its last change. Off by the user's own choice and at zero: the tap turns the music On and opens the slider | Not heard, so not On; Plain cannot set the volume, so it shows Apple's own control (owner, 2026-12-17) |
-| Off, typing a handle (Passport), the keyboard up, a sheet of Plain's over the step, Plain not active, a call, VoiceOver | Shown, in its state | Never hidden for a choice the user can undo |
+| Off, typing a handle (Passport), the keyboard up, a sheet of Plain's over the step, Plain not active, VoiceOver | Shown, in its state | Never hidden for a choice the user can undo |
 
 A tap swaps the symbol with the system's replace effect (a crossfade under Reduce Motion) and plays
 no haptic of its own: the music and its feel changing are the answer. On fades both in over 1.6 s;

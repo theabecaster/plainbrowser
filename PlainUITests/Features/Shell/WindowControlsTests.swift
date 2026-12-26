@@ -68,7 +68,7 @@ final class IPadWindowSizeTests: XCTestCase {
     private func launch(_ extra: [String] = []) throws -> XCUIApplication {
         try skipUnlessIPad()
         continueAfterFailure = false
-        server = try startTestServer()
+        if server == nil { server = try startTestServer() }
         let app = XCUIApplication.isolated()
         app.launchArguments += ["-PlainInMemoryStore"] + extra
         app.launch()
@@ -212,6 +212,144 @@ final class IPadWindowSizeTests: XCTestCase {
         XCTAssertLessThan(card.frame.minY - window.minY, window.maxY - card.frame.maxY + 40, "the cards are not pushed down")
     }
 
+    /// A wide window of an iPad on its side, either way up (wide-ipad, 2026-12-25): the bar fills the
+    /// window's width with the address in its middle, and the strip's tabs start at its edge. The status
+    /// bar's strip down the side (`UIView.occlusions`) took 32 pt from one end; turned over and back, a
+    /// window's bar went under its controls.
+    func testABarAcrossAWideWindowOnItsSide() throws {
+        addTeardownBlock { @MainActor in XCUIDevice.shared.orientation = .portrait }
+        try skipUnlessIPad()
+        server = try startTestServer()
+        let app = try launch(["-PlainOpen", ["/a", "/long"].map { "http://" + server.address($0) }.joined(separator: ",")])
+        XCTAssertTrue(app.webViews.staticTexts["Long Read"].waitFor(timeout: 15))
+        for (name, orientation) in [("left", UIDeviceOrientation.landscapeLeft), ("right", .landscapeRight), ("left-again", .landscapeLeft)] {
+            XCUIDevice.shared.orientation = orientation
+            pause(2)
+            try XCTSkipUnless(app.chromeOnTop, "a window too narrow for the top bar: \(app.windowFrame)")
+            let window = app.windowFrame
+            let back = app.buttons["back"].firstMatch, pill = app.buttons["addressPill"].firstMatch, more = app.buttons["more"].firstMatch
+            XCTAssertTrue(pill.waitForStableFrame(), "the bar settled")
+            let tab = app.descendants(matching: .any).matching(identifier: "stripTab").firstMatch
+            print("WINDOWSIZE side \(name): \(window) back \(back.frame) address \(pill.frame) more \(more.frame) tab \(tab.frame)")
+            attachShowingScreen("wide-side-\(name)")
+            XCTAssertEqual(window.maxX - more.frame.maxX, 12, accuracy: 2, "\(name): the bar reaches the window's end")
+            XCTAssertLessThan(tab.frame.minX - window.minX, 24, "\(name): the tabs start at the window's edge")
+            // In a window short of its screen the bar starts after the window controls.
+            guard window.size == springboardSize else {
+                XCTAssertGreaterThanOrEqual(back.frame.minX - window.minX, 62, "\(name): the bar is clear of the window controls")
+                continue
+            }
+            XCTAssertEqual(back.frame.minX - window.minX, 12, accuracy: 2, "\(name): the bar starts at the window's edge")
+            XCTAssertEqual(pill.frame.midX, window.midX, accuracy: 2, "\(name): the address is in the middle")
+        }
+    }
+
+    /// Made narrow with the iPad on its side (wide-ipad, 2026-12-25): the page changes from desktop to
+    /// mobile with a reload, which left it 42 pt down, its heading under the window controls. Seen from a
+    /// window that fills the screen, so this and the one above go first by name, while it does.
+    func testAPageMadeNarrowOnItsSide() throws {
+        try XCTSkipIf(isMatrixWindowRow, "the row holds its window's size")
+        let app = try launch()
+        addTeardownBlock { @MainActor in
+            // Upright first: the screen's size reads upright whichever way the iPad is held.
+            XCUIDevice.shared.orientation = .portrait
+            pause(2)
+            self.widenWindow(of: app)
+        }
+        app.go(to: server.address("/long"), heading: "Long Read")
+        XCUIDevice.shared.orientation = .portrait
+        pause(2)
+        widenWindow(of: app)
+        XCUIDevice.shared.orientation = .landscapeLeft
+        pause(2)
+        // The system may bring back the narrow window it had on this side.
+        widenWindow(of: app)
+        XCTAssertTrue(app.chromeOnTop, "the window is wide: \(app.windowFrame)")
+        // The page is a desktop one by now, and at its top.
+        pause(3)
+        narrowWindow(of: app)
+        // The reload starts half a second after the window's last size.
+        pause(3)
+        assertItSettles(app, "narrowed-on-its-side")
+    }
+
+    /// Full screen there are no window controls: the sidebar's "+" stays just under the status bar. Before
+    /// the tests that leave a smaller window, by name.
+    func testAFullScreenSidebarStaysUnderTheStatusBar() throws {
+        try XCTSkipIf(isMatrixWindowRow, "the row holds its window's size")
+        let app = try launch(["-PlainTabLayout", "left", "-PlainSidebar", "rail"])
+        app.go(to: server.address("/long"), heading: "Long Read")
+        let screen = springboardSize, window = app.windowFrame.size
+        try XCTSkipUnless(app.chromeOnTop && max(window.width, window.height) >= max(screen.width, screen.height), "not full screen: \(window)")
+        let plus = app.buttons["sideTabs.newTab"].firstMatch
+        XCTAssertTrue(plus.waitForStableFrame(), "the sidebar settled")
+        print("WINDOWSIZE sidebar full: + \(plus.frame) in \(window)")
+        attachShowingScreen("sidebar-full")
+        XCTAssertEqual(plus.frame.minY, 36, accuracy: 2, "the + is just under the status bar")
+    }
+
+    /// The tab sidebar on the left of a window with controls, as the rail and wide (sidebar-plus,
+    /// 2026-12-25): its "+" and the tabs under it start below the controls, which were over the "+". On
+    /// its side, turned over and back, and upright where the row is not a window's. On the right the "+"
+    /// stays on the bar's row.
+    func testATabSidebarStartsUnderTheWindowControls() throws {
+        addTeardownBlock { @MainActor in XCUIDevice.shared.orientation = .portrait }
+        try skipUnlessIPad()
+        server = try startTestServer()
+        let pages = ["-PlainOpen", ["/a", "/long"].map { "http://" + server.address($0) }.joined(separator: ",")]
+        var held: [(String, UIDeviceOrientation)] = [("side", .landscapeLeft), ("side-over", .landscapeRight), ("side-back", .landscapeLeft)]
+        if !isMatrixWindowRow { held.insert(("upright", .portrait), at: 0) }
+        for (layout, width) in [("left", "rail"), ("left", "expanded"), ("right", "rail")] {
+            let app = try launch(pages + ["-PlainTabLayout", layout, "-PlainSidebar", width])
+            XCTAssertTrue(app.webViews.staticTexts["Long Read"].waitFor(timeout: 15))
+            let plus = app.buttons["sideTabs.newTab"].firstMatch, toggle = app.tabsButton
+            for (name, orientation) in held {
+                XCUIDevice.shared.orientation = orientation
+                pause(2)
+                if !isMatrixWindowRow { makeWindowShortOfTheScreen(app) }
+                try XCTSkipUnless(app.chromeOnTop, "a window too narrow for the top bar: \(app.windowFrame)")
+                XCTAssertTrue(plus.waitForStableFrame(), "the sidebar settled")
+                let window = app.windowFrame, what = "\(layout) \(width) \(name)", column = app.otherElements["sideTabs"].firstMatch.frame
+                let tab = app.descendants(matching: .any).matching(identifier: "sideTab").firstMatch.frame
+                // Wide, the sidebar covers the bar where the window has no room for both.
+                let bar = toggle.exists ? toggle.frame : nil
+                print("WINDOWSIZE sidebar \(what): \(window) column \(column) + \(plus.frame) tab \(tab) toggle \(String(describing: bar))")
+                attachShowingScreen("sidebar-\(layout)-\(width)-\(name)")
+                XCTAssertNotEqual(window.size, springboardSize, "\(what): the window has controls")
+                if layout == "right" {
+                    XCTAssertEqual(plus.frame.midY, try XCTUnwrap(bar).midY, accuracy: 2, "\(what): the + is on the bar's row")
+                    continue
+                }
+                // The controls are 22 pt high from 21 pt down, 43 pt in a window at the screen's top.
+                let controlsBottom = window.minY < 11 ? CGFloat(65) : 43
+                let top = plus.frame.minY - window.minY
+                XCTAssertGreaterThanOrEqual(top, controlsBottom, "\(what): the + is under the window controls")
+                XCTAssertLessThan(top, controlsBottom + 24, "\(what): and right under them")
+                XCTAssertGreaterThanOrEqual(tab.minY, plus.frame.maxY, "\(what): the tabs are under the +")
+                if let bar {
+                    XCTAssertGreaterThanOrEqual(bar.minX - window.minX, 62, "\(what): the bar is clear of the window controls")
+                    // Controls wholly over a wide sidebar take nothing from the bar beside it.
+                    if width == "expanded", bar.minX > column.maxX { XCTAssertEqual(bar.minX - column.maxX, 12, accuracy: 4, "\(what): the bar starts beside the sidebar") }
+                }
+            }
+            app.terminate()
+        }
+    }
+
+    /// A window wide enough for the top bar that leaves the screen's edges free, by the grabber.
+    private func makeWindowShortOfTheScreen(_ app: XCUIApplication) {
+        let screen = springboardSize
+        func isRight() -> Bool { (680...(screen.width - 60)).contains(app.windowFrame.width) }
+        for attempt in 0..<5 where !isRight() {
+            let window = app.windowFrame
+            // The system resizes a centered window at both sides, about twice the drag.
+            let width = window.width + (min(840, screen.width - 160) - window.width) / 2
+            app.dragWindowGrabber(to: CGSize(width: width, height: min(window.height, screen.height * 0.8)), inset: [16, 20, 26, 12, 32][attempt])
+            print("WINDOWSIZE short of the screen: \(app.windowFrame) on \(screen)")
+        }
+        XCTAssertTrue(isRight(), "the window is \(app.windowFrame) on \(screen)")
+    }
+
     /// Launched again in the narrow window it was left in, then the first run's intro there.
     func testLaunchInANarrowWindow() throws {
         try XCTSkipIf(isMatrixWindowRow, "the row holds its window's size")
@@ -268,8 +406,13 @@ extension XCTestCase {
         return settled
     }
 
-    private var springboardSize: CGSize {
-        @MainActor get { XCUIApplication(bundleIdentifier: "com.apple.springboard").frame.size }
+    /// The screen as the iPad is held: SpringBoard's own frame reads upright on its side too.
+    fileprivate var springboardSize: CGSize {
+        @MainActor get {
+            let size = XCUIApplication(bundleIdentifier: "com.apple.springboard").frame.size
+            guard XCUIDevice.shared.orientation.isLandscape else { return size }
+            return CGSize(width: max(size.width, size.height), height: min(size.width, size.height))
+        }
     }
 
     /// The lowest a window's corner can be and still be dragged: above the software keyboard, which

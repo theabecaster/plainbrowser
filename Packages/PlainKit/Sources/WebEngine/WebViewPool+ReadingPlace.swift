@@ -18,6 +18,14 @@ extension WebViewPool {
         guard let url = webView.url, url.scheme == "http" || url.scheme == "https", !webView.isLoading else {
             return isBack()
         }
+        // The shell tells the pool of this change too: nothing else holds the page's place meanwhile.
+        slot.contentMode.framelessPlaceToken += 1
+        slot.contentMode.framelessKeepsPlace = true
+        let token = slot.contentMode.framelessPlaceToken
+        let isBack = { @MainActor [weak slot] in
+            if let slot, slot.contentMode.framelessPlaceToken == token { slot.contentMode.framelessKeepsPlace = false }
+            isBack()
+        }
         let top = Double(webView.obscuredContentInsets.top / max(webView.scrollView.zoomScale, 0.01))
         webView.callAsyncJavaScript(
             Self.readingPlace, arguments: ["topInset": top], in: nil, in: UserScripts.world
@@ -68,7 +76,10 @@ extension WebViewPool {
     private static let readingPlace = """
         \(ContentModeScripts.placeSource)
         const kinds = ['touchstart', 'wheel', 'pointerdown', 'keydown'];
-        globalThis.plainReading?.stop();
+        // One keeper: a line held through a fold is let go where it is, and this one goes on from there.
+        for (const other of [globalThis.plainLineHold, globalThis.plainReading]) {
+          if (other instanceof Object && other.stop instanceof Function) other.stop();
+        }
         const reading = { time: performance.now(), width: innerWidth, height: innerHeight, x: scrollX, moved: false };
         const move = () => { reading.moved = true; };
         reading.stop = () => { move(); for (const kind of kinds) removeEventListener(kind, move, { capture: true }); };

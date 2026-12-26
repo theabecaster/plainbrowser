@@ -81,6 +81,7 @@ import UIKit
 ///   most sign-ins use; a persistent cookie; localStorage; sessionStorage; an IndexedDB record).
 ///   `?set=1` stores all five and replaces itself with `/keep`, which says which are still there:
 ///   "Kept 5 of 5", and a line per kind ("Session cookie kept" or "Session cookie lost").
+/// - `/place/<kind>`: measures the reader's place through a change of size (`PlacePage`, `places`).
 /// - `/big`: a large light-only page (3,000 paragraphs, 4,000 style rules, 300 background
 ///   pictures; the same as WebEngineTests' `DarkPagesTests.bigPage`), for the heavy scroll test.
 final class TestServer: @unchecked Sendable {
@@ -99,6 +100,8 @@ final class TestServer: @unchecked Sendable {
     /// The longest a `/held` answer waits, so a test that never releases it leaves no connection open.
     private static let heldLimit: Double = 600
     private var freshPictureLoads = 0
+    /// What `/place/<kind>` pages reported, in order (JSON), read by `places`.
+    private var placeNotes: [String] = []
     /// The last request's `Cache-Control` and `Pragma` values, for `/fresh`.
     private var cacheHeaders = ""
     private(set) var port: UInt16 = 0
@@ -126,6 +129,9 @@ final class TestServer: @unchecked Sendable {
     func stop() {
         listener.cancel()
     }
+
+    /// What `/place/<kind>` pages have reported so far (JSON, `PlacePage`).
+    var places: [String] { queue.sync { placeNotes } }
 
     /// The address as typed into the address bar.
     func address(_ path: String) -> String {
@@ -499,6 +505,10 @@ final class TestServer: @unchecked Sendable {
             let query = path.split(separator: "?", maxSplits: 1).dropFirst().first.map(String.init) ?? ""
             return ("200 OK", html("Plain Echo", "<h1>Echo</h1><p id=\"query\">query=\(query)</p>"))
         }
+        if path.hasPrefix("/place-note?") {
+            if let note = String(path.dropFirst(12)).removingPercentEncoding { placeNotes.append(note) }
+            return ("200 OK", "")
+        }
         let route = path
         // Query strings don't change the page (tests use long tracking addresses).
         let path = path.split(separator: "?", maxSplits: 1).first.map(String.init) ?? path
@@ -566,6 +576,9 @@ final class TestServer: @unchecked Sendable {
             ]
             let title = titles[(n - 1) % titles.count]
             return ("200 OK", html(title, "<h1>Long title \(n)</h1><p>\(title)</p>"))
+        }
+        if path.hasPrefix("/place/") {
+            return ("200 OK", html("Plain Place", "<h1>Place</h1>" + PlacePage.body(String(path.dropFirst(7))) + PlacePage.script))
         }
         if path == "/keep" || path == "/keep?set=1" {
             return ("200 OK", html("Plain Keep", Self.keepPage))

@@ -93,6 +93,46 @@ import UIKit
         #expect(start.showsButtons)
     }
 
+    /// From a page the bar changes its shape for the start screen, and its glass still moves for that as
+    /// the sheet gets its start. The sheet went by that older motion and came at once, over a mark with
+    /// no color yet. Each new tab here comes from a page, the last one while the bar still turns to it.
+    @Test(arguments: [false, true])
+    func theSheetWaitsWhileTheBarStillChangesItsShape(isPrivate: Bool) async throws {
+        let (browser, window) = try await Self.host(private: isPrivate)
+        defer { Walk.tearDown(browser, in: window) }
+        let glass = try #require(browser.pill.subviews.first { $0 is UIVisualEffectView }).layer
+        var keys: [String] = []
+        for turn in 0..<4 {
+            let url = try #require(URL(string: "https://example.invalid/\(turn)"))
+            browser.show(browser.session.tabs.newTab(url: url, isPrivate: isPrivate))
+            browser.view.layoutIfNeeded()
+            if turn < 3 { try await Self.until("the bar at rest") { glass.animationKeys()?.isEmpty ?? true } }
+            browser.tabsUI.lastStartMaking = nil
+            browser.openNewTab(private: isPrivate)
+            try #require(browser.sheetUI.waitsForMaking)
+            keys.append((glass.animationKeys() ?? []).joined(separator: " "))
+            let earliest = CACurrentMediaTime() + FixedChoices.newTabSheetDelay - 0.01
+            Self.frame(browser)
+            let starts = (browser.sheet.movingLayers + browser.pill.movingLayers).flatMap { layer in
+                (layer.animationKeys() ?? []).filter { $0.hasPrefix("plain.rendered.") }
+                    .compactMap { layer.animation(forKey: $0).map { layer.convertTime($0.beginTime, to: nil) } }
+            }
+            #expect(!starts.isEmpty && starts.allSatisfy { $0 >= earliest }, "new tab \(turn): \(starts.map { $0 - earliest })")
+            // The field's glass, its border and the sheet start as one.
+            let drawn = try #require(browser.pill.glassStart, "new tab \(turn): the glass's own animation is known")
+            #expect(drawn >= earliest && starts.allSatisfy { abs($0 - drawn) < 0.001 }, "new tab \(turn): \(starts.map { $0 - drawn })")
+            // The driver goes by what is drawn from its next frame on.
+            Self.frame(browser)
+            #expect(browser.sheetUI.driver.startsAt >= earliest && browser.sheetUI.driver.value == 0, "new tab \(turn)")
+            browser.sheetUI.driver.complete()
+            browser.dismissSearchSheet(.escape)
+            browser.sheetUI.driver.complete()
+            try await Self.until("the keyboard gone") { !browser.sheet.keyboardIsUp }
+        }
+        // In a test's window the private bar takes its shape at once; the app's moves there too.
+        #expect(isPrivate || keys.contains { $0.contains("bounds.size") }, "the glass never moved for the bar: \(keys)")
+    }
+
     /// A new tab of the other mode: the fold plays alone, with its own taps. The start screen is at rest
     /// under it; the keyboard and the sheet come as for any new tab (lead, 2026-12-23).
     @Test(arguments: [false, true], [false, true])
@@ -179,6 +219,68 @@ import UIKit
         let start = browser.tabsUI.start
         try await Self.until("whole") { !start.reliefForTests.isPlaying && !start.reliefForTests.isUnder }
         #expect(start.showsButtons)
+    }
+
+    /// A finger on the sheet, moved by hand.
+    private final class Finger: UIPanGestureRecognizer {
+        var stage = UIGestureRecognizer.State.possible, down: CGFloat = 0, speed: CGFloat = 0
+        override var state: UIGestureRecognizer.State { get { stage } set { stage = newValue } }
+        override func translation(in view: UIView?) -> CGPoint { CGPoint(x: 0, y: down) }
+        override func velocity(in view: UIView?) -> CGPoint { CGPoint(x: 0, y: speed) }
+    }
+
+    enum Release: CaseIterable { case down, up, cancelled }
+
+    /// The sheet under a finger: the start screen is whole at every place, does nothing once the sheet
+    /// is let go down, and is under again only when the sheet is back over it.
+    @Test(arguments: Release.allCases, [false, true])
+    func aPulledSheetUncoversAWholeStartScreen(_ release: Release, isPrivate: Bool) async throws {
+        let (browser, window) = try await Self.host(private: isPrivate)
+        defer { Walk.tearDown(browser, in: window) }
+        let start = browser.tabsUI.start, relief = start.reliefForTests, finger = Finger()
+        browser.beginAddressEditing()
+        Self.frame(browser)
+        browser.sheetUI.driver.complete()
+        try await Self.until("under the sheet") { relief.isUnder }
+        var felt: [String] = []
+        start.imprintFigures = { if let figure = $0 { felt.append(figure.name) } }
+        func isWhole() -> Bool { start.showsButtons && !start.isPaperMoving && relief.share(of: .mark) == 1 && relief.share(of: .captions) == 1 }
+        finger.stage = .began
+        browser.searchSheetPanned(finger)
+        #expect(browser.sheetUI.driver.value == 1 && isWhole(), "whole before anything is uncovered")
+        finger.stage = .changed
+        for share in [0.25, 0.5, 0.75] {
+            finger.down = browser.sheetUI.travel * share
+            browser.searchSheetPanned(finger)
+            #expect(abs(browser.sheetUI.driver.value - (1 - share)) < 0.01 && isWhole(), "\(share) of the way down")
+            // The rows can change under the finger.
+            browser.queryChanged()
+            #expect(isWhole())
+        }
+        finger.stage = release == .cancelled ? .cancelled : .ended
+        finger.speed = release == .down ? 2000 : -2000
+        browser.searchSheetPanned(finger)
+        #expect(isWhole(), "whole as it is let go")
+        browser.sheetUI.driver.stepForTesting(by: 0.03)
+        #expect(isWhole(), "whole while the sheet is on its way")
+        browser.sheetUI.driver.complete()
+        #expect(felt.isEmpty, "\(felt)")
+        if release == .down {
+            #expect(!browser.sheetUI.isLaidOutOpen && isWhole())
+            // The next search presses it in as ever.
+            try await Self.until("the keyboard gone") { !browser.sheet.keyboardIsUp }
+            browser.view.layoutIfNeeded()
+            #expect(!start.stands && start.takesTouches)
+            browser.beginAddressEditing()
+            Self.frame(browser)
+            browser.sheetUI.driver.complete()
+            try await Self.until("under again") { relief.isUnder }
+        } else {
+            #expect(browser.sheetUI.driver.value == 1 && relief.isUnder && start.isReceded && !start.stands)
+            // A tap closes it as ever.
+            browser.dismissSearchSheet(.outside)
+            #expect(start.isPaperMoving && felt == ["startOut"])
+        }
     }
 
     enum Asks: CaseIterable { case key, tap }

@@ -235,7 +235,7 @@ final class StartRelief: PaperMover {
 
     /// Sends every part up or under at `start` (media time; the sheet's own start), from where it is
     /// then. A motion under way plays on until that moment. One transaction, no layout, nothing drawn.
-    func play(up: Bool, from start: TimeInterval, pace: Double = 1) {
+    func play(up: Bool, from start: TimeInterval) {
         guard key != nil else { return }
         PaperStage.take(self)
         let now = CACurrentMediaTime()
@@ -243,7 +243,7 @@ final class StartRelief: PaperMover {
         CATransaction.setDisableActions(true)
         for (part, own) in tracks {
             var way = ways[part] ?? .init(resting: 1)
-            way.turn(part, up: up, at: max(start, now), now: now, pace: pace)
+            way.turn(part, up: up, at: max(start, now), now: now)
             ways[part] = way
             let points = way.points(step: 1 / Self.samples)
             for track in own { play(track, part, along: points, to: way.leg.to) }
@@ -263,11 +263,6 @@ final class StartRelief: PaperMover {
     func finish() {
         guard isPlaying, let up = ways.values.first.map({ $0.leg.to == 1 }) else { return }
         settle(up: up)
-    }
-
-    /// The parts under a finger that has pulled the sheet `uncovered` of its way down.
-    func hold(uncovered: Double) {
-        place { StartReliefMotion.held($0, uncovered: uncovered) }
     }
 
     /// Ends any motion at once with the parts at rest (`up`) or under the paper.

@@ -21084,9 +21084,19 @@ effect needs to work the same in private tabs too".
 - **What it is.** When search opens, the start screen's mark, Search button and shortcuts lose their color
   and sink into the paper as blank imprints. When it closes the imprints stand first, then the color
   breaks through from the top, and the words come last. The sheet's own motion is untouched.
-- **A new tab is made the same way,** 1.6 times slower: paper, then the start screen, then the sheet 0.5 s
+- **A new tab is made the same way,** in the same times: paper, then the start screen, then the sheet 0.5 s
   later (`FixedChoices.newTabSheetDelay`). The field has the keyboard from the first moment, so a key
   typed in that time lands in it. A key, a paste, dictation or a tap brings the sheet at once.
+  - **The sheet's wait goes by its own glass** (2026-12-25). UIKit starts the glass's animation, and says when
+    only once it is committed, so the sheet takes its start from there: a start decided beforehand left the
+    border off the glass by some points. It was read under the name `bounds.size`. From a page the glass
+    still moves for the bar's new shape, UIKit names the second animation `bounds.size-2`, and the sheet went
+    by the first: it came at once, over a mark with no color yet. `AddressPill` now keeps the name UIKit gave
+    its own animation (`morphKey`). Nothing else in the app takes a start time from an animation it did not
+    name itself.
+  - **No slowdown** (2026-12-25). It was 1.6 times slower at first. Its shapes then stood blank for 0.15 to
+    0.18 s, which reads as a screen that has not loaded; now for about 0.1 s, as after a tap that closes search
+    ("No shape waits long for its color"). All of it is there 0.44 s in, before the sheet comes.
 - **Never twice in a row.** Tabs opened within 10 s of the last one made come the plain way
   (`FixedChoices.startMakingRest`; the rule is `StartMaking`). So do the swipe past the last tab, whose
   card already showed the start screen, and the wide layouts, whose search card covers the mark.
@@ -21117,6 +21127,28 @@ effect needs to work the same in private tabs too".
   Whether the paper can have the column is known only as it takes it: refused then, or lost while the
   sheet waits (a memory warning), the sheet comes at once. Build b164 waited its half second over bare
   paper there. Films: `PrivateStatusBarTests/testCaptureNewTabsWithAndWithoutPictures`.
+- **Under a finger there is no imprint** (owner, 2026-12-25, pull-start: "makes the app seem broken", "it
+  just seems like it's not loading properly"). A finger can hold the sheet anywhere, and blank outlines
+  that stand still read as a screen that has not loaded. So the start screen is whole and at rest from the
+  moment a finger takes the sheet (`EmptyTabView.stand`), and nothing of it changes as the sheet moves.
+  Let go down, nothing more plays and nothing is felt. Let go up, it goes under again only when the sheet
+  is back over it (`cover`). The imprint is for motions nobody can hold: a tap, and a new tab.
+  - The open sheet does not hide all of it: on the Duo's outer screen the top of the mark shows above the
+    sheet. Both changes are therefore a crossfade of 0.12 s (`Motion.startStandsFade`), wherever they happen.
+  - The start screens that play the plain motion (large text, Reduce Motion, no pictures yet) were empty
+    under a held sheet. They stand whole too.
+  - While it stands it takes no touches, and it keeps its resting place until the keyboard is gone: above a
+    keyboard the plain column would sit higher and slide down as the keyboard leaves.
+- **No shape waits long for its color** (2026-12-25). The measure is whether somebody would think the screen
+  has not finished loading: about 0.1 s of outline is a motion, more is a wait. The shortcuts' symbols stood
+  blank for 0.2 s after a tap closed search, because the captions' fade was put on every view of the button but
+  its image view, and one of those holds the symbol too. The captions' fade is now on the words alone, so the
+  symbols get their color on their own clock, as the mark and the button do.
+- **No blank outline is left standing.** Every layer already holds the value of its end, and a motion is only
+  played over it, so whatever stops one leaves the start screen whole or covered: a finger that takes the
+  sheet midway (whole), a second tap (it turns around from where it is), a turn, a fold or another screen on
+  top (it ends where it was going), the background or a memory warning (whole). The sheet and the start
+  screen share one start time, so a slow keyboard puts off both. A keyboard swiped away leaves the sheet up.
 
 ## Launch splash: out of the paper (owner, 2026-12-23, launch-relief)
 
@@ -21611,28 +21643,6 @@ isn't available? Only for this intro." And: "haptics feel weak on that intro".
   0.5 to 1.0 in even steps (from 0.3, by the square). The crackle's strength was also the picture's
   curve, so the hand has its own scale now (`SplashPress.felt`) and nothing on screen changed.
 
-## The intro's music comes back by itself (2026-12-24, frameless-app)
-
-The owner: the music and haptics were heard, then both stopped while the intro stayed on screen, and
-neither came back until Done.
-
-- **One cause, shown by a test.** A muted video that paused, ended or was taken away on any open page was
-  told as a page beginning to sound: its own script said "nothing plays" while WebKit's last answer still
-  said "playing", and an answer that no script explains counts as sound (`WebViewPool.publishMedia`). The
-  soundtrack hands the audio to a sounding page, and that was for the rest of the run. Now only a fresh
-  answer can turn a quiet page into a sounding one. Whether this was the owner's silence can't be
-  proved after the fact.
-- **More silences end by themselves.** A page's sound is asked about every 2 s, as the user's own audio
-  already was, and is believed until it stops. A failed engine, or one that stopped by itself, is tried
-  again three times a run. Headphones that come back bring the music back, after asking about the rest.
-- **Where in doubt, silent.** A call or an alarm is over only when iOS says so or Plain is active or in
-  front again: activating the session proves nothing, since iOS allows it during a call. Staying silent is
-  a small loss; playing over a call is not.
-- **Failed and headphones pulled silence the haptics too**: they follow only what can be heard. A haptic
-  engine lost in a call is tried again when the music returns.
-- **Plain Dev keeps a short log** of every silence and what it was decided from (intro-sound.md, "Device
-  trace"), across launches, so the next one can be read afterwards. Release builds have none.
-
 ## Launch: what the first frame doesn't need (2026-12-24, perf-launch)
 
 The first frame had grown by about 25 ms on the test iPhone since 7 December (about 20 on a simulator),
@@ -21775,12 +21785,31 @@ default-browser offer when Plain is the default".
   regions, so the menu got no height. The same region took 32 pt from one side of the phone's bar
   and kept a fifth of the window's height clear above the switcher's cards.
 - **The fix.** `UIView.occlusions` (`WindowControls.swift`) reads the regions without that strip, on
-  an iPad's narrow window only: taller than wide, from the view's top to below its middle. The
-  sheet, the bars' lanes and the switcher read it. iPhones and the Duo read what they read before.
-- **Open: wide windows.** An iPad on its side gives the strip to a full-size and a half window too.
-  Full size (1376 wide), the top bar starts 44 pt in instead of 12 and the address sits 16 pt right
-  of the middle; in the half window the strip's tabs start 32 pt in. Both are as they were: dropping
-  the compact condition in `UIView.occlusions` puts them right (tried), a change of the look to decide.
+  an iPad: taller than wide, from the view's top to below its middle. The sheet, the bars' lanes and
+  the switcher read it. iPhones and the Duo read what they read before.
+- **Wide windows too (wide-ipad).** An iPad on its side gives the strip to a full-size and a half
+  window as well. Full size (1376 wide), the top bar started 44 pt in instead of 12 (or ended 44 pt
+  short, the other way up) and the address sat 16 pt off the middle; in the half window the strip's
+  tabs started 32 pt in. The first fix kept to narrow windows; widened the same day.
+- **Turned over, the bar went under the window controls (wide-ipad).** From one landscape to the other
+  and back, UIKit goes on giving the controls' region where it was (622, 915 instead of 21, 43 in a
+  684 x 980 window), so Back sat under them, still so 3 s after the turn. A small region in
+  the window's lower half is now turned back about its middle (`WindowControls.turnedBack`).
+- **The tab sidebar starts under the window controls (sidebar-plus).** On the controls' side its "+"
+  sat under them, in every window short of the screen. Its rows now start at the system's own clearance
+  for that corner (`WindowControls.topInset` with `onRight`): 43 pt under the safe area, with the 4 pt
+  the sidebar keeps under a status bar. Read from the corner-adaptive safe area, not from the controls'
+  occlusion region, which moves by up to 10 pt while a window is resized. The height changes in the
+  window's own animation; iPadOS can restart that animation during a drag, for every view tied to that
+  corner. Full screen, on the other side, on iPhones and on the Duo nothing changes.
+- **A page made narrow kept its heading under the window controls (wide-ipad).** Not an inset: they
+  were right (53 pt). A full-size window made narrow turns its page from desktop to mobile with a
+  reload (`WebViewPool+ContentMode`), and a page read at its top got nothing back, on the belief that
+  a reload starts there. WebKit's came back 42 pt down in most runs, a few
+  milliseconds after the load's end. Two frames on, `finishSwitch` now
+  puts such a page at its top when it is left about the top inset's height from it. A page that scrolled itself farther, or that the
+  reader scrolled before the reload, is left alone. On an iPad only: iPhones and the Duo do not make
+  this switch by themselves.
 - **Since when.** The menu: since "Large text on the Duo" (2026-12-21), so 1.0 has it; the tag
   `perf-baseline` does not. The switcher's cards: `perf-baseline` has it too. Read from the code of
   both, not run.
@@ -21788,4 +21817,65 @@ default-browser offer when Plain is the default".
   about 28 pt of a window's bottom edge (34 is free) to resize the window, and cancels the app's
   touch. Apple's Settings shrinks the same way. Plain's bar ends 10 pt above that edge, so there the
   swipe up works from the upper half of the address and not from its lower half. Left as it is.
-- Tests: `IPadWindowSizeTests/testTheMenuAndTheSwitcherWithTheIPadOnItsSide`, `WindowControlsRuleTests`.
+- Tests: `IPadWindowSizeTests/testTheMenuAndTheSwitcherWithTheIPadOnItsSide`,
+  `testABarAcrossAWideWindowOnItsSide`, `testAPageMadeNarrowOnItsSide`,
+  `testAFullScreenSidebarStaysUnderTheStatusBar` and `testATabSidebarStartsUnderTheWindowControls`,
+  `WindowControlsRuleTests`.
+
+## The line stays under the bar through a fold (2026-12-25, unfold-place)
+
+- **The bug.** A page read part way down moved when the Duo was folded or unfolded, a phone was turned
+  or an iPad turned. WebKit keeps roughly the block at the top of the page, not the line in it, and
+  loses columns and pages of pictures by more. Plain only put a page back when it returned to the exact
+  size it left (`PageTurnAnchor`), which a fold does not reach: the safe area changes first and lays
+  the page out once before the anchor is set.
+- **The fix.** `ContentModeScripts.place` already runs before a fold's first new layout. It now also
+  remembers the letter the first whole line starts with (or the part of the picture at the edge), and
+  the page scrolls by the difference in the frame of each new layout, until 0.25 s after the last one.
+  Only a resize renews it, never a page that grows, and it ends 1.5 s after the last new width at most.
+- **Measured** on the simulator, how far the line at the top moved, in points, over long text, pictures,
+  columns, near the top and near the end:
+
+  | Change | Before, worst | After, worst |
+  |---|---|---|
+  | Duo, unfold and fold, there and back | 952 | 1 |
+  | iPhone 17, turned and back | 620 | 1 |
+  | iPad Pro 13, turned and back | 280 | 1 |
+
+- **Frameless keeps its own.** Hiding the controls, and bringing them back, can widen or narrow the page
+  too, where they have a column. There the lines keep their height on the screen, not their distance
+  under the page's top edge, which moves with the controls: `WebViewPool.keepReadingPlace` does that one,
+  and the hold does not start. A fold, a turn or a resize that comes meanwhile takes over with the hold.
+- **Left alone:** a page at its top, moving, under a finger, zoomed in, being typed in, or with scroll
+  snapping. A touch, a wheel or a key ends it. So does a page that scrolls itself in its own resize
+  handler; one that does so later, within the 0.25 s, is overruled.
+- **No work on ordinary scrolling:** it runs only when a pane is about to change size.
+- **Known limit:** a second change that starts after the hold ends and before the first one's settle check
+  (0.45 s) moves as it did before: the place is read once per change.
+- **Safari** (same simulator, same kinds of page) moved the line by up to about 400 pt.
+- Rejected: scrolling from the app after the change. The app hears of the new layout after it is drawn,
+  so the reader would see the page move twice.
+- Tests: `LineHoldTests`, `ReadingPlaceTests`.
+
+## An intro's sound, feel and button come from one answer (2026-12-25, intro-silent)
+
+A first install had no intro music, no haptics and no music button, on a phone where nothing seemed to
+play. Lead's decisions on the design; the logic is in `docs/research/intro-sound.md`, "One answer".
+
+- **Reproduced.** Another app that keeps a stream of silence running makes iOS report other audio for as
+  long as it does. Plain 1.0 then started silent and hid the button, so nothing said why and nothing
+  could be done. Whether that was the cause on that phone is not proved: it kept no log.
+- **One pure function decides** (`IntroSound.decide`) what is heard, felt and shown, for the first run,
+  update intros and Passport. Before, the soundtrack, the haptic music, the opening's taps and the
+  button each kept conditions of their own.
+- **Under other audio the button shows Off, and a tap plays over it.** The user's own On holds for the
+  session. Rejected: a hidden button (no way out), and playing over every report (it would play over
+  music the user hears). Plain mixes; it never stops or ducks the other app.
+- **No reading outlives its cause.** A page's sound, a chat's video or a failed engine used to silence a
+  run to its end, and a video the next run too. Now one look every 2 s asks again.
+- **Headphones pulled count as Off.** A tap plays on the speaker.
+- **No guess at silence in another app's stream.** No public API tells it from sound.
+- **Every build logs why an intro is silent** (category `soundtrack`), with nothing about the user.
+- **Replaces** the music glyph hidden under other audio, the second in which Plain's own audio changes
+  were ignored (measured: iOS does not report them as other audio), the clock that ran with no sound,
+  and the haptic music's own conditions (entries of 2026-12-05 and 2026-12-17).

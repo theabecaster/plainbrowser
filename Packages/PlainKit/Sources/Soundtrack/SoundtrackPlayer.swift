@@ -32,9 +32,9 @@ public enum SoundtrackEvent: Sendable, Equatable {
     case firstBuffer(generation: Int, milliseconds: Int)
     /// The route's output latency changed without a restart.
     case latency(generation: Int, seconds: TimeInterval)
-    /// The run's owner held the music (true: the mix goes to nothing over `fade` seconds, the
-    /// clock running on) or let it back in. A follower fades with it.
-    case held(generation: Int, Bool, fade: TimeInterval)
+    /// What the intro sounds and feels now: at each run's start and on every change, before the
+    /// transport follows it.
+    case sound(IntroSound)
     /// An ending was accepted.
     case ending(generation: Int, SoundtrackEnding)
     /// The transport is over. A new `started` may follow (a new timeline).
@@ -67,33 +67,28 @@ actor SoundtrackPlayer {
     enum Message: Sendable {
         /// Open the files ahead of a run, which takes them over.
         case prepare
-        /// A new run: the player reads whether other audio is playing, then begins.
-        case begin(run: Int, cue: SoundtrackCue, pageAudio: Bool)
-        /// Plain came back to the front, a quiet window after Plain's own change ended, or the
-        /// run is silent for the user's audio: look again whether another app plays.
-        case recheckOtherAudio
-        /// The silence-secondary-audio hint: true at its begin, false at its end.
-        case otherAudioHint(Bool)
-        /// The one scheduled look at what keeps the run silent is due.
-        case poll
+        /// A new run: the player looks who else is heard, then begins.
+        case begin(run: Int, cue: SoundtrackCue)
+        /// Something may have changed who else is heard: look now, and once more when the look is
+        /// due (iOS can say so before its own answer has changed).
+        case look
+        /// The one scheduled look is due.
+        case lookDue
         case event(SoundtrackRules.Event)
         /// A stem's queued pass was taken by its player.
         case refill(stem: Int, generation: Int)
         case mediaServicesWereReset
-        /// A new route that did not restart the engine can still have a new latency. `back`: a
-        /// new output came (headphones again).
-        case routeChanged(back: Bool)
+        /// A new route that did not restart the engine can still have a new latency.
+        case routeChanged
         /// Read beat 0's place from the audio engine's clock again (after the first buffer, then
         /// once a loop).
         case anchorCheck(generation: Int)
-        /// Look whether the engine still runs, on the poll's beat, from its start.
-        case engineCheck(generation: Int)
         /// VoiceOver turned on or off (and its state at each run's start): the music sits
         /// under speech while it runs. A level only: it never starts or stops a run.
         case voiceOver(Bool)
     }
 
-    private struct HandedOver: Error {}
+    typealias StandIn = @Sendable () -> (otherAudio: Bool, pageSound: Bool)
 
     /// A running clock, with or without sound.
     private struct Transport {
@@ -117,6 +112,7 @@ actor SoundtrackPlayer {
         }
     }
 
+    private static let log = Logger(subsystem: Signposts.subsystem, category: "soundtrack")
     private let queue = DispatchSerialQueue(label: "plain.soundtrack", qos: .userInitiated)
     nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
 
@@ -124,17 +120,18 @@ actor SoundtrackPlayer {
     private let directory: URL?
     /// The whole engine runs with its output at zero (UI tests).
     private let silent: Bool
+    /// Unit tests: who else is heard, in place of the session. The clock then runs with no engine.
+    private let standIn: StandIn?
     private let hub: SoundtrackEventHub
     /// The player's own inbox: what the system and the players report goes through the same
     /// ordered stream as the facade's messages, so nothing overtakes a `begin`.
     private let inbox: AsyncStream<Message>.Continuation
-    private let onAudibility: @Sendable (SoundtrackAudibility) -> Void
+    private let onReadings: @Sendable (IntroSound.Readings) -> Void
 
     private var rules = SoundtrackRules()
     private var score: SoundtrackScore?
     private var sources: [SoundtrackGraph.Source] = []
     private var clips: [String: AVAudioPCMBuffer] = [:]
-    private var scoreLoaded = false
     /// The stems are open and the one-shots decoded.
     private var assetsReady = false
     private var transport: Transport?
@@ -143,34 +140,35 @@ actor SoundtrackPlayer {
     /// Graphs fading out after a stop, until they are released.
     private var fading: [SoundtrackGraph] = []
     private var isTicking = false
-    /// A look at what keeps the run silent is on its way.
-    private var recheckScheduled = false
+    private var lookScheduled = false
+    /// When the answer's reason last changed: a look is due only a whole `soundtrackLook` later.
+    private var reasonSince = ContinuousClock.now
     private var nextOneShot = 0
-    private var audibility = SoundtrackAudibility.off
-    #if os(iOS)
-    /// The category and options Plain last set, if it set them.
-    private var ours: (category: AVAudioSession.Category, options: AVAudioSession.CategoryOptions)?
-    #endif
+    /// What the followers were last sent, and what the main actor was last told.
+    private var sent = IntroSound()
+    private var told = IntroSound.Readings()
     private var observers: [any NSObjectProtocol] = []
     #if os(iOS)
     private var callWatch: CallWatch?
     #endif
 
     init(
-        directory: URL? = nil, silent: Bool, hub: SoundtrackEventHub, inbox: AsyncStream<Message>.Continuation,
-        onAudibility: @escaping @Sendable (SoundtrackAudibility) -> Void
+        directory: URL? = nil, silent: Bool, standIn: StandIn? = nil, hub: SoundtrackEventHub, inbox: AsyncStream<Message>.Continuation,
+        onReadings: @escaping @Sendable (IntroSound.Readings) -> Void
     ) {
         self.inbox = inbox
         self.directory = directory
         self.silent = silent
+        self.standIn = standIn
         self.hub = hub
-        self.onAudibility = onAudibility
+        self.onReadings = onReadings
     }
 
     /// Handles the facade's messages, in order, until the stream ends (the facade went away):
     /// then whatever sounds is cut and nothing is left listening.
     func run(_ messages: AsyncStream<Message>) async {
         observeSession()
+        handle(.device)
         defer {
             handle(.cutAll)
             for observer in observers { NotificationCenter.default.removeObserver(observer) }
@@ -183,34 +181,34 @@ actor SoundtrackPlayer {
             switch message {
             case .prepare:
                 prepare()
-            case let .begin(run, cue, pageAudio):
-                // The run owns the files from here: they close when it ends.
-                handle(.begin(run: run, cue: cue, otherAudio: !pageAudio && otherAudioIsPlaying, pageAudio: pageAudio))
-            case .recheckOtherAudio:
-                handle(.otherAudio(otherAudioIsPlaying))
-            case .poll:
-                // Only the scheduled look clears its flag: an immediate one (a return to the
-                // front) never starts a second chain.
-                recheckScheduled = false
+            case let .begin(run, cue):
                 look()
-            case let .otherAudioHint(begin):
-                otherAudioHint(begin)
+                // The run owns the files from here: they close when it ends.
+                handle(.begin(run: run, cue: cue))
+            case .look:
+                look()
+                scheduleLook()
+            case .lookDue:
+                // Only the scheduled look clears its flag: an immediate one never starts a second
+                // chain.
+                lookScheduled = false
+                look(due: ContinuousClock.now - reasonSince >= .seconds(FixedChoices.soundtrackLook))
             case let .event(event):
-                // What ends a call or an interruption may start the sound: never over the user's
-                // own audio, which can have begun unheard meanwhile.
-                if rules.audibility == .silent(.interrupted) { handle(.otherAudio(otherAudioIsPlaying)) }
+                // What ends a call or an interruption may start the sound: never over someone
+                // else's, which can have begun unheard meanwhile.
+                switch event {
+                case .call(false), .interrupted(false), .active(true), .foreground(true): if rules.answer.waits { look() }
+                default: break
+                }
                 handle(event)
             case let .refill(stem, generation):
                 refill(stem: stem, generation: generation)
             case .mediaServicesWereReset:
                 mediaServicesWereReset()
-            case let .routeChanged(back):
-                if back { outputCameBack() }
+            case .routeChanged:
                 latencyMayHaveChanged()
             case let .anchorCheck(generation):
                 checkAnchor(generation)
-            case let .engineCheck(generation):
-                checkEngine(generation)
             case let .voiceOver(running):
                 voiceOver(running)
             }
@@ -219,89 +217,56 @@ actor SoundtrackPlayer {
 
     private func handle(_ event: SoundtrackRules.Event) {
         let wasIdle = rules.phase == .idle
-        for command in rules.handle(event) { perform(command) }
+        let commands = rules.handle(event)
+        // First, so a follower knows why the transport starts or stops.
+        let answer = rules.answer
+        var begins = false
+        if case .begin = event { begins = true }
+        if begins || answer != sent {
+            if answer.reason != sent.reason { reasonSince = .now }
+            sent = answer
+            hub.send(.sound(answer))
+        }
+        for command in commands { perform(command) }
         // Nothing plays and nothing fades: the files close. (Not between `prepare` and the run
         // it was for, when nothing has begun yet.)
         if !(wasIdle && rules.phase == .idle) || event == .cutAll { releaseAssetsIfIdle() }
-        let now = rules.audibility
-        if now != audibility {
-            SoundtrackTrace.log("audibility \(audibility) -> \(now) after \(event) \(sessionTrace)")
-            audibility = now
-            onAudibility(now)
+        if rules.readings != told {
+            if rules.answer != IntroSound.decide(told) { log(rules.answer, after: event) }
+            told = rules.readings
+            onReadings(told)
         }
-        // Silent for something that can end without a word to Plain: ask now and then. An
-        // interruption is not one: only iOS, or Plain active or in front again, says that it is over.
-        switch now {
-        case .silent(.otherAudio), .silent(.pageAudio): scheduleRecheck(after: FixedChoices.soundtrackOtherAudioPoll)
-        case .silent(.failed) where rules.awaitsRetry: scheduleRecheck(after: FixedChoices.soundtrackOtherAudioPoll)
-        default: break
-        }
+        if rules.answer.waits { scheduleLook() }
     }
 
-    /// Asks each thing that keeps the run silent whether it still does. The user's own audio
-    /// first: nothing below may start the sound over it.
-    private func look() {
-        guard case .live = rules.phase else { return }
-        handle(.otherAudio(otherAudioIsPlaying))
-        if rules.conditions.pageAudio, !pageHoldsSession {
-            forgetSession()
-            handle(.pageAudioEnded)
-        }
-        if rules.awaitsRetry { handle(.retry) }
+    // MARK: Who else is heard
+
+    private func look(due: Bool = false) {
+        let heard = standIn?() ?? (otherAudio: otherAudioIsPlaying, pageSound: PageAudio.isHeard || isRecording)
+        handle(.look(otherAudio: heard.otherAudio, pageSound: heard.pageSound, due: due))
     }
 
-    /// Another output came after the headphones went: the music returns only to something that is not
-    /// the bare speaker, and only once what else sounds was asked about again.
-    private func outputCameBack() {
-        guard rules.conditions.routeLost, !isOnBareSpeaker else { return }
-        handle(.otherAudio(otherAudioIsPlaying))
-        if pageHoldsSession { handle(.pageAudioBegan) }
-        handle(.routeBack)
-    }
-
-    private var isOnBareSpeaker: Bool {
-        #if os(iOS)
-        AVAudioSession.sharedInstance().currentRoute.outputs.allSatisfy { [.builtInSpeaker, .builtInReceiver].contains($0.portType) }
-        #else
-        false
-        #endif
-    }
-
-    // MARK: The user's own audio
-
-    /// The hint can be Plain's own doing (its category, its engines): within the quiet window
-    /// after one of those it is only a reason to look again once the window is over. Otherwise it
-    /// is believed only when another app is playing.
-    private func otherAudioHint(_ begin: Bool) {
-        let decision = OtherAudioHint.decide(begin: begin, sinceOwnChange: OwnAudioChanges.secondsSinceLast)
-        SoundtrackTrace.log("hint \(begin ? "begin" : "end") -> \(decision) \(sessionTrace)")
-        switch decision {
-        case .began:
-            if otherAudioIsPlaying {
-                handle(.otherAudio(true))
-            } else {
-                scheduleRecheck(after: FixedChoices.soundtrackOwnChangeQuiet)
-            }
-        case let .recheck(after):
-            scheduleRecheck(after: after)
-        case .ended:
-            handle(.otherAudio(otherAudioIsPlaying))
-        }
-    }
-
-    private func scheduleRecheck(after seconds: Double) {
-        guard !recheckScheduled, rules.phase != .idle else { return }
-        recheckScheduled = true
+    private func scheduleLook() {
+        guard !lookScheduled, rules.phase != .idle, rules.readings.foreground else { return }
+        lookScheduled = true
         Task { [inbox] in
-            try? await Task.sleep(for: .seconds(seconds))
-            inbox.yield(.poll)
+            try? await Task.sleep(for: .seconds(FixedChoices.soundtrackLook))
+            inbox.yield(.lookDue)
         }
+    }
+
+    /// One line for every change of what an intro sounds and feels, in every build: a silent start
+    /// says why. Nothing about the user or their audio but that there is some.
+    private func log(_ answer: IntroSound, after event: SoundtrackRules.Event) {
+        let line = "sound \(answer.sound) haptics \(answer.haptics) button \(answer.button) reason \(answer.reason?.rawValue ?? "none")"
+        Self.log.notice("\(line, privacy: .public)")
+        SoundtrackTrace.log("\(line) after \(event) \(sessionTrace)")
     }
 
     /// The session as the trace shows it.
     private var sessionTrace: String {
         #if os(iOS) && DEBUG
-        guard SoundtrackTrace.keeps else { return "" }
+        guard SoundtrackTrace.isOn else { return "" }
         let session = AVAudioSession.sharedInstance()
         let route = session.currentRoute.outputs.map(\.portType.rawValue).joined(separator: ",")
         return "hint=\(session.secondaryAudioShouldBeSilencedHint) other=\(session.isOtherAudioPlaying) category=\(session.category.rawValue) options=\(session.categoryOptions.rawValue) route=\(route)"
@@ -312,14 +277,10 @@ actor SoundtrackPlayer {
 
     // MARK: Preparing
 
-    /// Reads the manifest (once), opens the stems and decodes the one-shots. The manifest is
-    /// kept whatever happens to the audio: with it alone the clock still runs for followers.
+    /// Reads the manifest (kept once read), opens the stems and decodes the one-shots.
     private func prepare() {
         guard let directory = directory ?? SoundtrackScore.directory else { return }
-        if !scoreLoaded {
-            scoreLoaded = true
-            score = try? SoundtrackScore.load(from: directory)
-        }
+        if score == nil { score = try? SoundtrackScore.load(from: directory) }
         guard let score, !assetsReady else { return }
         do {
             sources = try SoundtrackGraph.sources(for: score, in: directory)
@@ -347,12 +308,11 @@ actor SoundtrackPlayer {
 
     private func perform(_ command: SoundtrackRules.Command) {
         switch command {
-        case let .start(generation, audio, cue, ducked, music): start(generation: generation, audio: audio, cue: cue, ducked: ducked, music: music)
-        case let .music(music): setMusic(music)
+        case let .start(generation, cue, ducked): start(generation: generation, cue: cue, ducked: ducked)
+        case let .mute(muted): mute(muted)
         case let .scene(cue): scene(cue)
         case .accent(.stamp): stamp()
         case let .duck(ducked): duck(ducked)
-        case let .hold(held, fade): hold(held, fade: fade)
         case let .finish(ending): finish(ending)
         case let .stop(reason, fade): stop(reason, fade)
         }
@@ -360,19 +320,19 @@ actor SoundtrackPlayer {
 
     private func frames(_ seconds: Double) -> Int64 { Int64((seconds * SoundtrackGraph.sampleRate).rounded()) }
 
-    private func start(generation: Int, audio: Bool, cue: SoundtrackCue, ducked: Bool, music: SoundtrackMusic) {
-        let interval = Signposts.signposter.beginInterval(Signposts.soundtrackStart, "\(audio ? "audio" : "clock", privacy: .public)")
+    private func start(generation: Int, cue: SoundtrackCue, ducked: Bool) {
+        let interval = Signposts.signposter.beginInterval(Signposts.soundtrackStart)
         let askedAt = ContinuousClock.now
         defer { Signposts.signposter.endInterval(Signposts.soundtrackStart, interval) }
         prepare()
         guard let score else {
             // No files: nothing to play and no clock to follow.
-            if audio { handle(.failed(generation: generation)) }
+            handle(.failed(generation: generation))
             return
         }
         var startHost = HostClock.now &+ UInt64(HostClock.ticks(forSeconds: leadSeconds))
         var graph: SoundtrackGraph?
-        if audio {
+        if standIn == nil {
             do {
                 guard assetsReady else { throw CocoaError(.fileReadUnknown) }
                 try takeSession()
@@ -386,39 +346,23 @@ actor SoundtrackPlayer {
                 // buffer only delays the quiet start of the curve: never a jump.
                 made.setStemLevel(1, at: 0, over: frames(FixedChoices.soundtrackFadeIn), curve: .equalPower)
                 made.setDuck(ducked ? 0 : 1, at: 0, over: 0)
-                made.setMute(music == .off ? 0 : 1, at: 0, over: 0)
                 made.setSpeech(speechLevel, at: 0, over: 0)
                 // Beat 0 is set once the engine runs, a little ahead of that moment.
-                OwnAudioChanges.mark("engine start")
                 startHost = try made.start(lead: FixedChoices.soundtrackStartLead)
                 graph = made
-            } catch is HandedOver {
-                handle(.pageAudioBegan)
-                return
             } catch {
-                // The rules go on with the clock alone.
                 handle(.failed(generation: generation))
                 return
             }
         }
         let timeline = SoundtrackTimeline(
             generation: generation, beatZeroHostTime: startHost, bpm: score.bpm, loopBeats: score.loopBeats,
-            outputLatency: graph == nil ? 0 : outputLatency, hasAudio: graph != nil
+            outputLatency: graph == nil ? 0 : outputLatency
         )
         transport = Transport(timeline: timeline, graph: graph, askedAt: graph == nil ? nil : askedAt)
         hub.send(.started(timeline))
         hub.send(.scene(generation: generation, scene: cue.scene, atBeat: 0))
         if ducked { hub.send(.ducked(generation: generation, true)) }
-        if graph != nil { watchEngine(generation) }
-        tick()
-    }
-
-    /// The owner holds the run or lets it back in: the mixer's level only, on the same engine
-    /// and clock.
-    private func hold(_ held: Bool, fade: Double) {
-        guard let transport else { return }
-        transport.graph?.setHold(held ? 0 : 1, at: transport.frame, over: frames(fade))
-        hub.send(.held(generation: transport.generation, held, fade: fade))
         tick()
     }
 
@@ -471,14 +415,12 @@ actor SoundtrackPlayer {
         tick()
     }
 
-    /// The music glyph changed while the sound runs: the sound fades out or back in while the
-    /// clock runs on. Only the level moves: the session is left as it is (touching it is what
-    /// iOS can report back as other audio).
-    private func setMusic(_ music: SoundtrackMusic) {
-        guard let transport, let graph = transport.graph else { return }
-        let off = music == .off
-        graph.setMute(off ? 0 : 1, at: transport.frame, over: frames(off ? FixedChoices.soundtrackMuteFade : FixedChoices.soundtrackFadeIn))
-        hub.send(.muted(generation: transport.generation, off))
+    /// The music button changed while the sound runs: the sound fades out or back in while the
+    /// clock runs on. Only the level moves: the session is left as it is.
+    private func mute(_ muted: Bool) {
+        guard let transport else { return }
+        transport.graph?.setMute(muted ? 0 : 1, at: transport.frame, over: frames(muted ? FixedChoices.soundtrackMuteFade : FixedChoices.soundtrackFadeIn))
+        hub.send(.muted(generation: transport.generation, muted))
         tick()
     }
 
@@ -555,7 +497,6 @@ actor SoundtrackPlayer {
         let interval = transport.endInterval
         Task {
             try? await Task.sleep(for: .seconds(seconds + FixedChoices.soundtrackReleasePadding))
-            OwnAudioChanges.mark("engine stop")
             graph.stop()
             fading.removeAll { $0 === graph }
             if let interval { Signposts.signposter.endInterval(Signposts.soundtrackEnd, interval) }
@@ -625,8 +566,9 @@ actor SoundtrackPlayer {
         #endif
     }
 
-    /// Another app is playing: the run stays silent. Only `isOtherAudioPlaying`, not the hint,
-    /// which can follow Plain's own changes (the hint's notification is only a reason to ask).
+    /// iOS reports that another app plays: true for one that streams silence too, and there is no
+    /// public way to tell. Only `isOtherAudioPlaying`, not the hint, which can follow Plain's own
+    /// changes (its notification is only a reason to look).
     private var otherAudioIsPlaying: Bool {
         #if os(iOS)
         // A run that makes no sound is never in anyone's way.
@@ -637,67 +579,46 @@ actor SoundtrackPlayer {
         #endif
     }
 
-    /// Something of Plain's own still has the session: a page that is heard, a chat's video,
-    /// Listen to Page, dictation (it records).
-    private var pageHoldsSession: Bool {
-        if PageAudio.isSounding { return true }
+    /// Dictation has the microphone; the session is its own until it gives it back.
+    private var isRecording: Bool {
         #if os(iOS)
         let category = AVAudioSession.sharedInstance().category
-        return category == .record || category == .playAndRecord
+        return !silent && (category == .record || category == .playAndRecord)
         #else
         return false
         #endif
     }
 
-    /// Whoever had the session is done with it: the next start sets it again, instead of taking
-    /// the category they left for theirs.
-    private func forgetSession() {
-        #if os(iOS)
-        ours = nil
-        #endif
-    }
-
     /// Playback mixed with others, always (owner, 2026-12-05: the ringer does not matter): heard
     /// whether the ringer is on or off, mixed with the user's audio, never interrupting or ducking
-    /// it. Starting the engine activates the session. The music never deactivates it and never puts
-    /// a category back. If someone else has changed the category since Plain set it (a page
-    /// playing, dictation until it ends and puts this one back), the session is theirs.
+    /// it. Starting the engine activates the session. Whoever had it before (a chat's video) is
+    /// done with it: the music never starts while someone else in Plain is heard. It never
+    /// deactivates the session and never puts a category back.
     private func takeSession() throws {
         #if os(iOS)
         let session = AVAudioSession.sharedInstance()
-        let category = AVAudioSession.Category.playback
-        let options: AVAudioSession.CategoryOptions = [.mixWithOthers]
-        // Category and options together, as the session reported them after Plain set them: a
-        // page's `.playback` (not mixed) is not Plain's mixed one.
-        if let ours, session.category != ours.category || session.categoryOptions != ours.options {
-            SoundtrackTrace.log("session not ours: had \(ours.category.rawValue)/\(ours.options.rawValue) \(sessionTrace)")
-            throw HandedOver()
+        if session.category != .playback || session.mode != .default || session.categoryOptions != .mixWithOthers {
+            try session.setCategory(.playback, mode: .default, options: .mixWithOthers)
         }
-        if session.category == .playAndRecord || session.category == .record { throw HandedOver() }
-        if session.category != category || !session.categoryOptions.isSuperset(of: options) {
-            OwnAudioChanges.mark("category \(category.rawValue)")
-            try session.setCategory(category, mode: .default, options: options)
-        }
-        ours = (session.category, session.categoryOptions)
         #endif
     }
 
     private func observeSession() {
-        #if os(iOS)
-        // A run that makes no sound is never in a call's way.
-        if !silent { callWatch = CallWatch { [inbox] in inbox.yield(.event(.call($0))) } }
         let center = NotificationCenter.default
         func observe(_ name: Notification.Name, _ body: @escaping @Sendable (Notification) -> Message?) {
             observers.append(center.addObserver(forName: name, object: nil, queue: nil) { [inbox] notification in
                 if let message = body(notification) { inbox.yield(message) }
             })
         }
-        // The user's own audio began or ended (checked against Plain's own changes first).
-        observe(AVAudioSession.silenceSecondaryAudioHintNotification) { notification in
-            let raw = notification.userInfo?[AVAudioSessionSilenceSecondaryAudioHintTypeKey] as? UInt
-            guard let type = raw.flatMap(AVAudioSession.SilenceSecondaryAudioHintType.init) else { return nil }
-            return .otherAudioHint(type == .begin)
-        }
+        observe(.NSProcessInfoPowerStateDidChange) { _ in .event(.device) }
+        observe(ProcessInfo.thermalStateDidChangeNotification) { _ in .event(.device) }
+        // A page, a chat's video or Listen to Page is heard. The looks say when it is over.
+        observe(PageAudio.began) { _ in .look }
+        #if os(iOS)
+        // A run that makes no sound is never in a call's way.
+        if !silent { callWatch = CallWatch { [inbox] in inbox.yield(.event(.call($0))) } }
+        // Another app's audio may have begun or ended.
+        observe(AVAudioSession.silenceSecondaryAudioHintNotification) { _ in .look }
         // iOS 27's lifecycle: the system took the session (a call, Siri, an alarm) ...
         observe(AVAudioSession.didBecomeInactiveNotification) { notification in
             let context = notification.userInfo?[AVAudioSession.deactivationContextKey] as? AVAudioSession.DeactivationContext
@@ -712,9 +633,7 @@ actor SoundtrackPlayer {
         observe(AVAudioSession.routeChangeNotification) { notification in
             let raw = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
             // Headphones pulled: the sound must not jump to the speaker.
-            let reason = raw.flatMap(AVAudioSession.RouteChangeReason.init)
-            SoundtrackTrace.log("route changed: reason \(raw ?? 0)")
-            return reason == .oldDeviceUnavailable ? .event(.routeLost) : .routeChanged(back: reason == .newDeviceAvailable)
+            return raw.flatMap(AVAudioSession.RouteChangeReason.init) == .oldDeviceUnavailable ? .event(.routeLost) : .routeChanged
         }
         #endif
     }
@@ -740,27 +659,7 @@ actor SoundtrackPlayer {
         }
     }
 
-    /// An engine that stopped without a word, before its first buffer or after, has failed: tried
-    /// again as often as any failure.
-    private func checkEngine(_ generation: Int) {
-        guard let transport, transport.generation == generation, let graph = transport.graph else { return }
-        guard graph.isRunning else {
-            SoundtrackTrace.log("the engine had stopped by itself")
-            return handle(.failed(generation: generation))
-        }
-        watchEngine(generation)
-    }
-
-    private func watchEngine(_ generation: Int) {
-        Task { [inbox] in
-            try? await Task.sleep(for: .seconds(FixedChoices.soundtrackOtherAudioPoll))
-            inbox.yield(.engineCheck(generation: generation))
-        }
-    }
-
     private func mediaServicesWereReset() {
-        // The session's category went with the service.
-        forgetSession()
         guard let transport, transport.graph != nil else { return }
         handle(.failed(generation: transport.generation))
     }

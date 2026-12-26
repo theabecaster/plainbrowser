@@ -21105,7 +21105,7 @@ came out." Supersedes "Private folds"; there is no switch between the two.
   the top. Then the new screen is there (`screenIsReady`), and the same motion goes on. A drain's surface never
   starts before its picture is whole ink (0.08 s), the switcher's too: over a light page the band at the
   window's top showed as a black bar. On the test iPhone a
-  pour's first ink came 22 to 51 ms sooner than the fold's first frame, and the new screen itself 4 to 14 ms later
+  pour's first ink came 18 to 44 ms sooner than the fold's first frame, and the new screen itself 3 to 15 ms later
   than the fold's (the window's picture takes about 10 ms, and the bars change at once). 5 of the last 120 changes had
   one late frame (docs/perf-log.md). Accepted by the lead. The switcher waits
   for its new cards instead: they take 35 ms, and started before them 10 of 24 changes there had a late frame.

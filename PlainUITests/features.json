@@ -288,6 +288,7 @@
         "DuoTests",
         "WindowControlsTests",
         "RotationTests",
+        "ReadingPlaceTests",
         "TypeInPlaceTests/testTypingOnTheDuoInnerScreenLoadsInTheSameTab"
       ]
     },

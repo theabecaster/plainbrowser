@@ -260,8 +260,12 @@ extension WebViewPool {
         WebViewPool.contentModeLogger.notice(
             "place request (change \(change)): view \(Int(bounds.width))x\(Int(bounds.height)) offset \(Int(offset)) top \(Int(top))"
         )
+        // A page under a finger, coasting or scrolling itself keeps its own way.
+        let scrollView = webView.scrollView
+        let holds = !scrollView.isTracking && !scrollView.isDragging && !scrollView.isDecelerating
+            && !scrollView.isZooming && !scrollView.isZoomBouncing && !scrollView.isScrollAnimating
         webView.callAsyncJavaScript(
-            ContentModeScripts.place, arguments: ["topInset": top], in: nil, in: UserScripts.world
+            ContentModeScripts.place, arguments: ["topInset": top, "holds": holds], in: nil, in: UserScripts.world
         ) { [weak slot] result in
             guard let slot, slot.contentMode.placeToken == token, slot.webView.url == url,
                   let answer = (try? result.get()) as? [String: Any] else {

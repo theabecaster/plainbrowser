@@ -515,12 +515,11 @@ public final class IntroViewController: UIViewController {
     }
 
     /// The room the music's glyph and Skip take at the dawn window's right edge, so a band's
-    /// sun rises beside them, not under them. 0 where there is no glyph (the sun was always clear
-    /// of Skip alone) and in a right-to-left layout (they are on the left).
+    /// sun rises beside them, not under them. Kept while the glyph is hidden too: it comes back with
+    /// no new layout. 0 with no music (the sun was always clear of Skip alone) and in a right-to-left layout (they are on the left).
     private var trailingControls: CGFloat {
-        let shown = Soundtrack.shared.sound.button != .hidden
         // On wide screens they are on the paper over the words, not in the window.
-        guard shown, !model.mode.isWide, view.effectiveUserInterfaceLayoutDirection == .leftToRight else { return 0 }
+        guard Soundtrack.shared.hasMusic, !model.mode.isWide, view.effectiveUserInterfaceLayoutDirection == .leftToRight else { return 0 }
         // Skip's inset and width (which grows with the text size), then the glyph's target. An
         // update intro's last slide has no Skip: the inset alone.
         // The words' width at the default size: "Not Now", or "Skip" (`StepView.skipButton`).

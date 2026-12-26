@@ -117,6 +117,17 @@ import Testing
         #expect(driver.wakes.contains { $0.wake == .refresh(segment.revision) })
     }
 
+    /// Low Power Mode turned off in Control Center: nothing is felt until Plain is in front.
+    @Test func feltAgainOnlyInFront() {
+        var driver = live()
+        driver.send(sound(.resting))
+        driver.send(.ducked(generation: 1, true))
+        driver.send(sound(.inactive))
+        #expect(driver.rules.envelope.to == 0)
+        driver.send(.ducked(generation: 1, false))
+        #expect(driver.rules.envelope.to == 1)
+    }
+
     @Test func noTapticEngineMeansNothingIsMade() {
         var driver = live(capable: false)
         #expect(driver.engineStarts == 0)

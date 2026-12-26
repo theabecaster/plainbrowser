@@ -189,6 +189,31 @@ import Testing
         #expect(rules.handle(.begin(run: 2, cue: .messages)) == [.start(generation: 3, cue: .messages, ducked: false)])
     }
 
+    /// Siri went away and iOS never said so.
+    @Test func anInterruptionWithNoEndIsTriedAgainAtTheDueLook() {
+        var (rules, _) = live()
+        _ = rules.handle(.interrupted(true))
+        #expect(rules.handle(look()) == [])
+        #expect(rules.handle(look(otherAudio: true, due: true)) == [])
+        #expect(rules.answer.reason == .interrupted)
+        #expect(rules.handle(look(due: true)) == [.start(generation: 2, cue: .splash, ducked: false)])
+        _ = rules.handle(.interrupted(true))
+        _ = rules.handle(.call(true))
+        #expect(rules.handle(look(due: true)) == [])
+    }
+
+    /// The next intro waits its own look before the button turns Off.
+    @Test func aReportIsNotCarriedToTheNextIntro() {
+        var (rules, _) = live()
+        _ = rules.handle(look(otherAudio: true))
+        _ = rules.handle(look(otherAudio: true, due: true))
+        #expect(rules.answer.button == .off)
+        _ = rules.handle(.end(run: 1, .cut))
+        _ = rules.handle(look(otherAudio: true))
+        _ = rules.handle(.begin(run: 2, cue: .messages))
+        #expect(rules.answer.button == .on && rules.answer.reason == .otherAudio)
+    }
+
     @Test func aPagesSoundIsSilentWhileItIsHeard() {
         var (rules, _) = live()
         _ = rules.handle(.music(.on))

@@ -37,6 +37,9 @@ public final class Soundtrack {
         return IntroSound.decide(now).openingTaps
     }
 
+    /// This launch has music: false only in isolated test runs.
+    public var hasMusic: Bool { mode != .off }
+
     @ObservationIgnored private let mode: Mode
     @ObservationIgnored private let volume: SystemVolume
     /// Unit tests, before the first run (`SoundtrackPlayer.standIn`).
@@ -74,14 +77,17 @@ public final class Soundtrack {
         readings.unplugged = false
         sound = IntroSound.decide(readings)
         Signposts.signposter.emitEvent(Signposts.introMusicToggle, "\(choice.rawValue, privacy: .public)")
-        messages?.yield(.event(.music(choice)))
+        send(.event(.music(choice)))
     }
 
     /// The player's news. The choice is this side's: a tap may be on its way to the player.
     private func received(_ new: IntroSound.Readings) {
         let choice = readings.choice
         readings = new
-        readings.choice = choice
+        if new.choice != choice {
+            readings.choice = choice
+            readings.unplugged = false
+        }
         sound = IntroSound.decide(readings)
     }
 

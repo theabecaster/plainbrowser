@@ -310,7 +310,7 @@ struct HapticCompanionRules: Sendable {
             commands += [.level(envelope)] + askRebuild()
         case nil where phase == .live:
             // The engine starts first; the scene comes in on the fade-in from then.
-            envelope = HapticEnvelope(from: 0, to: 1, startHost: now, length: FixedChoices.soundtrackFadeIn)
+            envelope = HapticEnvelope(from: 0, to: inactive ? 0 : 1, startHost: now, length: FixedChoices.soundtrackFadeIn)
         default:
             break
         }

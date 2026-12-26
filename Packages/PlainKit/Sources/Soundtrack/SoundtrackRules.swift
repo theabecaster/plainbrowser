@@ -161,10 +161,17 @@ struct SoundtrackRules: Sendable {
             readings.pageSound = pageSound
             if !otherAudio {
                 readings.otherAudio = .none
-            } else if due || readings.otherAudio == .none {
-                readings.otherAudio = readings.otherAudio == .none ? .reported : .confirmed
+            } else if readings.otherAudio == .none || phase == .idle {
+                readings.otherAudio = .reported
+            } else if due {
+                readings.otherAudio = .confirmed
             }
-            if due { readings.failed = false }
+            if due {
+                readings.failed = false
+                // Its end is not always reported: in front, with no call and nothing else heard,
+                // the start is tried again. The session refuses it while it is still taken.
+                if readings.active, readings.foreground, !readings.call, !otherAudio { readings.interrupted = false }
+            }
         case .routeLost:
             guard phase != .idle else { return [] }
             readings.unplugged = true

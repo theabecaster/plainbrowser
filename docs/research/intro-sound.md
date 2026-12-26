@@ -431,7 +431,7 @@ cause.
 | Another app plays | `isOtherAudioPlaying`, read at `begin`, on the silence-secondary-audio hint, on a return to the front, and at each look |
 | Someone else in Plain is heard | `PageAudio.isHeard`, and the session's category on record (dictation) |
 | A call | `CallWatch` (CallKit's `CXCallObserver`: no permission, and only that there is a call) |
-| An interruption | `didBecomeInactiveNotification` to `resumptionRecommendationNotification`, or Plain active or in front again |
+| An interruption | `didBecomeInactiveNotification` to `resumptionRecommendationNotification`, or Plain active or in front again, or tried again at a look (in front, no call, nothing else heard): its end is not always reported |
 | The engine failed | A start that throws, media services reset |
 | Headphones pulled | `oldDeviceUnavailable` |
 | Volume, Low Power Mode, heat, in front | Their own notices |

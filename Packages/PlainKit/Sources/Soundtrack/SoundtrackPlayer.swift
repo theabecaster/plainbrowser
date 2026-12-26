@@ -247,7 +247,7 @@ actor SoundtrackPlayer {
     }
 
     private func scheduleLook() {
-        guard !lookScheduled, rules.phase != .idle else { return }
+        guard !lookScheduled, rules.phase != .idle, rules.readings.foreground else { return }
         lookScheduled = true
         Task { [inbox] in
             try? await Task.sleep(for: .seconds(FixedChoices.soundtrackLook))

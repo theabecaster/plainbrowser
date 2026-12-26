@@ -1188,6 +1188,11 @@ sources: docs/research/notes.md, "Page appearance, both ways".
 
 ## Page appearance: Dark, Light or Off for websites, learned from the first pick (2026-11-28)
 
+**The first-pick part ("learned from the first pick") was replaced on 2026-12-26.** Owner: "if I
+set it to something, it becomes the default globally everywhere. Sometimes I just want to do it in
+one site and leave the setting toggle as the global one." A toast's This Site Only was not enough:
+a pick on a page reads as that page's.
+
 Owner: "Plain's theme follows the setting Light, Dark or System. The new toggle should toggle
 Light, Dark or Off for the pages … doesn't mix the two features, and is clear", and "we save the
 choice for other pages that can support it". This replaces the on/off indicator of the section
@@ -1205,20 +1210,17 @@ below; its engine, suggestion and per-site memory stay.
 - **Light on a dark-only site: not offered.** *Superseded the same day by the section above:
   Light lightens it.* (Was: lightening a design made in dark is not the mirror of darkening, and
   no engine does it, so Light showed disabled with "This site is made only in dark".)
-- **The default is learned, then deliberate** (`PageAppearanceChoices.choose`):
+- **A pick on a page is that site's; the default is set on purpose** (`PageAppearanceChoices.choose`,
+  2026-12-26):
   1. Nothing chosen: every site as made (`FixedChoices.defaultPageAppearance` is nil).
-  2. The **first pick** from the page's control (or Site Settings) becomes the default for every
-     site that can show it, and a toast says so: "Dark is now the default for websites", with
-     **This Site Only** to keep it for that site instead. The suggestion's Turn On sets Dark.
-  3. After that, a pick is **for that site only** (an exception), and the default stays. Picking
-     what the default already is clears the exception. **Use for All Sites** in the menu makes the
-     site's choice the default on purpose; Settings › Page Appearance changes it too.
+  2. A pick from the page's control (or Site Settings) is **for that site only**, the first one
+     included. Picking what the default already is (Off with none) clears the site's own choice.
+  3. The default changes only with **Use for All Sites** in the menu (which says so in a toast),
+     Settings › Page Appearance, or the suggestion's Use Dark / Use Light, which asks about every
+     website.
   4. Every other site's own choice survives a change of the default: it was the user's answer for
      that site.
-  Why this rule: the owner wants one answer to carry ("save the choice for other pages") and a
-  broken site to be fixable without undoing that; the alternative (every pick sets the default)
-  turns a one-site fix into a global change, and the opposite (every pick per site) never learns.
-  The first pick is the only one that carries, it says so, and it can be undone in one tap.
+  A default set under the old rule stays: whether it was meant cannot be told.
 - **The control shows whose choice it is.** The menu's title reads "Page Appearance · This
   Site" or "Page Appearance · All Sites" (plain "Page Appearance" while nothing is chosen);
   VoiceOver reads "Dark, this site" / "Dark, all sites". The checked item is what the page shows.

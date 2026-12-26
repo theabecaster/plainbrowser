@@ -123,12 +123,10 @@ extension BrowserViewController {
         return UIMenu(title: String(localized: "Appearance"), subtitle: scope, image: UIImage(systemName: current.symbol), children: children)
     }
 
-    /// A pick from the menu (docs/decisions.md, "Page appearance"): the first pick ever becomes
-    /// the default for every site, with a toast to keep it for this site only; after that, a
-    /// pick is for this site. A private tab's picks stay in the private session and never set
-    /// the default. A tick and a crossfade either way. The policy changes at once, in memory
-    /// (`StoragePageAppearanceStore`, one owner), for the site picked on; the default is saved
-    /// behind it like a Settings change.
+    /// A pick from the menu (docs/decisions.md, "Page appearance"): for this site only, never
+    /// the default. A private tab's picks stay in the private session. A tick and a crossfade
+    /// either way. The policy changes at once, in memory (`StoragePageAppearanceStore`, one
+    /// owner), for the site picked on.
     func choosePageAppearance(_ appearance: PageAppearance, for tab: Tab, source: String) {
         guard let site = tab.siteKey else { return }
         Haptic.selection.play(in: view)
@@ -139,53 +137,27 @@ extension BrowserViewController {
             applyPageAppearance(for: tab, site: site, isPrivate: true, own: own, source: source)
             return
         }
+        // A pick by hand answers the suggestion.
         darkPagesUI.suggestions.answer(true)
-        switch choices.choose(appearance, for: site) {
-        case .becameDefault(let previous):
-            applyPageAppearance(for: tab, site: site, isPrivate: false, own: nil, newDefault: .some(appearance), source: source)
-            showToastWhenFree { [weak self] in
-                guard let self else { return }
-                self.tabsUI.toast.show(
-                    String(localized: "\(AddressPill.title(appearance)) is now the default for websites"),
-                    button: String(localized: "This Site Only")
-                ) { [weak self, weak tab] in
-                    guard let self else { return }
-                    self.keepPageAppearanceForThisSite(appearance, tab: tab, site: site, previous: previous)
-                }
-            }
-        case .thisSite:
-            applyPageAppearance(for: tab, site: site, isPrivate: false, own: choices.sites[site], source: source)
-        }
+        choices.choose(appearance, for: site)
+        applyPageAppearance(for: tab, site: site, isPrivate: false, own: choices.sites[site], source: source)
     }
 
     /// Puts a change in effect at once (the site's own choice, and the default when given), then
     /// crossfades the panes showing the site, and saves the default like a Settings change.
     private func applyPageAppearance(
-        for tab: Tab?, site: String, isPrivate: Bool, own: PageAppearance?, newDefault: PageAppearance?? = nil, source: String
+        for tab: Tab, site: String, isPrivate: Bool, own: PageAppearance?, newDefault: PageAppearance? = nil, source: String
     ) {
-        if let newDefault, !isPrivate { session.stores.darkPages.setDefault(newDefault) }
+        if let newDefault { session.stores.darkPages.setDefault(newDefault) }
         let change: () async -> Bool = { [weak self] in
             guard let self else { return false }
             return await self.session.pool.setPageAppearance(own, forSite: site, isPrivate: isPrivate, source: source)
         }
-        if let tab, tab.siteKey == site {
-            crossfadeDarkPages(for: tab, change: change)
-        } else {
-            Task { _ = await change() }
-        }
-        if let newDefault, !isPrivate {
+        crossfadeDarkPages(for: tab, change: change)
+        if let newDefault {
             Task { [weak self] in await self?.sheets.setDefaultPageAppearance(newDefault) }
         }
         updateButtons()
-    }
-
-    /// "This Site Only" on the first pick's toast: the default goes back, the pick stays on the
-    /// site it was made on (wherever the tab went since).
-    private func keepPageAppearanceForThisSite(_ appearance: PageAppearance, tab: Tab?, site: String, previous: PageAppearance?) {
-        Haptic.selection.play(in: view)
-        var choices = session.stores.darkPages.choices
-        choices.keepForThisSiteOnly(appearance, site: site, previous: previous)
-        applyPageAppearance(for: tab, site: site, isPrivate: false, own: choices.sites[site], newDefault: .some(previous), source: "thisSiteOnly")
     }
 
     /// "Use for All Sites": what this site shows becomes the default; other sites keep their own.
@@ -194,12 +166,10 @@ extension BrowserViewController {
         Haptic.selection.play(in: view)
         var choices = tab.pageAppearanceChoices
         choices.useForAllSites(from: site)
-        let appearance = choices.defaultAppearance
-        applyPageAppearance(for: tab, site: site, isPrivate: false, own: nil, newDefault: .some(appearance), source: "useForAll")
-        if let appearance {
-            showToastWhenFree { [weak self] in
-                self?.tabsUI.toast.show(String(localized: "\(AddressPill.title(appearance)) is now the default for websites"))
-            }
+        guard let appearance = choices.defaultAppearance else { return }
+        applyPageAppearance(for: tab, site: site, isPrivate: false, own: nil, newDefault: appearance, source: "useForAll")
+        showToastWhenFree { [weak self] in
+            self?.tabsUI.toast.show(String(localized: "\(AddressPill.title(appearance)) is now the default for websites"))
         }
     }
 

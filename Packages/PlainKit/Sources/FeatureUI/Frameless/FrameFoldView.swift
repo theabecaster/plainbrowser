@@ -244,7 +244,7 @@ public final class FrameFoldView: UIView, PaperFigure {
 
     /// The paper is made with the way in under way: it goes its whole way, from past the window's edges.
     private func joinWay() {
-        guard awaitsPaper, isMoving, renderer == nil else { return }
+        guard awaitsPaper, isMoving, renderer == nil, Motion.playsPaper else { return }
         awaitsPaper = false
         let bars = currentMove, spring = FrameFold.spring(to: 1)
         press.jump(to: 0)

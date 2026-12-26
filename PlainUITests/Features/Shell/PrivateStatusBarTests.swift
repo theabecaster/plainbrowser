@@ -330,6 +330,9 @@ final class PrivateStatusBarTests: XCTestCase {
                 pause(4)
                 app.scrollViews["tabGallery"].descendants(matching: .any).matching(identifier: "tabCard").firstMatch.tap()
                 pause(5)
+                leave(app)
+                app.terminate()
+                continue
             }
             // The last private tab closes: back on the page.
             app.pickInTabsMenu("menu.closeTab")

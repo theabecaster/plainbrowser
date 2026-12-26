@@ -179,16 +179,16 @@ extension BrowserViewController {
         }
     }
 
-    /// Ink on the pages a pour comes to, under the bars and the search sheet. Nil where the ground is private's
-    /// own black: the start screen, the switcher.
+    /// Ink on the pages a pour comes to, or on the switcher's cards, under the bars and the search sheet. Nil
+    /// where the ground is private's own black: the start screen.
     private func pageGround() -> UIView? {
-        guard !isShowingGallery, tabsUI.start.isHidden || isSplit else { return nil }
+        guard isShowingGallery || tabsUI.start.isHidden || isSplit else { return nil }
         let ground = UIView(frame: panes.view.bounds)
         ground.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         ground.isUserInteractionEnabled = false
         ground.accessibilityElementsHidden = true
         ground.backgroundColor = Palette.coal
-        panes.view.addSubview(ground)
+        if isShowingGallery, let gallery = tabsUI.gallery { gallery.coverCards(with: ground) } else { panes.view.addSubview(ground) }
         return ground
     }
 

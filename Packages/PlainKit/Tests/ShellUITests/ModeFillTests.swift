@@ -304,6 +304,7 @@ struct ModeFillTests {
             let felt = Felt(browser)
             for toPrivate in [true, false] {
                 gallery.showPrivate(toPrivate)
+                #expect((browser.modeFillUI.ink?.ground?.superview === gallery.view) == toPrivate, "ink on the cards of a pour")
                 browser.view.window?.layoutIfNeeded() // the motion starts with the commit
                 let ink = try #require(browser.modeFillUI.ink)
                 #expect(ink.toPrivate == toPrivate && tabs.isShowingPrivateTabs == toPrivate)

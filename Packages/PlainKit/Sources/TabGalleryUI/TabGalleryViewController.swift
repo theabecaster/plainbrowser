@@ -1028,6 +1028,13 @@ public final class TabGalleryViewController: UIViewController {
         }
     }
 
+    /// The shell's ink, on the cards and under the bar: they come up evenly once the window is full of it.
+    public func coverCards(with ink: UIView) {
+        ink.frame = cardClip.frame
+        ink.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.insertSubview(ink, aboveSubview: cardClip)
+    }
+
     private func applyList() {
         reloadTabs(animated: false)
         if let selectedID, let slot = slots[selectedID] {

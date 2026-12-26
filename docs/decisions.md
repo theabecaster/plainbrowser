@@ -21114,12 +21114,17 @@ came out." Supersedes "Private folds"; there is no switch between the two.
   left (Schlick's Fresnel, simplified), a very soft highlight, and one shade on the page above, gone in 24
   points. It comes with the pour and goes as it settles. A far edge behind the crest was tried and dropped:
   it read as a second cut-out sheet. Nothing reflects the page.
+- **120 Hz and nothing less** (`InkFillRenderer.frameRates`), for the ink's own link and animations only. With
+  80 allowed, the system took the whole display down to 80 Hz as the keyboard came, one 25 ms gap and then 12.5 ms
+  frames: 24 of 24 changes that open search on the test iPhone, against 0 of 16 with the new request. It goes with
+  the view. A 60 Hz screen runs at its own rate.
 - **One clock.** `InkFill.Move` is a cubic with the speed it has at its start, on the media clock. The
   picture, the surface, the status clock and the haptics are all read from it. A second change starts a new
   one at the same place and speed on the same view; turned back before a frame was drawn, nothing moves.
 - **The clock and battery** turn once at most, as the surface passes them. What they turn to is said
   outright: the system's own choice follows the ink, there and back.
-- **The switcher's Private | Tabs pours too** (it crossfaded under the fold).
+- **The switcher's Private | Tabs pours too** (it crossfaded under the fold). Its cards are pages: ink lies on
+  them as on a page, and they come up evenly.
 - **Privacy** is as it was under "Private folds": where leaving locks private, no picture of it is made
   part of the ink, and only bare ink drains.
 - **Felt:** a soft tap at the foot, a lighter one at the top; the other way round on the way out.

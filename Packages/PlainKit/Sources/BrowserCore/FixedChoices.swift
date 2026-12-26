@@ -2350,6 +2350,11 @@ public enum FixedChoices {
     /// How far round Try Again a touch still belongs to it, so a tap a little beside it never starts
     /// a run instead.
     public static let lostPageButtonReach: CGFloat = 12
+    /// The world comes up behind the sentence this quickly, once its pictures are made: a change of
+    /// light, not something to wait for. The sentence and its buttons never fade with it.
+    public static let lostPageWorldFade: TimeInterval = 0.12
+    /// The hill's part of the ground's speed: far away, so it only just moves.
+    public static let lostPageHillSpeed: CGFloat = 0.1
 
     // MARK: Messages
 

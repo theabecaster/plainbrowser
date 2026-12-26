@@ -21959,6 +21959,8 @@ save on it, every run is a new run."
 - **The sentence is part of the world:** it goes by with the ground, and is back the moment the round is lost.
 - **Back online in a run** the page does not load by itself: a quiet line says so, and the button is Open Page
   once the round is over. With nobody flying it still loads at once.
+- **The hill drifts at a tenth of the ground's speed** (`FixedChoices.lostPageHillSpeed`), the sun stays. Each hill
+  ends under the ground's edge, so no seam shows where the next one begins. With Reduce Motion it stands still.
 - **Layers, not a game engine.** Measured on a Mac without a screen: the first frame took 0.5 to 0.7 ms with
   Core Animation, 19 to 23 ms with Canvas, 42 to 94 ms with SpriteKit. A handful of layers show prepared
   pictures (about 8 MB on a phone, gone with the error page); one display link lives only while the plane is in

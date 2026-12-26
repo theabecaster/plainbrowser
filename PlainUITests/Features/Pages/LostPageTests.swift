@@ -61,6 +61,18 @@ final class LostPageTests: XCTestCase {
         XCTAssertTrue(app.staticTexts[L("You're offline.")].waitFor(timeout: 10))
     }
 
+    /// One whole run for a film (`matrix.sh --record`): a few gaps, a loss, the words back, and a
+    /// second run that begins anew.
+    func testFilmLostPage() {
+        let app = launch(gaps: 4)
+        tapPage(app)
+        wait("the fourth gap", 40) { self.plane(app).value as? String == "4" }
+        wait("Try Again after the round", 30) { self.tryAgain(app).exists && self.tryAgain(app).isHittable }
+        tapPage(app)
+        XCTAssertTrue(tryAgain(app).waitForNonExistence(timeout: 5))
+        wait("a passed gap of the second run", 30) { self.plane(app).value as? String == "1" }
+    }
+
     /// Private's black paper, plane and all.
     func testCapturePrivateLostPage() {
         let app = launch(gaps: 1, ["-PlainPrivate"])

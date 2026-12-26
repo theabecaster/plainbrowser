@@ -330,8 +330,6 @@ nonisolated enum LostPageArt {
         let day = look == .day, h = size.height, w = size.width, base = h - floor
         let warm = [Look.day: rgb(0xFFC08E), .night: rgb(0xFF9A78), .coal: rgb(0x5A5A5A)][look]!
         let sunTone = [Look.day: rgb(0xFF9A78), .night: rgb(0xFF8A70), .coal: rgb(0x6A6A6A)][look]!
-        let hillTone = [Look.day: rgb(0xDCE3EE), .night: rgb(0x14385A), .coal: rgb(0x1E1E1E)][look]!
-        let rim = [Look.day: (rgb(0x33DBC7), 0.45), .night: (rgb(0x9CFFE8), 0.35), .coal: (rgb(0x8C8C8C), 0.4)][look]!
         let short = min(1, floor / 640)
         return picture(size, scale: 1) { ctx in
             tiles.fill(ctx, Tones.of(look).sheet, Tones.of(look).ground, tile: 86)
@@ -342,14 +340,48 @@ nonisolated enum LostPageArt {
             }
             ctx.setFillColor(color(sunTone, day ? 0.62 : 0.55))
             ctx.fillEllipse(in: CGRect(x: sun.x - r, y: sun.y - r, width: 2 * r, height: 2 * r))
-            let radius = w * 1.25 + 300
-            let hill = CGPath(ellipseIn: CGRect(x: w * 0.60 - radius, y: ridge - 2 * radius, width: 2 * radius, height: 2 * radius), transform: nil)
+        }
+    }
+
+    /// The hills behind the ground, one round back after the other. Each ends a little under the
+    /// ground's edge, so where two meet is never seen.
+    struct Hills {
+        /// From one crest to the next, and the picture's height.
+        let length: CGFloat, height: CGFloat
+        /// The picture's top (y runs down), and how many cover the page wherever they have drifted.
+        let top: CGFloat, count: Int
+        fileprivate let radius: CGFloat
+        private let start: CGFloat
+
+        init(size: CGSize, floor: CGFloat) {
+            let rise = 84 * min(1, floor / 640), drop = rise + 10
+            radius = size.width * 1.25 + 300
+            length = 2 * (2 * radius * drop - drop * drop).squareRoot()
+            height = drop + 2
+            top = floor - rise - 2
+            count = Int((size.width / length).rounded(.up)) + 1
+            start = size.width * 0.60 - length / 2
+        }
+
+        /// Where the first one begins, `moved` points on.
+        func first(moved: CGFloat) -> CGFloat {
+            let x = (start - moved).truncatingRemainder(dividingBy: length)
+            return x > 0 ? x - length : x
+        }
+    }
+
+    static func hill(size: CGSize, floor: CGFloat, look: Look, tiles: Tiles) -> CGImage? {
+        let hills = Hills(size: size, floor: floor), r = hills.radius
+        let tone = [Look.day: rgb(0xDCE3EE), .night: rgb(0x14385A), .coal: rgb(0x1E1E1E)][look]!
+        let rim = [Look.day: (rgb(0x33DBC7), 0.45), .night: (rgb(0x9CFFE8), 0.35), .coal: (rgb(0x8C8C8C), 0.4)][look]!
+        let path = CGPath(ellipseIn: CGRect(x: hills.length / 2 - r, y: hills.height - 2 - 2 * r, width: 2 * r, height: 2 * r), transform: nil)
+        return picture(CGSize(width: hills.length, height: hills.height), scale: 1) { ctx in
             ctx.saveGState()
-            ctx.addPath(hill)
+            ctx.addPath(path)
             ctx.clip()
-            tiles.fill(ctx, Tones.of(look).sheet, hillTone, tile: 86)
+            tiles.fill(ctx, Tones.of(look).sheet, tone, tile: 86)
             ctx.restoreGState()
-            ctx.addPath(hill)
+            ctx.addPath(path)
             ctx.setLineWidth(1.2)
             ctx.setStrokeColor(color(rim.0, rim.1))
             ctx.strokePath()
@@ -459,15 +491,16 @@ nonisolated struct LostPagePictures {
 
     /// What the page shows before anyone plays.
     struct Still: @unchecked Sendable {
-        let dawn: CGImage, ground: CGImage, plane: CGImage
+        let dawn: CGImage, hill: CGImage, ground: CGImage, plane: CGImage
 
         init?(_ key: Key) {
             let tiles = LostPageArt.Tiles(), layout = key.layout
             guard let dawn = LostPageArt.dawn(size: layout.size, floor: layout.ground, look: key.look, tiles: tiles),
+                  let hill = LostPageArt.hill(size: layout.size, floor: layout.ground, look: key.look, tiles: tiles),
                   let ground = LostPageArt.ground(depth: layout.size.height - layout.ground, look: key.look, scale: key.softScale, tiles: tiles),
                   let plane = LostPageArt.plane(.rest, look: key.look, half: key.half, scale: key.scale, tiles: tiles)
             else { return nil }
-            (self.dawn, self.ground, self.plane) = (dawn, ground, plane)
+            (self.dawn, self.hill, self.ground, self.plane) = (dawn, hill, ground, plane)
         }
     }
 

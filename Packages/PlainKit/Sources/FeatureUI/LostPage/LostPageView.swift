@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import BrowserCore
 import DesignSystem
 import PerfSignposts
 import UIKit
@@ -38,10 +39,15 @@ public final class LostPageView: UIView {
     private var takeOffFrom = CGPoint.zero
     private var shownPose: LostPageArt.Pose?
 
-    private let world = CALayer(), dawn = CALayer(), stripHost = CALayer(), veil = CAGradientLayer(), groundHost = CALayer()
+    private let world = CALayer(), dawn = CALayer(), hillHost = CALayer(), stripHost = CALayer(), veil = CAGradientLayer(), groundHost = CALayer()
     private let plane = CALayer()
     private var strips: [(hanging: CALayer, standing: CALayer, kind: Int?)] = []
-    private var grounds: [CALayer] = []
+    private var grounds: [CALayer] = [], hills: [CALayer] = []
+    private var hillsPlace: LostPageArt.Hills?
+    /// How far the earlier runs went, so a new one goes on from there; the hills stand still with
+    /// Reduce Motion.
+    private var wentGround: CGFloat = 0, wentHills: CGFloat = 0
+    private var hillsDrift = true
     private let scoreLabel = UILabel(), noteLabel = UILabel()
 
     #if DEBUG
@@ -53,7 +59,7 @@ public final class LostPageView: UIView {
         guard let index = arguments.firstIndex(of: "-PlainLostPagePilot"), arguments.indices.contains(index + 1) else { return nil }
         return Int(arguments[index + 1])
     }()
-    var layerCount: Int { strips.count * 2 + grounds.count + 5 }
+    var layerCount: Int { strips.count * 2 + grounds.count + hills.count + 6 }
     var hasPictures: (still: Bool, run: Bool) { (still != nil, run != nil) }
     var isRunning: Bool { link != nil }
     var shownPlane: CGPoint { plane.position }
@@ -64,7 +70,7 @@ public final class LostPageView: UIView {
         isUserInteractionEnabled = false
         clipsToBounds = true
         layer.addSublayer(world)
-        for part in [dawn, stripHost, veil, groundHost] { world.addSublayer(part) }
+        for part in [dawn, hillHost, stripHost, veil, groundHost] { world.addSublayer(part) }
         dawn.contentsGravity = .resize
         world.opacity = 0
         veil.locations = [0, 0.4, 1]
@@ -176,21 +182,22 @@ public final class LostPageView: UIView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         dawn.contents = still.dawn
+        for hill in hills { hill.contents = still.hill }
         for ground in grounds { ground.contents = still.ground }
         if flight == nil { plane.contents = still.plane }
         CATransaction.commit()
         guard world.opacity == 0 else { return }
         for part in [world, plane] {
             part.opacity = 1
-            part.add(Self.fade(from: 0, to: 1), forKey: "shows")
+            part.add(Self.fade(from: 0, to: 1, over: FixedChoices.lostPageWorldFade), forKey: "shows")
         }
     }
 
-    private static func fade(from: Float, to: Float) -> CABasicAnimation {
+    private static func fade(from: Float, to: Float, over duration: TimeInterval = Motion.crossfadeDuration) -> CABasicAnimation {
         let fade = CABasicAnimation(keyPath: "opacity")
         fade.fromValue = from
         fade.toValue = to
-        fade.duration = Motion.crossfadeDuration
+        fade.duration = duration
         return fade
     }
 
@@ -211,23 +218,30 @@ public final class LostPageView: UIView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         let page = CGRect(origin: .zero, size: place.size)
-        for part in [world, dawn, stripHost, groundHost] { part.frame = page }
+        for part in [world, dawn, hillHost, stripHost, groundHost] { part.frame = page }
         veil.frame = CGRect(x: 0, y: 0, width: page.width, height: place.ceiling + 88)
         veil.isHidden = !isUnderClock
         let paper = LostPageArt.paper(look)
         veil.colors = [0.96, 0.9, 0].compactMap { paper.copy(alpha: $0) }
         let length = LostPageArt.groundLength, count = Int((page.width / length).rounded(.up)) + 1
-        while grounds.count < count {
-            let ground = CALayer()
-            ground.contents = still?.ground
-            groundHost.addSublayer(ground)
-            grounds.append(ground)
-        }
-        while grounds.count > count { grounds.removeLast().removeFromSuperlayer() }
+        let hillsPlace = LostPageArt.Hills(size: place.size, floor: place.ground)
+        self.hillsPlace = hillsPlace
+        Self.fill(&grounds, to: count, in: groundHost, with: still?.ground)
+        Self.fill(&hills, to: hillsPlace.count, in: hillHost, with: still?.hill)
         plane.bounds.size = LostPageArt.planeSize(half: key.half)
         layoutLabels()
         CATransaction.commit()
         render()
+    }
+
+    private static func fill(_ layers: inout [CALayer], to count: Int, in host: CALayer, with picture: CGImage?) {
+        while layers.count < count {
+            let layer = CALayer()
+            layer.contents = picture
+            host.addSublayer(layer)
+            layers.append(layer)
+        }
+        while layers.count > count { layers.removeLast().removeFromSuperlayer() }
     }
 
     private func layoutLabels() {
@@ -257,6 +271,8 @@ public final class LostPageView: UIView {
     /// The plane takes off. Every run is a new one.
     public func start(seed: UInt64 = .random(in: 1 ... .max)) {
         guard let place, phase != .flying else { return }
+        (wentGround, wentHills) = (groundWay, hillsWay)
+        hillsDrift = !Motion.prefersCrossfade
         flight = LostPageFlight(
             width: place.width, height: place.height, planeX: Double(place.planeX / place.unit), seed: seed
         )
@@ -375,16 +391,28 @@ public final class LostPageView: UIView {
         phaseChanged?(.over)
     }
 
+    /// How far this run's ground has come, and all the runs' ground and hills.
+    private var moved: CGFloat { CGFloat(flight?.travelled ?? 0) * (place?.unit ?? 1) }
+    private var groundWay: CGFloat { wentGround + moved }
+    private var hillsWay: CGFloat { wentHills + (hillsDrift ? moved * FixedChoices.lostPageHillSpeed : 0) }
+
     private func render() {
         guard let place else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        let moved = CGFloat(flight?.travelled ?? 0) * place.unit
-        let length = LostPageArt.groundLength, start = -moved.truncatingRemainder(dividingBy: length)
+        let length = LostPageArt.groundLength, start = -groundWay.truncatingRemainder(dividingBy: length)
         let depth = place.size.height - place.ground + LostPageArt.groundRise
         for (i, ground) in grounds.enumerated() {
             ground.frame = CGRect(x: start + CGFloat(i) * length, y: place.ground - LostPageArt.groundRise, width: length, height: depth)
+        }
+        if let hillsPlace {
+            let first = hillsPlace.first(moved: hillsWay)
+            for (i, hill) in hills.enumerated() {
+                hill.frame = CGRect(
+                    x: first + CGFloat(i) * hillsPlace.length, y: hillsPlace.top, width: hillsPlace.length, height: hillsPlace.height
+                )
+            }
         }
         guard let flight else {
             plane.position = place.point(Double(place.planeX / place.unit), LostPageFlight.Rule.liesAt)

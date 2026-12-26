@@ -40,12 +40,26 @@ import Testing
         #expect(layout(874, 300, top: 60, bottom: 84) == nil, "too low to fly in")
     }
 
+    /// The hills cover the page wherever they have drifted, and only just go on from one frame to
+    /// the next: no seam, no jump.
+    @Test(arguments: [402.0, 951, 1366]) func hillsNeverEnd(width: Double) {
+        let hills = LostPageArt.Hills(size: CGSize(width: width, height: 874), floor: 750)
+        var last = hills.first(moved: 0)
+        #expect(abs((last + hills.length / 2 - width * 0.6).remainder(dividingBy: hills.length)) < 0.001, "a crest at rest where the picture has it")
+        for step in 1 ... 4000 {
+            let first = hills.first(moved: CGFloat(step) * 0.7)
+            #expect(first <= 0 && first + CGFloat(hills.count) * hills.length >= width)
+            #expect(abs((first - last + 0.7).remainder(dividingBy: hills.length)) < 0.001)
+            last = first
+        }
+    }
+
     /// The pictures come out for every paper, and stay within their memory.
     @Test(arguments: LostPageArt.Look.allCases) func picturesOfAPhone(look: LostPageArt.Look) throws {
         let place = try #require(layout(402, 874, top: 62, bottom: 84))
         let key = LostPagePictures.Key(layout: place, look: look, scale: 3)
         let still = try #require(LostPagePictures.Still(key)), run = try #require(LostPagePictures.Run(key))
-        let images = [still.dawn, still.ground, still.plane] + run.planes + run.hanging + run.standing
+        let images = [still.dawn, still.hill, still.ground, still.plane] + run.planes + run.hanging + run.standing
         let bytes = images.reduce(0) { $0 + $1.bytesPerRow * $1.height }
         print("lost page pictures: \(bytes / 1024) KB")
         #expect(bytes < 12_000_000)

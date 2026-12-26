@@ -19,13 +19,20 @@ import WebEngine
         let browser = BrowserViewController(
             session: session, data: data, sheets: FeatureSheets(addressBar: data), launch: .search, onLaunchReady: {}
         )
+        // Nothing comes back from the test app's scene: a side pane another suite left open there leaves
+        // the sidebar no room to open.
+        browser.sidePaneUI.didRestore = true
+        browser.duo.didRestoreSidebar = true
         browser.loadViewIfNeeded()
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 820, height: 1180))
         window.rootViewController = browser
         window.isHidden = false
+        let scene = window.windowScene
         defer {
             window.isHidden = true
             window.rootViewController = nil
+            // Opened below, it is kept there for the next window.
+            if let scene { SceneState.set("", forKey: "plain.sidebarState", in: scene.session) }
         }
         // An iPad's window, on any simulator.
         browser.traitOverrides.horizontalSizeClass = .regular

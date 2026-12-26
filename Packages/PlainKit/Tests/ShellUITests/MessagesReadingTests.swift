@@ -147,7 +147,7 @@ extension PaneGateTests {
 
     /// Its window goes to the background and comes back, the chat open: away it shows nothing (a
     /// second window may keep Plain active), and back it is read again.
-    @Test func aWindowAwayShowsNothing() async throws {
+    @Test(.ownMotion) func aWindowAwayShowsNothing() async throws {
         let s = try await Screen()
         defer { s.end() }
         let chat = s.model.conversations[0].id
@@ -164,7 +164,7 @@ extension PaneGateTests {
     }
 
     /// The return comes while a fold has the chat in no window: it is read once it is back in it.
-    @Test func aReturnDuringAFoldIsHeard() async throws {
+    @Test(.ownMotion) func aReturnDuringAFoldIsHeard() async throws {
         let s = try await Screen()
         defer { s.end() }
         let chat = s.model.conversations[0].id
@@ -490,7 +490,7 @@ extension PaneGateTests {
 
     /// The app goes to the background with a post over the chat and comes back: nothing under it is
     /// read, also when the post goes with its hidden message's visit; then the chat reads again.
-    @Test(arguments: [false, true]) func theBackgroundUnderAPostReadsNothing(hidden: Bool) async throws {
+    @Test(.ownMotion, arguments: [false, true]) func theBackgroundUnderAPostReadsNothing(hidden: Bool) async throws {
         let s = try await Screen()
         defer { s.end() }
         let chat = s.model.conversations[0].id

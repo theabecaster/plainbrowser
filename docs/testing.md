@@ -358,6 +358,21 @@ and what replaced them (lane flaky-load):
   retired (`thread_selfcounts`) stay within about 2% (`ConversationStateCostTests.work()`).
   An absolute frame budget is read in instructions at a fixed rate (`GalleryWorkClock`, 4.5 a
   nanosecond: the 8.3 ms frame is 37 million instructions).
+- **What the process has one of, a test never leaves to chance.** Package suites run side by side in
+  one process and one scene. Found on 2026-12-26 behind failures seen only in whole runs:
+  - A test posts one of the app's own notifications (the background, a memory warning) to the whole
+    process, which changes shared state for later suites. It takes its turn: `.ownMotion`.
+  - The scene keeps the side pane and the sidebar for the next window. A test's browser sets
+    `sidePaneUI.didRestore` and `duo.didRestoreSidebar`, and a test clears what it left through its
+    own window's scene: `UIApplication.shared.connectedScenes` is empty in a package test.
+  - The key window is whichever suite asked last: make yours key in the turn that reads it, with no
+    `await` between.
+  - The Messages unread count is part of the start screen's look. A test that compares looks offers
+    no Messages (`offerForTest`).
+  - A spring reads the real clock when something takes it over. A test that needs it mid-way slows it
+    (`SpringDriver.debugTimeScale`) and puts the speed back before its next `await`.
+- **A UI test that turns the device says which way it starts** (`startUpright`): a sideways row
+  already lies the way it turns to, and then nothing turns.
 - **Give site-setting stores and `LiveBrowsingDataClearer` a private `NotificationCenter()`** (`scripts/lib/test_notices.py` enforces this): sharing `NotificationCenter.default` lets a clear in one test empty stores in a parallel test.
 
 `scripts/check.sh --lint` counts the sleeps in each test file against

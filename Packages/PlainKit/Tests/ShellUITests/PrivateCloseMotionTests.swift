@@ -1,6 +1,7 @@
 #if os(iOS)
 import BrowserCore
 @testable import DesignSystem
+@testable import FeatureUI
 import Foundation
 @testable import ShellUI
 import Storage
@@ -221,6 +222,10 @@ struct PrivateCloseMotionTests {
         let browser = BrowserViewController(
             session: session, data: data, sheets: FeatureSheets(addressBar: data), launch: .search, onLaunchReady: {}
         )
+        // Nothing comes back from the test app's scene: a side pane another suite left open there leaves
+        // the sidebar no room to open, and no split.
+        browser.sidePaneUI.didRestore = true
+        browser.duo.didRestoreSidebar = true
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 1100, height: 800))
         window.traitOverrides.horizontalSizeClass = .regular
         window.traitOverrides.verticalSizeClass = .regular
@@ -230,6 +235,8 @@ struct PrivateCloseMotionTests {
         window.makeKeyAndVisible()
         window.updateTraitsIfNeeded()
         browser.updateTraitsIfNeeded()
+        // Said here, as in `ModeFoldTests`: these tests hang on nothing the simulator answers.
+        stores.privateLock.owner = DeviceOwner(arguments: ["-PlainPrivateLock", "noPasscode"])
         _ = await session.tabs.restoreSession()
         browser.tabsUI.isLaunchDone = true
         browser.duo.tabLayout = layout

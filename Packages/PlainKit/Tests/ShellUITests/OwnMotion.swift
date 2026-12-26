@@ -2,9 +2,14 @@
 @testable import DesignSystem
 import Testing
 
-/// For a suite that sets `Motion`'s test switches or takes the private shield down: they are one
-/// for the whole process, and suites run side by side. Its tests take turns with every other such
-/// suite's, and each test starts with the switches off and no crossfade held.
+/// For a suite or a test that sets `Motion`'s test switches, puts the private shield up or takes it
+/// down, or posts one of the app's or the scene's own notifications (the background, a memory warning): these are one
+/// for the whole process, suites run side by side, and a post changes shared state for the others. Its
+/// tests take turns with every other such test, and each starts with the switches off and no crossfade
+/// held.
+///
+/// A suite that also has `.ownMessages` names that one first, always: two orders could wait for each
+/// other for ever.
 struct OwnMotion: SuiteTrait, TestTrait, TestScoping {
     var isRecursive: Bool { true }
 

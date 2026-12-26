@@ -13,10 +13,14 @@ import UIKit
     typealias Walk = PrivateFlowWalkTests
 
     /// A browser at rest on an empty tab of `isPrivate`'s mode, the pictures of both modes made.
-    private static func host(private isPrivate: Bool, width: Walk.Width = .phone) async throws -> (BrowserViewController, UIWindow) {
+    /// `offersMessages`: whether the start screen has its Messages shortcut, which draws the unread count.
+    private static func host(
+        private isPrivate: Bool, width: Walk.Width = .phone, offersMessages: Bool = true
+    ) async throws -> (BrowserViewController, UIWindow) {
         // A test Mac may be hot.
         Motion.debugPlaysPaper = true
         let (browser, window) = try await Walk.makeHost(width: width, layout: .above)
+        browser.messagesUI.offerForTest = offersMessages
         browser.openNewTab(private: isPrivate)
         browser.endAddressEditing()
         browser.sheetUI.driver.complete()
@@ -51,7 +55,9 @@ import UIKit
 
     /// The pictures lie outside Plain's memory: the background keeps them, and a return makes none.
     @Test func theBackgroundKeepsThePicturesAndAWarningLetsThemGo() async throws {
-        let (browser, window) = try await Self.host(private: false)
+        // The unread count is one for the whole process: another suite's chats, come while the pictures
+        // were made here, were a new look, and its picture rightly made anew.
+        let (browser, window) = try await Self.host(private: false, offersMessages: false)
         defer { Walk.tearDown(browser, in: window) }
         let start = browser.tabsUI.start, relief = start.reliefForTests, keys = browser.tabsUI.imprintKeys
         // Under an open sheet the start screen is in the paper: away from the screen it comes out of it.
@@ -60,7 +66,7 @@ import UIKit
         NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
         #expect(relief.isMade(private: false) && relief.isMade(private: true) && !start.isImprinted)
         browser.prepareImprints()
-        #expect(browser.tabsUI.imprintKeys == keys && relief.isOnDisk, "nothing is made anew")
+        #expect(browser.tabsUI.imprintKeys == keys && relief.isOnDisk, "nothing is made anew: \(keys) then \(browser.tabsUI.imprintKeys)")
         NotificationCenter.default.post(name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
         #expect(!relief.isMade(private: false) && !relief.isMade(private: true) && browser.tabsUI.imprintKeys.isEmpty)
     }
@@ -205,13 +211,18 @@ import UIKit
         defer { Walk.tearDown(browser, in: window) }
         browser.openNewTab(private: false)
         browser.sheetUI.driver.complete()
+        // The new tab brings the closing spring up to the real time, and on a loaded Mac that was past its
+        // end: slowed, it is still on its way. No other test runs before the speed is back.
+        SpringDriver.debugTimeScale = 0.1
+        defer { SpringDriver.debugTimeScale = 1 }
         browser.dismissSearchSheet(.escape)
-        browser.sheetUI.driver.stepForTesting(by: 0.05)
+        browser.sheetUI.driver.stepForTesting(by: 0.5)
         let share = browser.sheetUI.driver.value
         try #require(browser.closingSearchSheet && share > 0 && share < 1)
         browser.tabsUI.lastStartMaking = nil
         browser.openNewTab(private: false)
         #expect(browser.isEditingAddress && !browser.sheetUI.driver.isHeld && !browser.sheetIsStillToCome)
+        SpringDriver.debugTimeScale = 1
         browser.sheetUI.driver.complete()
         #expect(browser.sheetUI.driver.value == 1)
         browser.dismissSearchSheet(.escape)

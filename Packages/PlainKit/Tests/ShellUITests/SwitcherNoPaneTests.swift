@@ -193,8 +193,9 @@ import UIKit
     }
 
     /// An in-app notice over the switcher: the chat list put away with its pane keeps nothing back,
-    /// the card is in the middle of the window, and a link in its held chat shows its page.
-    @Test func aNoticeOverTheSwitcher() async throws {
+    /// the card is in the middle of the window, and a link in its held chat shows its page. The one
+    /// scene is shared with suites that cover it: it takes its turn with them.
+    @Test(.ownMotion) func aNoticeOverTheSwitcher() async throws {
         let world = try await World.make()
         defer { world.end() }
         let browser = world.browser
@@ -212,6 +213,8 @@ import UIKit
 
         browser.presentGallery(source: "test")
         await world.landSwitcher(at: .gallery)
+        // A notice shows in the key window only, and another suite's window may have become it meanwhile.
+        world.window.makeKey()
         #expect(browser.inAppNoticeForm(notice) != .nothing, "the list is out of sight")
         let card = InAppNoticeCard(isPrivate: false)
         card.show(.init(title: "Ana Reyes", body: "Hello", chat: nil))
@@ -473,10 +476,9 @@ import UIKit
 
         /// A world leaves nothing of its window (its pane, its sidebar) in the test app's scene
         /// (`SceneState`) for a later test to start from.
-        private static func forgetKeptState() {
-            for scene in UIApplication.shared.connectedScenes {
-                for key in ["plain.sidePane", "plain.sidebarState"] { SceneState.set("", forKey: key, in: scene.session) }
-            }
+        private static func forgetKeptState(in scene: UIWindowScene?) {
+            guard let scene else { return }
+            for key in ["plain.sidePane", "plain.sidebarState"] { SceneState.set("", forKey: key, in: scene.session) }
         }
 
         private init(other page: URL?) throws {
@@ -519,9 +521,11 @@ import UIKit
             browser.settleSidePane()
             browser.sheetUI.driver.jump(to: 0)
             browser.messagesUI.surfaceDriver.jump(to: 0)
+            // The window's own: a package test's application lists no connected scene.
+            let scene = window.windowScene
             window.isHidden = true
             window.rootViewController = nil
-            Self.forgetKeptState()
+            Self.forgetKeptState(in: scene)
             MessagesEntry.debugModelOverride = previousModel
             MessagesEntry.service = previousService
         }

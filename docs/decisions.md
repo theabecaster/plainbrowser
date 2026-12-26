@@ -21497,10 +21497,22 @@ item was read, and a video over about eight minutes was prepared for minutes and
   flat paper color, with the app's own grain laid on the sheet.
 - **Its own thread.** The renderer and the main thread's `SpringDriver` each work out the same spring,
   so a busy main thread delays the bars, not the paper.
-- **Nothing at rest.** The view is hidden and empty: no layer, thread or display link. The paper is made
-  off the main thread when the icon shows (`prepare`) and given back when it leaves (`discard`). Ending it
-  waits for nobody: the render thread cleans up after itself.
-- **Not ready is no wait.** A tap before the paper is made, or while another paper figure is on screen
+- **Nothing at rest but the paper itself.** The view is hidden and empty: no layer, thread or display link.
+  Ending the motion waits for nobody: the render thread cleans up after itself.
+- **The paper is there before the push** (2026-12-26, frameless-paper). It used to be asked for as a push began
+  and thrown away after each way back and each push given up. A quick finger lets go sooner than the paper
+  is made, so the bars left alone: in the simulator on every quick push, the first after a launch and the
+  later ones, regular and private. Hide Controls waits for the paper, and the way back asks as the finger
+  comes down, so those had it. Now it is made ahead, off the main thread at a low priority, once the bar
+  rests on a page that has drawn, the launch is over, and nobody has touched, scrolled or typed for half a
+  second (`FramelessPaperMoment`, `keepFramelessPaper`). It is kept through pushes, tabs, turns and folds:
+  the window's size and the bar's side change nothing of it. Another look (private, dark, Increase
+  Contrast, Reduce Transparency) makes another in its place. A memory warning and the background
+  give it back; it is made again 5 s after the warning at the earliest, or once the window is back. It
+  costs one tile of 256 KB, and the pipelines that the first push used to make.
+- **A push that beats it does not get it late.** The sides come in within the way's first tenth of a second:
+  joining after that, they would pop up half turned.
+- **Not ready is no wait.** A push before the paper is made, or while another paper figure is on screen
   (`PaperStage`: one at a time; the launch splash and the start screen's moving paper count too),
   moves the bars alone, with one tap felt.
 - **One fallback:** `Motion.playsPaper`. Reduce Motion, Low Power Mode or a hot phone gets the 0.2 s
@@ -21524,7 +21536,7 @@ item was read, and a video over about eight minutes was prepared for minutes and
 - **The underside is barely seen.** A side hinged at the window's edge is edge-on, off the screen, before
   its back faces the eye.
 - **Not proven:** how the taps feel, and the Duo's own screen at 120 Hz.
-- Tests: `FrameFoldTests`.
+- Tests: `FrameFoldTests`, `FramelessPaperTests`, `FramelessPaperKeepTests`, `FramelessTests/testTheFirstPushHasItsPaper`.
 
 ## What is picked opens before it is sent (2026-12-23, media-send-feel, part C)
 

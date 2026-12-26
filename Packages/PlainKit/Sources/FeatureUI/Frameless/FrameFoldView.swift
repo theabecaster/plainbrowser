@@ -76,7 +76,7 @@ public final class FrameFoldView: UIView, PaperFigure {
 
     /// A way now would find no paper of this look, made or on its way.
     public func lacksPaper(private isPrivate: Bool) -> Bool {
-        (paper == nil && warming == nil || look != look(private: isPrivate)) && Motion.playsPaper
+        paper == nil && warming == nil || look != look(private: isPrivate)
     }
 
     private func look(private isPrivate: Bool) -> FrameFoldLook {

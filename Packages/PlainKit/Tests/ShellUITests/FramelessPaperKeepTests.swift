@@ -39,6 +39,17 @@ import UIKit
         await Self.until(10) { fold.isReady && !fold.lacksPaper(private: false) }
         #expect(fold.isReady && !fold.lacksPaper(private: false), "the new look's")
 
+        // The private shield has just gone, and nothing says when its half second is over.
+        fold.discard()
+        Motion.debugPlaysPaper = nil
+        Motion.holdCrossfades(for: 0.5)
+        browser.keepFramelessPaper()
+        #expect(browser.framelessUI.paper.watch != nil, "waits for it")
+        await Self.until(3) { !Motion.crossfadesAtOnce }
+        Motion.debugPlaysPaper = true
+        await Self.until(10) { fold.isReady }
+        #expect(fold.isReady, "made after it")
+
         let center = NotificationCenter.default
         center.post(name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
         #expect(!fold.isReady, "given back")

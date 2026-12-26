@@ -50,7 +50,11 @@ extension BrowserViewController {
 
     private var isFramelessPaperPrivate: Bool { currentTab?.isPrivate == true }
 
-    private var lacksFramelessPaper: Bool { framelessUI.fold.lacksPaper(private: isFramelessPaperPrivate) }
+    /// Nothing folds under Reduce Motion, in Low Power Mode and on a hot phone. The private shield's leaving holds
+    /// paper back for half a second only: that is waited for, as nothing says when it is over.
+    private var lacksFramelessPaper: Bool {
+        framelessUI.fold.lacksPaper(private: isFramelessPaperPrivate) && (Motion.playsPaper || Motion.crossfadesAtOnce)
+    }
 
     /// The bars may go here, or are gone, in a window that is in front. What else has to end first says so itself.
     private var isFramelessNear: Bool {
@@ -66,7 +70,7 @@ extension BrowserViewController {
         moment.waitsForPage = currentTab?.isLoading == true && !hasFramelessPageDrawn
         moment.isMoving = !MainThreadQuiet.isQuiet(afterTouch: .seconds(FixedChoices.framelessPaperRest)) || screenTouches.isDown
             || ui.showsMotion || isChromeSnapping || duo.isResizing || tabsUI.swipe.isActive || tabsUI.swipe.isSwitchingTabs
-            || pageScrollView?.isMovedByReader == true
+            || pageScrollView?.isMovedByReader == true || Motion.crossfadesAtOnce
         moment.isTyping = ui.isKeyboardUp || isInPageField || session.pool.isKeyboardMoving
         moment.isShortOfMemory = ui.paper.from.map { $0 > .now } ?? false
         return moment

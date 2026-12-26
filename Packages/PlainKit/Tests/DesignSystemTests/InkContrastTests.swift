@@ -242,7 +242,7 @@ final class InkContrastTests: XCTestCase {
     /// blue.
     func testEverythingPrivateIsNeutral() {
         let colors = [
-            Palette.privateGlassTint, Palette.privateBandGlassTint, Palette.privateBarGround, Palette.privateBackground,
+            Palette.privateGlassTint, Palette.privateGlassTintOnPaper, Palette.privateBandGlassTint, Palette.privateBarGround, Palette.privateBackground,
             Palette.privateSheetTint, Palette.privateTabPlate, Palette.privateGlow, Palette.privateAccent,
             Palette.privateSelection, Palette.privateSelectionInk, Palette.privatePullFill, Palette.privatePullRest,
         ] + Palette.privateFocusRim + Palette.privateProgress + Palette.privatePullCycle + Palette.coalUnderside

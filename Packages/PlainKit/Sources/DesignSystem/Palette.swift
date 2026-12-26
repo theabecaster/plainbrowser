@@ -132,6 +132,10 @@ public enum Palette {
     /// `privateGlassLift`. Text on it is 10:1 or more over a white page.
     public static let privateGlassTint = coalRaised.withAlphaComponent(0.96)
 
+    /// The same on the switcher's paper, where the glass draws darker: with the bar's tint its three
+    /// capsules came out at 18, the ground's own light.
+    public static let privateGlassTintOnPaper = UIColor(rgb: 0x3A3A3A, alpha: 0.96)
+
     /// What lifts that glass to the raised step on screen (about 33): without it the capsule sank into
     /// the paper and into a black page.
     public static let privateGlassLift = UIColor.white.withAlphaComponent(0.065)

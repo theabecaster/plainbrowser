@@ -248,7 +248,7 @@ final class GalleryBottomBar: UIView {
     /// review: the blue-grey glass read as borrowed from the regular list).
     private var glassEffect: UIGlassEffect {
         let effect = UIGlassEffect(style: .regular)
-        effect.tintColor = modeSwitch.isPrivate ? Palette.privateGlassTint : Palette.glassTintOnPaper
+        effect.tintColor = modeSwitch.isPrivate ? Palette.privateGlassTintOnPaper : Palette.glassTintOnPaper
         return effect
     }
 

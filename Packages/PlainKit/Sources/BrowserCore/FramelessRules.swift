@@ -160,8 +160,14 @@ public enum FramelessRules {
         barsAreAway: Bool, isUnderSheet: Bool
     ) -> Bool {
         guard barsAreAway else { return true }
-        guard let shown, !isUnderSheet else { return false }
-        return asker.tab == shown.tab && asker.origin == shown.origin
+        return mayWarn(of: asker.tab, over: shown?.tab, barsAreAway: true, isUnderSheet: isUnderSheet) && asker.origin == shown?.origin
+    }
+
+    /// Whether the certificate warning may be asked. It names its own host, where the load was going, so the
+    /// address on screen is not compared. Where the bars are away: only in the tab on screen, with no sheet over
+    /// it, or the bars that come back would show another page's address under it. With the bars here, always.
+    public static func mayWarn(of tab: TabID, over shown: TabID?, barsAreAway: Bool, isUnderSheet: Bool) -> Bool {
+        !barsAreAway || tab == shown && !isUnderSheet
     }
 
     /// Whether a push begun on `origin` is still one: the same site, and controls that may go.

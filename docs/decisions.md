@@ -21416,7 +21416,10 @@ item was read, and a video over about eight minutes was prepared for minutes and
 - **One place makes the window ready for such a question** (`showAddressForQuestion`): whatever had the
   address away (frameless, a push, Find, a way back that was not over) ends at once, without motion.
 - **A sheet hides what the page does with its fields,** so as it closes the page is asked whether one has the
-  keys, and nothing goes away until it answers. No answer within 1 s, or keys in a frame: what it said last holds.
+  keys, and nothing goes away until it answers. No answer within 1 s, or keys in a frame: what it said last holds,
+  and it is asked again after 2 s, 4 s and so on, as a page that was only busy would keep the bars for good.
+- **The certificate warning belongs to the tab on screen** (2026-12-26): where the bars are away, one for a tab behind it
+  or under a sheet is not asked, and the load does not go on. The address that comes back would be another page's.
 - **Find stays, and `<select>` is no field:** Find has its own bar and its own keys, and picking from a list
   types nothing.
 - **What needs the bars is an aside, not an end** (2026-12-24 for a field, a question and the reader; 2026-12-26 for all of

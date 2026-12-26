@@ -13,10 +13,13 @@ final class FramelessWatch: NSObject {
     private var link: CADisplayLink?
     private var seen: String?
     private var frames = 0
+    /// Counts what it was begun for: an end that was on its way when another page or sheet came is not this one's.
+    private var occasions = 0
 
     static func begin(over browser: BrowserViewController) {
         guard TestIsolation.isActive, ProcessInfo.processInfo.arguments.contains("-PlainFramelessWatch"),
-              running == nil, browser.framelessUI.isOn else { return }
+              browser.framelessUI.isOn else { return }
+        if let running { return running.occasions += 1 }
         let watch = FramelessWatch()
         watch.browser = browser
         let link = CADisplayLink(target: watch, selector: #selector(look))
@@ -27,8 +30,10 @@ final class FramelessWatch: NSObject {
 
     static func endSoon() {
         guard let watch = running else { return }
+        let occasions = watch.occasions
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-            guard running === watch else { return }
+            // A sheet that is still up ends it when it goes.
+            guard running === watch, watch.occasions == occasions, watch.browser?.isUnderPresentation != true else { return }
             running = nil
             watch.link?.invalidate()
             if watch.frames > 10 { TestIsolation.note("framelessWatched") }

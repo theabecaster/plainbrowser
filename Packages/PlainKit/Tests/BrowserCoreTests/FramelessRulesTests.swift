@@ -81,6 +81,16 @@ import Testing
         #expect(!FramelessRules.mayAsk(from: (tab, page), over: nil, barsAreAway: true, isUnderSheet: false))
     }
 
+    /// The certificate warning names its host itself, but its answer is for the tab whose address is seen.
+    @Test func whereACertificateIsWarnedOf() {
+        let tab = TabID()
+        #expect(FramelessRules.mayWarn(of: tab, over: tab, barsAreAway: true, isUnderSheet: false))
+        #expect(!FramelessRules.mayWarn(of: TabID(), over: tab, barsAreAway: true, isUnderSheet: false), "a tab that is not on screen")
+        #expect(!FramelessRules.mayWarn(of: tab, over: tab, barsAreAway: true, isUnderSheet: true), "no address to be seen")
+        #expect(!FramelessRules.mayWarn(of: tab, over: nil, barsAreAway: true, isUnderSheet: false))
+        #expect(FramelessRules.mayWarn(of: TabID(), over: tab, barsAreAway: false, isUnderSheet: true), "with the bars here, as ever")
+    }
+
     /// Only the input that closes the reader is no use of the bars.
     @Test func usingTheBarsInTheReaderCounts() {
         var use = FramelessControlUse()

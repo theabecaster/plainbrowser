@@ -1036,7 +1036,8 @@ extension BrowserViewController {
 
     /// The bar and the strip back together: the reader asked for the chrome.
     func revealWholeBar(_ reason: ChromeRevealReason) {
-        framelessControlsUsed()
+        // A post that opens asks for the bar too: nobody used it.
+        if reason != .postViewer { framelessControlsUsed() }
         cancelFramelessPush()
         releaseStripTuck()
         revealChrome(reason)

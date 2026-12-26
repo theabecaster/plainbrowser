@@ -74,6 +74,8 @@ final class FramelessUIState {
     var hasOpenQuestion = false
     /// The page is being asked whether a field of its has the keys: nothing goes away meanwhile.
     fileprivate var fieldQuestion: Task<Void, Never>?
+    /// It did not say: it is asked again after this.
+    fileprivate var fieldRetry: Task<Void, Never>?
     /// The page's bottom inset is the strip's height (`insetFramelessEdgeIfSettled`).
     fileprivate(set) var insetsEdge = false
 
@@ -275,11 +277,14 @@ extension BrowserViewController {
         stopReturningToFrameless()
         ui.emptyTab = nil
         if currentTab?.isLoading != true { ui.progressLine.finish() }
+        watchForFramelessPage()
+        let isEmpty = currentTab.map { $0.openerID != nil && $0.url == nil && !$0.isLoading } ?? false
         #if DEBUG
         FramelessWatch.begin(over: self)
+        // No load of its own ends the watch of a page that is there.
+        if !isEmpty, currentTab?.isLoading != true { FramelessWatch.endSoon() }
         #endif
-        watchForFramelessPage()
-        guard let tab = currentTab, tab.openerID != nil, tab.url == nil, !tab.isLoading else { return }
+        guard isEmpty, let tab = currentTab else { return }
         ui.emptyTab = tab.id
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(FixedChoices.framelessNewTabWait))
@@ -295,6 +300,7 @@ extension BrowserViewController {
         ui.isPageFieldFocused = false
         ui.isFieldByHand = false
         ui.pageTouch = nil
+        ui.fieldRetry?.cancel()
         ui.pauses = FramelessPauses()
         ui.paused?.from = nil
     }
@@ -495,6 +501,7 @@ extension BrowserViewController {
         stopReturningToFrameless()
         ui.fieldQuestion?.cancel()
         ui.fieldQuestion = nil
+        ui.fieldRetry?.cancel()
         ui.paused = nil
     }
 
@@ -541,17 +548,24 @@ extension BrowserViewController {
         return Double(page.contentOffset.y)
     }
 
-    /// A finger came down in this window. On the bars, or the sidebar: the person uses them, and they stay, and what
-    /// they are told about them goes.
+    /// A finger came down in this window. On the bars, or the sidebar: the person uses them, and they stay. What they
+    /// are told about them goes with a touch anywhere but on the page.
     func framelessWindowTouched(_ touch: UITouch) {
         interruptFramelessTip()
         guard !isUnderPresentation, let touched = touch.view else { return }
         if touched.isDescendant(of: webContainer) { return framelessPageTouched(at: touch.timestamp) }
-        guard framelessUI.isPaused || framelessUI.tip.since != nil,
-              touched.isDescendant(of: view)
-                || usesVerticalBar && verticalBarGround.bounds.contains(touch.location(in: verticalBarGround)) else { return }
-        if !touched.isDescendant(of: tabsUI.toast) { endFramelessTip() }
-        framelessControlsUsed(at: touch.timestamp)
+        guard framelessUI.isPaused || framelessUI.tip.since != nil else { return }
+        // The system keeps the Duo's vertical bar out of Plain's view tree.
+        let isInView = touched.isDescendant(of: view)
+        let isOnColumn = !isInView && usesVerticalBar && verticalBarGround.bounds.contains(touch.location(in: verticalBarGround))
+        if isOnColumn || isInView && !touched.isDescendant(of: tabsUI.toast) { endFramelessTip() }
+        if isOnColumn || isOfTheBars(touched) { framelessControlsUsed(at: touch.timestamp) }
+    }
+
+    /// The bar and its buttons, the slim band, the tab strip, the sidebar and what dims the page under it: not a toast,
+    /// a card or anything else of Plain's that lies over the page.
+    func isOfTheBars(_ touched: UIView) -> Bool {
+        [chromeGlass, duo.top.band, duo.strip?.view, duo.sidebar?.view, duo.sidebarScrim].contains { $0.map(touched.isDescendant) == true }
     }
 
     /// A focus that comes now is this finger's. One that shows no keyboard may go without a word, as an element that is
@@ -587,11 +601,13 @@ extension BrowserViewController {
 
     /// A sheet is gone, or the window has another size. What happened to the page's field meanwhile may never
     /// have been told (a fold takes the keyboard away, and not the field), so the page is asked. Of one that does
-    /// not say, what it told last holds.
-    func askPageForFramelessField() {
+    /// not say, what it told last holds, and it is asked again, ever less often: it may have been busy, and a field
+    /// taken out of it is never told. `again`: how long until then, in seconds.
+    func askPageForFramelessField(again: Double = FixedChoices.framelessReturnSlowLook) {
         let ui = framelessUI
         guard ui.isPaused, let tab = currentTab else { return checkFrameless() }
         stopReturningToFrameless()
+        ui.fieldRetry?.cancel()
         ui.fieldQuestion?.cancel()
         ui.fieldQuestion = Task { [weak self] in
             let hasKeys = await self?.session.pool.fieldHasKeys(in: tab)
@@ -599,6 +615,13 @@ extension BrowserViewController {
             framelessUI.fieldQuestion = nil
             if let hasKeys, hasKeys != framelessUI.isPageFieldFocused { return framelessFieldFocus(hasKeys) }
             checkFrameless()
+            // A keyboard that goes asks by itself.
+            guard hasKeys == nil, framelessUI.isPaused, framelessUI.isPageFieldFocused, !framelessUI.isKeyboardUp else { return }
+            framelessUI.fieldRetry = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(again))
+                guard !Task.isCancelled, let self, framelessUI.isPageFieldFocused, !framelessUI.isKeyboardUp else { return }
+                askPageForFramelessField(again: again * 2)
+            }
         }
     }
 
@@ -608,11 +631,16 @@ extension BrowserViewController {
     /// bars are whole and in their place, whatever had them away. False: it is not to be asked here.
     func showAddressForQuestion(of tab: Tab, on origin: FramelessOrigin?, needing needs: PromptNeeds) -> Bool {
         let ui = framelessUI, barsAreAway = ui.isOn || ui.isPaused
-        if needs == .address {
+        let isUnderSheet = topPresenter !== navigationController ?? self
+        switch needs {
+        case .address:
             let shown = currentTab.map { (tab: $0.id, origin: FramelessOrigin($0.url)) }
-            guard FramelessRules.mayAsk(
-                from: (tab.id, origin), over: shown, barsAreAway: barsAreAway, isUnderSheet: topPresenter !== navigationController ?? self
-            ) else { return false }
+            guard FramelessRules.mayAsk(from: (tab.id, origin), over: shown, barsAreAway: barsAreAway, isUnderSheet: isUnderSheet)
+            else { return false }
+        case .trust:
+            guard FramelessRules.mayWarn(of: tab.id, over: currentTab?.id, barsAreAway: barsAreAway, isUnderSheet: isUnderSheet)
+            else { return false }
+        case .typing, .nothing: break
         }
         // Pushed away, on its way back from a push, or from anywhere: it has no time for that now.
         let isAway = barsAreAway || ui.push != nil || duo.top.away > 0 || isChromeSnapping && chromeRest == .expanded
@@ -835,6 +863,7 @@ extension BrowserViewController {
     /// A field of the page took the focus, or lost it.
     func framelessFieldFocus(_ focused: Bool) {
         let ui = framelessUI
+        ui.fieldRetry?.cancel()
         ui.isPageFieldFocused = focused
         let isTouched = ui.pageTouch.map { ProcessInfo.processInfo.systemUptime - $0 <= FixedChoices.framelessFieldTouch } ?? false
         ui.isFieldByHand = focused && (ui.isFieldByHand || ui.isKeyboardUp || isTouched)

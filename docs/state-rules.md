@@ -446,7 +446,7 @@ motion at once, takes back a push and gives the hint its time again.
 
 - a field of the page: the keyboard is up, a finger has just put the focus there, or the device has a keyboard of its
   own. A focus the page took by itself shows no keyboard and brings nothing;
-- a question that needs the address: one with something to type, the certificate warning, or one that names no site.
+- a question that needs the address: one with something to type, the certificate warning (only for the tab on screen, with no sheet over it), or one that names no site.
   The address is whole before it shows, whatever had it away, and Find closes;
 - the reader;
 - no web page: Start, a failed, crashed or resend page, and a tab a page opened that is still empty after 1 s;
@@ -456,7 +456,7 @@ Once that is over and a page that shows something has been quiet for 0.4 s, on w
 alone, with no paper, nothing felt, and no hint that was read before. A page that is never quiet is looked at every 2 s
 after the first 10. At the third time for a field of one page within 30 s they wait until those are over.
 They stay when the person used them meanwhile over a page that could be alone, or during a field: a touch on the bar, the
-sidebar or the Duo's vertical bar; the pointer on the slim band; in the reader, all but the touch or key that closes it. On
+sidebar or the Duo's vertical bar, not on a toast or a card over the page; the pointer on the slim band; in the reader, all but the touch or key that closes it. On
 Start, a failed page, in Plain's screens and beside a pane they are the only way on, and using them there says nothing.
 
 ## 4. The page sheet (More, and a long press on the pill)

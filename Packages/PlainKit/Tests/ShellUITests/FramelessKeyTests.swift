@@ -40,6 +40,14 @@ import WebKit
         #expect(!browser.canPerformAction(action, withSender: escape), "and it is the page's again")
     }
 
+    /// A touch on a toast is no use of the bars: they would stay for it.
+    @Test func whatCountsAsTheBars() async throws {
+        let (browser, window) = try await Walk.makeHost(width: .phone, layout: .above)
+        defer { Walk.tearDown(browser, in: window) }
+        #expect(browser.isOfTheBars(browser.pill) && browser.isOfTheBars(browser.buttonBar))
+        #expect(!browser.isOfTheBars(browser.tabsUI.toast) && !browser.isOfTheBars(browser.webContainer))
+    }
+
     /// A bounded poll.
     private static func until(_ seconds: Double, _ condition: () -> Bool) async {
         let limit = ContinuousClock.now + .seconds(seconds)

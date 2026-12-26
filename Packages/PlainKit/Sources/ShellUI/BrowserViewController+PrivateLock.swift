@@ -368,6 +368,8 @@ extension BrowserViewController {
                 self.privateLockUI.coveredScene = nil
             }
             Self.setSceneCover(.privateShield, in: coveredScene, covered: false)
+            // The page is in front again: what frameless waited with may go on.
+            self?.checkFrameless()
         }
         // Longer than the fade: the tabs-changed pass comes a turn later, also after a shield that
         // goes at once (not animated, Reduce Motion).

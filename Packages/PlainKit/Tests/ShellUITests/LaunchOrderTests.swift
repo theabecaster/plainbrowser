@@ -60,6 +60,7 @@ import UIKit
 
     /// The browser's first layout makes nothing of the lesson of the push: it waits for a window in front.
     @Test func theFirstLayoutMakesNothingOfTheFramelessTip() throws {
+        FramelessTip.loadedRecord = nil
         let browser = try Self.makeBrowser()
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
         window.rootViewController = browser

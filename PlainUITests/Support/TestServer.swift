@@ -839,14 +839,14 @@ final class TestServer: @unchecked Sendable {
                 + "nav>*{display:block;font-size:20px;margin:10px 0}#menu{padding:20px;border:1px solid}"
             let paragraphs = (1...(path == "/frameless-short" ? 1 : 60)).map { "<p>Paragraph \($0). The page gets the screen, on this site and on the next one.</p>" }.joined()
             let body = switch path {
-            case "/frameless-focus": "<input id=\"q\" aria-label=\"Search field\" autofocus>" + paragraphs + "<script>document.getElementById('q').focus()</script>"
+            case "/frameless-focus": "<input id=\"q\" aria-label=\"Search field\" autofocus><button style=\"font-size:20px\" onclick=\"q.blur();setTimeout(()=>q.focus(),1500)\">Focus soon</button>" + paragraphs + "<script>document.getElementById('q').focus()</script>"
             case "/frameless-inner": "<div style=\"position:fixed;inset:0;overflow:auto\">" + paragraphs + "</div>"
             case "/frameless-endless": paragraphs + "<img src=\"/held\">"
             case "/frameless-menu": "<button style=\"font-size:20px\" onclick=\"openMenu()\">Open menu</button>" + paragraphs
                 + "<script>function openMenu(){const m=document.createElement('div');m.id='menu';m.tabIndex=0;m.innerHTML='<button style=\"font-size:20px\" onclick=\"menu.remove()\">Close menu</button>';document.querySelector('nav').append(m);m.focus()}</script>"
             default: paragraphs
             }
-            return ("200 OK", styled("Frameless Way", css, "<h1>\(path.dropFirst("/frameless-".count).capitalized) Page</h1><nav>\(link)<button onclick=\"history.back()\">Return</button></nav>" + body))
+            return ("200 OK", styled("Frameless Way", css, "<h1>\(path.dropFirst("/frameless-".count).capitalized) Page</h1><nav>\(link)<button onclick=\"history.length > 1 ? history.back() : window.close()\">Return</button></nav>" + body))
         case "/frameless-field":
             return ("200 OK", html("Field", "<input aria-label=\"Framed field\" style=\"width:100px;height:30px;font-size:17px\">"))
         case "/ground-dark", "/ground-grey", "/ground-busy":

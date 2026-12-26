@@ -5,6 +5,8 @@ import XCTest
 @MainActor
 final class FramelessTests: XCTestCase {
     private var server: TestServer!
+    /// The finished watches `staysAlone` has seen.
+    private var watches = 0
     /// Across the class: the job knows a fold by its number.
     private static var folds = 0
 
@@ -538,8 +540,13 @@ final class FramelessTests: XCTestCase {
         page.links["Onward"].firstMatch.tap()
         XCTAssertTrue(app.webViews.staticTexts["Inner Page"].waitFor(timeout: 10), "in a new tab")
         staysAlone(app, "a link's new tab")
-        XCTAssertGreaterThan(app.noted("framelessWatched") ?? 0, 2, "every frame of the loads was looked at")
         shot("new-tab-alone")
+        page.buttons["Return"].firstMatch.tap()
+        XCTAssertTrue(app.webViews.staticTexts["Short Page"].waitFor(timeout: 10), "that tab closes, and the page before it is there")
+        staysAlone(app, "a tab that was loaded")
+        page.links["Onward"].firstMatch.tap()
+        XCTAssertTrue(app.webViews.staticTexts["Inner Page"].waitFor(timeout: 10))
+        staysAlone(app, "a link's new tab again")
         tapEdge(app)
         XCTAssertTrue(waitUntil(timeout: 3) { self.barShows(app) }, "the edge ends it there too")
         pause(0.7)
@@ -632,6 +639,56 @@ final class FramelessTests: XCTestCase {
         shot("start-and-on")
     }
 
+    /// A page whose load does not end, on another site: a push and More's Hide Controls work while it is under way.
+    func testAPageThatNeverEndsItsLoad() throws {
+        let app = try launchWay(to: "/frameless-endless")
+        pause(1)
+        let loads = app.noted("pageLoaded")
+        app.webViews.links["Onward"].firstMatch.tap()
+        XCTAssertTrue(app.webViews.staticTexts["Endless Page"].waitFor(timeout: 10))
+        pause(1)
+        push(app, reach(app))
+        XCTAssertTrue(waitUntil(timeout: 3) { !self.barShows(app) }, "a push")
+        pause(0.7)
+        XCTAssertEqual(app.noted("pageLoaded"), loads, "it still loads")
+        shot("endless")
+        tapEdge(app)
+        XCTAssertTrue(waitUntil(timeout: 3) { self.barShows(app) })
+        pause(0.7)
+        app.buttons["more"].firstMatch.tap()
+        let row = app.buttons["menu.hideControls"].firstMatch
+        XCTAssertTrue(row.waitForStableFrame())
+        row.tap()
+        pause(1)
+        XCTAssertTrue(waitUntil(timeout: 4) { !self.barShows(app) }, "and More's Hide Controls")
+        XCTAssertEqual(app.noted("pageLoaded"), loads, "it still loads")
+    }
+
+    /// A page has the focus in its own field, and a keyboard is connected: somebody may type now, so the bars come. They
+    /// go again as it is taken away.
+    func testAKeyboardForAPageThatHasTheFocus() throws {
+        let app = try launch("/frameless-focus", heading: "Focus Page", ["-PlainTestKeyboardConnects"])
+        try XCTSkipIf(app.keyboards.firstMatch.waitFor(timeout: 2), "here the page's focus brings the keyboard on screen")
+        enter(app)
+        pause(1)
+        XCTAssertFalse(barShows(app))
+        let signal = {
+            CFNotificationCenterPostNotification(
+                CFNotificationCenterGetDarwinNotifyCenter(), CFNotificationName("com.theabecaster.plain.test.keyboardConnects" as CFString), nil, nil, true
+            )
+        }
+        // The page loses and takes the focus as it would by a script: entering has forgiven the first one.
+        app.webViews.buttons["Focus soon"].firstMatch.tap()
+        pause(2.5)
+        XCTAssertFalse(barShows(app), "its own focus alone brings nothing")
+        signal()
+        XCTAssertTrue(app.waitForNote("framelessPaused.field", after: 0, timeout: 4), "a keyboard is there")
+        XCTAssertTrue(waitUntil(timeout: 3) { self.barShows(app) })
+        signal()
+        XCTAssertTrue(app.waitForNote("framelessReturned", after: 0, timeout: 5), "it is gone")
+        XCTAssertTrue(waitUntil(timeout: 2) { !self.barShows(app) })
+    }
+
     /// A page with a link to `path` on another site. One that ends in a question for an address gets that of `next`
     /// back on this one, or one where nobody answers.
     private func launchWay(to path: String, then next: String? = nil, _ extra: [String] = []) throws -> XCUIApplication {
@@ -643,11 +700,15 @@ final class FramelessTests: XCTestCase {
         }
     }
 
-    /// No bar, now and a moment later. `watched`: nor in any frame since the launch (`-PlainFramelessWatch`).
+    /// No bar, now and a moment later. `watched`: nor in any frame of this change of page (`-PlainFramelessWatch`), whose
+    /// own watch has ended.
     private func staysAlone(_ app: XCUIApplication, _ name: String, watched: Bool = true) {
+        if watched { XCTAssertTrue(app.waitForNote("framelessWatched", after: watches, timeout: 8), "\(name): every frame was looked at") }
         pause(1.5)
         XCTAssertFalse(barShows(app), "\(name): alone")
-        if watched { XCTAssertEqual(app.noted("framelessBarSeen") ?? 0, 0, "\(name): the bars never showed") }
+        guard watched else { return }
+        XCTAssertEqual(app.noted("framelessBarSeen") ?? 0, 0, "\(name): the bars never showed")
+        watches = app.noted("framelessWatched") ?? 0
     }
 
     /// Find has its own bar, over the page alone. Plain opens it (`-PlainTopWalk`): after a typed

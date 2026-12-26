@@ -18,8 +18,9 @@ enum FramelessTip {
         return arguments.contains("-PlainFramelessTip") || !arguments.contains { $0.hasPrefix("-Plain") }
     }()
 
-    /// Read once a launch, never before its first frame, then kept here as it changes.
-    private(set) static var loadedRecord: FramelessTipRecord?
+    /// Read once a launch, never before its first frame, then kept here as it changes. Set from
+    /// outside by a test only: it is the process's, and another suite may have read it.
+    static var loadedRecord: FramelessTipRecord?
     private static var record: FramelessTipRecord {
         if let loadedRecord { return loadedRecord }
         let record = FramelessTipRecord.load(from: TestIsolation.defaults)

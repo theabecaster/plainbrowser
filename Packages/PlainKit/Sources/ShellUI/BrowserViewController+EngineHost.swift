@@ -134,7 +134,7 @@ extension BrowserViewController: EngineHost {
     }
 
     public func tab(_ tab: Tab, shouldProceedPast error: CertificateError) async -> Bool {
-        await presentPrompt(about: tab, needing: .typing) { finish in
+        await presentPrompt(about: tab, needing: .trust) { finish in
             let alert = UIAlertController(
                 title: String(localized: "This connection isn't private"),
                 message: String(localized: "\(error.host) can't prove who it is, so someone could read or change what you send."),
@@ -202,8 +202,10 @@ extension BrowserViewController: EngineHost {
     enum PromptNeeds {
         /// It names its site and wants no typing: the page stays alone under it.
         case nothing
-        /// Something is typed, or trusted: the address is there to compare with.
+        /// Something is typed: the address is there to compare with.
         case typing
+        /// A site that can't prove who it is, to be trusted: only in the tab on screen, and with its address.
+        case trust
         /// It names no site: the address does.
         case address
     }

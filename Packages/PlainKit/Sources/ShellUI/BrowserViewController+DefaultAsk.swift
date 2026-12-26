@@ -70,15 +70,22 @@ extension BrowserViewController {
     /// field a person opens from a page, and never in a private tab.
     private var isDefaultAskPlace: Bool {
         guard !showsPrivateMode else { return false }
-        // A launch's saved tab is not in yet: its picture stands for it, never a private one's.
-        guard let tab = currentTab else { return launchUI.isFreshSearch }
+        // The launch's own search, its tab not in yet: an empty one, or a fresh search over the saved one.
+        guard let tab = currentTab else { return launchOpensSearch }
         return !tab.isPrivate && (launchUI.isFreshSearch || session.tabs.isEmpty(tab.id))
     }
 
     // MARK: The row in the field
 
     /// The field opens: whether this opening has the row, before its first frame.
+    /// Under the launch splash it waits for the tab (`startSession`), or for the splash to go
+    /// (`releaseLaunchKeyboard`): the first frame pays nothing for it.
     func decideDefaultAskForOpening() {
+        guard currentTab != nil || !isFieldUnderSplash else { return endDefaultAskRow() }
+        decideDefaultAsk()
+    }
+
+    private func decideDefaultAsk() {
         endDefaultAskRow()
         defer { logDefaultAsk() }
         guard isDefaultAskPlace, (pill.textField.text ?? "").isEmpty else { return }
@@ -101,12 +108,12 @@ extension BrowserViewController {
     /// Nobody has seen the launch's field yet: the splash, or an intro, is over it.
     private var isFieldUnderSplash: Bool { !launchUI.keyboardHolds.isEmpty }
 
-    /// The saved tabs or the system's answer came in while the splash still covers the launch's field:
-    /// its opening is decided again. Later, they wait for the next opening.
+    /// The saved tabs or the system's answer came in while the splash still covers the launch's field,
+    /// or the splash goes before the tabs came: its opening is decided again. Later, they wait for the next opening.
     func decideDefaultAskOnceMore() {
         guard isEditingAddress, isFieldUnderSplash else { return }
         let before = defaultAsk.isInField
-        decideDefaultAskForOpening()
+        decideDefaultAsk()
         if defaultAsk.isInField != before { refreshFocusRowsIfShown() }
     }
 

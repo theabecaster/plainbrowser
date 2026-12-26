@@ -21,7 +21,11 @@ import WebEngine
         return defaults
     }
 
-    private func withBrowser(_ phone: UserDefaults, _ body: (BrowserViewController) async throws -> Void) async throws {
+    /// `launch`: what happens to the launch's own field, before any tab is in.
+    private func withBrowser(
+        _ phone: UserDefaults, splash: Bool = false, launch: (BrowserViewController) -> Void = { _ in },
+        _ body: (BrowserViewController) async throws -> Void = { _ in }
+    ) async throws {
         let database = try AppDatabase.inMemory()
         let stores = AppStores(database: { database }, profileData: ProfileDataLocation(directory: nil))
         let session = BrowserSession(database: { database }, stores: stores, tabStates: nil)
@@ -33,6 +37,7 @@ import WebEngine
             DefaultBrowserPrompts.laterAsk(arguments: [], defaults: phone, entitled: true) == .shows
         }
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        if splash { browser.holdLaunchKeyboard() }
         window.rootViewController = browser
         window.makeKeyAndVisible()
         defer {
@@ -41,6 +46,7 @@ import WebEngine
             window.isHidden = true
             window.rootViewController = nil
         }
+        launch(browser)
         _ = await session.tabs.restoreSession()
         browser.endAddressEditing()
         try await body(browser)
@@ -87,6 +93,21 @@ import WebEngine
             #expect(browser.launchUI.isFreshSearch && browser.isEditingAddress)
             #expect(browser.sheet.shownRows.contains { $0.pick == .defaultBrowser })
         }
+    }
+
+    /// The first field after the update is the launch's own, open before any tab is in.
+    @Test(arguments: DefaultBrowserKept.allCases) func theLaunchFieldHasItBeforeTheTabsAreIn(kept: DefaultBrowserKept) async throws {
+        func hasRow(_ browser: BrowserViewController) -> Bool {
+            browser.currentTab == nil && browser.isEditingAddress && browser.sheet.shownRows.contains { $0.pick == .defaultBrowser }
+        }
+        try await withBrowser(phone(kept), launch: { browser in
+            #expect(hasRow(browser), "a window with no splash")
+        })
+        try await withBrowser(phone(kept), splash: true, launch: { browser in
+            #expect(!browser.defaultAsk.isRead, "the first frame does not pay for it")
+            browser.releaseLaunchKeyboard()
+            #expect(hasRow(browser), "the splash went before the tabs came")
+        })
     }
 
     @Test func neverInAPrivateTab() async throws {

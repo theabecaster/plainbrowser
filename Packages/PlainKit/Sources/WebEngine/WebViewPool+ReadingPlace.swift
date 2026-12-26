@@ -50,6 +50,7 @@ extension WebViewPool {
                 // that may have changed too: the Duo's outer screen has no status items over the page beside its column.
                 let now = Double(webView.obscuredContentInsets.top / max(webView.scrollView.zoomScale, 0.01))
                 var arguments = ContentModeProbe(answer).restoreArguments(top: top + (top - now))
+                arguments["shift"] = top - now
                 arguments["time"] = answer["time"]
                 arguments["scrolled"] = answer["scrolled"]
                 arguments["limit"] = limit * 1000
@@ -88,6 +89,7 @@ extension WebViewPool {
     /// question: a newer one (in and straight out again) takes over.
     private static let readingPlace = """
         \(ContentModeScripts.placeSource)
+        \(ContentModeScripts.lineSource)
         const kinds = ['touchstart', 'wheel', 'pointerdown', 'keydown'];
         // One keeper: a line held through a fold, or a reload's way back, is let go where it is, and this one goes on.
         for (const other of [globalThis.plainLineHold, globalThis.plainReading, globalThis.plainRestore]) {
@@ -97,6 +99,11 @@ extension WebViewPool {
         const move = () => { reading.moved = true; };
         reading.stop = () => { move(); for (const kind of kinds) removeEventListener(kind, move, { capture: true }); };
         for (const kind of kinds) addEventListener(kind, move, { capture: true, passive: true });
+        // The line a fold would hold. Zoomed in, or without text there, the share of the element stands for it.
+        try {
+          const line = Math.abs((visualViewport ? visualViewport.scale : 1) - 1) < 0.01 ? findLine() : null;
+          if (line && line.offset !== undefined) reading.line = line;
+        } catch (e) {}
         globalThis.plainReading = reading;
         return { anchor, fraction: range > 0 ? scrollY / range : 0, scrolled: scrollY > 0, time: reading.time };
         """
@@ -116,13 +123,17 @@ extension WebViewPool {
     /// changes its height).
     private static let readingPlaceBack = """
         \(ContentModeScripts.aimSource)
+        \(ContentModeScripts.lineSource)
         const reading = globalThis.plainReading;
         if (!reading || reading.time !== time) return;
         for (let frame = 0; frame < 12 && !reading.moved && innerWidth === reading.width; frame++) {
           await new Promise((done) => requestAnimationFrame(done));
         }
         if (scrolled && !reading.moved && performance.now() - time < limit && (innerWidth !== reading.width || innerHeight !== reading.height)) {
-          scrollTo(Math.min(reading.x, Math.max(0, scroller.scrollWidth - innerWidth)), goal());
+          const line = reading.line, top = line ? lineTop(line) : null;
+          const y = top === null ? goal()
+            : Math.min(Math.max(0, scrollY + top - line.top - shift), Math.max(0, scroller.scrollHeight - innerHeight));
+          scrollTo(Math.min(reading.x, Math.max(0, scroller.scrollWidth - innerWidth)), y);
         }
         reading.stop();
         await frames();

@@ -192,6 +192,46 @@ struct LineHoldTests {
         #expect(abs(try await lineTop(harness, tab) - before) <= 3)
     }
 
+    /// A bar can leave a moment before the window has its new size, and its inset moves the page's top edge: the line is
+    /// the one read before that, also where the new size comes only after the first change was over.
+    @Test(arguments: [false, true])
+    func theLineIsReadBeforeTheBarsInsetMoves(_ isLate: Bool) async throws {
+        let (harness, tab, webView) = try await open("/text", scrolledTo: 3210)
+        defer { harness.cleanUp() }
+        let before = try await markLine(harness, tab)
+        harness.pool.panesMayChange()
+        let insets = UIEdgeInsets(top: 82, left: 0, bottom: 0, right: 0)
+        harness.pool.setInsets(for: tab, obscured: insets, minimumViewport: insets, maximumViewport: UIEdgeInsets(top: 83, left: 0, bottom: 0, right: 0))
+        #expect(webView.obscuredContentInsets.top == 82)
+        if isLate { try await waitUntil("the end of the first change") { !harness.pool.modeChecks.changeOpen } }
+        try await fold(harness, tab, to: Self.inner)
+        let after = try await lineTop(harness, tab)
+        report("inset first, \(isLate ? "late" : "soon"): line at \(after), was \(before)")
+        #expect(abs(after - before) <= 3)
+    }
+
+    /// Frameless puts the page back after its own change of width: the line it read is back at its height on the
+    /// screen, wherever in its paragraph it stands.
+    @Test func framelessKeepsTheLineToo() async throws {
+        let (harness, tab, webView) = try await open("/text", scrolledTo: 3210)
+        defer { harness.cleanUp() }
+        for width in [466.0, 382, 466, 382] {
+            let before = try await markLine(harness, tab)
+            var isBack = false
+            harness.pool.keepReadingPlace(of: tab) { isBack = true }
+            let insets = UIEdgeInsets(top: width == 466 ? 30 : 0, left: 0, bottom: 0, right: 0)
+            let was = webView.obscuredContentInsets.top
+            harness.pool.setInsets(for: tab, obscured: insets, minimumViewport: insets, maximumViewport: UIEdgeInsets(top: insets.top + 1, left: 0, bottom: 0, right: 0))
+            harness.container.frame.size.width = width
+            harness.container.layoutIfNeeded()
+            try await waitUntil("back in place") { isBack }
+            let after = try await lineTop(harness, tab)
+            report("frameless \(Int(width)): line at \(after + insets.top) on the screen, was \(before + was)")
+            #expect(abs(after + insets.top - before - was) <= 3, "\(width) pt wide")
+            _ = try await harness.evaluate("scrollBy({ top: 137, behavior: 'instant' }); 1", in: tab)
+        }
+    }
+
     /// Frameless puts the page back after its own change of width: the hold leaves it that one, and takes over
     /// when the window itself changes meanwhile.
     @Test func framelessAndTheHoldNeverBothMoveThePage() async throws {

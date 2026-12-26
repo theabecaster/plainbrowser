@@ -2301,7 +2301,7 @@ public final class WebViewPool {
         if let slot = slot(for: tab) { popupsProcessEnded(slot) }
         Signposts.signposter.emitEvent(Signposts.tabCrash)
         guard let slot = slots[tab.id] else { return }
-        slot.clearMediaReports()
+        slot.documentIsGone()
         // A form's result never reloads on its own (that would send the form again), shown or
         // kept hidden (busy): it waits for the user's reload.
         if !tab.showsPostFrame, tab.isFormResult || tab.isAwaitingResubmit || slot.holdsForm {
@@ -2901,12 +2901,14 @@ extension WebViewPool {
         /// page's own.
         private var convertedOverscroll: UIColor?
 
-        /// A new main-frame document committed (the old frames are gone) or the process died.
-        func clearMediaReports() {
+        /// A new main-frame document committed (the old frames are gone) or the process died: nothing that the
+        /// old one said counts any more, nor what it was still asked.
+        func documentIsGone() {
             mediaGeneration += 1
             frameMedia = [:]
             media = .idle
             hearsUnseenPlayer = false
+            contentMode.endFramelessPlace()
             publishMedia()
         }
 

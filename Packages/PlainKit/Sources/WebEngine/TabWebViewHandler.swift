@@ -275,7 +275,7 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
             slot.pendingNavigationIsPDF = false
             // The old document's frames, and their media, are gone; the new one reports its own
             // dark pages state.
-            slot.clearMediaReports()
+            slot.documentIsGone()
             slot.forgetSubframes()
             slot.beginTrackerDocument(rules: pool.contentRules)
             slot.receiveDarkPagesState(.inactive)

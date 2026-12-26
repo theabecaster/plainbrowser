@@ -153,8 +153,6 @@ nonisolated enum ContentModeScripts {
         // A page's element of this name would answer here too.
         const last = globalThis.plainLineHold instanceof Object && globalThis.plainLineHold.line ? globalThis.plainLineHold : null;
         if (last) last.stop();
-        // Frameless was about to put the page back: the window's own change is this one's to answer.
-        if (holds && globalThis.plainReading instanceof Object && globalThis.plainReading.stop instanceof Function) globalThis.plainReading.stop();
         globalThis.plainLineHold = null;
         const active = document.activeElement;
         const typing = active && (active.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT', 'IFRAME'].includes(active.tagName));
@@ -215,6 +213,10 @@ nonisolated enum ContentModeScripts {
           const line = last && Math.abs(scrollY - last.leftAt) < 1 && innerWidth === last.width && lineTop(last.line) !== null
             ? last.line : findLine();
           if (line) {
+            // Frameless, or a reload, was putting the page back: the window's own change is this one's to answer.
+            for (const other of [globalThis.plainReading, globalThis.plainRestore]) {
+              if (other instanceof Object && other.stop instanceof Function) other.stop();
+            }
             const hold = { line, leftAt: scrollY, width: innerWidth };
             const inputs = ['touchstart', 'wheel', 'pointerdown', 'keydown'];
             let until = 0, limit = 0, wide = innerWidth, drawing = false, stopped = false, moves = 0;
@@ -312,14 +314,16 @@ nonisolated enum ContentModeScripts {
     /// the page fades.
     static let restore = """
         \(aimSource)
+        let reader = false;
+        const stop = () => { reader = true; };
+        // A newer keeper of the place (`holdLine`, `keepReadingPlace`) ends this one.
+        globalThis.plainRestore = { stop };
         scrollTo(0, goal());
         await frames();
         // The result is not held for this: WebKit puts the reloaded page back where its history
         // item says (the place the page had in the layout before the switch), and under load that
         // can come after our scroll. A guard keeps watching a while after the return and puts the
         // place back if the page left it, until the reader touches, wheels or types.
-        let reader = false;
-        const stop = () => { reader = true; };
         for (const type of ['touchstart', 'wheel', 'pointerdown', 'keydown']) {
           addEventListener(type, stop, { capture: true, passive: true });
         }

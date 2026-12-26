@@ -59,8 +59,15 @@ struct SlotContentMode {
     /// Frameless is putting the page back after its own change of width (`keepReadingPlace`), until it has or the
     /// window's own change of size takes over.
     var framelessKeepsPlace = false
-    /// Which of frameless's changes that is.
+    /// Which of frameless's changes that is. An answer to an earlier one moves nothing.
     var framelessPlaceToken = 0
+
+    /// Another document, a dead process, or an answer that did not come in time.
+    mutating func endFramelessPlace() {
+        framelessPlaceToken += 1
+        framelessKeepsPlace = false
+    }
+
     /// Which read a reply belongs to: bumped by every read and every reset, so a late reply from
     /// an earlier change (or an earlier page) is dropped.
     var placeToken = 0

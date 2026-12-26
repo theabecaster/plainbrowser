@@ -11,35 +11,48 @@ extension WebViewPool {
     /// key from the question on is the reader's own, and the place is then theirs.
     ///
     /// `within`: how long the new width may take, in seconds, where it does not come at once.
-    /// `isBack` runs once: the page shows its lines at their place in the new width, or cannot say.
+    /// `isBack` runs once: the page shows its lines at their place in the new width, or did not say so in time.
+    /// While the window itself changes size its hold on the line keeps the place, and this does nothing.
     public func keepReadingPlace(of tab: Tab, within wait: Double? = nil, isBack: @escaping @MainActor () -> Void) {
         guard let slot = attachedSlots().first(where: { $0.tab === tab }) else { return isBack() }
         let webView = slot.webView
         guard let url = webView.url, url.scheme == "http" || url.scheme == "https", !webView.isLoading else {
             return isBack()
         }
+        let mode = slot.contentMode
+        guard !(modeChecks.panesChanging && mode.readsPlace && !mode.placeUnheld && mode.placeChange == modeChecks.changeID) else {
+            return isBack()
+        }
         // The shell tells the pool of this change too: nothing else holds the page's place meanwhile.
         slot.contentMode.framelessPlaceToken += 1
         slot.contentMode.framelessKeepsPlace = true
         let token = slot.contentMode.framelessPlaceToken
+        let isCurrent = { @MainActor [weak slot] in slot?.contentMode.framelessPlaceToken == token }
+        var isOver = false
         let isBack = { @MainActor [weak slot] in
-            if let slot, slot.contentMode.framelessPlaceToken == token { slot.contentMode.framelessKeepsPlace = false }
+            guard !isOver else { return }
+            isOver = true
+            if isCurrent() { slot?.contentMode.endFramelessPlace() }
             isBack()
         }
+        // A page too busy to answer is left where it is.
+        let limit = (wait ?? 0) + FixedChoices.framelessPageWait
+        DispatchQueue.main.asyncAfter(deadline: .now() + limit) { isBack() }
         let top = Double(webView.obscuredContentInsets.top / max(webView.scrollView.zoomScale, 0.01))
         webView.callAsyncJavaScript(
             Self.readingPlace, arguments: ["topInset": top], in: nil, in: UserScripts.world
         ) { [weak webView] result in
-            guard let webView, webView.url == url, let answer = (try? result.get()) as? [String: Any],
+            guard let webView, isCurrent(), webView.url == url, let answer = (try? result.get()) as? [String: Any],
                   !webView.scrollView.isTracking, !webView.scrollView.isDecelerating else { return isBack() }
             let putBack = { @MainActor [weak webView] in
-                guard let webView else { return isBack() }
+                guard let webView, isCurrent() else { return isBack() }
                 // The same lines at the same height on screen. The page counts from under what covers its top, and
                 // that may have changed too: the Duo's outer screen has no status items over the page beside its column.
                 let now = Double(webView.obscuredContentInsets.top / max(webView.scrollView.zoomScale, 0.01))
                 var arguments = ContentModeProbe(answer).restoreArguments(top: top + (top - now))
                 arguments["time"] = answer["time"]
                 arguments["scrolled"] = answer["scrolled"]
+                arguments["limit"] = limit * 1000
                 webView.callAsyncJavaScript(Self.readingPlaceBack, arguments: arguments, in: nil, in: UserScripts.world) { _ in isBack() }
             }
             guard let wait else { return putBack() }
@@ -76,8 +89,8 @@ extension WebViewPool {
     private static let readingPlace = """
         \(ContentModeScripts.placeSource)
         const kinds = ['touchstart', 'wheel', 'pointerdown', 'keydown'];
-        // One keeper: a line held through a fold is let go where it is, and this one goes on from there.
-        for (const other of [globalThis.plainLineHold, globalThis.plainReading]) {
+        // One keeper: a line held through a fold, or a reload's way back, is let go where it is, and this one goes on.
+        for (const other of [globalThis.plainLineHold, globalThis.plainReading, globalThis.plainRestore]) {
           if (other instanceof Object && other.stop instanceof Function) other.stop();
         }
         const reading = { time: performance.now(), width: innerWidth, height: innerHeight, x: scrollX, moved: false };
@@ -108,7 +121,7 @@ extension WebViewPool {
         for (let frame = 0; frame < 12 && !reading.moved && innerWidth === reading.width; frame++) {
           await new Promise((done) => requestAnimationFrame(done));
         }
-        if (scrolled && !reading.moved && (innerWidth !== reading.width || innerHeight !== reading.height)) {
+        if (scrolled && !reading.moved && performance.now() - time < limit && (innerWidth !== reading.width || innerHeight !== reading.height)) {
           scrollTo(Math.min(reading.x, Math.max(0, scroller.scrollWidth - innerWidth)), goal());
         }
         reading.stop();

@@ -218,6 +218,72 @@ struct LineHoldTests {
         #expect(isBack)
     }
 
+    /// A change of the window's size that is under way keeps its hold: frameless's own change in the middle of it
+    /// starts nothing.
+    @Test func aWindowsChangeKeepsItsHoldFromFrameless() async throws {
+        let (harness, tab, webView) = try await open("/text", scrolledTo: 3210)
+        defer { harness.cleanUp() }
+        let before = try await markLine(harness, tab)
+        harness.pool.panesWillChange()
+        var isBack = false
+        harness.pool.keepReadingPlace(of: tab) { isBack = true }
+        #expect(isBack, "at once")
+        #expect(harness.pool.slot(for: tab)?.contentMode.framelessKeepsPlace == false)
+        try await fold(harness, tab, to: Self.inner)
+        #expect(try await isHeld(webView))
+        #expect(abs(try await lineTop(harness, tab) - before) <= 3)
+    }
+
+    /// A page that does not answer, or that goes away, does not keep the next change from its hold.
+    @Test func framelessLetsGoOfAPageThatDoesNotAnswer() async throws {
+        let (harness, tab, webView) = try await open("/text", scrolledTo: 3210)
+        defer { harness.cleanUp() }
+        let slot = try #require(harness.pool.slot(for: tab))
+        // Not waited for: the page is at it when frameless asks.
+        webView.evaluateJavaScript("(() => { const began = performance.now(); while (performance.now() - began < 3000); window.awake = true; })(); 1", completionHandler: nil)
+        var isBack = false
+        harness.pool.keepReadingPlace(of: tab) { isBack = true }
+        let asked = ContinuousClock.now
+        #expect(slot.contentMode.framelessKeepsPlace)
+        try await waitUntil("an end without an answer") { isBack }
+        #expect(!slot.contentMode.framelessKeepsPlace)
+        #expect(ContinuousClock.now - asked < .seconds(2.5), "before the page could answer")
+        try await waitUntilAsync("the page answers again") { try await harness.evaluate("window.awake === true", in: tab) as? Bool == true }
+        let before = try await markLine(harness, tab)
+        try await fold(harness, tab, to: Self.inner)
+        #expect(try await isHeld(webView))
+        #expect(abs(try await lineTop(harness, tab) - before) <= 3)
+
+        harness.pool.keepReadingPlace(of: tab, within: 60) {}
+        #expect(slot.contentMode.framelessKeepsPlace)
+        try await harness.load("/header", in: tab)
+        #expect(!slot.contentMode.framelessKeepsPlace, "another document")
+    }
+
+    /// A reload in the other mode looks after its place for some frames. A newer keeper ends that.
+    @Test(arguments: ["nobody", "frameless", "window"])
+    func aNewerKeeperEndsTheReloadsWayBack(_ keeper: String) async throws {
+        let (harness, tab, webView) = try await open("/text", scrolledTo: 3210)
+        defer { harness.cleanUp() }
+        _ = try await webView.callAsyncJavaScript(
+            ContentModeScripts.restore, arguments: ["topInset": 0, "fraction": 0.5, "anchor": NSNull()], contentWorld: UserScripts.world
+        )
+        switch keeper {
+        case "frameless": harness.pool.keepReadingPlace(of: tab, within: 5) {}
+        case "window": harness.pool.panesWillChange()
+        default: break
+        }
+        // The page is sent elsewhere, and looked at once the reload's checks are over.
+        _ = try await harness.evaluate("""
+            window.over = false; scrollTo(0, 700);
+            (() => { let left = 60; const look = () => { if (--left) requestAnimationFrame(look); else window.over = true; }; requestAnimationFrame(look); })(); 1
+            """, in: tab)
+        try await waitUntilAsync("sixty frames") { try await harness.evaluate("over", in: tab) as? Bool == true }
+        let y = try #require(try await harness.evaluate("scrollY", in: tab) as? Double)
+        #expect((abs(y - 700) < 2) == (keeper != "nobody"), "\(keeper): the page is at \(y)")
+        if keeper == "window" { harness.pool.panesDidChange() }
+    }
+
     @Test func aPageThatMovesOrIsTypedInIsLeftAlone() async throws {
         let (harness, tab, webView) = try await open("/text", scrolledTo: 3210)
         defer { harness.cleanUp() }

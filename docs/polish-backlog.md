@@ -13,11 +13,11 @@ New items go under "Open" or "New".
 
 ### Duo panes and side pane
 
-- **Place after an unfold (2026-12-01, duovideo lane):** with the mobile site on both screens an
-  unfold no longer reloads, so a reflowed page keeps WebKit's own scroll place: on the fold test
-  page the line read at the top of the outer screen ends 113 pt above the top of the inner one.
-  Compare with Safari on the device; if Safari keeps the line, reuse the content-mode switch's
-  anchor (`ContentModeScripts.probe`) for a resize without a reload.
+- **The page can be seen moving late in an unfold (2026-12-25, unfold-place):** in about a third of
+  unfolds on the simulator (5 of 15 before the line was held, 4 of 15 after) the screen shows the new
+  layout at its old scroll place for 0.2 to 0.4 s, then the right place. The page itself is right from
+  its first frame; the status icons, the window's corners and the page change in the same screen
+  frame. Look at it on a device first.
 - **A control moving under a resting finger (2026-12-16, fix-pane-tap-in-slide):** a press held
   through the end of the side pane's slide-in has its picker move under the finger and can end on
   another section; a quick tap lands on what is drawn (`SidePaneSlideTapTests`). The tab

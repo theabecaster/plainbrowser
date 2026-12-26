@@ -320,15 +320,15 @@ public final class InkFillView: UIView {
             guard let self, run == own, superview != nil else { return }
             end()
         }
-        /// `value` for every sample, held at its end.
-        func animate(_ layer: CALayer, _ keyPath: String, _ values: [CGFloat]) {
+        /// `value` for every sample, held at its end, and at its start before it but for one that `waits`.
+        func animate(_ layer: CALayer, _ keyPath: String, _ values: [CGFloat], waits: Bool = false) {
             let animation = CAKeyframeAnimation(keyPath: keyPath)
             animation.values = values
             animation.calculationMode = .linear
             // In the layer's own time: a window slowed for a film slows no animation twice.
             animation.beginTime = layer.convertTime(move.start, from: nil)
             animation.duration = layer.convertTime(move.start + duration, from: nil) - animation.beginTime
-            animation.fillMode = .both
+            animation.fillMode = waits ? .forwards : .both
             animation.isRemovedOnCompletion = false
             animation.preferredFrameRateRange = InkFillRenderer.frameRates
             layer.add(animation, forKey: "ink." + keyPath)
@@ -339,11 +339,11 @@ public final class InkFillView: UIView {
         clip.layer.anchorPoint = .zero
         clip.bounds = CGRect(x: 0, y: 0, width: bounds.width, height: height * 2)
         clip.layer.position = CGPoint(x: 0, y: tops.last ?? 0)
-        animate(clip.layer, "position.y", tops)
+        animate(clip.layer, "position.y", tops, waits: lead > 0)
         if let picture {
             picture.layer.anchorPoint = .zero
             picture.layer.position = CGPoint(x: 0, y: -(tops.last ?? 0))
-            animate(picture.layer, "position.y", tops.map { -$0 })
+            animate(picture.layer, "position.y", tops.map { -$0 }, waits: lead > 0)
         }
         veil.frame.origin.y = seam
         renderer?.layer.opacity = 1
@@ -369,13 +369,15 @@ public final class InkFillView: UIView {
         }
         if lead > 0 {
             self.shade(from: Float(shade), to: 1, over: lead)
-            /// What a layer has until the surface moves, over its keyframes.
+            /// What a layer has until the surface moves. Its keyframes hold nothing before their start (`waits`): their
+            /// first value came through this one, though it was added after them (filmed 2026-12-26).
             func waits(_ layer: CALayer, _ keyPath: String, _ value: CGFloat) {
                 let hold = CABasicAnimation(keyPath: keyPath)
                 hold.fromValue = value
                 hold.toValue = value
                 hold.beginTime = layer.convertTime(move.start - lead, from: nil)
-                hold.duration = layer.convertTime(move.start, from: nil) - hold.beginTime
+                // A little past it: no frame between the two is left without a value.
+                hold.duration = layer.convertTime(move.start + 0.002, from: nil) - hold.beginTime
                 hold.fillMode = .backwards
                 layer.add(hold, forKey: "ink.lead." + keyPath)
             }

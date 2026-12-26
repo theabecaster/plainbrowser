@@ -303,9 +303,11 @@ public enum FixedChoices {
     /// the paper started to open: the ring of new paper round the mark is seen first, and the mark never
     /// leaves it (at once, on the open Duo, it ran out of the hole to the left).
     public static let introSheetLead: TimeInterval = 0.16
-    /// The hole and the dawn start as large as the ring, which covers them but at its cut corner: there
-    /// they come in within two frames, so nothing sticks out of the fold by itself.
-    public static let introCornerFade: TimeInterval = 2.0 / 60
+    /// The hole comes out from behind the mark and is past the stem's foot this long after: seen for longer,
+    /// its edge seemed to cut the stem.
+    public static let introSheetClearsMark: TimeInterval = 0.08
+    /// The dawn starts as a narrow band all round the ring, and comes in within two frames.
+    public static let introDawnFade: TimeInterval = 2.0 / 60
     /// The splash's picture of the mark gives way to the intro's own mark, which differs only in its
     /// softer shadow, in this long: done while the mark moves, so the change is not seen.
     public static let introMarkChange: TimeInterval = 0.4

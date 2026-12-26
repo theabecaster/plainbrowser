@@ -381,6 +381,18 @@ public final class IntroViewController: UIViewController {
         isSplashing = true
         splashInterval = Signposts.signposter.beginAnimationInterval(Signposts.introSplash)
         music = IntroMusic.begin(.splash)
+        if Motion.prefersCrossfade {
+            // Only the paper under the mark changes.
+            clockLeavesSheet()
+            mark.shed(duration: Motion.crossfadeDuration)
+            sheet?.fade { [weak self] in
+                guard let self else { return }
+                dropSheet()
+                // Held: only a tap ends the splash (`holdsSplash`).
+                if !Self.holdsSplash { splashEnded() }
+            }
+            return
+        }
         after(FixedChoices.introSheetOpening * (sheet?.clearsTop ?? 0)) { $0.clockLeavesSheet() }
         sheet?.open { [weak self] in self?.dropSheet() }
         mark.shed(duration: FixedChoices.introMarkChange)
@@ -567,24 +579,17 @@ public final class IntroViewController: UIViewController {
         }
     }
 
-    /// The signature moment: the dawn opens out of the mark, growing from behind the ring into
-    /// the page's while the mark settles on its sill.
+    /// The signature moment: the dawn opens out of the mark's window and grows into the page's while the
+    /// mark settles on its sill.
     private func openDawn(on step: IntroModel.Step) {
         let target = scene(step)
-        if Motion.prefersCrossfade {
+        guard !Motion.prefersCrossfade, let from = markRect(at: markPlace), let to = step == .promise ? markRect(at: .promise) : from else {
             dawn.apply(target)
             UIView.animate(withDuration: Motion.crossfadeDuration) { self.dawn.alpha = 1 }
             return
         }
-        var start = target
-        let circle = mark.ringRect(in: view)
-        start.frame = circle
-        start.cornerRadius = circle.width / 2
-        start.rise = 0
-        dawn.apply(start)
-        // The mark covers it all but at its cut corner: there it comes in as the rest comes out.
-        UIView.animate(withDuration: FixedChoices.introCornerFade) { self.dawn.alpha = 1 }
-        dawn.apply(target, animation: IntroMotion.dawn)
+        UIView.animate(withDuration: FixedChoices.introDawnFade) { self.dawn.alpha = 1 }
+        dawn.open(DawnOpening(from: StemMarkView.ring(in: from), to: StemMarkView.ring(in: to), target: target))
     }
 
     private func moveMark(to place: MarkPlace) {
@@ -604,28 +609,46 @@ public final class IntroViewController: UIViewController {
             }
             return
         }
+        if Motion.prefersCrossfade, !mark.isHidden {
+            // One mark at a time: it goes where it was, then comes at its place. A crossfade of the view showed
+            // both. All of it runs in the render server: the page is being built just then.
+            let layer = mark.layer, old = (layer.position, layer.transform)
+            layoutMark()
+            for (key, value) in [("position", NSValue(cgPoint: old.0)), ("transform", NSValue(caTransform3D: old.1))] {
+                let stay = CABasicAnimation(keyPath: key)
+                stay.fromValue = value
+                stay.toValue = value
+                stay.duration = Motion.crossfadeDuration / 2
+                layer.add(stay, forKey: "stay " + key)
+            }
+            let fade = CAKeyframeAnimation(keyPath: "opacity")
+            fade.values = [1, 0, 1]
+            fade.duration = Motion.crossfadeDuration
+            layer.add(fade, forKey: "crossfade")
+            return
+        }
         // Onto the promise step's place, on the same spring as the dawn opening behind it.
         Motion.animate(IntroMotion.dawn, crossfading: view) {
             self.layoutMark()
         }
     }
 
-    private func layoutMark() {
-        guard markPlace != .gone else { return }
-        let safe = stage
-        let target: CGRect
-        switch markPlace {
+    /// The mark's square at one of its places; nil where it has none.
+    private func markRect(at place: MarkPlace) -> CGRect? {
+        switch place {
         case .launch:
-            guard let launch = sheet?.layout else { return }
+            // The icon's paper is gone, and the mark waits where that had it.
+            guard let launch = sheet?.layout else { return mark.frame }
             let side = StemMarkView.side(unit: launch.unit)
-            target = CGRect(x: launch.markRect.midX - side / 2, y: launch.markRect.midY - side / 2, width: side, height: side)
-        case .splash:
-            target = IntroLayout.splashMark(safe: safe, mode: model.mode)
-        case .promise:
-            target = IntroLayout.promiseMark(safe: safe, mode: model.mode)
-        case .gone:
-            return
+            return CGRect(x: launch.markRect.midX - side / 2, y: launch.markRect.midY - side / 2, width: side, height: side)
+        case .splash: return IntroLayout.splashMark(safe: stage, mode: model.mode)
+        case .promise: return IntroLayout.promiseMark(safe: stage, mode: model.mode)
+        case .gone: return nil
         }
+    }
+
+    private func layoutMark() {
+        guard let target = markRect(at: markPlace) else { return }
         // Moved by center and scale, so the layers inside never relayout mid-flight.
         let base = CGRect(x: 0, y: 0, width: 220, height: 220)
         if mark.bounds != base { mark.bounds = base }

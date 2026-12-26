@@ -13,8 +13,8 @@ struct SplashHandover {
     var haptics: HapticCuePlayer?
 }
 
-/// The icon's paper from the splash, lying over the intro's. It opens outward from the mark's ring,
-/// a round hole with a lit edge and its shadow on the paper below, until it has cleared the screen.
+/// The icon's paper from the splash, lying over the intro's. It opens from behind the mark, a round
+/// hole with its shadow on the paper below, until it has cleared the screen.
 ///
 /// The hole (a circle's bounds, its corner radius and its shade) moves on the render
 /// server, with no mask. What shows in the hole is the intro's own paper again, lying where the paper
@@ -29,8 +29,8 @@ final class IntroSheetView: UIView {
     private let ground = IntroPaper.makeGround()
     private let shade = CAGradientLayer()
 
-    /// How dark the sheet's shadow is on the paper below, at the sheet's edge.
-    private static let shadow = 0.34
+    /// How dark the sheet's shadow is on the paper below, under the edge toward the light.
+    private static let shadow = 0.3
 
     init(_ handover: SplashHandover) {
         layout = handover.layout
@@ -54,30 +54,20 @@ final class IntroSheetView: UIView {
         ground.frame = bounds
         hole.addSubview(ground)
         shade.type = .radial
-        // The light is at the top left: the sheet's shadow falls deeper under that edge.
-        shade.startPoint = CGPoint(x: 0.512, y: 0.516)
-        shade.endPoint = CGPoint(x: 1.02, y: 1.024)
         let ink = SplashColor(0x0A0830)
-        shade.colors = [ink.alpha(0), ink.alpha(Self.shadow * 0.25), ink.alpha(Self.shadow)].map(\.cgColor)
+        shade.colors = IntroSheetOpening.Shade.shares.map { ink.alpha(Self.shadow * $0).cgColor }
         hole.layer.addSublayer(shade)
-        hole.layer.borderColor = SplashColor(0xFFFFFF, alpha: 0.55).cgColor
-        hole.layer.borderWidth = 0.7
         addSubview(hole)
-        place(opening.start)
-        // Not there before it opens: the mark does not cover all of it.
+        place(0)
+        // Behind the mark, and not there at all before it opens.
         hole.layer.opacity = 0
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    /// The shadow's stops: a dozen points wide, whatever the hole's size.
-    private static func edge(at r: CGFloat) -> [NSNumber] {
-        let near = min(14 / r, 0.3)
-        return [NSNumber(value: 1 - near), NSNumber(value: 1 - near * 0.4), 1]
-    }
-
-    private func place(_ circle: CGRect) {
+    private func place(_ share: Double) {
+        let circle = opening.circle(at: share), dark = opening.shade(at: share)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         // Its own coordinates are this view's, so the paper in it lies still.
@@ -85,7 +75,10 @@ final class IntroSheetView: UIView {
         hole.center = CGPoint(x: circle.midX, y: circle.midY)
         hole.layer.cornerRadius = circle.width / 2
         shade.frame = circle
-        shade.locations = Self.edge(at: circle.width / 2)
+        shade.startPoint = dark.center
+        shade.endPoint = dark.corner
+        shade.locations = dark.stops.map { NSNumber(value: $0) }
+        shade.opacity = Float(dark.opacity)
         CATransaction.commit()
     }
 
@@ -100,29 +93,40 @@ final class IntroSheetView: UIView {
             self?.haptics = nil
             completion()
         }
-        place(opening.end)
+        place(1)
         let steps = Int((FixedChoices.introSheetOpening * 120).rounded())
-        let circles = (0...steps).map { opening.circle(at: Double($0) / Double(steps)) }
-        func move(_ layer: CALayer, _ key: String, _ value: (CGRect) -> Any) {
+        let shares = (0...steps).map { Double($0) / Double(steps) }
+        func move(_ layer: CALayer, _ key: String, _ value: (Double) -> Any) {
             let a = CAKeyframeAnimation(keyPath: key)
-            a.values = circles.map(value)
+            a.values = shares.map(value)
             a.calculationMode = .linear
             a.duration = FixedChoices.introSheetOpening
             a.preferredFrameRateRange = LaunchSplashView.frameRate
             layer.add(a, forKey: "open " + key)
         }
-        let corner = CABasicAnimation(keyPath: "opacity")
-        corner.fromValue = 0
-        corner.duration = FixedChoices.introCornerFade
+        let opening = opening
+        func middle(_ share: Double) -> NSValue { NSValue(cgPoint: opening.center(at: share)) }
         hole.layer.opacity = 1
-        hole.layer.add(corner, forKey: "corner")
-        move(hole.layer, "bounds") { NSValue(cgRect: $0) }
-        move(hole.layer, "cornerRadius") { $0.width / 2 }
-        move(shade, "bounds") { NSValue(cgRect: CGRect(origin: .zero, size: $0.size)) }
-        move(shade, "locations") { Self.edge(at: $0.width / 2) }
+        move(hole.layer, "bounds") { NSValue(cgRect: opening.circle(at: $0)) }
+        move(hole.layer, "position", middle)
+        move(hole.layer, "cornerRadius") { opening.radius(at: $0) }
+        move(shade, "bounds") { NSValue(cgRect: CGRect(origin: .zero, size: opening.circle(at: $0).size)) }
+        move(shade, "position", middle)
+        move(shade, "startPoint") { NSValue(cgPoint: opening.shade(at: $0).center) }
+        move(shade, "endPoint") { NSValue(cgPoint: opening.shade(at: $0).corner) }
+        move(shade, "locations") { opening.shade(at: $0).stops.map { NSNumber(value: $0) } }
+        move(shade, "opacity") { opening.shade(at: $0).opacity }
         CATransaction.commit()
         // From the first frame that shows it.
         haptics?.play(opening.haptics(), atHost: CACurrentMediaTime() + 1.0 / 60)
+    }
+
+    /// Reduce Motion: the icon's paper fades off the intro's, under the mark, which stays.
+    func fade(completion: @escaping () -> Void) {
+        haptics = nil
+        UIView.animate(withDuration: Motion.crossfadeDuration, delay: 0, options: [.curveEaseInOut]) {
+            self.alpha = 0
+        } completion: { _ in completion() }
     }
 
     /// Taken away, with the intro or by a new window size, before it has opened: nothing more is felt.

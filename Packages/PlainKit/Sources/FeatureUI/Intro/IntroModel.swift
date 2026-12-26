@@ -555,7 +555,8 @@ enum IntroMotion {
     static let rise: CGFloat = 16
     static let lift: CGFloat = 10
     /// The dawn moving to a step's place (and the mark with it on the promise step).
-    static let dawn = Animation.spring(duration: 0.85, bounce: 0)
+    static let dawn = Animation.spring(duration: dawnDuration, bounce: 0)
+    static let dawnDuration: Double = 0.85
     /// The window changing shape between steps: quicker, so it is out of the way before the next
     /// step's headline arrives under it.
     static let dawnStep = Animation.spring(duration: 0.42, bounce: 0)

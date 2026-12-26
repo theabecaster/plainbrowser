@@ -35,18 +35,12 @@ nonisolated enum SplashGeometry {
         hypot(q.x - StemGeometry.center.x, q.y - StemGeometry.center.y) < StemGeometry.inner && !flapContains(q)
     }
 
-    /// How much of the dive's full roll the window's edge takes at `angle` (radians, from the
-    /// x axis toward y, which points down), when the fold line goes `reach` canvas units out at
-    /// most: all of it, except next to the flap, where the fold line stops at the flap's inner
-    /// edge, and none where the flap lies over the window's edge. So the counter keeps its shape
-    /// as its edge turns back. The mesh carries it per angle (`SplashMesh.shares`).
-    static func rollShare(at angle: CGFloat, reach: CGFloat) -> CGFloat {
-        let d = StemGeometry.creaseDistance, outer = StemGeometry.outer
-        let b = 2 * d * (cos(angle) * normal.x + sin(angle) * normal.y)
-        let disc = b * b - (4 * d * d - outer * outer)
-        guard b > 0, disc >= 0 else { return 1 }
-        let meets = b - disc.squareRoot()
-        return min(max((meets - StemGeometry.inner) / max(reach, 1e-3), 0), 1)
+    /// The half of the canvas on one side of a line parallel to the crease, `at` from the ring's centre
+    /// along the crease's normal: a rectangle far larger than the mark.
+    static func side(of at: CGFloat, outward: Bool) -> [CGPoint] {
+        let axis = CGPoint(x: -normal.y, y: normal.x), far: CGFloat = 2000, deep = outward ? far : -far
+        let on = StemGeometry.center + normal * at
+        return [on + axis * far, on - axis * far, on - axis * far + normal * deep, on + axis * far + normal * deep]
     }
 
     /// The flap's nearest point to the ring's centre, along the normal: the cap's far edge
@@ -122,8 +116,8 @@ nonisolated struct SplashLayout: Equatable, Sendable {
     /// Clear space around the mark in its picture, for its shadow on the field. Whole points, so
     /// whole pixels at any scale.
     static let tileMargin: CGFloat = 32
-    /// The dawn is drawn this far past the window's edge (canvas units), under the ring: the
-    /// rolled-back rim uncovers a little of it. Less than the ring's width.
+    /// The dawn is drawn this far past the window's edge (canvas units), under the ring, so
+    /// no edge of it shows while it comes nearer. Less than the ring's width.
     static let viewOverscan: CGFloat = 60
 
     let size: CGSize

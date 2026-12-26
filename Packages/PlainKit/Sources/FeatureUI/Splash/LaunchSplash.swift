@@ -212,7 +212,7 @@ import os
 
 /// The launch splash and the dive through the P (docs/decisions.md, "Launch splash: through the
 /// P"): the chosen icon's world over the app from the first frame, then the camera goes into the
-/// P's counter, whose cut edge rolls back like the icon's fold, and the opening grows until the
+/// P's counter, and the opening grows until the
 /// app fills the screen.
 ///
 /// The app never waits for it. The browser (or the intro) is built, laid out and interactive

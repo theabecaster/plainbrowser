@@ -29,9 +29,13 @@ final class StemMarkView: UIView {
     private let ringGroup = CALayer()
     private let paper = CALayer()
     private let flapShadow = CALayer()
-    private let flap = CATransformLayer()
-    private let flapFront = CALayer()
-    private let flapBack = CAGradientLayer()
+    /// The fold as the icon has it.
+    private let flap = CAGradientLayer()
+    /// The ring's corner lying flat, while the P is written.
+    private let corner = CALayer()
+    private let paperMask = CAShapeLayer()
+    /// The corner while it folds over: the splash's own fold.
+    private var strips: SplashFoldStrips?
     private let drawMask = CALayer()
     private let stemStroke = CAShapeLayer()
     private let bowlStroke = CAShapeLayer()
@@ -143,7 +147,6 @@ final class StemMarkView: UIView {
         // The paper: soft top-left light and warm lower right, like the icon's ring.
         ringGroup.frame = full
         paper.frame = full
-        let paperMask = CAShapeLayer()
         paperMask.path = g.paper
         paper.mask = paperMask
         for sub in paperFill(full) { paper.addSublayer(sub) }
@@ -153,32 +156,30 @@ final class StemMarkView: UIView {
         flapShadow.shadowRadius = 9
         flapShadow.shadowOffset = CGSize(width: 3, height: 9)
         flapShadow.shadowOpacity = 0.32
-        paper.addSublayer(flapShadow)
+        let onPaper = CALayer(), onPaperMask = CAShapeLayer()
+        onPaper.frame = full
+        onPaperMask.path = g.paper
+        onPaper.mask = onPaperMask
+        onPaper.addSublayer(flapShadow)
         ringGroup.addSublayer(paper)
 
-        // The flap turns about the crease: paper on the front, coral on the back. The back is
-        // double-sided, so after a half turn its far side shows, mirrored onto the flap's place.
-        flap.bounds = full
-        flap.anchorPoint = CGPoint(x: g.creasePoint.x / 1024, y: g.creasePoint.y / 1024)
-        flap.position = g.creasePoint
-        flapBack.frame = full
-        flapBack.locations = [0, 0.18, 0.6, 1]
-        let edge = g.creasePoint + g.normal * (StemGeometry.outer - StemGeometry.creaseDistance)
-        flapBack.startPoint = CGPoint(x: g.creasePoint.x / 1024, y: g.creasePoint.y / 1024)
-        flapBack.endPoint = CGPoint(x: edge.x / 1024, y: edge.y / 1024)
-        let backMask = CAShapeLayer()
-        backMask.path = g.cap
-        flapBack.mask = backMask
-        flapBack.isDoubleSided = true
-        flapFront.frame = full
-        let frontMask = CAShapeLayer()
-        frontMask.path = g.cap
-        flapFront.mask = frontMask
-        for sub in paperFill(full) { flapFront.addSublayer(sub) }
-        flapFront.isDoubleSided = false
-        flapFront.zPosition = 0.5
-        flap.addSublayer(flapBack)
-        flap.addSublayer(flapFront)
+        corner.frame = full
+        let cornerMask = CAShapeLayer()
+        cornerMask.path = SplashFoldArt.corner(from: SplashFold.bendsFrom - 2)
+        corner.mask = cornerMask
+        for sub in paperFill(full) { corner.addSublayer(sub) }
+        ringGroup.addSublayer(corner)
+        ringGroup.addSublayer(onPaper)
+
+        // The paper's underside, from the crease to its free edge.
+        flap.frame = full
+        flap.locations = [0, 0.18, 0.6, 1]
+        let edge = g.creasePoint - g.normal * (StemGeometry.outer - StemGeometry.creaseDistance)
+        flap.startPoint = CGPoint(x: g.creasePoint.x / 1024, y: g.creasePoint.y / 1024)
+        flap.endPoint = CGPoint(x: edge.x / 1024, y: edge.y / 1024)
+        let flapMask = CAShapeLayer()
+        flapMask.path = g.flap
+        flap.mask = flapMask
         ringGroup.addSublayer(flap)
         canvas.addSublayer(ringGroup)
 
@@ -235,6 +236,8 @@ final class StemMarkView: UIView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         paint()
+        // A corner on its way over wears the old colors: it is down at once.
+        if strips != nil { land() }
         CATransaction.commit()
     }
 
@@ -248,7 +251,7 @@ final class StemMarkView: UIView {
         rim.shadowColor = t.rim.cgColor
         planet.colors = t.planet.map(\.cgColor)
         flapShadow.shadowColor = t.flapShade.cgColor
-        flapBack.colors = t.curl.map(\.cgColor)
+        flap.colors = t.curl.map(\.cgColor)
         halo.shadowColor = t.field[0].cgColor
         halo.shadowOpacity = t.hasInkRing ? 0.7 : 0
         for fill in paperFills {
@@ -315,21 +318,60 @@ final class StemMarkView: UIView {
             layer.removeAllAnimations()
         }
         ringGroup.mask = nil
-        flap.transform = Self.folded
-        flapShadow.opacity = 1
+        land()
         CATransaction.commit()
     }
 
-    /// The flap after its half turn about the crease.
-    private static var folded: CATransform3D {
-        let g = StemGeometry()
-        return CATransform3DMakeRotation(.pi, g.axis.x, g.axis.y, 0)
+    /// The corner folded, by this mark's own layers.
+    private func land() {
+        if let strips { for layer in [strips.paper, strips.shadow, strips.underside] { layer.removeFromSuperlayer() } }
+        strips = nil
+        paperMask.path = geometry.paper
+        corner.opacity = 0
+        flap.opacity = 1
+        flapShadow.removeAllAnimations()
+        flapShadow.opacity = 1
+    }
+
+    /// The screen's pixels to a canvas unit.
+    private var pixelsPerUnit: CGFloat { max(canvas.affineTransform().a * hypot(transform.a, transform.b) * max(traitCollection.displayScale, 1), 0.1) }
+
+    /// The fold's pictures at this mark's size on the screen, drawn off the main thread while the P is written.
+    private func strips(theme: SplashTheme) -> Task<SplashBitmap?, Never> {
+        let scale = pixelsPerUnit
+        return Task.detached(priority: .userInitiated) { SplashFoldArt.drawStrips(theme: theme, unit: 1, scale: scale) }
+    }
+
+    /// Plays the corner's fold from `start` over `duration`: the splash's fold, in the canvas.
+    private func fold(_ pictures: SplashBitmap, theme: SplashTheme, scale: CGFloat, at start: CFTimeInterval, duration: CFTimeInterval) {
+        let made = SplashFoldStrips(pictures: pictures.image, theme: theme, unit: 1, pixel: 1 / scale)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        made.place(center: StemGeometry.center, bounds: canvas.bounds)
+        ringGroup.insertSublayer(made.paper, above: corner)
+        ringGroup.insertSublayer(made.shadow, below: flap)
+        ringGroup.addSublayer(made.underside)
+        strips = made
+        corner.opacity = 0
+        func progress(_ share: Double) -> Double { SplashFold.progress(at: share * SplashFold.duration) }
+        made.play(at: start, duration: duration, eye: StemGeometry.center, rate: Self.frameRate, progress: progress)
+        let resting = CAKeyframeAnimation(keyPath: "opacity")
+        resting.values = (0...SplashFoldStrips.steps).map { SplashFold.resting(progress(Double($0) / Double(SplashFoldStrips.steps))) }
+        resting.beginTime = start
+        resting.duration = duration
+        resting.fillMode = .backwards
+        resting.preferredFrameRateRange = Self.frameRate
+        flapShadow.opacity = 1
+        flapShadow.add(resting, forKey: "fold")
+        CATransaction.commit()
     }
 
     /// Plays the assembly once (about 1.1 s). `onLanded` runs when the fold lands, for a haptic.
     /// Under Reduce Motion it is a short fade-in of the finished mark instead.
     func assemble(onLanded: @escaping @MainActor () -> Void, completion: @escaping @MainActor () -> Void) {
         showAssembled()
+        // The fold's pictures are drawn for the size it has on the screen.
+        layoutIfNeeded()
         let now = CACurrentMediaTime()
         if Motion.prefersCrossfade {
             add(basic("opacity", from: 0, to: 1, at: now, duration: Motion.crossfadeDuration), to: stage)
@@ -340,7 +382,10 @@ final class StemMarkView: UIView {
         CATransaction.setDisableActions(true)
         // Write the P: stem up, then the bowl round from the left.
         ringGroup.mask = drawMask
-        flap.transform = CATransform3DIdentity
+        // The corner is a piece of its own from where it can bend.
+        paperMask.path = Self.stillPaper
+        corner.opacity = 1
+        flap.opacity = 0
         flapShadow.opacity = 0
         CATransaction.commit()
 
@@ -359,47 +404,34 @@ final class StemMarkView: UIView {
         add(basic("position.y", from: sun.position.y + 96, to: sun.position.y, at: now + 0.28, duration: 0.72, timing: write), to: sun)
         add(basic("opacity", from: 0, to: 1, at: now + 0.45, duration: 0.55), to: glow)
 
-        // The fold: a half turn about the crease, starting as the bowl closes.
-        let perspective: CATransform3D = {
-            var t = CATransform3DIdentity
-            t.m34 = -1 / 1500
-            return t
-        }()
-        let foldStart = now + 0.6
-        let fold = CAKeyframeAnimation(keyPath: "transform")
-        let steps = 24
-        // Keyframes so the perspective holds through the turn (a plain interpolation of two
-        // matrices would flatten it at the half-way point).
-        fold.values = (0...steps).map { k -> NSValue in
-            let angle = CGFloat.pi * CGFloat(k) / CGFloat(steps)
-            let g = geometry
-            return NSValue(caTransform3D: CATransform3DConcat(CATransform3DMakeRotation(angle, g.axis.x, g.axis.y, 0), perspective))
-        }
-        fold.beginTime = foldStart
-        fold.duration = 0.46
-        fold.timingFunction = CAMediaTimingFunction(controlPoints: 0.5, 0, 0.2, 1)
-        fold.fillMode = .backwards
-        fold.preferredFrameRateRange = Self.frameRate
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        flap.transform = Self.folded
-        flapShadow.opacity = 1
-        CATransaction.commit()
-        flap.add(fold, forKey: "fold")
-        add(basic("opacity", from: 0, to: 1, at: foldStart + 0.32, duration: 0.2), to: flapShadow)
+        // The fold, starting as the bowl closes.
+        let foldStart = now + 0.6, foldLength = 0.46
+        let wearing = theme, drawn = strips(theme: wearing), scale = pixelsPerUnit
         // The ring's shadow comes as the paper lands.
         add(basic("opacity", from: 0, to: 1, at: foldStart, duration: 0.45), to: shade)
         add(basic("opacity", from: 0, to: 1, at: foldStart, duration: 0.45), to: halo)
 
-        // The drawing mask must be gone before the flap swings inside the band.
-        // The swing stays inside the stroke's wide band until well past a quarter turn.
-        after(foldStart - now + 0.04) { [weak self] in
+        // The drawing mask is gone before the corner lifts out of the stroke's band.
+        after(foldStart - now) { [weak self] in
+            let pictures = await drawn.value
+            guard let self, !Task.isCancelled else { return }
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            self?.ringGroup.mask = nil
+            ringGroup.mask = nil
+            CATransaction.commit()
+            // Too late for a turn that can be seen, or in another icon's colors by now: the corner lies flat
+            // until it is down.
+            let start = CACurrentMediaTime(), left = foldStart + foldLength - start
+            guard let pictures, left > 0.2, theme == wearing else { return }
+            fold(pictures, theme: wearing, scale: scale, at: start, duration: left)
+        }
+        after(foldStart + foldLength - now) { [weak self] in
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            self?.land()
             CATransaction.commit()
         }
-        after(foldStart + 0.4 - now, onLanded)
+        after(foldStart + foldLength * SplashFold.landTime / SplashFold.duration - now, onLanded)
         after(Self.assembleDuration, completion)
     }
 
@@ -410,12 +442,16 @@ final class StemMarkView: UIView {
         return canvas.convert(CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r), to: target.layer)
     }
 
+    /// The ring's paper up to where it can bend.
+    private static let stillPaper = StemGeometry().paper
+        .intersection(StemGeometry.polygon(SplashGeometry.side(of: SplashFold.bendsFrom, outward: false)))
+
     /// Runs `body` after `seconds` unless a skip (`showAssembled`) cancels it first.
-    private func after(_ seconds: CFTimeInterval, _ body: @escaping @MainActor () -> Void) {
+    private func after(_ seconds: CFTimeInterval, _ body: @escaping @MainActor () async -> Void) {
         pending.append(Task { @MainActor in
             try? await Task.sleep(for: .seconds(seconds))
             guard !Task.isCancelled else { return }
-            body()
+            await body()
         })
     }
 

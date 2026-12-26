@@ -1024,3 +1024,30 @@ Test iPhone (iPhone 14 Pro), Release, without `xcodebuild`: the app made each ch
   adds 0.08 s to the switcher's drain and up to about 0.02 s elsewhere on this phone; not in the table.
 - **At 60 Hz, by the motion's own arithmetic, not filmed:** 25 to 27 frames with the surface in the window, the
   largest step 7.3% of its height (62 points on an iPhone 17), and no step more than 4.2 points longer than the one before.
+
+## The launch splash's fold and dive, on the phone (2026-12-26, lane `logo-fold`)
+
+Test iPhone (iPhone 14 Pro), Release, under `xcodebuild`, dev `649763b54` against the lane, in blocks of old, new,
+old, new, then old, new, new, old. Medians; the splash is on in every start.
+
+| | dev | lane |
+|---|---|---|
+| `launch.firstFrame` (20 starts each) | 346 ms | 348 ms |
+| `launch`, the search field ready (20 each) | 266 ms | 265 ms |
+| Ordinary start: skipped refreshes, whole splash (20 each) | 26 | 28 |
+| Ordinary start: the fold alone (10 each, mean) | 7.7 | 8.8 |
+| First run: the fold alone (10 each, mean) | 4.4 | 4.9 |
+| GPU frames done after they were due | 0 | 0 |
+| Main thread, setting up Core Animation's fold (fresh install only, 6 each) | 1.9 ms | 6.1 ms |
+
+- **How a skip is counted.** The renderer keeps each drawn frame's target time from its `CAMetalDisplayLink`; a gap
+  of 16.7 or 25 ms between two of them is a refresh that got no new frame. An ordinary start draws about 97 frames.
+  The rest between the landed fold and the dive (one gap of 92 to 100 ms) is by design and not counted. The fold's
+  own numbers and the first run's came from copies of both builds that also reported at the landing.
+- **Open, on dev as here: about a quarter of the splash's refreshes get no new frame.** It is not a display at 80:
+  the gaps settle into 8.3, 8.3, 16.7 ms, which is 90 frames a second, often after 15 to 20 frames at a clean 120.
+- **Best guess, not proved: the GPU's time.** A refresh is 8.3 ms. Folds whose slowest frame took the GPU 10 ms or
+  more skipped 10 to 14 times (once 6); those under 8 ms skipped 0 to 8 times. No frame is late against its own due
+  time, because the display link hands out later ones. To try first: the whole screen is drawn with 4x
+  multisampling although only the mark moves. For the final speed pass.
+- **Not measured:** the frames of Core Animation's fold, which the system draws, and the memory given back.

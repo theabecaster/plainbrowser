@@ -60,7 +60,7 @@ final class ButtonBar: UIView {
     private(set) var buttons: [PageButton: UIButton] = [:]
     /// Beside the pill on the start screen: only the buttons that show, each a round glass slot.
     private(set) var isBesidePill = false
-    /// The phone bar: a dimmed glyph on the private (Pine) glass is drawn in
+    /// The phone bar: a dimmed glyph on the private (Coal) glass is drawn in
     /// `Palette.privateGlyphDimmed`, whatever UIKit would dim it to. There a dimmed Back sits
     /// alone in its capsule and must still read as a chevron. Off in the top bar, as it was.
     var keepsDimmedGlyphReadable = false {
@@ -622,7 +622,7 @@ final class ButtonBar: UIView {
         button.applyMessagesFace(selected: selected, unread: unread)
     }
 
-    /// The glass tint: Paper, or Pine while a private tab is on screen, drawn dark
+    /// The glass tint: Paper, or Coal while a private tab is on screen, drawn dark
     /// so the glyphs stay light on it (as the pill).
     func setPrivate(_ isPrivate: Bool) {
         self.isPrivate = isPrivate
@@ -639,6 +639,7 @@ final class ButtonBar: UIView {
         }
         glass.effect = effect
         trailingGlass.effect = effect
+        for glass in [glass, trailingGlass] { Glass.setPrivateEdge(isPrivate && !isBare, on: glass) }
         scrim.isPrivate = isPrivate
         for case let button as BarButton in buttons.values { button.isPrivate = isPrivate }
         setPrivateLook(isPrivate)
@@ -647,7 +648,7 @@ final class ButtonBar: UIView {
         trailingGlass.overrideUserInterfaceStyle = overrideUserInterfaceStyle
         for button in buttons.values {
             if isPrivate {
-                // Over a white page the glass still drew the glyphs dark on Pine.
+                // Over a white page the glass still drew the glyphs dark on Coal.
                 button.configurationUpdateHandler = { [weak self] button in
                     guard self?.keepsDimmedGlyphReadable == true else {
                         button.configuration?.baseForegroundColor = button.isEnabled ? Palette.privateGlyph : UIColor(white: 1, alpha: 0.45)
@@ -656,7 +657,7 @@ final class ButtonBar: UIView {
                     }
                     let color: UIColor = button.isEnabled ? Palette.privateGlyph : Palette.privateGlyphDimmed
                     button.configuration?.baseForegroundColor = color
-                    // A disabled button dims its color again on its own: on Pine that left a
+                    // A disabled button dims its color again on its own: on Coal that left a
                     // lone Back as an empty capsule. The transformer has the last word.
                     button.configuration?.imageColorTransformer = UIConfigurationColorTransformer { _ in color }
                 }
@@ -740,7 +741,7 @@ extension BarButton {
 }
 
 /// A bar button whose long-press menu (Tabs, New Tab, Back and Forward) lifts only the button's own
-/// round slot of glass, on the ground the bar's glass shows (Paper, or Pine in a private tab).
+/// round slot of glass, on the ground the bar's glass shows (Paper, or Coal in a private tab).
 /// Left to UIKit, the lift took a blurred rectangle with the soft glow under the glass
 /// (`ChromeScrim`) in it.
 final class BarButton: MenuReportingButton {

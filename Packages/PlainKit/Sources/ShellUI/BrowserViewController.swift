@@ -2740,7 +2740,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
                 popover.permittedArrowDirections = [.up, .down]
                 // Arrow and card as one paper surface (PaperPopoverBackground), not a glass arrow
                 // and rim around a paper card.
-                popover.popoverBackgroundViewClass = isPrivate ? PinePopoverBackground.self : PaperPopoverBackground.self
+                popover.popoverBackgroundViewClass = isPrivate ? CoalPopoverBackground.self : PaperPopoverBackground.self
                 popover.delegate = controller
                 controller.fit(popover.adaptiveSheetPresentationController)
             }

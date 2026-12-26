@@ -54,9 +54,9 @@ final class PaperTests: XCTestCase {
         XCTAssertEqual(color, Palette.background.resolvedColor(with: traits))
     }
 
-    /// Private's ground: Pine's tile where it is drawn dark, flat in the light step and under
+    /// Private's ground: Coal's tile where it is drawn dark, flat in the light step and under
     /// Increase Contrast, and always the palette's own colors.
-    func testPrivatePaperIsPine() async throws {
+    func testPrivatePaperIsCoal() async throws {
         let dark = UITraitCollection { $0.userInterfaceStyle = .dark; $0.displayScale = 3 }
         try await waitForTile(dark, private: true)
         let light = UITraitCollection { $0.userInterfaceStyle = .light; $0.displayScale = 3 }

@@ -20,7 +20,7 @@ nonisolated struct FrameFoldLook: Hashable, Sendable {
         switch sheet {
         case .day: (0xFFF6E6, 0xF0E2C8, 0xE2D1B0)
         case .night: (0x0A2133, 0x10293C, 0x7D8A90)
-        case .pine: (0x17362E, 0x1D4237, 0x829389)
+        case .coal: (0x121212, 0x303030, 0x8C8C8C)
         }
     }
 
@@ -310,7 +310,7 @@ nonisolated final class FrameFoldRenderer: NSObject, CAMetalDisplayLinkDelegate,
             let pose = FrameFold.pose(side, at: progress)
             return SIMD4(Float(pose.angle), Float(pose.curl), Float(pose.bow), Float(pose.open))
         }
-        let colors = look.colors, isDay = look.sheet == .day
+        let colors = look.colors, isDay = look.sheet == .day, isCoal = look.sheet == .coal
         return FrameFoldUniforms(
             // The eye stands as far back as over the cards' turn, so a tall window's ends do not fly at it.
             view: SIMD4(Float(size.width), Float(size.height), Float(max(size.width, size.height)) * 1.5, Float(scale)),
@@ -318,10 +318,11 @@ nonisolated final class FrameFoldRenderer: NSObject, CAMetalDisplayLinkDelegate,
             paper: SIMD4(Float(width), Float(width) * 0.55, 1.4, Float(progress < 1 ? FrameFold.arrived(at: progress) : 0)),
             ground: SIMD4(FrameFoldLook.rgb(colors.ground), 0.6),
             under: SIMD4(FrameFoldLook.rgb(colors.under), look.isFlat ? 0 : isDay ? 2.5 : 1.5),
-            edge: SIMD4(FrameFoldLook.rgb(colors.edge), isDay ? 0.5 : 0.1),
+            edge: SIMD4(FrameFoldLook.rgb(colors.edge), isDay ? 0.5 : isCoal ? 0.2 : 0.1),
             shade: SIMD4(isDay ? 0.34 : 0.4, isDay ? 0.22 : 0.26, 1.5, 0.45),
-            // Night's and Pine's grain is a level or two of 255: under a moving light it takes more to be seen.
-            tone: SIMD4(isDay ? 1 : 3, isDay ? 0 : 1, 0, 0),
+            // Night's grain is a level or two of 255: under a moving light it takes more to be seen. Coal's is
+            // stronger in the tile itself, and its light goes a little to white: black times any light stays black.
+            tone: SIMD4(isDay ? 1 : isCoal ? 1.6 : 3, isDay ? 0 : isCoal ? 0.85 : 1, 0, 0),
             sides: (side(.top), side(.left), side(.right), side(.bottom))
         )
     }

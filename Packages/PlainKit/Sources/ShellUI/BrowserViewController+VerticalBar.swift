@@ -28,8 +28,8 @@ extension BrowserViewController {
         applyVerticalBarPageColor()
     }
 
-    /// The system's capsule in the column, dark while the column is Pine: light glyphs on dark glass, as
-    /// the pill beside it. Left to itself it takes the app's style, and by day it stood pale on Pine with
+    /// The system's capsule in the column, dark while the column is Coal: light glyphs on dark glass, as
+    /// the pill beside it. Left to itself it takes the app's style, and by day it stood pale on Coal with
     /// black glyphs. Regular while Messages fills the window: its paper is over the column.
     /// The bar is drawn beside the toolbar, not in it, and hears neither the toolbar's style nor its
     /// appearances (iOS 27.2). Plain's own Messages button stands in it, so the bar is the last view
@@ -64,10 +64,10 @@ extension BrowserViewController {
         return engineUI.reader.webView ?? session.pool.webView(for: tab)
     }
 
-    /// The page's edge color, else the private start screen's Pine where it shows beside the
+    /// The page's edge color, else the private start screen's Coal where it shows beside the
     /// column: the column meets either through the seam's short ramp. A page's is faint; the
-    /// start screen's starts at all of its Pine (`verticalBarStartSeamBleed`), so its Pine and
-    /// the column's lifted Pine meet without a hard vertical line.
+    /// start screen's starts at all of its Coal (`verticalBarStartSeamBleed`), so its Coal and
+    /// the column's lifted Coal meet without a hard vertical line.
     private func applyVerticalBarPageColor() {
         let start = tabsUI.start
         let startBeside = !isShowingGallery && !start.isHidden && start.window != nil

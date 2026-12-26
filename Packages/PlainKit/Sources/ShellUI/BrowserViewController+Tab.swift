@@ -861,7 +861,7 @@ extension BrowserViewController {
 
     // MARK: Changing mode
 
-    /// The page area's picture before a change of mode (Pine to paper or back), laid over the
+    /// The page area's picture before a change of mode (Coal to paper or back), laid over the
     /// page area to crossfade into what shows next (docs/ui-motion.md, "Crossfade or slide": a
     /// mode change keeps its place). Above the panes only: the chrome over it changes its own
     /// material on the same curve (`setPrivateChrome`), so the pill and the field that rise

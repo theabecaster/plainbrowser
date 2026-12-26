@@ -58,7 +58,7 @@ public final class EmptyTabView: UIView {
         if animated, isOnScreen { Motion.crossfade(self, changes: changes) } else { changes() }
     }
 
-    /// An empty private tab: the screen is drawn dark on Pine, and "Private" with the
+    /// An empty private tab: the screen is drawn dark on Coal, and "Private" with the
     /// private mark heads the sentence (docs/decisions.md, "Private mode you can't miss"). One
     /// background and one label's visibility change; nothing is laid out anew besides the title.
     public private(set) var isPrivate = false
@@ -74,10 +74,10 @@ public final class EmptyTabView: UIView {
     }
 
     /// The screen's flat ground for what continues beside it (the Duo outer screen's system
-    /// column, `VerticalBarGround`): the private Pine, drawn dark. Nil on Paper, whose texture
+    /// column, `VerticalBarGround`): the private Coal, drawn dark. Nil on Paper, whose texture
     /// the column's own veil already is.
     public var groundColor: UIColor? {
-        isPrivate ? Palette.privateBackground.resolvedColor(with: UITraitCollection(userInterfaceStyle: .dark)) : nil
+        isPrivate ? Palette.privateBackground.resolvedColor(with: PrivateLook.traits) : nil
     }
 
     /// The main button's title; nil hides it.
@@ -522,7 +522,7 @@ public final class EmptyTabView: UIView {
     /// the glow color at the bottom edge. The shell carries it under the system's vertical bar.
     public static let glowLocations: [NSNumber] = [0.35, 1]
 
-    /// The wash's colors. Private: the screen is drawn dark on Pine, and the glow is Pine's
+    /// The wash's colors. Private: the screen is drawn dark on Coal, and the glow is Coal's
     /// ink, low at the bottom.
     public static func glowColors(private isPrivate: Bool, traits: UITraitCollection) -> [CGColor] {
         let color = isPrivate ? Palette.privateGlow : Palette.startGlow.resolvedColor(with: traits)
@@ -644,7 +644,7 @@ extension EmptyTabView {
     }
 
     private var reliefLook: StartReliefArt.Look {
-        isPrivate ? .pine : traitCollection.userInterfaceStyle == .dark ? .night : .day
+        isPrivate ? .coal : traitCollection.userInterfaceStyle == .dark ? .night : .day
     }
 
     /// The shortcuts' symbols as one shape: their picture, drawn only to make the relief's.

@@ -150,7 +150,7 @@ final class TabCardView: UIView {
 
         isAccessibilityElement = true
         accessibilityIdentifier = "tabCard"
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (card: TabCardView, _) in
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, PrivateLook.self]) { (card: TabCardView, _) in
             card.applyColors()
         }
         applyColors()
@@ -364,7 +364,7 @@ final class TabCardView: UIView {
         imageView.isHidden = drawsPaper
         // A new tab's card shows its start screen as the tab shows it: in the window's own
         // appearance (the Appearance setting's override, else the system's), not the gallery's
-        // always-dark one; a private one on Pine, drawn dark, as the private start screen.
+        // always-dark one; a private one on Coal, drawn dark, as the private start screen.
         let pageStyle = SiteFaceView.pageStyle(around: self)
         // A tab with a page and no picture yet draws its site on the same paper.
         if drawsPaper {
@@ -381,7 +381,7 @@ final class TabCardView: UIView {
         // edge, so stacked dark pages stay apart.
         shadowView.layer.shadowColor = Palette.floatingShadow.resolvedColor(with: traitCollection).cgColor
         shadowView.layer.shadowOpacity = dark ? 0.5 : 0.16
-        // A quiet plate: a veil of ink on paper; private cards take the private chrome's Pine.
+        // A quiet plate: a veil of ink on paper; private cards take the private chrome's Coal.
         closePlate.backgroundColor = isPrivateTab
             ? Palette.privateGlassTint
             : UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.16) : UIColor(white: 0, alpha: 0.07) }

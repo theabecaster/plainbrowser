@@ -8,14 +8,14 @@ import UIKit
 /// P hides in it, and the ring's top-right edge folded in, coral side up. Layers only, built once
 /// per size, so showing it costs nothing. With `isSpinnable`, a finger spins it around the ring and
 /// it keeps turning with the flick's momentum: the start screen answers a touch.
-/// Private (`isPrivate`), its window is Pine with a closed eye in place of the dawn.
+/// Private (`isPrivate`), its window is Coal with a closed eye in place of the dawn.
 public final class MarkView: UIView {
     /// Whether a finger can spin it.
     public var isSpinnable = false {
         didSet { spinGesture.isEnabled = isSpinnable }
     }
 
-    /// The private mark: the same paper and fold, with Pine and a closed eye in the window (Plain
+    /// The private mark: the same paper and fold, with Coal and a closed eye in the window (Plain
     /// isn't looking), as the private symbol has (Brand/tools/gen_private_symbol.swift).
     public var isPrivate = false {
         didSet {
@@ -35,7 +35,7 @@ public final class MarkView: UIView {
     private let planet = CAGradientLayer()
     private let planetMask = CAShapeLayer()
     private let atmosphere = CAShapeLayer()
-    /// The private window: Pine, the closed lid and its lashes. Made the first time it is asked for.
+    /// The private window: Coal, the closed lid and its lashes. Made the first time it is asked for.
     private lazy var eye = PrivateWindow()
     private var hasEye = false
     private let fold = CAGradientLayer()
@@ -267,7 +267,7 @@ public final class MarkView: UIView {
     }
 }
 
-/// The private mark's window: Pine, lighter at the top, with the closed eye in Pine's ink.
+/// The private mark's window: Coal, lighter at the top, with the closed eye in Coal's ink.
 private final class PrivateWindow {
     let layer = CALayer()
     fileprivate let ground = CAGradientLayer()
@@ -275,11 +275,11 @@ private final class PrivateWindow {
     fileprivate let lashes = CAShapeLayer()
 
     init() {
-        ground.colors = [Palette.pineUnderside[0].cgColor, Palette.pineDeep.cgColor]
+        ground.colors = [Palette.coalUnderside[0].cgColor, Palette.coalDeep.cgColor]
         layer.addSublayer(ground)
         for stroke in [lid, lashes] {
             stroke.fillColor = nil
-            stroke.strokeColor = Palette.pineInk.cgColor
+            stroke.strokeColor = Palette.coalInk.cgColor
             stroke.lineCap = .round
             layer.addSublayer(stroke)
         }

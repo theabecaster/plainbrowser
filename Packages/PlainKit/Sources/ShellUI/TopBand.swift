@@ -181,16 +181,18 @@ final class TopBand: UIView {
         accessibilityValue = text.string.replacingOccurrences(of: "\u{FFFC} ", with: "")
     }
 
-    /// The glass tint: Paper, or Pine while a private tab is on screen, drawn dark
+    /// The glass tint: Paper, or Coal while a private tab is on screen, drawn dark
     /// like the pill and the buttons (`AddressPill.setPrivate`): glass picks light or dark content
-    /// from what is behind it, so over a white page it would draw the host dark on Pine.
+    /// from what is behind it, so over a white page it would draw the host dark on Coal.
     func setPrivate(_ isPrivate: Bool) {
         let effect = UIGlassEffect(style: .regular)
         effect.tintColor = isPrivate ? Palette.privateBandGlassTint : Palette.bandGlassTint
         glass.effect = effect
+        glass.contentView.backgroundColor = isPrivate ? Palette.privateBandLift : nil
         let capsule = UIGlassEffect(style: .regular)
         capsule.tintColor = isPrivate ? Palette.privateGlassTint : Palette.glassTint
         hostCapsule.effect = capsule
+        Glass.setPrivateEdge(isPrivate, on: hostCapsule, framed: true)
         let style: UIUserInterfaceStyle = isPrivate ? .dark : .unspecified
         setPrivateLook(isPrivate)
         glass.overrideUserInterfaceStyle = style

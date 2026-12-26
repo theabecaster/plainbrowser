@@ -29,8 +29,8 @@ import UIKit
         try #require(bar.subviews.first?.layer)
     }
 
-    /// No blue inside private: the bar takes Pine's colors with the private look, and leaves them with it.
-    @Test func thePrivateLookTurnsTheBarGreen() throws {
+    /// No blue inside private: the bar takes Coal's colors with the private look, and leaves them with it.
+    @Test func thePrivateLookTurnsTheBarNeutral() throws {
         let (bar, window) = bar()
         defer { withExtendedLifetime(window) {} }
         let gradient = try #require(try fill(bar) as? CAGradientLayer)

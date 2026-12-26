@@ -405,9 +405,9 @@ import UIKit
         #expect(ground?.superview == nil)
     }
 
-    /// Over a private tab the ground is Pine, never the page's white; a regular tab picked from
+    /// Over a private tab the ground is Coal, never the page's white; a regular tab picked from
     /// there leaves over its own page's color.
-    @Test func theGroundOverAPrivateTabIsPine() async throws {
+    @Test func theGroundOverAPrivateTabIsCoal() async throws {
         let world = try await World.make()
         defer { world.end() }
         let browser = world.browser
@@ -419,7 +419,7 @@ import UIKit
         #expect(ground.backgroundColor == Paper.privateBackground)
         // UIKit hands a new view its traits with the next layout.
         ground.updateTraitsIfNeeded()
-        #expect(ground.traitCollection.userInterfaceStyle == .dark, "Pine itself, not its light step")
+        #expect(ground.traitCollection.userInterfaceStyle == .dark, "Coal itself, not its light step")
         await world.landSwitcher(at: .gallery)
         browser.galleryOpenTab(world.first)
         #expect(ground.backgroundColor == browser.sidePanePageBackground)

@@ -77,7 +77,7 @@ final class PillGrabber: UIView {
 
     private func applyLook() {
         // The sheet grabber's quiet ink on paper glass (dynamic: appearance and contrast); the
-        // private glyph's dimmed light on Pine.
+        // private glyph's dimmed light on Coal.
         backgroundColor = isPrivate ? Palette.privateGlyphDimmed : Palette.sheetGrabber
     }
 }

@@ -212,7 +212,7 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
     /// Over and under a row's text.
     static let rowTextInset: CGFloat = 5
 
-    /// The card's look: Paper over the blur, or Pine drawn dark while private, as the field on
+    /// The card's look: Paper over the blur, or Coal drawn dark while private, as the field on
     /// it and the keyboard under it, so typing in a private tab looks private from edge to edge
     /// (docs/decisions.md, "Private as a clear mode on wide screens"). Set inside the chrome's
     /// mode change.
@@ -223,6 +223,9 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
         self.isPrivate = isPrivate
         setPrivateLook(isPrivate)
         tint.backgroundColor = isPrivate ? Palette.privateSheetTint : Palette.sheetTint
+        // Over a black page only a line tells the black sheet from it.
+        card.layer.borderWidth = isPrivate ? TabPlateEdge.hairline : 0
+        card.layer.borderColor = isPrivate ? Palette.cardEdge.resolvedColor(with: PrivateLook.traits).cgColor : nil
     }
 
     override convenience init(frame: CGRect) {

@@ -10,7 +10,7 @@ import UIKit
     static let phone = CGSize(width: 402, height: 874)
 
     /// The three papers the relief is pressed into. Private is no variant: every test here has it.
-    enum Sheet: String, CaseIterable { case light, dark, pine }
+    enum Sheet: String, CaseIterable { case light, dark, coal }
 
     static func start(
         _ size: CGSize = phone, _ sheet: Sheet = .light, resting: Bool = true
@@ -22,7 +22,7 @@ import UIKit
         view.restingInsets = UIEdgeInsets(top: 62, left: 0, bottom: 34, right: 0)
         view.bottomReserve = Metrics.favoriteTile + Metrics.rowHeight * 2
         view.buttonTitle = "Search"
-        if sheet == .pine {
+        if sheet == .coal {
             view.setPrivate(true)
             view.message = "Plain keeps no history of private tabs."
             view.setShortcuts([.init(id: "start.regularTab", title: "Leave Private", symbol: Glyph.leavePrivate.rawValue, action: {})])
@@ -86,9 +86,9 @@ import UIKit
     /// The pictures belong to one look: another appearance or another place is another key.
     @Test func theKeySaysWhatThePicturesShow() throws {
         let (a, light) = Self.start(), (b, dark) = Self.start(Self.phone, .dark), (c, small) = Self.start(CGSize(width: 375, height: 667)),
-            (d, pine) = Self.start(Self.phone, .pine)
+            (d, coal) = Self.start(Self.phone, .coal)
         defer { for w in [a, b, c, d] { w.isHidden = true } }
-        let keys = try [light, dark, small, pine].map { try #require($0.reliefScene()).key }
+        let keys = try [light, dark, small, coal].map { try #require($0.reliefScene()).key }
         #expect(Set(keys).count == 4)
         #expect(try #require(light.reliefScene()).key == keys[0])
     }
@@ -290,7 +290,7 @@ import UIKit
         #expect(view.mark.superview?.alpha == 1 && view.mark.alpha == 1)
     }
 
-    /// Stills at one share for every shape, for the eye: attached to the run, cream, night and Pine
+    /// Stills at one share for every shape, for the eye: attached to the run, cream, night and Coal
     /// at the same moments.
     @Test(arguments: [("phone", CGSize(width: 402, height: 874)), ("duo-inner", CGSize(width: 960, height: 690)), ("ipad", CGSize(width: 1210, height: 834))])
     func stills(_ screen: (name: String, size: CGSize)) async throws {

@@ -40,6 +40,12 @@ final class GalleryBottomBar: UIView {
             }
         }
 
+        /// What stands round the glass comes and goes with it: the ground under it, and private's edge.
+        func setSurround(alpha: CGFloat) {
+            scrim.alpha = alpha
+            Glass.setPrivateEdge(alpha: alpha, on: glass)
+        }
+
         func place(_ frame: CGRect) {
             glass.frame = frame
             scrim.frame = frame
@@ -169,7 +175,7 @@ final class GalleryBottomBar: UIView {
             for (piece, shown) in pieces {
                 piece.isHidden = !shown
                 piece.glass.effect = glassEffect
-                piece.scrim.alpha = 1
+                piece.setSurround(alpha: 1)
             }
             setNeedsLayout()
             layout()
@@ -188,14 +194,14 @@ final class GalleryBottomBar: UIView {
         if trailing.isHidden { UIView.performWithoutAnimation { placePieces() } }
         for piece in arrivingPieces where piece.isHidden {
             piece.glass.effect = nil
-            piece.scrim.alpha = 0
+            piece.setSurround(alpha: 0)
             piece.isHidden = false
         }
         Motion.animate(Motion.quick, changes: {
             for button in leaving { button.alpha = 0 }
             for piece in leavingPieces {
                 piece.glass.effect = nil
-                piece.scrim.alpha = 0
+                piece.setSurround(alpha: 0)
             }
         }, completion: Motion.ensured(Motion.quickSpring) { [weak self] in
             guard let self, generation == rowGeneration else { return }
@@ -217,7 +223,7 @@ final class GalleryBottomBar: UIView {
                 for button in arriving { button.alpha = 1 }
                 for piece in arrivingPieces {
                     piece.glass.effect = self.glassEffect
-                    piece.scrim.alpha = 1
+                    piece.setSurround(alpha: 1)
                 }
             }
         }
@@ -238,11 +244,11 @@ final class GalleryBottomBar: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    /// Over the private list the bar is the private chrome's Pine, as the address bar is (design
+    /// Over the private list the bar is the private chrome's Coal, as the address bar is (design
     /// review: the blue-grey glass read as borrowed from the regular list).
     private var glassEffect: UIGlassEffect {
         let effect = UIGlassEffect(style: .regular)
-        effect.tintColor = modeSwitch.isPrivate ? Palette.privateGlassTint : Palette.glassTintOnPaper
+        effect.tintColor = modeSwitch.isPrivate ? Palette.privateGlassTintOnPaper : Palette.glassTintOnPaper
         return effect
     }
 
@@ -256,6 +262,7 @@ final class GalleryBottomBar: UIView {
                 // One fading away keeps fading; it takes the color when it comes back.
                 if piece.glass.effect != nil { piece.glass.effect = glassEffect }
                 piece.scrim.isPrivate = isPrivate
+                Glass.setPrivateEdge(isPrivate, on: piece.glass, framed: true)
             }
         }
         if changed { setNeedsLayout() }
@@ -350,7 +357,7 @@ final class GalleryBottomBar: UIView {
 
 /// The switcher's two lists as one two-state control, Safari's "Private | N Tabs": Private on the
 /// leading side (Safari's order), each side named, with its count. The side shown sits on a
-/// filled capsule: Pine's ink for Private, light for Tabs, so the mode reads from across the room and
+/// filled capsule: Coal's ink for Private, light for Tabs, so the mode reads from across the room and
 /// the way back is the other word, one tap away (owner, 2026-11-27: "confusing how to turn off
 /// private mode"; NN/g: name the modes, show the active one, keep the exit labelled).
 ///
@@ -442,7 +449,7 @@ final class GalleryModeSwitch: UIView {
         return (fittingWidth(showingCounts: showsCounts), fittingWidth(showingCounts: true)) != before
     }
 
-    /// The text of a side: ink on the filled capsule (Pine's ink, or the light Tabs one), light on
+    /// The text of a side: ink on the filled capsule (Coal's ink, or the light Tabs one), light on
     /// the gallery's dark glass.
     private func textColor(selected: Bool, privateSide isPrivateSide: Bool) -> UIColor {
         if selected { return isPrivateSide ? Palette.privateSelectionInk : Palette.galleryModeInk }

@@ -15,7 +15,7 @@ import UIKit
 /// (docs/research/new-tab.md). Tap a tab to show it, long press for Open in Other Pane and Close
 /// Tab, drag to reorder. It shows one mode's tabs, the regular ones or the private ones, never
 /// both: the tab switcher's Private | Tabs moves between them (docs/research/private-mode-edges.md,
-/// revision 2: no switch on the row), and while private the band behind it is Pine. It tucks
+/// revision 2: no switch on the row), and while private the band behind it is Coal. It tucks
 /// under the band with the bar; the host moves it.
 /// Two tabs side by side are one entry, as wide as two tabs (`SplitStripCell`,
 /// docs/research/split-tab-entry.md): it stays while another tab is on screen, a tap brings the
@@ -159,7 +159,7 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
     private var closeMotion: CloseMotion?
     private var nextCloseMotionID: UInt64 = 0
 
-    /// The row's look follows the window's mode: the band behind it is Pine while private
+    /// The row's look follows the window's mode: the band behind it is Coal while private
     /// (`TopBand.setPrivate`), and the tabs resolve their dark colors on it.
     public func setPrivate(_ isPrivate: Bool) {
         loadViewIfNeeded()
@@ -261,7 +261,8 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
             view.addSubview(label)
         }
         applyCountFont()
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (strip: TabStripViewController, _) in strip.applyCountFont() }
+        // The view's own: private's look is set on it, not on the controller (`setPrivate`).
+        view.registerForTraitChanges([UITraitUserInterfaceStyle.self, PrivateLook.self]) { [weak self] (_: UIView, _) in self?.applyCountFont() }
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (strip: TabStripViewController, previous) in
             strip.applyCountFont()
             // The first text size the strip learns (it joined a window) is no change: the tabs
@@ -527,7 +528,7 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         let size = StripLook.font(.caption2, compatibleWith: traitCollection).pointSize
         for label in [moreLeading, moreTrailing] {
             label.font = UIFont.monospacedDigitSystemFont(ofSize: size, weight: .semibold)
-            label.layer.borderColor = Palette.tabPlateEdge.resolvedColor(with: traitCollection).cgColor
+            label.layer.borderColor = Palette.tabPlateEdge.resolvedColor(with: view.traitCollection).cgColor
         }
     }
 
@@ -1253,7 +1254,7 @@ enum StripLook {
     /// The lifted plate's fill: Paper's solid card (`FixedChoices.tabStripPlateSolid`), or the
     /// veil the sidebar's rows use.
     static func plateFill(private isPrivate: Bool) -> UIColor {
-        FixedChoices.tabStripPlateSolid ? (isPrivate ? Palette.pineLifted : Palette.surface) : (isPrivate ? Palette.privateTabPlate : Palette.tabPlate)
+        FixedChoices.tabStripPlateSolid ? (isPrivate ? Palette.coalLifted : Palette.surface) : (isPrivate ? Palette.privateTabPlate : Palette.tabPlate)
     }
 
     /// A flat tab's title: one step over the secondary ink (`FixedChoices.tabStripFlatTitleInk`).
@@ -1264,9 +1265,11 @@ enum StripLook {
     }
 
     /// The hairlines that tell flat tabs apart (`FixedChoices.tabListHairlineInk`): the plates'
-    /// edge color (`Palette.tabPlateEdge`: 0A2133 light, FFF6E6 dark) at a stronger opacity.
+    /// edge color (`Palette.tabPlateEdge`: 0A2133 light, FFF6E6 dark, F4F4F4 private) at a
+    /// stronger opacity.
     static let hairline = UIColor { @Sendable traits in
-        traits.userInterfaceStyle == .dark
+        traits[PrivateLook.self] ? UIColor(white: 244 / 255, alpha: FixedChoices.tabListHairlineInk.dark)
+            : traits.userInterfaceStyle == .dark
             ? UIColor(red: 1, green: 246 / 255, blue: 230 / 255, alpha: FixedChoices.tabListHairlineInk.dark)
             : UIColor(red: 10 / 255, green: 33 / 255, blue: 51 / 255, alpha: FixedChoices.tabListHairlineInk.light)
     }
@@ -1434,7 +1437,7 @@ final class TabStripCell: UICollectionViewCell, TabDragHeldCell, StripDividing {
         }
         isOnScreen = isFocused
         self.isInOtherPane = isInOtherPane
-        // On Pine a tab not on screen is a step brighter than the secondary ink, so a crowded
+        // On Coal a tab not on screen is a step brighter than the secondary ink, so a crowded
         // private row still scans (design review, round 2).
         titleLabel.textColor = isFocused
             ? Palette.textPrimary : (item.isPrivate ? Palette.privateInactiveTitle : StripLook.flatTitle)

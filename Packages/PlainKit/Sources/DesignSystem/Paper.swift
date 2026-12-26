@@ -10,7 +10,7 @@ import UIKit
 /// The texture is an opaque tile baked onto the Paper color, drawn by Core Animation as a pattern
 /// in the layer's background color: no extra layer, no blending, no offscreen pass, nothing per
 /// frame. Each tile (day, night) is generated once, off the main thread, the first time an
-/// appearance needs it (Pine's once private is opened), and kept: 256 KB each. Until it is ready,
+/// appearance needs it (Coal's once private is opened), and kept: 256 KB each. Until it is ready,
 /// and whenever Increase Contrast or Reduce Transparency is on, the surface is the flat `Palette.background`, which the texture
 /// averages to, so the change can't be seen.
 ///
@@ -22,7 +22,7 @@ public enum Paper {
     /// tile is ready or Reduce Transparency changes.
     public static var background: UIColor { Surfaces.shared.current }
 
-    /// The ground of what is private: textured Pine drawn dark, `Palette.privateBackground`'s
+    /// The ground of what is private: textured Coal drawn dark, `Palette.privateBackground`'s
     /// light step in a light app. The same rules as `background`.
     public static var privateBackground: UIColor { Surfaces.shared.currentPrivate }
 
@@ -36,7 +36,7 @@ public enum Paper {
         }
     }
 
-    /// Gives `view` the textured Paper background, or private's Pine, and keeps it current.
+    /// Gives `view` the textured Paper background, or private's Coal, and keeps it current.
     public static func apply(to view: UIView, private isPrivate: Bool = false) {
         Surfaces.shared.add(view)
         view.backgroundColor = isPrivate ? privateBackground : background
@@ -49,7 +49,7 @@ public enum Paper {
         guard traits.accessibilityContrast != .high, !Surfaces.shared.reduceTransparency else { return flat }
         // Private's light step is a strip behind the status bar: no sheet of its own.
         if isPrivate, !dark { return flat }
-        let sheet: PaperTexture.Sheet = isPrivate ? .pine : dark ? .night : .day
+        let sheet: PaperTexture.Sheet = isPrivate ? .coal : dark ? .night : .day
         // A trait collection outside a window has no scale yet; every iPhone Plain runs on is 3x.
         let scale = traits.displayScale > 0 ? traits.displayScale : 3
         return Tiles.shared.pattern(sheet, scale: scale) ?? flat
@@ -58,16 +58,16 @@ public enum Paper {
     /// The paper's grain on the underside of a folding sheet: made off the main thread (about
     /// 1.5 ms) as the fold starts, and gone with `view`. Flat until then, and with Increase
     /// Contrast or Reduce Transparency.
-    static func applyPineUnderside(to view: UIView, traits: UITraitCollection) {
-        guard let pine = Palette.pineUnderside.last else { return }
-        view.backgroundColor = pine
+    static func applyCoalUnderside(to view: UIView, traits: UITraitCollection) {
+        guard let coal = Palette.coalUnderside.last else { return }
+        view.backgroundColor = coal
         var (r, g, b, a) = (CGFloat(0), CGFloat(0), CGFloat(0), CGFloat(0))
-        pine.getRed(&r, green: &g, blue: &b, alpha: &a)
+        coal.getRed(&r, green: &g, blue: &b, alpha: &a)
         let base = (r: Double(r) * 255, g: Double(g) * 255, b: Double(b) * 255)
         guard traits.accessibilityContrast != .high, !Surfaces.shared.reduceTransparency else { return }
         let scale = traits.displayScale
         Task { [weak view] in
-            let tile = await Task.detached(priority: .userInitiated) { PaperTexture.makeImage(.pine, dyed: base) }.value
+            let tile = await Task.detached(priority: .userInitiated) { PaperTexture.makeImage(.coal, dyed: base) }.value
             guard let view, let tile else { return }
             view.backgroundColor = UIColor(patternImage: UIImage(cgImage: tile, scale: max(1, scale), orientation: .up))
         }
@@ -78,15 +78,15 @@ public enum Paper {
 
     private nonisolated static func flat(for traits: UITraitCollection, private isPrivate: Bool) -> UIColor {
         let dark = traits.userInterfaceStyle == .dark
-        return isPrivate ? (dark ? Flat.pine : Flat.pineDay) : (dark ? Flat.night : Flat.day)
+        return isPrivate ? (dark ? Flat.coal : Flat.coalDay) : (dark ? Flat.night : Flat.day)
     }
 
     /// `Palette.background`'s and `Palette.privateBackground`'s colors, readable from any thread.
     private nonisolated enum Flat {
         static let day = UIColor(red: 1, green: 246 / 255, blue: 230 / 255, alpha: 1)
         static let night = UIColor(red: 10 / 255, green: 33 / 255, blue: 51 / 255, alpha: 1)
-        static let pineDay = UIColor(red: 228 / 255, green: 234 / 255, blue: 229 / 255, alpha: 1)
-        static let pine = UIColor(red: 23 / 255, green: 54 / 255, blue: 46 / 255, alpha: 1)
+        static let coalDay = UIColor(red: 232 / 255, green: 232 / 255, blue: 232 / 255, alpha: 1)
+        static let coal = UIColor(red: 18 / 255, green: 18 / 255, blue: 18 / 255, alpha: 1)
     }
 }
 

@@ -193,6 +193,11 @@ import UIKit
         InkFillKit.drop(returnsAfter: 0.05)
         #expect(!InkFillView.isReady)
         try await Self.wait { InkFillView.isReady }
+        // Told that the app left and never that it came back: a press in front still gets it.
+        NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
+        #expect(!InkFillView.isReady)
+        InkFillView.warm(now: true)
+        try await Self.wait { InkFillView.isReady }
     }
 
     @Test func aHundredChangesLeaveNothing() async throws {

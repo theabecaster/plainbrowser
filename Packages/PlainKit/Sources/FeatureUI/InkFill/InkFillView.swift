@@ -63,6 +63,7 @@ public final class InkFillView: UIView {
     /// At a quiet moment, or as a press that may change the mode begins. Off the main thread.
     public static func warm(now: Bool = false) {
         guard Motion.playsPaper else { return }
+        InkFillKit.note(isAway: UIApplication.shared.applicationState == .background)
         InkFillKit.warm(now ? .userInitiated : .utility)
     }
 

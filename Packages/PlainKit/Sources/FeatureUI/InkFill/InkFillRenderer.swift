@@ -82,6 +82,9 @@ nonisolated final class InkFillKit: @unchecked Sendable {
     /// How often it was asked for at once, by a press or a menu that may change the mode (tests).
     static var asked: Int { shared.withLock { $0.asked } }
 
+    /// The app's own word for it, whichever notice was missed.
+    static func note(isAway: Bool) { shared.withLock { $0.isAway = isAway } }
+
     /// A memory warning: let go now, and made again when it is over.
     static func drop(returnsAfter delay: TimeInterval) {
         shared.withLock { ($0.kit, $0.warnings) = (nil, $0.warnings + 1) }

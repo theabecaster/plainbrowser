@@ -11507,7 +11507,7 @@
    "name": "Set as Default Browser / Plain is your default",
    "where": "Tap the address bar on an empty tab, Set as Default Browser",
    "does": "opens iPhone Settings to make Plain your default browser",
-   "shows": "in the empty field of a new tab, in every profile, and after hours away, while another browser is your default; from the day after the intro; × closes it for two weeks, later for 30 days; never in private",
+   "shows": "in the empty field of a new tab, in every profile, and after hours away, while another browser is your default; from the day after the intro; × closes it for two weeks, later 30 days; not in private",
    "article": "default-browser"
   },
   {
@@ -11603,7 +11603,7 @@
    "name": "Set as Default Browser",
    "where": "Start screen, Set as Default Browser",
    "does": "opens iPhone Settings to make Plain your default browser",
-   "shows": "on a regular start screen while another browser is your default, from the day after the intro; closed, used or seen on three days it waits two weeks, later 30 days; never in private or with two or more profiles",
+   "shows": "on a regular start screen while another browser is your default, from the day after the intro; closed, used or seen on three days it waits two weeks, later 30 days; not in private or with two profiles",
    "article": "default-browser"
   },
   {

@@ -45,17 +45,19 @@ nonisolated struct LostPageFlight: Equatable, Sendable {
         static let spacing = 200.0
         /// Time to find the tap before the first strip.
         static let firstStrip = 330.0
-        static let gap = (first: 136.0, last: 104.0)
-        static let speed = (first: 88.0, last: 122.0)
-        /// Passed strips until the gap and the speed reach their last values.
-        static let easyStrips = 24.0
+        /// The first strips teach the tap: wide gaps, slowly. Then it grows a little tighter and faster.
+        static let gap = (first: 164.0, taught: 138.0, last: 106.0)
+        static let speed = (first: 72.0, taught: 88.0, last: 120.0)
+        static let taughtStrips = 4.0
+        /// Strips until the gap and the speed reach their last values.
+        static let easyStrips = 28.0
         /// How far one gap may lie from the one before it.
         static let gapStep = 44.0
         static let gapMargin = 16.0
     }
 
     /// The plane's outline for a touch, a little inside its paper: from its middle, level flight.
-    static let outline: [SIMD2<Double>] = [[25, 0], [6, 11], [-17, 13], [-21, 0], [-17, -11], [8, -7]]
+    static let outline: [SIMD2<Double>] = [[25, 0], [5, 8], [-14, 14], [-22, 1], [-18, -8], [8, -5]]
 
     private(set) var phase = Phase.flying
     private(set) var y: Double
@@ -69,7 +71,8 @@ nonisolated struct LostPageFlight: Equatable, Sendable {
     /// How far the world has moved, for what lies far behind.
     private(set) var travelled = 0.0
 
-    let width: Double
+    private(set) var width: Double
+    private var made = 0
     private var random: UInt64
     private var unspent = 0.0
     private var drift = 1.0
@@ -81,6 +84,22 @@ nonisolated struct LostPageFlight: Equatable, Sendable {
         y = Rule.height * 0.55
         while (strips.last?.x ?? 0) < width + Rule.stripWidth { addStrip() }
         puff()
+    }
+
+    /// The field got another size (a fold, a turn): the run goes on in it.
+    mutating func setWidth(_ width: Double) {
+        self.width = width
+        while (strips.last?.x ?? 0) < width + Rule.stripWidth { addStrip() }
+    }
+
+    /// `values` for the `count`th strip: taught first, then slowly to the last value.
+    private static func eased(_ values: (first: Double, taught: Double, last: Double), _ count: Int) -> Double {
+        let n = Double(count)
+        guard n > Rule.taughtStrips else {
+            return values.first + (values.taught - values.first) * n / Rule.taughtStrips
+        }
+        let t = min(1, (n - Rule.taughtStrips) / (Rule.easyStrips - Rule.taughtStrips))
+        return values.taught + (values.last - values.taught) * t
     }
 
     mutating func puff() {
@@ -106,9 +125,8 @@ nonisolated struct LostPageFlight: Equatable, Sendable {
 
     private mutating func step(_ events: inout Events) {
         let dt = Rule.step
-        let progress = min(1, Double(score) / Rule.easyStrips)
         if phase == .falling { drift = max(0, drift - dt * 2.2) }
-        let moved = (Rule.speed.first + (Rule.speed.last - Rule.speed.first) * progress) * drift * dt
+        let moved = Self.eased(Rule.speed, score) * drift * dt
         travelled += moved
 
         let limit = phase == .falling ? Rule.sinkLimit * 0.7 : Rule.sinkLimit
@@ -157,8 +175,8 @@ nonisolated struct LostPageFlight: Equatable, Sendable {
     }
 
     private mutating func addStrip() {
-        let progress = min(1, Double(score + strips.count) / Rule.easyStrips)
-        let gap = Rule.gap.first + (Rule.gap.last - Rule.gap.first) * progress
+        let gap = Self.eased(Rule.gap, made)
+        made += 1
         let low = gap / 2 + Rule.gapMargin, high = Rule.height - low
         let last = strips.last
         let from = last?.gapY ?? Rule.height / 2

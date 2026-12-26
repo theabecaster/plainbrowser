@@ -259,11 +259,11 @@ public nonisolated enum PaperTexture {
     private static func channel(_ value: Double) -> UInt8 { UInt8(min(255, max(0, value.rounded()))) }
 
     /// A small, fast, seedable generator (SplitMix64), so the sheet is the same on every launch.
-    struct SplitMix {
+    public struct SplitMix {
         var state: UInt64
-        init(seed: UInt64) { state = seed }
+        public init(seed: UInt64) { state = seed }
 
-        mutating func next() -> UInt64 {
+        public mutating func next() -> UInt64 {
             state &+= 0x9E37_79B9_7F4A_7C15
             var z = state
             z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
@@ -272,6 +272,6 @@ public nonisolated enum PaperTexture {
         }
 
         /// Uniform in [0, 1).
-        mutating func unit() -> Double { Double(next() >> 11) / Double(1 << 53) }
+        public mutating func unit() -> Double { Double(next() >> 11) / Double(1 << 53) }
     }
 }

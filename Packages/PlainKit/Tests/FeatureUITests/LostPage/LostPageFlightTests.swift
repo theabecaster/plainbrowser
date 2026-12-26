@@ -83,7 +83,7 @@ import Testing
         for seed in 0 ..< 200 {
             let strips = LostPageFlight(width: 1800, seed: UInt64(seed)).strips
             for (one, next) in zip(strips, strips.dropFirst()) {
-                #expect(abs(one.gapY - next.gapY) <= Rule.gapStep)
+                #expect(abs(one.gapY - next.gapY) <= Rule.gapStep + 0.001)
                 #expect(next.gapY - next.gap / 2 >= Rule.gapMargin - 0.001)
                 #expect(next.gapY + next.gap / 2 <= Rule.height - Rule.gapMargin + 0.001)
             }
@@ -92,12 +92,14 @@ import Testing
 
     /// Someone slow and unsure still passes a few gaps; someone steady is not stopped by the game.
     @Test func aFirstTimePlayerPassesAFewGaps() {
-        func median(_ delay: Double, _ sloppiness: Double) -> Int {
+        func runs(_ delay: Double, _ sloppiness: Double) -> (worstTenth: Int, median: Int) {
             let scores = (0 ..< 200).map { play(rate: 60, seed: UInt64($0 + 1), delay: delay, sloppiness: sloppiness).score }.sorted()
             print("flight delay \(delay) sloppiness \(sloppiness): p10 \(scores[20]) p50 \(scores[100]) p90 \(scores[180])")
-            return scores[100]
+            return (scores[20], scores[100])
         }
-        #expect(median(0.20, 24) >= 3)
-        #expect(median(0.12, 10) >= 15)
+        let unsure = runs(0.20, 24)
+        #expect(unsure.worstTenth >= 1)
+        #expect(unsure.median >= 3)
+        #expect(runs(0.12, 10).median >= 15)
     }
 }

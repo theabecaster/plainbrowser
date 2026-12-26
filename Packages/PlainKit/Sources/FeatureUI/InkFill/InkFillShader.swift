@@ -6,13 +6,12 @@ nonisolated struct InkFillUniforms: Equatable {
     var view: SIMD4<Float>
     /// The main wave: height, waves per point, phase; and the rock at the sides.
     var wave: SIMD4<Float>
-    /// The second wave: height, waves per point, phase; and how far behind the far edge stands.
+    /// The second wave: height, waves per point, phase; unused.
     var second: SIMD4<Float>
     /// Strengths: the rim, the shade, the highlight; unused.
     var light: SIMD4<Float>
     var ink: SIMD4<Float>
     var lit: SIMD4<Float>
-    var far: SIMD4<Float>
 }
 
 /// Metal source for the ink's surface (docs/decisions.md, "Private pours in as ink"): one pass over the
@@ -30,7 +29,6 @@ struct Uniforms {
     float4 light;
     float4 ink;
     float4 lit;
-    float4 far;
 };
 
 vertex float4 ink_vertex(uint id [[vertex_id]]) {
@@ -38,9 +36,9 @@ vertex float4 ink_vertex(uint id [[vertex_id]]) {
 }
 
 // Height over the resting surface (points, up), and its slope.
-static float2 surface(float x, constant Uniforms &u, float late) {
-    float a = u.wave.y * x - u.wave.z + late;
-    float b = u.second.y * x + u.second.z + late * 1.7;
+static float2 surface(float x, constant Uniforms &u) {
+    float a = u.wave.y * x - u.wave.z;
+    float b = u.second.y * x + u.second.z;
     float half_width = u.view.x * 0.5;
     float height = u.wave.x * sin(a) + u.second.x * sin(b) + u.wave.w * (x - half_width) / half_width;
     float slope = u.wave.x * u.wave.y * cos(a) + u.second.x * u.second.y * cos(b) + u.wave.w / half_width;
@@ -49,7 +47,7 @@ static float2 surface(float x, constant Uniforms &u, float late) {
 
 fragment half4 ink_fragment(float4 at [[position]], constant Uniforms &u [[buffer(0)]]) {
     float2 p = at.xy / u.view.z;
-    float2 s = surface(p.x, u, 0);
+    float2 s = surface(p.x, u);
     // How deep in the ink, square to the surface.
     float depth = (p.y - (u.view.y - s.x)) / sqrt(1 + s.y * s.y);
     half cover = half(saturate(depth * u.view.z + 0.5));
@@ -72,13 +70,6 @@ fragment half4 ink_fragment(float4 at [[position]], constant Uniforms &u [[buffe
     half shade = half(u.light.y) * away * away * away;
     half4 out = half4(0, 0, 0, shade);
 
-    // The far edge of the surface, seen over the near one.
-    if (u.second.w > 0) {
-        float2 f = surface(p.x, u, 0.55);
-        float beyond = p.y - (u.view.y - f.x - u.second.w);
-        half back = half(saturate(beyond * u.view.z + 0.5));
-        out = mix(out, half4(half3(u.far.rgb), 1), back);
-    }
     out = mix(out, half4(ink, 1), cover);
     // Half a level of noise: soft light on black shows its steps.
     half noise = half(fract(52.9829189 * fract(dot(at.xy, float2(0.06711056, 0.00583715))))) - 0.5h;

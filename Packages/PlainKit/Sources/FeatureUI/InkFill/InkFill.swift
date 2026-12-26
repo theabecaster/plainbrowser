@@ -1,5 +1,5 @@
+import BrowserCore
 import Foundation
-import SwiftUI
 import simd
 
 /// The ink that fills the window as private comes, and drains as it is left: plain numbers, the same for
@@ -69,11 +69,11 @@ nonisolated enum InkFill {
         var to: Double { toPrivate ? 1 : 0 }
         /// The whole change, or the shorter time of a shorter way.
         var duration: TimeInterval {
-            let whole = toPrivate ? InkFill.pour : InkFill.drain
+            let whole = toPrivate ? FixedChoices.inkPour : FixedChoices.inkDrain
             return whole * max(0.5, min(1, abs(to - from) / 0.8)).squareRoot() / pace
         }
         /// Still on its way at the end: past the window by then, so nothing is seen to stop.
-        private var last: Double { (toPrivate ? InkFill.pourLeaves : -InkFill.drainLeaves) * pace }
+        private var last: Double { (toPrivate ? FixedChoices.inkPourSpeeds.ends : -FixedChoices.inkDrainSpeeds.ends) * pace }
 
         /// One cubic from the speed it has to the speed it leaves with (Hermite).
         func share(at time: Double) -> Double {
@@ -102,48 +102,29 @@ nonisolated enum InkFill {
         func rock(at time: Double) -> Double {
             func one(_ since: Double, _ way: Double) -> Double {
                 let t = max(0, since) * pace
-                return way * sin(2 * .pi * t / InkFill.rockPeriod) * exp(-t / InkFill.rockSettles)
+                return way * sin(2 * .pi * t / FixedChoices.inkRock.period) * exp(-t / FixedChoices.inkRock.settles)
             }
             let way = toPrivate ? 1.0 : -1
             return one(time - start, way) + (rocked.map { one(time - $0, -way) } ?? 0)
         }
     }
 
-    /// The whole of each way. The surface itself crosses the window in about 0.4 s; the rest of a pour is
-    /// the ink clearing. Draining is a touch quicker: nobody waits to leave.
-    static let pour = 0.66
-    static let drain = 0.48
-    /// Shares a second at the start and at the end. In: off at once under the finger, then a clear ease into
-    /// the top. Out: it hangs for a frame or two, falls faster and faster, and runs out.
-    static let pourStarts = 3.2
-    static let pourLeaves = 0.3
-    static let drainStarts = 0.1
-    static let drainLeaves = 3.0
-
     // MARK: Surface
 
-    static let rockPeriod = 0.62
-    static let rockSettles = 0.26
-
-    /// What of the look is on, for the stills that compare its steps.
+    /// Black lacquer, lit only at its surface.
     struct Look: Equatable, Sendable {
-        /// The one main wave's height at its highest, midway, in points.
-        var wave: Double = 9
-        /// A longer, lower one that is never noticed: only that no two crests are alike.
-        var second: Double = 4
-        /// The light along the crest, the shade it casts, the soft highlight under the crest, and
-        /// the far edge behind it.
-        var rim: Float = 0.5
-        var shade: Float = 0.24
-        var highlight: Float = 0.06
-        var back: Float = 0
+        var wave = FixedChoices.inkWave
+        var second = FixedChoices.inkSecondWave
+        /// The light along the crest, the shade it casts, and the soft highlight under the crest.
+        var rim = Float(FixedChoices.inkLight.rim)
+        var shade = Float(FixedChoices.inkLight.shade)
+        var highlight = Float(FixedChoices.inkLight.highlight)
     }
 
     /// The main wave's length: longer in a wide window, so it shows a few waves and no pattern.
-    static func length(in width: CGFloat) -> Double { 320 * min(1.45, max(1, 1 + (Double(width) - 402) / 1100)) }
-    /// The rock's strength. It has settled by a third at its first turn: one side then stands about 26 points
-    /// over the other on a phone, 36 in a wide window.
-    static func lean(in width: CGFloat) -> Double { min(31, max(22, 22 + (Double(width) - 402) / 60)) }
+    static func length(in width: CGFloat) -> Double { within(FixedChoices.inkWaveLength, 320 + (Double(width) - 402) * 0.29) }
+    static func lean(in width: CGFloat) -> Double { within(FixedChoices.inkLean, 22 + (Double(width) - 402) / 60) }
+    private static func within(_ range: ClosedRange<Double>, _ value: Double) -> Double { min(max(value, range.lowerBound), range.upperBound) }
 
     /// How high the waves are with the surface at `level`: nearly flat at the foot of the window, highest
     /// about the middle, calm again toward the top.
@@ -153,23 +134,30 @@ nonisolated enum InkFill {
         return up < 0.5 ? 0.12 + 0.88 * smooth(up * 2) : 0.35 + 0.65 * smooth((1 - up) * 2)
     }
 
+    /// How much of the light and the shade is there with the surface at `level`: they come with the pour and go
+    /// as it settles, so nothing of them is left to vanish at the end.
+    static func lit(at level: CGFloat, of height: CGFloat) -> Double {
+        let up = Double(min(max(1 - level / height, 0), 1))
+        return min(1, 0.3 + up * 2.8, 0.25 + (1 - up) * 2.5)
+    }
+
     /// The surface at `share` and `time`, ready for the shader. `mirrored`: right to left, the rock only.
     static func uniforms(
         _ move: Move, at time: Double, look: Look, size: CGSize, scale: CGFloat, mirrored: Bool, colors: Colors
     ) -> InkFillUniforms {
         let share = min(max(move.share(at: time), 0), 1), path = Path(height: size.height)
-        let swell = swell(at: path.level(CGFloat(share)), of: size.height)
+        let level = path.level(CGFloat(share))
+        let swell = swell(at: level, of: size.height), lit = Float(lit(at: level, of: size.height))
         let lean = move.rock(at: time) * lean(in: size.width) * (mirrored ? -1 : 1)
         let length = length(in: size.width)
         // They travel with the surface's own way, so they slow as it settles and go back as it does.
         return InkFillUniforms(
             view: SIMD4(Float(size.width), Float(Band.above), Float(scale), Float(Band.height)),
-            wave: SIMD4(Float(look.wave * swell), Float(2 * .pi / length), Float(2 * .pi * (0.62 * share + 0.1)), Float(lean)),
-            second: SIMD4(Float(look.second * swell), Float(2 * .pi / (length * 1.73)), Float(2 * .pi * (0.35 * share + 0.3)), look.back),
-            light: SIMD4(look.rim, look.shade, look.highlight, 0),
+            wave: SIMD4(Float(look.wave * swell), Float(2 * .pi / length), Float(2 * .pi * (FixedChoices.inkTravel.main * share + 0.1)), Float(lean)),
+            second: SIMD4(Float(look.second * swell), Float(2 * .pi / (length * 1.73)), Float(2 * .pi * (FixedChoices.inkTravel.second * share + 0.3)), 0),
+            light: SIMD4(look.rim, look.shade, look.highlight, 0) * lit,
             ink: SIMD4(colors.ink, 1),
-            lit: SIMD4(colors.light, 1),
-            far: SIMD4(colors.far, 1)
+            lit: SIMD4(colors.light, 1)
         )
     }
 
@@ -183,6 +171,5 @@ nonisolated enum InkFill {
     struct Colors: Equatable, Sendable {
         var ink: SIMD3<Float>
         var light: SIMD3<Float>
-        var far: SIMD3<Float>
     }
 }

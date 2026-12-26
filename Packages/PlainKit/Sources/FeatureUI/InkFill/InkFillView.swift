@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import BrowserCore
 import DesignSystem
 import Metal
 import QuartzCore
@@ -22,6 +23,7 @@ public final class InkFillView: UIView {
     private var path: InkFill.Path
     private var move: InkFill.Move
     private var renderer: InkFillRenderer?
+    var rendererForTests: InkFillRenderer? { renderer }
     /// The picture's window, and what moves with the surface: the ink and the band.
     private let clip = UIView()
     private let carried = CALayer()
@@ -68,7 +70,7 @@ public final class InkFillView: UIView {
         layer.addSublayer(carried)
         let renderer = InkFillRenderer(
             kit: kit, height: bounds.height, scale: scale,
-            colors: InkFill.Colors(ink: Self.rgb(ink), light: Self.rgb(Palette.coalInk), far: Self.rgb(Palette.coalLifted)),
+            colors: InkFill.Colors(ink: Self.rgb(ink), light: Self.rgb(Palette.coalInk)),
             look: InkFill.Look(), mirrored: mirrored, move: move
         )
         let band = renderer.layer
@@ -93,7 +95,7 @@ public final class InkFillView: UIView {
     public func play(toPrivate: Bool, picture: UIView?, finished: @escaping () -> Void) -> Bool {
         let now = CACurrentMediaTime(), isFirst = move.start == 0
         let from = isFirst ? move.from : min(max(move.share(at: now), 0), 1)
-        let speed = isFirst ? (toPrivate ? InkFill.pourStarts : -InkFill.drainStarts) : move.speed(at: now)
+        let speed = isFirst ? (toPrivate ? FixedChoices.inkPourSpeeds.starts : -FixedChoices.inkDrainSpeeds.starts) : move.speed(at: now)
         run += 1
         self.picture?.removeFromSuperview()
         self.picture = nil
@@ -191,14 +193,15 @@ public final class InkFillView: UIView {
         // Leaving, the picture is ink at once; a change turned back clears it as fast.
         let shade = isFirst ? 0 : CGFloat(veil.presentation()?.opacity ?? veil.opacity)
         // With no picture there is only ink, from the first frame.
-        func ramp(_ from: CGFloat, _ to: CGFloat) -> [CGFloat] {
+        func ramp(_ from: CGFloat, _ to: CGFloat, over time: Double) -> [CGFloat] {
             if picture == nil { return Array(repeating: to, count: 97) }
-            return (0...96).map { from + (to - from) * min(1, CGFloat(Double($0) / 96 * duration / 0.08 * move.pace)) }
+            return (0...96).map { from + (to - from) * min(1, CGFloat(Double($0) / 96 * duration / time * move.pace)) }
         }
         veil.opacity = toPrivate ? 0 : 1
-        animate(veil, "opacity", ramp(shade, toPrivate ? 0 : 1))
+        animate(veil, "opacity", ramp(shade, toPrivate ? 0 : 1, over: 0.08))
         let dries = shares.map { path.body($0) }
-        let wets = isFirst && !toPrivate ? ramp(0, 1) : Array(repeating: 1, count: dries.count)
+        // Quicker, so no line shows where the band ends.
+        let wets = isFirst && !toPrivate ? ramp(0, 1, over: 0.03) : Array(repeating: 1, count: dries.count)
         body.opacity = Float(dries.last ?? 1)
         animate(body, "opacity", zip(dries, wets).map { $0 * $1 })
         CATransaction.commit()

@@ -180,6 +180,36 @@ public enum FixedChoices {
     /// many times a day.
     public static let inkHapticSettle = 0.3
 
+    // MARK: Private's ink, seen (docs/decisions.md, "Private pours in as ink")
+
+    /// The whole pour in seconds. The surface crosses the window in about 0.4 s of it, the rest is the ink
+    /// clearing to the page, so it reads as poured and is over before the next thing done.
+    public static let inkPour = 0.66
+    /// The whole drain: a touch quicker, nobody waits to leave.
+    public static let inkDrain = 0.48
+    /// The surface's speed as a pour starts and ends, in whole ways a second: off at once under the finger,
+    /// then a clear ease into the top.
+    public static let inkPourSpeeds = (starts: 3.2, ends: 0.3)
+    /// A drain's: it hangs for a frame or two, falls faster and faster, and runs out.
+    public static let inkDrainSpeeds = (starts: 0.1, ends: 3.0)
+    /// The main wave at its highest, midway up, in points: higher reads as choppy water, lower as a wipe.
+    public static let inkWave = 9.0
+    /// A longer, lower one that is never noticed: only that no two crests are alike.
+    public static let inkSecondWave = 4.0
+    /// The main wave's length in points on a phone, and at most in a wide window: a wide one shows more
+    /// waves, never a pattern and never one stretched swell.
+    public static let inkWaveLength = 320.0 ... 464.0
+    /// How many of its own lengths each wave travels sideways in one change; it slows as the surface does.
+    public static let inkTravel = (main: 0.62, second: 0.35)
+    /// The rock's strength in points at the sides, a phone's and a wide window's. It has settled by a third at
+    /// its first turn: one side then leads by about 26 points on a phone and 36 in a wide window.
+    public static let inkLean = 22.0 ... 31.0
+    /// The rock's period and how fast it settles, in seconds: once through level, then level.
+    public static let inkRock = (period: 0.62, settles: 0.26)
+    /// The light on the ink, as shares of full: the rim along the crest, the shade on the page over it, the
+    /// highlight under the crest. A still that reads as water, chrome or plastic has too much of them.
+    public static let inkLight = (rim: 0.5, shade: 0.24, highlight: 0.06)
+
     // MARK: Frameless's fold, felt
 
     /// Turned back within this share of the way, nothing is felt: nothing was seen to turn.

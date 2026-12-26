@@ -425,7 +425,7 @@ struct ModeFillTests {
             browser.dropModeCrossfades()
             #expect(felt.cancelled >= 1)
             let before = felt.ticks.count
-            try await Task.sleep(for: .seconds(InkFill.pour)) // the time its last tap would have come in
+            try await Task.sleep(for: .seconds(FixedChoices.inkPour)) // the time its last tap would have come in
             #expect(felt.ticks.count == before)
         }
     }

@@ -46,7 +46,7 @@ nonisolated final class InkFillKit: @unchecked Sendable {
         guard let target = device.makeTexture(descriptor: d), let cb = queue.makeCommandBuffer() else { return }
         let move = InkFill.Move(from: 0.5, toPrivate: true, velocity: 0, start: 0)
         let grey = SIMD3<Float>(repeating: 0.5)
-        encode(InkFill.uniforms(move, at: 0, look: .init(), size: CGSize(width: 16, height: 16), scale: 1, mirrored: false, colors: .init(ink: grey, light: grey, far: grey)),
+        encode(InkFill.uniforms(move, at: 0, look: .init(), size: CGSize(width: 16, height: 16), scale: 1, mirrored: false, colors: .init(ink: grey, light: grey)),
                into: target, with: cb)
         cb.commit()
         cb.waitUntilCompleted()

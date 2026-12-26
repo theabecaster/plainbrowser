@@ -299,6 +299,8 @@ final class PrivateStatusBarTests: XCTestCase {
             pause(2)
             leave.tap()
             pause(5)
+            app.closeSearchSheet()
+            pause(4)
         }
         func launched(_ path: String) -> XCUIApplication {
             let app = XCUIApplication.introSeen()
@@ -316,7 +318,9 @@ final class PrivateStatusBarTests: XCTestCase {
         pause(2)
         item.tap()
         pause(6)
-        leave(app)
+        // The last private tab closes: back on the page.
+        app.pickInTabsMenu("menu.closeTab")
+        pause(5)
         app.pickInTabsMenu("menu.newTab")
         pause(4)
         app.closeSearchSheet()

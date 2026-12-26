@@ -192,21 +192,28 @@ extension BrowserViewController {
 
     // MARK: The clock
 
-    /// The clock turns once, whole, as the surface passes it.
+    /// The clock turns once at most, whole, as the surface passes it. What it turns to is said outright: the
+    /// system reads the color behind the clock and would follow the ink itself, there and back.
     private func turnClock(with ink: InkFillView) {
         // Not over the switcher: its ground says it, and the system follows.
         guard !isShowingGallery else { return }
-        let toPrivate = ink.toPrivate
+        let toPrivate = ink.toPrivate, isInBand = duo.topGeometry != nil
         modeFillUI.holdsClock = true
-        let middle: CGFloat = if duo.topGeometry != nil {
+        let middle: CGFloat = if isInBand {
             ink.convert(CGPoint(x: 0, y: duo.top.band.bounds.midY), from: duo.top.band).y
         } else {
             view.safeAreaInsets.top / 2
         }
-        if duo.topGeometry != nil, modeFillUI.clockStyle == nil {
-            // Said outright from the first frame, as it already looks: a clock still on the system's
-            // own choice (private entered under the lock) faded out and in at the band's step.
-            setClock(bandClock(inPrivate: !toPrivate))
+        if modeFillUI.clockStyle == nil {
+            if isInBand {
+                // As it already looks: a clock still on the system's own choice (private entered under the
+                // lock) faded out and in at the band's step.
+                setClock(bandClock(inPrivate: !toPrivate))
+            } else if !toPrivate {
+                // The private start screen's is light until the surface passes. Over a page nobody knows
+                // which it is, and the ink is behind it at once: the new one's from the first frame.
+                setClock(tabsUI.prefersLightStatusBar ? .lightContent : clockAfterChange())
+            }
         }
         let generation = modeFillUI.generation
         guard let time = ink.time(passing: middle) else { return settleModeClock() }
@@ -222,8 +229,18 @@ extension BrowserViewController {
         modeFillUI.holdsClock = false
         // In one step with what is behind it: a fade took it off the screen on the way.
         updateStatusBarForStart()
-        guard duo.topGeometry != nil else { return setClock(nil) }
-        setClock(bandClock(inPrivate: showsPrivateMode))
+        setClock(duo.topGeometry == nil ? clockAfterChange() : bandClock(inPrivate: showsPrivateMode))
+    }
+
+    /// The clock that reads on the live screen, off the wide band; nil beside a bar of its own, which the
+    /// system reads.
+    private func clockAfterChange() -> UIStatusBarStyle? {
+        guard !usesVerticalBar else { return nil }
+        if !tabsUI.start.isHidden { return bandClock(inPrivate: tabsUI.start.isPrivate) }
+        let ground = currentTab.flatMap { session.pool.webView(for: $0) }?.underPageBackgroundColor ?? Palette.background
+        var white: CGFloat = 0
+        guard ground.resolvedColor(with: traitCollection).getWhite(&white, alpha: nil) else { return nil }
+        return white < 0.5 ? .lightContent : .darkContent
     }
 
     /// The clock on the wide screen's band.

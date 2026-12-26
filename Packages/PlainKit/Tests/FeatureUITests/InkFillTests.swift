@@ -144,8 +144,7 @@ import UIKit
         window.layoutIfNeeded()
         CATransaction.flush()
         #expect(starts == (toPrivate ? 1 : 0))
-        try await Task.sleep(for: .milliseconds(150))
-        #expect(ink.veilForTests > 0.99, "whole ink")
+        try await Self.wait { ink.veilForTests > 0.99 } // whole ink
         let start = ink.start, share = ink.shareOnScreen
         if !toPrivate { #expect(ink.time(passing: 100).map { ink.start + $0 > CACurrentMediaTime() + 10 } ?? true, "its surface stands") }
         ink.screenIsReady()
@@ -153,7 +152,8 @@ import UIKit
         #expect(starts == 1)
         if toPrivate { #expect(ink.start == start && ink.shareOnScreen >= share) } else { #expect(abs(ink.start - CACurrentMediaTime()) < 0.1) }
         // It goes on from there, to its own end.
-        try await Task.sleep(for: .milliseconds(100))
+        let there = CACurrentMediaTime()
+        try await Self.wait { ink.superview == nil || CACurrentMediaTime() - there > 0.1 }
         #expect(ink.superview === window)
         try await Self.wait { ink.superview == nil }
         #expect(CACurrentMediaTime() - (toPrivate ? start : ink.start) > 0.3)

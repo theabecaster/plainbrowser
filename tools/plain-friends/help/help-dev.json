@@ -16377,6 +16377,18 @@
      "text": "Private is now black paper, with its mark and buttons in white. It was deep green."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "private-tabs",
+     "text": "Private now pours in like black ink and drains away when you leave."
+    }
+   ]
   }
  ]
 }

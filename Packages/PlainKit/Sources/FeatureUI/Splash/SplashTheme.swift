@@ -63,7 +63,7 @@ nonisolated struct SplashTheme: Equatable, Sendable {
     var sun: [SplashColor]
     var glow: Double
 
-    static let curlStops: [CGFloat] = [0, 0.18, 0.6, 1]
+    static let curlStops = MarkGeometry.foldStops
 
     /// A dark (ink) ring, as Paper's, rather than cream paper: it needs a light edge on dark ground.
     var hasInkRing: Bool { paper[1].luminance < 0.2 }

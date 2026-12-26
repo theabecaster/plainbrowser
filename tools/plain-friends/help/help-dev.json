@@ -16432,6 +16432,11 @@
      "kind": "Changed",
      "article": "private-tabs",
      "text": "Private now pours in like black ink and drains away when you leave."
+    },
+    {
+     "kind": "Fixed",
+     "article": "first-launch-intro",
+     "text": "The first page now opens evenly from behind the logo."
     }
    ]
   }

@@ -21764,25 +21764,21 @@ new one comes, before it used to be a continuous thing."
   (`LaunchSplash.leads(into:)`, `IntroViewController.takeMark`). From then on the mark is the intro's own
   `StemMarkView`. It wears the splash's two pictures as one, which fade off it as it moves: its own shadow is
   softer.
-- **The icon's paper opens** (`IntroSheetView`, `IntroSheetOpening`): a round hole with a lit edge and a
-  shadow on the paper below grows from under the mark's ring until it has left the screen, 0.62 s, slowly at
-  first. That is the dive's hole seen from outside, and the paper itself never changes color. It is a circle
-  with the intro's paper in it, not a mask, so the render server moves it alone.
+- **The icon's paper opens** (`IntroSheetView`, `IntroSheetOpening`): a round hole grows from behind the
+  mark until it has left the screen, 0.62 s, faster and faster. That is the dive's hole seen from outside, and
+  the paper itself never changes color. It is a circle with the intro's paper in it, not a mask, so the render
+  server moves it alone. How it comes out and its shadow: "First run: what opens behind the logo".
 - **One movement.** 0.16 s after the paper starts to open, the dawn opens out of the mark and the mark goes
   straight to its place on the first page. The other version let the mark stop in the middle, as it did when
   it was written there: it grew, waited and shrank, and on the open Duo it ran out of the hole on its way to
   the left column. The first words come about 1.4 s sooner than before.
-- **Nothing sticks out of the fold.** The ring is cut off at the crease. A hole (and the dawn) that
-  started small enough to be covered whole showed at that corner alone for five frames, like a scrap. Both
-  start at the ring's edge, so they come out all round at once, and at the corner within two frames.
 - **Whoever drew the fold.** On a truly fresh install the renderer is late, and Core Animation turns the
   corner. The mark goes on there too: that is the first run most people have.
 - **Felt.** Crackle, burst, settle and fold as on every start. Then six taps, closer and
   stronger, the last as the hole passes the screen's farthest edge. No landing tap:
   nothing lands. The music starts as the paper opens.
 - **When the mark is written as before**, on empty paper: no splash, a splash that was missed, a
-  touch before the intro has the mark, a window that changed its size before the paper opened, and
-  Reduce Motion (a fade). A window that changes while the paper opens loses the icon's paper at once
+  touch before the intro has the mark, and a window that changed its size before the paper opened. A window that changes while the paper opens loses the icon's paper at once
   and keeps the mark. The what's-new screen comes after an ordinary dive and has no mark.
 - **A touch in the last two frames before the opening.** The intro takes the mark 33 ms before the paper
   opens. A touch in that time ends the splash, and the paper opens at once, up to two frames early: the
@@ -22079,3 +22075,36 @@ circle does weird shape shifts, the shadows don't make sense, the fold looks wei
   splash may not get longer); waiting for the shaders on a fresh install (the first frame would be late).
 - Tests: `SplashFoldTests`, `SplashFoldFrameTests` (drawn off screen on a Mac), and frame strips from
   `PLAIN_FOLD_FILM=<folder> swift test --filter SplashFilm`.
+
+## First run: what opens behind the logo (owner, 2026-12-26, logo-fold-2)
+
+Owner, after the fold was one sheet: "there might be more details I missed so look at it for yourself and
+fix please." Filmed on the iPhone 17 in light and dark, the closed Duo and an iPad, the steps after the fold
+had these faults:
+
+- **The opening is a perfect circle from its first frame to its last.** It used to start at the ring's edge,
+  so it showed first in the folded corner, and it stood on the stem for several frames as if it cut it. Now it
+  starts hidden whole behind the mark: a circle between the ring's edge and the crease, its centre 39 canvas
+  units toward the stem. The centre glides to the ring's while the circle grows, at most a tenth as fast as
+  the edge, so nobody sees it move. The edge is past the stem's foot in 0.08 s
+  (`FixedChoices.introSheetClearsMark`). Rejected: an opening in the mark's own shape that turns into a
+  circle, which is the shape shift the owner complained about.
+- **Its shadow follows the one light** at the top left: it falls down and right, changes evenly round the
+  circle, and is never wider than 0.8 of the new paper that shows round the ring. A shadow of 14 pt in a band
+  of 5 pt had filled it as a patchy gray rim. The white line on the edge is gone.
+- **The dawn comes out of the mark's own window** (`DawnOpening`): a band all round the ring, centred on
+  the window and going with it, and only then on to its place on the page. It grew from the ring's circle
+  toward the page's rectangle in a straight line, so blue slivers stood out at one side of the mark.
+- **One sun while the picture is small.** The window in the mark has a sun. The page's own comes up only once
+  the picture is about one and a half times the ring, both ways.
+- **One mark under Reduce Motion.** The intro takes the still mark there too, and the paper under it fades.
+  Then the mark fades out where it was and in at its place on the page, one after the other in one crossfade's
+  time. Both crossfades had shown two marks at once.
+- **The grain stays on the paper through Core Animation's dive,** with the field's hole cut out of it. It used
+  to fade as the dive began, and the paper went flat.
+- **The start screen's mark has the icon's fold.** `MarkView` (start screen, blank tab card, gallery, the
+  private mark) had a crease and a shadow of its own: the flap was too narrow and its shadow fell to the wrong
+  side. The crease, the flap, its color stops and its shadows are now in `MarkGeometry`, which the splash, the
+  intro and the start screen all read.
+- **Unchanged:** the times (0.62 s, 0.16 s, 0.85 s), the order, the sound and the taps' rule. Nothing new runs
+  before the first frame.

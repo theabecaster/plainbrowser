@@ -40,6 +40,10 @@ public final class MarkView: UIView {
     private var hasEye = false
     private let fold = CAGradientLayer()
     private let foldMask = CAShapeLayer()
+    /// The fold's contact shadow, on the paper alone (`MarkGeometry.foldShadows`).
+    private let foldShade = CALayer()
+    private let foldShadeMask = CAShapeLayer()
+    private let foldShadows = MarkGeometry.foldShadows.map { _ in CALayer() }
     private let spinGesture = UIPanGestureRecognizer()
     private var laidOutSize: CGSize = .zero
     /// The ring's center in this view, the spin's pivot.
@@ -77,13 +81,19 @@ public final class MarkView: UIView {
         atmosphere.fillColor = UIColor.clear.cgColor
         atmosphere.strokeColor = Palette.Mark.atmosphere.cgColor
         fold.colors = Palette.Mark.fold.map(\.cgColor)
+        fold.locations = MarkGeometry.foldStops.map { NSNumber(value: Double($0)) }
         fold.mask = foldMask
-        fold.shadowColor = Palette.Mark.shadow.cgColor
+        foldShade.mask = foldShadeMask
+        for layer in foldShadows {
+            layer.shadowColor = Palette.Mark.foldShade.cgColor
+            foldShade.addSublayer(layer)
+        }
 
         dawn.mask = dawnMask
         for layer in [sky, haze, sun, planet, atmosphere] { dawn.addSublayer(layer) }
         spinner.layer.addSublayer(dawn)
         spinner.layer.addSublayer(paper)
+        spinner.layer.addSublayer(foldShade)
         spinner.layer.addSublayer(fold)
 
         spinGesture.addTarget(self, action: #selector(spun(_:)))
@@ -141,42 +151,32 @@ public final class MarkView: UIView {
             byRoundingCorners: [.bottomLeft, .bottomRight], cornerRadii: CGSize(width: 10 * unit, height: 10 * unit)
         ).cgPath
         let band = ring.subtracting(hole).union(stem)
-        // The crease runs across the band's top-right, about 45 degrees.
-        let creaseA = p(318, -40), creaseB = p(640, 282)
-        let beyond = CGMutablePath()
-        beyond.move(to: creaseA)
-        beyond.addLine(to: creaseB)
-        beyond.addLine(to: p(900, 282))
-        beyond.addLine(to: p(900, -300))
-        beyond.addLine(to: p(318, -300))
-        beyond.closeSubpath()
-        let cut = band.subtracting(beyond)
-        let flapShape = band.intersection(beyond)
+        // The corner past the crease is folded over: the icon's own fold (`MarkGeometry`).
+        let cut = band.subtracting(MarkGeometry.beyondCrease(center: center, unit: unit))
         paper.path = cut
         paper.shadowPath = cut
 
         // The flap is the folded-over paper: the removed corner mirrored across the crease.
-        let dx = creaseB.x - creaseA.x, dy = creaseB.y - creaseA.y
-        let length = max(1, hypot(dx, dy))
-        let ux = dx / length, uy = dy / length
-        let reflect = CGAffineTransform(
-            a: ux * ux - uy * uy, b: 2 * ux * uy, c: 2 * ux * uy, d: uy * uy - ux * ux, tx: 0, ty: 0
-        )
-        var transform = CGAffineTransform(translationX: -creaseA.x, y: -creaseA.y)
-            .concatenating(reflect)
-            .concatenating(CGAffineTransform(translationX: creaseA.x, y: creaseA.y))
-        let flap = flapShape.copy(using: &transform) ?? flapShape
+        let flap = MarkGeometry.polygon(MarkGeometry.flap(center: center, unit: unit))
         let flapBox = flap.boundingBoxOfPath
         fold.frame = flapBox
         var toFold = CGAffineTransform(translationX: -flapBox.minX, y: -flapBox.minY)
         foldMask.path = flap.copy(using: &toFold)
         // The coral runs from the crease out to the free edge.
-        fold.startPoint = CGPoint(x: 1, y: 0)
-        fold.endPoint = CGPoint(x: 0, y: 1)
-        fold.shadowPath = foldMask.path
-        fold.shadowOpacity = 0.25
-        fold.shadowRadius = 4 * unit
-        fold.shadowOffset = CGSize(width: -2 * unit, height: 3 * unit)
+        func inFlap(_ q: CGPoint) -> CGPoint { CGPoint(x: (q.x - flapBox.minX) / flapBox.width, y: (q.y - flapBox.minY) / flapBox.height) }
+        fold.startPoint = inFlap(MarkGeometry.creasePoint(center: center, unit: unit))
+        fold.endPoint = inFlap(MarkGeometry.freeEdge(center: center, unit: unit))
+        // Its shadow, down and right from the light at the top left. None in the window: the dawn is far behind the ring.
+        foldShade.frame = CGRect(origin: .zero, size: size)
+        foldShadeMask.frame = foldShade.bounds
+        foldShadeMask.path = cut
+        for (layer, shadow) in zip(foldShadows, MarkGeometry.foldShadows) {
+            layer.frame = foldShade.bounds
+            layer.shadowPath = flap
+            layer.shadowOffset = CGSize(width: shadow.dx * unit, height: shadow.dy * unit)
+            layer.shadowRadius = shadow.deviation * unit
+            layer.shadowOpacity = Float(shadow.opacity)
+        }
 
         // The dawn inside the ring.
         let disc = CGRect(x: center.x - inner, y: center.y - inner, width: inner * 2, height: inner * 2)
@@ -347,13 +347,13 @@ extension MarkView {
     var reliefTracks: [StartRelief.Track] {
         if isPrivate {
             return [
-                .color(fold, rank: 1), .color(paper, rank: 0.85), .color(eye.lid, rank: 0.75), .color(eye.lashes, rank: 0.7),
+                .color(fold, rank: 1), .color(foldShade, rank: 1), .color(paper, rank: 0.85), .color(eye.lid, rank: 0.75), .color(eye.lashes, rank: 0.7),
                 .color(eye.ground, rank: 0.58),
                 StartRelief.Track(layer: paper, path: "shadowOpacity", full: Double(paper.shadowOpacity)) { $0.settled },
             ]
         }
         return [
-            .color(fold, rank: 1), .color(paper, rank: 0.85), .color(planet, rank: 0.75), .color(atmosphere, rank: 0.75),
+            .color(fold, rank: 1), .color(foldShade, rank: 1), .color(paper, rank: 0.85), .color(planet, rank: 0.75), .color(atmosphere, rank: 0.75),
             .color(sun, rank: 0.68), .color(haze, rank: 0.6), .color(sky, rank: 0.58),
             StartRelief.Track(layer: paper, path: "shadowOpacity", full: Double(paper.shadowOpacity)) { $0.settled },
         ]

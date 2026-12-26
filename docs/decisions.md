@@ -21099,6 +21099,10 @@ came out." Supersedes "Private folds"; there is no switch between the two.
   the held pictures of the bars are gone. The keyboard, a sheet and a menu on their way out are other windows
   or containers, over the ink. Where search opens with the change, the start screen shows only its ground
   until the ink is gone: its mark on the way into the paper ghosted through.
+- **It starts before the tap's work.** A change of mode takes the main thread some 60 ms. The picture is taken
+  first and the ink goes to the screen with it (`InkFillView.play(holds:)`), before anything of the new mode is
+  made. A pour rises over it with whole ink below its surface; a drain's picture darkens, and its surface waits at
+  the top. Then the new screen is there (`screenIsReady`), and the same motion goes on.
 - **Who draws what.** The surface and its light are one Metal pass over a band of 114 points
   (`InkFillRenderer`); the picture's edge, the ink under it and the band itself hang on one set of Core
   Animation keyframes (`InkFillView`). Metal content reaches the screen a frame off UIKit's, so nothing

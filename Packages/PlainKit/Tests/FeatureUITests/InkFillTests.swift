@@ -126,6 +126,35 @@ import UIKit
             + (layer.sublayers ?? []).reduce(0) { $0 + fastAnimations(in: $1) }
     }
 
+    /// Started before the new mode is under it: a pour rises with nothing seen below its surface, a drain's
+    /// surface waits over the window's top. The screen's coming starts nothing anew.
+    @Test(arguments: [true, false]) func nothingShowsUnderItUntilTheScreenIsThere(toPrivate: Bool) async throws {
+        Motion.debugPlaysPaper = true
+        defer { Motion.debugPlaysPaper = nil }
+        InkFillView.warm(now: true)
+        try await Self.wait { InkFillView.isReady }
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = UIViewController()
+        window.isHidden = false
+        defer { window.isHidden = true }
+        let ink = try #require(InkFillView(frame: window.bounds, toPrivate: toPrivate, scale: 3, mirrored: false))
+        window.addSubview(ink)
+        var starts = 0
+        ink.play(toPrivate: toPrivate, picture: UIView(), holds: true, started: { starts += 1 }, finished: {})
+        window.layoutIfNeeded()
+        CATransaction.flush()
+        #expect(starts == (toPrivate ? 1 : 0))
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(ink.veilForTests > 0.99, "whole ink")
+        let start = ink.start, share = ink.shareOnScreen
+        if !toPrivate { #expect(ink.time(passing: 100).map { ink.start + $0 > CACurrentMediaTime() + 10 } ?? true, "its surface stands") }
+        ink.screenIsReady()
+        window.layoutIfNeeded()
+        #expect(starts == 1)
+        if toPrivate { #expect(ink.start == start && ink.shareOnScreen >= share) } else { #expect(abs(ink.start - CACurrentMediaTime()) < 0.1) }
+        try await Self.wait { ink.superview == nil }
+    }
+
     @Test func aHundredChangesLeaveNothing() async throws {
         Motion.debugPlaysPaper = true
         defer { Motion.debugPlaysPaper = nil }

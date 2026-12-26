@@ -44,6 +44,8 @@ public final class InkFillView: UIView {
     private(set) var ground: UIView?
     /// What of the window the picture's window covers, as it moves (tests).
     var coverForTests: CGRect { clip.layer.presentation()?.frame ?? clip.frame }
+    /// How much of the ink over the whole of what lies below the surface is there (tests).
+    var veilForTests: Float { veil.presentation()?.opacity ?? veil.opacity }
     /// Bumped by every change, so an earlier one's end does nothing.
     private var run = 0
 

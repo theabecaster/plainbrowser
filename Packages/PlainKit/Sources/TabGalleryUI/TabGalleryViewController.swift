@@ -971,7 +971,7 @@ public final class TabGalleryViewController: UIViewController {
     /// Private or regular tabs from the switch: that list, which opens on its selected tab, comes as the
     /// ink pours over the window or drains (`pourList`), or in a crossfade. The side already shown does
     /// nothing.
-    private func showPrivate(_ isPrivate: Bool) {
+    func showPrivate(_ isPrivate: Bool) {
         guard isPrivate != dataSource.isShowingPrivateTabs else { return }
         Signposts.signposter.emitEvent(Signposts.privateMode, "\(isPrivate ? "on" : "off")")
         toast.hide(animated: true)

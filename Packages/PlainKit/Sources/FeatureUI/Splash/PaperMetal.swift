@@ -8,7 +8,7 @@ nonisolated enum PaperMetal {
     static let lightSource = PaperLight.source
 }
 
-#if canImport(UIKit)
+#if canImport(Metal)
 import Metal
 import QuartzCore
 

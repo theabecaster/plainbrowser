@@ -443,8 +443,13 @@ extension BrowserViewController {
         else { return openInAppNotice() }
         let held = InAppNoticeHeld(messages: messages, model: model, conversation: id, from: card.frame, isPrivate: showsPrivateContent)
         // A link or a post leaves the held chat for the page, as it does from Messages.
-        messages.onOpenLink = { [weak self, weak held] url in held?.close { self?.messagesOpenLink(url, cause: .user) } }
-        messages.onOpenPost = { [weak self, weak held] post in held?.close { self?.messagesOpenLink(post.card.url, cause: .user) } }
+        let open: (URL) -> Void = { [weak self, weak held] url in
+            guard let self else { return }
+            let ticket = self.sidePaneUI.ticket()
+            held?.close { self.messagesOpenLink(url, cause: .late(ticket, door: "inAppNotice.link")) }
+        }
+        messages.onOpenLink = open
+        messages.onOpenPost = { open($0.card.url) }
         held.onOpen = { [weak self] in
             self?.inAppNoticeUI.hooks?.open(notice, self?.view.window?.windowScene?.session.persistentIdentifier)
         }

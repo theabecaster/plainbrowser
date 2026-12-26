@@ -189,6 +189,10 @@ struct LineHoldTests {
         try await waitUntilAsync("the page done growing") {
             try await harness.evaluate("grown", in: tab) as? Bool == true
         }
+        try await waitUntilAsync("the page's end, where it scrolled itself") {
+            let left = try await harness.evaluate("document.documentElement.scrollHeight - innerHeight - scrollY", in: tab) as? Double
+            return abs(try #require(left)) <= 2
+        }
         let moves = try #require(try await webView.callAsyncJavaScript("return plainMoves", contentWorld: UserScripts.world) as? [Double])
         let ticks = try #require(try await harness.evaluate("ticks", in: tab) as? Int)
         let last = try #require(moves.last, "the hold moved the page")
@@ -198,10 +202,6 @@ struct LineHoldTests {
         #expect(ticks > 5)
         #expect(last < 2000, "the hold still moved the page \(last) ms after the resize")
         #expect(up < 2000, "the scroll view still went back \(up) ms after the resize")
-        try await waitUntilAsync("the page's end, where it scrolled itself") {
-            let left = try await harness.evaluate("document.documentElement.scrollHeight - innerHeight - scrollY", in: tab) as? Double
-            return abs(try #require(left)) <= 2
-        }
         // A move of Plain's this late is seen: the limit above can fail.
         let late = try await webView.callAsyncJavaScript("scrollTo(0, scrollY); return plainMoves.at(-1)", contentWorld: UserScripts.world) as? Double
         #expect(try #require(late) > 2000)

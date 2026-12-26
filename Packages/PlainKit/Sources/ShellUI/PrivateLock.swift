@@ -86,8 +86,11 @@ public final class PrivateLock {
 
     /// Whether the lock is on for this person, as the last window has just left private: the device
     /// can ask, and nothing private plays. True too when no private page is left to lock.
-    var closesOnLeaving: Bool {
-        guard showing.isEmpty else { return false }
+    var closesOnLeaving: Bool { closes(leaving: nil) }
+
+    /// The same, asked while `window` still shows private and is about to leave it.
+    func closes(leaving window: AnyObject?) -> Bool {
+        guard showing.subtracting(window.map { [ObjectIdentifier($0)] } ?? []).isEmpty else { return false }
         if FixedChoices.privateLockWaitsForMedia, privateMediaPlays() { return false }
         // One question to the system, at the tap; which biometry there is does not matter here.
         return !owner.lacksPasscode()

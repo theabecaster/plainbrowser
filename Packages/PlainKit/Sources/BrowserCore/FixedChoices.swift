@@ -191,9 +191,6 @@ public enum FixedChoices {
     public static let inkThins = 0.18
     /// The whole drain: a touch quicker, nobody waits to leave.
     public static let inkDrain = 0.48
-    /// The ink starts this long after the tap's work is on its way to the screen, two frames at 120 Hz: its
-    /// first steps were the ones a busy tap lost.
-    public static let inkStartsAfter = 1.0 / 60
     /// The surface's speed as a pour starts and ends, in whole ways a second: off at once under the finger,
     /// then a clear ease into the top.
     public static let inkPourSpeeds = (starts: 3.2, ends: 0.3)

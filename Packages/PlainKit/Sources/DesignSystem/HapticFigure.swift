@@ -80,8 +80,15 @@ public final class HapticFigurePlayer {
         recorder?(figure)
         #endif
         prepare(figure.taps.map(\.style), in: view)
+        // One that is due is felt now: the rest of the caller's turn may be long.
+        let ahead = figure.taps.drop { tap in
+            guard tap.time <= 0, abs(CACurrentMediaTime() - begin) <= Self.latest else { return false }
+            Haptic.playFigure(tap, in: view)
+            return true
+        }
+        guard !ahead.isEmpty else { return }
         playing = Task { [weak self, weak view] in
-            for tap in figure.taps {
+            for tap in ahead {
                 let due = begin + tap.time
                 try? await Task.sleep(for: .seconds(max(0, due - CACurrentMediaTime())), tolerance: .zero)
                 guard !Task.isCancelled, self != nil else { return }

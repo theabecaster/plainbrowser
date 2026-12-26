@@ -330,7 +330,10 @@ struct ModeFillTests {
             browser.show(toPrivate ? regular : hidden)
             await Self.rest(browser)
             browser.show(toPrivate ? hidden : regular)
-            let ink = try #require(browser.modeFillUI.ink)
+            let ink = try #require(browser.modeFillUI.ink), window = try #require(browser.view.window)
+            window.layoutIfNeeded() // on its way
+            weak var renderer = ink.rendererForTests
+            #expect(Self.fastRequests(in: window.layer) > 0 && renderer != nil)
             switch ending {
             case .leavesTheFront: browser.privateSceneWillResignActive()
             case .switcher: browser.presentGallery(source: "test")
@@ -344,6 +347,8 @@ struct ModeFillTests {
                 #expect(!Self.hasTransition(browser.view.layer))
             }
             #expect(browser.modeFillUI.ink == nil && ink.superview == nil && Self.inks(in: browser) == 0)
+            #expect(Self.fastRequests(in: window.layer) == 0, "nothing asks for 120 Hz any more")
+            try await Self.wait { renderer == nil } // its thread and link with it
             #expect(browser.pill.isPrivateTint == toPrivate && !browser.modeFillUI.holdsClock)
             #expect(!browser.modeFillUI.picturesPrivate)
             #expect(browser.modeFillUI.clockStyle == (toPrivate ? .lightContent : nil), "the band's clock is the mode's")
@@ -647,6 +652,12 @@ struct ModeFillTests {
 
     private static func inks(in browser: BrowserViewController) -> Int {
         browser.view.window?.subviews.count { $0 is InkFillView } ?? 0
+    }
+
+    /// Animations that hold the display at 120 Hz.
+    private static func fastRequests(in layer: CALayer) -> Int {
+        (layer.animationKeys() ?? []).count { (layer.animation(forKey: $0)?.preferredFrameRateRange.minimum ?? 0) >= 120 }
+            + (layer.sublayers ?? []).reduce(0) { $0 + fastRequests(in: $1) }
     }
 
     /// The pictures of a screen the ink holds.

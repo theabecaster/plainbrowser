@@ -30,8 +30,10 @@ final class ModeFillUIState {
 
 /// The screen a change of mode leaves.
 enum ModeCover {
-    /// The whole window, for the ink.
+    /// The whole window, for ink that is on its way already and turns round.
     case window(UIView)
+    /// The ink has it, and has started.
+    case ink
     /// The page area, in the browser's view already, for the crossfade.
     case page(UIView)
 }
@@ -56,7 +58,7 @@ extension BrowserViewController {
         if let picture = inkPicture(in: window) {
             // Before anything of the new mode asks for its own.
             modeFillUI.holdsClock = true
-            return .window(picture)
+            return startInk(picture, toPrivate: !showsPrivateMode) ? .ink : .window(picture)
         }
         endModeFill()
         guard let cover = panes.view.snapshotView(afterScreenUpdates: false) else { return nil }
@@ -112,6 +114,26 @@ extension BrowserViewController {
         return presented.isDescendant(of: part)
     }
 
+    /// The ink is on the screen before the tap's work, which takes some 60 ms: a pour rises, a drain's picture
+    /// darkens. Nothing under it is seen until `showUnderInk`. False: ink is on its way, and turns round with
+    /// the new screen.
+    private func startInk(_ picture: UIView, toPrivate: Bool) -> Bool {
+        guard modeFillUI.ink?.superview == nil else { return false }
+        let locks = !toPrivate && privateLock.closes(leaving: self)
+        pour(picture: locks ? nil : picture, toPrivate: toPrivate, holds: true)
+        CATransaction.flush()
+        return true
+    }
+
+    /// The new mode is there. `locks`: nothing of the page left is in a picture.
+    private func showUnderInk(toPrivate: Bool, locks: Bool) {
+        // Taken off since: the change is over.
+        guard let ink = modeFillUI.ink, !isUnderPrivateShield else { return endModeFill() }
+        holdClock(toPrivate: toPrivate)
+        ink.screenIsReady(ground: toPrivate ? pageGround() : nil, keepsPicture: !locks)
+        if toPrivate { turnClock(with: ink) }
+    }
+
     // MARK: The change
 
     /// The new mode is on screen under `cover`.
@@ -124,6 +146,7 @@ extension BrowserViewController {
         switch cover {
         case let .page(page): crossfadeMode(from: locks ? privateGround(for: page) : page)
         case let .window(picture): pour(picture: locks ? nil : picture, toPrivate: showsPrivateMode)
+        case .ink: showUnderInk(toPrivate: showsPrivateMode, locks: locks)
         }
     }
 
@@ -134,15 +157,17 @@ extension BrowserViewController {
         defer { modeFillUI.fills = false }
         modeFillUI.generation += 1
         modeFillUI.fieldFollows = false
+        let starts = startInk(picture, toPrivate: toPrivate)
         UIView.performWithoutAnimation(change)
         let locks = !toPrivate && privateLock.closesOnLeaving
         modeFillUI.picturesPrivate = !toPrivate && !locks
-        pour(picture: locks ? nil : picture, toPrivate: toPrivate)
+        if starts { showUnderInk(toPrivate: toPrivate, locks: locks) } else { pour(picture: locks ? nil : picture, toPrivate: toPrivate) }
         return true
     }
 
     /// The ink over the window, from its foot or from where it stands.
-    private func pour(picture: UIView?, toPrivate: Bool) {
+    /// `holds`: the new mode is not under it yet (`startInk`).
+    private func pour(picture: UIView?, toPrivate: Bool, holds: Bool = false) {
         guard !isUnderPrivateShield, let window = view.window else { return endModeFill() }
         modeFillUI.haptics.cancel()
         let ink: InkFillView
@@ -160,13 +185,14 @@ extension BrowserViewController {
             modeFillUI.ink = ink
             modeFillUI.interval = Signposts.signposter.beginInterval(Signposts.privateModeSwitch, "\(toPrivate ? "in" : "out", privacy: .public)")
         }
-        holdClock(toPrivate: toPrivate)
+        if !holds { holdClock(toPrivate: toPrivate) }
         // A key command is felt nowhere, and is over when the motion starts.
         let isFelt = !Haptic.isSuppressed
-        let plays = ink.play(toPrivate: toPrivate, picture: picture, ground: toPrivate ? pageGround() : nil, started: { [weak self, weak ink] in
+        let plays = ink.play(toPrivate: toPrivate, picture: picture, ground: toPrivate && !holds ? pageGround() : nil, holds: holds, started: { [weak self, weak ink] in
             guard let self, let ink, modeFillUI.ink === ink else { return }
             if isFelt { modeFillUI.haptics.play(with: ink, in: view) }
-            turnClock(with: ink)
+            // Which color it turns to is known with the new screen.
+            if !holds || !toPrivate { turnClock(with: ink) }
         }, finished: { [weak self, weak ink] in
             guard let self, let ink, modeFillUI.ink === ink else { return }
             endModeFill()

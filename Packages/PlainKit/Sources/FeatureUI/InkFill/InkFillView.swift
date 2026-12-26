@@ -27,6 +27,10 @@ public final class InkFillView: UIView {
     /// The one the screen shows.
     private var onScreen: InkFill.Move?
     private var isWaiting = false
+    /// Started before the new mode is on the screen under it (`screenIsReady`), which is hidden whole until then.
+    private var holds = false
+    /// Media time it was there; only of a change that held.
+    private var ready: CFTimeInterval?
     private var renderer: InkFillRenderer?
     var rendererForTests: InkFillRenderer? { renderer }
     /// The picture's window, and what moves with the surface: the ink and the band.
@@ -101,11 +105,13 @@ public final class InkFillView: UIView {
     /// is committed: everything a tap does comes before that, and none of it is taken from the way.
     /// `ground`: over the page a pour comes to, in its place already.
     /// `finished` runs when the change is over and the view gone.
+    /// `holds`: the new mode is still to be put under it, which takes a tap some 60 ms. A pour starts now, all
+    /// ink below its surface; a drain's picture darkens now, and its surface waits (`screenIsReady`).
     ///
     /// Returns false where nothing is left to move: turned back before anything was drawn.
     @discardableResult
     public func play(
-        toPrivate: Bool, picture: UIView?, ground: UIView? = nil, started: @escaping () -> Void = {}, finished: @escaping () -> Void
+        toPrivate: Bool, picture: UIView?, ground: UIView? = nil, holds: Bool = false, started: @escaping () -> Void = {}, finished: @escaping () -> Void
     ) -> Bool {
         self.picture?.removeFromSuperview()
         self.picture = nil
@@ -119,6 +125,8 @@ public final class InkFillView: UIView {
             return leave()
         }
         run += 1
+        self.holds = holds && onScreen == nil
+        ready = nil
         self.toPrivate = toPrivate
         self.started = started
         self.finished = finished
@@ -136,6 +144,28 @@ public final class InkFillView: UIView {
         isWaiting = true
         setNeedsLayout()
         return true
+    }
+
+    /// The new mode is on the screen under a change that `holds`. `keepsPicture`: false where the screen left
+    /// may not be shown after all.
+    public func screenIsReady(ground: UIView? = nil, keepsPicture: Bool = true) {
+        guard holds, superview != nil else { return }
+        holds = false
+        self.ground = ground
+        if !keepsPicture {
+            picture?.removeFromSuperview()
+            picture = nil
+        }
+        // Not drawn yet: it starts as any other.
+        guard !isWaiting else { return }
+        ready = CACurrentMediaTime()
+        if toPrivate {
+            pose(isFirst: false)
+        } else {
+            onScreen = nil
+            isWaiting = true
+            setNeedsLayout()
+        }
     }
 
     /// Nothing of the surface is in the window: before its first frame, or as good as over.
@@ -167,13 +197,16 @@ public final class InkFillView: UIView {
         super.layoutSubviews()
         guard isWaiting, window != nil else { return }
         isWaiting = false
-        let isFirst = onScreen == nil
-        // A moment ahead: what the tap still has to do falls before the first step is seen.
-        move = next(at: CACurrentMediaTime() + (isFirst ? FixedChoices.inkStartsAfter : 0))
+        let isFirst = onScreen == nil && ready == nil
+        move = next(at: CACurrentMediaTime())
+        // Its surface stands over the window's top until the screen under it is the new one.
+        let stands = holds && !toPrivate
+        if stands { move.start += 60 }
         renderer?.set(move)
-        pose(isFirst: isFirst)
+        if stands { darken() } else { pose(isFirst: isFirst) }
         onScreen = move
         if isFirst { renderer?.start() }
+        guard !stands else { return }
         let started = started
         self.started = nil
         started?()
@@ -208,6 +241,33 @@ public final class InkFillView: UIView {
     private var fills: TimeInterval { move.time(passing: path.fills) ?? 0 }
 
     // MARK: Keyframes
+
+    /// The time a picture takes to be ink.
+    private static let darkens = 0.08
+
+    /// A drain that holds: the picture, whole, turns to ink.
+    private func darken() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let top = path.level(path.drains)
+        clip.frame = bounds
+        picture?.frame = clip.bounds
+        carried.position = CGPoint(x: 0, y: top)
+        // All of it at once: the band, which stands whole at the window's top already, waits.
+        veil.frame.origin.y = -top
+        renderer?.layer.opacity = 0
+        for part in [veil, body] {
+            part.opacity = 1
+            guard picture != nil else { continue }
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 0
+            fade.toValue = 1
+            fade.duration = Self.darkens / move.pace
+            fade.preferredFrameRateRange = InkFillRenderer.frameRates
+            part.add(fade, forKey: "ink.opacity")
+        }
+        CATransaction.commit()
+    }
 
     private func pose(isFirst: Bool) {
         let duration = duration, seam = InkFill.Band.seam - InkFill.Band.above
@@ -246,6 +306,8 @@ public final class InkFillView: UIView {
             picture.layer.position = CGPoint(x: 0, y: -(tops.last ?? 0))
             animate(picture.layer, "position.y", tops.map { -$0 })
         }
+        veil.frame.origin.y = seam
+        renderer?.layer.opacity = 1
         carried.position = CGPoint(x: 0, y: levels.last ?? 0)
         animate(carried, "position.y", levels)
         // Leaving, the picture is ink at once; a change turned back clears it as fast.
@@ -256,7 +318,18 @@ public final class InkFillView: UIView {
             return (0...96).map { from + (to - from) * min(1, CGFloat(Double($0) / 96 * duration / time * move.pace)) }
         }
         veil.opacity = toPrivate ? 0 : 1
-        animate(veil, "opacity", ramp(shade, toPrivate ? 0 : 1, over: 0.08))
+        let veils: [CGFloat] = if toPrivate, holds || ready != nil {
+            // Ink over the mode left, until the new one is under it.
+            (0...96).map { step in
+                guard let ready else { return 1 }
+                let since = move.start + duration * Double(step) / 96 - ready
+                return CGFloat(1 - min(max(since * move.pace / Self.darkens, 0), 1))
+            }
+        } else {
+            // What a drain that held has left of it.
+            ramp(shade, toPrivate ? 0 : 1, over: ready == nil ? Self.darkens : Self.darkens * max(0.01, Double(1 - shade)))
+        }
+        animate(veil, "opacity", veils)
         /// From 1 to 0 over `time`, once the window is full.
         func thins(over time: Double) -> [CGFloat] {
             let fills = fills

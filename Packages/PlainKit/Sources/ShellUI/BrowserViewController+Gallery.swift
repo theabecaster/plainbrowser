@@ -536,6 +536,11 @@ extension BrowserViewController: GalleryHost {
         tabsUI.galleryTransition = nil
         running?.cancel()
         tabsUI.gallery?.dropCardsTurn()
+        // Ink between its two sides ends with the switcher.
+        if modeFillUI.ink != nil {
+            endModeFill()
+            forgetModeChange()
+        }
     }
 
     /// Fades the gallery out with no zoom (a new tab, the last tab closed).

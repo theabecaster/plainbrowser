@@ -333,6 +333,35 @@ struct ModeFillTests {
         }
     }
 
+    /// Where nothing pours and leaving locks private, the lists change at once: no card in a fade.
+    @Test func theSwitcherFadesNoLockedCards() async throws {
+        try await Self.withHost(locks: true) { browser, _, hidden in
+            browser.show(hidden)
+            await Self.rest(browser)
+            browser.presentGallery(source: "test")
+            let gallery = try #require(browser.tabsUI.gallery), tabs = try #require(browser.tabsUI.galleryTabs)
+            try await Self.wait { browser.isShowingGallery && browser.tabsUI.galleryTransition == nil }
+            Motion.debugPlaysPaper = false
+            gallery.showPrivate(false)
+            #expect(!tabs.isShowingPrivateTabs && browser.modeFillUI.ink == nil)
+            #expect(!Self.hasTransition(gallery.view.layer))
+        }
+    }
+
+    /// The switcher left while its sides still change: the ink and its picture go with it.
+    @Test func theSwitchersInkEndsWithIt() async throws {
+        try await Self.withHost { browser, regular, _ in
+            browser.show(regular)
+            await Self.rest(browser)
+            browser.presentGallery(source: "test")
+            try await Self.wait { browser.isShowingGallery && browser.tabsUI.galleryTransition == nil }
+            try #require(browser.tabsUI.gallery).showPrivate(true)
+            try #require(browser.modeFillUI.ink != nil)
+            browser.dismissGalleryFading()
+            #expect(browser.modeFillUI.ink == nil && Self.inks(in: browser) == 0)
+        }
+    }
+
     enum Ending: CaseIterable { case leavesTheFront, switcher, resize, locked, sheet }
 
     /// It goes at once with its picture, and the bars are the new mode's.

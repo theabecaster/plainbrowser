@@ -105,9 +105,10 @@ import UIKit
         var isGone: Bool { view == nil && renderer == nil && layer == nil && picture == nil }
     }
 
-    private static func wait(until condition: () -> Bool) async throws {
+    private static func wait(until condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async throws {
         // The interval of a bounded poll: the render thread and server report no end of their own.
         for _ in 0..<1000 where !condition() { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(condition(), "the wait ran out", sourceLocation: sourceLocation)
     }
 
     private static func footprint() -> Int {
@@ -146,7 +147,7 @@ import UIKit
         #expect(starts == (toPrivate ? 1 : 0))
         try await Self.wait { ink.veilForTests > 0.99 } // whole ink
         let start = ink.start, share = ink.shareOnScreen
-        if !toPrivate { #expect(ink.time(passing: 100).map { ink.start + $0 > CACurrentMediaTime() + 10 } ?? true, "its surface stands") }
+        if !toPrivate { #expect(try #require(ink.time(passing: 100)) > CACurrentMediaTime() + 10, "its surface stands") }
         ink.screenIsReady()
         window.layoutIfNeeded()
         #expect(starts == 1)

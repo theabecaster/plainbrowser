@@ -273,9 +273,11 @@ public final class TabGalleryViewController: UIViewController {
         dropCardsTurn()
         // Leaving the window stops a departing card's update link; finish any running close
         // flight now so the card retires to the pool and `gallery.cardClose` ends.
-        for entry in Array(departing.values) {
-            entry.card.finishFlight()
-        }
+        finishClosing()
+    }
+
+    private func finishClosing() {
+        for entry in Array(departing.values) { entry.card.finishFlight() }
     }
 
     /// Gets a kept gallery ready to show again (or a new one ready ahead of time): the current
@@ -1003,6 +1005,8 @@ public final class TabGalleryViewController: UIViewController {
         dropCardsTurn()
         // Between private and regular the ground changes too: the whole window pours, or the screen fades.
         guard isShowingPrivate == dataSource.isShowingPrivateTabs else {
+            // A card on its way out belongs to the side left.
+            finishClosing()
             if dataSource.pourList(toPrivate: dataSource.isShowingPrivateTabs, { applyList() }) { return true }
             Motion.crossfade(view, changes: { [weak self] in self?.applyList() })
             return false
@@ -1014,6 +1018,7 @@ public final class TabGalleryViewController: UIViewController {
 
     /// The last card of one side went and the other side takes the screen (`galleryLastTabClosed`).
     public func turnSide() {
+        finishClosing()
         if !dataSource.pourList(toPrivate: dataSource.isShowingPrivateTabs, { reloadTabs(animated: false) }) { reloadTabs(animated: false) }
     }
 

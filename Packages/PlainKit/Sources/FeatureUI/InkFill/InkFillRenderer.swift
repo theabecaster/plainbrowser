@@ -16,7 +16,8 @@ nonisolated final class InkFillKit: @unchecked Sendable {
     let queue: MTLCommandQueue
     let surface: MTLRenderPipelineState
 
-    init(cacheDirectory: URL?) throws {
+    /// `mayDraw`: asked before the one draw here; no GPU work in the background.
+    init(cacheDirectory: URL?, mayDraw: () -> Bool = { true }) throws {
         guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else {
             throw SplashError(description: "no Metal device")
         }
@@ -34,7 +35,7 @@ nonisolated final class InkFillKit: @unchecked Sendable {
         d.colorAttachments[0].pixelFormat = .bgra8Unorm
         let (state, hit) = try SplashPipelineCache.makePipeline(device: device, descriptor: d, archive: archive)
         surface = state
-        warmUp()
+        if mayDraw() { warmUp() }
         if !hit, let url { SplashPipelineCache.saveAsync(device: device, descriptors: [d], url: url, kind: "ink") }
     }
 
@@ -68,7 +69,7 @@ nonisolated final class InkFillKit: @unchecked Sendable {
 
     // MARK: Shared
 
-    private struct Shared { var kit: InkFillKit?; var isBuilding = false; var isWatching = false }
+    private struct Shared { var kit: InkFillKit?; var isBuilding = false; var isWatching = false; var isAway = false; var warnings = 0 }
     /// Held only to look and to put it there, never while it is built: the main thread looks too.
     private static let shared = Mutex(Shared())
     static let logger = Logger(subsystem: "dev.abrahamgonzalez.plainbrowser", category: "ink")
@@ -77,27 +78,32 @@ nonisolated final class InkFillKit: @unchecked Sendable {
 
     /// Builds it off the main thread where it is not there. Cheap to repeat.
     static func warm(_ qos: DispatchQoS.QoSClass) {
-        let (builds, watches) = shared.withLock { shared in
-            let builds = shared.kit == nil && !shared.isBuilding, watches = !shared.isWatching
+        let (builds, watches, warnings) = shared.withLock { shared in
+            let builds = shared.kit == nil && !shared.isBuilding && !shared.isAway, watches = !shared.isWatching
             if builds { shared.isBuilding = true }
             shared.isWatching = true
-            return (builds, watches)
+            return (builds, watches, shared.warnings)
         }
         if watches {
             // Off the front it holds nothing, and it is there again before the first tap back.
-            for name in [UIApplication.didReceiveMemoryWarningNotification, UIApplication.didEnterBackgroundNotification] {
-                NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { _ in shared.withLock { $0.kit = nil } }
+            NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: nil) { _ in
+                shared.withLock { ($0.kit, $0.warnings) = (nil, $0.warnings + 1) }
+            }
+            NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: nil) { _ in
+                shared.withLock { ($0.kit, $0.isAway) = (nil, true) }
             }
             NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: nil) { _ in
+                shared.withLock { $0.isAway = false }
                 warm(.utility)
             }
         }
         guard builds else { return }
         DispatchQueue.global(qos: qos).async {
             let begun = CACurrentMediaTime()
-            let kit = try? InkFillKit(cacheDirectory: SplashDiskCache.directory())
+            let kit = try? InkFillKit(cacheDirectory: SplashDiskCache.directory(), mayDraw: { !shared.withLock { $0.isAway } })
             shared.withLock {
-                $0.kit = kit
+                // Not for an app that has left meanwhile, nor over a warning.
+                if !$0.isAway, $0.warnings == warnings { $0.kit = kit }
                 $0.isBuilding = false
             }
             logger.debug("ink kit: ready \(kit != nil, privacy: .public) in \((CACurrentMediaTime() - begun) * 1000, format: .fixed(precision: 1), privacy: .public) ms")

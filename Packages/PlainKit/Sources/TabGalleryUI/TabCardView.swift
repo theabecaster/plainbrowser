@@ -617,6 +617,8 @@ final class TabCardView: UIView {
     /// Finishes an active close flight at once when the card leaves the window and its update link
     /// stops firing.
     func finishFlight() {
+        // Reduce Motion's fade: gone now, and its own end retires the card.
+        if isLeaving { layer.removeAnimation(forKey: "opacity") }
         drag.finishFlight()
     }
 

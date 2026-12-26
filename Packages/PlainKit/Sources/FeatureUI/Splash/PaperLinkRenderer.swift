@@ -33,6 +33,8 @@ nonisolated class PaperLinkRenderer: NSObject, CAMetalDisplayLinkDelegate, @unch
     private let frameRates: CAFrameRateRange
     private let recorded = Mutex(Record())
     private let wanted = Atomic(true)
+    /// Held to stop, and to send a frame off: none is sent after `stop`.
+    private let sending = Mutex(())
     private let loop = Mutex<CFRunLoop?>(nil)
     private var lastCommit: MTLCommandBuffer?
 
@@ -73,7 +75,7 @@ nonisolated class PaperLinkRenderer: NSObject, CAMetalDisplayLinkDelegate, @unch
     /// No new frame starts from here on. Returns at once: a frame being worked out ends on its own thread,
     /// into a layer its caller has taken off the screen.
     func stop() {
-        wanted.store(false, ordering: .relaxed)
+        sending.withLock { _ in wanted.store(false, ordering: .relaxed) }
         loop.withLock { loop in
             guard let loop else { return }
             CFRunLoopPerformBlock(loop, CFRunLoopMode.defaultMode.rawValue) { CFRunLoopStop(loop) }
@@ -107,7 +109,6 @@ nonisolated class PaperLinkRenderer: NSObject, CAMetalDisplayLinkDelegate, @unch
         guard wanted.load(ordering: .relaxed) else { return }
         let begun = CACurrentMediaTime(), time = update.targetPresentationTimestamp
         guard let cb = queue.makeCommandBuffer(), draw(into: update.drawable.texture, at: time, with: cb) else { return }
-        cb.present(update.drawable)
         cb.addCompletedHandler { [weak self] cb in
             let gpu = cb.gpuEndTime - cb.gpuStartTime
             self?.recorded.withLock {
@@ -115,7 +116,13 @@ nonisolated class PaperLinkRenderer: NSObject, CAMetalDisplayLinkDelegate, @unch
                 $0.gpuSum += gpu
             }
         }
-        cb.commit()
+        let isSent = sending.withLock { _ in
+            guard wanted.load(ordering: .relaxed) else { return false }
+            cb.present(update.drawable)
+            cb.commit()
+            return true
+        }
+        guard isSent else { return }
         lastCommit = cb
         let spent = CACurrentMediaTime() - begun, frame = link.preferredFrameRateRange.preferred.map { 1 / Double($0) } ?? 1 / 60
         recorded.withLock { r in

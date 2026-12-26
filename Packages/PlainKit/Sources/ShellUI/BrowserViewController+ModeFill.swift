@@ -153,7 +153,13 @@ extension BrowserViewController {
     /// The switcher turns to its other side: `change` puts the other list on screen, under the ink. False:
     /// nothing pours, nothing was changed, and the caller fades.
     func galleryPours(toPrivate: Bool, _ change: () -> Void) -> Bool {
-        guard isShowingGallery, !isUnderPrivateShield, let window = view.window, let picture = inkPicture(in: window) else { return false }
+        guard isShowingGallery, !isUnderPrivateShield, let window = view.window, let picture = inkPicture(in: window) else {
+            // Leaving locks private: its cards go with the tap, in no crossfade either.
+            guard !toPrivate, privateLock.closesOnLeaving else { return false }
+            UIView.performWithoutAnimation(change)
+            Haptic.selection.play(in: view)
+            return true
+        }
         defer { modeFillUI.fills = false }
         modeFillUI.generation += 1
         modeFillUI.fieldFollows = false

@@ -592,6 +592,9 @@ public final class IntroViewController: UIViewController {
         dawn.open(DawnOpening(from: StemMarkView.ring(in: from), to: StemMarkView.ring(in: to), target: target))
     }
 
+    /// Reduce Motion: the mark still fades out at its old place, and no layout moves it meanwhile.
+    private var markLeaves = false
+
     private func moveMark(to place: MarkPlace) {
         guard place != markPlace else { return }
         markPlace = place
@@ -612,7 +615,9 @@ public final class IntroViewController: UIViewController {
         if Motion.prefersCrossfade, !mark.isHidden {
             // One mark at a time: it goes where it was, then comes at its place. A crossfade of the view showed both.
             let half = Motion.crossfadeDuration / 2
+            markLeaves = true
             UIView.animate(withDuration: half, delay: 0, options: [.curveEaseIn]) { self.mark.alpha = 0 } completion: { _ in
+                self.markLeaves = false
                 guard self.markPlace == place else { return }
                 self.layoutMark()
                 UIView.animate(withDuration: half, delay: 0, options: [.curveEaseOut]) { self.mark.alpha = 1 }
@@ -640,7 +645,7 @@ public final class IntroViewController: UIViewController {
     }
 
     private func layoutMark() {
-        guard let target = markRect(at: markPlace) else { return }
+        guard !markLeaves, let target = markRect(at: markPlace) else { return }
         // Moved by center and scale, so the layers inside never relayout mid-flight.
         let base = CGRect(x: 0, y: 0, width: 220, height: 220)
         if mark.bounds != base { mark.bounds = base }

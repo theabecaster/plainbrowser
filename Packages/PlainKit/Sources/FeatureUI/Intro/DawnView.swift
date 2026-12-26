@@ -74,6 +74,8 @@ final class DawnView: UIView {
         self.scene = scene
         let colors = Self.sky(scene)
         guard let animation, !first else {
+            // Another window while the dawn still opens: that way was measured for the old one.
+            stopOpening()
             UIView.performWithoutAnimation { layout(scene) }
             CATransaction.begin()
             CATransaction.setDisableActions(true)
@@ -118,7 +120,7 @@ final class DawnView: UIView {
             a.duration = DawnOpening.duration
             a.isAdditive = true
             a.preferredFrameRateRange = StemMarkView.frameRate
-            layer.add(a, forKey: "open " + key)
+            layer.add(a, forKey: Self.openingKey + key)
         }
         func move(_ view: UIView, _ part: (Parts) -> CGRect) {
             let last = part(end)
@@ -146,6 +148,14 @@ final class DawnView: UIView {
         sky.gradient.colors = Self.sky(target)
         sky.gradient.add(colors, forKey: "colors")
         CATransaction.commit()
+    }
+
+    private static let openingKey = "open "
+
+    private func stopOpening() {
+        for view in [opening, sky, glow, sun, planet, rim] {
+            for key in view.layer.animationKeys() ?? [] where key.hasPrefix(Self.openingKey) { view.layer.removeAnimation(forKey: key) }
+        }
     }
 
     /// Where everything lies in one scene.

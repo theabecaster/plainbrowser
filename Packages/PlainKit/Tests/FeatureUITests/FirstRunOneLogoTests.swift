@@ -84,18 +84,28 @@ private extension Collection where Element: Comparable {
     /// The dawn comes out as a band all round the mark's window, stays round it while it is small, and
     /// shows no second sun until it is clearly larger than the mark.
     @Test @MainActor func theDawnComesOutOfTheMarksWindow() {
-        let target = DawnView.Scene(frame: CGRect(x: 12, y: 64, width: 378, height: 311), cornerRadius: 30, rise: 0.12)
-        let opening = DawnOpening(from: (CGPoint(x: 201, y: 434), 76), to: (CGPoint(x: 201, y: 354), 46), target: target)
-        for step in 0...100 {
-            let s = CGFloat(step) / 100, (scene, sun) = opening.moment(at: s), f = scene.frame
-            let ring = (x: CGFloat(201), y: 434 - 80 * s, radius: 76 - 30 * s)
-            let bands = [ring.x - ring.radius - f.minX, f.maxX - ring.x - ring.radius, ring.y - ring.radius - f.minY, f.maxY - ring.y - ring.radius]
-            if s <= 0.22 { #expect(bands.max()! - bands.min()! < 8 && bands.min()! > 0, "even all round at \(s): \(bands)") }
-            if s <= 0.5 { #expect(bands.min()! > 0, "nothing of it at one side alone at \(s)") }
-            if sun > 0 { #expect(f.width > 3 * ring.radius && f.height > 3 * ring.radius, "a second sun in a small picture at \(s)") }
+        // The areas inside the safe area of an iPhone 17, an SE, a phone on its side and the closed Duo; and a wide iPad.
+        let phones = [CGRect(x: 0, y: 62, width: 402, height: 778), CGRect(x: 0, y: 20, width: 375, height: 647),
+                      CGRect(x: 62, y: 0, width: 750, height: 382), CGRect(x: 0, y: 30, width: 466, height: 600)]
+        let windows: [(CGRect, IntroLayout.Mode)] = phones.map { ($0, .phone) }
+            + [(CGRect(x: 0, y: 24, width: 1194, height: 800), .wide(words: 640...1130, picture: 60...560))]
+        for (safe, mode) in windows {
+            let target = IntroLayout.scene(.promise, safe: safe, mode: mode)
+            let from = (center: CGPoint(x: safe.midX, y: safe.midY), radius: CGFloat(76))
+            let to = StemMarkView.ring(in: IntroLayout.promiseMark(safe: safe, mode: mode))
+            let opening = DawnOpening(from: from, to: to, target: target)
+            for step in 0...100 {
+                let s = CGFloat(step) / 100, (scene, sun) = opening.moment(at: s), f = scene.frame
+                let x = from.center.x + (to.center.x - from.center.x) * s, y = from.center.y + (to.center.y - from.center.y) * s
+                let radius = from.radius + (to.radius - from.radius) * s
+                let left = x - radius - f.minX, right = f.maxX - x - radius, top = y - radius - f.minY, bottom = f.maxY - y - radius
+                if s <= 0.22 { #expect(abs(left - right) < 0.01 && abs(top - bottom) < 0.01, "centred on the window at \(s) in \(safe)") }
+                if s <= 0.5 { #expect(min(left, right, top, bottom) > 0, "all round the ring at \(s) in \(safe)") }
+                if sun > 0 { #expect(min(f.width, f.height) / 2 > 1.45 * radius, "a second sun in a small picture at \(s) in \(safe)") }
+            }
+            let moments = opening.moments()
+            #expect(moments.last?.scene == target && moments.last?.sun == 1)
         }
-        let moments = opening.moments()
-        #expect(moments.last?.scene == target && moments.last?.sun == 1)
     }
 
     private static let size = CGSize(width: 402, height: 874)

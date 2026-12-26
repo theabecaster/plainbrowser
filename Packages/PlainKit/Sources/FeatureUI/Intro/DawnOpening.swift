@@ -24,6 +24,14 @@ struct DawnOpening {
     private static func smooth(_ x: CGFloat) -> CGFloat { CGFloat(SplashTimeline.smooth(Double(x))) }
     private static func mix(_ a: CGFloat, _ b: CGFloat, _ s: CGFloat) -> CGFloat { a + (b - a) * s }
 
+    /// When the page's own sun starts to come up: once the picture is one and a half times the ring both ways,
+    /// and never before the mark is well on its way. A low window (a phone on its side) gets there later.
+    private var sunrise: CGFloat {
+        let side = min(target.frame.width, target.frame.height) / 2, start = from.radius * (1 + Self.band)
+        let gains = side - start - 1.5 * (to.radius - from.radius)
+        return gains > 0 ? min(max((1.5 * from.radius - start) / gains, 0.42), 0.7) : 0.7
+    }
+
     /// The dawn when the mark is `s` of its way along.
     func moment(at s: CGFloat) -> Moment {
         let mix = Self.mix, start = from.radius * (1 + Self.band)
@@ -37,7 +45,7 @@ struct DawnOpening {
         // The mark's own horizon, seen past the ring, goes over into the page's.
         scene.horizon = mix((1 + StemGeometry.horizon) / 2, target.horizon, s)
         scene.rise = mix(-0.6, target.rise, Self.smooth((s - 0.35) / 0.65))
-        return (scene, Self.smooth((s - 0.42) / 0.3))
+        return (scene, Self.smooth((s - sunrise) / 0.3))
     }
 
     /// The moments, evenly spaced over `duration`: the spring's way there, the last one the page's own scene.

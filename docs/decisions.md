@@ -21994,11 +21994,11 @@ had these faults:
 - **Its shadow follows the one light** at the top left: it falls down and right, changes evenly round the
   circle, and is never wider than 0.8 of the new paper that shows round the ring. A shadow of 14 pt in a band
   of 5 pt had filled it as a patchy gray rim. The white line on the edge is gone.
-- **The dawn comes out of the mark's own window** (`DawnOpening`): an even band all round the ring, centred on
+- **The dawn comes out of the mark's own window** (`DawnOpening`): a band all round the ring, centred on
   the window and going with it, and only then on to its place on the page. It grew from the ring's circle
   toward the page's rectangle in a straight line, so blue slivers stood out at one side of the mark.
 - **One sun while the picture is small.** The window in the mark has a sun. The page's own comes up only once
-  the picture is over three times the ring's radius wide and high.
+  the picture is about one and a half times the ring, both ways.
 - **One mark under Reduce Motion.** The intro takes the still mark there too, and the paper under it fades.
   Then the mark fades out where it was and in at its place on the page, one after the other in one crossfade's
   time. Both crossfades had shown two marks at once.

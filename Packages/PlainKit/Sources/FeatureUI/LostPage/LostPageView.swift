@@ -275,7 +275,9 @@ public final class LostPageView: UIView {
     private func layoutLabels() {
         guard let place else { return }
         let middle = place.ceiling + (place.size.height < 500 ? 34 : 48)
-        scoreLabel.frame = CGRect(x: 0, y: middle - 28, width: place.size.width, height: 56)
+        // Only as wide as its figures need: it is drawn anew at every gap, in the middle of a run.
+        let figures = min(place.size.width, 160)
+        scoreLabel.frame = CGRect(x: (place.size.width - figures) / 2, y: middle - 28, width: figures, height: 56)
         let width = max(0, place.size.width - 2 * Spacing.l)
         let height = noteLabel.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
         noteLabel.frame = CGRect(x: Spacing.l, y: scoreLabel.frame.maxY, width: width, height: height)
@@ -324,6 +326,8 @@ public final class LostPageView: UIView {
         }
         showScore()
         layoutLabels()
+        // Made now, not in the frame that passes the first gap.
+        Haptic.selection.prepare(in: self)
         phaseChanged?(.flying)
         setRunning(true)
     }

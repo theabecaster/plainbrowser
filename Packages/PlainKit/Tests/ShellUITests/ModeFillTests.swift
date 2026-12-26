@@ -35,7 +35,9 @@ struct ModeFillTests {
     @Test func thePageWaitsUnderInkUntilTheWindowIsFull() async throws {
         try await Self.withHost { browser, regular, _ in
             let empty = browser.session.tabs.newTab(isPrivate: true)
-            let hidden = browser.session.tabs.newTab(url: URL(string: "https://hidden-page.invalid/other")!, isPrivate: true)
+            // As every way into private opens a page: asked to load before it shows. Without, the tab is empty.
+            let hidden = browser.session.tabs.newTab(isPrivate: true)
+            hidden.load(URL(string: "https://hidden-page.invalid/other")!)
             browser.show(regular)
             await Self.rest(browser)
             browser.show(empty)
@@ -63,6 +65,7 @@ struct ModeFillTests {
             browser.show(browser.session.tabs.newTab(isPrivate: false))
             await Self.rest(browser)
             try #require(!browser.tabsUI.start.isHidden && browser.modeFillUI.ink == nil)
+            hidden.load(URL(string: "https://hidden-page.invalid/private")!)
             browser.show(hidden)
             #expect(try #require(browser.modeFillUI.ink).ground?.superview === browser.panes.view, "\(Self.page(browser))")
         }
@@ -341,15 +344,19 @@ struct ModeFillTests {
 
     /// Where nothing pours and leaving locks private, the lists change at once: no card in a fade.
     @Test func theSwitcherFadesNoLockedCards() async throws {
-        try await Self.withHost(locks: true) { browser, _, hidden in
-            browser.show(hidden)
+        try await Self.withHost(locks: true) { browser, regular, _ in
+            // Over a private page the switcher's regular list leaves nothing: private stays open under it.
+            browser.show(regular)
             await Self.rest(browser)
             browser.presentGallery(source: "test")
             let gallery = try #require(browser.tabsUI.gallery), tabs = try #require(browser.tabsUI.galleryTabs)
             try await Self.wait { browser.isShowingGallery && browser.tabsUI.galleryTransition == nil }
-            // What the switcher faded as it opened is not this change's.
-            await Self.rest(browser)
             Motion.debugPlaysPaper = false
+            gallery.showPrivate(true)
+            try #require(tabs.isShowingPrivateTabs)
+            // The way in may fade; it is not this change's.
+            await Self.rest(browser)
+            gallery.view.layer.removeTransitions()
             gallery.showPrivate(false)
             #expect(!tabs.isShowingPrivateTabs && browser.modeFillUI.ink == nil)
             #expect(Self.transitions(in: gallery.view.layer) == [])

@@ -102,17 +102,7 @@ extension BrowserViewController {
     /// The tab arriving content lands in, on screen, without changing side-pane state. Before the
     /// saved tabs are in, the tab joins them and stays on screen (`EngineTabs.restoreSession`).
     func arrivalTabContent() -> Tab {
-        // Sheets (Settings, History...) and the previous page's questions close so the new page
-        // is what shows. A question closed unanswered gets its safe answer (cancel, deny): its
-        // alert is released, and `PromptAnswer` answers with the fallback.
-        let root = navigationController ?? self
-        // Under the private shield at once: a sheet over the private list never outlives the shield.
-        if isUnderPrivateShield {
-            closeSheetAtOnce()
-        } else if root.presentedViewController != nil {
-            root.dismiss(animated: true)
-        }
-        if isShowingGallery { dismissGalleryFading() }
+        closeWhatCoversAnArrivingPage()
         // A private window stays private: the link opens in a new private tab (owner D11 = B,
         // 2026-11-30; until then the window switched to regular for it). Private before the load,
         // so nothing of it reaches history. The window's fallback takes it when it is on screen
@@ -123,6 +113,20 @@ extension BrowserViewController {
         let tab = tabForArrivingContent(private: isPrivate)
         AppLinkCenter.shared.notePrevious(previous, for: tab)
         return tab
+    }
+
+    /// Sheets (Settings, History...) and the previous page's questions close so the new page is
+    /// what shows, and the switcher with them. A question closed unanswered gets its safe answer
+    /// (cancel, deny): its alert is released, and `PromptAnswer` answers with the fallback.
+    private func closeWhatCoversAnArrivingPage() {
+        let root = navigationController ?? self
+        // Under the private shield at once: a sheet over the private list never outlives the shield.
+        if isUnderPrivateShield {
+            closeSheetAtOnce()
+        } else if root.presentedViewController != nil {
+            root.dismiss(animated: true)
+        }
+        if isShowingGallery { dismissGalleryFading() }
     }
 
     /// An app took the link `tab` was made for before it showed a page: the tab closes with no
@@ -269,7 +273,7 @@ extension BrowserViewController {
             // newer pane choice arrived while iOS answered (M1).
             var openedTab: Tab!
             sidePaneUI.finish(LateWork(ticket: ticket), door: door, content: {
-                if self.isShowingGallery { self.dismissGalleryFading() }
+                self.closeWhatCoversAnArrivingPage()
                 self.endAddressEditing()
                 let previous = self.currentTab
                 // After the tab on screen, in its mode and profile; where the window has no tab of

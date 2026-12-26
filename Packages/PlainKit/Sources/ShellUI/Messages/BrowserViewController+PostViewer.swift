@@ -130,11 +130,11 @@ extension BrowserViewController {
         case .reuseWarm:
             viewer.warmExpiry?.cancel()
             viewer.warmExpiry = nil
-            if let warm = viewer.warmTab, warm.showsPostFrame {
+            if let warm = viewer.warmTab, warm.showsPostFrame, warm.postFrame?.post == content {
                 tab = warm
                 reused = true
             } else {
-                // The person had gone on from the post to a page: the card shows its post.
+                // The person had gone on from the post to another page: the card shows its post.
                 releasePostViewerPage(viewer.warmTab)
                 tab = session.tabs.makeDetachedTab()
             }

@@ -22151,7 +22151,8 @@ closed, needs to be reviewed and fixed properly."
   Facebook post with no video. `PostViewerContent` and the old card-to-tab zoom are gone.
 - **One way out of a chat** (`messagesOpenLink`): a link in text, its card, the chat's gallery and a held
   notice's chat. The app that claims the link gets it first, and then Plain stays as it was, Messages too.
-  Else `openLink(_:from:)` makes one new tab after the tab on screen, in its mode and profile, and shows it.
+  (A held
+  notice's chat is a look at one message: it closes at the tap either way.) Else `openLink(_:from:)` makes one new tab after the tab on screen, in its mode and profile, and shows it.
   With only the window's empty tab, that tab is filled. A second tap while iOS is asked does nothing.
 - **Messages goes away beside the page too.** This replaces the choice of 2026-12-07 to keep the pane and
   narrow it for a link. The pane closes with the page's arrival, as for a link from another app, and keeps

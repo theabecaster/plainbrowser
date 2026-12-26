@@ -9,7 +9,7 @@ import UIKit
 /// (docs/decisions.md, "Frameless: the frame opens").
 ///
 /// Add it once, over the page and under the bars, filling the window. At rest it is hidden and
-/// empty: no layer, no thread, no display link. It takes no touches and never reads the page.
+/// empty: no layer, no thread, no display link, only the paper kept for the next way. It takes no touches and never reads the page.
 ///
 /// One number says where it is, `progress`: 0 the bars, 1 frameless. `move` springs it to an end from
 /// where it is drawn and hands every frame's value to the shell, for the bars; `hold` puts it under a
@@ -31,6 +31,8 @@ public final class FrameFoldView: UIView, PaperFigure {
     private var look: FrameFoldLook?
     private var renderer: FrameFoldRenderer?
     private var warming: Task<Void, Never>?
+    /// `warming` works at a quiet moment's pace.
+    private var warmsAtIdle = false
     private var interval: OSSignpostIntervalState?
     private var movedAt = 0.0
     /// Counts the moves, so a crossfade's end acts only for its own.
@@ -53,22 +55,35 @@ public final class FrameFoldView: UIView, PaperFigure {
     // MARK: Ready
 
     /// The way in or back is near: the paper is made, off the main thread. Cheap to repeat.
-    public func prepare(private isPrivate: Bool) {
+    /// `atIdle`: it is only kept for a way that may come. Made slower, and the same paper asked for in
+    /// earnest meanwhile goes ahead of it.
+    public func prepare(private isPrivate: Bool, atIdle: Bool = false) {
         guard Motion.playsPaper else { return }
-        let look = FrameFoldLook(
-            sheet: isPrivate ? .coal : traitCollection.userInterfaceStyle == .dark ? .night : .day,
-            isFlat: traitCollection.accessibilityContrast == .high || UIAccessibility.isReduceTransparencyEnabled
-        )
-        guard self.look != look || (paper == nil && warming == nil) else { return }
+        let look = look(private: isPrivate)
+        guard self.look != look || paper == nil && (warming == nil || warmsAtIdle && !atIdle) else { return }
         self.look = look
         paper = nil
         warming?.cancel()
+        warmsAtIdle = atIdle
         warming = Task { [weak self] in
-            let paper = await FrameFoldKit.load(look)
+            let paper = await FrameFoldKit.load(look, at: atIdle ? .utility : .userInitiated)
             guard !Task.isCancelled, let self else { return }
             self.paper = paper
             self.warming = nil
+            if paper != nil { TestIsolation.note("framelessPaper.made") }
         }
+    }
+
+    /// A way now would find no paper of this look, made or on its way.
+    public func lacksPaper(private isPrivate: Bool) -> Bool {
+        (paper == nil && warming == nil || look != look(private: isPrivate)) && Motion.playsPaper
+    }
+
+    private func look(private isPrivate: Bool) -> FrameFoldLook {
+        FrameFoldLook(
+            sheet: isPrivate ? .coal : traitCollection.userInterfaceStyle == .dark ? .night : .day,
+            isFlat: traitCollection.accessibilityContrast == .high || UIAccessibility.isReduceTransparencyEnabled
+        )
     }
 
     /// A finger is down on the way back: the renderer and the haptics' engine wake, and
@@ -118,7 +133,7 @@ public final class FrameFoldView: UIView, PaperFigure {
         return move
     }
 
-    /// The push was given up, or the way back is over: what `prepare` made goes (256 KB; the
+    /// Memory is short, or Plain is in the background: what `prepare` made goes (256 KB; the
     /// pipelines stay, as the splash's and the Passport's do).
     public func discard() {
         warming?.cancel()

@@ -138,6 +138,34 @@ import Testing
     nonisolated(unsafe) private static var lastHolder: UInt8 = 0
     private static let day = FrameFoldLook(sheet: .day, isFlat: false)
 
+    /// Kept until the look changes or it is given back, and asked for again without making it twice.
+    @Test func thePaperIsKeptForItsLook() async {
+        let fold = FrameFoldView()
+        guard Motion.playsPaper else { return }
+        #expect(fold.lacksPaper(private: false))
+        fold.prepare(private: false, atIdle: true)
+        #expect(!fold.lacksPaper(private: false), "on its way")
+        await fold.isReady()
+        #expect(fold.isReady && !fold.lacksPaper(private: false))
+        fold.prepare(private: false)
+        #expect(fold.isReady, "the push finds it")
+
+        #expect(fold.lacksPaper(private: true), "private's is another")
+        fold.prepare(private: true, atIdle: true)
+        #expect(!fold.isReady, "never the last look's")
+        // A push meanwhile: its own goes ahead, and either way there is one paper at the end.
+        fold.prepare(private: true)
+        await fold.isReady()
+        #expect(fold.isReady && !fold.lacksPaper(private: true))
+
+        fold.discard()
+        #expect(!fold.isReady && fold.lacksPaper(private: true))
+        fold.prepare(private: true)
+        fold.discard()
+        await fold.isReady()
+        #expect(!fold.isReady, "given back while it was being made")
+    }
+
     /// Ending the paper waits for nobody: its thread cleans up and is the last to hold the renderer.
     @Test(.timeLimit(.minutes(1))) func aStoppedPaperGoesByItself() async throws {
         let paper = try #require(await FrameFoldKit.load(Self.day))

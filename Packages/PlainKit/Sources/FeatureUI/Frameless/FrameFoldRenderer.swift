@@ -140,11 +140,11 @@ nonisolated final class FrameFoldKit: @unchecked Sendable {
     private static let shared = Mutex<FrameFoldKit?>(nil)
     static let logger = Logger(subsystem: "dev.abrahamgonzalez.plainbrowser", category: "frameless")
 
-    /// The paper of `look`, made off the main thread, ahead of the page's own idle work: a
-    /// finger is on the bar or the edge, and lets go in a moment. Nil where there is no Metal.
-    static func load(_ look: FrameFoldLook) async -> FrameFoldPaper? {
+    /// The paper of `look`, made off the main thread. With a finger on the bar or the edge, ahead of the
+    /// page's own idle work: it lets go in a moment. Nil where there is no Metal.
+    static func load(_ look: FrameFoldLook, at pace: DispatchQoS.QoSClass = .userInitiated) async -> FrameFoldPaper? {
         await withCheckedContinuation { done in
-            DispatchQueue.global(qos: .userInitiated).async {
+            DispatchQueue.global(qos: pace).async {
                 let interval = Signposts.signposter.beginInterval(Signposts.framelessFoldKit), begun = CACurrentMediaTime()
                 let kit = shared.withLock { kit -> FrameFoldKit? in
                     if kit == nil { kit = try? FrameFoldKit() }

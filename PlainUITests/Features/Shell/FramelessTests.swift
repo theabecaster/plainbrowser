@@ -109,6 +109,27 @@ final class FramelessTests: XCTestCase {
         XCTAssertEqual(after, before.y, accuracy: accuracy, "the lines being read stay where they were")
     }
 
+    /// The first push after a launch folds its paper in, however quick the finger is, and so do the next ones.
+    func testTheFirstPushHasItsPaper() throws {
+        for isPrivate in [false, true] {
+            let kind = isPrivate ? "private" : "regular"
+            let app = try launch(isPrivate: isPrivate)
+            XCTAssertTrue(app.waitForNote("framelessPaper.made", after: 0, timeout: 15), "\(kind): made before anybody pushes")
+            for time in 1...2 {
+                flick(app)
+                XCTAssertTrue(waitUntil(timeout: 4) { !self.barShows(app) }, "\(kind) \(time): in")
+                XCTAssertTrue(app.waitForNote("framelessFold.in.paper", after: time - 1, timeout: 4), "\(kind) \(time): with paper")
+                pause(1.5)
+                tapEdge(app)
+                XCTAssertTrue(waitUntil(timeout: 4) { self.barShows(app) }, "\(kind) \(time): back")
+                XCTAssertTrue(app.waitForNote("framelessFold.back.paper", after: time - 1, timeout: 4), "\(kind) \(time): with paper")
+                pause(1)
+            }
+            XCTAssertEqual(app.noted("framelessPaper.made"), 1, "\(kind): made once, and kept")
+            app.terminate()
+        }
+    }
+
     /// Which ways in and back had their paper, launch by launch and after all that throws it away. For
     /// `scripts/matrix.sh --record`: it prints when each flick came, to find it in the film.
     func testCaptureThePaperOfEveryPush() throws { try captureThePaperOfEveryPush(isPrivate: false) }

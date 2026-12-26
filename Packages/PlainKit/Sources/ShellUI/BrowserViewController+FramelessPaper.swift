@@ -1,0 +1,94 @@
+#if canImport(UIKit)
+import BrowserCore
+import DesignSystem
+import FeatureUI
+import UIKit
+import WebEngine
+
+/// The paper of the way in and back is there before the push: made at a quiet moment, kept for as long as Plain
+/// is on screen (docs/decisions.md, "Frameless: the frame opens"). One tile of 256 KB for the look in use; the
+/// window's size and the bar's side change nothing of it.
+struct FramelessPaperState {
+    /// The quiet moment is being waited for.
+    fileprivate(set) var watch: Task<Void, Never>?
+    /// Not before then: memory was short.
+    fileprivate var from: ContinuousClock.Instant?
+}
+
+extension BrowserViewController {
+    func installFramelessPaper() {
+        let traits: [UITrait] = [UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]
+        registerForTraitChanges(traits) { (controller: BrowserViewController, _) in controller.keepFramelessPaper() }
+        let center = NotificationCenter.default
+        center.addObserver(
+            self, selector: #selector(keepFramelessPaper), name: UIAccessibility.reduceTransparencyStatusDidChangeNotification, object: nil
+        )
+        center.addObserver(self, selector: #selector(framelessMemoryIsShort), name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
+        center.addObserver(self, selector: #selector(framelessSceneWentBehind(_:)), name: UIScene.didEnterBackgroundNotification, object: nil)
+    }
+
+    /// Asks for the paper of the tab on screen where there is none, at the next quiet moment. Called whenever the
+    /// bar comes to rest, the page or the look changes and the window is back; two comparisons once it is there.
+    @objc func keepFramelessPaper() {
+        guard framelessUI.paper.watch == nil, lacksFramelessPaper, isFramelessNear else { return }
+        framelessUI.paper.watch = Task { [weak self] in
+            var looks = 0
+            while let self, lacksFramelessPaper, isFramelessNear {
+                if framelessPaperMoment.isQuiet {
+                    framelessUI.fold.prepare(private: isFramelessPaperPrivate, atIdle: true)
+                    break
+                }
+                looks += 1
+                let isOften = looks < FixedChoices.framelessPaperLooks
+                try? await Task.sleep(for: .seconds(isOften ? FixedChoices.framelessPaperLook : FixedChoices.framelessPaperLook * 10))
+                // Whoever cancelled it has let go of it too.
+                guard !Task.isCancelled else { return }
+            }
+            self?.framelessUI.paper.watch = nil
+        }
+    }
+
+    private var isFramelessPaperPrivate: Bool { currentTab?.isPrivate == true }
+
+    private var lacksFramelessPaper: Bool { framelessUI.fold.lacksPaper(private: isFramelessPaperPrivate) }
+
+    /// The bars may go here, or are gone, in a window that is in front. What else has to end first says so itself.
+    private var isFramelessNear: Bool {
+        guard view.window?.windowScene?.activationState == .foregroundActive else { return false }
+        return framelessUI.isOn || chromeRest != .hidden && mayHideControls(evenIfBehind: true)
+    }
+
+    private var framelessPaperMoment: FramelessPaperMoment {
+        let ui = framelessUI
+        var moment = FramelessPaperMoment()
+        moment.isLaunching = !tabsUI.isLaunchDone || launchUI.imprintsWait || !launchUI.keyboardHolds.isEmpty
+        moment.isNear = isFramelessNear
+        moment.waitsForPage = currentTab?.isLoading == true && !hasFramelessPageDrawn
+        moment.isMoving = !MainThreadQuiet.isQuiet(afterTouch: .seconds(FixedChoices.framelessPaperRest)) || screenTouches.isDown
+            || ui.showsMotion || isChromeSnapping || duo.isResizing || tabsUI.swipe.isActive || tabsUI.swipe.isSwitchingTabs
+            || pageScrollView?.isMovedByReader == true
+        moment.isTyping = ui.isKeyboardUp || isInPageField || session.pool.isKeyboardMoving
+        moment.isShortOfMemory = ui.paper.from.map { $0 > .now } ?? false
+        return moment
+    }
+
+    /// The next push makes its own, or finds the one made once the shortage is over.
+    @objc private func framelessMemoryIsShort() {
+        dropFramelessPaper()
+        framelessUI.paper.from = .now + .seconds(FixedChoices.framelessPaperAfterWarning)
+        keepFramelessPaper()
+    }
+
+    /// Made again once the window is back (`framelessSceneIsBack`).
+    @objc private func framelessSceneWentBehind(_ note: Notification) {
+        guard note.object as? UIScene === view.window?.windowScene else { return }
+        dropFramelessPaper()
+    }
+
+    private func dropFramelessPaper() {
+        framelessUI.paper.watch?.cancel()
+        framelessUI.paper.watch = nil
+        framelessUI.fold.discard()
+    }
+}
+#endif

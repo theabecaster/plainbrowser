@@ -3859,8 +3859,8 @@
     "es": "Mientras ves las pantallas de bienvenida, toca el botón de la bocina arriba, junto a Skip. Con una raya, la música está apagada. Tócalo otra vez para encenderla."
    },
    "body": {
-    "en": "While the first-launch screens play, tap the speaker button at the top, next to Skip. A slash on it means the music is off. Tap it again to turn it back on.\n\nThe button shows only where the music can play. Once the screens end, the music ends with them.\n\nWhere the music can't play, the same button turns the screens' vibrations on and off.",
-    "es": "Mientras ves las pantallas de bienvenida, toca el botón de la bocina arriba, junto a Skip. Con una raya, la música está apagada. Tócalo otra vez para encenderla.\n\nEl botón solo sale donde la música puede sonar. Cuando terminan las pantallas, la música termina con ellas.\n\nDonde la música no puede sonar, el mismo botón enciende y apaga las vibraciones de las pantallas."
+    "en": "While the first-launch screens play, tap the speaker button at the top, next to Skip. A slash on it means the music is off. Tap it again to turn it back on.\n\nIf your iPhone reports that another app is playing sound, the button shows a slash. Tap it to play the music and feel its vibrations too.\n\nThe button hides while a call or a page has the sound. Once the screens end, the music ends with them.",
+    "es": "Mientras ves las pantallas de bienvenida, toca el botón de la bocina arriba, junto a Skip. Con una raya, la música está apagada. Tócalo otra vez para encenderla.\n\nSi tu iPhone indica que otra app está reproduciendo sonido, el botón sale con una raya. Tócalo para oír la música y sentir sus vibraciones también.\n\nEl botón se oculta mientras una llamada o una página usa el sonido. Cuando terminan las pantallas, la música termina con ellas."
    },
    "changed": []
   },
@@ -14227,7 +14227,7 @@
    "name": "",
    "where": "Intro, Music",
    "does": "turns the intro music and its vibrations off or on",
-   "shows": "on intro screens at the top right; hidden only when neither music nor vibrations can play, such as an iPad while other sound plays",
+   "shows": "on intro screens at the top right; shows a slash while iOS reports another app's sound, and a tap plays the music; hidden during a call or while a page has the sound",
    "article": "intro-music"
   },
   {
@@ -16216,14 +16216,38 @@
    ]
   },
   {
-   "build": 0,
-   "order": 0,
+   "build": 2612252039,
+   "order": 2612252039,
    "version": "1.1.0",
    "lines": [
     {
      "kind": "Fixed",
      "article": "about-plain",
      "text": "The line you are reading stays in place when you fold or unfold your iPhone, or turn your iPhone or iPad."
+    }
+   ]
+  },
+  {
+   "build": 2612252100,
+   "order": 2612252100,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "intro-music",
+     "text": "The music button on the welcome screens stays when your iPhone reports sound from another app. Tap it to play the music."
+    }
+   ]
+  },
+  {
+   "build": 2612252119,
+   "order": 2612252119,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "fix-control-missing",
+     "text": "In an iPad window, the + and the tabs in the left sidebar now sit below the window buttons instead of under them."
     }
    ]
   }

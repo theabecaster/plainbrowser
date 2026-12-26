@@ -14,9 +14,6 @@ public struct SoundtrackTimeline: Sendable, Equatable {
     public var loopBeats: Int
     /// The route's output latency in seconds when the transport started (0 with no audio).
     public var outputLatency: TimeInterval
-    /// False while the clock runs with no sound (the glyph off at the start, an audio failure): followers may
-    /// still play.
-    public var hasAudio: Bool
 
     public func hostTime(ofBeat beat: Double) -> UInt64 {
         let ticks = HostClock.ticks(forSeconds: beat * 60 / bpm)

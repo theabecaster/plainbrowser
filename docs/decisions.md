@@ -21655,6 +21655,13 @@ default-browser offer when Plain is the default".
   and back, UIKit goes on giving the controls' region where it was (622, 915 instead of 21, 43 in a
   684 x 980 window), so Back sat under them, still so 3 s after the turn. A small region in
   the window's lower half is now turned back about its middle (`WindowControls.turnedBack`).
+- **The tab sidebar starts under the window controls (sidebar-plus).** On the controls' side its "+"
+  sat under them, in every window short of the screen. Its rows now start at the system's own clearance
+  for that corner (`WindowControls.topInset` with `onRight`): 43 pt under the safe area, with the 4 pt
+  the sidebar keeps under a status bar. Read from the corner-adaptive safe area, not from the controls'
+  occlusion region, which moves by up to 10 pt while a window is resized. The height changes in the
+  window's own animation; iPadOS can restart that animation during a drag, for every view tied to that
+  corner. Full screen, on the other side, on iPhones and on the Duo nothing changes.
 - **A page made narrow kept its heading under the window controls (wide-ipad).** Not an inset: they
   were right (53 pt). A full-size window made narrow turns its page from desktop to mobile with a
   reload (`WebViewPool+ContentMode`), and a page read at its top got nothing back, on the belief that
@@ -21671,7 +21678,9 @@ default-browser offer when Plain is the default".
   touch. Apple's Settings shrinks the same way. Plain's bar ends 10 pt above that edge, so there the
   swipe up works from the upper half of the address and not from its lower half. Left as it is.
 - Tests: `IPadWindowSizeTests/testTheMenuAndTheSwitcherWithTheIPadOnItsSide`,
-  `testABarAcrossAWideWindowOnItsSide` and `testAPageMadeNarrowOnItsSide`, `WindowControlsRuleTests`.
+  `testABarAcrossAWideWindowOnItsSide`, `testAPageMadeNarrowOnItsSide`,
+  `testAFullScreenSidebarStaysUnderTheStatusBar` and `testATabSidebarStartsUnderTheWindowControls`,
+  `WindowControlsRuleTests`.
 
 ## The line stays under the bar through a fold (2026-12-25, unfold-place)
 
@@ -21703,3 +21712,26 @@ default-browser offer when Plain is the default".
 - Rejected: scrolling from the app after the change. The app hears of the new layout after it is drawn,
   so the reader would see the page move twice.
 - Tests: `LineHoldTests`, `ReadingPlaceTests`.
+
+## An intro's sound, feel and button come from one answer (2026-12-25, intro-silent)
+
+A first install had no intro music, no haptics and no music button, on a phone where nothing seemed to
+play. Lead's decisions on the design; the logic is in `docs/research/intro-sound.md`, "One answer".
+
+- **Reproduced.** Another app that keeps a stream of silence running makes iOS report other audio for as
+  long as it does. Plain 1.0 then started silent and hid the button, so nothing said why and nothing
+  could be done. Whether that was the cause on that phone is not proved: it kept no log.
+- **One pure function decides** (`IntroSound.decide`) what is heard, felt and shown, for the first run,
+  update intros and Passport. Before, the soundtrack, the haptic music, the opening's taps and the
+  button each kept conditions of their own.
+- **Under other audio the button shows Off, and a tap plays over it.** The user's own On holds for the
+  session. Rejected: a hidden button (no way out), and playing over every report (it would play over
+  music the user hears). Plain mixes; it never stops or ducks the other app.
+- **No reading outlives its cause.** A page's sound, a chat's video or a failed engine used to silence a
+  run to its end, and a video the next run too. Now one look every 2 s asks again.
+- **Headphones pulled count as Off.** A tap plays on the speaker.
+- **No guess at silence in another app's stream.** No public API tells it from sound.
+- **Every build logs why an intro is silent** (category `soundtrack`), with nothing about the user.
+- **Replaces** the music glyph hidden under other audio, the second in which Plain's own audio changes
+  were ignored (measured: iOS does not report them as other audio), the clock that ran with no sound,
+  and the haptic music's own conditions (entries of 2026-12-05 and 2026-12-17).

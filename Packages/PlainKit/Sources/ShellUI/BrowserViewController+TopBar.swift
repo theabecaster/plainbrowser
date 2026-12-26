@@ -508,17 +508,21 @@ extension BrowserViewController {
     }
 
     /// The rail's first row sits on the top bar's row where the status zone beside it is empty
-    /// (the status items keep to the other corner); else its rows start under the safe area.
+    /// (the status items keep to the other corner); else its rows start under the safe area, and
+    /// under an iPad window's controls where those are over it.
     func placeSidebarRows(_ geometry: TopChromeGeometry?, layout: DuoLayout) {
         guard let sidebar = duo.sidebar else { return }
+        // On the screen: Left's sidebar is on the right in a right-to-left layout.
+        let sidebarOnScreenRight = layout.sidebarOnRight != (view.effectiveUserInterfaceLayoutDirection == .rightToLeft)
         var center: CGFloat?
         if let geometry, let corner = geometry.corner {
             let cornerOnTrailing = corner.midX > geometry.width / 2
-            // Both on the screen: Left's sidebar is on the right in a right-to-left layout.
-            let sidebarOnScreenRight = layout.sidebarOnRight != (view.effectiveUserInterfaceLayoutDirection == .rightToLeft)
             if cornerOnTrailing != sidebarOnScreenRight { center = geometry.rowTop + TopChromeGeometry.rowHeight / 2 }
         }
-        sidebar.setFirstRowCenter(center)
+        let controlsInset = WindowControls.topInset(
+            in: view, onRight: sidebarOnScreenRight, limit: CGFloat(FixedChoices.windowControlsInsetLimit)
+        )
+        sidebar.setFirstRowCenter(center, controlsInset: controlsInset)
     }
 
     private static func set(_ constraint: NSLayoutConstraint?, _ constant: CGFloat) {

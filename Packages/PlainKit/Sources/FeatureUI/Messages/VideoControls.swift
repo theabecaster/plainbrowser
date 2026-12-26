@@ -24,6 +24,9 @@ final class VideoPlayback: NSObject, AVPictureInPictureControllerDelegate {
     /// Asked to play: false again when a pause comes before the sound was ready.
     private var wantsToPlay = false
     private var hasStarted = false
+    /// It claimed the sound and has not given it back.
+    private var hasSound = false
+    private let source = UUID()
 
     init(file: URL, seconds: Double?, pictureInPicture: Bool) {
         player = AVPlayer(playerItem: AVPlayerItem(url: file))
@@ -56,7 +59,8 @@ final class VideoPlayback: NSObject, AVPictureInPictureControllerDelegate {
         if player.rate == 0, hasStarted {
             hasStarted = false
             wantsToPlay = false
-            VideoSound.release()
+            hasSound = false
+            VideoSound.release(source)
         } else if player.rate != 0 {
             hasStarted = true
         }
@@ -81,8 +85,9 @@ final class VideoPlayback: NSObject, AVPictureInPictureControllerDelegate {
         wantsToPlay = true
         // Heard with the ring switch off, as a video opened in Messages is; set off the main
         // thread, and before the player starts (a session set later cuts its first sound).
-        VideoSound.claim { [weak self] in
-            guard let self, wantsToPlay else { return VideoSound.release() }
+        hasSound = true
+        VideoSound.claim(source) { [weak self, source] in
+            guard let self, wantsToPlay else { return VideoSound.release(source) }
             player.play()
         }
     }
@@ -141,7 +146,9 @@ final class VideoPlayback: NSObject, AVPictureInPictureControllerDelegate {
             surface.playerLayer.player = nil
             surface.removeFromSuperview()
         }
-        if hasStarted { VideoSound.release() }
+        // Also a video that never started: it claimed the sound before it could fail.
+        if hasSound { VideoSound.release(source) }
+        hasSound = false
         hasStarted = false
     }
 
@@ -193,8 +200,9 @@ final class VideoFlight: UIView {
 nonisolated enum VideoSound {
     private static let queue = DispatchQueue(label: "dev.plain.video-sound", qos: .userInitiated)
 
-    @MainActor static func claim(_ ready: @escaping @MainActor @Sendable () -> Void) {
+    @MainActor static func claim(_ source: UUID, _ ready: @escaping @MainActor @Sendable () -> Void) {
         // Listen to Page pauses, as it does for a page's sound.
+        PageAudio.setHeard(true, by: source)
         NotificationCenter.default.post(name: PageAudio.began, object: nil)
         queue.async {
             let session = AVAudioSession.sharedInstance()
@@ -204,7 +212,8 @@ nonisolated enum VideoSound {
         }
     }
 
-    static func release() {
+    static func release(_ source: UUID) {
+        PageAudio.setHeard(false, by: source)
         queue.async {
             let session = AVAudioSession.sharedInstance()
             // Listen or dictation has taken it over: it is theirs to end.

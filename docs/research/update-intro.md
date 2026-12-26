@@ -551,7 +551,7 @@ Every value is already in `IntroMotion` or `Motion`. Nothing new.
 ## 7. Music and haptics
 
 - **Onboarding** plays its own fixed score; **every update intro** plays the update ladder, for
-  any slide count: `begin(.update(slide: 0, of: n), pageAudioPlaying:)` when the window shows,
+  any slide count: `begin(.update(slide: 0, of: n))` when the window shows,
   `move(to: .update(slide: i, of: n))` on each slide change, `end` per §4.2. A slide whose own
   state cue ends without leaving the slide (Messages: back to the offer from the handle) moves
   back to its rung, `move(to: .update(slide: i, of: n))`. The rung for each

@@ -70,8 +70,8 @@ extension BrowserViewController {
         return .page(cover)
     }
 
-    /// The window as it is, without the ink that may be over it and without what is presented (a sheet on
-    /// its way out stays over the ink and goes by itself). Nil where nothing pours.
+    /// The window as it is, without the ink that may be over it and without what is presented (a sheet or a
+    /// menu on its way out stays over the ink and goes by itself). Nil where nothing pours.
     private func inkPicture(in window: UIWindow) -> UIView? {
         guard Motion.playsPaper else { return nil }
         guard InkFillView.isReady else {
@@ -90,7 +90,14 @@ extension BrowserViewController {
 
     /// What the window holds up to the browser's own part, bottom to top.
     private func windowParts(of window: UIWindow) -> [UIView] {
-        window.subviews.prefix { $0 !== modeFillUI.ink } .filter { view.isDescendant(of: $0) || !isPresentation($0) }
+        window.subviews.prefix { $0 !== modeFillUI.ink } .filter { view.isDescendant(of: $0) || !(isPresentation($0) || isMenu($0)) }
+    }
+
+    /// The menu the change was chosen from. It closes over the ink by itself: pictured, it stood still with
+    /// its dimmed page until the surface had passed it. The system gives no other sign of it than its name;
+    /// one it does not have any more is pictured again.
+    private func isMenu(_ part: UIView) -> Bool {
+        String(describing: type(of: part)).contains("ContextMenu")
     }
 
     private func isPresentation(_ part: UIView) -> Bool {
@@ -141,7 +148,7 @@ extension BrowserViewController {
                 mirrored: view.effectiveUserInterfaceLayoutDirection == .rightToLeft
             ) else { return endModeFill() }
             ink = made
-            // Over all of the browser, the system's bar beside it too; under what is presented.
+            // Over all of the browser, the system's bar beside it too; under what is presented and an open menu.
             if let top = windowParts(of: window).last { window.insertSubview(ink, aboveSubview: top) } else { window.addSubview(ink) }
             modeFillUI.ink = ink
             modeFillUI.interval = Signposts.signposter.beginInterval(Signposts.privateModeSwitch, "\(toPrivate ? "in" : "out", privacy: .public)")

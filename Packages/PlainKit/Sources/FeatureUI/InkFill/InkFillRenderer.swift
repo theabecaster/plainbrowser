@@ -8,7 +8,7 @@ import UIKit
 import simd
 
 /// What the ink's surface needs on the GPU: one pipeline, no texture, no buffer. Made off the main thread
-/// at a quiet moment or as a press that may change the mode begins; let go on a memory warning.
+/// at a quiet moment or as a press that may change the mode begins; let go on a memory warning and in the background.
 ///
 /// `@unchecked Sendable`: `let`s set in `init`; Metal's objects are thread-safe.
 nonisolated final class InkFillKit: @unchecked Sendable {
@@ -84,8 +84,12 @@ nonisolated final class InkFillKit: @unchecked Sendable {
             return (builds, watches)
         }
         if watches {
-            NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: nil) { _ in
-                shared.withLock { $0.kit = nil }
+            // Off the front it holds nothing, and it is there again before the first tap back.
+            for name in [UIApplication.didReceiveMemoryWarningNotification, UIApplication.didEnterBackgroundNotification] {
+                NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { _ in shared.withLock { $0.kit = nil } }
+            }
+            NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: nil) { _ in
+                warm(.utility)
             }
         }
         guard builds else { return }

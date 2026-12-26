@@ -184,14 +184,20 @@ import UIKit
         #expect(ended && looks > 3)
     }
 
-    @Test func theKitGoesOnAMemoryWarningAndComesBack() async throws {
+    @Test(arguments: [UIApplication.didReceiveMemoryWarningNotification, UIApplication.didEnterBackgroundNotification])
+    func theKitGoesAndComesBack(as name: Notification.Name) async throws {
         Motion.debugPlaysPaper = true
         defer { Motion.debugPlaysPaper = nil }
         InkFillView.warm(now: true)
         try await Self.wait { InkFillView.isReady }
-        NotificationCenter.default.post(name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
+        NotificationCenter.default.post(name: name, object: nil)
         #expect(!InkFillView.isReady && InkFillView(frame: CGRect(x: 0, y: 0, width: 400, height: 800), toPrivate: true, scale: 3, mirrored: false) == nil)
-        InkFillView.warm(now: true)
+        // Back at the front it comes by itself; after a warning, with the next press.
+        if name == UIApplication.didEnterBackgroundNotification {
+            NotificationCenter.default.post(name: UIApplication.willEnterForegroundNotification, object: nil)
+        } else {
+            InkFillView.warm(now: true)
+        }
         try await Self.wait { InkFillView.isReady }
         #expect(InkFillView.isReady)
     }

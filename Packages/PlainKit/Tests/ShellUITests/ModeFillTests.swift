@@ -30,6 +30,24 @@ struct ModeFillTests {
         }
     }
 
+    /// The menu the change was chosen from closes over the ink by itself, and is in no picture.
+    @Test func anOpenMenuStaysOverTheInk() async throws {
+        final class ContextMenuStandIn: UIView {}
+        try await Self.withHost { browser, regular, hidden in
+            browser.show(regular)
+            await Self.rest(browser)
+            let window = try #require(browser.view.window)
+            let parts = window.subviews.filter { !$0.isHidden && $0.alpha > 0 }.count
+            let menu = ContextMenuStandIn(frame: window.bounds)
+            window.addSubview(menu)
+            defer { menu.removeFromSuperview() }
+            browser.show(hidden)
+            let ink = try #require(browser.modeFillUI.ink)
+            #expect(window.subviews.last === menu && window.subviews.dropLast().last === ink)
+            #expect(ink.picture?.subviews.count == parts)
+        }
+    }
+
     /// Under the ink the bars, the row and the address are the new mode's from the first frame, whole:
     /// nothing fades and nothing changes in a step of its own.
     @Test(arguments: [true, false]) func theBarsAreTheNewModesAtOnce(toPrivate: Bool) async throws {

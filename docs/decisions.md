@@ -21121,7 +21121,7 @@ came out." Supersedes "Private folds"; there is no switch between the two.
 - **Felt:** a soft tap at the foot, a lighter one at the top; the other way round on the way out.
 - **What it keeps.** One pipeline, with no texture and no buffer (`InkFillKit`), made off the main thread at
   a quiet moment after launch or as a press that may change the mode begins, stored in the pipeline archive,
-  and let go on a memory warning. Until it is there the mode crossfades. The view, its thread, drawables and
+  and let go on a memory warning and in the background. Until it is there the mode crossfades. The view, its thread, drawables and
   picture live only as long as the motion.
 - **Fallback.** Reduce Motion, Low Power Mode and a phone at `serious` heat keep the crossfade.
 

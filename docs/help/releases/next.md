@@ -1,4 +1,5 @@
 ---
 version: 1.1.0
 ---
-- Changed private-tabs: Private is now black paper, with its mark and buttons in white. It was deep green.
+
+- Fixed private-tabs: With Increase Contrast on, selected text in the address bar can be read again, and the private mark keeps its white colour.

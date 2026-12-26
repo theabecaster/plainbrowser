@@ -16389,6 +16389,18 @@
      "text": "With Increase Contrast on, selected text in the address bar can be read again, and the private mark keeps its white colour."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "first-launch-intro",
+     "text": "In the opening animation, the corner of the logo now folds over like a real sheet of paper."
+    }
+   ]
   }
  ]
 }

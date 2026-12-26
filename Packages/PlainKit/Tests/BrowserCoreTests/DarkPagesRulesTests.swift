@@ -11,17 +11,37 @@ import Testing
         #expect(BrowserSettings.defaults.pageAppearance == nil)
     }
 
-    @Test func theFirstPickBecomesTheDefaultForEverySite() {
-        var choices = PageAppearanceChoices()
-        #expect(choices.choose(.dark, for: "a.example") == .becameDefault(previous: nil))
-        #expect(choices.defaultAppearance == .dark)
-        #expect(choices.appearance(for: "new.example") == .dark, "the default applies to a new site")
-        #expect(!choices.hasOwnChoice("a.example"))
+    @Test func theFirstPickStaysOnItsSite() {
+        for picked in [PageAppearance.dark, .light] {
+            var choices = PageAppearanceChoices()
+            choices.choose(picked, for: "a.example")
+            #expect(choices.defaultAppearance == nil, "a pick on a page never sets the default")
+            #expect(choices.appearance(for: "a.example") == picked)
+            #expect(choices.hasOwnChoice("a.example"))
+            #expect(choices.appearance(for: "b.example") == .off, "another site is unaffected")
+        }
     }
 
-    @Test func laterPicksAreForThatSiteOnly() {
+    @Test func offWithNoDefaultClearsTheSitesOwnChoice() {
+        var choices = PageAppearanceChoices(sites: ["a.example": .dark, "b.example": .light])
+        choices.choose(.off, for: "a.example")
+        #expect(!choices.hasOwnChoice("a.example"))
+        #expect(choices.defaultAppearance == nil)
+        #expect(choices.appearance(for: "b.example") == .light)
+    }
+
+    @Test func useForAllSitesSetsTheFirstDefault() {
+        var choices = PageAppearanceChoices()
+        choices.choose(.dark, for: "a.example")
+        choices.useForAllSites(from: "a.example")
+        #expect(choices.defaultAppearance == .dark)
+        #expect(!choices.hasOwnChoice("a.example"))
+        #expect(choices.appearance(for: "new.example") == .dark)
+    }
+
+    @Test func aPickWithADefaultIsForThatSiteOnly() {
         var choices = PageAppearanceChoices(defaultAppearance: .dark)
-        #expect(choices.choose(.off, for: "broken.example") == .thisSite)
+        choices.choose(.off, for: "broken.example")
         #expect(choices.appearance(for: "broken.example") == .off)
         #expect(choices.hasOwnChoice("broken.example"))
         #expect(choices.defaultAppearance == .dark, "a site's fix never changes the default")
@@ -42,18 +62,6 @@ import Testing
         #expect(choices.appearance(for: "new.example") == .light)
     }
 
-    @Test func thisSiteOnlyUndoesAFirstPick() {
-        var choices = PageAppearanceChoices()
-        guard case .becameDefault(let previous) = choices.choose(.light, for: "a.example") else {
-            Issue.record("the first pick becomes the default")
-            return
-        }
-        choices.keepForThisSiteOnly(.light, site: "a.example", previous: previous)
-        #expect(choices.defaultAppearance == nil)
-        #expect(choices.appearance(for: "a.example") == .light)
-        #expect(choices.appearance(for: "b.example") == .off)
-    }
-
     @Test func aSitesOwnChoiceWinsOverTheDefaultEitherWay() {
         let dark = PageAppearanceChoices(defaultAppearance: .dark, sites: ["l.example": .light, "o.example": .off])
         #expect(dark.appearance(for: "x.example") == .dark)
@@ -62,14 +70,6 @@ import Testing
         let light = PageAppearanceChoices(defaultAppearance: .light, sites: ["d.example": .dark])
         #expect(light.appearance(for: "x.example") == .light, "Light is a default like Dark")
         #expect(light.appearance(for: "d.example") == .dark)
-    }
-
-    @Test func theFirstPickOfLightBecomesTheDefaultLikeDark() {
-        var choices = PageAppearanceChoices()
-        #expect(choices.choose(.light, for: "a.example") == .becameDefault(previous: nil))
-        #expect(choices.appearance(for: "new.example") == .light)
-        #expect(choices.choose(.dark, for: "b.example") == .thisSite)
-        #expect(choices.appearance(for: "b.example") == .dark)
     }
 
     // MARK: The suggestion

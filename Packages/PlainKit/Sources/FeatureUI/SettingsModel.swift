@@ -106,9 +106,9 @@ public final class SettingsModel {
         save { $0.pageAppearance = appearance }
     }
 
-    /// The same from outside Settings (the page's control, the suggestion): nil undoes a first
-    /// pick. Loads first when Settings never opened.
-    public func setDefaultPageAppearance(_ appearance: PageAppearance?) async {
+    /// The same from outside Settings (Use for All Sites, the suggestion). Loads first when
+    /// Settings never opened.
+    public func setDefaultPageAppearance(_ appearance: PageAppearance) async {
         if !isLoaded { await load() }
         guard isLoaded, appearance != settings.pageAppearance else { return }
         settings.pageAppearance = appearance

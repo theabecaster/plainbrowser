@@ -139,6 +139,13 @@ final class DidYouMeanView: UIView {
         ) { self.alpha = 1 }
     }
 
+    /// The tab's paper: private's Coal with its own ink, or the regular one.
+    func setPrivate(_ isPrivate: Bool) {
+        guard traitOverrides.contains(PrivateLook.self) != isPrivate else { return }
+        setPrivateLook(isPrivate)
+        Paper.apply(to: self, private: isPrivate)
+    }
+
     private func apply(_ content: Content) {
         self.content = content
         // Quoted, so the sentence's period never reads as part of the address.

@@ -16405,6 +16405,23 @@
      "text": "In the opening animation, the corner of the logo now folds over like a real sheet of paper."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "bar-shrinks",
+     "text": "On an open iPhone Duo and on iPad, a long address now stays inside the address bar while it shrinks."
+    },
+    {
+     "kind": "Fixed",
+     "article": "private-tabs",
+     "text": "In a private tab, the page that says a site can't open is black too."
+    }
+   ]
   }
  ]
 }

@@ -95,14 +95,14 @@ extension View {
 }
 
 extension EnvironmentValues {
-    /// The sheet speaks for private tabs (Search Tabs over the private list): Pine instead of
+    /// The sheet speaks for private tabs (Search Tabs over the private list): Coal instead of
     /// Paper, drawn dark, as the private search sheet is (docs/ui-reference.md, "Private mode
     /// shows in the chrome itself"). The host sets the dark appearance, so ink and the keyboard
     /// follow.
     @Entry var sheetIsPrivate = false
 }
 
-/// The sheet's ground: Paper, or Pine for a private sheet.
+/// The sheet's ground: Paper, or Coal for a private sheet.
 struct SheetGround: View {
     @Environment(\.sheetIsPrivate) private var isPrivate
 
@@ -125,7 +125,7 @@ private struct PaperRowsModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .listRowBackground(isPrivate ? Color(uiColor: Palette.pineLifted) : Style.card)
+            .listRowBackground(isPrivate ? Color(uiColor: Palette.coalLifted) : Style.card)
             .listRowSeparatorTint(Style.hairline)
             .listSectionSeparatorTint(Style.hairline)
     }
@@ -412,7 +412,7 @@ struct SheetSearchRow: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            // A private sheet's field carries the private mark in Pine's ink, as the private
+            // A private sheet's field carries the private mark in Coal's ink, as the private
             // address field does.
             Group {
                 if isPrivate {

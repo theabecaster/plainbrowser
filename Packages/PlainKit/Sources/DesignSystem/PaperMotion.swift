@@ -326,12 +326,12 @@ public final class PaperFold: PaperMotion {
         run(shadow.layer, "opacity", lifted)
         let flap = UIView(frame: page)
         flap.clipsToBounds = true
-        Paper.applyPineUnderside(to: flap, traits: superview?.traitCollection ?? traitCollection)
+        Paper.applyCoalUnderside(to: flap, traits: superview?.traitCollection ?? traitCollection)
         flap.transform = mirror
         holder.addSubview(flap)
         place(flap, mirrored)
         // A soft light along the bend, on the paper so its grain shows through.
-        let light = FoldGradientView([Palette.pineUnderside[0].withAlphaComponent(0), Palette.pineUnderside[0].withAlphaComponent(0.9)], at: [0, 1])
+        let light = FoldGradientView([Palette.coalUnderside[0].withAlphaComponent(0), Palette.coalUnderside[0].withAlphaComponent(0.9)], at: [0, 1])
         light.bounds = CGRect(x: 0, y: 0, width: crease.reach * look.lightReach, height: size)
         light.layer.anchorPoint = CGPoint(x: 1, y: 0.5)
         light.transform = mirror.inverted()
@@ -340,7 +340,7 @@ public final class PaperFold: PaperMotion {
 
         // The sheet's edge at the bend: one thin line.
         let line = UIView(frame: CGRect(x: 0, y: 0, width: look.edgeWidth, height: size))
-        line.backgroundColor = Palette.pineInk
+        line.backgroundColor = Palette.coalInk
         line.layer.anchorPoint = CGPoint(x: 1, y: 0.5)
         line.transform = turn
         addSubview(line)

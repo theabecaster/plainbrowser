@@ -6,8 +6,8 @@ import PerfSignposts
 import UIKit
 
 /// The pull-to-refresh indicator: an arrow that turns as the page is pulled and runs through the
-/// brand's colors on the way (Shallows Mint, Lagoon, the icon's violet, Curl Coral; Horizon's
-/// warm steps in a private tab), faster the nearer the pull is to reloading. Once the pull is far
+/// brand's colors on the way (Shallows Mint, Lagoon, the icon's violet, Curl Coral; Coal's
+/// ink and greys in a private tab), faster the nearer the pull is to reloading. Once the pull is far
 /// enough it fills with Lagoon (the threshold haptic, from the shell; a tick if pulled back);
 /// after release it spins in that one color until the page's load ends. Reduce Motion: one color, no spin.
 ///
@@ -31,8 +31,11 @@ final class PullIndicator: UIView {
     /// How much of the arc shows at the start of a pull; it closes to its full sweep at the threshold.
     private static let arcStart: CGFloat = 0.12
 
-    /// A private tab's pull runs through the private palette.
-    var isPrivate = false
+    /// A private tab's pull runs through the private palette, on a disc of lifted Coal in either
+    /// appearance.
+    var isPrivate = false {
+        didSet { if isPrivate != oldValue { setPrivateLook(isPrivate) } }
+    }
     private(set) var isRefreshing = false
     private var isArmed = false
     /// The arrow's color, under the drawn arc and head (its mask).

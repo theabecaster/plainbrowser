@@ -20,7 +20,7 @@ import Testing
         return try #require(StartReliefArt.pictures(part, look: look, scale: 3))
     }
 
-    @Test(arguments: [StartReliefArt.Look.day, .night, .pine])
+    @Test(arguments: [StartReliefArt.Look.day, .night, .coal])
     func theLitEdgeIsTopLeftAndTheShadeBottomRight(_ look: StartReliefArt.Look) throws {
         let made = try square(look)
         #expect(made.frame == CGRect(x: 8, y: 18, width: 84, height: 64))
@@ -69,7 +69,7 @@ import Testing
 
     /// Colors never exceed their opacity: Core Animation takes them as premultiplied.
     @Test func thePicturesArePremultiplied() throws {
-        for look in [StartReliefArt.Look.day, .night, .pine] {
+        for look in [StartReliefArt.Look.day, .night, .coal] {
             let made = try square(look)
             for image in [made.shade, made.sheen] {
                 let data = image.dataProvider!.data! as Data
@@ -82,7 +82,7 @@ import Testing
     /// Private's paper is dark: its relief must read as deep as on the cream paper (owner,
     /// 2026-12-23). How far the lit and the shaded edge stand off the paper beside them, as seen
     /// (CIE L*), with the picture laid over the paper.
-    @Test func theReliefReadsAsDeepOnPineAsOnCream() throws {
+    @Test func theReliefReadsAsDeepOnCoalAsOnCream() throws {
         func light(_ rgb: SIMD3<Float>) -> Float {
             func linear(_ c: Float) -> Float { c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
             let y = 0.2126 * linear(rgb.x) + 0.7152 * linear(rgb.y) + 0.0722 * linear(rgb.z)
@@ -111,7 +111,7 @@ import Testing
             print("relief depth \(look.sheet): lit \(top), shaded \(bottom), paper \(light(look.paper))")
             return top - bottom
         }
-        let cream = try depth(.day), night = try depth(.night), pine = try depth(.pine)
-        #expect(pine >= cream, "Pine \(pine), cream \(cream), night \(night)")
+        let cream = try depth(.day), night = try depth(.night), coal = try depth(.coal)
+        #expect(coal >= cream, "Coal \(coal), cream \(cream), night \(night)")
     }
 }

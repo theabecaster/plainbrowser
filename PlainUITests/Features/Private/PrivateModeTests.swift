@@ -565,7 +565,7 @@ final class PrivateModeTests: XCTestCase {
 
     /// The switcher opened from the private start screen (no private pages, a regular one open)
     /// stays private: it opens on the private list, where the empty private tab is its card, on
-    /// Pine (owner, 2026-11-29: "it should stay in private if I'm in private regardless of the
+    /// Coal (owner, 2026-11-29: "it should stay in private if I'm in private regardless of the
     /// amount of actual tabs open on private"; and an empty tab is a tab, the same day). Leaving it
     /// without a choice (the empty space, Escape, also after a look at the Tabs side) comes back to
     /// the private start. A regular card leaves, and so does the Tabs side's empty space: it goes to
@@ -679,7 +679,7 @@ final class PrivateModeTests: XCTestCase {
 
     /// The switcher shows the empty private tab as a card of the private list: Private selected,
     /// one card ("New Tab, Private"), the one on screen, no empty state, the regular count on the
-    /// Tabs side, on Pine.
+    /// Tabs side, on Coal.
     private func expectPrivateNewTabCard(
         _ app: XCUIApplication, _ gallery: XCUIElement, _ why: String, file: StaticString = #filePath, line: UInt = #line
     ) {
@@ -694,9 +694,9 @@ final class PrivateModeTests: XCTestCase {
         XCTAssertFalse(app.buttons["emptyNewTab"].exists, "\(why): a card, not an empty list", file: file, line: line)
         XCTAssertEqual(app.buttons["galleryRegular"].value as? String, "1 tab", "\(why): the regular page waits",
                        file: file, line: line)
-        // Pine is dark and green alone; the regular list's ground is a grey blue, paper is bright.
+        // Coal is black with no hue; the regular list's ground is a grey blue, paper is bright.
         let top = topColor(app)
-        XCTAssertTrue(top.g > top.r + 0.04 && top.g > top.b && top.g < 0.4, "\(why): Pine, not the regular look (\(top))",
+        XCTAssertTrue(max(top.r, top.g, top.b) - min(top.r, top.g, top.b) < 0.02 && top.g < 0.15, "\(why): Coal, not the regular look (\(top))",
                       file: file, line: line)
     }
 
@@ -711,7 +711,7 @@ final class PrivateModeTests: XCTestCase {
     }
 
     /// Mean color (0 to 1) of a patch near the window's top leading corner, under
-    /// the status bar: Pine there is the private look, paper the regular one (light appearance).
+    /// the status bar: Coal there is the private look, paper the regular one (light appearance).
     private func topColor(_ app: XCUIApplication) -> (r: Double, g: Double, b: Double) {
         guard let image = app.windows.firstMatch.screenshot().image.cgImage else { return (1, 1, 1) }
         let patch = CGRect(x: image.width / 20, y: image.height * 9 / 100, width: image.width / 6, height: max(4, image.height / 40))

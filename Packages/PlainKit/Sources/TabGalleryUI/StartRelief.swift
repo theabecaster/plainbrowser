@@ -42,7 +42,7 @@ final class StartRelief: PaperMover {
         var words: [Part: [CALayer]]
         var look: StartReliefArt.Look
         var scale: CGFloat
-        /// Regular paper and private's Pine each keep their pictures: a new tab of the other kind is
+        /// Regular paper and private's Coal each keep their pictures: a new tab of the other kind is
         /// made of paper too.
         var isPrivate: Bool
         /// Everything the pictures show, in words.

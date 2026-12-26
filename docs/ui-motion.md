@@ -109,7 +109,7 @@ plates.
 - Weight follows the text. Only header controls, disclosure chevrons and plates go to
   semibold; nothing goes bold except a plate glyph at 12 pt or under (a tab card's ×).
 - **Rendering:** monochrome, tinted by role: accent for actions and row symbols, secondary ink
-  for status, Coral for failure, Pine's ink for private. Hierarchical only for a filled circle
+  for status, Coral for failure, Coal's ink for private. Hierarchical only for a filled circle
   button (`submit`, `dismiss`), so the circle reads lighter than its arrow. Palette only for
   `checked` sitting on a picture or an avatar (a white check on accent, as Photos does), so it
   reads on any image. Never multicolor.

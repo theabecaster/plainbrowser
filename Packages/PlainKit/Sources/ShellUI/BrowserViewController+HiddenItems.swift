@@ -351,6 +351,7 @@ final class HideItemsBar: UIView {
         effect.tintColor = isPrivate ? Palette.privateGlassTint : Palette.glassTint
         effect.isInteractive = true
         glass.effect = effect
+        Glass.setPrivateEdge(isPrivate, on: glass)
         setPrivateLook(isPrivate)
     }
 

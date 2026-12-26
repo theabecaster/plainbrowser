@@ -72,7 +72,7 @@ extension BrowserViewController {
         tabsUI.switcherGround?.alpha = min(max(progress, 0), 1)
     }
 
-    /// The page's own color; Pine for a private tab, whose page is most often white: that showed
+    /// The page's own color; Coal for a private tab, whose page is most often white: that showed
     /// where the pane stood while the private switcher came and went.
     private func colorSwitcherGround() {
         guard let ground = tabsUI.switcherGround else { return }

@@ -62,7 +62,7 @@ final class SidePaneController: UIViewController {
     private let header = UIView()
     private let content = UIView()
     private let separator = UIView()
-    /// Pine under an iPad's status bar in private (`setStatusGround`).
+    /// Coal under an iPad's status bar in private (`setStatusGround`).
     private let statusGround = UIView()
     private lazy var statusGroundHeight = statusGround.heightAnchor.constraint(equalToConstant: 0)
     private var sections: [SidePaneSection: UIViewController & SidePaneContent] = [:]
@@ -328,7 +328,7 @@ final class SidePaneController: UIViewController {
         if separator.isHidden != hidden { separator.isHidden = hidden }
     }
 
-    /// The top band's Pine runs on over the pane, as high as the status bar
+    /// The top band's Coal runs on over the pane, as high as the status bar
     /// (`BrowserViewController.updateSidePaneStatusGround`).
     func setStatusGround(height: CGFloat, shown: Bool) {
         loadViewIfNeeded()

@@ -590,8 +590,8 @@ extension BrowserViewController {
     }
 
     /// An iPad's status bar runs over the page's end and the pane's, in one color. In private it is light on
-    /// Pine, so Pine runs on across the pane's top (left to the system, which reads each end's ground, the
-    /// clock often turned black on Pine). The Duo's stands whole over one of the two.
+    /// Coal, so Coal runs on across the pane's top (left to the system, which reads each end's ground, the
+    /// clock often turned black on Coal). The Duo's stands whole over one of the two.
     func updateSidePaneStatusGround() {
         guard let pane = sidePaneUI.controller else { return }
         let shows = pill.isPrivateTint && duo.topGeometry != nil && makeTopGeometry(stripHeight: 0).corner == nil
@@ -890,7 +890,7 @@ extension BrowserViewController {
                         // Bounds and center, not frame: the slide's transform is already set.
                         controller.view.bounds = CGRect(x: 0, y: 0, width: column.width, height: view.bounds.height)
                         controller.view.center = CGPoint(x: column.midX, y: view.bounds.midY)
-                        // Its header, and in private the Pine over it, are in place from the first frame:
+                        // Its header, and in private the Coal over it, are in place from the first frame:
                         // in a pane that was never open they came down from its top edge during the slide.
                         updateSidePaneStatusGround()
                         let layout = DuoLayout(layoutInput())

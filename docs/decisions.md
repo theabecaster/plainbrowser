@@ -20780,6 +20780,8 @@ is the answer.
 
 ## Private in Pine, with its own mark (2026-12-22, private-look)
 
+**Colours superseded 2026-12-26** by "Private in black paper"; the mark, the places and the rules below stand.
+
 Owner: "im not a big fan of the private orange color ... that brown is ugly, but something more fitting
 that does the job and has a more paper like feel to it, that shows still it's in private", "look at
 what we were trying to solve when we changed it so we dont undo it", "the logo for private is pretty
@@ -21894,6 +21896,44 @@ play. Lead's decisions on the design; the logic is in `docs/research/intro-sound
   were ignored (measured: iOS does not report them as other audio), the clock that ran with no sound,
   and the haptic music's own conditions (entries of 2026-12-05 and 2026-12-17).
 
+## Private in black paper (2026-12-26, private-black)
+
+Owner: "looking at the green private mode I think I prefer to replace it with black, but add the paper
+texture to it too, simply replace that green with just black textured with the paper texture we have
+everywhere else". Supersedes the colours of "Private in Pine, with its own mark" (2026-12-22). Places,
+shapes, motion, words, the mark and the contrast floors there stand. In code Pine is now `coal`.
+
+- **Black, neutral, and paper.** The ground is `#121212` with the paper's grain. Every step of the family has
+  equal channels (`InkContrastTests.testEverythingPrivateIsNeutral`), the grain too, so nothing reads as
+  navy, brown or green.
+- **Why the reason against black still holds up.** The old entry said "not black", because private must never
+  be mistaken for a dark page. It is told from one by what a page does not have: the paper's grain, lifted
+  steps with an edge, the mark, the word "Private" and the filled switch side. From the dark app, which is
+  navy, it is told by having no hue at all.
+- **Steps go up, not down.** On Pine the address capsule was a step deeper. On black that cannot be seen: the
+  capsule is lifted (`#212121`), a card, the tab on screen and a toast one more (`#2C2C2C`), with the hairlines
+  they already had.
+- **Floating glass has an edge line of its own in private** (`Glass.setPrivateEdge`). Dark glass hardly
+  shows a lighter tint (`#212121` drew 17, `#3A3A3A` 18.5), so a white veil of 6.5 % lifts it to the step, and a
+  hairline of paper white at 24 % draws its edge: the bar is one object on a black page and on the ground. On a
+  white page it is still black and the line is lost in the capsule's own dark edge. One still layer per capsule.
+  The Duo's top band has a veil of 7 %: its glass drew pure black, a hole beside the paper.
+  The switcher's capsules take the lighter tint (`#3A3A3A`) under the veil: on paper the bar's own came out at 18.
+- **The ink is a pale paper white** (`#ECECEC`): the mark, "Private", the filled side and buttons, with black
+  words on them. Text and hairlines inside private take a neutral white too: the dark app's cream turned
+  brown on black. A destructive or unread red stays red.
+- **The grain is stronger than night paper's,** in light fibres: one level is seen less on black. Same tile, same
+  path: 256 KB, made once off the main thread, nothing per frame, flat under Increase Contrast and Reduce
+  Transparency.
+- **Light carries the folds.** A shadow cannot be seen on black, so the sheet's underside (`#565656` to
+  `#303030`), its edge line and the lit walls of the pressed-in mark are what show the form. The frameless
+  frame's sheen on Coal goes a little to white: black times any light stays black.
+- **The pull's disc is lifted Coal in the light app too,** and a grey two steps up once armed, so the change
+  shows without a colour.
+- **The Duo's side bar has the grain too.** It was a flat fill in private; Paper's side bar always had it.
+- **No old green can come back from a cache:** private pictures live in memory or in files without a name, and
+  the splash's cache holds no private colour.
+
 ## Launch splash: one sheet of paper (owner, 2026-12-26, logo-fold)
 
 Owner: "The fold on the logo in the intro and maybe other places is terrible, needs to be fixed. In the
@@ -21937,3 +21977,4 @@ circle does weird shape shifts, the shadows don't make sense, the fold looks wei
   splash may not get longer); waiting for the shaders on a fresh install (the first frame would be late).
 - Tests: `SplashFoldTests`, `SplashFoldFrameTests` (drawn off screen on a Mac), and frame strips from
   `PLAIN_FOLD_FILM=<folder> swift test --filter SplashFilm`.
+||||||| 953bdaf70

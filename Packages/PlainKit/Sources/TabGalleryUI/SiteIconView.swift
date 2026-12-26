@@ -75,7 +75,7 @@ final class SiteIconView: UIView {
         addSubview(symbol)
 
         applyGround()
-        registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]) { (view: SiteIconView, _) in
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self, PrivateLook.self]) { (view: SiteIconView, _) in
             view.applyGround()
         }
         registerForTraitChanges([UITraitDisplayScale.self]) { (view: SiteIconView, _) in

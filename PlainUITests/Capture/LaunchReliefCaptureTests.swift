@@ -38,6 +38,24 @@ final class LaunchReliefCaptureTests: XCTestCase {
         print("[launch-relief]\n\(log.joined(separator: "\n"))\n[launch-relief end]")
     }
 
+    /// The logo's fold in its three drawings, slowed down: the renderer's, Core Animation's (a fresh
+    /// install's) on both kinds of start, and the mark the intro writes where no splash came before it.
+    func testCaptureFolds() throws {
+        try start()
+        let slow = ["-PlainSplashSlow", "6"], without = ["-PlainSplashPath", "iris"]
+        film("renderer", .introSeen(), slow, rests: 1)
+        film("animation", .introSeen(), slow + without, rests: 1)
+        film("first-renderer", .isolated(), ["-PlainShowIntro"] + slow, rests: 2)
+        film("first-animation", .isolated(), ["-PlainShowIntro"] + slow + without, rests: 2)
+        let app = XCUIApplication.isolated()
+        app.launchArguments += ["-PlainShowIntro"]
+        log.append(String(format: "written at=%.3f", Date().timeIntervalSince1970))
+        app.launch()
+        RunLoop.current.run(until: Date().addingTimeInterval(5))
+        app.terminate()
+        print("[launch-relief]\n\(log.joined(separator: "\n"))\n[launch-relief end]")
+    }
+
     /// The first, second and third start after an install (its store and kept pictures gone), and the
     /// first ones with another icon: what is made, what is read back, and when the first frame came.
     func testStartTimes() throws {

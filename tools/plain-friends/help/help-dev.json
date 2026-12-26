@@ -16393,6 +16393,18 @@
      "text": "A look picked from a page is now for that site only. Use for All Sites or Settings changes every site."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "first-launch-intro",
+     "text": "In the opening animation, the corner of the logo now folds over like a real sheet of paper."
+    }
+   ]
   }
  ]
 }

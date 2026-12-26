@@ -145,18 +145,24 @@ final class LaunchSplashView: UIView {
         let base = CALayer()
         let shadow = CALayer()
         let front = CALayer()
-        let strips: SplashFoldStrips
+        /// Made as the turn is scheduled, and only when Core Animation plays it: most launches never
+        /// need them, and none does before the first frame.
+        private(set) var strips: SplashFoldStrips?
+        private let pictures: SplashBitmap
+        private let theme: SplashTheme
+        private let pixel: CGFloat
+        private var center = CGPoint.zero
 
         init(_ art: SplashFoldArt, theme: SplashTheme, scale: CGFloat) {
-            strips = SplashFoldStrips(pictures: art.strips.image, theme: theme, unit: SplashLayout.unit, pixel: 1 / scale)
+            pictures = art.strips
+            self.theme = theme
+            pixel = 1 / scale
             base.contents = art.base.image
             shadow.contents = art.shadow.image
             front.contents = art.front.image
             shadow.opacity = 0
-            strips.paper.opacity = 0
-            strips.underside.opacity = 0
             for layer in [base, shadow, front] { layer.contentsGravity = .resize }
-            for layer in [base, strips.paper, front, shadow, strips.shadow, strips.underside] { whole.addSublayer(layer) }
+            for layer in [base, front, shadow] { whole.addSublayer(layer) }
             group.addSublayer(whole)
         }
 
@@ -166,7 +172,20 @@ final class LaunchSplashView: UIView {
             base.frame = layout.tileRect
             shadow.frame = layout.tileRect
             front.frame = SplashFoldArt.capFrame(scale: scale).offsetBy(dx: layout.markRect.minX, dy: layout.markRect.minY)
-            strips.place(center: layout.center, bounds: group.frame)
+            center = layout.center
+            strips?.place(center: center, bounds: group.frame)
+        }
+
+        /// The strips, in their place among the layers.
+        func bend() -> SplashFoldStrips {
+            if let strips { return strips }
+            let made = SplashFoldStrips(pictures: pictures.image, theme: theme, unit: SplashLayout.unit, pixel: pixel)
+            made.place(center: center, bounds: group.bounds)
+            whole.insertSublayer(made.paper, below: front)
+            whole.insertSublayer(made.shadow, above: shadow)
+            whole.addSublayer(made.underside)
+            strips = made
+            return made
         }
     }
 
@@ -353,13 +372,14 @@ final class LaunchSplashView: UIView {
         CATransaction.setCompletionBlock(completion)
 
         func progress(_ share: Double) -> Double { SplashFold.progress(at: share * SplashFold.duration) }
-        fold.strips.play(at: start, duration: length, eye: CGPoint(x: layout.size.width / 2, y: layout.size.height / 2), rate: Self.frameRate, progress: progress)
+        let strips = fold.bend()
+        strips.play(at: start, duration: length, eye: CGPoint(x: layout.size.width / 2, y: layout.size.height / 2), rate: Self.frameRate, progress: progress)
         // The flat corner's own picture until the turn starts.
-        for layer in [fold.strips.paper, fold.strips.underside] {
+        for layer in [strips.paper, strips.underside] {
             layer.add(hold("opacity", 0, from: CACurrentMediaTime(), until: start), forKey: "fold")
             layer.opacity = 1
         }
-        fold.strips.shadow.add(hold("opacity", 0, from: CACurrentMediaTime(), until: start), forKey: "fold")
+        strips.shadow.add(hold("opacity", 0, from: CACurrentMediaTime(), until: start), forKey: "fold")
         fold.front.add(hold("opacity", 1, from: CACurrentMediaTime(), until: start), forKey: "fold")
         fold.front.opacity = 0
 

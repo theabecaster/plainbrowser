@@ -236,6 +236,8 @@ final class StemMarkView: UIView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         paint()
+        // A corner on its way over wears the old colors: it is down at once.
+        if strips != nil { land() }
         CATransaction.commit()
     }
 
@@ -415,7 +417,11 @@ final class StemMarkView: UIView {
             CATransaction.setDisableActions(true)
             ringGroup.mask = nil
             CATransaction.commit()
-            if let pictures { fold(pictures, theme: wearing, scale: scale, at: CACurrentMediaTime(), duration: foldStart + foldLength - CACurrentMediaTime()) }
+            // Too late for a turn that can be seen, or in another icon's colors by now: the corner lies flat
+            // until it is down.
+            let start = CACurrentMediaTime(), left = foldStart + foldLength - start
+            guard let pictures, left > 0.2, theme == wearing else { return }
+            fold(pictures, theme: wearing, scale: scale, at: start, duration: left)
         }
         after(foldStart + foldLength - now) { [weak self] in
             CATransaction.begin()

@@ -37,7 +37,10 @@ enum SplashFilm {
         if grained { art.grain = SplashGrain.tile(theme: theme, layout: layout) }
         let foldArt = try #require(SplashFoldArt.draw(theme: theme, scale: scale))
         let kit = try SplashKit(art: { art }, fold: { foldArt })
-        return try SplashPainter(kit: kit, layout: layout, folds: true, grained: grained)
+        let painter = try SplashPainter(kit: kit, layout: layout, folds: true, grained: grained)
+        // The kit does without a fold it cannot build: here that is a failure.
+        try #require(painter.folds)
+        return painter
     }
 
     /// The frame `t` seconds after the dive's start (before 0: the still splash and, before that, the fold).
@@ -51,6 +54,7 @@ enum SplashFilm {
         let cb = try #require(painter.encode(t: t, into: target))
         cb.commit()
         cb.waitUntilCompleted()
+        try #require(cb.status == .completed)
         var bytes = [UInt8](repeating: 0, count: w * h * 4)
         target.getBytes(&bytes, bytesPerRow: w * 4, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
         return Frame(width: w, height: h, bytes: bytes)
@@ -69,7 +73,8 @@ enum SplashFilm {
 #if os(macOS)
 /// The Core Animation fold drawn off screen (`CARenderer`), over what the splash has around it.
 @MainActor enum StripFilm {
-    static func frame(_ theme: SplashTheme, size: CGSize, scale: CGFloat, at progress: Double) throws -> SplashFilm.Frame {
+    /// The corner at `progress`, set still, or, with `seconds`, as its animations have it that long after they start.
+    static func frame(_ theme: SplashTheme, size: CGSize, scale: CGFloat, at progress: Double, played seconds: Double? = nil) throws -> SplashFilm.Frame {
         let layout = SplashLayout(size: size, scale: scale)
         let art = try #require(SplashArt.draw(theme: theme, scale: scale)), fold = try #require(SplashFoldArt.draw(theme: theme, scale: scale))
         let strips = SplashFoldStrips(pictures: fold.strips.image, theme: theme, unit: layout.unit, pixel: 1 / scale)
@@ -99,7 +104,12 @@ enum SplashFilm {
         add(fold.shadow, layout.tileRect, SplashFold.resting(progress))
         points.addSublayer(strips.shadow)
         points.addSublayer(strips.underside)
-        strips.show(progress, eye: CGPoint(x: size.width / 2, y: size.height / 2))
+        let eye = CGPoint(x: size.width / 2, y: size.height / 2), start = CACurrentMediaTime() + 100
+        if seconds == nil {
+            strips.show(progress, eye: eye)
+        } else {
+            strips.play(at: start, duration: SplashFold.duration, eye: eye, rate: .default) { SplashFold.progress(at: $0 * SplashFold.duration) }
+        }
         CATransaction.commit()
         CATransaction.flush()
 
@@ -113,7 +123,7 @@ enum SplashFilm {
         renderer.layer = root
         renderer.bounds = root.frame
         CATransaction.flush()
-        renderer.beginFrame(atTime: CACurrentMediaTime(), timeStamp: nil)
+        renderer.beginFrame(atTime: seconds.map { start + $0 } ?? CACurrentMediaTime(), timeStamp: nil)
         renderer.addUpdate(renderer.bounds)
         renderer.render()
         renderer.endFrame()
@@ -158,6 +168,9 @@ enum SplashFilm {
                 }
             }
         }
+        // The corner does move.
+        let midway = try SplashFilm.frame(painter, at: SplashFilm.fold(SplashFold.duration * 0.6)), mark = try SplashFilm.frame(painter, at: -0.01)
+        for end in [still, mark] { #expect(zip(midway.bytes, end.bytes).count { abs(Int($0) - Int($1)) > 40 } > 1000) }
         // The paper that bends is all outside the window.
         #expect(SplashFold.bendsFrom > StemGeometry.inner)
     }
@@ -203,10 +216,11 @@ enum SplashFilm {
     /// One fold however it is drawn: the renderer's and Core Animation's are the same picture.
     @Test func bothPathsDrawTheSameFold() throws {
         let painter = try SplashFilm.painter(.dawn, size: Self.size, scale: Self.scale, grained: false)
-        for step in 0...12 {
-            let t = SplashFold.duration * Double(step) / 13
-            let a = try SplashFilm.frame(painter, at: SplashFilm.fold(t))
-            let b = try StripFilm.frame(.dawn, size: Self.size, scale: Self.scale, at: SplashFold.progress(at: t))
+        // As its animations play it: before they start, between their keyframes, and at the end.
+        for step in [-1.0, 0, 1.4, 3, 4.5, 5.6, 6.1, 6.7, 7.3, 8.5, 10, 11.6, 12.99] {
+            let t = SplashFold.duration * step / 13
+            let a = try SplashFilm.frame(painter, at: SplashFilm.fold(max(t, 0)))
+            let b = try StripFilm.frame(.dawn, size: Self.size, scale: Self.scale, at: SplashFold.progress(at: t), played: t)
             var sum = 0, far = 0, count = 0
             for along in stride(from: CGFloat(120), through: 296, by: 2) {
                 for across in stride(from: CGFloat(-220), through: 220, by: 2) {

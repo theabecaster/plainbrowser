@@ -57,7 +57,7 @@ nonisolated final class SplashKit: @unchecked Sendable {
 
         let archiveURL = cacheDirectory.map {
             SplashPipelineCache.archiveURL(
-                kind: "dive", shaderSource: splashShaderSource, device: device, sampleCount: Self.sampleCount, directory: $0
+                kind: "dive", shaderSource: splashShaderSource, device: device, sampleCount: Self.sampleCount, depth: false, directory: $0
             )
         }
         let loadedArchive = archiveURL.flatMap { SplashPipelineCache.loadArchive(device: device, url: $0) }
@@ -124,7 +124,7 @@ nonisolated final class SplashFoldKit: @unchecked Sendable {
     init(device: MTLDevice, queue: MTLCommandQueue, art draw: () -> SplashFoldArt?, cacheDirectory: URL? = nil) throws {
         let archiveURL = cacheDirectory.map {
             SplashPipelineCache.archiveURL(
-                kind: "fold", shaderSource: splashFoldShaderSource, device: device, sampleCount: SplashKit.sampleCount, directory: $0
+                kind: "fold", shaderSource: splashFoldShaderSource, device: device, sampleCount: SplashKit.sampleCount, depth: false, directory: $0
             )
         }
         let loadedArchive = archiveURL.flatMap { SplashPipelineCache.loadArchive(device: device, url: $0) }
@@ -272,7 +272,7 @@ nonisolated enum SplashPipelineCache {
         return (try device.makeRenderPipelineState(descriptor: descriptor), false)
     }
 
-    static func archiveURL(kind: String, shaderSource: String, device: MTLDevice, sampleCount: Int, directory: URL) -> URL {
+    static func archiveURL(kind: String, shaderSource: String, device: MTLDevice, sampleCount: Int, depth: Bool = true, directory: URL) -> URL {
         var hash = SplashDiskCache.FNV64()
         hash.mix(archiveVersion)
         hash.mix(kind)
@@ -281,7 +281,7 @@ nonisolated enum SplashPipelineCache {
         hash.mix(ProcessInfo.processInfo.operatingSystemVersionString)
         hash.mix(UInt32(sampleCount))
         hash.mix(UInt64(MTLPixelFormat.bgra8Unorm.rawValue))
-        hash.mix(UInt64(MTLPixelFormat.depth32Float.rawValue))
+        hash.mix(UInt64((depth ? MTLPixelFormat.depth32Float : .invalid).rawValue))
         return directory.appending(path: "splash-\(kind)-v\(archiveVersion)-\(hash.hex).metallib")
     }
 

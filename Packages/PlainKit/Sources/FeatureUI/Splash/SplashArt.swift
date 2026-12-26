@@ -210,7 +210,7 @@ nonisolated struct SplashArt: Sendable {
         // A blurred copy of the flap: the flap itself is drawn far off the picture and only its
         // shadow, thrown back by the same distance, lands on the paper.
         let far: CGFloat = 8192
-        for (dx, dy, deviation, opacity) in [(CGFloat(3), CGFloat(10), CGFloat(12), 0.28), (1, 3, 2.5, 0.36)] where parts.contains(.flapShadow) {
+        for (dx, dy, deviation, opacity) in MarkGeometry.foldShadows where parts.contains(.flapShadow) {
             ctx.saveGState()
             ctx.setShadow(offset: CGSize(width: far + dx * k, height: -dy * k), blur: 2 * deviation * k,
                           color: theme.flapShade.alpha(opacity).cgColor)
@@ -364,9 +364,24 @@ nonisolated struct SplashIrisArt: Sendable {
         return open.subtracting(edge)
     }
 
+    /// The field's hole in screen points: the grain on the field has it too.
+    static func fieldHole(in layout: SplashLayout) -> CGPath {
+        let u = layout.unit, c = layout.center, n = SplashGeometry.normal
+        let r = fieldHoleRadius * u, cut = fieldHoleCut * u, far: CGFloat = 4000
+        let axis = CGPoint(x: -n.y, y: n.x)
+        let p = CGPoint(x: c.x + n.x * cut, y: c.y + n.y * cut)
+        let side = CGMutablePath()
+        side.move(to: CGPoint(x: p.x + axis.x * far, y: p.y + axis.y * far))
+        side.addLine(to: CGPoint(x: p.x - axis.x * far, y: p.y - axis.y * far))
+        side.addLine(to: CGPoint(x: p.x - axis.x * far - n.x * far, y: p.y - axis.y * far - n.y * far))
+        side.addLine(to: CGPoint(x: p.x + axis.x * far - n.x * far, y: p.y + axis.y * far - n.y * far))
+        side.closeSubpath()
+        return CGPath(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r), transform: nil).intersection(side)
+    }
+
     static func draw(theme: SplashTheme, layout: SplashLayout) -> SplashIrisArt? {
         let size = SplashArt.fieldSize
-        let u = layout.unit, c = layout.center, n = SplashGeometry.normal
+        let c = layout.center
         guard layout.size.width > 0, layout.size.height > 0,
               let field = SplashBitmap(width: size, height: size, draw: { ctx in
                   ctx.saveGState()
@@ -375,16 +390,7 @@ nonisolated struct SplashIrisArt: Sendable {
                   ctx.restoreGState()
                   // The hole, in screen points.
                   ctx.scaleBy(x: CGFloat(size) / layout.size.width, y: CGFloat(size) / layout.size.height)
-                  let r = fieldHoleRadius * u, cut = fieldHoleCut * u, far: CGFloat = 4000
-                  let axis = CGPoint(x: -n.y, y: n.x)
-                  let p = CGPoint(x: c.x + n.x * cut, y: c.y + n.y * cut)
-                  let side = CGMutablePath()
-                  side.move(to: CGPoint(x: p.x + axis.x * far, y: p.y + axis.y * far))
-                  side.addLine(to: CGPoint(x: p.x - axis.x * far, y: p.y - axis.y * far))
-                  side.addLine(to: CGPoint(x: p.x - axis.x * far - n.x * far, y: p.y - axis.y * far - n.y * far))
-                  side.addLine(to: CGPoint(x: p.x + axis.x * far - n.x * far, y: p.y + axis.y * far - n.y * far))
-                  side.closeSubpath()
-                  ctx.addPath(CGPath(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r), transform: nil).intersection(side))
+                  ctx.addPath(fieldHole(in: layout))
                   ctx.setBlendMode(.clear)
                   ctx.fillPath()
               }) else { return nil }

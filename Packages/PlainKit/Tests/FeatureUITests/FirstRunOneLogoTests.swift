@@ -21,20 +21,46 @@ private extension Collection where Element: Comparable {
                                   SplashLayout(size: CGSize(width: 951, height: 669), scale: 3),
                                   SplashLayout(size: CGSize(width: 1032, height: 1376), scale: 2)]
 
-    @Test func theHoleComesOutAllRoundAtOnceAndClearsEveryScreen() {
+    /// A circle from the first frame to the last (owner, 2026-12-26: no shape may shift): hidden whole behind
+    /// the mark, soon past the stem's foot, off every screen in the end.
+    @Test func theHoleIsACircleFromBehindTheMarkThatClearsEveryScreen() {
         for layout in Self.screens {
-            let opening = IntroSheetOpening(layout: layout), ring = StemGeometry.outer * layout.unit
-            #expect(opening.start.width / 2 < ring, "it starts under the ring")
-            #expect(opening.start.width / 2 > ring - 2, "and at its edge")
-            let frames = FixedChoices.introSheetOpening * 60
-            #expect(opening.radius(at: 2 / frames) > ring, "seen round the ring by the second frame")
-            let radii = stride(from: 0.0, through: 1, by: 0.02).map { opening.radius(at: $0) }
-            #expect(zip(radii, radii.dropFirst()).allSatisfy { $0 < $1 })
-            let c = layout.center
+            let opening = IntroSheetOpening(layout: layout), u = layout.unit, c = layout.center, n = SplashGeometry.normal
+            let ring = StemGeometry.outer * u, crease = StemGeometry.creaseDistance * u
+            /// How far the hole reaches from the ring's centre toward the crease (1) or the stem (-1).
+            func reach(_ share: Double, _ way: CGFloat) -> CGFloat {
+                let at = opening.center(at: share)
+                return way * ((at.x - c.x) * n.x + (at.y - c.y) * n.y) + opening.radius(at: share)
+            }
+            #expect(reach(0, -1) < ring && reach(0, 1) < crease, "behind the ring, and behind the fold's crease")
+            let foot = CGPoint(x: layout.markRect.minX, y: layout.markRect.maxY)
+            let clear = opening.circle(at: FixedChoices.introSheetClearsMark / FixedChoices.introSheetOpening)
+            #expect(hypot(foot.x - clear.midX, foot.y - clear.midY) < clear.width / 2, "past the stem's foot")
+            let shares = Array(stride(from: 0.0, through: 1, by: 0.01))
+            for way: CGFloat in [-1, 1] {
+                #expect(zip(shares, shares.dropFirst()).allSatisfy { reach($0, way) < reach($1, way) }, "every side only opens")
+            }
+            for (a, b) in zip(shares, shares.dropFirst()) {
+                let from = opening.center(at: a), to = opening.center(at: b)
+                #expect(hypot(to.x - from.x, to.y - from.y) < 0.12 * (opening.radius(at: b) - opening.radius(at: a)), "the glide is not seen")
+            }
+            #expect(opening.center(at: 1) == c)
             for corner in [CGPoint.zero, CGPoint(x: layout.size.width, y: 0), CGPoint(x: 0, y: layout.size.height),
                            CGPoint(x: layout.size.width, y: layout.size.height)] {
                 #expect(hypot(corner.x - c.x, corner.y - c.y) < opening.radius(at: 1))
             }
+        }
+    }
+
+    /// The hole's shadow falls from the light at the top left, and never fills the new paper round the mark.
+    @Test func theHolesShadowFollowsTheLight() {
+        let opening = IntroSheetOpening(layout: Self.phone)
+        #expect(opening.shade(at: 0).opacity == 0 && opening.shade(at: 0).width == 0)
+        for share in stride(from: 0.02, through: 1, by: 0.02) {
+            let shade = opening.shade(at: share), radius = opening.radius(at: share)
+            #expect(shade.width <= 0.8 * max(radius - StemGeometry.outer * Self.phone.unit, 0) + 0.001 && shade.width <= 14)
+            #expect(shade.center.x >= 0.5 && shade.center.y >= 0.5, "it is thrown down and right")
+            #expect(shade.stops.isSorted && shade.stops.last == 1)
         }
     }
 
@@ -55,6 +81,23 @@ private extension Collection where Element: Comparable {
     }
 
     #if os(iOS)
+    /// The dawn comes out as a band all round the mark's window, stays round it while it is small, and
+    /// shows no second sun until it is clearly larger than the mark.
+    @Test @MainActor func theDawnComesOutOfTheMarksWindow() {
+        let target = DawnView.Scene(frame: CGRect(x: 12, y: 64, width: 378, height: 311), cornerRadius: 30, rise: 0.12)
+        let opening = DawnOpening(from: (CGPoint(x: 201, y: 434), 76), to: (CGPoint(x: 201, y: 354), 46), target: target)
+        for step in 0...100 {
+            let s = CGFloat(step) / 100, (scene, sun) = opening.moment(at: s), f = scene.frame
+            let ring = (x: CGFloat(201), y: 434 - 80 * s, radius: 76 - 30 * s)
+            let bands = [ring.x - ring.radius - f.minX, f.maxX - ring.x - ring.radius, ring.y - ring.radius - f.minY, f.maxY - ring.y - ring.radius]
+            if s <= 0.22 { #expect(bands.max()! - bands.min()! < 8 && bands.min()! > 0, "even all round at \(s): \(bands)") }
+            if s <= 0.5 { #expect(bands.min()! > 0, "nothing of it at one side alone at \(s)") }
+            if sun > 0 { #expect(f.width > 3 * ring.radius && f.height > 3 * ring.radius, "a second sun in a small picture at \(s)") }
+        }
+        let moments = opening.moments()
+        #expect(moments.last?.scene == target && moments.last?.sun == 1)
+    }
+
     private static let size = CGSize(width: 402, height: 874)
 
     @MainActor private func handover(_ theme: SplashTheme = .dawn) throws -> SplashHandover {

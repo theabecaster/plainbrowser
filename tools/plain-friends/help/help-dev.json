@@ -16403,6 +16403,11 @@
      "kind": "Fixed",
      "article": "first-launch-intro",
      "text": "In the opening animation, the corner of the logo now folds over like a real sheet of paper."
+    },
+    {
+     "kind": "Fixed",
+     "article": "first-launch-intro",
+     "text": "The first page now opens evenly from behind the logo."
     }
    ]
   }

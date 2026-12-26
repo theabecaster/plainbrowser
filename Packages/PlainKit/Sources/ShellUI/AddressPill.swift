@@ -2392,9 +2392,9 @@ final class AddressPill: UIView {
 
     /// The private mark at the field's leading edge while it edits in a private tab.
     private func makeFieldMark() -> UIView {
-        let mark = UIImageView(image: UIImage(glyph: .privateMark))
+        // Its own colour, not a tint: UIKit's Increase Contrast copy of the tint can come out blue.
+        let mark = UIImageView(image: UIImage(glyph: .privateMark)?.withTintColor(Palette.privateAccent, renderingMode: .alwaysOriginal))
         mark.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: hostStyle, scale: .small)
-        mark.tintColor = Palette.privateAccent
         mark.contentMode = .center
         mark.isAccessibilityElement = false
         // In a wrapper: the field sizes an image view to its image, which ran the mark into the
@@ -4311,9 +4311,14 @@ private final class AddressField: UITextField, InlineCompletionField {
     /// reads as selected, as a completion does in Safari.
     private func applyCaret() {
         let hidden = holdsCaret || completion != nil
-        if hidden, tintColor != .clear { tintColor = .clear }
-        if !hidden, tintColor == .clear { tintColor = nil }
+        guard hidden != isCaretHidden else { return }
+        isCaretHidden = hidden
+        tintColor = hidden ? .clear : nil
     }
+
+    /// Kept, not read from `tintColor`: under Increase Contrast that gives back an adjusted copy, never
+    /// equal to `.clear`, so the caret stayed hidden and a selection was drawn in black.
+    private var isCaretHidden = false
 
     private struct LayoutLog: Equatable {
         let bounds: CGRect

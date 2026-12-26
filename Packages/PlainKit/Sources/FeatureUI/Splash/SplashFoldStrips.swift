@@ -23,6 +23,12 @@ import simd
         let back: Side?
         let middle: CGFloat
         let height: CGFloat
+        /// The thinnest it is drawn, as a share of its height: half a pixel. On edge it would otherwise
+        /// smear the picture's other parts along the whole of its length.
+        let least: CGFloat
+
+        /// Each side keeps its own way up, so neither is ever seen turning through nothing.
+        func across(_ value: CGFloat, under: Bool) -> CGFloat { under ? min(value, -least) : max(value, least) }
     }
     /// One side of a strip, and what it turns to in the shade.
     private struct Side {
@@ -73,7 +79,7 @@ import simd
             }
             let middle = (from + to) / 2
             strips.append(Strip(front: side(0, in: level), back: middle > StemGeometry.creaseDistance * unit ? side(1, in: undersideLevel) : nil,
-                                middle: middle, height: to - from))
+                                middle: middle, height: to - from, least: pixel / 2 / (to - from)))
         }
         show(0, eye: .zero)
     }
@@ -158,7 +164,7 @@ import simd
             for (side, under) in [(strip.front, false), (strip.back, true)] {
                 guard let side else { continue }
                 side.layer.position = now.position[i]
-                side.layer.transform = CATransform3DMakeScale(now.along[i], now.across[i], 1)
+                side.layer.transform = CATransform3DMakeScale(now.along[i], strip.across(now.across[i], under: under), 1)
                 side.layer.opacity = now.turned[i] == under ? 1 : 0
                 side.shade.opacity = Float(now.dark[i])
             }
@@ -191,7 +197,7 @@ import simd
                 guard let side else { continue }
                 play(side.layer, "position", moments.map { $0.position[i] })
                 play(side.layer, "transform.scale.x", moments.map { $0.along[i] })
-                play(side.layer, "transform.scale.y", moments.map { $0.across[i] })
+                play(side.layer, "transform.scale.y", moments.map { strip.across($0.across[i], under: under) })
                 play(side.layer, "opacity", moments.map { $0.turned[i] == under ? 1 : 0 }, discrete: true)
                 play(side.shade, "opacity", moments.map { $0.dark[i] })
             }

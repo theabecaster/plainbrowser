@@ -98,8 +98,8 @@ and compile to nothing on macOS.
    process started and at least `splashHandoff` after the first frame. If the kit is ready
    `splashRendererLead` before that, `SplashRenderer` draws its still first frame off the main
    thread (the same pixels as the layers), the main thread swaps it in within one transaction,
-   and a render thread clocked by a `CAMetalDisplayLink` draws the dive: one sheet (a ring mesh
-   around the P's counter) whose cut edge rolls back while the camera goes through. Otherwise
+   and a render thread clocked by a `CAMetalDisplayLink` draws the dive: one sheet
+   with the P's counter for an opening, which the camera goes through. Otherwise
    Core Animation plays a plain iris on the render server (`LaunchSplashView.playIris`). Either
    way the main thread only schedules; nothing of the dive runs on it. On a first run there is no
    dive: once the fold has landed the intro shows the same picture and the splash goes

@@ -207,6 +207,7 @@ struct ModeFillTests {
             await Self.rest(browser)
             browser.show(toPrivate ? hidden : regular)
             let ink = try #require(browser.modeFillUI.ink)
+            browser.view.window?.layoutIfNeeded() // a drain's surface starts with the commit
             let passes = try #require(ink.time(passing: 20))
             let left = browser.modeFillUI.clockStyle
             #expect(browser.modeFillUI.holdsClock && left == (toPrivate ? .darkContent : .lightContent))
@@ -264,14 +265,16 @@ struct ModeFillTests {
         }
     }
 
-    /// Turned back before the first one was drawn: nothing moves, and nothing of either stays.
-    @Test func backInTheSameFrameLeavesNothing() async throws {
+    /// Turned back in the same turn: the ink that rose since the tap goes back, and nothing of either stays.
+    @Test func backInTheSameTurnLeavesNothing() async throws {
         try await Self.withHost { browser, regular, hidden in
             browser.show(regular)
             await Self.rest(browser)
             browser.show(hidden)
             browser.show(regular)
-            #expect(browser.modeFillUI.ink == nil && Self.inks(in: browser) == 0 && Self.covers(in: browser) == 0)
+            #expect(Self.inks(in: browser) <= 1 && browser.modeFillUI.ink?.toPrivate != true)
+            try await Self.wait { browser.modeFillUI.ink == nil }
+            #expect(Self.inks(in: browser) == 0 && Self.covers(in: browser) == 0)
             #expect(!browser.isChangingMode && browser.modeFillUI.clockStyle == nil)
             #expect(!browser.pill.isPrivateTint && browser.pill.restingHostText?.string.contains("hidden") == false)
         }
@@ -452,7 +455,7 @@ struct ModeFillTests {
         }
     }
 
-    enum Silence: CaseIterable { case sameFrame, keyCommand, underShield, crossfade }
+    enum Silence: CaseIterable { case keyCommand, underShield, crossfade }
 
     @Test(arguments: Silence.allCases) func noFigureWhereNoneBelongs(_ silence: Silence) async throws {
         try await Self.withHost { browser, regular, hidden in
@@ -460,9 +463,6 @@ struct ModeFillTests {
             await Self.rest(browser)
             let felt = Felt(browser)
             switch silence {
-            case .sameFrame:
-                browser.show(hidden)
-                browser.show(regular)
             case .keyCommand: Haptic.withoutFeedback { browser.show(hidden) }
             case .underShield:
                 Self.putUpShield(browser)

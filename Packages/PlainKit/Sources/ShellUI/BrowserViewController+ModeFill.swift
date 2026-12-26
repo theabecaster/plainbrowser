@@ -208,7 +208,9 @@ extension BrowserViewController {
     /// Ink on the pages a pour comes to, or on the switcher's cards, under the bars and the search sheet. Nil
     /// where the ground is private's own black: the start screen.
     private func pageGround() -> UIView? {
-        guard isShowingGallery || tabsUI.start.isHidden || isSplit else { return nil }
+        // By the tab: the start screen itself may still be on its way out.
+        let showsStart = currentTab.map { session.tabs.isEmpty($0.id) } ?? true
+        guard isShowingGallery || !showsStart || isSplit else { return nil }
         let ground = UIView(frame: panes.view.bounds)
         ground.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         ground.isUserInteractionEnabled = false

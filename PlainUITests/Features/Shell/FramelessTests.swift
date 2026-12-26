@@ -203,14 +203,20 @@ final class FramelessTests: XCTestCase {
         pause(0.7)
         let onTop = isBarOnTop(app), whole = pill(app).frame
         let small = onTop ? app.buttons["topBand"].firstMatch : pill(app)
+        func isSmall() -> Bool { small.exists && small.frame.height < (onTop ? 80 : 40) && small.waitForStableFrame() }
         func shrink() {
-            let start = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.7))
-            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -100)), withVelocity: 200, thenHoldForDuration: 0.3)
-            XCTAssertTrue(waitUntil(timeout: 3) { small.exists && small.frame.height < (onTop ? 80 : 40) && small.waitForStableFrame() }, "the small bar")
+            // A page still busy from its load takes only the end of a drag, and the bar comes back: once more then.
+            for _ in 0..<3 {
+                let start = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.7))
+                start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -100)), withVelocity: 200, thenHoldForDuration: 0.3)
+                if waitUntil(timeout: 3, isSmall) { return }
+            }
+            XCTFail("the small bar")
         }
         func push(_ distance: CGFloat) {
-            // The band is the page's width: its middle may lie under the camera.
-            let start = small.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            // On the address, where a person pushes. On an iPad a touch that begins in the 32 pt status row
+            // above it does not push the bar, and the middle of the band lies in that row.
+            let start = small.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: onTop ? 1 : 0.5)).withOffset(CGVector(dx: 0, dy: onTop ? -14 : 0))
             start.press(forDuration: 0.02, thenDragTo: start.withOffset(CGVector(dx: 0, dy: onTop ? -distance : distance)), withVelocity: 120, thenHoldForDuration: 0.3)
         }
         shrink()
@@ -222,7 +228,7 @@ final class FramelessTests: XCTestCase {
         XCTAssertEqual(small.frame.height, place.height, accuracy: 1)
         XCTAssertEqual(pagePlace(app), rest, "and the page never moved")
         let window = app.windows.firstMatch.frame
-        push(min(30, (onTop ? place.midY : window.maxY - place.midY) - 2))
+        push(min(30, (onTop ? place.maxY - 14 : window.maxY - place.midY) - 2))
         XCTAssertTrue(waitUntil(timeout: 4) { app.staticTexts["Tap the bottom edge to show controls"].exists }, "the push hides it")
         XCTAssertFalse(small.exists && small.isHittable)
         shot("small-pushed")

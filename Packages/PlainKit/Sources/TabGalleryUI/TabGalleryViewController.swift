@@ -968,15 +968,16 @@ public final class TabGalleryViewController: UIViewController {
         dataSource.newTab()
     }
 
-    /// Private or regular tabs from the switch: the cards cross-fade to that list, which opens on
-    /// its selected tab. The side already shown does nothing.
+    /// Private or regular tabs from the switch: that list, which opens on its selected tab, comes as the
+    /// ink pours over the window or drains (`pourList`), or in a crossfade. The side already shown does
+    /// nothing.
     private func showPrivate(_ isPrivate: Bool) {
         guard isPrivate != dataSource.isShowingPrivateTabs else { return }
         Signposts.signposter.emitEvent(Signposts.privateMode, "\(isPrivate ? "on" : "off")")
-        Haptic.selection.play()
         toast.hide(animated: true)
         dataSource.setShowingPrivateTabs(isPrivate)
-        crossfadeToList()
+        // The ink is felt by itself.
+        if !changeList() { Haptic.selection.play() }
         // Back on the regular list: a pass that ran while the private one showed says so now.
         showArchiveNotice(animated: true)
     }
@@ -991,21 +992,29 @@ public final class TabGalleryViewController: UIViewController {
         // The turn's one tick comes as it passes its middle; the crossfade's with the crossfade.
         let turns = step.map { turnToList($0, tick: tick) } ?? false
         if !turns {
-            if tick { Haptic.selection.play() }
-            crossfadeToList()
+            if !changeList(), tick { Haptic.selection.play() }
         }
         // Another profile's list: its own archive pass, if one is unsaid.
         showArchiveNotice(animated: true)
     }
 
-    private func crossfadeToList() {
+    /// The list the data source shows now takes the screen. True: under the shell's own motion.
+    private func changeList() -> Bool {
         dropCardsTurn()
-        // Between private and regular the ground changes too: the whole screen fades.
+        // Between private and regular the ground changes too: the whole window pours, or the screen fades.
         guard isShowingPrivate == dataSource.isShowingPrivateTabs else {
-            return Motion.crossfade(view, changes: { [weak self] in self?.applyList() })
+            if dataSource.pourList(toPrivate: dataSource.isShowingPrivateTabs, { applyList() }) { return true }
+            Motion.crossfade(view, changes: { [weak self] in self?.applyList() })
+            return false
         }
         if !Motion.crossfadesAtOnce { fadeInPlace([cardClip]) }
         UIView.performWithoutAnimation { applyList() }
+        return false
+    }
+
+    /// The last card of one side went and the other side takes the screen (`galleryLastTabClosed`).
+    public func turnSide() {
+        if !dataSource.pourList(toPrivate: dataSource.isShowingPrivateTabs, { reloadTabs(animated: false) }) { reloadTabs(animated: false) }
     }
 
     /// `parts`, and what stands over the cards, fade to what they show next where they are. Never the

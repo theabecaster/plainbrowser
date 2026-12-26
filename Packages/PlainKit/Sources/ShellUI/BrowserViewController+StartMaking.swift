@@ -19,8 +19,8 @@ extension BrowserViewController {
         makeStartScreen(door)
         let opens = !isEditingAddress
         beginAddressEditing()
-        // The fold has been felt, and is the only thing that is.
-        if opens, modeFoldUI.fold != nil { tabsUI.start.sinksUnfelt() }
+        // The ink is felt by itself, and is the only thing that is.
+        if opens, modeFillUI.ink != nil { tabsUI.start.sinksUnfelt() }
         // The field did not open (a surface covers the bar): the start screen is made all the same.
         if !isEditingAddress { makeStartScreenNow() }
     }
@@ -32,7 +32,7 @@ extension BrowserViewController {
         let canPlay = tabsUI.isLaunchDone && !start.isHidden && !isEditingAddress && privateLockUI.shield == nil
             && !UIAccessibility.isVoiceOverRunning && EmptyTabView.imprintPlays
         let making = StartMaking.decide(
-            door, canPlay: canPlay, searchCoversIt: chromeOnTop, folds: modeFoldUI.fold != nil,
+            door, canPlay: canPlay, searchCoversIt: chromeOnTop, pours: modeFillUI.ink != nil,
             sinceLast: tabsUI.lastStartMaking.map { now - $0 }
         )
         guard making != .plain else { return }

@@ -211,6 +211,8 @@ extension BrowserViewController {
         }
         prewarmStartPictures()
         prepareImprints()
+        // And the ink's part of the GPU, for the first change of mode.
+        InkFillView.warm()
         if tabsUI.refreshesPageThumbnail {
             tabsUI.refreshesPageThumbnail = false
             if !isShowingGallery, let tab = currentTab, !session.tabs.isEmpty(tab.id) { session.pool.captureThumbnail(of: tab) }

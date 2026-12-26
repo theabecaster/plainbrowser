@@ -149,7 +149,7 @@ import UIKit
         var felt: [String] = []
         start.imprintFigures = { if let figure = $0 { felt.append(figure.name) } }
         browser.openNewTab(private: toPrivate)
-        try #require(browser.modeFoldUI.fold != nil)
+        try #require(browser.modeFillUI.ink != nil)
         #expect(start.isPrivate == toPrivate && !start.reliefForTests.isUnder && !start.reliefForTests.isPlaying)
         #expect(browser.tabsUI.lastStartMaking == nil, "nothing was made in front of the person")
         #expect(browser.isEditingAddress && browser.pill.textField.isFirstResponder, "the keyboard never waits")
@@ -179,7 +179,7 @@ import UIKit
         let start = browser.tabsUI.start
         start.dropImprints()
         browser.openNewTab(private: toPrivate)
-        #expect((browser.modeFoldUI.fold != nil) == (fromPrivate != toPrivate))
+        #expect((browser.modeFillUI.ink != nil) == (fromPrivate != toPrivate))
         #expect(!start.isImprinted && browser.isEditingAddress && browser.pill.textField.isFirstResponder)
         #expect(!browser.sheetUI.waitsForMaking && browser.sheetUI.notBefore == nil && !browser.sheetIsStillToCome)
         Self.frame(browser)
@@ -377,7 +377,7 @@ import UIKit
         var felt: [String] = []
         browser.tabsUI.start.imprintFigures = { if let figure = $0 { felt.append(figure.name) } }
         browser.openNewTab(private: true)
-        try #require(browser.modeFoldUI.fold != nil)
+        try #require(browser.modeFillUI.ink != nil)
         Self.frame(browser)
         browser.sheetUI.driver.complete()
         #expect(felt.isEmpty, "only the fold is felt: \(felt)")

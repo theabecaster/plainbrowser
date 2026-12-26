@@ -854,7 +854,7 @@ extension BrowserViewController: GalleryHost {
         case .switchList:
             if wasPrivate { tabs.setShowingProfile(session.tabs.activeProfile) }
             tabs.setShowingPrivateTabs(!wasPrivate)
-            gallery.reloadTabs(animated: false)
+            gallery.turnSide()
             if let batch {
                 tabs.offerReopen(batch)
                 gallery.showReopenToast()
@@ -916,7 +916,7 @@ extension BrowserViewController: GalleryHost {
             start.onAction = { [weak self] in self?.beginAddressEditing() }
             start.onPaperLost = { [weak self] in self?.bringSheetNow() }
             start.onPressShortcut = { [weak self] id in
-                if id == "start.privateTab" || id == "start.regularTab" { self?.modeFoldUI.haptics.prepare(in: self?.view) }
+                if id == "start.privateTab" || id == "start.regularTab" { self?.modeFillUI.haptics.prepare(in: self?.view) }
             }
             webContainer.addSubview(start)
             updateStartChrome()

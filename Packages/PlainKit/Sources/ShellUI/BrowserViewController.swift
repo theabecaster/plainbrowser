@@ -128,7 +128,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     let launchUI = LaunchUIState()
     /// The private lock's shield over this window (`BrowserViewController+PrivateLock`).
     let privateLockUI = PrivateLockUIState()
-    let modeFoldUI = ModeFoldUIState()
+    let modeFillUI = ModeFillUIState()
     /// What the focused address bar offers before typing, and whether it edits the page's
     /// address (`+AddressFocus`).
     let focusUI = AddressFocusState()
@@ -1087,7 +1087,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     override public var preferredStatusBarStyle: UIStatusBarStyle {
         guard !messagesUI.holdsClock else { return .default }
         let paneHoldsClock = sidePaneUI.holdsStatusItems && !isSidePanePutAway
-        if let style = modeFoldUI.clockStyle, !paneHoldsClock, modeFoldUI.fold != nil || duo.topGeometry != nil {
+        if let style = modeFillUI.clockStyle, !paneHoldsClock, modeFillUI.ink != nil || duo.topGeometry != nil {
             return style
         }
         return tabsUI.prefersLightStatusBar && !paneHoldsClock ? .lightContent : .default
@@ -1107,6 +1107,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// sight keeps the keyboard, or it comes back over the next menu (a held message's).
     override public func present(_ viewController: UIViewController, animated: Bool, completion: (() -> Void)? = nil) {
         hideDarkPagesSuggestion()
+        // Private's ink is over: what comes up stands on the screen as it is.
+        dropModeCrossfades()
         // Frameless stays under it, as the page does.
         stopReadingFramelessHint()
         endFramelessTip()
@@ -1233,7 +1235,6 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // Locked private tabs open nothing until they are unlocked (⌘L comes here too).
         guard !isPrivateLocked else { return }
         notePersonAction()
-        settleModeChrome()
         // A collapsed bar first comes back, as Safari's does; the next tap edits. A bar already
         // springing back out takes the tap as an edit.
         let restingProgress = barHeading ?? collapse.progress
@@ -1277,7 +1278,6 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     }
 
     public func textFieldDidBeginEditing(_ textField: UITextField) {
-        settleModeChrome()
         // The address bar's data is the app's: this window's private state wins while it types.
         data.isPrivate = pill.isPrivateTint
         // First, so a preconnect to the suggestion host overlaps the sheet opening.
@@ -1663,7 +1663,6 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // a notification or a link): the hidden field would hold the keyboard (fix-hold-keyboard).
         guard !addressBarIsCovered else { return }
         // The field and what it searches take the mode on screen before it opens.
-        settleModeChrome()
         // The field is the page's: under a whole-width pane the page comes forward with it.
         bringPageForwardForItsBar()
         // The user took the tab: it no longer closes for an app, and a late app answer is dropped.
@@ -1754,7 +1753,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             engineUI.typedVisitTabs.remove(tab.id)
         }
         tab.load(url)
-        displayAddress(url, notSecure: false)
+        pill.display(url: url, notSecure: false)
         if isEditingAddress { endEditing() }
         // Once the keyboard has let go of the field: in an open one it works the new text over first,
         // 13 ms more on a phone (docs/decisions.md, "Return, and the start screen's card").

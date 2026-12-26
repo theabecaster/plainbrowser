@@ -256,7 +256,6 @@ extension BrowserViewController {
     /// is typed edits this page (same tab); Copy sits inside the field while it is untouched.
     func beginEditingPageAddress() {
         guard let url = pageAddress, !isEditingAddress else { return }
-        settleModeChrome()
         bringPageForwardForItsBar()
         Signposts.signposter.emitEvent(Signposts.editAddress)
         focusUI.intent = .pageAddress

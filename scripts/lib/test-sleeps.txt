@@ -109,7 +109,7 @@
 1 Packages/PlainKit/Tests/ShellUITests/LaunchOrderTests.swift
 1 Packages/PlainKit/Tests/ShellUITests/MessagesAdapterTests.swift
 2 Packages/PlainKit/Tests/ShellUITests/MessagesReadingTests.swift
-2 Packages/PlainKit/Tests/ShellUITests/ModeFoldTests.swift
+2 Packages/PlainKit/Tests/ShellUITests/ModeFillTests.swift
 1 Packages/PlainKit/Tests/ShellUITests/OwnMotion.swift
 1 Packages/PlainKit/Tests/ShellUITests/PagePopoverMotionTests.swift
 2 Packages/PlainKit/Tests/ShellUITests/PrivateFlowWalkTests.swift

@@ -5,7 +5,7 @@ import UIKit
 #endif
 
 /// Two or three taps tied to a signature motion's own moments (docs/ui-reference.md, "Haptics",
-/// rule 1): private's fold, the notification that sticks. They answer a person's touch, so they are
+/// rule 1): private's ink, the notification that sticks. They answer a person's touch, so they are
 /// UI haptics like the eight kinds: the system's generators play them and iOS's System Haptics
 /// switch rules them. `HapticCue` (Soundtrack, Core Haptics) is the splash's and the intro's only.
 public struct HapticFigure: Sendable, Equatable {

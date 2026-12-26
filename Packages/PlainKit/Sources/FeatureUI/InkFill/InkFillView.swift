@@ -57,6 +57,9 @@ public final class InkFillView: UIView {
     /// Whether the GPU's part is ready; nothing waits for it.
     public static var isReady: Bool { InkFillKit.ready != nil }
 
+    /// How often `warm(now:)` was asked for (tests).
+    public static var askedForTests: Int { InkFillKit.asked }
+
     /// At a quiet moment, or as a press that may change the mode begins. Off the main thread.
     public static func warm(now: Bool = false) {
         guard Motion.playsPaper else { return }

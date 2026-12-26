@@ -120,7 +120,7 @@ extension BrowserViewController {
     }
 
     /// The tabs menu, item by item from `ControlRules` (docs/state-rules.md §5).
-    private func tabsMenuElements(recordingOpen: Bool = true) -> [UIMenuElement] {
+    func tabsMenuElements(recordingOpen: Bool = true) -> [UIMenuElement] {
         if recordingOpen { TabsMenuTip.menuOpened() }
         let rules = currentRules()
         if recordingOpen, rules.menuNewPrivateTab || showsPrivateMode { modeFillUI.haptics.prepare(in: view) }

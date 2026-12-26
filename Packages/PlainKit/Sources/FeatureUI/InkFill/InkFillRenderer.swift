@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import BrowserCore
 import DesignSystem
 import Metal
 import os
@@ -69,7 +70,7 @@ nonisolated final class InkFillKit: @unchecked Sendable {
 
     // MARK: Shared
 
-    private struct Shared { var kit: InkFillKit?; var isBuilding = false; var isWatching = false; var isAway = false; var warnings = 0 }
+    private struct Shared { var kit: InkFillKit?; var isBuilding = false; var isWatching = false; var isAway = false; var warnings = 0; var asked = 0 }
     /// Held only to look and to put it there, never while it is built: the main thread looks too.
     private static let shared = Mutex(Shared())
     static let logger = Logger(subsystem: "dev.abrahamgonzalez.plainbrowser", category: "ink")
@@ -78,9 +79,19 @@ nonisolated final class InkFillKit: @unchecked Sendable {
 
     static var ready: InkFillKit? { shared.withLock { $0.kit } }
 
+    /// How often it was asked for at once, by a press or a menu that may change the mode (tests).
+    static var asked: Int { shared.withLock { $0.asked } }
+
+    /// A memory warning: let go now, and made again when it is over.
+    static func drop(returnsAfter delay: TimeInterval) {
+        shared.withLock { ($0.kit, $0.warnings) = (nil, $0.warnings + 1) }
+        builder.asyncAfter(deadline: .now() + delay) { warm(.utility) }
+    }
+
     /// Builds it off the main thread where it is not there. Cheap to repeat.
     static func warm(_ qos: DispatchQoS.QoSClass) {
         let (builds, watches, warnings) = shared.withLock { shared in
+            if qos == .userInitiated { shared.asked += 1 }
             let builds = shared.kit == nil && !shared.isBuilding && !shared.isAway, watches = !shared.isWatching
             if builds { shared.isBuilding = true }
             shared.isWatching = true
@@ -89,7 +100,7 @@ nonisolated final class InkFillKit: @unchecked Sendable {
         if watches {
             // Off the front it holds nothing, and it is there again before the first tap back.
             NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: nil) { _ in
-                shared.withLock { ($0.kit, $0.warnings) = (nil, $0.warnings + 1) }
+                drop(returnsAfter: FixedChoices.inkReturns)
             }
             NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: nil) { _ in
                 shared.withLock { ($0.kit, $0.isAway) = (nil, true) }

@@ -184,6 +184,17 @@ import UIKit
         try await Self.wait { ink.superview == nil }
     }
 
+    /// A memory warning takes it, and it comes back by itself: a key or a shortcut does not announce itself.
+    @Test func theInkComesBackAfterAMemoryWarning() async throws {
+        Motion.debugPlaysPaper = true
+        defer { Motion.debugPlaysPaper = nil }
+        InkFillView.warm(now: true)
+        try await Self.wait { InkFillView.isReady }
+        InkFillKit.drop(returnsAfter: 0.05)
+        #expect(!InkFillView.isReady)
+        try await Self.wait { InkFillView.isReady }
+    }
+
     @Test func aHundredChangesLeaveNothing() async throws {
         Motion.debugPlaysPaper = true
         defer { Motion.debugPlaysPaper = nil }

@@ -287,18 +287,28 @@ extension BrowserViewController {
 
     private func turnClock(with ink: InkFillView) {
         guard modeFillUI.holdsClock else { return }
-        let middle: CGFloat = if duo.topGeometry != nil {
-            ink.convert(CGPoint(x: 0, y: duo.top.band.bounds.midY), from: duo.top.band).y
-        } else {
-            view.safeAreaInsets.top / 2
-        }
         let generation = modeFillUI.generation
-        guard let time = ink.time(passing: middle) else { return settleModeClock() }
+        guard let time = ink.time(passing: clockMiddle(in: ink)) else { return settleModeClock() }
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(max(0, time - CACurrentMediaTime())), tolerance: .zero)
             guard let self, modeFillUI.generation == generation else { return }
+            #if DEBUG
+            Self.clockLogger.log("clock turned \((CACurrentMediaTime() - time) * 1000, format: .fixed(precision: 1), privacy: .public) ms after the surface")
+            #endif
             settleModeClock()
         }
+    }
+
+    #if DEBUG
+    private static let clockLogger = Logger(subsystem: Signposts.subsystem, category: "ink")
+    #endif
+
+    /// The middle of the clock, down the ink: in its corner of the wide band (the band's own middle is lower,
+    /// between its rows), else of the status bar.
+    func clockMiddle(in ink: InkFillView) -> CGFloat {
+        guard let top = duo.topGeometry else { return view.safeAreaInsets.top / 2 }
+        if let corner = top.corner { return ink.convert(CGPoint(x: 0, y: corner.midY), from: view).y }
+        return ink.convert(CGPoint(x: 0, y: duo.top.band.bounds.midY), from: duo.top.band).y
     }
 
     private func settleModeClock() {

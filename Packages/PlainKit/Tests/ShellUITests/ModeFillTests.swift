@@ -219,18 +219,22 @@ struct ModeFillTests {
             browser.show(toPrivate ? hidden : regular)
             let ink = try #require(browser.modeFillUI.ink)
             browser.view.window?.layoutIfNeeded() // a drain's surface starts with the commit
-            let passes = try #require(ink.time(passing: 20))
+            // A drain's surface stands until its picture is ink.
+            try await Self.wait { ink.time(passing: 20).map { $0 < CACurrentMediaTime() + 10 } ?? false }
+            let passes = try #require(ink.time(passing: browser.clockMiddle(in: ink)))
             let left = browser.modeFillUI.clockStyle
             #expect(browser.modeFillUI.holdsClock && left == (toPrivate ? .darkContent : .lightContent))
             var changes = 0, last = left, at = 0.0
             try await Self.wait {
                 if browser.modeFillUI.clockStyle != last {
-                    (changes, last, at) = (changes + 1, browser.modeFillUI.clockStyle, CACurrentMediaTime())
+                    if changes == 0 { at = CACurrentMediaTime() }
+                    (changes, last) = (changes + 1, browser.modeFillUI.clockStyle)
                 }
                 return browser.modeFillUI.ink == nil
             }
             #expect(changes >= 1 && browser.preferredStatusBarStyle != left && !browser.modeFillUI.holdsClock)
             #expect(at >= passes - 0.02, "with the surface, not with the tap")
+            #expect(at < passes + 0.2, "nor with the end")
         }
     }
 
@@ -359,6 +363,27 @@ struct ModeFillTests {
             try #require(browser.modeFillUI.ink != nil)
             browser.dismissGalleryFading()
             #expect(browser.modeFillUI.ink == nil && Self.inks(in: browser) == 0)
+        }
+    }
+
+    /// Every press or menu that leads into private makes the ink ready, so the first change of a cold app pours
+    /// too. A key and a shortcut have no press before them: they find it made at rest, or made again after a
+    /// memory warning (`InkFillReleaseTests`).
+    @Test func everyWayInPreparesTheInk() async throws {
+        try await Self.withHost { browser, regular, _ in
+            browser.show(regular)
+            await Self.rest(browser)
+            func prepares(_ way: String, _ act: () -> Void) {
+                let before = InkFillView.askedForTests
+                act()
+                #expect(InkFillView.askedForTests > before, "\(way)")
+            }
+            prepares("a link's menu") { browser.tab(regular, linkMenuShown: true) }
+            browser.tab(regular, linkMenuShown: false)
+            prepares("the tabs button's menu") { _ = browser.tabsMenuElements() }
+            prepares("the start screen's button") { browser.tabsUI.start.onPressShortcut?("start.privateTab") }
+            prepares("Leave Private in More") { _ = browser.leavePrivateAction() }
+            prepares("the switcher") { browser.presentGallery(source: "test") }
         }
     }
 

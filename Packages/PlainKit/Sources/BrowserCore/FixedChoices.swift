@@ -210,6 +210,10 @@ public enum FixedChoices {
     public static let inkLean = 22.0 ... 31.0
     /// The rock's period and how fast it settles, in seconds: once through level, then level.
     public static let inkRock = (period: 0.62, settles: 0.26)
+    /// The ink's part of the GPU is made again this long after a memory warning took it, in seconds: a key or a
+    /// shortcut changes the mode with no press before it to make it on. The shortage is over by then, or a new
+    /// warning takes it again; it is one pipeline.
+    public static let inkReturns: TimeInterval = 10
     /// The light on the ink, as shares of full: the rim along the crest, the shade on the page over it, the
     /// highlight under the crest. A still that reads as water, chrome or plastic has too much of them.
     public static let inkLight = (rim: 0.5, shade: 0.24, highlight: 0.06)

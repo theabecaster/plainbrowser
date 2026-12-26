@@ -777,6 +777,8 @@ extension BrowserViewController {
 
     /// Asks the rules again, for a change that is no reason by itself (a load, the tab's state).
     func checkFrameless() {
+        // The tab on screen has closed and the next one is about to show: no page for a moment is no reason.
+        guard currentTab != nil || tabsUI.closingMode == nil else { return }
         let ui = framelessUI
         if ui.push != nil, !mayGoOnPushing { endFramelessPush() }
         if ui.isOn {

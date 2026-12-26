@@ -33,8 +33,8 @@ import UIKit
         // A finger just now: the next look waits for it.
         window.overrideUserInterfaceStyle = window.traitCollection.userInterfaceStyle == .dark ? .light : .dark
         MainThreadQuiet.lastTouch = CACurrentMediaTime()
-        await Self.until(5) { fold.lacksPaper(private: false) }
-        browser.keepFramelessPaper()
+        await Self.until(5) { !fold.isReady }
+        #expect(!fold.isReady, "the last look's goes at once")
         #expect(browser.framelessUI.paper.watch != nil, "waiting for a quiet moment")
         await Self.until(10) { fold.isReady && !fold.lacksPaper(private: false) }
         #expect(fold.isReady && !fold.lacksPaper(private: false), "the new look's")

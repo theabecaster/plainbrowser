@@ -33,6 +33,8 @@ public final class FrameFoldView: UIView, PaperFigure {
     private var warming: Task<Void, Never>?
     /// `warming` works at a quiet moment's pace.
     private var warmsAtIdle = false
+    /// Counts the looks asked for and what was given back, so nothing made for an earlier one is kept.
+    private var asked = 0
     private var interval: OSSignpostIntervalState?
     private var movedAt = 0.0
     /// Counts the moves, so a crossfade's end acts only for its own.
@@ -61,13 +63,15 @@ public final class FrameFoldView: UIView, PaperFigure {
         guard Motion.playsPaper else { return }
         let look = look(private: isPrivate)
         guard self.look != look || paper == nil && (warming == nil || warmsAtIdle && !atIdle) else { return }
+        // The same one at a quiet moment's pace goes on: whichever is there first is taken.
+        if self.look != look { asked += 1 }
+        let own = asked
         self.look = look
         paper = nil
-        warming?.cancel()
         warmsAtIdle = atIdle
         warming = Task { [weak self] in
             let paper = await FrameFoldKit.load(look, at: atIdle ? .utility : .userInitiated)
-            guard !Task.isCancelled, let self else { return }
+            guard let self, asked == own, self.paper == nil else { return }
             self.paper = paper
             self.warming = nil
             if paper != nil { TestIsolation.note("framelessPaper.made") }
@@ -77,6 +81,11 @@ public final class FrameFoldView: UIView, PaperFigure {
     /// A way now would find no paper of this look, made or on its way.
     public func lacksPaper(private isPrivate: Bool) -> Bool {
         paper == nil && warming == nil || look != look(private: isPrivate)
+    }
+
+    /// The tab or the theme changed: paper of another look goes at once, whether or not a new one may be made now.
+    public func dropOtherLook(private isPrivate: Bool) {
+        if let look, look != self.look(private: isPrivate) { discard() }
     }
 
     private func look(private isPrivate: Bool) -> FrameFoldLook {
@@ -136,7 +145,7 @@ public final class FrameFoldView: UIView, PaperFigure {
     /// Memory is short, or Plain is in the background: what `prepare` made goes (256 KB; the
     /// pipelines stay, as the splash's and the Passport's do).
     public func discard() {
-        warming?.cancel()
+        asked += 1
         warming = nil
         look = nil
         paper = nil
@@ -151,12 +160,13 @@ public final class FrameFoldView: UIView, PaperFigure {
     ///
     /// - Parameters:
     ///   - velocity: a finger's, at its release, in ways per second.
+    ///   - withPaper: false where the bars go and come alone, unless its paper is on screen already.
     ///   - felt: false for an end nobody asked for by hand, and a release already announced.
     ///   - host: the view whose contents crossfade where nothing folds.
     ///   - alongside: the bars at a progress, 0 to 1; every frame, and once with the end.
     ///   - completion: at rest; not when another move, a finger or `jump` took over.
     public func move(
-        toFrameless entering: Bool, velocity: CGFloat? = nil, felt: Bool = true, crossfading host: UIView,
+        toFrameless entering: Bool, withPaper: Bool = true, velocity: CGFloat? = nil, felt: Bool = true, crossfading host: UIView,
         alongside: @escaping (CGFloat) -> Void, completion: @escaping () -> Void
     ) {
         let start = Signposts.signposter.beginInterval(Signposts.framelessFoldStart)
@@ -198,12 +208,12 @@ public final class FrameFoldView: UIView, PaperFigure {
         let move = paced(FrameFold.Move(from: paperFrom, to: Double(end), velocity: paperSpeed, spring: spring, start: driver.startsAt))
         currentMove = move
         movedAt = begun
-        let folds = draw(.move(move))
+        let folds = (withPaper || renderer != nil) && draw(.move(move))
         if felt {
             let figure = folds ? FrameFold.figure(for: move) : FrameFold.crossfadeFigure(in: entering)
             if let figure { haptics.play(figure, in: self, from: move.start) }
         }
-        let drawn = folds ? "paper" : paper == nil ? "notReady" : "occupied"
+        let drawn = folds ? "paper" : !withPaper ? "alone" : paper == nil ? "notReady" : "occupied"
         TestIsolation.note((entering ? "framelessFold.in." : "framelessFold.back.") + drawn)
         FrameFoldKit.logger.debug("fold start: \(entering ? "in" : "back", privacy: .public) \(drawn, privacy: .public) main \((CACurrentMediaTime() - begun) * 1000, format: .fixed(precision: 2), privacy: .public) ms")
     }

@@ -14,7 +14,8 @@ extension FixedChoices {
     /// The paper is made once nobody has touched the window for this long, in seconds: after a lift, and before
     /// the next thing done.
     public static let framelessPaperRest: Double = 0.5
-    /// It is looked for that moment this often, in seconds, and ten times less after `framelessPaperLooks` looks.
+    /// The moment is looked for this often, in seconds, and so many times: 20 s. After that whatever ends (a load,
+    /// a scroll, a field's focus) asks again, and nothing wakes up for a page that never comes to rest.
     public static let framelessPaperLook: Double = 0.25
     public static let framelessPaperLooks = 80
     /// Memory was short: the paper is made again after this long at the earliest, in seconds, when whatever needed

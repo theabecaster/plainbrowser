@@ -17,36 +17,48 @@ struct FramelessPaperState {
 
 extension BrowserViewController {
     func installFramelessPaper() {
+        // The paper's own view: it reads its look from its own traits, which change after the controller's.
         let traits: [UITrait] = [UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]
-        registerForTraitChanges(traits) { (controller: BrowserViewController, _) in controller.keepFramelessPaper() }
+        framelessUI.fold.registerForTraitChanges(traits) { [weak self] (_: UIView, _) in self?.keepFramelessPaper() }
         let center = NotificationCenter.default
-        center.addObserver(
-            self, selector: #selector(keepFramelessPaper), name: UIAccessibility.reduceTransparencyStatusDidChangeNotification, object: nil
-        )
+        // The look, or whether anything folds at all. Some of these are posted off the main thread.
+        for name in [
+            UIAccessibility.reduceTransparencyStatusDidChangeNotification, UIAccessibility.reduceMotionStatusDidChangeNotification,
+            .NSProcessInfoPowerStateDidChange, ProcessInfo.thermalStateDidChangeNotification,
+        ] {
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.keepFramelessPaper() }
+            }
+        }
         center.addObserver(self, selector: #selector(framelessMemoryIsShort), name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
         center.addObserver(self, selector: #selector(framelessSceneWentBehind(_:)), name: UIScene.didEnterBackgroundNotification, object: nil)
     }
 
     /// Asks for the paper of the tab on screen where there is none, at the next quiet moment. Called whenever the
     /// bar comes to rest, the page or the look changes and the window is back; two comparisons once it is there.
-    @objc func keepFramelessPaper() {
-        guard framelessUI.paper.watch == nil, lacksFramelessPaper, isFramelessNear else { return }
+    func keepFramelessPaper() {
+        framelessUI.fold.dropOtherLook(private: isFramelessPaperPrivate)
+        guard framelessUI.paper.watch == nil, wantsFramelessPaper else { return }
         framelessUI.paper.watch = Task { [weak self] in
-            var looks = 0
-            while let self, lacksFramelessPaper, isFramelessNear {
-                if framelessPaperMoment.isQuiet {
-                    framelessUI.fold.prepare(private: isFramelessPaperPrivate, atIdle: true)
-                    break
-                }
-                looks += 1
-                let isOften = looks < FixedChoices.framelessPaperLooks
-                try? await Task.sleep(for: .seconds(isOften ? FixedChoices.framelessPaperLook : FixedChoices.framelessPaperLook * 10))
+            for _ in 0..<FixedChoices.framelessPaperLooks {
                 // Whoever cancelled it has let go of it too.
                 guard !Task.isCancelled else { return }
+                guard self?.makesFramelessPaperNow() == false else { break }
+                try? await Task.sleep(for: .seconds(FixedChoices.framelessPaperLook))
             }
-            self?.framelessUI.paper.watch = nil
+            if !Task.isCancelled { self?.framelessUI.paper.watch = nil }
         }
     }
+
+    /// Nothing is left to wait for: it is being made, or not wanted any more.
+    private func makesFramelessPaperNow() -> Bool {
+        guard wantsFramelessPaper else { return true }
+        guard framelessPaperMoment.isQuiet else { return false }
+        framelessUI.fold.prepare(private: isFramelessPaperPrivate, atIdle: true)
+        return true
+    }
+
+    private var wantsFramelessPaper: Bool { lacksFramelessPaper && isFramelessNear }
 
     private var isFramelessPaperPrivate: Bool { currentTab?.isPrivate == true }
 
@@ -66,8 +78,9 @@ extension BrowserViewController {
         let ui = framelessUI
         var moment = FramelessPaperMoment()
         moment.isLaunching = !tabsUI.isLaunchDone || launchUI.imprintsWait || !launchUI.keyboardHolds.isEmpty
-        moment.isNear = isFramelessNear
-        moment.waitsForPage = currentTab?.isLoading == true && !hasFramelessPageDrawn
+        moment.isNear = isFramelessNear && !isUnderPresentation
+        // A tab brought back from the last session has not begun to load at first.
+        moment.waitsForPage = currentTab.map { $0.isLoading || $0.navigationCount == 0 } == true && !hasFramelessPageDrawn
         moment.isMoving = !MainThreadQuiet.isQuiet(afterTouch: .seconds(FixedChoices.framelessPaperRest)) || screenTouches.isDown
             || ui.showsMotion || isChromeSnapping || duo.isResizing || tabsUI.swipe.isActive || tabsUI.swipe.isSwitchingTabs
             || pageScrollView?.isMovedByReader == true || Motion.crossfadesAtOnce

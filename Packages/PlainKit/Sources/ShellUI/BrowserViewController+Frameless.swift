@@ -365,7 +365,7 @@ extension BrowserViewController {
         updatePageInsets()
         updateFramelessSystemBars()
         layOutPageForFrameless()
-        moveFrameless(entering: true, felt: !returning)
+        moveFrameless(entering: true, withPaper: !returning, felt: !returning)
     }
 
     /// The page is at its top or not a band's height below it: nothing of the page would take the band's place, so
@@ -489,7 +489,7 @@ extension BrowserViewController {
         // Only a field comes and goes by the page's own doing.
         ui.paused = (cause, FramelessControlUse(), cause == .field ? ui.pauses.another() : nil)
         TestIsolation.note("framelessPaused.\(cause)")
-        bringBarsBack(why: cause.rawValue, felt: false, showsSamePage: cause != .page && cause != .panes, animated: animated)
+        bringBarsBack(why: cause.rawValue, withPaper: false, felt: false, showsSamePage: cause != .page && cause != .panes, animated: animated)
     }
 
     /// The bars stay.
@@ -667,7 +667,7 @@ extension BrowserViewController {
     }
 
     /// The one way back, for good or for a while. `showsSamePage`: the page is laid out for the bars under a picture of it.
-    private func bringBarsBack(why: String, felt: Bool, showsSamePage: Bool, animated: Bool) {
+    private func bringBarsBack(why: String, withPaper: Bool = true, felt: Bool, showsSamePage: Bool, animated: Bool) {
         let ui = framelessUI
         // Under a sheet nobody sees it, and its pictures would lie over the sheet.
         let animated = animated && !isUnderPresentation
@@ -696,7 +696,7 @@ extension BrowserViewController {
             ui.bar = nil
             bringBarBackFromFrameless(animated: true)
         }
-        moveFrameless(entering: false, felt: felt)
+        moveFrameless(entering: false, withPaper: withPaper, felt: felt)
         framelessMayHaveSettled()
     }
 
@@ -717,6 +717,7 @@ extension BrowserViewController {
         // The page still finds its place, which is no scroll of the reader's: the hint has its time again.
         if framelessUI.hintUntil != nil { framelessUI.hintUntil = .now + .seconds(FixedChoices.framelessHintMinimum) }
         if framelessUI.isPaused { askPageForFramelessField() }
+        keepFramelessPaper()
     }
 
     /// The window has another size or another kind of bar (a turn, a fold, a resize): what was measured or
@@ -945,13 +946,13 @@ extension BrowserViewController {
     // MARK: The motion
 
     /// The bars and the paper on one progress; where nothing folds, a crossfade.
-    private func moveFrameless(entering: Bool, felt: Bool) {
+    private func moveFrameless(entering: Bool, withPaper: Bool, felt: Bool) {
         let ui = framelessUI
         ui.isMoving = true
         ui.movingSize = view.bounds.size
         if !Motion.playsPaper { ui.covers?.fade() }
         ui.fold.move(
-            toFrameless: entering, felt: felt, crossfading: chromeOnTop ? duo.top.band : ui.fold,
+            toFrameless: entering, withPaper: withPaper, felt: felt, crossfading: chromeOnTop ? duo.top.band : ui.fold,
             alongside: { [weak self] in self?.applyFrameless($0) },
             completion: { [weak self] in
                 guard let self else { return }

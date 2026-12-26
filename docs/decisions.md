@@ -21504,11 +21504,13 @@ item was read, and a video over about eight minutes was prepared for minutes and
   is made, so the bars left alone: in the simulator on every quick push, the first after a launch and the
   later ones, regular and private. Hide Controls waits for the paper, and the way back asks as the finger
   comes down, so those had it. Now it is made ahead, off the main thread at a low priority, once the bar
-  rests on a page that has drawn, the launch is over, and nobody has touched, scrolled or typed for half a
-  second (`FramelessPaperMoment`, `keepFramelessPaper`). It is kept through pushes, tabs, turns and folds:
+  rests on a page that has drawn, the launch is over, nobody has touched the window for half a second, and
+  nothing scrolls, moves or is typed (`FramelessPaperMoment`, `keepFramelessPaper`). It is kept through pushes, tabs, turns and folds:
   the window's size and the bar's side change nothing of it. Another look (private, dark, Increase
   Contrast, Reduce Transparency) makes another in its place. A memory warning and the background
-  give it back; it is made again 5 s after the warning at the earliest, or once the window is back. It
+  give it back; it is made again 5 s after the warning at the earliest, or once the window is back. A push
+  before that makes its own, as it always did. Where the bars go or come by themselves, for a field, a
+  question or a load, they still do it without paper. It
   costs one tile of 256 KB, and the pipelines that the first push used to make.
 - **A push that beats it does not get it late.** The sides come in within the way's first tenth of a second:
   joining after that, they would pop up half turned.

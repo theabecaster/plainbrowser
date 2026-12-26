@@ -899,6 +899,10 @@ final class FramelessTests: XCTestCase {
         XCTAssertTrue(waitUntil(timeout: 2) { !self.barShows(app) })
         pause(0.5)
         shot("returned")
+        // The paper is kept, and marks only what the person does.
+        XCTAssertEqual(app.noted("framelessFold.back.alone"), 1)
+        XCTAssertEqual(app.noted("framelessFold.in.alone"), 1)
+        XCTAssertEqual(app.noted("framelessFold.back.paper"), 0)
 
         // It takes the keys and shows no keyboard: the bar can be touched meanwhile.
         page.buttons["Component"].firstMatch.tap()

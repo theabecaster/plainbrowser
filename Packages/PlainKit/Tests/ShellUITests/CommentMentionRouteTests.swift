@@ -9,9 +9,10 @@ import UIKit
 
 /// A mention row's tap (docs/research/comment-mentions-design.md §3): the pending route, on a
 /// scripted account, catch-up, store and window. Each test names its §6 edge-case rows.
-/// Those that post the app's background notification post it to the whole process, which changes shared
-/// state for later suites: they take their turn (`OwnMotion`).
-@MainActor @Suite(.serialized) struct CommentMentionRouteTests {
+/// The app's background notification goes to the whole process: some tests here post it, which changes
+/// shared state for later suites, and one posted by another suite ends a route under test here. All
+/// take their turn (`OwnMotion`).
+@MainActor @Suite(.serialized, .ownMotion) struct CommentMentionRouteTests {
     static let account = "00000000-0000-7000-8000-00000000000a"
     static let host = "nytimes.com"
     static let comment = UUID(uuidString: "00000000-0000-7000-8000-0000000000cc")!
@@ -419,7 +420,7 @@ import UIKit
     /// Review C1 item 5: once handed to the window the route could no longer be cancelled.
     /// Going to the background, or a newer tap, before the opening turn: that turn does nothing,
     /// not even the chat path.
-    @Test(.ownMotion) func test31e_c1_5_aRouteCancelledBeforeItsOpeningTurnDoesNothing() async throws {
+    @Test func test31e_c1_5_aRouteCancelledBeforeItsOpeningTurnDoesNothing() async throws {
         let script = Script()
         let window = try #require(script.window)
         window.isReadyForCommentMention = true
@@ -446,7 +447,7 @@ import UIKit
         #expect(!route.isPending)
     }
 
-    @Test(.ownMotion) func test31e_goingToTheBackgroundBeforeTheRouteRunsCancelsIt() async throws {
+    @Test func test31e_goingToTheBackgroundBeforeTheRouteRunsCancelsIt() async throws {
         let script = Script()
         script.window?.isReadyForCommentMention = true
         script.caughtUp = nil
@@ -745,7 +746,7 @@ import UIKit
     /// up to ten more seconds for the chat, then closed the sheets and opened Messages with none of
     /// the route's checks. It is the route's own now: while it waits for the chat, what the person
     /// starts, an account switch, the background or a newer tap ends it with nothing opened.
-    @Test(.ownMotion) func test31e_c6_3_theChatPathsWaitStaysUnderTheRoutesChecks() async throws {
+    @Test func test31e_c6_3_theChatPathsWaitStaysUnderTheRoutesChecks() async throws {
         for event in ["a link", "another tab", "an account switch", "the background", "a newer tap"] {
             let script = Script()
             let window = try #require(script.window)
@@ -779,7 +780,7 @@ import UIKit
 
     /// Codex code round 6, item 3: the same while the chat path's sheet gives way, up to the turn
     /// that opens the chat.
-    @Test(.ownMotion) func test31e_c6_3_somethingStartedWhileTheChatPathsSheetGivesWayWins() async throws {
+    @Test func test31e_c6_3_somethingStartedWhileTheChatPathsSheetGivesWayWins() async throws {
         for event in ["nothing", "a link", "an account switch", "the background"] {
             let script = Script()
             let window = try #require(script.window)

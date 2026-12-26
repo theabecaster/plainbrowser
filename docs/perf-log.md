@@ -1035,7 +1035,7 @@ Test iPhone (iPhone 14 Pro), Release, without `xcodebuild`: the app made each ch
   | iPhone Duo, closed | 105 (103-111) | 124 (105-141) |
 
   A second hold of 41 to 62 follows on both, in both builds. The surface starts 153 ms after the tap on both devices
-  (medians; 122 to 203). **For the final speed pass:** the closed Duo's 19 ms more. A film of the closed Duo on the
+  (medians; 122 to 203); before the drain dimmed (`f72c67fb0`) 178 and 173. **For the final speed pass:** the closed Duo's 19 ms more. A film of the closed Duo on the
   same Mac at load 26 to 47 once showed some 2 s before the surface; not seen again, its cause not found.
 - **At 60 Hz, by the motion's own arithmetic, not filmed:** 25 to 27 frames with the surface in the window, the
   largest step 7.3% of its height (62 points on an iPhone 17), and no step more than 4.2 points longer than the one before.

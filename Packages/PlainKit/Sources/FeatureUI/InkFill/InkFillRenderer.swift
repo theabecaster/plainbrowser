@@ -74,6 +74,8 @@ nonisolated final class InkFillKit: @unchecked Sendable {
     private static let shared = Mutex(Shared())
     static let logger = Logger(subsystem: "dev.abrahamgonzalez.plainbrowser", category: "ink")
 
+    private static let builder = DispatchQueue(label: "plain.ink", qos: .utility)
+
     static var ready: InkFillKit? { shared.withLock { $0.kit } }
 
     /// Builds it off the main thread where it is not there. Cheap to repeat.
@@ -97,8 +99,12 @@ nonisolated final class InkFillKit: @unchecked Sendable {
                 warm(.utility)
             }
         }
-        guard builds else { return }
-        DispatchQueue.global(qos: qos).async {
+        // One at a quiet moment's pace is waited for now: a serial queue hurries what stands before this.
+        guard builds else {
+            if qos == .userInitiated, ready == nil { builder.async(qos: .userInitiated, flags: .enforceQoS) {} }
+            return
+        }
+        builder.async(qos: DispatchQoS(qosClass: qos, relativePriority: 0), flags: .enforceQoS) {
             let begun = CACurrentMediaTime()
             let kit = try? InkFillKit(cacheDirectory: SplashDiskCache.directory(), mayDraw: { !shared.withLock { $0.isAway } })
             shared.withLock {

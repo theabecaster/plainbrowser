@@ -178,6 +178,8 @@ extension BrowserViewController: GalleryHost {
             dismissPostViewer()
         }
         guard let opening = galleryListToOpen() else { return nil }
+        // It has Private | Tabs: there again if a memory warning took it.
+        InkFillView.warm(now: true)
         let (profile, showsPrivate) = opening
         // Opening the tab switcher takes over from any running tab slide and its queued presses.
         tabsUI.swipe.cancel()

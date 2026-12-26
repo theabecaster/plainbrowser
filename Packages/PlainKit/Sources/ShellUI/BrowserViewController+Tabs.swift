@@ -613,6 +613,8 @@ extension BrowserViewController {
 
     /// The page's link menu is one of the menus things that start on their own wait for.
     public func tab(_ tab: Tab, linkMenuShown shown: Bool) {
+        // It has Open in Private Tab.
+        if shown, !tab.isPrivate { modeFillUI.haptics.prepare(in: view) }
         if shown { MenuPresence.opened(tab) } else { MenuPresence.ended(tab) }
     }
 

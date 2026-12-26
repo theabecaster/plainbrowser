@@ -21127,6 +21127,8 @@ effect needs to work the same in private tabs too".
     sheet. Both changes are therefore a crossfade of 0.12 s (`Motion.startStandsFade`), wherever they happen.
   - The start screens that play the plain motion (large text, Reduce Motion, no pictures yet) were empty
     under a held sheet. They stand whole too.
+  - While it stands it takes no touches, and it keeps its resting place until the keyboard is gone: above a
+    keyboard the plain column would sit higher and slide down as the keyboard leaves.
 - **No blank outline is left standing.** Every layer already holds the value of its end, and a motion is only
   played over it, so whatever stops one leaves the start screen whole or covered: a finger that takes the
   sheet midway (whole), a second tap (it turns around from where it is), a turn, a fold or another screen on

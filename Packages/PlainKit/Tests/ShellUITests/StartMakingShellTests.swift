@@ -227,6 +227,14 @@ import UIKit
         #expect(felt.isEmpty, "\(felt)")
         if release == .down {
             #expect(!browser.sheetUI.isLaidOutOpen && isWhole())
+            // The next search presses it in as ever.
+            try await Self.until("the keyboard gone") { !browser.sheet.keyboardIsUp }
+            browser.view.layoutIfNeeded()
+            #expect(!start.stands && start.takesTouches)
+            browser.beginAddressEditing()
+            Self.frame(browser)
+            browser.sheetUI.driver.complete()
+            try await Self.until("under again") { relief.isUnder }
         } else {
             #expect(browser.sheetUI.driver.value == 1 && relief.isUnder && start.isReceded && !start.stands)
             // A tap closes it as ever.

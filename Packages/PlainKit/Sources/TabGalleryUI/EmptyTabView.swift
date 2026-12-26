@@ -195,7 +195,7 @@ public final class EmptyTabView: UIView {
     /// The paper let go of the column before its time (`loseImprint`): what waited for it waits no more.
     public var onPaperLost: (() -> Void)?
     /// A finger pulls the search sheet off this screen, which is whole under it (`stand`), until the
-    /// sheet covers it again (`cover`) or the field opens anew.
+    /// sheet covers it again (`cover`), the keyboard is gone too or the field opens anew.
     public private(set) var stands = false
     /// Blank paper, about to be made or on the way (`takeImprint(blank:)`).
     private var isMaking = false
@@ -448,8 +448,7 @@ public final class EmptyTabView: UIView {
         guard receded != isReceded else { return }
         isReceded = receded
         defer { if !receded { endImprintIfFree() } }
-        stack.isUserInteractionEnabled = !receded
-        stack.accessibilityElementsHidden = receded
+        applyTouches()
         if isImprinted, receded || riseFromPaper(animated: animated) { return }
         let changes = {
             self.stack.alpha = receded ? 0 : 1
@@ -472,7 +471,7 @@ public final class EmptyTabView: UIView {
     var showsButtons: Bool {
         !stack.isHidden && stack.alpha == 1 && [button, shortcutRow].allSatisfy { $0.alpha == 1 && !$0.isHidden && $0.window != nil }
     }
-    var takesTouches: Bool { button.isUserInteractionEnabled && shortcutRow.isUserInteractionEnabled }
+    var takesTouches: Bool { stack.isUserInteractionEnabled && button.isUserInteractionEnabled && shortcutRow.isUserInteractionEnabled }
     /// The shortcuts in the row, by identifier.
     var shortcutIDs: [String] { shortcutRow.arrangedSubviews.compactMap(\.accessibilityIdentifier) }
 
@@ -557,15 +556,16 @@ public final class EmptyTabView: UIView {
     private func applyButton() {
         button.configuration?.title = offer?.buttonTitle ?? buttonTitle
         let covered = keyboardCovers || isSearchFieldActive
-        if !covered { endStanding() }
         let aside = covered && !stands
         let hidden = (offer?.buttonTitle ?? buttonTitle) == nil || aside
-        // The shortcuts follow the field too: while it is open, the search sheet takes the touches,
-        // also where a finger has uncovered them.
-        button.isUserInteractionEnabled = !hidden && !covered
-        shortcutRow.isUserInteractionEnabled = !covered
-        shortcutRow.accessibilityElementsHidden = covered
-        if isImprinted { return endImprintIfFree() }
+        button.isUserInteractionEnabled = !hidden
+        // The shortcuts follow the field too: while it is open, the search sheet takes the touches.
+        shortcutRow.isUserInteractionEnabled = !aside
+        shortcutRow.accessibilityElementsHidden = aside
+        applyTouches()
+        let wasImprinted = isImprinted
+        endImprintIfFree()
+        if wasImprinted { return }
         guard button.alpha != (hidden ? 0 : 1) || shortcutRow.alpha != (aside ? 0 : 1) else { return }
         let changes = {
             self.button.alpha = hidden ? 0 : 1
@@ -576,6 +576,13 @@ public final class EmptyTabView: UIView {
         // UIKit's animation, started outside a window, never reports its stop, and XCUITest
         // waits for that stop before every step (docs/decisions.md, "UI test idle stalls").
         if isOnScreen { Motion.animate(Motion.quick, changes: changes) } else { changes() }
+    }
+
+    /// None while it is stepped back, nor where only a finger has uncovered it: the sheet's still.
+    private func applyTouches() {
+        let takes = !isReceded && !(stands && (keyboardCovers || isSearchFieldActive))
+        stack.isUserInteractionEnabled = takes
+        stack.accessibilityElementsHidden = !takes
     }
 
     /// In a window, with nothing above it hidden or clear.
@@ -856,9 +863,8 @@ extension EmptyTabView {
         guard isImprinted else { return }
         isImprinted = false
         isMaking = false
-        let steppedBack = stack.accessibilityElementsHidden
         UIView.performWithoutAnimation {
-            stack.alpha = steppedBack ? 0 : 1
+            stack.alpha = isReceded ? 0 : 1
             holdsPlace(stands)
         }
         applyButton()
@@ -867,11 +873,12 @@ extension EmptyTabView {
 
     /// The column is the views' own again, once nothing covers it.
     private func endImprintIfFree() {
-        guard isImprinted, !isReceded, !isSearchFieldActive, !(isMaking && relief.isUnder) else { return }
+        guard isImprinted || stands, !isReceded, !isSearchFieldActive, !(isMaking && relief.isUnder) else { return }
         // A hardware keyboard's bar covers nothing, but it holds the guide up: the column would move.
         guard !keyboardCovers, window == nil || bounds.maxY - safeAreaInsets.bottom - keyboardLayoutGuide.layoutFrame.minY < 1 else { return }
         isImprinted = false
         isMaking = false
+        stands = false
         holdsPlace(false)
     }
 

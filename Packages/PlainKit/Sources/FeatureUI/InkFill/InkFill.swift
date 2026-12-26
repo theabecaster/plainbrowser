@@ -52,7 +52,7 @@ nonisolated enum InkFill {
         /// A drain is over: the crests are out of the window.
         var isEmpty: CGFloat { share(at: height + Band.above) }
         /// A pour is over: what is left of the ink is under one level of 255.
-        static let isFull: CGFloat = 0.995
+        static let isFull: CGFloat = 0.996
     }
 
     // MARK: Time

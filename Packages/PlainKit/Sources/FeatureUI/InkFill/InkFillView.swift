@@ -168,7 +168,8 @@ public final class InkFillView: UIView {
         guard isWaiting, window != nil else { return }
         isWaiting = false
         let isFirst = onScreen == nil
-        move = next(at: CACurrentMediaTime())
+        // A moment ahead: what the tap still has to do falls before the first step is seen.
+        move = next(at: CACurrentMediaTime() + (isFirst ? FixedChoices.inkStartsAfter : 0))
         renderer?.set(move)
         pose(isFirst: isFirst)
         onScreen = move
@@ -230,7 +231,7 @@ public final class InkFillView: UIView {
             animation.duration = layer.convertTime(move.start + duration, from: nil) - animation.beginTime
             animation.fillMode = .both
             animation.isRemovedOnCompletion = false
-            animation.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
+            animation.preferredFrameRateRange = PaperLinkRenderer.frameRateRange
             layer.add(animation, forKey: "ink." + keyPath)
         }
         // The picture's window ends at the seam, or starts there; the picture stands still in it.

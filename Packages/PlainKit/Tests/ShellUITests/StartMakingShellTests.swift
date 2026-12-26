@@ -139,10 +139,10 @@ import UIKit
         #expect(isPrivate || keys.contains { $0.contains("bounds.size") }, "the glass never moved for the bar: \(keys)")
     }
 
-    /// A new tab of the other mode: the fold plays alone, with its own taps. The start screen is at rest
-    /// under it; the keyboard and the sheet come as for any new tab (lead, 2026-12-23).
+    /// A new tab of the other mode: the ink plays alone, with its own taps. Nothing is made under it, and the
+    /// keyboard and the sheet wait for nothing.
     @Test(arguments: [false, true], [false, true])
-    func theOtherModesFoldPlaysAlone(toPrivate: Bool, types: Bool) async throws {
+    func theOtherModesInkPlaysAlone(toPrivate: Bool, types: Bool) async throws {
         let (browser, window) = try await Self.host(private: !toPrivate)
         defer { Walk.tearDown(browser, in: window) }
         let start = browser.tabsUI.start
@@ -154,15 +154,15 @@ import UIKit
         #expect(browser.tabsUI.lastStartMaking == nil, "nothing was made in front of the person")
         #expect(browser.isEditingAddress && browser.pill.textField.isFirstResponder, "the keyboard never waits")
         Self.frame(browser)
-        #expect(browser.sheetUI.driver.startsAt - CACurrentMediaTime() > 0.2, "the sheet waits for the fold")
-        #expect(browser.sheetUI.driver.value == 0)
+        #expect(!browser.sheetIsStillToCome && start.isBare)
+        #expect(browser.sheetUI.driver.startsAt - CACurrentMediaTime() <= Motion.searchSheetLongestWait)
         if types {
             Self.type("p", in: browser)
-            #expect(browser.sheetUI.driver.startsAt <= CACurrentMediaTime() && browser.pill.textField.text == "p")
+            #expect(browser.pill.textField.text == "p")
         }
         browser.sheetUI.driver.complete()
         try await Self.until("under the sheet") { start.reliefForTests.isUnder }
-        #expect(felt.isEmpty, "only the fold is felt: \(felt)")
+        #expect(felt.isEmpty, "only the ink is felt: \(felt)")
         browser.pill.textField.text = ""
         browser.dismissSearchSheet(.escape)
         browser.sheetUI.driver.complete()
@@ -190,11 +190,11 @@ import UIKit
     }
 
     /// The pictures go while the sheet still waits (a memory warning): the sheet comes then.
-    @Test(arguments: [false, true], [false, true])
-    func picturesLostWhileTheSheetWaitsBringIt(toPrivate: Bool, afterAFrame: Bool) async throws {
+    @Test(arguments: [false, true])
+    func picturesLostWhileTheSheetWaitsBringIt(afterAFrame: Bool) async throws {
         let (browser, window) = try await Self.host(private: false)
         defer { Walk.tearDown(browser, in: window) }
-        browser.openNewTab(private: toPrivate)
+        browser.openNewTab(private: false)
         if afterAFrame { Self.frame(browser) }
         try #require(browser.sheetIsStillToCome)
         NotificationCenter.default.post(name: UIApplication.didReceiveMemoryWarningNotification, object: nil)

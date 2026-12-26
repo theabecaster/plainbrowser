@@ -33,8 +33,9 @@ struct ModeFillTests {
     /// Over a page the window fills with ink first: ink lies on the page itself, under the bars, and is gone
     /// with the change. Private's own start screen comes up through the ink.
     @Test func thePageWaitsUnderInkUntilTheWindowIsFull() async throws {
-        try await Self.withHost { browser, regular, hidden in
+        try await Self.withHost { browser, regular, _ in
             let empty = browser.session.tabs.newTab(isPrivate: true)
+            let hidden = browser.session.tabs.newTab(url: URL(string: "https://hidden-page.invalid/other")!, isPrivate: true)
             browser.show(regular)
             await Self.rest(browser)
             browser.show(empty)

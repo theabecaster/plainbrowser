@@ -1057,7 +1057,12 @@ private final class NewTabCard: UIView {
         if isPrivate { setPrivateLook(true) }
         Paper.apply(to: self, private: isPrivate)
         let symbol = UIImageView(image: UIImage(systemName: "plus.circle", withConfiguration: UIImage.SymbolConfiguration(textStyle: .largeTitle)))
-        symbol.tintColor = isPrivate ? Palette.privateAccent : Palette.accent
+        if isPrivate {
+            // Its own colour, not a tint: UIKit's Increase Contrast copy of the tint can come out blue.
+            symbol.image = symbol.image?.withTintColor(Palette.privateAccent, renderingMode: .alwaysOriginal)
+        } else {
+            symbol.tintColor = Palette.accent
+        }
         let label = UILabel()
         label.text = Self.title
         label.font = .preferredFont(forTextStyle: .headline)

@@ -2377,9 +2377,9 @@ final class AddressPill: UIView {
 
     /// The private mark at the field's leading edge while it edits in a private tab.
     private func makeFieldMark() -> UIView {
-        let mark = UIImageView(image: UIImage(glyph: .privateMark))
+        // Its own colour, not a tint: UIKit's Increase Contrast copy of the tint can come out blue.
+        let mark = UIImageView(image: UIImage(glyph: .privateMark)?.withTintColor(Palette.privateAccent, renderingMode: .alwaysOriginal))
         mark.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: hostStyle, scale: .small)
-        mark.tintColor = Palette.privateAccent
         mark.contentMode = .center
         mark.isAccessibilityElement = false
         // In a wrapper: the field sizes an image view to its image, which ran the mark into the

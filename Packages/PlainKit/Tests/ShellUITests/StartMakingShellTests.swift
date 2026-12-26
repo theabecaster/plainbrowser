@@ -93,6 +93,46 @@ import UIKit
         #expect(start.showsButtons)
     }
 
+    /// From a page the bar changes its shape for the start screen, and its glass still moves for that as
+    /// the sheet gets its start. The sheet went by that older motion and came at once, over a mark with
+    /// no color yet. Each new tab here comes from a page, the last one while the bar still turns to it.
+    @Test(arguments: [false, true])
+    func theSheetWaitsWhileTheBarStillChangesItsShape(isPrivate: Bool) async throws {
+        let (browser, window) = try await Self.host(private: isPrivate)
+        defer { Walk.tearDown(browser, in: window) }
+        let glass = try #require(browser.pill.subviews.first { $0 is UIVisualEffectView }).layer
+        var keys: [String] = []
+        for turn in 0..<4 {
+            let url = try #require(URL(string: "https://example.invalid/\(turn)"))
+            browser.show(browser.session.tabs.newTab(url: url, isPrivate: isPrivate))
+            browser.view.layoutIfNeeded()
+            if turn < 3 { try await Self.until("the bar at rest") { glass.animationKeys()?.isEmpty ?? true } }
+            browser.tabsUI.lastStartMaking = nil
+            browser.openNewTab(private: isPrivate)
+            try #require(browser.sheetUI.waitsForMaking)
+            keys.append((glass.animationKeys() ?? []).joined(separator: " "))
+            let earliest = CACurrentMediaTime() + FixedChoices.newTabSheetDelay - 0.01
+            Self.frame(browser)
+            let starts = (browser.sheet.movingLayers + browser.pill.movingLayers).flatMap { layer in
+                (layer.animationKeys() ?? []).filter { $0.hasPrefix("plain.rendered.") }
+                    .compactMap { layer.animation(forKey: $0).map { layer.convertTime($0.beginTime, to: nil) } }
+            }
+            #expect(!starts.isEmpty && starts.allSatisfy { $0 >= earliest }, "new tab \(turn): \(starts.map { $0 - earliest })")
+            // The field's glass, its border and the sheet start as one.
+            let drawn = try #require(browser.pill.glassStart, "new tab \(turn): the glass's own animation is known")
+            #expect(drawn >= earliest && starts.allSatisfy { abs($0 - drawn) < 0.001 }, "new tab \(turn): \(starts.map { $0 - drawn })")
+            // The driver goes by what is drawn from its next frame on.
+            Self.frame(browser)
+            #expect(browser.sheetUI.driver.startsAt >= earliest && browser.sheetUI.driver.value == 0, "new tab \(turn)")
+            browser.sheetUI.driver.complete()
+            browser.dismissSearchSheet(.escape)
+            browser.sheetUI.driver.complete()
+            try await Self.until("the keyboard gone") { !browser.sheet.keyboardIsUp }
+        }
+        // In a test's window the private bar takes its shape at once; the app's moves there too.
+        #expect(isPrivate || keys.contains { $0.contains("bounds.size") }, "the glass never moved for the bar: \(keys)")
+    }
+
     /// A new tab of the other mode: the fold plays alone, with its own taps. The start screen is at rest
     /// under it; the keyboard and the sheet come as for any new tab (lead, 2026-12-23).
     @Test(arguments: [false, true], [false, true])

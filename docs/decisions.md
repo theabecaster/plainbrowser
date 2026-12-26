@@ -21084,9 +21084,19 @@ effect needs to work the same in private tabs too".
 - **What it is.** When search opens, the start screen's mark, Search button and shortcuts lose their color
   and sink into the paper as blank imprints. When it closes the imprints stand first, then the color
   breaks through from the top, and the words come last. The sheet's own motion is untouched.
-- **A new tab is made the same way,** 1.6 times slower: paper, then the start screen, then the sheet 0.5 s
+- **A new tab is made the same way,** in the same times: paper, then the start screen, then the sheet 0.5 s
   later (`FixedChoices.newTabSheetDelay`). The field has the keyboard from the first moment, so a key
   typed in that time lands in it. A key, a paste, dictation or a tap brings the sheet at once.
+  - **The sheet's wait goes by its own glass** (2026-12-25). UIKit starts the glass's animation, and says when
+    only once it is committed, so the sheet takes its start from there: a start decided beforehand left the
+    border off the glass by some points. It was read under the name `bounds.size`. From a page the glass
+    still moves for the bar's new shape, UIKit names the second animation `bounds.size-2`, and the sheet went
+    by the first: it came at once, over a mark with no color yet. `AddressPill` now keeps the name UIKit gave
+    its own animation (`morphKey`). Nothing else in the app takes a start time from an animation it did not
+    name itself.
+  - **No slowdown** (2026-12-25). It was 1.6 times slower at first. Its shapes then stood blank for 0.15 to
+    0.18 s, which reads as a screen that has not loaded; now for about 0.1 s, as after a tap that closes search
+    ("No shape waits long for its color"). All of it is there 0.44 s in, before the sheet comes.
 - **Never twice in a row.** Tabs opened within 10 s of the last one made come the plain way
   (`FixedChoices.startMakingRest`; the rule is `StartMaking`). So do the swipe past the last tab, whose
   card already showed the start screen, and the wide layouts, whose search card covers the mark.

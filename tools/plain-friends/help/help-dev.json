@@ -16274,6 +16274,18 @@
      "text": "When you close search, the start screen's shortcuts get their color as quickly as the rest."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "new-tab",
+     "text": "A new tab now shows its start screen in full color before search comes up."
+    }
+   ]
   }
  ]
 }

@@ -233,14 +233,14 @@ final class StartRelief {
 
     /// Sends every part up or under at `start` (media time; the sheet's own start), from where it is
     /// then. A motion under way plays on until that moment. One transaction, no layout, nothing drawn.
-    func play(up: Bool, from start: TimeInterval, pace: Double = 1) {
+    func play(up: Bool, from start: TimeInterval) {
         guard key != nil else { return }
         let now = CACurrentMediaTime()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         for (part, own) in tracks {
             var way = ways[part] ?? .init(resting: 1)
-            way.turn(part, up: up, at: max(start, now), now: now, pace: pace)
+            way.turn(part, up: up, at: max(start, now), now: now)
             ways[part] = way
             let points = way.points(step: 1 / Self.samples)
             for track in own { play(track, part, along: points, to: way.leg.to) }

@@ -78,6 +78,7 @@ public final class FrameFoldView: UIView, PaperFigure {
         self.look = look
         paper = nil
         warmsAtIdle = atIdle
+        TestIsolation.note("framelessPaper.asked")
         warming = Task { [weak self] in
             let paper = await FrameFoldKit.load(look, at: atIdle ? .utility : .userInitiated)
             guard let self, asked == own, self.paper == nil else { return }

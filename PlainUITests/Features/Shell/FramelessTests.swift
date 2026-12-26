@@ -115,7 +115,11 @@ final class FramelessTests: XCTestCase {
         for isPrivate in [false, true] {
             let kind = isPrivate ? "private" : "regular"
             let app = try launch(isPrivate: isPrivate, ["-PlainPaperCold"])
-            XCTAssertTrue(app.waitForNote("framelessPaper.made", after: 0, timeout: 15), "\(kind): made before anybody pushes")
+            let since = Date(), isAsked = app.waitForNote("framelessPaper.asked", after: 0, timeout: 15), asked = Date().timeIntervalSince(since)
+            XCTAssertTrue(isAsked, "\(kind): asked for before anybody pushes")
+            let isMade = app.waitForNote("framelessPaper.made", after: 0, timeout: 15), made = Date().timeIntervalSince(since)
+            print("[paper] \(kind) asked \(isAsked) \(String(format: "%.1f", asked)) s, made \(isMade) \(String(format: "%.1f", made)) s")
+            XCTAssertTrue(isMade, "\(kind): made before anybody pushes")
             for time in 1...2 {
                 flick(app)
                 XCTAssertTrue(waitUntil(timeout: 4) { !self.barShows(app) }, "\(kind) \(time): in")

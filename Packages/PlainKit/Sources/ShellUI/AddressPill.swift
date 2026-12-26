@@ -4267,9 +4267,14 @@ private final class AddressField: UITextField, InlineCompletionField {
     /// reads as selected, as a completion does in Safari.
     private func applyCaret() {
         let hidden = holdsCaret || completion != nil
-        if hidden, tintColor != .clear { tintColor = .clear }
-        if !hidden, tintColor == .clear { tintColor = nil }
+        guard hidden != isCaretHidden else { return }
+        isCaretHidden = hidden
+        tintColor = hidden ? .clear : nil
     }
+
+    /// Kept, not read from `tintColor`: under Increase Contrast that gives back an adjusted copy, never
+    /// equal to `.clear`, so the caret stayed hidden and a selection was drawn in black.
+    private var isCaretHidden = false
 
     private struct LayoutLog: Equatable {
         let bounds: CGRect

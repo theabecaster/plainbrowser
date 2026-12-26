@@ -35,6 +35,9 @@ public final class InkFillView: UIView {
     private let body = CAGradientLayer()
     private let veil = CALayer()
     private(set) var picture: UIView?
+    /// A pour over a page: ink that lies on the page itself, under the bars, until the window is full; then
+    /// it thins evenly (its owner puts it there, it goes with the ink).
+    private(set) var ground: UIView?
     /// What of the window the picture's window covers, as it moves (tests).
     var coverForTests: CGRect { clip.layer.presentation()?.frame ?? clip.frame }
     /// Bumped by every change, so an earlier one's end does nothing.
@@ -96,15 +99,18 @@ public final class InkFillView: UIView {
     /// The screen left, in the window's coordinates; nil for one that may not be shown (private locks as it is
     /// left): only ink drains then. `started` runs as the motion starts, which is as the screen it belongs to
     /// is committed: everything a tap does comes before that, and none of it is taken from the way.
+    /// `ground`: over the page a pour comes to, in its place already.
     /// `finished` runs when the change is over and the view gone.
     ///
     /// Returns false where nothing is left to move: turned back before anything was drawn.
     @discardableResult
     public func play(
-        toPrivate: Bool, picture: UIView?, started: @escaping () -> Void = {}, finished: @escaping () -> Void
+        toPrivate: Bool, picture: UIView?, ground: UIView? = nil, started: @escaping () -> Void = {}, finished: @escaping () -> Void
     ) -> Bool {
         self.picture?.removeFromSuperview()
         self.picture = nil
+        self.ground?.removeFromSuperview()
+        self.ground = ground
         let now = CACurrentMediaTime()
         if let onScreen {
             let share = onScreen.share(at: now)
@@ -181,11 +187,6 @@ public final class InkFillView: UIView {
         move.time(passing: path.share(at: y)).map { move.start + $0 }
     }
 
-    /// Media time as the ink over `y` has cleared to the page: a pour's.
-    public func time(clearing y: CGFloat) -> CFTimeInterval? {
-        time(passing: max(y - (InkFill.Band.height - InkFill.Band.above) - path.clearing, path.level(InkFill.Path.isFull)))
-    }
-
     /// The two moments a hand can feel: the ink at the window's foot, and at its top. Nil for one that is behind.
     public var foot: CFTimeInterval? {
         // Its first shade is in the window as a pour starts.
@@ -197,7 +198,13 @@ public final class InkFillView: UIView {
     public var start: CFTimeInterval { move.start }
 
     /// How long it takes, from its start.
-    public var duration: TimeInterval { move.time(passing: toPrivate ? InkFill.Path.isFull : path.isEmpty) ?? move.duration }
+    public var duration: TimeInterval {
+        let whole = move.time(passing: toPrivate ? InkFill.Path.isFull : path.isEmpty) ?? move.duration
+        return ground == nil ? whole : max(whole, fills + FixedChoices.inkThins / move.pace)
+    }
+
+    /// From the start until the window is full of ink: the surface and the band under it are out over the top.
+    private var fills: TimeInterval { move.time(passing: path.fills) ?? 0 }
 
     // MARK: Keyframes
 
@@ -249,11 +256,30 @@ public final class InkFillView: UIView {
         }
         veil.opacity = toPrivate ? 0 : 1
         animate(veil, "opacity", ramp(shade, toPrivate ? 0 : 1, over: 0.08))
-        let dries = shares.map { path.body($0) }
-        // Quicker, so no line shows where the band ends.
-        let wets = isFirst && !toPrivate ? ramp(0, 1, over: 0.03) : Array(repeating: 1, count: dries.count)
-        body.opacity = Float(dries.last ?? 1)
-        animate(body, "opacity", zip(dries, wets).map { $0 * $1 })
+        /// From 1 to 0 over `time`, once the window is full.
+        func thins(over time: Double) -> [CGFloat] {
+            let fills = fills
+            return (0...96).map { step in
+                let t = min(max((Double(step) / 96 * duration - fills) * move.pace / time, 0), 1)
+                return CGFloat(1 - t * t * (3 - 2 * t))
+            }
+        }
+        let depth: [CGFloat] = if !toPrivate {
+            // Quicker than the veil, so no line shows where the band ends.
+            ramp(isFirst ? 0 : CGFloat(body.presentation()?.opacity ?? body.opacity), 1, over: 0.03)
+        } else if ground != nil {
+            // Its gradient is out of the way before the page is seen: what comes up, comes up evenly.
+            thins(over: 0.04)
+        } else {
+            shares.map { path.body($0) }
+        }
+        body.opacity = Float(depth.last ?? 1)
+        animate(body, "opacity", depth)
+        if let ground {
+            let thins = thins(over: FixedChoices.inkThins)
+            ground.layer.opacity = Float(thins.last ?? 0)
+            animate(ground.layer, "opacity", thins)
+        }
         CATransaction.commit()
     }
 
@@ -274,6 +300,8 @@ public final class InkFillView: UIView {
         finished = nil
         picture?.removeFromSuperview()
         picture = nil
+        ground?.removeFromSuperview()
+        ground = nil
         guard let renderer else { return }
         self.renderer = nil
         renderer.stop()

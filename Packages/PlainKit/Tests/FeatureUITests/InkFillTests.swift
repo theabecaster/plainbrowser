@@ -50,6 +50,12 @@ import UIKit
         }
     }
 
+    /// Over a page the ink fills the window and still has time to thin before the pour is over.
+    @Test(arguments: heights) func aPageHasTimeToComeUp(height: CGFloat) throws {
+        let move = move(true, in: height), full = try #require(move.time(passing: InkFill.Path(height: height).fills))
+        #expect(full + FixedChoices.inkThins <= move.duration + 0.05, "\(full)")
+    }
+
     /// Turned back anywhere, the surface goes on from where it stands, at the speed it has.
     @Test(arguments: [true, false], [0.1, 0.25, 0.4]) func aChangeTurnedBackHasNoJump(toPrivate: Bool, after: Double) {
         let there = move(toPrivate, in: 874), turn = there.start + after

@@ -757,6 +757,22 @@ extension EmptyTabView {
         if !isMaking { reliefHaptics.cancel() }
     }
 
+    /// Only the ground shows: search comes with a change of mode, and the mark and the buttons on their way
+    /// into the paper would ghost through its ink. Their own state goes on under it.
+    public var isBare = false {
+        didSet {
+            guard isBare != oldValue else { return }
+            if !isBare, window != nil {
+                let fade = CATransition()
+                fade.duration = Motion.startStandsFade
+                layer.add(fade, forKey: "plain.bare")
+            }
+            // A mask with nothing in it: the opacities are the motions' own.
+            stack.layer.mask = isBare ? CALayer() : nil
+            relief.isOutOfSight = isBare
+        }
+    }
+
     /// The parts are on their way into the paper or out of it: no picture of the screen at rest.
     public var isPaperMoving: Bool { relief.isPlaying }
 

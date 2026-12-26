@@ -185,6 +185,10 @@ public enum FixedChoices {
     /// The whole pour in seconds. The surface crosses the window in about 0.4 s of it, the rest is the ink
     /// clearing to the page, so it reads as poured and is over before the next thing done.
     public static let inkPour = 0.66
+    /// Over a page the window fills with ink first; then the ink thins over all of the page at once, this
+    /// long, inside the pour's time. Clearing from the surface down while it still rose, black over a white
+    /// page read as smoke sweeping up.
+    public static let inkThins = 0.18
     /// The whole drain: a touch quicker, nobody waits to leave.
     public static let inkDrain = 0.48
     /// The surface's speed as a pour starts and ends, in whole ways a second: off at once under the finger,

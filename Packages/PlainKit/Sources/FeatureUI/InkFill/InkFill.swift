@@ -24,7 +24,8 @@ nonisolated enum InkFill {
     struct Path: Equatable, Sendable {
         var height: CGFloat
 
-        /// Below the surface the ink is whole for a while, then clears to the page over this much.
+        /// Below the surface the ink is whole for a while, then clears over this much to what is black itself:
+        /// the bars, the search sheet, the start screen. A page waits (`InkFillView.ground`).
         var clearing: CGFloat { height * 0.32 }
         /// The surface at share 1: well over the top, the last of the ink fading as it gets there (`body`).
         private var top: CGFloat { -(Band.height - Band.above) - clearing * 0.35 }
@@ -39,6 +40,8 @@ nonisolated enum InkFill {
         /// surface just over the window's top.
         var pours: CGFloat { share(at: height + 26) }
         var drains: CGFloat { share(at: -8) }
+        /// The band is out over the window's top: below it there is only ink.
+        var fills: CGFloat { share(at: -(Band.height - Band.above)) }
         /// How much of the ink under the surface is there: whole until the surface is out over the top, then
         /// it dries to the paper under it.
         func body(_ share: CGFloat) -> CGFloat {

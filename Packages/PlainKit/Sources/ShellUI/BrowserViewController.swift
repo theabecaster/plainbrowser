@@ -1720,6 +1720,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // Where the paper can't have it the start screen steps back at once: its sheet waits for nothing.
         if editing, !(animated && tabsUI.start.takeImprint()) { sheetUI.waitsForMaking = false }
         tabsUI.start.isSearchFieldActive = editing
+        tabsUI.start.isBare = editing && modeFillUI.ink != nil
         pill.setEditing(editing)
         if editing {
             settleCollapse(at: 0, animated: false)

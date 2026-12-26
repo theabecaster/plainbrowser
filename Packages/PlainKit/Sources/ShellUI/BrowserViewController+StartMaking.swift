@@ -36,10 +36,8 @@ extension BrowserViewController {
             sinceLast: tabsUI.lastStartMaking.map { now - $0 }
         )
         guard making != .plain else { return }
-        if making != .restsThenSearch {
-            guard start.takeImprint(blank: true) else { return }
-            tabsUI.lastStartMaking = now
-        }
+        guard start.takeImprint(blank: true) else { return }
+        tabsUI.lastStartMaking = now
         sheetUI.waitsForMaking = true
         guard making == .made else { return }
         // No sheet to pace it: the next turn, once this one's work is on screen.

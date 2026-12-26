@@ -30,6 +30,45 @@ struct ModeFillTests {
         }
     }
 
+    /// Over a page the window fills with ink first: ink lies on the page itself, under the bars, and is gone
+    /// with the change. Private's own start screen comes up through the ink.
+    @Test func thePageWaitsUnderInkUntilTheWindowIsFull() async throws {
+        try await Self.withHost { browser, regular, hidden in
+            let empty = browser.session.tabs.newTab(isPrivate: true)
+            browser.show(regular)
+            await Self.rest(browser)
+            browser.show(empty)
+            #expect(try #require(browser.modeFillUI.ink).ground == nil)
+            browser.endModeFill()
+            browser.show(regular)
+            browser.endModeFill()
+            browser.show(hidden)
+            let ink = try #require(browser.modeFillUI.ink), ground = try #require(ink.ground)
+            #expect(ground.superview === browser.panes.view && ground.frame == browser.panes.view.bounds && !ground.isUserInteractionEnabled)
+            // Turned back: the regular page is above the surface at once.
+            browser.show(regular)
+            #expect(ground.superview == nil && browser.modeFillUI.ink?.ground == nil)
+            browser.endModeFill()
+            browser.show(hidden)
+            let again = try #require(browser.modeFillUI.ink?.ground)
+            browser.endModeFill()
+            #expect(again.superview == nil)
+        }
+    }
+
+    /// Search opens with the change: of the start screen only the ground shows, until the ink is gone.
+    @Test(arguments: [true, false]) func noMarkGhostsThroughTheInk(toPrivate: Bool) async throws {
+        try await Self.withHost { browser, regular, hidden in
+            browser.show(toPrivate ? regular : hidden)
+            await Self.rest(browser)
+            browser.openNewTab(private: toPrivate)
+            try #require(browser.modeFillUI.ink != nil && browser.isEditingAddress)
+            #expect(browser.tabsUI.start.isBare)
+            browser.endModeFill()
+            #expect(!browser.tabsUI.start.isBare)
+        }
+    }
+
     /// The menu the change was chosen from closes over the ink by itself, and is in no picture.
     @Test func anOpenMenuStaysOverTheInk() async throws {
         final class ContextMenuStandIn: UIView {}

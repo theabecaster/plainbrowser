@@ -156,7 +156,7 @@ extension BrowserViewController {
         holdClock(toPrivate: toPrivate)
         // A key command is felt nowhere, and is over when the motion starts.
         let isFelt = !Haptic.isSuppressed
-        let plays = ink.play(toPrivate: toPrivate, picture: picture, started: { [weak self, weak ink] in
+        let plays = ink.play(toPrivate: toPrivate, picture: picture, ground: toPrivate ? pageGround() : nil, started: { [weak self, weak ink] in
             guard let self, let ink, modeFillUI.ink === ink else { return }
             if isFelt { modeFillUI.haptics.play(with: ink, in: view) }
             turnClock(with: ink)
@@ -170,6 +170,19 @@ extension BrowserViewController {
             modeFillUI.picturesPrivate = false
             return endModeFill()
         }
+    }
+
+    /// Ink on the pages a pour comes to, under the bars and the search sheet. Nil where the ground is private's
+    /// own black: the start screen, the switcher.
+    private func pageGround() -> UIView? {
+        guard !isShowingGallery, tabsUI.start.isHidden || isSplit else { return nil }
+        let ground = UIView(frame: panes.view.bounds)
+        ground.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        ground.isUserInteractionEnabled = false
+        ground.accessibilityElementsHidden = true
+        ground.backgroundColor = Palette.coal
+        panes.view.addSubview(ground)
+        return ground
     }
 
     /// Bare private ground in the place of the page area's picture, for the crossfade.
@@ -288,6 +301,7 @@ extension BrowserViewController {
         modeFillUI.ink = nil
         modeFillUI.haptics.cancel()
         ink?.removeFromSuperview()
+        if !isReplaced { tabsUI.start.isBare = false }
         if !isReplaced, heldClock || ink != nil { updateStatusBarForStart() }
         guard let ink else { return }
         if let interval = modeFillUI.interval {

@@ -21091,10 +21091,14 @@ came out." Supersedes "Private folds"; there is no switch between the two.
 
 - **The whole window.** The live screen is in the new mode at once and takes every touch. Over it lies one
   picture of the screen left, taken by the render server, and the ink. Coming, the picture stands above the
-  surface and private clears out of the ink below it; going, the regular screen is above the surface from the
+  surface and what is black in private (the bars, the search sheet, the start screen) clears out of the ink
+  below it. A page does not: it stays under whole ink until the window is full, then the ink thins over all of
+  it at once (`FixedChoices.inkThins`), whatever of the page is there by then. Clearing a page from the surface
+  down read as smoke over a white one. Going, the regular screen is above the surface from the
   first frame and the picture darkens to ink at once. So no bar changes in a step of its own any more, and
-  the held pictures of the bars are gone. The keyboard and a sheet on its way out are other windows or
-  containers, over the ink.
+  the held pictures of the bars are gone. The keyboard, a sheet and a menu on their way out are other windows
+  or containers, over the ink. Where search opens with the change, the start screen shows only its ground
+  until the ink is gone: its mark on the way into the paper ghosted through.
 - **Who draws what.** The surface and its light are one Metal pass over a band of 114 points
   (`InkFillRenderer`); the picture's edge, the ink under it and the band itself hang on one set of Core
   Animation keyframes (`InkFillView`). Metal content reaches the screen a frame off UIKit's, so nothing
@@ -21150,8 +21154,8 @@ effect needs to work the same in private tabs too".
   (`FixedChoices.startMakingRest`; the rule is `StartMaking`). So do the swipe past the last tab, whose
   card already showed the start screen, and the wide layouts, whose search card covers the mark.
 - **One motion at a time.** A new tab of the other mode comes with the fold ("Private folds, profiles
-  turn"), which plays alone with its own taps: the start screen is at rest under it. The keyboard comes
-  at once and the sheet after the same 0.5 s, or at the first key or tap (`StartMaking.restsThenSearch`).
+  turn"), which plays alone with its own taps. Since 2026-12-26 that is private's ink, and the keyboard and the
+  sheet come at once under it.
 - **Private is no variant.** Same motion, times, depth, light, haptics and moments, on Pine, with the
   closed-eye P. Only the strength of light and shadow is Pine's own, because the paper is dark.
 - **Two pictures, no filters.** `StartReliefArt` draws a part's shade and its light once, off the main

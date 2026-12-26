@@ -32,15 +32,9 @@ import Testing
         #expect(decide(.lastTabClosed, searchCoversIt: true) == .made)
     }
 
-    /// A new tab of the other mode: the fold plays alone over a start screen at rest, and the sheet
-    /// waits as for a made one, in a row too.
-    @Test func theOtherModesFoldPlaysAlone() {
-        #expect(decide(.newTab, pours: true) == .restsThenSearch)
-        #expect(decide(.newTab, pours: true, sinceLast: 1) == .restsThenSearch)
-        #expect(decide(.newTab, canPlay: false, pours: true) == .plain)
-        #expect(decide(.newTab, searchCoversIt: true, pours: true) == .plain)
-        #expect(decide(.lastTabClosed, pours: true) == .plain)
-        #expect(decide(.swipe, pours: true) == .plain)
+    /// A tab of the other mode: the ink plays alone, and the sheet waits for nothing under it.
+    @Test(arguments: StartMaking.Door.allCases) func theOtherModesInkPlaysAlone(_ door: StartMaking.Door) {
+        #expect(decide(door, pours: true) == .plain)
     }
 
     @Test func tabsMadeInARowOpenStraightToSearch() {

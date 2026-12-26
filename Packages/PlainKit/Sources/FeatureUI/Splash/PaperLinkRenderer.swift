@@ -26,23 +26,21 @@ nonisolated class PaperLinkRenderer: NSObject, CAMetalDisplayLinkDelegate, @unch
         var gpuSum = 0.0
     }
 
-    /// Nothing under 120: with 80 allowed, the system took the whole screen down to it as soon as the keyboard
-    /// came, 0.35 s into the motion, on every change that opens search (test iPhone, 2026-12-26).
-    static let frameRateRange = CAFrameRateRange(minimum: 120, maximum: 120, preferred: 120)
-
     let layer = CAMetalLayer()
     let scale: Double
     private let queue: MTLCommandQueue
     private let name: String
+    private let frameRates: CAFrameRateRange
     private let recorded = Mutex(Record())
     private let wanted = Atomic(true)
     private let loop = Mutex<CFRunLoop?>(nil)
     private var lastCommit: MTLCommandBuffer?
 
-    init(device: MTLDevice, queue: MTLCommandQueue, scale: CGFloat, name: String) {
+    init(device: MTLDevice, queue: MTLCommandQueue, scale: CGFloat, name: String, frameRates: CAFrameRateRange = .init(minimum: 80, maximum: 120, preferred: 120)) {
         self.queue = queue
         self.scale = Double(scale)
         self.name = name
+        self.frameRates = frameRates
         super.init()
         layer.device = device
         layer.pixelFormat = .bgra8Unorm
@@ -98,7 +96,7 @@ nonisolated class PaperLinkRenderer: NSObject, CAMetalDisplayLinkDelegate, @unch
 
     private func makeLink() -> CAMetalDisplayLink {
         let link = CAMetalDisplayLink(metalLayer: layer)
-        link.preferredFrameRateRange = Self.frameRateRange
+        link.preferredFrameRateRange = frameRates
         link.preferredFrameLatency = 1
         link.delegate = self
         link.add(to: .current, forMode: .default)

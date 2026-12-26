@@ -109,6 +109,11 @@ nonisolated final class InkFillKit: @unchecked Sendable {
 /// business: Core Animation carries it with the picture and the ink, so a late frame here only holds a
 /// ripple still.
 nonisolated final class InkFillRenderer: PaperLinkRenderer, @unchecked Sendable {
+    /// Nothing under 120: with 80 allowed, the system took the whole screen down to it as the keyboard came,
+    /// 0.35 s into the motion, on every change that opens search (test iPhone, 2026-12-26). Asked for by this
+    /// link and the ink's own animations only, so it is gone with them. A 60 Hz screen runs at its own rate.
+    static let frameRates = CAFrameRateRange(minimum: 120, maximum: 120, preferred: 120)
+
     private let kit: InkFillKit
     private let colors: InkFill.Colors
     private let look: InkFill.Look
@@ -123,7 +128,7 @@ nonisolated final class InkFillRenderer: PaperLinkRenderer, @unchecked Sendable 
         self.look = look
         self.mirrored = mirrored
         self.move = Mutex(move)
-        super.init(device: kit.device, queue: kit.queue, scale: scale, name: "PlainInkFill")
+        super.init(device: kit.device, queue: kit.queue, scale: scale, name: "PlainInkFill", frameRates: Self.frameRates)
     }
 
     func set(_ move: InkFill.Move) { self.move.withLock { $0 = move } }

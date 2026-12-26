@@ -231,7 +231,7 @@ public final class InkFillView: UIView {
             animation.duration = layer.convertTime(move.start + duration, from: nil) - animation.beginTime
             animation.fillMode = .both
             animation.isRemovedOnCompletion = false
-            animation.preferredFrameRateRange = PaperLinkRenderer.frameRateRange
+            animation.preferredFrameRateRange = InkFillRenderer.frameRates
             layer.add(animation, forKey: "ink." + keyPath)
         }
         // The picture's window ends at the seam, or starts there; the picture stands still in it.

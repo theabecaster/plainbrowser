@@ -121,6 +121,11 @@ import UIKit
 
     /// A hundred pours and drains, some left alone, some turned back, some taken off midway: every view,
     /// renderer, layer and picture goes, and the memory comes back.
+    private static func fastAnimations(in layer: CALayer) -> Int {
+        (layer.animationKeys() ?? []).count { (layer.animation(forKey: $0)?.preferredFrameRateRange.minimum ?? 0) >= 120 }
+            + (layer.sublayers ?? []).reduce(0) { $0 + fastAnimations(in: $1) }
+    }
+
     @Test func aHundredChangesLeaveNothing() async throws {
         Motion.debugPlaysPaper = true
         defer { Motion.debugPlaysPaper = nil }
@@ -138,7 +143,9 @@ import UIKit
                 let ink = try #require(InkFillView(frame: window.bounds, toPrivate: toPrivate, scale: 3, mirrored: false))
                 window.addSubview(ink)
                 let first = picture()
-                ink.play(toPrivate: toPrivate, picture: first, finished: {})
+                let ground = toPrivate ? UIView(frame: window.bounds) : nil
+                if let ground { window.rootViewController?.view.addSubview(ground) }
+                ink.play(toPrivate: toPrivate, picture: first, ground: ground, finished: {})
                 (held.view, held.picture, held.renderer) = (ink, first, ink.rendererForTests)
                 held.layer = ink.rendererForTests?.layer
             }
@@ -152,6 +159,8 @@ import UIKit
                 held.view?.removeFromSuperview()
             }
             try await Self.wait { held.isGone }
+            // The link went with the renderer's thread; nothing in the window asks for 120 Hz any more.
+            #expect(Self.fastAnimations(in: window.layer) == 0 && window.rootViewController?.view.subviews.isEmpty == true, "change \(turn)")
             return held
         }
         for turn in 0..<20 { #expect(try await change(turn).isGone, "change \(turn)") }

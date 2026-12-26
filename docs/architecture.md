@@ -92,14 +92,14 @@ and compile to nothing on macOS.
    built, `LaunchSplash.init` starts two jobs off the main thread: the splash's three pictures
    drawn with Core Graphics (`SplashArt`: the icon's field, the mark, the dawn in its window;
    they depend only on the icon and the screen's scale) and the GPU kit (`SplashKit`: shaders
-   compiled from source, two pipelines, the pictures as textures, the mesh's index buffer). The
-   first frame takes the pictures only if they are drawn by then (it never waits; a launch that
-   outran them has no splash) and shows them as three layers. The dive starts `splashMinimumTime` after the
+   compiled from source, two pipelines for the sheet and three for its fold, the pictures as textures). The
+   first frame takes the pictures only if they are drawn by then (it never waits, but for a moment on
+   the first run; a launch that outran them has no splash) and shows them as three layers. The dive starts `splashMinimumTime` after the
    process started and at least `splashHandoff` after the first frame. If the kit is ready
    `splashRendererLead` before that, `SplashRenderer` draws its still first frame off the main
    thread (the same pixels as the layers), the main thread swaps it in within one transaction,
-   and a render thread clocked by a `CAMetalDisplayLink` draws the dive: one sheet (a ring mesh
-   around the P's counter) whose cut edge rolls back while the camera goes through. Otherwise
+   and a render thread clocked by a `CAMetalDisplayLink` draws the dive: one sheet
+   with the P's counter for an opening, which the camera goes through. Otherwise
    Core Animation plays a plain iris on the render server (`LaunchSplashView.playIris`). Either
    way the main thread only schedules; nothing of the dive runs on it. On a first run there is no
    dive: once the fold has landed the intro shows the same picture and the splash goes

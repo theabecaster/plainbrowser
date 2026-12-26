@@ -4,6 +4,11 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **A Page Appearance pick must not change every site (owner, 2026-12-26; fixed on lane
+  site-look):** "if I set it to something, it becomes the default globally everywhere. Sometimes I
+  just want to do it in one site and leave the setting toggle as the global one." A pick on a page
+  is now that site's only, the first one too (docs/decisions.md, "Page appearance").
+
 - **Messages gets special treatment while typing an address (owner, 2026-12-22; fixed on lane
   duo-search-messages):** a Messages button popped up beside the field (closed Duo, and both ways
   unfolded). "I want the messages button to act naturally ... the user doesn't want to send a

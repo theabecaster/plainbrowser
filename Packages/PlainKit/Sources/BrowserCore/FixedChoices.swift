@@ -599,8 +599,8 @@ public enum FixedChoices {
     /// docs/decisions.md, "Page appearance"). Every converting engine, Safari's included, gets some
     /// pages wrong, and a user who chose Dark or Light forgives a broken page and knows where the
     /// control is. The first page that could use it suggests it once (`DarkPagesSuggestion`: Dark
-    /// on a light page in dark colors, Light on a dark page in light colors); the first pick from
-    /// the page's control becomes the default (`PageAppearanceChoices.choose`).
+    /// on a light page in dark colors, Light on a dark page in light colors); a pick from the
+    /// page's control is for that site only (`PageAppearanceChoices.choose`).
     public static let defaultPageAppearance: PageAppearance? = nil
     /// The light check on a page dark pages doesn't apply to waits this long after the page's
     /// load event (ms), so it never competes with the page's own first work.

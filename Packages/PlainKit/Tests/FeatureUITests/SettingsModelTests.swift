@@ -56,8 +56,8 @@ import Testing
         model.setAppearance(.light)
         await model.waitForSaves()
         #expect(try await database.settings().pageAppearance == .dark, "and Plain's Appearance never touches it")
-        await model.setDefaultPageAppearance(nil)
-        #expect(try await database.settings().pageAppearance == nil, "an undone first pick clears it")
+        await model.setDefaultPageAppearance(.light)
+        #expect(try await database.settings().pageAppearance == .light, "Use for All Sites and the card's way in")
     }
 
     /// Two windows' Settings (or Settings and the Dark Pages suggestion): each change is saved over

@@ -54,8 +54,8 @@ final class PrivateShield: UIView {
         disc.layer.shadowRadius = 28
         disc.layer.shadowOffset = .zero
         disc.isAccessibilityElement = false
-        mark.image = UIImage(glyph: .privateMark)
-        mark.tintColor = Palette.privateAccent
+        // Its own colour, not a tint: UIKit's Increase Contrast copy of the tint can come out blue.
+        mark.image = UIImage(glyph: .privateMark)?.withTintColor(Palette.privateAccent, renderingMode: .alwaysOriginal)
         mark.contentMode = .center
         mark.translatesAutoresizingMaskIntoConstraints = false
         disc.addSubview(mark)

@@ -16387,6 +16387,11 @@
      "kind": "Changed",
      "article": "private-tabs",
      "text": "Private now pours in like black ink and drains away when you leave."
+    },
+    {
+     "kind": "Fixed",
+     "article": "private-tabs",
+     "text": "With Increase Contrast on, selected text in the address bar can be read again, and the private mark keeps its white colour."
     }
    ]
   }

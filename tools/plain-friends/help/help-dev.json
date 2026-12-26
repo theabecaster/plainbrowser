@@ -16387,6 +16387,11 @@
      "kind": "Fixed",
      "article": "private-tabs",
      "text": "With Increase Contrast on, selected text in the address bar can be read again, and the private mark keeps its white colour."
+    },
+    {
+     "kind": "Changed",
+     "article": "hide-controls",
+     "text": "The page folds open in paper every time you push the address bar away, the first time too."
     }
    ]
   }

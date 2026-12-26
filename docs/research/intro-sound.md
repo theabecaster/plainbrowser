@@ -282,7 +282,7 @@ A new leaf target `Soundtrack` (depends on `BrowserCore` for `FixedChoices` and 
   `begin` returns it; the presenting view controller keeps it and calls `end` once from the
   exit the user or the system took: finish, skip or the sheet closing (`.resolve` or `.fade`), a
   link's `dismissForCommand` or scene disconnection (`.cut`).
-  `.cut` is for a command or a disconnection: silent within 60 ms, no ending.
+  `.cut` is for a command or a disconnection: silent within 0.3 s, no ending.
 - **The ring-out belongs to `Soundtrack`, not to the screen.** After `end(.resolve)` or
   `end(.fade)` the run is *ending*: the player finishes the fade or the ending's ring and tears
   down by itself, whether or not the `Run` or its window still exist. An ordinary window teardown
@@ -501,9 +501,9 @@ smoothstep. The haptic music follows each fade by intensity (intro-haptics.md, "
 | Mute (the glyph) | Out, 1.2 s, the haptic music with it | `soundtrackMuteFade` |
 | Another app's audio began | Out, 0.8 s | `soundtrackOtherAudioFade` |
 | Plain resigns (a lock, Control Center, the app switcher) | Out, 0.5 s | `soundtrackDuckFade` |
-| A link or a page takes over | Out, 0.3 s | `soundtrackTakeoverFade` |
+| A link takes over | Out, 0.3 s | `soundtrackTakeoverFade` |
 | A call or Siri | None: iOS has silenced it | — |
-| Headphones pulled | Cut, 60 ms | `soundtrackCutFade` |
+| A page, a chat's video or Listen to Page is heard; headphones pulled | Cut, 60 ms | `soundtrackCutFade` |
 
 **Warm-up hidden in the fade-in.** The engine starts at the run's begin (after the first frame,
 off the main thread) at zero gain. The fade-in's curve runs on the music clock from frame 0, the

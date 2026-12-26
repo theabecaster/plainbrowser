@@ -115,6 +115,24 @@ import Testing
         #expect(events.last == .stopped(generation: 1, reason: .ended))
     }
 
+    /// A page fell silent a moment ago and Done is tapped before the next look: no music starts just
+    /// to end.
+    @Test func anExitWhileSilentStartsNothing() async throws {
+        let looks = OSAllocatedUnfairLock(initialState: 0)
+        let events = try await collect([
+            .begin(run: 1, cue: .splash),
+            .event(.end(run: 1, .resolve)),
+            .begin(run: 2, cue: .messages),
+            .event(.end(run: 2, .cut)),
+        ], standIn: { (false, looks.withLock { $0 += 1; return $0 } == 1) }, until: isStopped)
+        guard case .started? = events.first else {
+            Issue.record("the second run did not start")
+            return
+        }
+        #expect(events.contains(.scene(generation: 1, scene: "messages", atBeat: 0)))
+        #expect(!events.contains { if case .ending(_, .resolve) = $0 { true } else { false } })
+    }
+
     @Test func aCommandCutsARingingEnd() async throws {
         let events = try await collect([
             .begin(run: 1, cue: .splash),

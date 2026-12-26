@@ -132,7 +132,6 @@ actor SoundtrackPlayer {
     private var score: SoundtrackScore?
     private var sources: [SoundtrackGraph.Source] = []
     private var clips: [String: AVAudioPCMBuffer] = [:]
-    private var scoreLoaded = false
     /// The stems are open and the one-shots decoded.
     private var assetsReady = false
     private var transport: Transport?
@@ -142,6 +141,8 @@ actor SoundtrackPlayer {
     private var fading: [SoundtrackGraph] = []
     private var isTicking = false
     private var lookScheduled = false
+    /// When the answer's reason last changed: a look is due only a whole `soundtrackLook` later.
+    private var reasonSince = ContinuousClock.now
     private var nextOneShot = 0
     /// What the followers were last sent, and what the main actor was last told.
     private var sent = IntroSound()
@@ -191,11 +192,14 @@ actor SoundtrackPlayer {
                 // Only the scheduled look clears its flag: an immediate one never starts a second
                 // chain.
                 lookScheduled = false
-                look(due: true)
+                look(due: ContinuousClock.now - reasonSince >= .seconds(FixedChoices.soundtrackLook))
             case let .event(event):
                 // What ends a call or an interruption may start the sound: never over someone
                 // else's, which can have begun unheard meanwhile.
-                if rules.answer.waits { look() }
+                switch event {
+                case .call(false), .interrupted(false), .active(true), .foreground(true): if rules.answer.waits { look() }
+                default: break
+                }
                 handle(event)
             case let .refill(stem, generation):
                 refill(stem: stem, generation: generation)
@@ -219,6 +223,7 @@ actor SoundtrackPlayer {
         var begins = false
         if case .begin = event { begins = true }
         if begins || answer != sent {
+            if answer.reason != sent.reason { reasonSince = .now }
             sent = answer
             hub.send(.sound(answer))
         }
@@ -272,14 +277,10 @@ actor SoundtrackPlayer {
 
     // MARK: Preparing
 
-    /// Reads the manifest (once), opens the stems and decodes the one-shots. The manifest is
-    /// kept whatever happens to the audio: with it alone the clock still runs for followers.
+    /// Reads the manifest (kept once read), opens the stems and decodes the one-shots.
     private func prepare() {
         guard let directory = directory ?? SoundtrackScore.directory else { return }
-        if !scoreLoaded {
-            scoreLoaded = true
-            score = try? SoundtrackScore.load(from: directory)
-        }
+        if score == nil { score = try? SoundtrackScore.load(from: directory) }
         guard let score, !assetsReady else { return }
         do {
             sources = try SoundtrackGraph.sources(for: score, in: directory)

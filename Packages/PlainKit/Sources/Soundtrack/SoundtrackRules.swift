@@ -71,7 +71,7 @@ struct SoundtrackRules: Sendable {
         case cut
         /// The user's audio began (`soundtrackOtherAudioFade`).
         case quick
-        /// A link or a page takes over (`soundtrackTakeoverFade`).
+        /// A link takes over (`soundtrackTakeoverFade`).
         case takeover
     }
 

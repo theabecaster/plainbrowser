@@ -382,7 +382,10 @@ public final class WebViewPool {
         lifecycleObservers.forEach { NotificationCenter.default.removeObserver($0) }
         // The pool goes with its window: a redirect hop still waiting for the app check is
         // cancelled now, while its web view is still there (as in `tearDown`).
-        for slot in slots.values { endAppLinkWindow(slot) }
+        for (id, slot) in slots {
+            endAppLinkWindow(slot)
+            PageAudio.setHeard(false, by: id)
+        }
     }
 
     // MARK: - Configuration

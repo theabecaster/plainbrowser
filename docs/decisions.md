@@ -2950,7 +2950,7 @@ GPU mesh used for the sticker peel. We don't need a sticker peel." Rules in docs
 - **The fallback is Core Animation.** If the renderer is not ready 80 ms before the dive
   (`splashRendererLead`), or Metal fails, the dive is a plain iris scheduled whole on the
   render server: the dawn fades, the three layers scale about the pivot with the same zoom
-  curve, and a depth bitmap in the opening (shadow and a lit rim, `SplashIrisArt`) stands in
+  curve, and a depth bitmap in the opening (shadow; its lit rim went on 2026-12-26, `SplashIrisArt`) stands in
   for the rolled rim. No roll, same timing. The dive never waits for a shader. (Should even the
   iris's own pictures be missing, the splash fades.)
 - **The app never waits for the splash.** The browser is built exactly as before, in the same
@@ -21969,6 +21969,7 @@ circle does weird shape shifts, the shadows don't make sense, the fold looks wei
 - **The dive rolls nothing.** The opening is the window less the fold, and only grows. The paper's thin cut
   edge takes the light along the window, 0.9 pt at first and never a rim. The sheet's shadow in the opening
   is a third lighter than it was (0.28, was 0.42): with no rim over it, it read as a dark ring on a light page.
+  Core Animation's dive loses its white rim (it outlined the flap) and its 3 % veil, so it looks as the renderer's.
 - **From Pteron:** one continuous sheet, light per pixel, a shadow from the height, the picture's own pixels
   while flat. Not taken: its roll grows and its corner never lies down, so it never needs a crease.
 - **Unchanged:** the fold's 0.36 s, its curve and tap, the 0.1 s after it, the dive's 0.66 s, the camera,

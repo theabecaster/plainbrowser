@@ -86,7 +86,7 @@ final class SplashGrainLayers {
 /// - `field`: the icon's background, stretched over the screen;
 /// - `grain`: the paper's grain on it, one tile laid side by side;
 /// - `dawn`: the dawn in the window;
-/// - `depth`: the opening's shadow and lit rim (the iris only; `SplashIrisArt`);
+/// - `depth`: the opening's shadow (the iris only; `SplashIrisArt`);
 /// - `mark`: the ring, the stem and the fold, on the pixel grid.
 ///
 /// When the splash folds, the fold's layers (`FoldLayers`) lie under `mark`, which waits hidden:

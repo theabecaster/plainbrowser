@@ -328,9 +328,9 @@ nonisolated struct SplashArt: Sendable {
 ///   lies under the ring's band and under the flap, never in sight;
 /// - the hole's depth: what makes the opening read as a hole whatever shows through it. The
 ///   splash is a sheet with some thickness lying over the app, lit from the top left: it shades
-///   what is under it (a soft shadow inside the opening, under the top-left edge), and the cut
-///   edge catches the light (a thin rim, brightest on the
-///   far side). One bitmap, drawn once; it scales with the hole.
+///   what is under it (a soft shadow inside the opening, under the top-left edge). No rim: it ran
+///   along the flap too, a white outline the renderer's dive never had. One bitmap, drawn once; it
+///   scales with the hole.
 nonisolated struct SplashIrisArt: Sendable {
     let field: SplashBitmap
     let depth: SplashBitmap
@@ -344,18 +344,10 @@ nonisolated struct SplashIrisArt: Sendable {
     static let fieldHoleRadius = (StemGeometry.inner + StemGeometry.outer) / 2
     static let fieldHoleCut = (SplashGeometry.flapReach + StemGeometry.creaseDistance) / 2 + 7
 
-    /// Dimming over the whole opening: barely any. More made the page look like it sat behind
-    /// dirty glass; the shadow under the edge is what gives the depth.
-    static let ambient: CGFloat = 0.03
     /// The sheet's shadow on the app, cast down and right, away from the light (points).
     static let shadowAlpha: CGFloat = 0.28
     static let shadowBlur: CGFloat = 6
     static let shadowOffset = CGSize(width: 2.2, height: 3)
-    /// The rim's width in points, and its strength on the edges facing away from the light and
-    /// toward it.
-    static let rimWidth: CGFloat = 0.7
-    static let rimNear: CGFloat = 0.34
-    static let rimFar: CGFloat = 0.62
 
     /// The opening in screen points: the window less the flap, drawn in by half a point so its
     /// edge stays under the mark's own.
@@ -407,9 +399,6 @@ nonisolated struct SplashIrisArt: Sendable {
             ctx.translateBy(x: -rect.minX, y: -rect.minY)
             ctx.addPath(open)
             ctx.clip()
-            ctx.setFillColor(SplashColor(0x000000, alpha: Double(ambient)).cgColor)
-            ctx.fill(rect)
-
             // The sheet around the opening, filled only so that it casts its shadow into it.
             ctx.saveGState()
             ctx.setShadow(offset: CGSize(width: shadowOffset.width * k, height: -shadowOffset.height * k), blur: 2 * shadowBlur * k / 2,
@@ -418,15 +407,6 @@ nonisolated struct SplashIrisArt: Sendable {
             ctx.addPath(open)
             ctx.setFillColor(SplashColor(0x000000).cgColor)
             ctx.fillPath(using: .evenOdd)
-            ctx.restoreGState()
-
-            // The lit edge: the inner half of a stroke along the opening, stronger down and right.
-            ctx.saveGState()
-            ctx.addPath(open.copy(strokingWithWidth: rimWidth * 2, lineCap: .round, lineJoin: .round, miterLimit: 1))
-            ctx.clip()
-            let white = SplashColor(0xFFFFFF)
-            SplashArt.linear(ctx, [white.alpha(Double(rimNear)), white.alpha(Double(rimFar))], [0, 1],
-                             from: CGPoint(x: rect.minX, y: rect.minY), to: CGPoint(x: rect.maxX, y: rect.maxY))
             ctx.restoreGState()
         }) else { return nil }
         return SplashIrisArt(field: field, depth: depth, depthRect: rect)

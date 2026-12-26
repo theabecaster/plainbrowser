@@ -55,7 +55,10 @@ extension BrowserViewController {
     private func makesFramelessPaperNow() -> Bool {
         guard wantsFramelessPaper else { return true }
         guard framelessPaperMoment.isQuiet else { return false }
-        framelessUI.fold.prepare(private: isFramelessPaperPrivate, atIdle: true)
+        #if DEBUG
+        if framelessUI.fold.debugLeavesPaperToThePush() { return true }
+        #endif
+        framelessUI.fold.prepare(private: isFramelessPaperPrivate)
         return true
     }
 

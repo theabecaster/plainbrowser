@@ -21510,7 +21510,7 @@ item was read, and a video over about eight minutes was prepared for minutes and
   compiled before, and had it on 40 of 40 pushes; the first time after an install takes 379 ms (below), longer
   than a quick push, so there it is that push that misses it (worked out, not filmed; an install over an
   older copy with the same shader took 47 to 52 ms, so an update alone does not explain every miss). Hide Controls waits for the paper, and the way back asks as the finger
-  comes down, so those had it. Now it is made ahead, off the main thread at a low priority, once the bar
+  comes down, so those had it. Now it is made ahead, off the main thread, once the bar
   rests on a page that has drawn, the launch is over, nobody has touched the window for half a second, and
   nothing scrolls, moves or is typed (`FramelessPaperMoment`, `keepFramelessPaper`). It is kept through pushes, tabs, turns and folds:
   the window's size and the bar's side change nothing of it. Another look (private, dark, Increase
@@ -21521,6 +21521,8 @@ item was read, and a video over about eight minutes was prepared for minutes and
   (Metal's pipelines), which the first push used to take and which stay after a warning, now also for
   someone who never pushes; each paper after it is 256 KB. The call takes the main thread 0.04 ms, and no
   frame is late meanwhile.
+- **Not at a low priority.** There a shader's first compile took 4 to 6 s in a simulator on a busy Mac, and once
+  over 15 s: the first push had beaten it. It is one short job, once.
 - **A push that beats it gets it on the same way.** Metal compiles the shader anew where it has not seen it
   (a first install, changed shader text), which takes longer than a quick push. The bars leave at once; the paper, once made, starts a whole way of its own from
   past the window's edges, where nothing shows, so nothing pops up half turned. It ends a little after the bars

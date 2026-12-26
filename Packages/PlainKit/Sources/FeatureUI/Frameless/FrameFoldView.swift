@@ -33,8 +33,6 @@ public final class FrameFoldView: UIView, PaperFigure {
     private var look: FrameFoldLook?
     private var renderer: FrameFoldRenderer?
     private var warming: Task<Void, Never>?
-    /// `warming` works at a quiet moment's pace.
-    private var warmsAtIdle = false
     /// Counts the looks asked for and what was given back, so nothing made for an earlier one is kept.
     private var asked = 0
     private var interval: OSSignpostIntervalState?
@@ -59,29 +57,18 @@ public final class FrameFoldView: UIView, PaperFigure {
     // MARK: Ready
 
     /// The way in or back is near: the paper is made, off the main thread. Cheap to repeat.
-    /// `atIdle`: it is only kept for a way that may come. Made slower, and the same paper asked for in
-    /// earnest meanwhile goes ahead of it.
-    public func prepare(private isPrivate: Bool, atIdle: Bool = false) {
+    public func prepare(private isPrivate: Bool) {
         guard Motion.playsPaper else { return }
         let look = look(private: isPrivate)
-        #if DEBUG
-        // The pipelines only, so the push's own making takes the time it was given and no more.
-        if atIdle, FrameFoldKit.debugMakesAtPush {
-            Task { _ = await FrameFoldKit.load(look, at: .utility) }
-            return
-        }
-        #endif
-        guard self.look != look || paper == nil && (warming == nil || warmsAtIdle && !atIdle) else { return }
-        // The same one at a quiet moment's pace goes on: whichever is there first is taken.
-        if self.look != look { asked += 1 }
+        guard self.look != look || paper == nil && warming == nil else { return }
+        asked += 1
         let own = asked
         self.look = look
         paper = nil
-        warmsAtIdle = atIdle
         TestIsolation.note("framelessPaper.asked")
         warming = Task { [weak self] in
-            let paper = await FrameFoldKit.load(look, at: atIdle ? .utility : .userInitiated)
-            guard let self, asked == own, self.paper == nil else { return }
+            let paper = await FrameFoldKit.load(look)
+            guard let self, asked == own else { return }
             self.paper = paper
             self.warming = nil
             guard paper != nil else { return }
@@ -89,6 +76,17 @@ public final class FrameFoldView: UIView, PaperFigure {
             joinWay()
         }
     }
+
+    #if DEBUG
+    /// Tests: the paper is left to the push, and only its pipelines are made at the quiet moment, so the push's
+    /// own making takes the time it was given and no more.
+    public func debugLeavesPaperToThePush() -> Bool {
+        guard FrameFoldKit.debugMakesAtPush else { return false }
+        let look = look(private: false)
+        Task { _ = await FrameFoldKit.load(look) }
+        return true
+    }
+    #endif
 
     /// A way now would find no paper of this look, made or on its way.
     public func lacksPaper(private isPrivate: Bool) -> Bool {

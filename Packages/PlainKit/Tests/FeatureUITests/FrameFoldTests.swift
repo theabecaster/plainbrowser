@@ -143,7 +143,7 @@ import Testing
         let fold = FrameFoldView()
         guard Motion.playsPaper else { return }
         #expect(fold.lacksPaper(private: false))
-        fold.prepare(private: false, atIdle: true)
+        fold.prepare(private: false)
         #expect(!fold.lacksPaper(private: false), "on its way")
         await fold.isReady()
         #expect(fold.isReady && !fold.lacksPaper(private: false))
@@ -151,9 +151,9 @@ import Testing
         #expect(fold.isReady, "the push finds it")
 
         #expect(fold.lacksPaper(private: true), "private's is another")
-        fold.prepare(private: true, atIdle: true)
+        fold.prepare(private: true)
         #expect(!fold.isReady, "never the last look's")
-        // A push meanwhile: its own goes ahead, and either way there is one paper at the end.
+        // A push meanwhile finds it on its way.
         fold.prepare(private: true)
         await fold.isReady()
         #expect(fold.isReady && !fold.lacksPaper(private: true))

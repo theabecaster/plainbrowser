@@ -173,11 +173,11 @@ nonisolated final class FrameFoldKit: @unchecked Sendable {
 
     static let logger = Logger(subsystem: "dev.abrahamgonzalez.plainbrowser", category: "frameless")
 
-    /// The paper of `look`, made off the main thread. With a finger on the bar or the edge, ahead of the
-    /// page's own idle work: it lets go in a moment. Nil where there is no Metal.
-    static func load(_ look: FrameFoldLook, at pace: DispatchQoS.QoSClass = .userInitiated) async -> FrameFoldPaper? {
+    /// The paper of `look`, made off the main thread and ahead of the page's own idle work, at a quiet
+    /// moment too: it lets go in a moment, and a shader's first compile starved for many seconds at a low priority. Nil where there is no Metal.
+    static func load(_ look: FrameFoldLook) async -> FrameFoldPaper? {
         await withCheckedContinuation { done in
-            DispatchQueue.global(qos: pace).async {
+            DispatchQueue.global(qos: .userInitiated).async {
                 let interval = Signposts.signposter.beginInterval(Signposts.framelessFoldKit), begun = CACurrentMediaTime()
                 let kit = shared.withLock { kit -> FrameFoldKit? in
                     if kit == nil { kit = try? FrameFoldKit() }

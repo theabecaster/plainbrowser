@@ -599,6 +599,16 @@
         "HideItemsTests"
       ]
     },
+    "lost-page": {
+      "about": "The paper plane on an error page.",
+      "paths": [
+        "Packages/PlainKit/Sources/FeatureUI/LostPage/**",
+        "Packages/PlainKit/Sources/ShellUI/PageStateView.swift"
+      ],
+      "classes": [
+        "LostPageTests"
+      ]
+    },
     "system-access": {
       "about": "Location, camera and microphone requests.",
       "paths": [

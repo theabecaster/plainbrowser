@@ -9752,6 +9752,16 @@
         }
       }
     },
+    "Open Page" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abrir página"
+          }
+        }
+      }
+    },
     "Open Passport" : {
       "localizations" : {
         "es" : {
@@ -10168,6 +10178,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Obras ajenas"
+          }
+        }
+      }
+    },
+    "Paper plane" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Avión de papel"
           }
         }
       }
@@ -16976,6 +16996,16 @@
         }
       }
     },
+    "You can still play." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aún puedes jugar."
+          }
+        }
+      }
+    },
     "You can't send messages here." : {
       "localizations" : {
         "es" : {
@@ -17152,6 +17182,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Dejarás de recibir mensajes de %@. Sus mensajes quedan en este dispositivo hasta que elimines la conversación."
+          }
+        }
+      }
+    },
+    "You're back online." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vuelves a tener conexión."
           }
         }
       }

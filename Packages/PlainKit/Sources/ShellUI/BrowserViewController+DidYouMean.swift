@@ -31,6 +31,9 @@ final class AddressCorrectionState {
     /// The tab whose page failed while the device was offline, and what was typed there: back
     /// online, it loads again (and is corrected then if it still can't be found).
     var offline: (tab: UUID, typed: TypedAddress?)?
+    /// The tab whose page could load again since the network came back, while the person was flying
+    /// the lost page: it waits for their tap.
+    var ready: UUID?
     /// Made on first use: most sessions never show it.
     private(set) var madeView: DidYouMeanView?
 
@@ -245,6 +248,11 @@ extension BrowserViewController {
         guard let tab = currentTab, engineUI.corrections.offline?.tab == tab.id, let error = tab.loadError,
               !tab.isLoading, [.offline, .notFound].contains(error.failure), !isShowingGallery
         else { return }
+        // Someone is flying the lost page: a quiet line says it, and the page opens on their tap.
+        if engineUI.madePageState?.isPlaying == true {
+            engineUI.corrections.ready = tab.id
+            return updatePageState()
+        }
         Signposts.signposter.emitEvent(Signposts.reconnectRetry)
         reloadFailedPage(tab, address: error.url ?? tab.url)
     }
@@ -255,6 +263,7 @@ extension BrowserViewController {
     func reloadFailedPage(_ tab: Tab, address: URL?) {
         let offline = engineUI.corrections.offline
         engineUI.corrections.offline = nil
+        engineUI.corrections.ready = nil
         if let address, offline?.tab == tab.id, let typed = offline?.typed, Self.sameAddress(address, typed.url) {
             noteAddressLoad(address, typed: typed.text, in: tab)
         }

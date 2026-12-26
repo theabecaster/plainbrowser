@@ -37,6 +37,16 @@ public enum LoadFailure: Equatable, Sendable {
     /// Anything else.
     case other
 
+    /// The page could not be reached: only waiting or trying again helps, so its error page has the
+    /// lost page to fly meanwhile. Not where there is a choice to make, a warning to read, or
+    /// something of the page's own to fix.
+    public var isUnreachable: Bool {
+        switch self {
+        case .offline, .notFound, .refused, .notAnswering, .timedOut: true
+        case .notPrivate, .badAddress, .redirectLoop, .badResponse, .blockedPort, .restricted, .blockedByPlain, .other: false
+        }
+    }
+
     /// Classifies an error by its domain and code. CFNetwork's codes are the same numbers as
     /// `NSURLError`'s; `underlying` is the error's `NSUnderlyingErrorKey`, checked when the outer
     /// one is not a known network error (WebKit wraps some). "Can't connect to host" is a refused

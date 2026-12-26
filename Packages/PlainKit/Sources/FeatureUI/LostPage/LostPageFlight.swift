@@ -3,8 +3,8 @@ import Foundation
 /// The flight of the lost page (the error page's small game): where the plane and the torn strips
 /// are, and nothing about how they look. No UIKit, so its rules are tested on macOS.
 ///
-/// The world is 240 units high, whatever the screen: y runs up from the floor, x from the field's
-/// leading edge. Time moves in fixed steps, so a run is the same at 60 and at 120 Hz.
+/// The world is the whole page, in units a little larger than a point: y runs up from the ground, x
+/// from the page's leading edge. Time moves in fixed steps, so a run is the same at 60 and at 120 Hz.
 nonisolated struct LostPageFlight: Equatable, Sendable {
     enum Phase: Equatable, Sendable {
         case flying
@@ -16,6 +16,8 @@ nonisolated struct LostPageFlight: Equatable, Sendable {
 
     /// One strip of paper with its middle torn out.
     struct Strip: Equatable, Sendable {
+        /// Its number in the run.
+        let id: Int
         /// The strip's middle.
         var x: Double
         /// The middle of its gap.
@@ -31,11 +33,16 @@ nonisolated struct LostPageFlight: Equatable, Sendable {
     }
 
     enum Rule {
-        static let height = 240.0
+        /// Lower than this the gaps have no room to move: the page then draws the world smaller.
+        static let leastHeight = 230.0
+        /// Where a run begins, however high the page is.
+        static let startsAt = 190.0
+        /// The plane's middle and tilt as it lies on the ground, on its lower edge.
+        static let liesAt = 9.5, liesTilt = -5.4
+        static let fallLimit = -240.0
         static let step = 1.0 / 240
         /// A longer pause between two frames than this is not caught up: the run goes on from where it was.
         static let longestFrame = 0.05
-        static let planeX = 110.0
         static let gravity = 400.0
         /// The upward speed a tap gives: about 30 units of climb.
         static let puff = 155.0
@@ -44,7 +51,7 @@ nonisolated struct LostPageFlight: Equatable, Sendable {
         static let stripWidth = 46.0
         static let spacing = 200.0
         /// Time to find the tap before the first strip.
-        static let firstStrip = 330.0
+        static let firstStrip = 220.0
         /// The first strips teach the tap: wide gaps, slowly. Then it grows a little tighter and faster.
         static let gap = (first: 164.0, taught: 138.0, last: 106.0)
         static let speed = (first: 72.0, taught: 88.0, last: 120.0)
@@ -71,24 +78,34 @@ nonisolated struct LostPageFlight: Equatable, Sendable {
     /// How far the world has moved, for what lies far behind.
     private(set) var travelled = 0.0
 
+    /// The field: as wide and as high as the page, with the plane `planeX` in from its left.
     private(set) var width: Double
+    private(set) var height: Double
+    let planeX: Double
     private var made = 0
     private var random: UInt64
     private var unspent = 0.0
     private var drift = 1.0
 
-    /// A new run in a field `width` units wide. The first puff is part of it.
-    init(width: Double, seed: UInt64) {
+    /// A new run in a field of this size. The first puff is part of it.
+    init(width: Double, height: Double = Rule.leastHeight, planeX: Double = 110, seed: UInt64) {
         self.width = width
+        self.height = max(height, Rule.leastHeight)
+        self.planeX = planeX
         random = seed
-        y = Rule.height * 0.55
+        y = min(self.height * 0.55, Rule.startsAt)
         while (strips.last?.x ?? 0) < width + Rule.stripWidth { addStrip() }
         puff()
     }
 
     /// The field got another size (a fold, a turn): the run goes on in it.
-    mutating func setWidth(_ width: Double) {
+    mutating func setField(width: Double, height: Double) {
         self.width = width
+        self.height = max(height, Rule.leastHeight)
+        for i in strips.indices {
+            let low = strips[i].gap / 2 + Rule.gapMargin
+            strips[i].gapY = min(self.height - low, max(low, strips[i].gapY))
+        }
         while (strips.last?.x ?? 0) < width + Rule.stripWidth { addStrip() }
     }
 
@@ -129,21 +146,23 @@ nonisolated struct LostPageFlight: Equatable, Sendable {
         let moved = Self.eased(Rule.speed, score) * drift * dt
         travelled += moved
 
-        let limit = phase == .falling ? Rule.sinkLimit * 0.7 : Rule.sinkLimit
+        let limit = phase == .falling ? Rule.fallLimit : Rule.sinkLimit
         velocity = max(limit, velocity - Rule.gravity * dt)
         y += velocity * dt
-        if y > Rule.height - 12 {
-            y = Rule.height - 12
+        if y > height - 12 {
+            y = height - 12
             velocity = min(velocity, 0)
         }
         lift = max(0, lift - dt * 4)
         // The nose goes up fast and tips over slowly.
-        let wanted = velocity > 0 ? velocity / Rule.puff * 20 : velocity / -Rule.sinkLimit * 24
-        tilt += (wanted - tilt) * min(1, dt * (wanted > tilt ? 16 : 6))
+        // A lost plane noses down, and comes level with the ground just over it.
+        let wanted = velocity > 0 ? velocity / Rule.puff * 20 : max(-26, velocity / -Rule.sinkLimit * 24)
+        let settles = phase == .falling && y < 50
+        tilt += ((settles ? Rule.liesTilt : wanted) - tilt) * min(1, dt * (settles || wanted > tilt ? 16 : 6))
 
         for i in strips.indices {
             strips[i].x -= moved
-            if phase == .flying, !strips[i].isPassed, strips[i].x + Rule.stripWidth / 2 < Rule.planeX - 20 {
+            if phase == .flying, !strips[i].isPassed, strips[i].x + Rule.stripWidth / 2 < planeX - 20 {
                 strips[i].isPassed = true
                 score += 1
                 events.passed += 1
@@ -157,9 +176,10 @@ nonisolated struct LostPageFlight: Equatable, Sendable {
             velocity = min(velocity, 30)
             events.ended = true
         }
-        if phase == .falling, y <= 12 {
-            y = 12
+        if phase == .falling, y <= Rule.liesAt {
+            y = Rule.liesAt
             velocity = 0
+            tilt = Rule.liesTilt
             phase = .down
         }
     }
@@ -167,7 +187,7 @@ nonisolated struct LostPageFlight: Equatable, Sendable {
     private func touches() -> Bool {
         let angle = tilt * .pi / 180, c = cos(angle), s = sin(angle)
         for p in Self.outline {
-            let px = Rule.planeX + p.x * c - p.y * s, py = y + p.x * s + p.y * c
+            let px = planeX + p.x * c - p.y * s, py = y + p.x * s + p.y * c
             if py <= 0 { return true }
             for strip in strips where abs(px - strip.x) < Rule.stripWidth / 2 && abs(py - strip.gapY) > strip.gap / 2 { return true }
         }
@@ -177,11 +197,11 @@ nonisolated struct LostPageFlight: Equatable, Sendable {
     private mutating func addStrip() {
         let gap = Self.eased(Rule.gap, made)
         made += 1
-        let low = gap / 2 + Rule.gapMargin, high = Rule.height - low
+        let low = gap / 2 + Rule.gapMargin, high = height - low
         let last = strips.last
-        let from = last?.gapY ?? Rule.height / 2
+        let from = last?.gapY ?? y
         let gapY = min(high, max(low, from + (unit() * 2 - 1) * Rule.gapStep))
-        strips.append(Strip(x: last.map { $0.x + Rule.spacing } ?? Rule.firstStrip, gapY: gapY, gap: gap))
+        strips.append(Strip(id: made, x: last.map { $0.x + Rule.spacing } ?? planeX + Rule.firstStrip, gapY: gapY, gap: gap))
     }
 
     private mutating func unit() -> Double {

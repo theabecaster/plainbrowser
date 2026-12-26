@@ -1,0 +1,53 @@
+import CoreGraphics
+@testable import FeatureUI
+import Testing
+
+/// The lost page's world on every screen Plain runs on: one size of plane, and never over the sentence.
+@Suite struct LostPageLayoutTests {
+    /// The sentence, its line and Try Again, where the error page puts them.
+    private func words(in size: CGSize, top: CGFloat, bottom: CGFloat, width: CGFloat = 240, height: CGFloat = 104) -> CGRect {
+        CGRect(x: (size.width - width) / 2, y: (top + size.height - bottom) / 2 - 48 - height / 2, width: width, height: height)
+    }
+
+    private func layout(_ width: CGFloat, _ height: CGFloat, top: CGFloat, bottom: CGFloat) -> LostPageLayout? {
+        let size = CGSize(width: width, height: height)
+        return LostPageLayout(size: size, words: words(in: size, top: top, bottom: bottom), top: top, bottom: bottom)
+    }
+
+    @Test(arguments: [
+        (402.0, 874.0, 62.0, 84.0), (440, 956, 62, 84), (375, 667, 20, 70), (466, 640, 40, 84),
+        (950, 668, 118, 20), (744, 1133, 110, 20), (1376, 1032, 110, 20),
+    ]) func onePlaneSizeEverywhere(width: CGFloat, height: CGFloat, top: CGFloat, bottom: CGFloat) throws {
+        let place = try #require(layout(width, height, top: top, bottom: bottom))
+        #expect(place.unit == LostPageLayout.fullUnit)
+        #expect(place.ground < height - bottom)
+        #expect(place.height >= LostPageFlight.Rule.leastHeight)
+        #expect(place.point(0, 0).y == place.ground)
+        #expect(abs(place.point(0, place.height).y - place.ceiling) < 0.001)
+    }
+
+    @Test func aPhoneOnItsSideHasTheWholePage() throws {
+        let place = try #require(layout(874, 402, top: 0, bottom: 80))
+        #expect(place.height >= LostPageFlight.Rule.leastHeight - 0.001)
+    }
+
+    /// The largest text: the sentence and its buttons win.
+    @Test func noRoomNoWorld() {
+        let size = CGSize(width: 402, height: 874)
+        let large = CGRect(x: 20, y: 80, width: 362, height: 660)
+        #expect(LostPageLayout(size: size, words: large, top: 62, bottom: 84) == nil)
+        #expect(layout(280, 600, top: 62, bottom: 84) == nil, "a narrow split")
+        #expect(layout(874, 300, top: 60, bottom: 84) == nil, "too low to fly in")
+    }
+
+    /// The pictures come out for every paper, and stay within their memory.
+    @Test(arguments: LostPageArt.Look.allCases) func picturesOfAPhone(look: LostPageArt.Look) throws {
+        let place = try #require(layout(402, 874, top: 62, bottom: 84))
+        let key = LostPagePictures.Key(layout: place, look: look, scale: 3)
+        let still = try #require(LostPagePictures.Still(key)), run = try #require(LostPagePictures.Run(key))
+        let images = [still.dawn, still.ground, still.plane] + run.planes + run.hanging + run.standing
+        let bytes = images.reduce(0) { $0 + $1.bytesPerRow * $1.height }
+        print("lost page pictures: \(bytes / 1024) KB")
+        #expect(bytes < 12_000_000)
+    }
+}

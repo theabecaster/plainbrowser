@@ -28,10 +28,13 @@ final class EngineUIState {
         if let madePageState { return madePageState }
         let made = PageStateView()
         madePageState = made
+        preparePageState?(made)
         return made
     }
     /// The page state if it was made, for keeping it in front without making it.
     private(set) var madePageState: PageStateView?
+    /// Ties a new page state to the browser (`updatePageState`).
+    var preparePageState: ((PageStateView) -> Void)?
     /// Tabs whose next visit the address bar asked for (`VisitKind.typed`).
     var typedVisitTabs: Set<UUID> = []
     /// Typed addresses whose site can't be found: the checks and "Did you mean" pages
@@ -1075,6 +1078,7 @@ extension BrowserViewController {
             engineUI.crashedTabs.contains($0.id) || $0.isAwaitingResubmit || ($0.loadError != nil && !$0.isLoading)
         } ?? false
         guard needed || engineUI.madePageState != nil else { return updateStartScreen() }
+        if engineUI.preparePageState == nil { engineUI.preparePageState = { [weak self] in self?.prepareLostPage($0) } }
         let state = engineUI.pageState
         if state.superview !== webContainer {
             state.frame = webContainer.bounds
@@ -1087,6 +1091,8 @@ extension BrowserViewController {
             return state.show(nil)
         }
         state.setPrivate(tab.isPrivate)
+        updateLostPageRoom()
+        if engineUI.corrections.ready == tab.id, tab.loadError == nil || tab.isLoading { engineUI.corrections.ready = nil }
         if engineUI.crashedTabs.contains(tab.id) {
             hideDidYouMean()
             state.show(.init(message: String(localized: "This page stopped working."), button: String(localized: "Reload")) { [weak tab] in
@@ -1153,8 +1159,15 @@ extension BrowserViewController {
                     state.show(.init(message: PageStateView.message(for: error), button: String(localized: "Open Anyway"), action: openAnyway))
                 }
             } else {
-                let message = isOffline ? LoadFailure.offline.message : PageStateView.message(for: error)
-                state.show(.init(message: message, button: String(localized: "Try Again"), action: tryAgain))
+                // The network came back while the person flew the lost page: the page waits for their tap.
+                let isReady = engineUI.corrections.ready == tab.id
+                let message = isReady ? String(localized: "You're back online.")
+                    : isOffline ? LoadFailure.offline.message : PageStateView.message(for: error)
+                state.show(.init(
+                    message: message, button: isReady ? String(localized: "Open Page") : String(localized: "Try Again"), action: tryAgain,
+                    lostPage: isOffline || error.failure.isUnreachable ? LostPageID(tab: tab.id, failures: tab.loadFailures) : nil,
+                    isReady: isReady
+                ))
             }
         } else {
             hideDidYouMean()
@@ -1162,6 +1175,24 @@ extension BrowserViewController {
         }
         if engineUI.networkBlockedTab == tab.id, state.isHidden || tab.loadError == nil { engineUI.networkBlockedTab = nil }
         if !isShowingReader { webContainer.bringSubviewToFront(state) }
+    }
+
+    /// One failed load: another one is another error page.
+    private struct LostPageID: Hashable {
+        var tab: UUID
+        var failures: Int
+    }
+
+    private func prepareLostPage(_ state: PageStateView) {
+        state.isCovered = { [weak self] in self?.coversLostPage ?? true }
+        state.runEnded = { [weak self] in self?.updatePageState() }
+    }
+
+    /// Something lies over the error page, so the lost page waits: a menu, a sheet, the switcher,
+    /// the reader, the address bar at work, Messages or a side pane, a fold or a turn under way.
+    private var coversLostPage: Bool {
+        presentedViewController != nil || MenuPresence.isOpen || isShowingGallery || isShowingReader || isEditingAddress
+            || isPageCovered || duo.isResizing
     }
 
     // MARK: Insets

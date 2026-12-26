@@ -39,7 +39,7 @@ nonisolated enum LostPageArt {
             switch look {
             case .day: Tones(
                 paper: rgb(0xFFF9EC), shade: rgb(0xC9A985), ink: rgb(0x0A2133), strip: rgb(0xF9EAD0), core: rgb(0xFFFDF8),
-                ground: rgb(0xFFF6E6), shadow: 0.30, line: 0.30, sheet: .day
+                ground: rgb(0xFFF6E6), shadow: 0.46, line: 0.34, sheet: .day
             )
             case .night: Tones(
                 paper: rgb(0xFBF0E0), shade: rgb(0x8F7F78), ink: rgb(0x0A2133), strip: rgb(0x1B3D55), core: rgb(0x33607E),
@@ -52,6 +52,9 @@ nonisolated enum LostPageArt {
             }
         }
     }
+
+    /// The page's own paper, flat.
+    static func paper(_ look: Look) -> CGColor { color(Tones.of(look).ground) }
 
     /// The fold's coral, as on the app's mark, in private too: there it is the one colour.
     private static let coral = [rgb(0xFFB096), rgb(0xFF6E5E), rgb(0xEC4A57)]
@@ -153,6 +156,14 @@ nonisolated enum LostPageArt {
                 ctx.setFillColor(color(tones.paper))
                 ctx.fillPath()
                 ctx.restoreGState()
+            }
+            if day {
+                // Cream on cream: a thin warm edge all round holds the plane apart from sky and strips.
+                ctx.addPath(whole)
+                ctx.setLineJoin(.round)
+                ctx.setLineWidth(1.5 * grain / half)
+                ctx.setStrokeColor(color(rgb(0x7A5636), 0.42))
+                ctx.strokePath()
             }
             let angle = pose.wing.angle * .pi / 180, outer = (pose.wing.angle + pose.wing.bend) * .pi / 180
             // The far wing shows its upper side, the near one its lower side, the body its flank.
@@ -430,5 +441,59 @@ nonisolated enum LostPageArt {
     private static func linear(_ ctx: CGContext, _ stops: [(Vector, Double)], _ at: [CGFloat], _ from: CGPoint, _ to: CGPoint) {
         guard let gradient = gradient(stops, at) else { return }
         ctx.drawLinearGradient(gradient, start: from, end: to, options: [])
+    }
+}
+
+/// The pictures of one error page's world, made off the main thread. `Key` says exactly what they
+/// show: another size, scale or paper is another set.
+nonisolated struct LostPagePictures {
+    struct Key: Equatable, Sendable {
+        var layout: LostPageLayout
+        var look: LostPageArt.Look
+        var scale: CGFloat
+        /// Only the planes need the screen's own sharpness: the rest is large and soft, and at 3x
+        /// would be most of the memory.
+        var softScale: CGFloat { min(scale, 2) }
+        var half: CGFloat { LostPageLayout.planeHalf * layout.unit }
+    }
+
+    /// What the page shows before anyone plays.
+    struct Still: @unchecked Sendable {
+        let dawn: CGImage, ground: CGImage, plane: CGImage
+
+        init?(_ key: Key) {
+            let tiles = LostPageArt.Tiles(), layout = key.layout
+            guard let dawn = LostPageArt.dawn(size: layout.size, floor: layout.ground, look: key.look, tiles: tiles),
+                  let ground = LostPageArt.ground(depth: layout.size.height - layout.ground, look: key.look, scale: key.softScale, tiles: tiles),
+                  let plane = LostPageArt.plane(.rest, look: key.look, half: key.half, scale: key.scale, tiles: tiles)
+            else { return nil }
+            (self.dawn, self.ground, self.plane) = (dawn, ground, plane)
+        }
+    }
+
+    /// What a run adds. Two strips that look different; more would only cost memory.
+    struct Run: @unchecked Sendable {
+        static let kinds = 2
+        let planes: [CGImage]
+        let hanging: [CGImage], standing: [CGImage]
+
+        init?(_ key: Key) {
+            let tiles = LostPageArt.Tiles(), width = LostPageFlight.Rule.stripWidth * key.layout.unit
+            planes = LostPageArt.Pose.allCases.compactMap {
+                LostPageArt.plane($0, look: key.look, half: key.half, scale: key.scale, tiles: tiles)
+            }
+            func strips(_ stands: Bool) -> [CGImage] {
+                (0 ..< Self.kinds).compactMap {
+                    LostPageArt.strip(
+                        stands: stands, seed: UInt64($0 + 3), look: key.look, width: width, length: key.layout.ground,
+                        scale: key.softScale, tiles: tiles
+                    )
+                }
+            }
+            hanging = strips(false)
+            standing = strips(true)
+            guard planes.count == LostPageArt.Pose.allCases.count, hanging.count == Self.kinds, standing.count == Self.kinds
+            else { return nil }
+        }
     }
 }

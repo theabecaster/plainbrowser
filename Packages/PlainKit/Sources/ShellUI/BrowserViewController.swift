@@ -1776,6 +1776,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// reader's place).
     func updatePageInsets(duringResize: Bool = false) {
         guard view.bounds.height > 0, duringResize || !duo.isResizing else { return }
+        defer { updateLostPageRoom() }
         if let top = duo.topGeometry {
             applyTopBarInsets(top)
             updateSplitGutterTop()
@@ -1799,6 +1800,17 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             applyEdgeToEdgePageInsets(obscuredBottom: obscured, minimumBottom: hidden, expandedBottom: expanded)
         } else {
             applyPageInsets(obscuredBottom: obscured, minimumBottom: hidden, expandedBottom: expanded)
+        }
+    }
+
+    /// What the bars and the clock leave of an error page, for the lost page's world.
+    func updateLostPageRoom() {
+        guard let state = engineUI.madePageState else { return }
+        if let top = duo.topGeometry {
+            state.setRoom(.init(top: pageObscuredTop(top), bottom: pageBottomInset))
+        } else {
+            let bottom = geometry.obscuredInset(pageBottom: panes.view.frame.maxY, rest: pageInset.rest)
+            state.setRoom(.init(top: pageStatusInset, bottom: bottom, isUnderClock: pageStatusInset > 0 && !framelessUI.isOn))
         }
     }
 

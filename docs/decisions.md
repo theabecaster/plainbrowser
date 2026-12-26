@@ -21955,6 +21955,9 @@ overflow behind and then in front of the address field."
 - **The small address keeps the resting form,** as the phone's does ("so a scroll never changes the host"):
   "apple.com" stays "apple.com", and the band no longer shows a cut subdomain or an ellipsis. VoiceOver still
   reads the whole host there.
+- **Not Secure stays.** The band always said it; a private pill too narrow for ten characters of the host drops
+  its symbol. In a top bar it no longer does (`AddressPill.keepsWarning`): the host's head fades instead. The
+  phone bar is unchanged.
 - **Rejected:** clipping the band's text to its capsule (two different texts would still show through each
   other), and a crossfade from the site to the whole host (at the small size it
   often fits, but the text would grow while its capsule shrinks, two at a time).

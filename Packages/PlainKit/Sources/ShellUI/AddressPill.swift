@@ -233,6 +233,15 @@ final class AddressPill: UIView {
     var shrinksPlaceholder = false {
         didSet { if shrinksPlaceholder != oldValue { setNeedsLayout() } }
     }
+    /// In a top bar a private page keeps its Not Secure symbol however narrow the pill: the small
+    /// capsule draws the pill's text (`hostDrawing`), and a scroll never hides the warning.
+    var keepsWarning = false {
+        didSet {
+            guard keepsWarning != oldValue else { return }
+            privateFit = nil
+            setNeedsLayout()
+        }
+    }
     /// The reader is open over the page, or the page is translated (`setMode`).
     private var isReader = false
     private var isTranslated = false
@@ -1355,7 +1364,8 @@ final class AddressPill: UIView {
         // symbol gives its room to the host, which says where the user is. Not Secure stays in
         // the page sheet's address row; a pill that is not private
         // never drops it (docs/decisions.md, "The SE's phone bar"; the lead's call, 2026-12-07).
-        if result.kept < floor, keep > 0, privateLeadIsNotSecure, let host = privateHostOnly {
+        // Nor does one in a top bar (`keepsWarning`).
+        if !keepsWarning, result.kept < floor, keep > 0, privateLeadIsNotSecure, let host = privateHostOnly {
             let bare = fitted(host, keep: 0, word: false)
             if bare.kept > result.kept { result = bare }
         }

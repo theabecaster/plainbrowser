@@ -37,7 +37,56 @@ struct TopBandHostTests {
         show(page, in: browser)
         let steps = (0...100).map { CGFloat($0) / 100 }
         // Down, all the way back, and a turn midway.
-        for p in steps + steps.reversed() + steps.prefix(56) + steps.prefix(56).reversed() { try check(browser, at: p, "\(page)") }
+        for p in steps + steps.reversed() + steps.prefix(56) + steps.prefix(56).reversed() { try check(browser, at: p, page) }
+    }
+
+    /// The way back up after a page changed under the small capsule says the new page only.
+    @Test func goingBackUpShowsNoOldText() throws {
+        let size = TopBarPairsTests.portrait
+        let (browser, window) = try TopBarPairsTests.host(size, corner: TopBarPairsTests.corner(size))
+        defer { TopBarPairsTests.tearDown(browser, in: window) }
+        for (old, new) in zip(Self.pages, Self.pages.dropFirst()) {
+            show(old, in: browser)
+            try check(browser, at: 1, old)
+            show(new, in: browser)
+            for step in (0...50).reversed() { try check(browser, at: CGFloat(step) / 50, new) }
+        }
+    }
+
+    /// The small capsule is tapped and read as before: the band's whole glass, the whole host.
+    @Test func theBandReadsAndTakesTapsAsBefore() throws {
+        let size = TopBarPairsTests.portrait
+        let (browser, window) = try TopBarPairsTests.host(size, corner: TopBarPairsTests.corner(size))
+        defer { TopBarPairsTests.tearDown(browser, in: window) }
+        let band = browser.duo.top.band
+        for (page, value) in [
+            (Self.pages[0], "appstoreconnect.apple.com"), (Self.pages[1], "Private  appstoreconnect.apple.com"),
+            (Self.pages[2], "Reader — appstoreconnect.apple.com"), (Self.pages[3], "Private  Not Secure — appstoreconnect.apple.com"),
+        ] {
+            show(page, in: browser)
+            try check(browser, at: 1, page)
+            #expect(band.accessibilityValue == value)
+            #expect(band.isAccessibilityElement && band.isCollapsed)
+        }
+        for x in [CGFloat(2), size.width / 2, size.width - 2] {
+            #expect(band.hitTest(CGPoint(x: x, y: band.glass.frame.maxY - 2), with: nil) === band)
+            #expect(!band.point(inside: CGPoint(x: x, y: band.glass.frame.maxY + 2), with: nil))
+        }
+    }
+
+    /// A private page that is not secure keeps the warning's symbol on a top bar's narrowest pill.
+    @Test(arguments: [CGFloat(110), 130, 150, 217]) func aTopBarsPrivatePillKeepsTheWarning(_ width: CGFloat) throws {
+        let pill = AddressPill(frame: CGRect(x: 0, y: 0, width: width, height: 44))
+        pill.fitsNarrowRow = true
+        pill.keepsWarning = true
+        pill.isPrivateTint = true
+        pill.setPrivate(true)
+        for host in ["appstoreconnect.apple.com", "stackoverflow.com", "192.168.100.200"] {
+            pill.display(url: URL(string: "http://\(host)/"), notSecure: true)
+            pill.setNeedsLayout()
+            pill.layoutIfNeeded()
+            #expect(warns(pill.restingHostText, isPrivate: true), "\(host) at \(width)")
+        }
     }
 
     /// The host changes, and the text size too, while the bar is part way or collapsed.
@@ -48,16 +97,17 @@ struct TopBandHostTests {
         for p in [CGFloat(0.3), 0.45, 0.7, 1] {
             for page in Self.pages {
                 show(page, in: browser)
-                try check(browser, at: p, "\(page)")
+                try check(browser, at: p, page)
             }
+            let last = try #require(Self.pages.last)
             window.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
             window.updateTraitsIfNeeded()
             browser.view.layoutIfNeeded()
-            try check(browser, at: p, "largest text")
+            try check(browser, at: p, last)
             window.traitOverrides.preferredContentSizeCategory = .large
             window.updateTraitsIfNeeded()
             browser.view.layoutIfNeeded()
-            try check(browser, at: p, "text back")
+            try check(browser, at: p, last)
         }
     }
 
@@ -68,18 +118,30 @@ struct TopBandHostTests {
         browser.pill.setReload(.reload)
         browser.pill.display(url: URL(string: page.url), notSecure: page.notSecure)
         browser.pill.setMode(reader: page.reader, translated: false)
-        browser.view.setNeedsLayout()
+        // What the next frame does, nothing more: no layout is asked for here.
         browser.view.layoutIfNeeded()
-        browser.pill.layoutIfNeeded()
     }
 
-    private func check(_ browser: BrowserViewController, at p: CGFloat, _ note: String) throws {
+    /// The text says Not Secure, in words or as its symbol (beside a private page's own mark).
+    private func warns(_ text: NSAttributedString?, isPrivate: Bool) -> Bool {
+        guard let text else { return false }
+        return text.string.contains("Not Secure") || text.string.filter { $0 == "\u{FFFC}" }.count >= (isPrivate ? 2 : 1)
+    }
+
+    private func check(_ browser: BrowserViewController, at p: CGFloat, _ page: Page) throws {
+        let note = "\(page)"
         let geometry = try #require(browser.duo.topGeometry)
         browser.applyTopBarCollapse(p, geometry: geometry)
         browser.duo.top.band.layoutIfNeeded()
         let band = browser.duo.top.band, pill = browser.pill
         let pillText = pill.hostLabelView, bandText = band.hostLabel
         func frame(_ view: UIView) -> CGRect { view.convert(view.bounds, to: browser.view) }
+        // The page on screen, in the pill and the band alike, whichever shows; its warning too.
+        let said = try #require(bandText.attributedText)
+        #expect(said.string == pillText.attributedText?.string, "one text, \(note) at \(p)")
+        let host = try #require(URL(string: page.url)?.host())
+        #expect(host.hasSuffix(said.string.split(separator: " ").last.map(String.init) ?? "-"), "\(said.string), \(note) at \(p)")
+        if page.notSecure { #expect(warns(said, isPrivate: page.isPrivate), "\(said.string), \(note) at \(p)") }
         let pillShows = pill.alpha > 0.01, bandShows = bandText.alpha > 0.01
         #expect(pillShows || bandShows, "the address never goes, \(note) at \(p)")
         // The least shape drawn around the text: the pill's glass, the band's capsule, or both.
@@ -93,7 +155,6 @@ struct TopBandHostTests {
             }
         }
         if pillShows, bandShows {
-            #expect(pillText.attributedText?.string == bandText.attributedText?.string, "one text, \(note) at \(p)")
             let a = frame(pillText), b = frame(bandText)
             #expect(abs(a.midX - b.midX) <= 0.5 && abs(a.midY - b.midY) <= 0.5 && abs(a.width - b.width) <= 0.5, "\(a) on \(b), \(note) at \(p)")
         }

@@ -705,6 +705,7 @@ extension BrowserViewController {
         let top = duo.top
         if top.isPillOnTop != pillOnTop {
             top.isPillOnTop = pillOnTop
+            pill.keepsWarning = pillOnTop
             top.toastOverRestingPill?.isActive = false
             if pillOnTop {
                 NSLayoutConstraint.deactivate([top.toastOverPill, top.overlayOnPill])

@@ -21858,6 +21858,12 @@ default-browser offer when Plain is the default".
 - **No work on ordinary scrolling:** it runs only when a pane is about to change size.
 - **Known limit:** a second change that starts after the hold ends and before the first one's settle check
   (0.45 s) moves as it did before: the place is read once per change.
+- **Known limit:** a fold's resize that comes later than that check, after its first notice, counts as a
+  second change, and keeps the line only if nothing scrolled the page in between (hold-limit,
+  2026-12-26). On the simulator the resize came at most 0.09 s after the notice in 30 folds, and in 30
+  more with the Mac busy at most 0.13 s but once 0.457 s. All 60 kept their line. Left as it is: a page
+  cannot tell WebKit's scroll from a tap on the status bar or its own, and holding the older line would
+  pull it back from where the reader went.
 - **Safari** (same simulator, same kinds of page) moved the line by up to about 400 pt.
 - Rejected: scrolling from the app after the change. The app hears of the new layout after it is drawn,
   so the reader would see the page move twice.

@@ -19,7 +19,7 @@ import simd
     }
 
     @Test func theSplashShadersAreUnchanged() {
-        #expect(Self.sha(splashShaderSource) == "0b40be916797549adfa968634290d6d5d0301a45bd54812b0e2bf4683eb1ac69")
+        #expect(Self.sha(splashShaderSource) == "4dffdaaf085326f627935a51847f4cda9f52fcdfec2c7d0fd07206f10e61fa9b")
         #expect(Self.sha(splashFoldShaderSource) == "ce1f986ab810b569b70bb793e36975d54146d0da9ce9788f3b8bd1cbd9b22508")
     }
 

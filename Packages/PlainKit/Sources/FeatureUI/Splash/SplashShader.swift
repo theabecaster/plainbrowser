@@ -132,7 +132,7 @@ fragment float4 hole_fragment(HoleOut in [[stage_in]], texture2d<float> dawn [[t
     float2 qs = q - u.depth.xy;
     float blur = u.depth.z;
     float lit = smoothstep(-0.5 * blur, 0.5 * blur, u.hole.z - length(qs)) * (1.0 - flapCover(qs, u, blur));
-    float dim = u.shade.z * 0.42 * (1.0 - lit);
+    float dim = u.shade.z * \(SplashIrisArt.shadowAlpha) * (1.0 - lit);
     return float4(v.rgb, v.a + (1.0 - v.a) * dim);
 }
 """

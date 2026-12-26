@@ -21967,7 +21967,8 @@ circle does weird shape shifts, the shadows don't make sense, the fold looks wei
   strong over the window, where the dawn is far behind. The icon's resting shadow then takes over. The
   shadow is drawn between the paper that faces the viewer and the paper that hangs over it.
 - **The dive rolls nothing.** The opening is the window less the fold, and only grows. The paper's thin cut
-  edge takes the light along the window, 0.9 pt at first and never a rim.
+  edge takes the light along the window, 0.9 pt at first and never a rim. The sheet's shadow in the opening
+  is a third lighter than it was (0.28, was 0.42): with no rim over it, it read as a dark ring on a light page.
 - **From Pteron:** one continuous sheet, light per pixel, a shadow from the height, the picture's own pixels
   while flat. Not taken: its roll grows and its corner never lies down, so it never needs a crease.
 - **Unchanged:** the fold's 0.36 s, its curve and tap, the 0.1 s after it, the dive's 0.66 s, the camera,

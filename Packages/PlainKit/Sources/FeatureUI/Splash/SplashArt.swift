@@ -348,7 +348,7 @@ nonisolated struct SplashIrisArt: Sendable {
     /// dirty glass; the shadow under the edge is what gives the depth.
     static let ambient: CGFloat = 0.03
     /// The sheet's shadow on the app, cast down and right, away from the light (points).
-    static let shadowAlpha: CGFloat = 0.42
+    static let shadowAlpha: CGFloat = 0.28
     static let shadowBlur: CGFloat = 6
     static let shadowOffset = CGSize(width: 2.2, height: 3)
     /// The rim's width in points, and its strength on the edges facing away from the light and

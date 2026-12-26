@@ -278,20 +278,23 @@ enum SplashFilm {
             let painter = try SplashFilm.painter(SplashTheme.theme(for: icon), size: size, scale: 3)
             let turn = (0..<12).map { SplashFilm.fold(SplashFold.duration * Double($0 + 1) / 13) }
             let dive = (0..<8).map { 0.02 + 0.055 * Double($0) }
-            for (name, times, side) in [("turn", turn, CGFloat(172)), ("turn-ca", turn, CGFloat(172)), ("dive", dive, CGFloat(260))] {
-                let k: CGFloat = 3
-                let cell = Int(side * k), columns = 4, rows = (times.count + columns - 1) / columns
+            // The corner alone, each frame of a 120 Hz screen from where the underside first shows.
+            let frames = (0..<24).map { SplashFilm.fold(SplashFold.duration - Double(23 - $0) / 120 - 0.0005) }
+            for (name, times, side) in [("turn", turn, CGFloat(172)), ("turn-ca", turn, CGFloat(172)), ("frames", frames, CGFloat(90)),
+                                        ("frames-ca", frames, CGFloat(90)), ("dive", dive, CGFloat(260)), ("dive-dark", dive, CGFloat(260))] {
+                let k: CGFloat = 3, aside: CGFloat = name.hasPrefix("frames") ? 100 : 0
+                let cell = Int(side * k), columns = aside > 0 ? 6 : 4, rows = (times.count + columns - 1) / columns
                 let ctx = try #require(CGContext(data: nil, width: cell * columns, height: cell * rows, bitsPerComponent: 8, bytesPerRow: 0, space: SplashColor.space,
                                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
                 // The app behind the dive: a plain page.
-                ctx.setFillColor(CGColor(gray: 0.93, alpha: 1))
+                ctx.setFillColor(CGColor(gray: name.hasSuffix("dark") ? 0.11 : 0.93, alpha: 1))
                 ctx.fill(CGRect(x: 0, y: 0, width: ctx.width, height: ctx.height))
                 for (i, t) in times.enumerated() {
-                    let frame = name == "turn-ca"
+                    let frame = name.hasSuffix("ca")
                         ? try StripFilm.frame(SplashTheme.theme(for: icon), size: size, scale: 3, at: SplashFold.progress(at: t + SplashFold.added))
                         : try SplashFilm.frame(painter, at: t)
                     let image = try #require(frame.image())
-                    let crop = CGRect(x: (CGFloat(image.width) - CGFloat(cell)) / 2, y: (CGFloat(image.height) - CGFloat(cell)) / 2, width: CGFloat(cell), height: CGFloat(cell))
+                    let crop = CGRect(x: (CGFloat(image.width) - CGFloat(cell)) / 2 + aside, y: (CGFloat(image.height) - CGFloat(cell)) / 2 - aside, width: CGFloat(cell), height: CGFloat(cell))
                     let part = try #require(image.cropping(to: crop))
                     ctx.draw(part, in: CGRect(x: (i % columns) * cell, y: (rows - 1 - i / columns) * cell, width: cell, height: cell))
                 }

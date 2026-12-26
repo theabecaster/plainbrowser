@@ -152,7 +152,11 @@ import UIKit
         window.layoutIfNeeded()
         #expect(starts == 1)
         if toPrivate { #expect(ink.start == start && ink.shareOnScreen >= share) } else { #expect(abs(ink.start - CACurrentMediaTime()) < 0.1) }
+        // It goes on from there, to its own end.
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(ink.superview === window)
         try await Self.wait { ink.superview == nil }
+        #expect(CACurrentMediaTime() - (toPrivate ? start : ink.start) > 0.3)
     }
 
     @Test func aHundredChangesLeaveNothing() async throws {

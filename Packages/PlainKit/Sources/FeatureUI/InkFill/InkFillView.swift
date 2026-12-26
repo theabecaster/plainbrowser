@@ -161,6 +161,8 @@ public final class InkFillView: UIView {
         // Not drawn yet: it starts as any other.
         guard !isWaiting else { return }
         ready = CACurrentMediaTime()
+        // The keyframes are laid anew: the end of the ones they replace is not the ink's.
+        run += 1
         if toPrivate {
             pose(isFirst: false)
         } else {

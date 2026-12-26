@@ -397,6 +397,8 @@ extension BrowserViewController {
             band.trailingAnchor.constraint(equalTo: panes.view.trailingAnchor),
             duo.top.bandHeight,
             hostOnPill,
+            // The narrowest row (mirrored, beside the side pane) never squeezes the pill to nothing.
+            pill.widthAnchor.constraint(greaterThanOrEqualToConstant: 2 * TopBand.hostPadding.width),
         ])
         // Each brings the whole bar back, the strip with it (a latched strip comes out too).
         band.onTap = { [weak self] in self?.revealWholeBar(.bandTap) }

@@ -69,7 +69,9 @@ struct TopBandHostTests {
             #expect(band.isAccessibilityElement && band.isCollapsed)
         }
         for x in [CGFloat(2), size.width / 2, size.width - 2] {
-            #expect(band.hitTest(CGPoint(x: x, y: band.glass.frame.maxY - 2), with: nil) === band)
+            // The band's glass takes the touch, and the band's own recognizer gets it from there.
+            let hit = band.hitTest(CGPoint(x: x, y: band.glass.frame.maxY - 2), with: nil)
+            #expect(hit?.isDescendant(of: band) == true, "\(x): \(String(describing: hit))")
             #expect(!band.point(inside: CGPoint(x: x, y: band.glass.frame.maxY + 2), with: nil))
         }
     }

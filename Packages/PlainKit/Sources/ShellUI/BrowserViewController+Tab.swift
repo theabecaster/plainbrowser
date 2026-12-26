@@ -1064,6 +1064,7 @@ extension BrowserViewController {
             hideDidYouMean()
             return state.show(nil)
         }
+        state.setPrivate(tab.isPrivate)
         if engineUI.crashedTabs.contains(tab.id) {
             hideDidYouMean()
             state.show(.init(message: String(localized: "This page stopped working."), button: String(localized: "Reload")) { [weak tab] in

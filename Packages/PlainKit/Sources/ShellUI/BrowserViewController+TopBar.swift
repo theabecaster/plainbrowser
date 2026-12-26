@@ -391,19 +391,15 @@ extension BrowserViewController {
         duo.top.bandHeight = band.heightAnchor.constraint(equalToConstant: 0)
         // The host sits where the pill's text was, so the address reads as one text shrinking.
         let hostOnPill = band.hostSlot.centerXAnchor.constraint(equalTo: pill.centerXAnchor)
-        hostOnPill.priority = .defaultHigh
-        // Never wider than the pill, which keeps clear of the status items (a long host truncates).
-        let hostInPill = [
-            band.hostSlot.leadingAnchor.constraint(greaterThanOrEqualTo: pill.leadingAnchor),
-            band.hostSlot.trailingAnchor.constraint(lessThanOrEqualTo: pill.trailingAnchor),
-        ]
         NSLayoutConstraint.activate([
             band.topAnchor.constraint(equalTo: view.topAnchor),
             band.leadingAnchor.constraint(equalTo: panes.view.leadingAnchor),
             band.trailingAnchor.constraint(equalTo: panes.view.trailingAnchor),
             duo.top.bandHeight,
             hostOnPill,
-        ] + hostInPill)
+            // The narrowest row (mirrored, beside the side pane) never squeezes the pill to nothing.
+            pill.widthAnchor.constraint(greaterThanOrEqualToConstant: 2 * TopBand.hostPadding.width),
+        ])
         // Each brings the whole bar back, the strip with it (a latched strip comes out too).
         band.onTap = { [weak self] in self?.revealWholeBar(.bandTap) }
         band.onPointer = { [weak self] in self?.revealWholeBar(.pointer) }
@@ -711,6 +707,7 @@ extension BrowserViewController {
         let top = duo.top
         if top.isPillOnTop != pillOnTop {
             top.isPillOnTop = pillOnTop
+            pill.keepsWarning = pillOnTop
             top.toastOverRestingPill?.isActive = false
             if pillOnTop {
                 NSLayoutConstraint.deactivate([top.toastOverPill, top.overlayOnPill])
@@ -986,8 +983,6 @@ extension BrowserViewController {
         // the status zone, moving to the host's row under a full-width status bar) and its size.
         let pillMove = geometry.pillTransform(progress: reading)
         let pillCenter = geometry.rowTop + TopChromeGeometry.rowHeight / 2 + pillMove.translationY
-        // The pill's text as drawn: its offset from the pill's center scales with the pill.
-        let text = pill.hostTextPlacement
         // Last, once the band and the strip are placed: a change of a page's obscured top can
         // lay the view out at once, and a pass that comes back here must find this one finished,
         // or this one's tail would undo it (the strip left hidden with its progress at 0).
@@ -1002,7 +997,7 @@ extension BrowserViewController {
         top.band.apply(
             progress: reading, translation: geometry.bandTranslation(reading: driver, strip: strip) - bandLift,
             pillSize: pill.drawnSize, pillCenterOffset: pillCenter - geometry.hostCenterY - bandLift,
-            pillText: (CGPoint(x: text.offset.x * pillMove.scale, y: text.offset.y * pillMove.scale), text.fontSize)
+            pillText: pill.hostTextOffset
         )
         guard let stripView = duo.strip?.view else { return }
         stripView.transform = CGAffineTransform(translationX: 0, y: geometry.stripTranslation(reading: driver, strip: strip) - lift)

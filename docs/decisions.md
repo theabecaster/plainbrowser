@@ -21916,6 +21916,7 @@ shapes, motion, words, the mark and the contrast floors there stand. In code Pin
   hairline of paper white at 24 % draws its edge: the bar is one object on a black page and on the ground. On a
   white page it is still black and the line is lost in the capsule's own dark edge. One still layer per capsule.
   The Duo's top band has a veil of 7 %: its glass drew pure black, a hole beside the paper.
+  The switcher's capsules take the lighter tint (`#3A3A3A`) under the veil: on paper the bar's own came out at 18.
 - **The ink is a pale paper white** (`#ECECEC`): the mark, "Private", the filled side and buttons, with black
   words on them. Text and hairlines inside private take a neutral white too: the dark app's cream turned
   brown on black. A destructive or unread red stays red.

@@ -148,7 +148,8 @@ import UIKit
         // A pour's is whole ink; a drain's picture dims and stays so, however long the screen takes.
         try await Self.wait { ink.veilForTests > (toPrivate ? 0.99 : 0.49) }
         if !toPrivate {
-            try await Task.sleep(for: .milliseconds(200))
+            let dimmed = CACurrentMediaTime()
+            try await Self.wait { CACurrentMediaTime() - dimmed > 0.2 }
             #expect(ink.veilForTests < 0.51, "never a black screen that waits")
         }
         let start = ink.start, share = ink.shareOnScreen

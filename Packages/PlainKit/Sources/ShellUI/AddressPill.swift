@@ -329,6 +329,7 @@ final class AddressPill: UIView {
         hostLabel.adjustsFontForContentSizeCategory = true
         hostLabel.textAlignment = .center
         hostLabel.onDrawingChange = { [weak self] in self?.hostDrawingChanged() }
+        hostLabel.onLayout = { [weak self] in self?.onHostLayout() }
         // Drawn at its size, never stretched to a frame on its way somewhere: a pill that
         // narrows inside a spring (the side pane opening) moved a label whose text was already
         // drawn for the new width, and the default `.redraw` scaled that drawing with the frame.
@@ -2710,13 +2711,34 @@ final class AddressPill: UIView {
         updateAccessibilityElements()
     }
 
+    /// The address as the resting label draws it: the top band draws the same, so the two never
+    /// say or fit it differently (`TopBand.show`).
+    struct HostDrawing: Equatable {
+        let text: NSAttributedString
+        let hostLength: Int?
+        let font: UIFont?
+        let color: UIColor?
+        let lineBreakMode: NSLineBreakMode
+        let size: CGSize
+    }
+    /// Nil without a page: the placeholder is no address.
+    var hostDrawing: HostDrawing? {
+        guard url != nil, let text = hostLabel.attributedText else { return nil }
+        return HostDrawing(
+            text: text, hostLength: hostLabel.hostLength, font: hostLabel.font, color: hostLabel.textColor,
+            lineBreakMode: hostLabel.lineBreakMode, size: hostLabel.bounds.size
+        )
+    }
+    /// The resting label laid out: its text, its host or its room may be new (`hostDrawing`). Never
+    /// called by the collapse's own frames, which move the pill by transform.
+    var onHostLayout: () -> Void = {}
+
     /// The host text's center from the pill's center, untransformed (it shifts off center when
-    /// Page Appearance or Reload takes room), and its font size: the top band's host matches both
-    /// at the handoff (`TopBand.apply`).
-    var hostTextPlacement: (offset: CGPoint, fontSize: CGFloat) {
+    /// Page Appearance or Reload takes room): the top band's host starts from it (`TopBand.apply`).
+    var hostTextOffset: CGPoint {
         // In the pill's own coordinates: the glass is inset from it on the skinny bar.
         let center = hostLabel.superview.map { convert(hostLabel.center, from: $0) } ?? hostLabel.center
-        return (CGPoint(x: center.x - bounds.midX, y: center.y - bounds.midY), hostLabel.font?.pointSize ?? 0)
+        return CGPoint(x: center.x - bounds.midX, y: center.y - bounds.midY)
     }
 
     /// The bar's collapse (0 at rest, 1 the compact pill): the glyph fades out over the first
@@ -3269,6 +3291,8 @@ final class HostLabel: UILabel {
     /// Called when what the label draws changes (its text, font or host): the pill's small-pill
     /// drawing follows it (`AddressPill.hostDrawingChanged`).
     var onDrawingChange: (() -> Void)?
+    /// Called at each layout of the label: a new text, host or width all ask for one.
+    var onLayout: (() -> Void)?
     /// Called when a trait changed the line's pixels: a label never shown itself (the small
     /// pill's shared line, copied into `HostReveal`) has its copy made again through it.
     var onTraitRedraw: (() -> Void)?
@@ -3697,6 +3721,7 @@ final class HostLabel: UILabel {
             laidOutSize = bounds.size
             if hostLength != nil { setNeedsDisplay() }
         }
+        onLayout?()
     }
 
     #if DEBUG

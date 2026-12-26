@@ -24,21 +24,26 @@ final class TopBand: UIView {
     /// One rectangle of Liquid Glass, the page's width (`Glass.makeView`).
     let glass = Glass.makeView(shape: .rounded(0), tint: Palette.bandGlassTint)
     /// The address while reading: a small glass capsule (Safari's "smaller version" of the field,
-    /// owner) behind the site's host, without "www." ("apple.com"). Bare text on the band read as
+    /// owner) behind the address as the resting pill words it. Bare text on the band read as
     /// an empty status bar (design review). The capsule and the text are siblings: through a
     /// collapse the capsule tracks the pill's shell from its size down to its own while the text
     /// tracks the pill's text, so the address reads as one pill shrinking (design review, round 2).
     let hostCapsule = Glass.makeView(shape: .capsule, tint: Palette.glassTint)
-    /// Where the host's capsule rests, collapsed: its own size around the text, centered on the
-    /// pill (the host's layout). The capsule itself is placed by frame from it at every step
+    /// The point the host's capsule and text are centered on: the pill's center, on the host's row.
+    /// The capsule itself is placed by frame from it at every step
     /// (`apply`), drawn at its true size, never scaled: a capsule stretched by a transform had
     /// elliptical ends and a rim thickened at its ends, dark slivers outside the pill through the
     /// collapse (owner, 2026-11-30: "the black box around it ... the corner radius looks weird").
     let hostSlot = UILayoutGuide()
-    let hostLabel = UILabel()
+    /// The pill's own drawing of the address, scaled as the pill is, as the phone's small pill is
+    /// (`show`): the same words, font and room, never a wording or a fit of its own. It had both: the
+    /// pill upright on the Duo rests on "apple.com", the band drew "…toreconnect.apple.com" under it,
+    /// past the capsule's ends (owner, 2026-12-26).
+    let hostLabel = HostLabel()
+    private var hostDrawing: AddressPill.HostDrawing?
     /// The capsule's size and vertical offset from the last `apply`, kept for the next layout.
-    /// The step's inputs, not its size: a layout (a new host, a new text size) recomputes the
-    /// size from the slot as it is then.
+    /// The step's inputs, not its size: a new address or text size recomputes the size from the
+    /// text as it is then.
     private var hostShell: (progress: CGFloat, pill: CGSize, offset: CGFloat) = (0, .zero, 0)
     /// A tap on the collapsed band.
     var onTap: () -> Void = {}
@@ -48,7 +53,6 @@ final class TopBand: UIView {
     var onDragArrived: () -> Void = {}
     /// The bar is collapsed: a tap brings it back, and VoiceOver reads the band as the address.
     private(set) var isCollapsed = false
-    private var host: String?
 
     /// The host's center from the band's top (`TopChromeGeometry.hostCenterY`), and its center X
     /// on the pill's (set with the layout).
@@ -58,11 +62,10 @@ final class TopBand: UIView {
         super.init(frame: frame)
         glass.translatesAutoresizingMaskIntoConstraints = false
         addSubview(glass)
-        hostLabel.translatesAutoresizingMaskIntoConstraints = false
+        hostLabel.translatesAutoresizingMaskIntoConstraints = true
         hostLabel.textAlignment = .center
-        hostLabel.lineBreakMode = .byTruncatingHead
+        hostLabel.contentMode = .center
         hostLabel.adjustsFontForContentSizeCategory = false
-        hostLabel.textColor = Palette.textPrimary
         hostLabel.isAccessibilityElement = false
         hostCapsule.translatesAutoresizingMaskIntoConstraints = true
         hostCapsule.isUserInteractionEnabled = false
@@ -79,15 +82,9 @@ final class TopBand: UIView {
             glass.leadingAnchor.constraint(equalTo: leadingAnchor),
             glass.trailingAnchor.constraint(equalTo: trailingAnchor),
             hostCenterY,
-            hostSlot.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: Spacing.l),
-            hostSlot.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -Spacing.l),
-            hostLabel.centerXAnchor.constraint(equalTo: hostSlot.centerXAnchor),
-            hostLabel.centerYAnchor.constraint(equalTo: hostSlot.centerYAnchor),
-            hostSlot.widthAnchor.constraint(equalTo: hostLabel.widthAnchor, constant: 2 * Self.hostPadding.width),
-            hostSlot.heightAnchor.constraint(equalTo: hostLabel.heightAnchor, constant: 2 * Self.hostPadding.height),
+            hostSlot.widthAnchor.constraint(equalToConstant: 0),
+            hostSlot.heightAnchor.constraint(equalToConstant: 0),
         ])
-        updateFont()
-        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (band: TopBand, _) in band.updateFont() }
         addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped)))
         addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(hovered(_:))))
         addInteraction(UIDropInteraction(delegate: self))
@@ -110,14 +107,19 @@ final class TopBand: UIView {
     /// the glass redraws its shape for the new size, nothing lays out.
     private func placeHostCapsule() {
         let slot = hostSlot.layoutFrame
-        var size = slot.size
-        if hostShell.progress > 0, size.width > 0, size.height > 0, hostShell.pill.width > 0 {
-            size = TopChromeGeometry.hostShellSize(progress: hostShell.progress, pill: hostShell.pill, host: slot.size)
+        let text = hostDrawing?.size ?? .zero
+        var size = CGSize(
+            width: text.width * TopChromeGeometry.compactScale + 2 * Self.hostPadding.width,
+            height: text.height * TopChromeGeometry.compactScale + 2 * Self.hostPadding.height
+        )
+        if hostShell.progress > 0, hostShell.pill.width > 0 {
+            size = TopChromeGeometry.hostShellSize(progress: hostShell.progress, pill: hostShell.pill, host: size)
         }
         let bounds = CGRect(origin: .zero, size: CGSize(width: max(0, size.width), height: max(0, size.height)))
         if hostCapsule.bounds != bounds { hostCapsule.bounds = bounds }
         let center = CGPoint(x: slot.midX, y: slot.midY)
         if hostCapsule.center != center { hostCapsule.center = center }
+        if hostLabel.center != center { hostLabel.center = center }
         hostCapsule.transform = CGAffineTransform(translationX: 0, y: hostShell.offset)
     }
 
@@ -125,60 +127,29 @@ final class TopBand: UIView {
     /// 12 to 13 pt text).
     static let hostPadding = CGSize(width: 14, height: 6)
 
-    /// The host's font: the pill's (Body, capped like it at the largest non-accessibility size)
-    /// times `TopChromeGeometry.compactScale`, so the pill's text shrinks exactly into it.
-    private func updateFont() {
-        let traits = UITraitCollection(preferredContentSizeCategory: min(
-            traitCollection.preferredContentSizeCategory, .extraExtraExtraLarge
-        ))
-        let body = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits)
-        let size = (body.pointSize * TopChromeGeometry.compactScale).rounded()
-        // The pill's weight too, so the crossfade between the two texts is invisible.
-        hostLabel.font = .systemFont(ofSize: size, weight: .regular)
+    /// The address as the pill draws it now, asked for whenever the pill's label lays out
+    /// (`AddressPill.onHostLayout`): a new page, a mode, another fit, another text size.
+    func show(_ drawing: AddressPill.HostDrawing?) {
+        guard drawing != hostDrawing else { return }
+        hostDrawing = drawing
+        hostLabel.font = drawing?.font
+        hostLabel.textColor = drawing?.color
+        hostLabel.lineBreakMode = drawing?.lineBreakMode ?? .byTruncatingHead
+        hostLabel.attributedText = drawing?.text
+        hostLabel.hostLength = drawing?.hostLength
+        hostLabel.bounds = CGRect(origin: .zero, size: drawing?.size ?? .zero)
+        placeHostCapsule()
     }
 
-    /// Shows `url`'s host while reading (`TopBandHost.baseDomain`), after the pill's lead as the
-    /// pill says it (`PillLead`: "Reader — ", "Translated — ", "Not Secure — "), and in a private
-    /// tab after the private mark and "Private", so the address keeps its words as it shrinks.
-    func display(url: URL?, lead: PillLead?, isPrivate: Bool) {
-        let domain = url?.host().map(TopBandHost.baseDomain) ?? url?.absoluteString
-        host = domain
-        guard let domain, !domain.isEmpty else {
-            hostLabel.attributedText = nil
+    /// What VoiceOver reads on the collapsed band: `url`'s whole host (`TopBandHost.baseDomain`), after
+    /// "Private" in a private tab and the pill's lead ("Reader — ", "Translated — ", "Not Secure — ").
+    func describe(url: URL?, lead: PillLead?, isPrivate: Bool) {
+        guard let domain = url?.host().map(TopBandHost.baseDomain) ?? url?.absoluteString, !domain.isEmpty else {
             accessibilityValue = nil
             return
         }
-        let font = hostLabel.font ?? .systemFont(ofSize: 13)
-        let text = NSMutableAttributedString()
-        if isPrivate {
-            let configuration = UIImage.SymbolConfiguration(font: font, scale: .small)
-            if let symbol = UIImage(symbol: Glyph.privateMark.rawValue, withConfiguration: configuration)?
-                .withTintColor(Palette.privateAccent, renderingMode: .alwaysOriginal) {
-                let mark = NSTextAttachment(image: symbol)
-                mark.bounds = CGRect(
-                    x: 0, y: ((font.capHeight - symbol.size.height) / 2).rounded(),
-                    width: symbol.size.width, height: symbol.size.height
-                )
-                text.append(NSAttributedString(attachment: mark))
-                text.append(NSAttributedString(string: " "))
-            }
-            text.append(NSAttributedString(string: String(localized: "Private"), attributes: [
-                .foregroundColor: Palette.privateAccent,
-                .font: UIFont.systemFont(ofSize: font.pointSize, weight: .semibold),
-            ]))
-            text.append(NSAttributedString(string: "  "))
-        }
-        if let lead, lead != .private {
-            text.append(NSAttributedString(
-                string: String(localized: "\(lead.word) — "), attributes: [.foregroundColor: Palette.textSecondary]
-            ))
-        }
-        text.append(NSAttributedString(string: domain, attributes: [.foregroundColor: Palette.textPrimary]))
-        hostLabel.attributedText = text
-        // With a lead (Private, a mode, Not Secure) a long host loses its middle, never the words
-        // before it; alone it loses its head, as the pill's does.
-        hostLabel.lineBreakMode = isPrivate || lead != nil ? .byTruncatingMiddle : .byTruncatingHead
-        accessibilityValue = text.string.replacingOccurrences(of: "\u{FFFC} ", with: "")
+        let mode = lead.flatMap { $0 == .private ? nil : String(localized: "\($0.word) — ") } ?? ""
+        accessibilityValue = (isPrivate ? String(localized: "Private") + "  " : "") + mode + domain
     }
 
     /// The glass tint: Paper, or Coal while a private tab is on screen, drawn dark
@@ -203,26 +174,22 @@ final class TopBand: UIView {
     /// Places the band for collapse `progress` (transform and alpha only): the glass rises by
     /// `translation`; the host's capsule and text sit where the pill's shell and text are
     /// (`pillCenterOffset` from the host's row, the pill's untransformed `pillSize`), the capsule
-    /// shrinking from the pill's size to its own and the text from the pill's text size, while they
+    /// shrinking from the pill's size to its own and the text with the pill, while they
     /// fade in as the pill fades out. They are inside the glass, so they move back down by
-    /// `translation`. `pillText`: the pill's text center from the pill's center as drawn now and
-    /// its font size (`AddressPill.hostTextPlacement`), so until the pill is gone the host's text
-    /// has the pill's text's exact place, baseline and size, and the swap shows nothing; from there
+    /// `translation`. `pillText`: the pill's text center from the pill's center as drawn now
+    /// (`AddressPill.hostTextOffset`), so until the pill is gone the host's text, the same drawing
+    /// at the same scale, lies on the pill's and the swap shows nothing; from there
     /// it settles on its capsule's center (`TopChromeGeometry.hostSettle`).
     func apply(
         progress: CGFloat, translation: CGFloat, pillSize: CGSize = .zero, pillCenterOffset: CGFloat = 0,
-        pillText: (offset: CGPoint, fontSize: CGFloat)? = nil
+        pillText: CGPoint = .zero
     ) {
         glass.transform = CGAffineTransform(translationX: 0, y: translation)
         let alpha = TopChromeGeometry.hostAlpha(progress: progress)
         let offset = -translation + pillCenterOffset
-        let hostSize = hostLabel.font?.pointSize ?? 0
-        let ratio = pillText.map { $0.fontSize > 0 && hostSize > 0 ? $0.fontSize / hostSize : 1 / TopChromeGeometry.compactScale }
-            ?? 1 / TopChromeGeometry.compactScale
-        let scale = TopChromeGeometry.hostScale(progress: progress, textRatio: ratio)
+        let scale = TopChromeGeometry.hostScale(progress: progress)
         let follow = 1 - TopChromeGeometry.hostSettle(progress: progress)
-        let textOffset = pillText?.offset ?? .zero
-        hostLabel.transform = CGAffineTransform(translationX: textOffset.x * follow, y: offset + textOffset.y * follow)
+        hostLabel.transform = CGAffineTransform(translationX: pillText.x * follow, y: offset + pillText.y * follow)
             .scaledBy(x: scale, y: scale)
         hostShell = (progress, pillSize, offset)
         placeHostCapsule()

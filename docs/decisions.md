@@ -3629,6 +3629,8 @@ docs/research/safari-duo-top.md.
   capsule sits where the pill's shell is and shrinks from its size to its own
   (`hostShellSize`), the host's text sits where the pill's text is at its size (`hostScale`,
   the same weight), and the two crossfade over the first 40% (`pillAlpha` + `hostAlpha` = 1).
+  (Since 2026-12-26 the host's text is the pill's own drawing: "The top bar's small address is the
+  pill's own drawing".)
 - **Known limit:** over a site's flat header color the band reads as a tinted slab rather than
   glass (round 2). WebKit paints the header's color into the obscured inset above a fixed
   header, under the band, and there is nothing behind the glass to refract; Safari's own band
@@ -21931,3 +21933,30 @@ shapes, motion, words, the mark and the contrast floors there stand. In code Pin
 - **The Duo's side bar has the grain too.** It was a flat fill in private; Paper's side bar always had it.
 - **No old green can come back from a cache:** private pictures live in memory or in files without a name, and
   the splash's cache holds no private colour.
+
+## The top bar's small address is the pill's own drawing (2026-12-26, pill-text)
+
+Owner, on the open Duo: "when the Duo address bar is minimizing as I scroll, the URL text can sometimes
+overflow behind and then in front of the address field."
+
+- **Cause.** Two views draw the address there: the pill, and the band's small capsule under it, which takes
+  over at 0.4 of the collapse. Each chose its own words. Since "The pill shows the site" (2026-12-07) a pill
+  with no room for the whole host rests on the site alone ("apple.com"); the band still drew the whole host
+  ("…toreconnect.apple.com"), at the pill's text size and never clipped. Until 0.4 it stood out behind the
+  pill on both sides, and from there it lay over a capsule narrower than itself.
+- **Why only sometimes.** Only where the two texts differed: a host with a subdomain in a pill too narrow for
+  it (the Duo upright, or with the sidebar or side pane open), a lead word that had become its symbol, a
+  private page without its word, a search (the pill said the words, the band the engine's host). At the end
+  of the collapse the text was its own small size and fitted, so it "fixed itself".
+- **Now one drawing.** The band draws what the resting label draws (`AddressPill.hostDrawing`: the same text,
+  font, room and fade), scaled with the pill as the phone's small pill is (`TopBand.show`). Until the pill is
+  gone the two lie on each other; after, the capsule shrinks around the text to its own size. It is sent when the
+  label lays out, never per scroll frame; a frame sets transforms, as before.
+- **The small address keeps the resting form,** as the phone's does ("so a scroll never changes the host"):
+  "apple.com" stays "apple.com", and the band no longer shows a cut subdomain or an ellipsis. VoiceOver still
+  reads the whole host there.
+- **Rejected:** clipping the band's text to its capsule (two different texts would still show through each
+  other), and a crossfade from the site to the whole host (at the small size it
+  often fits, but the text would grow while its capsule shrinks, two at a time).
+- **Tests:** `TopBandHostTests` walks the collapse out, back and through a turn, for long, short, private,
+  not secure and faded hosts, upright and sideways, and with the host or the text size changing midway.

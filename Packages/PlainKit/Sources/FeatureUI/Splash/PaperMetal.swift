@@ -23,13 +23,13 @@ nonisolated extension PaperMetal {
     /// `bgra8Unorm` (gamma space, as Core Animation composes), from the archive when it has it.
     static func pipeline(
         device: MTLDevice, library: MTLLibrary, vertex: String, fragment: String, archive: (any MTLBinaryArchive)?,
-        blend: MTLBlendOperation = .add, samples: Int = SplashKit.sampleCount
+        blend: MTLBlendOperation = .add, samples: Int = SplashKit.sampleCount, depth: Bool = true
     ) throws -> (MTLRenderPipelineState, MTLRenderPipelineDescriptor, Bool) {
         let d = MTLRenderPipelineDescriptor()
         d.vertexFunction = library.makeFunction(name: vertex)
         d.fragmentFunction = library.makeFunction(name: fragment)
         d.rasterSampleCount = samples
-        d.depthAttachmentPixelFormat = .depth32Float
+        if depth { d.depthAttachmentPixelFormat = .depth32Float }
         let c = d.colorAttachments[0]!
         c.pixelFormat = .bgra8Unorm
         c.isBlendingEnabled = true

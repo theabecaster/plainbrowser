@@ -9,12 +9,12 @@ nonisolated struct SplashError: Error, CustomStringConvertible {
 }
 
 /// What the dive needs that doesn't depend on the screen's size: device, compiled pipelines, the
-/// splash's pictures as textures and the mesh's index buffer. Built once, off the main thread, as
+/// splash's pictures as textures. Built once, off the main thread, as
 /// the app launches.
 ///
 /// `@unchecked Sendable`: every property is a `let` set in `init`, and the kit then moves from
 /// the build queue to the renderer's builder to the render thread, one owner at a time. The
-/// textures and index buffer are only read; the Metal device, queue, pipeline and sampler
+/// textures are only read; the Metal device, queue, pipeline and sampler
 /// objects are thread-safe.
 nonisolated final class SplashKit: @unchecked Sendable {
     static let sampleCount = 4
@@ -23,8 +23,6 @@ nonisolated final class SplashKit: @unchecked Sendable {
     let queue: MTLCommandQueue
     let sheet: MTLRenderPipelineState
     let hole: MTLRenderPipelineState
-    let sheetDepth: MTLDepthStencilState
-    let holeDepth: MTLDepthStencilState
     let smooth: MTLSamplerState
     let exact: MTLSamplerState
     let stretch: MTLSamplerState
@@ -33,8 +31,6 @@ nonisolated final class SplashKit: @unchecked Sendable {
     let field: MTLTexture
     let dawn: MTLTexture
     let grain: MTLTexture?
-    let indices: MTLBuffer
-    let indexCount: Int
     /// The fold: its own shaders and pictures, built only for a splash that folds (not under Reduce Motion).
     let fold: SplashFoldKit?
     /// Library compile, pipeline creation, combined shader compile, and the whole build, in seconds.
@@ -69,7 +65,7 @@ nonisolated final class SplashKit: @unchecked Sendable {
         let library = try device.makeLibrary(source: splashShaderSource, options: nil)
         let libraryEnd = CACurrentMediaTime()
         func pipeline(_ vertex: String, _ fragment: String) throws -> (MTLRenderPipelineState, MTLRenderPipelineDescriptor, Bool) {
-            try PaperMetal.pipeline(device: device, library: library, vertex: vertex, fragment: fragment, archive: loadedArchive)
+            try PaperMetal.pipeline(device: device, library: library, vertex: vertex, fragment: fragment, archive: loadedArchive, depth: false)
         }
         let (sheetPipeline, sheetDesc, sheetHit) = try pipeline("sheet_vertex", "sheet_fragment")
         let (holePipeline, holeDesc, holeHit) = try pipeline("hole_vertex", "hole_fragment")
@@ -85,14 +81,6 @@ nonisolated final class SplashKit: @unchecked Sendable {
         pipelineTime = pipelineEnd - libraryEnd
         compileTime = pipelineEnd - start
 
-        func depthState(_ compare: MTLCompareFunction, write: Bool) throws -> MTLDepthStencilState {
-            try PaperMetal.depthState(device: device, compare, write: write)
-        }
-        // The rolled rim lies over the sheet it came from: nearer wins.
-        sheetDepth = try depthState(.less, write: true)
-        // Drawn first, under everything.
-        holeDepth = try depthState(.always, write: false)
-
         func sampler(_ filter: MTLSamplerMinMagFilter, _ address: MTLSamplerAddressMode) throws -> MTLSamplerState {
             try PaperMetal.sampler(device: device, filter, address)
         }
@@ -107,48 +95,30 @@ nonisolated final class SplashKit: @unchecked Sendable {
         dawn = try Self.texture(art.view, device: device, queue: queue)
         grain = try art.grain.map { try Self.texture($0, device: device, queue: queue) }
 
-        let idx = SplashMesh.indices()
-        guard let buffer = device.makeBuffer(bytes: idx, length: idx.count * MemoryLayout<UInt16>.stride, options: .storageModeShared) else {
-            throw SplashError(description: "no index buffer")
-        }
-        indices = buffer
-        indexCount = idx.count
         // Not a reason to give up the dive: without its fold kit the fold plays in Core Animation.
         fold = wantsFold() ? foldArt.flatMap { draw in try? SplashFoldKit(device: device, queue: queue, art: draw, cacheDirectory: cacheDirectory) } : nil
         buildTime = CACurrentMediaTime() - start
     }
 
-    /// One of the splash's pictures as a texture, read only by the shaders. `mipmapped`: with its
-    /// smaller levels made on the GPU (the fold's shadow is blurred by reading them).
-    static func texture(_ bitmap: SplashBitmap, device: MTLDevice, queue: MTLCommandQueue, mipmapped: Bool = false) throws -> MTLTexture {
+    /// One of the splash's pictures as a texture, read only by the shaders.
+    static func texture(_ bitmap: SplashBitmap, device: MTLDevice, queue: MTLCommandQueue) throws -> MTLTexture {
         guard let bytes = bitmap.bytes else { throw SplashError(description: "no texture") }
         return try PaperMetal.texture(bytes: bytes, width: bitmap.width, height: bitmap.height, bytesPerRow: bitmap.bytesPerRow,
-                                      device: device, queue: queue, mipmapped: mipmapped)
+                                      device: device, queue: queue)
     }
 }
 
-/// The fold's part of the kit (`splashFoldShaderSource`, Pteron's sticker peel adapted to the P's
-/// corner): its pipelines, its four pictures and the corner's mesh. Built with the kit, off the
-/// main thread, for a splash that folds.
+/// The fold's part of the kit (`splashFoldShaderSource`): its pipelines and its pictures. Built with the
+/// kit, off the main thread, for a splash that folds.
 ///
 /// `@unchecked Sendable`: every property is a `let` set in `init` and only read after it.
 nonisolated final class SplashFoldKit: @unchecked Sendable {
-    static var grid: Int { SplashFold.grid }
-
     let corner: MTLRenderPipelineState
-    let shadow: MTLRenderPipelineState
-    let quad: MTLRenderPipelineState
-    /// The corner over the ring it lies on (equal depth while flat), its shadow just above.
-    let cornerDepth: MTLDepthStencilState
-    let shadowDepth: MTLDepthStencilState
-    /// Linear between mip levels: the shadow blurs by reading smaller ones.
-    let blur: MTLSamplerState
+    let cast: MTLRenderPipelineState
+    let rest: MTLRenderPipelineState
     let base: MTLTexture
-    let contact: MTLTexture
+    let resting: MTLTexture
     let front: MTLTexture
-    let back: MTLTexture
-    let indices: MTLBuffer
-    let indexCount: Int
     let archiveHit: Bool
 
     init(device: MTLDevice, queue: MTLCommandQueue, art draw: () -> SplashFoldArt?, cacheDirectory: URL? = nil) throws {
@@ -160,37 +130,22 @@ nonisolated final class SplashFoldKit: @unchecked Sendable {
         let loadedArchive = archiveURL.flatMap { SplashPipelineCache.loadArchive(device: device, url: $0) }
         let library = try device.makeLibrary(source: splashFoldShaderSource, options: nil)
         func pipeline(_ vertex: String, _ fragment: String) throws -> (MTLRenderPipelineState, MTLRenderPipelineDescriptor, Bool) {
-            try PaperMetal.pipeline(device: device, library: library, vertex: vertex, fragment: fragment, archive: loadedArchive)
+            try PaperMetal.pipeline(device: device, library: library, vertex: vertex, fragment: fragment, archive: loadedArchive, depth: false)
         }
         let (cornerPipeline, cornerDesc, cornerHit) = try pipeline("corner_vertex", "corner_fragment")
-        let (shadowPipeline, shadowDesc, shadowHit) = try pipeline("corner_shadow_vertex", "corner_shadow_fragment")
-        let (quadPipeline, quadDesc, quadHit) = try pipeline("quad_vertex", "quad_fragment")
+        let (castPipeline, castDesc, castHit) = try pipeline("quad_vertex", "cast_fragment")
+        let (restPipeline, restDesc, restHit) = try pipeline("quad_vertex", "rest_fragment")
         corner = cornerPipeline
-        shadow = shadowPipeline
-        quad = quadPipeline
-        let allArchiveHits = cornerHit && shadowHit && quadHit
-        archiveHit = allArchiveHits
-        if !allArchiveHits, let archiveURL {
-            SplashPipelineCache.saveAsync(device: device, descriptors: [cornerDesc, shadowDesc, quadDesc], url: archiveURL, kind: "fold")
+        cast = castPipeline
+        rest = restPipeline
+        archiveHit = cornerHit && castHit && restHit
+        if !archiveHit, let archiveURL {
+            SplashPipelineCache.saveAsync(device: device, descriptors: [cornerDesc, castDesc, restDesc], url: archiveURL, kind: "fold")
         }
-        func depthState(_ compare: MTLCompareFunction, write: Bool) throws -> MTLDepthStencilState {
-            try PaperMetal.depthState(device: device, compare, write: write)
-        }
-        cornerDepth = try depthState(.lessEqual, write: true)
-        shadowDepth = try depthState(.less, write: false)
-        blur = try PaperMetal.sampler(device: device, .linear, .clampToZero, mip: .linear)
         guard let art = draw() else { throw SplashError(description: "no fold pictures") }
         base = try SplashKit.texture(art.base, device: device, queue: queue)
-        contact = try SplashKit.texture(art.shadow, device: device, queue: queue)
-        front = try SplashKit.texture(art.front, device: device, queue: queue, mipmapped: true)
-        back = try SplashKit.texture(art.back, device: device, queue: queue)
-        // Clockwise on screen while flat, so the paper side is the front face.
-        let idx = PaperMetal.gridIndices(columns: Self.grid, rows: Self.grid)
-        guard let buffer = device.makeBuffer(bytes: idx, length: idx.count * MemoryLayout<UInt16>.stride, options: .storageModeShared) else {
-            throw SplashError(description: "no index buffer")
-        }
-        indices = buffer
-        indexCount = idx.count
+        resting = try SplashKit.texture(art.shadow, device: device, queue: queue)
+        front = try SplashKit.texture(art.front, device: device, queue: queue)
     }
 }
 
@@ -201,32 +156,23 @@ nonisolated final class SplashFoldKit: @unchecked Sendable {
 nonisolated final class SplashPainter {
     let kit: SplashKit
     let timeline: SplashTimeline
-    private let mesh: MTLBuffer
     private let fold: SplashFoldKit?
     /// It draws the fold before the dive.
     var folds: Bool { fold != nil }
     private var msaa: MTLTexture?
-    private var depth: MTLTexture?
 
     init(kit: SplashKit, layout: SplashLayout, folds: Bool, grained: Bool = true) throws {
-        let vertices = SplashMesh.vertices(window: Float(layout.holeRadius), far: Float(hypot(layout.size.width, layout.size.height)))
-        guard let mesh = kit.device.makeBuffer(bytes: vertices, length: vertices.count * MemoryLayout<SIMD4<Float>>.stride,
-                                               options: .storageModeShared) else {
-            throw SplashError(description: "no mesh")
-        }
-        self.mesh = mesh
         self.kit = kit
         fold = folds ? kit.fold : nil
         timeline = SplashTimeline(layout: layout, theme: kit.art.theme, textured: grained && kit.grain != nil)
     }
 
-    /// One frame: what is in the opening, then the sheet. `t = .infinity` draws nothing (a clear
-    /// frame); `t < 0` the still splash.
+    /// One frame: what is in the opening, then the sheet over it, then the corner while it turns.
+    /// `t = .infinity` draws nothing (a clear frame); `t < 0` the still splash, and before that the fold.
     func encode(t: Double, into target: MTLTexture) -> MTLCommandBuffer? {
         guard let cb = kit.queue.makeCommandBuffer() else { return nil }
         if msaa?.width != target.width || msaa?.height != target.height {
-            msaa = makeTarget(kit, .bgra8Unorm, target)
-            depth = makeTarget(kit, .depth32Float, target)
+            msaa = PaperMetal.multisampleTarget(device: kit.device, .bgra8Unorm, like: target)
         }
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = msaa
@@ -234,54 +180,23 @@ nonisolated final class SplashPainter {
         pass.colorAttachments[0].loadAction = .clear
         pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
         pass.colorAttachments[0].storeAction = .multisampleResolve
-        pass.depthAttachment.texture = depth
-        pass.depthAttachment.loadAction = .clear
-        pass.depthAttachment.clearDepth = 1
-        pass.depthAttachment.storeAction = .dontCare
         guard let enc = cb.makeRenderCommandEncoder(descriptor: pass) else { return nil }
-        // The fold, until it has landed: the ring without its fold, then the corner over it.
-        if let fold, t < 0, t + SplashFold.added < SplashFold.duration {
-            encodeFold(fold, kit: kit, at: max(t + SplashFold.added, 0), into: enc)
-            enc.endEncoding()
-            return cb
-        }
-        if t.isFinite {
-            var u = timeline.uniforms(at: t)
-            let size = MemoryLayout<SplashUniforms>.stride
-            enc.setCullMode(.none)
-            enc.setFrontFacing(.clockwise)
-            enc.setVertexBytes(&u, length: size, index: 0)
-            enc.setFragmentBytes(&u, length: size, index: 0)
-            enc.setFragmentSamplerState(kit.smooth, index: 0)
-            enc.setFragmentSamplerState(kit.exact, index: 1)
-            enc.setFragmentSamplerState(kit.stretch, index: 2)
-
-            enc.setRenderPipelineState(kit.hole)
-            enc.setDepthStencilState(kit.holeDepth)
-            enc.setFragmentTexture(kit.dawn, index: 0)
-            enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
-
-            enc.setRenderPipelineState(kit.sheet)
-            enc.setDepthStencilState(kit.sheetDepth)
-            enc.setVertexBuffer(mesh, offset: 0, index: 1)
-            enc.setFragmentTexture(kit.mark, index: 0)
-            enc.setFragmentTexture(kit.field, index: 1)
-            enc.setFragmentTexture(kit.grain ?? kit.field, index: 2)
-            enc.drawIndexedPrimitives(type: .triangle, indexCount: kit.indexCount, indexType: .uint16,
-                                      indexBuffer: kit.indices, indexBufferOffset: 0)
+        enc.setCullMode(.none)
+        let turned = t + SplashFold.added
+        if let fold, t < 0, turned < SplashFold.duration {
+            encodeSheet(timeline.uniforms(at: -1), mark: fold.base, into: enc)
+            encodeCorner(fold, at: SplashFold.progress(at: turned), into: enc)
+        } else if t.isFinite {
+            encodeSheet(timeline.uniforms(at: t), mark: kit.mark, into: enc)
         }
         enc.endEncoding()
         return cb
     }
 
-    /// One frame of the fold, `f` seconds into the turn: the dawn and the field as on the still
-    /// frame, the ring without its fold, the fold's baked contact shadow coming in as it lands,
-    /// then the corner (two-sided) and its shadow.
-    private func encodeFold(_ fold: SplashFoldKit, kit: SplashKit, at f: Double, into enc: MTLRenderCommandEncoder) {
-        var u = timeline.uniforms(at: -1)
+    /// The opening and the sheet, wearing `mark`.
+    private func encodeSheet(_ uniforms: SplashUniforms, mark: MTLTexture, into enc: MTLRenderCommandEncoder) {
+        var u = uniforms
         let size = MemoryLayout<SplashUniforms>.stride
-        enc.setCullMode(.none)
-        enc.setFrontFacing(.clockwise)
         enc.setVertexBytes(&u, length: size, index: 0)
         enc.setFragmentBytes(&u, length: size, index: 0)
         enc.setFragmentSamplerState(kit.smooth, index: 0)
@@ -289,46 +204,46 @@ nonisolated final class SplashPainter {
         enc.setFragmentSamplerState(kit.stretch, index: 2)
 
         enc.setRenderPipelineState(kit.hole)
-        enc.setDepthStencilState(kit.holeDepth)
         enc.setFragmentTexture(kit.dawn, index: 0)
         enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
 
         enc.setRenderPipelineState(kit.sheet)
-        enc.setDepthStencilState(kit.sheetDepth)
-        enc.setVertexBuffer(mesh, offset: 0, index: 1)
-        enc.setFragmentTexture(fold.base, index: 0)
+        enc.setFragmentTexture(mark, index: 0)
         enc.setFragmentTexture(kit.field, index: 1)
         enc.setFragmentTexture(kit.grain ?? kit.field, index: 2)
-        enc.drawIndexedPrimitives(type: .triangle, indexCount: kit.indexCount, indexType: .uint16,
-                                  indexBuffer: kit.indices, indexBufferOffset: 0)
-
-        var v = SplashFold.uniforms(at: f, layout: timeline.layout)
-        let foldSize = MemoryLayout<SplashFoldUniforms>.stride
-        enc.setVertexBytes(&v, length: foldSize, index: 0)
-        enc.setFragmentBytes(&v, length: foldSize, index: 0)
-        if v.shade.z > 0.002 {
-            enc.setRenderPipelineState(fold.quad)
-            enc.setDepthStencilState(kit.holeDepth)
-            enc.setFragmentTexture(fold.contact, index: 0)
-            enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
-        }
-        enc.setRenderPipelineState(fold.corner)
-        enc.setDepthStencilState(fold.cornerDepth)
-        enc.setFragmentTexture(fold.front, index: 0)
-        enc.setFragmentTexture(fold.back, index: 1)
-        enc.drawIndexedPrimitives(type: .triangle, indexCount: fold.indexCount, indexType: .uint16,
-                                  indexBuffer: fold.indices, indexBufferOffset: 0)
-        enc.setRenderPipelineState(fold.shadow)
-        enc.setDepthStencilState(fold.shadowDepth)
-        enc.setFragmentSamplerState(fold.blur, index: 0)
-        enc.setFragmentTexture(fold.front, index: 0)
-        enc.drawIndexedPrimitives(type: .triangle, indexCount: fold.indexCount, indexType: .uint16,
-                                  indexBuffer: fold.indices, indexBufferOffset: 0)
+        enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
     }
 
-    /// Multisampled color and depth, never stored: tile memory only on Apple GPUs.
-    private func makeTarget(_ kit: SplashKit, _ format: MTLPixelFormat, _ like: MTLTexture) -> MTLTexture? {
-        PaperMetal.multisampleTarget(device: kit.device, format, like: like)
+    /// The corner at `progress` of its turn, over the ring that is already drawn: the paper that
+    /// faces the viewer, the shadows on it and on the ring, then the paper that hangs over them.
+    private func encodeCorner(_ fold: SplashFoldKit, at progress: Double, into enc: MTLRenderCommandEncoder) {
+        let layout = timeline.layout, unit = Float(layout.unit)
+        let shape = SplashFold.shape(progress, unit: layout.unit)
+        var u = SplashFold.uniforms(at: progress, shape: shape, layout: layout, theme: timeline.theme)
+        let size = MemoryLayout<SplashFoldUniforms>.stride, row = MemoryLayout<SIMD4<Float>>.stride
+        enc.setVertexBytes(&u, length: size, index: 0)
+        enc.setFragmentBytes(&u, length: size, index: 0)
+        let strip = SplashFold.stripRows(shape, unit: unit, margin: Float(1 / layout.scale))
+        func paper(_ rows: ArraySlice<SIMD4<Float>>) {
+            guard rows.count > 1 else { return }
+            enc.setRenderPipelineState(fold.corner)
+            enc.setVertexBytes(Array(rows), length: rows.count * row, index: 1)
+            enc.setFragmentTexture(fold.front, index: 0)
+            enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: rows.count * 2)
+        }
+        paper(strip.rows[..<strip.rising])
+        if u.shade.y > 0 {
+            enc.setRenderPipelineState(fold.rest)
+            enc.setFragmentTexture(fold.resting, index: 0)
+            enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+        }
+        if u.shade.x > 0 {
+            let casters = SplashFold.castRows(shape, unit: unit)
+            enc.setRenderPipelineState(fold.cast)
+            enc.setFragmentBytes(casters, length: casters.count * row, index: 1)
+            enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+        }
+        if strip.rising < strip.rows.count { paper(strip.rows[(strip.rising - 1)...]) }
     }
 }
 

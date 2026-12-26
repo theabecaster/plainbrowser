@@ -3,6 +3,7 @@ import CoreGraphics
 import Foundation
 import ImageIO
 import Metal
+import QuartzCore
 import Testing
 import UniformTypeIdentifiers
 @testable import BrowserCore
@@ -65,9 +66,167 @@ enum SplashFilm {
     }
 }
 
+#if os(macOS)
+/// The Core Animation fold drawn off screen (`CARenderer`), over what the splash has around it.
+@MainActor enum StripFilm {
+    static func frame(_ theme: SplashTheme, size: CGSize, scale: CGFloat, at progress: Double) throws -> SplashFilm.Frame {
+        let layout = SplashLayout(size: size, scale: scale)
+        let art = try #require(SplashArt.draw(theme: theme, scale: scale)), fold = try #require(SplashFoldArt.draw(theme: theme, scale: scale))
+        let strips = SplashFoldStrips(pictures: fold.strips.image, theme: theme, unit: layout.unit, pixel: 1 / scale)
+        let whole = CGRect(origin: .zero, size: size)
+        let root = CALayer(), points = CALayer()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        root.frame = CGRect(x: 0, y: 0, width: size.width * scale, height: size.height * scale)
+        root.addSublayer(points)
+        points.bounds = whole
+        points.anchorPoint = .zero
+        points.setAffineTransform(CGAffineTransform(scaleX: scale, y: scale))
+        // iOS's way up: y down, in the layers and in their pictures.
+        root.isGeometryFlipped = true
+        func add(_ picture: SplashBitmap, _ frame: CGRect, _ opacity: Double = 1) {
+            let layer = CALayer()
+            layer.contents = picture.image
+            layer.frame = frame
+            layer.opacity = Float(opacity)
+            points.addSublayer(layer)
+        }
+        add(art.field, whole)
+        add(art.view, layout.viewRect)
+        add(fold.base, layout.tileRect)
+        strips.place(center: layout.center, bounds: whole)
+        points.addSublayer(strips.paper)
+        add(fold.shadow, layout.tileRect, SplashFold.resting(progress))
+        points.addSublayer(strips.shadow)
+        points.addSublayer(strips.underside)
+        strips.show(progress, eye: CGPoint(x: size.width / 2, y: size.height / 2))
+        CATransaction.commit()
+        CATransaction.flush()
+
+        let device = try #require(MTLCreateSystemDefaultDevice())
+        let w = Int(size.width * scale), h = Int(size.height * scale)
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: w, height: h, mipmapped: false)
+        d.usage = [.renderTarget, .shaderRead]
+        d.storageMode = .shared
+        let target = try #require(device.makeTexture(descriptor: d)), queue = try #require(device.makeCommandQueue())
+        let renderer = CARenderer(mtlTexture: target, options: [kCARendererMetalCommandQueue: queue, kCARendererColorSpace: SplashColor.space])
+        renderer.layer = root
+        renderer.bounds = root.frame
+        CATransaction.flush()
+        renderer.beginFrame(atTime: CACurrentMediaTime(), timeStamp: nil)
+        renderer.addUpdate(renderer.bounds)
+        renderer.render()
+        renderer.endFrame()
+        let done = try #require(queue.makeCommandBuffer())
+        done.commit()
+        done.waitUntilCompleted()
+        var bytes = [UInt8](repeating: 0, count: w * h * 4)
+        target.getBytes(&bytes, bytesPerRow: w * 4, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
+        // The renderer's rows run up.
+        let rows = stride(from: h - 1, through: 0, by: -1).flatMap { bytes[($0 * w * 4)..<(($0 + 1) * w * 4)] }
+        return SplashFilm.Frame(width: w, height: h, bytes: rows)
+    }
+}
+#endif
+
+/// The fold as it is drawn, against what the owner asked of it (docs/decisions.md, "Launch splash: one
+/// sheet of paper").
+@Suite @MainActor struct SplashFoldFrameTests {
+    private static let size = CGSize(width: 240, height: 240), scale: CGFloat = 3
+
+    /// The pixel over a place in the ring: canvas units out along the crease's normal and along the crease.
+    private static func pixel(_ along: CGFloat, _ across: CGFloat, in frame: SplashFilm.Frame) -> SIMD4<Int> {
+        let layout = SplashLayout(size: size, scale: scale), n = SplashGeometry.normal
+        let x = layout.center.x + (n.x * along - n.y * across) * layout.unit, y = layout.center.y + (n.y * along + n.x * across) * layout.unit
+        return frame.pixel(Int(x * scale), Int(y * scale))
+    }
+
+    private static func apart(_ a: SIMD4<Int>, _ b: SIMD4<Int>) -> Int {
+        max(abs(a.x - b.x), abs(a.y - b.y), abs(a.z - b.z), abs(a.w - b.w))
+    }
+
+    /// The window is a still circle through the whole turn: outside what the corner and its shadow cover,
+    /// not a pixel of the ring or the window changes.
+    @Test func theWindowNeverMoves() throws {
+        let painter = try SplashFilm.painter(.dawn, size: Self.size, scale: Self.scale, grained: false)
+        let still = try SplashFilm.frame(painter, at: SplashFilm.fold(0))
+        for step in 1...11 {
+            let frame = try SplashFilm.frame(painter, at: SplashFilm.fold(SplashFold.duration * Double(step) / 12))
+            for along in stride(from: CGFloat(-300), through: 80, by: 6) {
+                for across in stride(from: CGFloat(-300), through: 300, by: 6) {
+                    #expect(Self.apart(Self.pixel(along, across, in: frame), Self.pixel(along, across, in: still)) <= 1, "step \(step) at \(along), \(across)")
+                }
+            }
+        }
+        // The paper that bends is all outside the window.
+        #expect(SplashFold.bendsFrom > StemGeometry.inner)
+    }
+
+    /// The last of the turn is the icon's fold, so the mark's picture takes over unseen.
+    @Test func theLastFrameIsTheIconsFold() throws {
+        for icon in AppIconChoice.allCases {
+            let painter = try SplashFilm.painter(SplashTheme.theme(for: icon), size: Self.size, scale: Self.scale, grained: false)
+            let last = try SplashFilm.frame(painter, at: SplashFilm.fold(SplashFold.duration - 0.0005))
+            let mark = try SplashFilm.frame(painter, at: -0.01)
+            var far = 0, sum = 0
+            for y in 0..<last.height { for x in 0..<last.width {
+                let d = Self.apart(last.pixel(x, y), mark.pixel(x, y))
+                sum += d
+                if d > 24 { far += 1 }
+            } }
+            // Only edge pixels may differ, by their smoothing.
+            #expect(far < 250, "\(icon): \(far) pixels far apart")
+            #expect(Double(sum) / Double(last.width * last.height) < 0.25, "\(icon)")
+        }
+    }
+
+    /// Where the still ring ends and the bending paper begins there is no line, at any moment before the
+    /// corner hangs over it.
+    @Test func thereIsNoSeamInThePaper() throws {
+        for icon in AppIconChoice.allCases {
+            let painter = try SplashFilm.painter(SplashTheme.theme(for: icon), size: Self.size, scale: Self.scale, grained: false)
+            for step in 0...5 {
+                let frame = try SplashFilm.frame(painter, at: SplashFilm.fold(SplashFold.duration * Double(step) / 13))
+                for across in [CGFloat(-150), 150] {
+                    var last = Self.pixel(180, across, in: frame)
+                    for along in stride(from: CGFloat(181), through: 226, by: 1) {
+                        let next = Self.pixel(along, across, in: frame)
+                        #expect(Self.apart(next, last) <= 9, "\(icon) step \(step) at \(along): \(last) \(next)")
+                        last = next
+                    }
+                }
+            }
+        }
+    }
+
+    #if os(macOS)
+    /// One fold however it is drawn: the renderer's and Core Animation's are the same picture.
+    @Test func bothPathsDrawTheSameFold() throws {
+        let painter = try SplashFilm.painter(.dawn, size: Self.size, scale: Self.scale, grained: false)
+        for step in 0...12 {
+            let t = SplashFold.duration * Double(step) / 13
+            let a = try SplashFilm.frame(painter, at: SplashFilm.fold(t))
+            let b = try StripFilm.frame(.dawn, size: Self.size, scale: Self.scale, at: SplashFold.progress(at: t))
+            var sum = 0, far = 0, count = 0
+            for along in stride(from: CGFloat(120), through: 296, by: 2) {
+                for across in stride(from: CGFloat(-220), through: 220, by: 2) {
+                    let d = Self.apart(Self.pixel(along, across, in: a), Self.pixel(along, across, in: b))
+                    sum += d
+                    if d > 40 { far += 1 }
+                    count += 1
+                }
+            }
+            #expect(Double(sum) / Double(count) < 4, "step \(step): \(Double(sum) / Double(count))")
+            #expect(Double(far) / Double(count) < 0.02, "step \(step): \(far) of \(count)")
+        }
+    }
+    #endif
+}
+
+#if os(macOS)
 /// Strips to look at: PLAIN_FOLD_FILM=<folder> (with TEST_RUNNER_ on a simulator).
-@Suite struct SplashFilmSheets {
-    private static let folder = ProcessInfo.processInfo.environment["PLAIN_FOLD_FILM"]
+@Suite @MainActor struct SplashFilmSheets {
+    private nonisolated static let folder = ProcessInfo.processInfo.environment["PLAIN_FOLD_FILM"]
 
     @Test(.enabled(if: folder != nil)) func sheets() throws {
         let folder = URL(fileURLWithPath: Self.folder ?? "")
@@ -79,7 +238,7 @@ enum SplashFilm {
             let painter = try SplashFilm.painter(SplashTheme.theme(for: icon), size: size, scale: 3)
             let turn = (0..<12).map { SplashFilm.fold(SplashFold.duration * Double($0 + 1) / 13) }
             let dive = (0..<8).map { 0.02 + 0.055 * Double($0) }
-            for (name, times, side) in [("turn", turn, CGFloat(172)), ("dive", dive, CGFloat(260))] {
+            for (name, times, side) in [("turn", turn, CGFloat(172)), ("turn-ca", turn, CGFloat(172)), ("dive", dive, CGFloat(260))] {
                 let k: CGFloat = 3
                 let cell = Int(side * k), columns = 4, rows = (times.count + columns - 1) / columns
                 let ctx = try #require(CGContext(data: nil, width: cell * columns, height: cell * rows, bitsPerComponent: 8, bytesPerRow: 0, space: SplashColor.space,
@@ -88,7 +247,10 @@ enum SplashFilm {
                 ctx.setFillColor(CGColor(gray: 0.93, alpha: 1))
                 ctx.fill(CGRect(x: 0, y: 0, width: ctx.width, height: ctx.height))
                 for (i, t) in times.enumerated() {
-                    let image = try #require(try SplashFilm.frame(painter, at: t).image())
+                    let frame = name == "turn-ca"
+                        ? try StripFilm.frame(SplashTheme.theme(for: icon), size: size, scale: 3, at: SplashFold.progress(at: t + SplashFold.added))
+                        : try SplashFilm.frame(painter, at: t)
+                    let image = try #require(frame.image())
                     let crop = CGRect(x: (CGFloat(image.width) - CGFloat(cell)) / 2, y: (CGFloat(image.height) - CGFloat(cell)) / 2, width: CGFloat(cell), height: CGFloat(cell))
                     let part = try #require(image.cropping(to: crop))
                     ctx.draw(part, in: CGRect(x: (i % columns) * cell, y: (rows - 1 - i / columns) * cell, width: cell, height: cell))
@@ -98,4 +260,5 @@ enum SplashFilm {
         }
     }
 }
+#endif
 #endif

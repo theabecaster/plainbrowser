@@ -175,7 +175,8 @@ nonisolated struct SplashArt: Sendable {
 
     /// The ring, the stem and the fold in the icon's canvas. `pixelsPerUnit` sizes the shadows,
     /// which Core Graphics measures in pixels.
-    static func drawMark(_ ctx: CGContext, theme: SplashTheme, pixelsPerUnit k: CGFloat, parts: MarkParts = .all) {
+    /// `cut`: the ring's paper ends there, along the crease's normal (the fold's strip goes on from it).
+    static func drawMark(_ ctx: CGContext, theme: SplashTheme, pixelsPerUnit k: CGFloat, parts: MarkParts = .all, cut: CGFloat? = nil) {
         let g = StemGeometry()
         let c = StemGeometry.center, box = StemGeometry.box, outer = StemGeometry.outer, inner = StemGeometry.inner
         let window = CGRect(x: c.x - inner, y: c.y - inner, width: 2 * inner, height: 2 * inner)
@@ -201,6 +202,10 @@ nonisolated struct SplashArt: Sendable {
         ctx.saveGState()
         ctx.addPath(g.paper)
         ctx.clip()
+        if let cut {
+            ctx.addPath(StemGeometry.polygon(SplashGeometry.side(of: cut, outward: false)))
+            ctx.clip()
+        }
         if parts.contains(.paper) { drawPaper(ctx, theme: theme) }
         // A blurred copy of the flap: the flap itself is drawn far off the picture and only its
         // shadow, thrown back by the same distance, lands on the paper.
@@ -262,15 +267,7 @@ nonisolated struct SplashArt: Sendable {
     /// crease, past which the ring's paper is folded away and the field shows.
     static func viewClip() -> CGPath {
         let c = StemGeometry.center, r = StemGeometry.inner + SplashLayout.viewOverscan
-        let n = SplashGeometry.normal, axis = CGPoint(x: -n.y, y: n.x)
-        let onCrease = CGPoint(x: c.x + n.x * StemGeometry.creaseDistance, y: c.y + n.y * StemGeometry.creaseDistance)
-        let far: CGFloat = 2000
-        let side = CGMutablePath()
-        side.move(to: CGPoint(x: onCrease.x + axis.x * far, y: onCrease.y + axis.y * far))
-        side.addLine(to: CGPoint(x: onCrease.x - axis.x * far, y: onCrease.y - axis.y * far))
-        side.addLine(to: CGPoint(x: onCrease.x - axis.x * far - n.x * far, y: onCrease.y - axis.y * far - n.y * far))
-        side.addLine(to: CGPoint(x: onCrease.x + axis.x * far - n.x * far, y: onCrease.y + axis.y * far - n.y * far))
-        side.closeSubpath()
+        let side = StemGeometry.polygon(SplashGeometry.side(of: StemGeometry.creaseDistance, outward: false))
         return CGPath(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r), transform: nil).intersection(side)
     }
 
@@ -436,38 +433,88 @@ nonisolated struct SplashIrisArt: Sendable {
     }
 }
 
-/// The fold's pictures (`SplashFold`), drawn off the main thread beside
-/// `SplashArt` and from the same shapes, so that once the corner has landed they compose to the
-/// mark's own picture:
+/// The fold's pictures (`SplashFold`), drawn off the main thread beside `SplashArt` and from the same
+/// shapes, so that once the corner has landed they compose to the mark's own picture:
 ///
-/// - `base`: the mark without its fold (the field shadow, the ring's and the stem's paper);
-/// - `shadow`: the fold's contact shadow on the paper, alone (it comes in as the paper lands);
-/// - `front`, `back`: the corner lying flat where the crease cut it, its paper side and its
-///   coral underside (the underside's gradient runs crease to free edge, so after the half turn
-///   it is the fold the icon shows). They cover `capFrame` only.
+/// - `base`: the mark up to where its paper can bend (`SplashFold.bendsFrom`), without its fold: the field
+///   shadow, the ring's and the stem's paper;
+/// - `shadow`: the fold's resting shadow on the paper, alone (it comes in as the paper lands);
+/// - `front`: the rest of the ring's paper, lying flat, in `capFrame`;
+/// - `strips`: the same piece of paper turned so that the crease runs level, four times one under the
+///   other: its paper side, its coral underside, and what each turns to in the shade. Core Animation's strips are cut
+///   from it (`SplashFoldStrips`).
 ///
 /// Drawn only for a splash that folds (not under Reduce Motion), never on the main thread.
 nonisolated struct SplashFoldArt: Sendable {
     let base: SplashBitmap
     let shadow: SplashBitmap
     let front: SplashBitmap
-    let back: SplashBitmap
+    let strips: SplashBitmap
 
-    /// The cap's box in the canvas, worked out once (the render thread asks for it every frame).
-    private static let capBox = StemGeometry().cap.boundingBoxOfPath
+    /// The ring's paper from `from` outward (canvas units along the crease's normal).
+    static func corner(from: CGFloat) -> CGPath {
+        StemGeometry.polygon(StemGeometry.clip(StemGeometry.circle(StemGeometry.center, StemGeometry.outer),
+                                               through: StemGeometry.center + SplashGeometry.normal * from,
+                                               normal: SplashGeometry.normal, keepPositive: true))
+    }
 
-    /// The corner's picture, from the mark's corner (points): the cap's box and a point's margin,
+    /// The corner's box in the canvas, worked out once (the render thread asks for it every frame).
+    private static let cornerBox = corner(from: SplashFold.bendsFrom).boundingBoxOfPath
+
+    /// The corner's picture, from the mark's corner (points): the corner's box and two points' margin,
     /// on whole pixels.
     static func capFrame(scale: CGFloat) -> CGRect {
-        let cap = capBox
-        let a = SplashLayout.point(CGPoint(x: cap.minX, y: cap.minY)), b = SplashLayout.point(CGPoint(x: cap.maxX, y: cap.maxY))
-        let minX = ((a.x - 1) * scale).rounded(.down) / scale, minY = ((a.y - 1) * scale).rounded(.down) / scale
-        let maxX = ((b.x + 1) * scale).rounded(.up) / scale, maxY = ((b.y + 1) * scale).rounded(.up) / scale
+        let box = cornerBox
+        let a = SplashLayout.point(CGPoint(x: box.minX, y: box.minY)), b = SplashLayout.point(CGPoint(x: box.maxX, y: box.maxY))
+        let minX = ((a.x - 2) * scale).rounded(.down) / scale, minY = ((a.y - 2) * scale).rounded(.down) / scale
+        let maxX = ((b.x + 2) * scale).rounded(.up) / scale, maxY = ((b.y + 2) * scale).rounded(.up) / scale
         return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
     }
 
+    /// One of `strips`' four pictures, in lengths of `unit` to a canvas unit: half its width along the
+    /// crease, and from where to where it goes along the crease's normal.
+    static func stripCell(unit: CGFloat, pixel: CGFloat) -> (half: CGFloat, from: CGFloat, to: CGFloat) {
+        let from = SplashFold.bendsFrom * unit - pixel, outer = StemGeometry.outer * unit
+        return ((outer * outer - from * from).squareRoot() + 2 * pixel, from, outer + 2 * pixel)
+    }
+
+    /// Empty rows under each of `strips`' pictures, so a strip's soft edge never takes in the next one's.
+    static let stripGap = 2
+
+    /// The four pictures of the corner with its crease level, `scale` pixels to a length.
+    static func drawStrips(theme: SplashTheme, unit: CGFloat, scale: CGFloat) -> SplashBitmap? {
+        let cell = stripCell(unit: unit, pixel: 1 / scale)
+        let width = Int((2 * cell.half * scale).rounded(.up)), height = Int(((cell.to - cell.from) * scale).rounded(.up))
+        let n = SplashGeometry.normal, axis = CGPoint(x: -n.y, y: n.x), c = StemGeometry.center, crease = StemGeometry().creasePoint
+        let outline = corner(from: 0)
+        return SplashBitmap(width: width, height: 4 * (height + stripGap)) { ctx in
+            for part in 0..<4 {
+                ctx.saveGState()
+                ctx.clip(to: CGRect(x: 0, y: part * (height + stripGap), width: width, height: height))
+                ctx.translateBy(x: 0, y: CGFloat(part * (height + stripGap)))
+                ctx.scaleBy(x: CGFloat(width) / (2 * cell.half), y: CGFloat(height) / (cell.to - cell.from))
+                ctx.translateBy(x: cell.half, y: cell.to)
+                // Along the crease to the right, out of the ring upward.
+                ctx.concatenate(CGAffineTransform(a: axis.x * unit, b: -n.x * unit, c: axis.y * unit, d: -n.y * unit, tx: 0, ty: 0))
+                ctx.translateBy(x: -c.x, y: -c.y)
+                ctx.addPath(outline)
+                ctx.clip()
+                switch part {
+                case 0: SplashArt.drawPaper(ctx, theme: theme)
+                case 1:
+                    let tip = crease + n * (StemGeometry.outer - StemGeometry.creaseDistance)
+                    SplashArt.linear(ctx, theme.curl, SplashTheme.curlStops, from: crease, to: tip)
+                default:
+                    ctx.setFillColor((part == 2 ? theme.flapShade : SplashFold.deep(theme)).cgColor)
+                    ctx.fill(StemGeometry.box)
+                }
+                ctx.restoreGState()
+            }
+        }
+    }
+
     /// Bumped whenever the fold bitmap recipe changes so cached bitmaps regenerate cleanly.
-    static let cacheRecipeVersion: UInt32 = 1
+    static let cacheRecipeVersion: UInt32 = 2
 
     static func draw(
         theme: SplashTheme,
@@ -477,10 +524,11 @@ nonisolated struct SplashFoldArt: Sendable {
         writeSynchronously: Bool = false
     ) -> SplashFoldArt? {
         let s = max(scale, 1)
-        let tile = SplashLayout.tileFrame(scale: s), cap = capFrame(scale: s)
+        let tile = SplashLayout.tileFrame(scale: s), cap = capFrame(scale: s), cell = stripCell(unit: SplashLayout.unit, pixel: 1 / s)
         let tileWidth = Int((tile.width * s).rounded()), tileHeight = Int((tile.height * s).rounded())
         let capWidth = Int((cap.width * s).rounded()), capHeight = Int((cap.height * s).rounded())
-        let expected = [(tileWidth, tileHeight), (tileWidth, tileHeight), (capWidth, capHeight), (capWidth, capHeight)]
+        let expected = [(tileWidth, tileHeight), (tileWidth, tileHeight), (capWidth, capHeight),
+                        (Int((2 * cell.half * s).rounded(.up)), 4 * (Int(((cell.to - cell.from) * s).rounded(.up)) + stripGap))]
         let cacheURL = cacheDirectory.map { dir in
             let key = SplashDiskCache.artKey(
                 prefix: "fold", theme: theme, scale: s, recipeVersion: cacheRecipeVersion,
@@ -493,10 +541,9 @@ nonisolated struct SplashFoldArt: Sendable {
         if readCache, let cacheURL, let data = try? Data(contentsOf: cacheURL, options: .mappedIfSafe),
            let bitmaps = SplashDiskCache.decodeBitmaps(data, expectedSizes: expected) {
             SplashDiskCache.took("fold", read: true, since: began)
-            return SplashFoldArt(base: bitmaps[0], shadow: bitmaps[1], front: bitmaps[2], back: bitmaps[3])
+            return SplashFoldArt(base: bitmaps[0], shadow: bitmaps[1], front: bitmaps[2], strips: bitmaps[3])
         }
         let k = s * SplashLayout.unit
-        let g = StemGeometry()
         func picture(_ frame: CGRect, _ draw: (CGContext) -> Void) -> SplashBitmap? {
             SplashBitmap(width: Int((frame.width * s).rounded()), height: Int((frame.height * s).rounded())) { ctx in
                 ctx.scaleBy(x: s, y: s)
@@ -506,31 +553,23 @@ nonisolated struct SplashFoldArt: Sendable {
                 draw(ctx)
             }
         }
-        guard let base = picture(tile, { SplashArt.drawMark($0, theme: theme, pixelsPerUnit: k, parts: [.fieldShadow, .paper]) }),
+        guard let base = picture(tile, {
+                  SplashArt.drawMark($0, theme: theme, pixelsPerUnit: k, parts: [.fieldShadow, .paper], cut: SplashFold.bendsFrom)
+              }),
               let shadow = picture(tile, { SplashArt.drawMark($0, theme: theme, pixelsPerUnit: k, parts: .flapShadow) }),
               let front = picture(cap, { ctx in
-                  // A physical pixel past the crease, under the ring's own edge there: the two
-                  // part-covered edges would otherwise leave a faint seam on the flat corner
-                  // (design review). That strip is inside the fold line, so it never lifts.
-                  let overlap = 1 / (s * SplashLayout.unit)
-                  let through = CGPoint(x: g.creasePoint.x - g.normal.x * overlap, y: g.creasePoint.y - g.normal.y * overlap)
-                  ctx.addPath(StemGeometry.polygon(StemGeometry.clip(StemGeometry.circle(StemGeometry.center, StemGeometry.outer),
-                                                                     through: through, normal: g.normal, keepPositive: true)))
+                  // A physical pixel into the ring: the two part-covered edges would otherwise leave a
+                  // faint seam on the flat corner (design review). That pixel never lifts.
+                  ctx.addPath(corner(from: SplashFold.bendsFrom - 1 / k))
                   ctx.clip()
                   SplashArt.drawPaper(ctx, theme: theme)
               }),
-              let back = picture(cap, { ctx in
-                  ctx.addPath(g.cap)
-                  ctx.clip()
-                  let reach = StemGeometry.outer - StemGeometry.creaseDistance
-                  SplashArt.linear(ctx, theme.curl, SplashTheme.curlStops, from: g.creasePoint,
-                                   to: CGPoint(x: g.creasePoint.x + g.normal.x * reach, y: g.creasePoint.y + g.normal.y * reach))
-              }) else { return nil }
-        let foldArt = SplashFoldArt(base: base, shadow: shadow, front: front, back: back)
+              let strips = drawStrips(theme: theme, unit: SplashLayout.unit, scale: s) else { return nil }
+        let foldArt = SplashFoldArt(base: base, shadow: shadow, front: front, strips: strips)
         SplashDiskCache.took("fold", read: false, since: began)
         if let cacheURL {
             SplashDiskCache.saveBitmaps(
-                [base, shadow, front, back], to: cacheURL, prefix: "fold", recipeVersion: cacheRecipeVersion,
+                [base, shadow, front, strips], to: cacheURL, prefix: "fold", recipeVersion: cacheRecipeVersion,
                 synchronously: writeSynchronously
             )
         }

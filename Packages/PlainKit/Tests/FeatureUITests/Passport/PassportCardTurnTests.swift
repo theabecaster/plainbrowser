@@ -28,8 +28,8 @@ import simd
         #expect(paperCardShaderSource.contains(PaperMetal.lightSource))
     }
 
-    @Test func theGridIsTheFoldsGrid() {
-        let n = SplashFold.grid
+    @Test func aGridIsWholeAndFacesTheViewer() {
+        let n = 48
         let idx = PaperMetal.gridIndices(columns: n, rows: n)
         #expect(idx.count == (n - 1) * (n - 1) * 6)
         #expect(Array(idx.prefix(6)) == [0, 1, UInt16(n), 1, UInt16(n + 1), UInt16(n)])

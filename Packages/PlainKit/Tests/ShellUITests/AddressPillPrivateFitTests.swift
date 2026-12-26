@@ -1,6 +1,6 @@
 #if canImport(UIKit)
 import BrowserCore
-import DesignSystem
+@testable import DesignSystem
 @testable import ShellUI
 import Testing
 import UIKit
@@ -23,6 +23,25 @@ struct AddressPillPrivateFitTests {
         pill.setNeedsLayout()
         pill.layoutIfNeeded()
         return pill
+    }
+
+    /// The lift and the edge line cover the whole capsule, also when private came before the pill had its
+    /// width: they stood short of its trailing end (2026-12-26).
+    @Test func thePrivateEdgeEndsWithTheCapsule() throws {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 900, height: 200))
+        let pill = AddressPill(frame: CGRect(x: 20, y: 80, width: 180, height: ChromeGeometry.pillHeight))
+        window.addSubview(pill)
+        pill.isPrivateTint = true
+        pill.setPrivate(true)
+        for width in [CGFloat(300), 500, 240] {
+            pill.frame.size.width = width
+            pill.layoutIfNeeded()
+            let content = try #require(pill.hostLabelView.superview)
+            let edge = try #require(content.subviews.first { $0 is GlassEdge })
+            content.layoutIfNeeded()
+            #expect(content.bounds.width > 0)
+            #expect(edge.frame == content.bounds, "at \(width)")
+        }
     }
 
     /// What follows the word (or the mark), without the ellipsis: the host's kept end.

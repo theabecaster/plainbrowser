@@ -34,7 +34,9 @@ public enum Glass {
     /// Private's lift and the line at the edge of a floating control. Its glass is black, and over a black
     /// page it and the system's own rim cannot be seen: these make the bar one object there. One static
     /// layer under the control's content; outside private it is hidden.
-    public static func setPrivateEdge(_ isPrivate: Bool, on glass: UIVisualEffectView) {
+    /// - Parameter framed: the glass and all in it are placed by their frames, none by a layout: the line
+    ///   goes along by its mask then, and lays nothing out as the glass is resized with a scroll.
+    public static func setPrivateEdge(_ isPrivate: Bool, on glass: UIVisualEffectView, framed: Bool = false) {
         let shown = glass.contentView.subviews.lazy.compactMap { $0 as? GlassEdge }.first
         guard isPrivate else {
             shown?.isHidden = true
@@ -47,10 +49,9 @@ public enum Glass {
         let edge = GlassEdge(frame: glass.contentView.bounds)
         edge.cornerConfiguration = glass.cornerConfiguration
         glass.contentView.insertSubview(edge, at: 0)
-        // Glass placed by its frame carries the line along by mask: it lays nothing out as it is resized
-        // with a scroll. Glass in a layout needs constraints: made before the glass had its width, a mask
-        // kept the difference, and the line stood short of the capsule's end.
-        guard !glass.translatesAutoresizingMaskIntoConstraints else { return }
+        // Beside content in a layout it needs constraints: made before the glass had its width, a mask
+        // kept the difference, and the line stood short of the address capsule's end.
+        guard !framed else { return }
         edge.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
             edge.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor),

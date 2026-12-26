@@ -262,7 +262,7 @@ final class GalleryBottomBar: UIView {
                 // One fading away keeps fading; it takes the color when it comes back.
                 if piece.glass.effect != nil { piece.glass.effect = glassEffect }
                 piece.scrim.isPrivate = isPrivate
-                Glass.setPrivateEdge(isPrivate, on: piece.glass)
+                Glass.setPrivateEdge(isPrivate, on: piece.glass, framed: true)
             }
         }
         if changed { setNeedsLayout() }

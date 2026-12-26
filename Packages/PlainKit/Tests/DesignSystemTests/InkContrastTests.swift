@@ -223,7 +223,7 @@ final class InkContrastTests: XCTestCase {
         // Placed by its frame (the band's host capsule, the switcher's three).
         let placed = Glass.makeView()
         host.view.addSubview(placed)
-        Glass.setPrivateEdge(true, on: placed)
+        Glass.setPrivateEdge(true, on: placed, framed: true)
         let line = try XCTUnwrap(placed.contentView.subviews.first as? GlassEdge)
         for points in [180.0, 240, 120] {
             placed.frame = CGRect(x: 0, y: 60, width: points, height: 48)

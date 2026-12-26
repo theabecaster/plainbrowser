@@ -336,6 +336,7 @@ extension BrowserViewController {
     /// The open is over: the field is at rest, so its text is selected now (during the motion a
     /// keystroke replaced it all the same) and the caret shows.
     private func searchSheetDidSettleOpen() {
+        coverStartScreen()
         noteDefaultAskInSight()
         pill.holdSelectionHighlight(false)
         if let opened = focusUI.pendingSelection {
@@ -659,12 +660,17 @@ extension BrowserViewController {
             // Take the sheet from where it is on screen.
             takeOverSheetMotion()
             ui.driver.stop()
+            // The end of a crossfaded open (Reduce Motion) is not the finger's.
+            ui.crossfades += 1
             if let interval = ui.morphInterval {
                 signposter.endInterval(Signposts.searchSheetMorph, interval, "grabbed")
                 ui.morphInterval = nil
             }
             measureRestingPill()
             pill.borderLeaves(from: ui.driver.value, held: true)
+            // Whole before the finger uncovers any of it.
+            tabsUI.start.stand()
+            updateStatusBarForStart()
             ui.dragStart = ui.driver.value
             ui.dragInterval = signposter.beginInterval(Signposts.searchSheetDrag, id: signposter.makeSignpostID())
         case .changed:
@@ -674,7 +680,6 @@ extension BrowserViewController {
             )
             ui.driver.jump(to: progress)
             applyFocusProgress(progress)
-            tabsUI.start.uncover(1 - min(max(progress, 0), 1))
         case .ended, .cancelled, .failed:
             guard let interval = ui.dragInterval, isEditingAddress else { return }
             ui.dragInterval = nil

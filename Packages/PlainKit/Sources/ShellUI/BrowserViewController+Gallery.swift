@@ -1013,13 +1013,21 @@ extension BrowserViewController: GalleryHost {
         state.showsFocusRows = showsRows
         let recedes = ControlRules(state).startScreenRecedes
         let start = tabsUI.start
-        guard recedes != start.isReceded else { return }
+        // Whole under a finger, whatever the sheet's rows do (`coverStartScreen`).
+        guard !start.stands, recedes != start.isReceded else { return }
         // The field closed because a page is on its way: the start screen leaves with it rather
         // than bringing the mark back for a moment. The next empty field brings it back.
         if !recedes, !isEditingAddress, let tab = currentTab,
            !session.tabs.isEmpty(tab.id) || engineUI.typedVisitTabs.contains(tab.id) { return }
         // The switcher took the field away with no motion: the start screen it zooms from is whole.
         start.setReceded(recedes, animated: recedes || !start.isImprinted || sheetUI.isLaidOutOpen)
+        updateStatusBarForStart()
+    }
+
+    /// The sheet a finger let go of is back over the start screen, which steps back again.
+    func coverStartScreen() {
+        guard tabsUI.start.stands else { return }
+        tabsUI.start.cover()
         updateStatusBarForStart()
     }
 

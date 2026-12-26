@@ -95,6 +95,7 @@ public final class EmptyTabView: UIView {
     public var isSearchFieldActive = false {
         didSet {
             guard isSearchFieldActive != oldValue else { return }
+            if isSearchFieldActive { endStanding() }
             applyButton()
         }
     }
@@ -193,6 +194,9 @@ public final class EmptyTabView: UIView {
     public private(set) var isImprinted = false
     /// The paper let go of the column before its time (`loseImprint`): what waited for it waits no more.
     public var onPaperLost: (() -> Void)?
+    /// A finger pulls the search sheet off this screen, which is whole under it (`stand`), until the
+    /// sheet covers it again (`cover`) or the field opens anew.
+    public private(set) var stands = false
     /// Blank paper, about to be made or on the way (`takeImprint(blank:)`).
     private var isMaking = false
     /// The tap that began this was one to answer by feel (`Haptic.isSuppressed`).
@@ -552,15 +556,16 @@ public final class EmptyTabView: UIView {
 
     private func applyButton() {
         button.configuration?.title = offer?.buttonTitle ?? buttonTitle
-        let aside = keyboardCovers || isSearchFieldActive
+        let covered = keyboardCovers || isSearchFieldActive
+        if !covered { endStanding() }
+        let aside = covered && !stands
         let hidden = (offer?.buttonTitle ?? buttonTitle) == nil || aside
-        // The shortcuts follow the field too: while it is open, the search sheet takes the touches.
-        shortcutRow.isUserInteractionEnabled = !aside
-        shortcutRow.accessibilityElementsHidden = aside
-        if isImprinted {
-            button.isUserInteractionEnabled = !hidden
-            return endImprintIfFree()
-        }
+        // The shortcuts follow the field too: while it is open, the search sheet takes the touches,
+        // also where a finger has uncovered them.
+        button.isUserInteractionEnabled = !hidden && !covered
+        shortcutRow.isUserInteractionEnabled = !covered
+        shortcutRow.accessibilityElementsHidden = covered
+        if isImprinted { return endImprintIfFree() }
         guard button.alpha != (hidden ? 0 : 1) || shortcutRow.alpha != (aside ? 0 : 1) else { return }
         let changes = {
             self.button.alpha = hidden ? 0 : 1
@@ -571,7 +576,6 @@ public final class EmptyTabView: UIView {
         // UIKit's animation, started outside a window, never reports its stop, and XCUITest
         // waits for that stop before every step (docs/decisions.md, "UI test idle stalls").
         if isOnScreen { Motion.animate(Motion.quick, changes: changes) } else { changes() }
-        button.isUserInteractionEnabled = !hidden
     }
 
     /// In a window, with nothing above it hidden or clear.
@@ -723,7 +727,7 @@ extension EmptyTabView {
     /// Under the paper as the sheet comes, from `start` (media time, the sheet's own). Asked again
     /// with another start, the last one counts.
     public func sink(at start: TimeInterval) {
-        guard isImprinted else { return }
+        guard isImprinted, !stands else { return }
         guard !isHidden else { return sinkAtOnce() }
         // A start screen just made has been felt twice; its going under is the sheet's. Asked under
         // before it was all there (a key), what it has not said yet is off.
@@ -754,8 +758,12 @@ extension EmptyTabView {
     /// Under the paper at once: a sheet that opens without a motion.
     public func sinkAtOnce() {
         guard isImprinted else { return }
+        settleAtOnce(up: false)
+    }
+
+    private func settleAtOnce(up: Bool) {
         reliefHaptics.cancel()
-        relief.settle(up: false)
+        relief.settle(up: up)
     }
 
     /// The blank paper of a new tab becomes its start screen, from `start`.
@@ -779,11 +787,45 @@ extension EmptyTabView {
         endImprintIfFree()
     }
 
-    /// A finger has pulled the sheet `share` of its way down: the blank imprints stand under it.
-    public func uncover(_ share: CGFloat) {
-        guard isImprinted, isReceded else { return }
-        reliefHaptics.cancel()
-        relief.hold(uncovered: share)
+    /// A finger takes the sheet: the start screen is whole and at rest from here, whatever played, and
+    /// nothing is felt later. The top of the mark can show over an open sheet (the Duo's outer
+    /// screen), so the change is a short crossfade, never a pop.
+    public func stand() {
+        guard !stands, !isHidden else { return }
+        stands = true
+        crossfadeStanding {
+            isMaking = false
+            // Where it rests, not above the keyboard: it does not move as the keyboard leaves either.
+            holdsPlace(true)
+            setReceded(false, animated: false)
+            if isImprinted { settleAtOnce(up: true) }
+            applyButton()
+            layoutIfNeeded()
+        }
+    }
+
+    /// The sheet is over it again: under the paper, unseen and unfelt.
+    public func cover() {
+        guard stands else { return }
+        crossfadeStanding {
+            endStanding()
+            setReceded(true, animated: false)
+            sinkAtOnce()
+            applyButton()
+        }
+    }
+
+    private func endStanding() {
+        guard stands else { return }
+        stands = false
+        if !isImprinted { holdsPlace(false) }
+    }
+
+    private func crossfadeStanding(_ changes: () -> Void) {
+        let fade = CATransition()
+        fade.duration = Motion.startStandsFade
+        layer.add(fade, forKey: "plain.stands")
+        UIView.performWithoutAnimation(changes)
     }
 
     /// Up out of the paper as the sheet leaves. False: the paper has let go of a column out of sight,
@@ -791,8 +833,7 @@ extension EmptyTabView {
     private func riseFromPaper(animated: Bool) -> Bool {
         isMaking = false
         guard animated else {
-            reliefHaptics.cancel()
-            relief.settle(up: true)
+            settleAtOnce(up: true)
             return true
         }
         // Turned, folded or dressed otherwise since: these are not its pictures any more.
@@ -818,7 +859,7 @@ extension EmptyTabView {
         let steppedBack = stack.accessibilityElementsHidden
         UIView.performWithoutAnimation {
             stack.alpha = steppedBack ? 0 : 1
-            holdsPlace(false)
+            holdsPlace(stands)
         }
         applyButton()
         onPaperLost?()

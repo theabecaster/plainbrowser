@@ -194,6 +194,7 @@
         "ShortTitleCaptureTests",
         "GalleryFeelCaptureTests",
         "StartReliefCaptureTests",
+        "StartPullTests",
         "StartReliefTests",
         "SwitcherBarCaptureTests",
         "TabCloseCaptureTests",

@@ -21117,6 +21117,21 @@ effect needs to work the same in private tabs too".
   Whether the paper can have the column is known only as it takes it: refused then, or lost while the
   sheet waits (a memory warning), the sheet comes at once. Build b164 waited its half second over bare
   paper there. Films: `PrivateStatusBarTests/testCaptureNewTabsWithAndWithoutPictures`.
+- **Under a finger there is no imprint** (owner, 2026-12-25, pull-start: "makes the app seem broken", "it
+  just seems like it's not loading properly"). A finger can hold the sheet anywhere, and blank outlines
+  that stand still read as a screen that has not loaded. So the start screen is whole and at rest from the
+  moment a finger takes the sheet (`EmptyTabView.stand`), and nothing of it changes as the sheet moves.
+  Let go down, nothing more plays and nothing is felt. Let go up, it goes under again only when the sheet
+  is back over it (`cover`). The imprint is for motions nobody can hold: a tap, and a new tab.
+  - The open sheet does not hide all of it: on the Duo's outer screen the top of the mark shows above the
+    sheet. Both changes are therefore a crossfade of 0.12 s (`Motion.startStandsFade`), wherever they happen.
+  - The start screens that play the plain motion (large text, Reduce Motion, no pictures yet) were empty
+    under a held sheet. They stand whole too.
+- **No blank outline is left standing.** Every layer already holds the value of its end, and a motion is only
+  played over it, so whatever stops one leaves the start screen whole or covered: a finger that takes the
+  sheet midway (whole), a second tap (it turns around from where it is), a turn, a fold or another screen on
+  top (it ends where it was going), the background or a memory warning (whole). The sheet and the start
+  screen share one start time, so a slow keyboard puts off both. A keyboard swiped away leaves the sheet up.
 
 ## Launch splash: out of the paper (owner, 2026-12-23, launch-relief)
 

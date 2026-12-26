@@ -464,6 +464,22 @@ public final class EmptyTabView: UIView {
         Motion.animate(Motion.even(Motion.reflowSpring), crossfading: self, changes: changes)
     }
 
+    /// Only the ground shows: search comes with a change of mode, and the mark and the buttons on their way
+    /// into the paper would ghost through its ink. Their own state goes on under it.
+    public var isBare = false {
+        didSet {
+            guard isBare != oldValue else { return }
+            if !isBare, window != nil {
+                let fade = CATransition()
+                fade.duration = Motion.startStandsFade
+                layer.add(fade, forKey: "plain.bare")
+            }
+            // A mask with nothing in it: the opacities are the motions' own.
+            stack.layer.mask = isBare ? CALayer() : nil
+            relief.isOutOfSight = isBare
+        }
+    }
+
     /// The mark and its company stepped back for typed suggestions, or gone into the paper.
     public private(set) var isReceded = false
 
@@ -755,22 +771,6 @@ extension EmptyTabView {
         guard isImprinted else { return }
         sinkFeels = false
         if !isMaking { reliefHaptics.cancel() }
-    }
-
-    /// Only the ground shows: search comes with a change of mode, and the mark and the buttons on their way
-    /// into the paper would ghost through its ink. Their own state goes on under it.
-    public var isBare = false {
-        didSet {
-            guard isBare != oldValue else { return }
-            if !isBare, window != nil {
-                let fade = CATransition()
-                fade.duration = Motion.startStandsFade
-                layer.add(fade, forKey: "plain.bare")
-            }
-            // A mask with nothing in it: the opacities are the motions' own.
-            stack.layer.mask = isBare ? CALayer() : nil
-            relief.isOutOfSight = isBare
-        }
     }
 
     /// The parts are on their way into the paper or out of it: no picture of the screen at rest.

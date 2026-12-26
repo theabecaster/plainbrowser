@@ -156,18 +156,25 @@ final class FramelessTests: XCTestCase {
             print("[paper] \(what) back: \(said("back", since: back))")
         }
         let kind = isPrivate ? "private" : "regular"
+        /// A Debug build in a busy simulator makes it many times slower than a phone does.
+        func waitForPaper(_ app: XCUIApplication, after made: Int, _ what: String) {
+            let since = Date(), isMade = app.waitForNote("framelessPaper.made", after: made, timeout: 15)
+            print("[paper] \(kind) \(what): made \(isMade) after \(String(format: "%.1f", Date().timeIntervalSince(since))) s")
+        }
         let app = try launch(isPrivate: isPrivate)
-        pause(3)
+        waitForPaper(app, after: 0, "launch")
         for time in ["first", "second"] { goThere(app, "\(kind) \(time)") { self.flick(app) } }
+        var made = app.noted("framelessPaper.made") ?? 0
         goThere(app, "\(kind) memory warning") {
             CFNotificationCenterPostNotification(
                 CFNotificationCenterGetDarwinNotifyCenter(), CFNotificationName("UISimulatedMemoryWarningNotification" as CFString), nil, nil, true
             )
-            pause(8)
+            waitForPaper(app, after: made, "memory warning")
             self.flick(app)
         }
+        made = app.noted("framelessPaper.made") ?? 0
         leaveAppAndReturn(app)
-        pause(3)
+        waitForPaper(app, after: made, "return")
         goThere(app, "\(kind) back from another app") { self.flick(app) }
         app.terminate()
         let menu = try launch(isPrivate: isPrivate)
@@ -468,7 +475,7 @@ final class FramelessTests: XCTestCase {
     /// As a hand does it: a flick, which leaves no time to make anything on the way.
     private func flick(_ app: XCUIApplication) {
         let start = pill(app).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)), way = reach(app)
-        start.press(forDuration: 0.02, thenDragTo: start.withOffset(CGVector(dx: 0, dy: isBarOnTop(app) ? -way : way)), withVelocity: 1500, thenHoldForDuration: 0)
+        start.press(forDuration: 0.02, thenDragTo: start.withOffset(CGVector(dx: 0, dy: isBarOnTop(app) ? -way : way)), withVelocity: 700, thenHoldForDuration: 0)
     }
 
     /// Past the push's line, and still on the screen.

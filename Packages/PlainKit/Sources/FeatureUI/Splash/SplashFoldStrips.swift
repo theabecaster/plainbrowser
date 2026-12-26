@@ -46,8 +46,9 @@ import simd
     /// in the splash. The crease is an edge between two, so the landed corner starts exactly on it. Each
     /// reaches a pixel and a half under the next.
     static let ring = 3, corner = 26
-    /// Keyframes over the turn, evenly spaced in time, with the turn's own curve in their values.
-    static let steps = 36
+    /// Keyframes over the turn, evenly spaced in time (18 ms), with the turn's own curve in their values.
+    /// The main thread makes them all as the turn is set up: twice as many cost it twice the time.
+    static let steps = 20
 
     /// `pictures`: `SplashFoldArt.drawStrips` for this `unit`; `pixel`: the length of one of its pixels.
     init(pictures: CGImage, theme: SplashTheme, unit: CGFloat, pixel: CGFloat) {

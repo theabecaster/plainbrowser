@@ -435,11 +435,10 @@ final class StemMarkView: UIView {
         after(Self.assembleDuration, completion)
     }
 
-    /// The ring's circle, just inside its outer edge (`IntroSheetOpening.ring`), in `target`'s
-    /// coordinates: where the dawn starts, to come out from behind the ring all round at once.
-    func ringRect(in target: UIView) -> CGRect {
-        let c = StemGeometry.center, r = IntroSheetOpening.ring
-        return canvas.convert(CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r), to: target.layer)
+    /// The ring in a mark filling `rect` (a square, as `side(unit:)`): the dawn comes out from behind it.
+    static func ring(in rect: CGRect) -> (center: CGPoint, radius: CGFloat) {
+        let c = StemGeometry.center, box = StemGeometry.box, unit = min(rect.width / box.width, rect.height / box.height)
+        return (CGPoint(x: rect.midX + (c.x - box.midX) * unit, y: rect.midY + (c.y - box.midY) * unit), StemGeometry.outer * unit)
     }
 
     /// The ring's paper up to where it can bend.

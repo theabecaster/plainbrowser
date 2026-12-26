@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import BrowserCore
 import DesignSystem
 import Metal
 import os
@@ -65,7 +66,11 @@ nonisolated final class FrameFoldKit: @unchecked Sendable {
         }
         self.device = device
         self.queue = queue
-        let library = try device.makeLibrary(source: frameFoldShaderSource, options: nil)
+        var source = frameFoldShaderSource
+        #if DEBUG
+        if let salt = Self.debugCold.withLock({ $0.salt }) { source += "\n// " + salt }
+        #endif
+        let library = try device.makeLibrary(source: source, options: nil)
         paper = try PaperMetal.pipeline(device: device, library: library, vertex: "paper_vertex", fragment: "paper_fragment", archive: nil).0
         shade = try PaperMetal.pipeline(device: device, library: library, vertex: "shade_vertex", fragment: "shade_fragment", archive: nil).0
         paperDepth = try PaperMetal.depthState(device: device, .less, write: true)
@@ -138,10 +143,38 @@ nonisolated final class FrameFoldKit: @unchecked Sendable {
     }
 
     private static let shared = Mutex<FrameFoldKit?>(nil)
+
+    #if DEBUG
+    /// `salt`: a shader Metal has not compiled before, as after a first install (`-PlainPaperCold`). `takes`: the
+    /// paper is made at the push only and takes so many seconds, so the push beats it (`-PlainPaperTakes <seconds>`).
+    struct DebugCold {
+        var salt: String?
+        var takes = 0.0
+    }
+
+    /// The arguments work in isolated runs only.
+    static let debugCold = Mutex<DebugCold>({
+        let arguments = ProcessInfo.processInfo.arguments
+        guard TestIsolation.isActive else { return DebugCold() }
+        let at = arguments.firstIndex(of: "-PlainPaperTakes").map { $0 + 1 }
+        return DebugCold(
+            salt: arguments.contains("-PlainPaperCold") ? UUID().uuidString : nil,
+            takes: at.flatMap { arguments.indices.contains($0) ? Double(arguments[$0]) : nil } ?? 0
+        )
+    }())
+
+    static var debugMakesAtPush: Bool { debugCold.withLock { $0.takes > 0 } }
+
+    static func debugForget() {
+        debugCold.withLock { $0 = DebugCold(salt: UUID().uuidString) }
+        shared.withLock { $0 = nil }
+    }
+    #endif
+
     static let logger = Logger(subsystem: "dev.abrahamgonzalez.plainbrowser", category: "frameless")
 
-    /// The paper of `look`, made off the main thread, ahead of the page's own idle work: a
-    /// finger is on the bar or the edge, and lets go in a moment. Nil where there is no Metal.
+    /// The paper of `look`, made off the main thread and ahead of the page's own idle work, at a quiet
+    /// moment too: it lets go in a moment, and a shader's first compile starved for many seconds at a low priority. Nil where there is no Metal.
     static func load(_ look: FrameFoldLook) async -> FrameFoldPaper? {
         await withCheckedContinuation { done in
             DispatchQueue.global(qos: .userInitiated).async {
@@ -153,6 +186,9 @@ nonisolated final class FrameFoldKit: @unchecked Sendable {
                 let paper = kit.flatMap { kit in (try? kit.grain(for: look)).map { FrameFoldPaper(kit: kit, look: look, grain: $0) } }
                 Signposts.signposter.endInterval(Signposts.framelessFoldKit, interval)
                 logger.debug("fold kit: ready \(paper != nil, privacy: .public) in \((CACurrentMediaTime() - begun) * 1000, format: .fixed(precision: 1), privacy: .public) ms")
+                #if DEBUG
+                Thread.sleep(forTimeInterval: max(0, begun + debugCold.withLock { $0.takes } - CACurrentMediaTime()))
+                #endif
                 done.resume(returning: paper)
             }
         }

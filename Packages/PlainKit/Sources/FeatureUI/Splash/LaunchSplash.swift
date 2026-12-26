@@ -40,7 +40,7 @@ nonisolated struct SplashPlan: Sendable, Equatable {
 
     /// - Parameters:
     ///   - firstRun: the intro is under the splash.
-    ///   - reduceMotion: no fold and no taps: the folded mark, then a crossfade.
+    ///   - reduceMotion: no fold and no taps: the folded mark, then a crossfade (on a first run, of the paper alone).
     ///   - spares: Low Power Mode or a hot phone: no imprint, as on the start screen.
     init(firstRun: Bool, reduceMotion: Bool, spares: Bool = false) {
         folds = FixedChoices.splashFolds && !reduceMotion
@@ -661,6 +661,11 @@ public final class LaunchSplash {
         t0 = start
 
         if Motion.prefersCrossfade {
+            // A first run: the intro takes the mark, still, and fades the paper under it.
+            if intro != nil {
+                DispatchQueue.main.asyncAfter(deadline: .now() + max(start - Self.handoverLead - CACurrentMediaTime(), 0)) { [weak self] in self?.handOver() }
+                return
+            }
             view.crossfade(t0: start, duration: Motion.crossfadeDuration) { [weak self] in self?.finish(.crossfade) }
             // The status bar fades to the app's with the picture, not after it (Codex review).
             DispatchQueue.main.asyncAfter(deadline: .now() + max(start - CACurrentMediaTime(), 0)) { [weak self] in

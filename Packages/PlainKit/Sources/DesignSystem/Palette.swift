@@ -32,7 +32,9 @@ public enum Palette {
         /// The ring's shadow on the page under it.
         public static let shadow = UIColor(rgb: 0x0A2133)
         /// The coral fold, crease to free edge.
-        public static let fold: [UIColor] = [UIColor(rgb: 0xFFB096), UIColor(rgb: 0xFF6E5E), UIColor(rgb: 0xEC4A57)]
+        public static let fold: [UIColor] = [UIColor(rgb: 0xFFB096), UIColor(rgb: 0xFF9174), UIColor(rgb: 0xFF6E5E), UIColor(rgb: 0xEC4A57)]
+        /// The fold's contact shadow on the paper, as the icon has it.
+        public static let foldShade = UIColor(rgb: 0x7A2E22)
     }
 
     /// The start screen's quiet dawn: the background warming toward Lagoon at the bottom, behind

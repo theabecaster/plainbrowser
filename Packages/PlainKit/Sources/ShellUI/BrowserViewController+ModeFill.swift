@@ -78,8 +78,15 @@ extension BrowserViewController {
             InkFillView.warm(now: true)
             return nil
         }
+        let parts = windowParts(of: window)
+        // Each picture waits for the render server, 6 ms on the test iPhone: one for all, where nothing is left out.
+        if parts.count == window.subviews.count {
+            guard let whole = window.snapshotView(afterScreenUpdates: false) else { return nil }
+            modeFillUI.fills = true
+            return whole
+        }
         let picture = UIView(frame: window.bounds)
-        for part in windowParts(of: window) where !part.isHidden && part.alpha > 0 {
+        for part in parts where !part.isHidden && part.alpha > 0 {
             guard let copy = part.snapshotView(afterScreenUpdates: false) else { return nil }
             copy.frame = part.frame
             picture.addSubview(copy)

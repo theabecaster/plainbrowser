@@ -994,7 +994,7 @@ final class FramelessTests: XCTestCase {
         }, "the page has the site for its width")
     }
 
-    private func staysThroughAnotherBar(_ app: XCUIApplication, within points: CGFloat = 20, toCompact: @escaping () -> Void, toWide: @escaping () -> Void) throws {
+    private func staysThroughAnotherBar(_ app: XCUIApplication, within points: CGFloat? = nil, toCompact: @escaping () -> Void, toWide: @escaping () -> Void) throws {
         // It stands at a fixed distance under the page's top edge.
         let mark = app.webViews.links["Elsewhere"].firstMatch
         enter(app)
@@ -1009,7 +1009,8 @@ final class FramelessTests: XCTestCase {
             // Under the page's own edge, as with the bars: the Duo's outer screen covers 82 points of the page's top.
             let y = line(before.label, in: app).frame.minY, markAfter = mark.frame.minY
             print("FRAMELESS \(name): \(before.label.prefix(12)) from \(before.y - top) to \(y - window.frame.minY) in \(window.frame.size), the page's edge moved \(markAfter - window.frame.minY - markBefore + top)")
-            XCTAssertEqual(y - markAfter, before.y - markBefore, accuracy: points, "\(name): the same paragraph at the top")
+            // Through a fold `ReadingPlaceTests.testAFoldKeepsTheLineFrameless` measures the line that is held.
+            if let points { XCTAssertEqual(y - markAfter, before.y - markBefore, accuracy: points, "\(name): the same paragraph at the top") }
             XCTAssertEqual(hint.exists, hadHint, "\(name): the hint")
             if hadHint {
                 XCTAssertTrue(window.frame.insetBy(dx: 0, dy: 20).contains(hint.frame), "\(name): \(hint.frame)")
@@ -1024,7 +1025,7 @@ final class FramelessTests: XCTestCase {
                 let y = line(alone.label, in: app).frame.minY
                 print("FRAMELESS \(name)-back: \(alone.label.prefix(12)) from \(alone.y) to \(y)")
                 // Beside a column the paragraph wraps to one line more: the line at the reading edge stays, its first moves.
-                let accuracy = abs(app.webViews.firstMatch.frame.width - width) > 1 ? max(points, 35) : points
+                let accuracy = max(points ?? 20, abs(app.webViews.firstMatch.frame.width - width) > 1 ? 35 : 0)
                 XCTAssertEqual(y, alone.y, accuracy: accuracy, "\(name): the same paragraph with the bars back")
             }
             shot("\(name)-back")

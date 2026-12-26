@@ -16,6 +16,8 @@ public struct FramelessTipRecord: Equatable, Sendable {
 
     /// It was up long enough to be read.
     public mutating func didShow() {
+        // Learned meanwhile, in this window or another.
+        guard !isRetired else { return }
         self = FramelessTipRecord(shows: shows + 1, isRetired: isRetired)
     }
 
@@ -73,6 +75,8 @@ public struct FramelessTipMoment: Equatable, Sendable {
     public var hasWholeBar = true
     /// A finger, a scroll, a resize.
     public var isMoving = false
+    /// A push has hidden the controls, in this window or another: nothing is left to teach.
+    public var isLearned = false
     /// The taught swipe up goes first, waiting or playing.
     public var hasOtherLesson = false
     /// How far the page scrolls, in screens.
@@ -82,7 +86,7 @@ public struct FramelessTipMoment: Equatable, Sendable {
 
     /// Whether it may stand there: the page scrolls far enough to be alone with, and nothing else goes on.
     public var isRight: Bool {
-        mayHide && !isCovered && hasWholeBar && !hasOtherLesson && screensToScroll > FixedChoices.framelessTipPage
+        mayHide && !isCovered && hasWholeBar && !isLearned && !hasOtherLesson && screensToScroll > FixedChoices.framelessTipPage
     }
 
     public var isStill: Bool { isRight && !isMoving }
@@ -94,6 +98,12 @@ public struct FramelessTipWait<Page: Equatable & Sendable>: Sendable {
     private var page: Page?
 
     public init() {}
+
+    /// The still second runs. Until it is over the screen is looked at often.
+    public var isRunning: Bool { since != nil }
+
+    /// Something happened between two looks, a finger's tap: the second starts over.
+    public mutating func interrupt() { since = nil; page = nil }
 
     /// `page`: the page on a still screen; nil while anything goes on.
     public mutating func look(_ page: Page?, at now: ContinuousClock.Instant = .now) -> Bool {

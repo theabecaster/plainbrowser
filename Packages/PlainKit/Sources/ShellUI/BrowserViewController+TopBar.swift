@@ -959,14 +959,15 @@ extension BrowserViewController {
     /// the latch is left as it is.
     private func applyTopBand(_ geometry: TopChromeGeometry, reading: CGFloat, reveal: CGFloat, editing: Bool = false) {
         let top = duo.top
-        top.stripReveal = reveal
+        let holdsStrip = !editing && holdsStripForPush
+        if !holdsStrip { top.stripReveal = reveal }
         // Under Reduce Motion nothing slides with the finger: the band's strip part and the strip
         // follow the bar's resting state, which changes inside the bar's crossfade.
         let driver = Motion.prefersCrossfade && !editing ? min(chromeRestProgress, ChromeRest.pill.progress) : reading
         // Without a strip there is nothing to tuck: the page's scroll view is not asked.
         let pageAlone = duo.strip != nil && isPageAloneUnderExpandedBar
-        var strip = editing ? 0 : top.tuck.update(collapse: driver, reveal: reveal, pageAlone: pageAlone)
-        if Motion.prefersCrossfade, !editing {
+        var strip = editing ? 0 : holdsStrip ? top.stripProgress : top.tuck.update(collapse: driver, reveal: reveal, pageAlone: pageAlone)
+        if Motion.prefersCrossfade, !editing, !holdsStrip {
             // Nothing slides: a latched strip following the page's top is out or tucked, and
             // the change crossfades (the bar's own changes already run inside its crossfade).
             strip = strip >= 0.5 ? 1 : 0
@@ -1063,6 +1064,25 @@ extension BrowserViewController {
             if let well = top.stripWell { Motion.crossfade(well, changes: apply) } else { apply() }
             return
         }
+        springStripOut(from: from)
+    }
+
+    /// A push is over (`holdsStripForPush`): the strip goes to where the page has it by now, out in its own
+    /// spring. Mostly it is there already.
+    func settleStripAfterPush() {
+        let top = duo.top
+        guard duo.strip != nil, !isEditingAddress, !holdsStripForPush, let geometry = duo.topGeometry else { return }
+        let from = top.stripProgress
+        var tuck = top.tuck
+        let place = tuck.update(
+            collapse: min(collapseProgress, ChromeRest.pill.progress), reveal: currentStripReveal(geometry), pageAlone: isPageAloneUnderExpandedBar
+        )
+        guard place < from - 0.001, !Motion.prefersCrossfade else { return redrawTopBand() }
+        springStripOut(from: from)
+    }
+
+    private func springStripOut(from: CGFloat) {
+        let top = duo.top
         // The spring runs the strip's own progress: a release during one already running from
         // where the strip is keeps its velocity.
         let driver = top.stripReleaseDriver
@@ -1262,7 +1282,7 @@ extension BrowserViewController {
     /// reader): the strip follows the pages' tops in and out, frame by frame (transform and alpha
     /// only), whatever the bar's state. Left alone while the search sheet holds the bar.
     func topBarPageDidScroll(_ geometry: TopChromeGeometry) {
-        guard geometry.stripHeight > 0, duo.strip != nil, !isEditingAddress, !sheetUI.isLaidOutOpen else { return }
+        guard geometry.stripHeight > 0, duo.strip != nil, !isEditingAddress, !sheetUI.isLaidOutOpen, !holdsStripForPush else { return }
         let reveal = currentStripReveal(geometry)
         guard abs(reveal - duo.top.stripReveal) > 0.001 else { return }
         applyTopBand(geometry, reading: min(collapseProgress, ChromeRest.pill.progress), reveal: reveal)

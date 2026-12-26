@@ -2362,8 +2362,10 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         case .reveal:
             revealChrome(offset <= top ? .pageTop : offset >= pageEnd(scrollView) ? .pageEnd : .scrollUp)
         }
-        if offset != last?.offsetY { framelessPageScrolled() }
-        framelessTipScrolled()
+        if offset != last?.offsetY {
+            framelessPageScrolled()
+            framelessTipScrolled()
+        }
     }
 
     /// Ends hold `generation` of `scrollView`'s page at its top (`PageScrollMark.holdsTop`) after

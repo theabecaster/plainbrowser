@@ -252,7 +252,7 @@ On a phone the surface hides the bar (§3): none of this applies there.
 | Pull to refresh | off | on a loaded or loading page; off on failed and crashed pages (their Try Again / Reload owns it) and in the reader | Off | Nothing to reload on Start; a second reload control next to Try Again is noise. The reloaded page comes back at its top, where the pull started (`Tab.reloadAtTop`). |
 | Bar swipe sideways | to neighbours in `list` | to neighbours in `list` | Rubber-band with no neighbour | The same gesture as on a page. An empty neighbour slides in as its start screen (its picture), and leaving an empty tab keeps it. |
 | New Tab card past the last tab | when the tab is last in `list` | when the tab is last in `list` | Not offered | New Tab always adds a tab, past an empty one too (until 2026-11-29: from a page only). It commits only while armed (80 pt, `threshold` haptic; a tick if pulled back under 70 pt) and only when the finger lets go: a touch the system cancels springs back. |
-| Collapsed pill | n/a | taps only | | It sits in the home-indicator zone. |
+| Collapsed pill | n/a | taps, and the push off its edge ("Frameless") | | It sits in the home-indicator zone. |
 
 ### New Tab: where it lands, and what closing its field does
 
@@ -329,7 +329,7 @@ docs/research/scroll-chrome.md). `ChromeCollapse` and `ControlRules.chromeMayHid
 | State | On screen | Page inset (`obscuredContentInsets.bottom`) | Gets there | Leaves |
 |---|---|---|---|---|
 | Expanded | the phone bar's one row: the pill between its capsules (Duo: pill; the system's vertical bar keeps its buttons) | the expanded chrome | the top, a reveal (below) | scrolling down: 1:1 into the pill over 56 pt |
-| Pill | the small pill in the home-indicator zone, taps only | the pill | scrolling down 56 pt; a release snaps to the nearer state, or follows a clear flick | a tap or scrolling up: 1:1 back out; reading on: hidden |
+| Pill | the small pill in the home-indicator zone: taps, and the push off its edge ("Frameless") | the pill | scrolling down 56 pt; a release snaps to the nearer state, or follows a clear flick | a tap or scrolling up: 1:1 back out; reading on: hidden |
 | Hidden | nothing; the home-indicator strip under the focused pane takes taps | the strip only (the home indicator, at least 16 pt) | 120 pt more reading past the pill (one drag, several, or a coast), or a flick whose coast will carry that far, in one motion | any reveal |
 
 **Reveal** (back to Expanded, whole): an upward drag of 24 pt (or 8 pt at 0.3 pt/ms), an upward

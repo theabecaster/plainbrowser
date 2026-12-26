@@ -22,6 +22,9 @@ import Testing
         pushed.pushed()
         pushed.save(to: defaults)
         #expect(FramelessTipRecord.load(from: defaults).isRetired)
+        // One that is still up in another window counts no more.
+        pushed.didShow()
+        #expect(pushed.shows == 0)
     }
 
     @Test func onceInALaunchUnlessNobodyCouldReadIt() {
@@ -29,26 +32,29 @@ import Testing
         var launch = FramelessTipLaunch()
         launch.begin()
         #expect(!launch.mayShow, "one window at a time")
-        #expect(launch.ended(after: read) && !launch.mayShow)
+        var counts = launch.ended(after: read)
+        #expect(counts && !launch.mayShow)
 
         launch = FramelessTipLaunch()
         for _ in 1...FixedChoices.framelessTipTries {
             #expect(launch.mayShow)
             launch.begin()
-            #expect(!launch.ended(after: read - 0.1), "too short to count")
+            counts = launch.ended(after: read - 0.1)
+            #expect(!counts, "too short to count")
         }
         #expect(!launch.mayShow)
 
         launch = FramelessTipLaunch()
         launch.begin()
         launch.closed()
-        #expect(!launch.ended(after: 0.5) && !launch.mayShow, "its × is an answer, however quick")
+        counts = launch.ended(after: 0.5)
+        #expect(!counts && !launch.mayShow, "its × is an answer, however quick")
     }
 
     @Test func itComesToAStillScreenOnly() {
         #expect(FramelessTipMoment().isStill)
         let changes: [(inout FramelessTipMoment) -> Void] = [
-            { $0.mayHide = false }, { $0.isCovered = true }, { $0.hasWholeBar = false }, { $0.hasOtherLesson = true }, { $0.screensToScroll = 0.5 },
+            { $0.mayHide = false }, { $0.isCovered = true }, { $0.hasWholeBar = false }, { $0.hasOtherLesson = true }, { $0.isLearned = true }, { $0.screensToScroll = 0.5 },
         ]
         for change in changes {
             var moment = FramelessTipMoment()
@@ -63,11 +69,29 @@ import Testing
     @Test func theRestStartsOverWithEveryChange() {
         var wait = FramelessTipWait<Int>()
         let start = ContinuousClock.now
-        func look(_ page: Int?, _ seconds: Double) -> Bool { wait.look(page, at: start + .seconds(seconds)) }
-        #expect(!look(1, 0) && !look(1, 0.9))
-        #expect(!look(nil, 1), "something moved")
-        #expect(!look(1, 1.1) && !look(2, 2), "another page")
-        #expect(!look(2, 2.9) && look(2, 3))
+        let looks: [(Int?, Double, Bool)] = [
+            (1, 0, false), (1, 0.9, false),
+            // Something moved, then another page.
+            (nil, 1, false), (1, 1.1, false), (2, 2, false), (2, 2.9, false), (2, 3, true),
+        ]
+        for (page, seconds, comes) in looks {
+            let came = wait.look(page, at: start + .seconds(seconds))
+            #expect(came == comes, "at \(seconds) s")
+        }
+    }
+
+    /// A tap between two looks leaves both of them still: it says so itself.
+    @Test func aTapBetweenTwoLooksStartsTheRestOver() {
+        var wait = FramelessTipWait<Int>()
+        let start = ContinuousClock.now
+        _ = wait.look(1, at: start)
+        #expect(wait.isRunning)
+        wait.interrupt()
+        #expect(!wait.isRunning)
+        var came = wait.look(1, at: start + .seconds(2.5))
+        #expect(!came)
+        came = wait.look(1, at: start + .seconds(3.5))
+        #expect(came)
     }
 
     /// From rest to rest, twice as far as it goes, and never a jump on the way.

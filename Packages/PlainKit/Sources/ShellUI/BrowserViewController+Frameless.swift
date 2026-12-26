@@ -420,7 +420,7 @@ extension BrowserViewController {
         if returnsBar, !push.onTop || !chromeOnTop || isPageAtAnEnd {
             returnBarFromPush(to: isPageAtAnEnd ? .expanded : push.rest)
         }
-        guard duo.top.away > 0 else { return }
+        guard duo.top.away > 0 else { return settleStripAfterPush() }
         ui.pushReturn.jump(to: duo.top.away)
         ui.pushReturn.animate(to: 0, in: view, onFrame: { [weak self] away in
             guard let self, !framelessUI.ownsChrome else { return }
@@ -430,7 +430,14 @@ extension BrowserViewController {
             guard let self, !framelessUI.ownsChrome else { return }
             duo.top.away = 0
             applyCollapse(collapseProgress)
+            settleStripAfterPush()
         })
+    }
+
+    /// The tab strip stands still while a push has the bar and until it is back at its edge, or gone, whatever
+    /// the page does meanwhile: a coast to its top would grow the band under the finger.
+    var holdsStripForPush: Bool {
+        framelessUI.push != nil || duo.top.away > 0 && (framelessUI.phase == .off || framelessUI.phase == .entering)
     }
 
     // MARK: Aside
@@ -500,6 +507,7 @@ extension BrowserViewController {
     /// A finger came down in this window. On the bars, or the sidebar: the person uses them, and they stay, and what
     /// they are told about them goes.
     func framelessWindowTouched(_ touch: UITouch) {
+        interruptFramelessTip()
         guard framelessUI.isPaused || framelessUI.tip.since != nil, !isUnderPresentation, let touched = touch.view,
               touched.isDescendant(of: view) && !touched.isDescendant(of: webContainer)
                 || usesVerticalBar && verticalBarGround.bounds.contains(touch.location(in: verticalBarGround)) else { return }

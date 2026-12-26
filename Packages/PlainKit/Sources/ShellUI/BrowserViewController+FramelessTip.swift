@@ -18,19 +18,29 @@ enum FramelessTip {
         return arguments.contains("-PlainFramelessTip") || !arguments.contains { $0.hasPrefix("-Plain") }
     }()
 
-    /// Read once a launch, then kept here as it changes.
-    private static var record = FramelessTipRecord.load(from: TestIsolation.defaults)
+    /// Read once a launch, never before its first frame, then kept here as it changes.
+    private(set) static var loadedRecord: FramelessTipRecord?
+    private static var record: FramelessTipRecord {
+        if let loadedRecord { return loadedRecord }
+        let record = FramelessTipRecord.load(from: TestIsolation.defaults)
+        loadedRecord = record
+        return record
+    }
 
     static var mayShow: Bool { isEnabled && launch.mayShow && !record.isRetired }
+    /// Not `mayShow`: that is false for the one that is up.
+    static var isLearned: Bool { record.isRetired }
 
     fileprivate static func change(_ change: (inout FramelessTipRecord) -> Void) {
-        let before = record
-        change(&record)
-        if record != before { record.save(to: TestIsolation.defaults) }
+        var changed = record
+        change(&changed)
+        guard changed != record else { return }
+        loadedRecord = changed
+        changed.save(to: TestIsolation.defaults)
     }
 }
 
-private nonisolated struct FramelessTipPage: Equatable, Sendable {
+nonisolated struct FramelessTipPage: Equatable, Sendable {
     let tab: TabID
     let navigation: Int
 }
@@ -41,6 +51,8 @@ struct FramelessTipState {
     fileprivate(set) var since: ContinuousClock.Instant?
     /// The screen is being watched for its moment, or for the end of it.
     fileprivate(set) var watch: Task<Void, Never>?
+    /// How long the screen has been still. Whatever moves it starts it over.
+    fileprivate var wait = FramelessTipWait<FramelessTipPage>()
     fileprivate var dips = 0
 }
 
@@ -55,9 +67,11 @@ extension BrowserViewController {
     /// The whole bar is here, on a page that may be alone: once both have been still for a moment the lesson comes.
     /// Called at every such change; it costs nothing once the lesson is done.
     func awaitFramelessTip() {
-        guard FramelessTip.mayShow, framelessUI.tip.watch == nil, framelessUI.tip.since == nil, mayAwaitFramelessTip else { return }
+        // The record is read last: before the first frame there is no window in front.
+        guard framelessUI.tip.watch == nil, framelessUI.tip.since == nil, mayAwaitFramelessTip, FramelessTip.mayShow else { return }
+        framelessUI.tip.wait.interrupt()
         framelessUI.tip.watch = Task { [weak self] in
-            var wait = FramelessTipWait<FramelessTipPage>(), looks = 0
+            var looks = 0
             while let self, FramelessTip.mayShow, mayAwaitFramelessTip, let tab = currentTab {
                 let page = FramelessTipPage(tab: tab.id, navigation: tab.navigationCount), isStill = framelessTipMoment.isStill && isToastPlaceFree
                 // A page that was there before anybody looked never said that it has drawn something.
@@ -65,12 +79,13 @@ extension BrowserViewController {
                     if await session.pool.firstPaint(in: tab, contentfulOnly: true), tab === currentTab, page.navigation == tab.navigationCount {
                         noteFramelessPageDrawn()
                     }
-                } else if wait.look(isStill ? page : nil) {
+                } else if framelessUI.tip.wait.look(isStill ? page : nil) {
                     return showFramelessTip()
                 }
                 looks += 1
-                // A page nobody scrolls or leaves for long is asked less.
-                try? await Task.sleep(for: .seconds(looks < 80 ? FixedChoices.framelessTipLook : FixedChoices.framelessTipLook * 10))
+                // A page whose moment does not come is asked less, but for the still second itself.
+                let isOften = looks < 80 || framelessUI.tip.wait.isRunning
+                try? await Task.sleep(for: .seconds(isOften ? FixedChoices.framelessTipLook : FixedChoices.framelessTipLook * 10))
             }
             self?.framelessUI.tip.watch = nil
         }
@@ -89,6 +104,7 @@ extension BrowserViewController {
         moment.hasWholeBar = chromeRest == .expanded && collapseProgress == 0 && !isChromeSnapping && isBarFree
         moment.isMoving = screenTouches.isDown || duo.isResizing || tabsUI.swipe.isActive || tabsUI.swipe.isSwitchingTabs
             || pageScrollView.map { $0.isMovedByReader || $0.isZooming } ?? true
+        moment.isLearned = FramelessTip.isLearned
         moment.hasOtherLesson = switcherHint.isPendingOrPlaying
         moment.screensToScroll = pageScrollView.map { Double(($0.contentSize.height - $0.bounds.height) / max(1, $0.bounds.height)) } ?? 0
         return moment
@@ -121,10 +137,12 @@ extension BrowserViewController {
 
     /// Its time is over, something else took its place, or what it speaks of is gone or in use.
     func endFramelessTip() {
+        interruptFramelessTip()
         guard let since = framelessUI.tip.since else { return }
         framelessUI.tip.since = nil
         framelessUI.tip.watch?.cancel()
         framelessUI.tip.watch = nil
+        stopFramelessDip()
         if FramelessTip.launch.ended(after: since.duration(to: .now) / .seconds(1)) {
             FramelessTip.change { $0.didShow() }
             TestIsolation.note("framelessTipCounted")
@@ -133,8 +151,12 @@ extension BrowserViewController {
         awaitFramelessTip()
     }
 
+    /// A finger came down, or something else moved: the still second starts over.
+    func interruptFramelessTip() { framelessUI.tip.wait.interrupt() }
+
     /// The page moves under it: after its time to be read it goes, and at once if the bar goes.
     func framelessTipScrolled() {
+        interruptFramelessTip()
         guard let since = framelessUI.tip.since else { return }
         if collapseProgress > 0 || since.duration(to: .now) >= .seconds(FixedChoices.framelessTipRead) { endFramelessTip() }
     }

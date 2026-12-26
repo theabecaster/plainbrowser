@@ -591,7 +591,7 @@ final class FramelessTests: XCTestCase {
     /// A question that names no site, with the bars here for a field and Find over them: the address is there.
     func testAQuestionHasItsAddressAlsoWithFindOpen() throws {
         let app = try launch(
-            "/frameless-asks-late", heading: "Frameless Page", ["-PlainTopWalk", "wait,wait,find", "-PlainTopWalkStep", "6"]
+            "/frameless-asks-late", heading: "Frameless Page", ["-PlainTopWalk", "wait,wait,find", "-PlainTopWalkStep", "5"]
         )
         try XCTSkipIf(isBarOnTop(app), "under a top bar Find is a pane beside the page")
         enter(app)
@@ -628,8 +628,14 @@ final class FramelessTests: XCTestCase {
                 app.submit(server.address(path))
                 XCTAssertTrue(app.webViews.staticTexts["Frameless Page"].waitFor(timeout: 10))
                 pause(1)
+                // In at its top: further down it keeps every drag to itself, so none would bring the bar.
+                push(app, reach(app))
+                XCTAssertTrue(waitUntil(timeout: 3) { !self.barShows(app) })
+                pause(1)
+                app.webViews.firstMatch.swipeUp(velocity: .fast)
+            } else {
+                enter(app)
             }
-            enter(app)
             pause(1)
             tapEdge(app)
             XCTAssertTrue(waitUntil(timeout: 2) { self.barShows(app) }, "\(path): one tap brings the bar back")

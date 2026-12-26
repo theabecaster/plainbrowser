@@ -1,7 +1,9 @@
 # Frameless mode: how others hide everything, and how people get back (2026-12-24)
 
-The feature: a floating icon appears at the right moment, a tap hides everything that is not the
-website, an edge gesture brings the interface back, and a one-time hint teaches the way back.
+The feature: a push of the address off its edge (or More's Hide Controls) hides everything that is
+not the website, a tap on the bottom edge brings the interface back, and a hint teaches the way back.
+This research was made for an earlier form of the way in, a floating icon that came at the right
+moment; the push took its place on 2026-12-25 (docs/decisions.md). What it says of the icon is history.
 
 Each claim is marked:
 

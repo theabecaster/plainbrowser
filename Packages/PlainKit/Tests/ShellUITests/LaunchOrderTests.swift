@@ -70,8 +70,11 @@ import UIKit
             window.rootViewController = nil
         }
         browser.awaitFramelessTip()
+        #expect(FramelessTip.loadedRecord == nil, "its record is not read either")
         #expect(browser.framelessUI.tip.watch == nil && browser.tabsUI.toast.isFree)
         #expect(browser.duo.top.toastUnderBar == nil && browser.pill.layer.animationKeys()?.isEmpty != false)
+        _ = FramelessTip.mayShow
+        #expect(FramelessTip.loadedRecord != nil, "asked for here it is read: the check above means something")
     }
 
     /// An opening that focuses the field shows its options whole on that very frame; the ones it

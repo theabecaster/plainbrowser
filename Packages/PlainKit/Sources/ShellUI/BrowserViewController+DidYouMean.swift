@@ -200,6 +200,7 @@ extension BrowserViewController {
             suggestions: page.suggestions.map { .init(host: $0.host() ?? $0.absoluteString, url: $0) },
             query: page.typed.text
         )
+        view.setPrivate(tab.isPrivate)
         view.show(content, animated: true)
         if !isShowingReader { webContainer.bringSubviewToFront(view) }
         return true

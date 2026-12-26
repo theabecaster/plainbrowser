@@ -233,6 +233,15 @@ final class AddressPill: UIView {
     var shrinksPlaceholder = false {
         didSet { if shrinksPlaceholder != oldValue { setNeedsLayout() } }
     }
+    /// In a top bar a private page keeps its Not Secure symbol however narrow the pill: the small
+    /// capsule draws the pill's text (`hostDrawing`), and a scroll never hides the warning.
+    var keepsWarning = false {
+        didSet {
+            guard keepsWarning != oldValue else { return }
+            privateFit = nil
+            setNeedsLayout()
+        }
+    }
     /// The reader is open over the page, or the page is translated (`setMode`).
     private var isReader = false
     private var isTranslated = false
@@ -329,6 +338,11 @@ final class AddressPill: UIView {
         hostLabel.adjustsFontForContentSizeCategory = true
         hostLabel.textAlignment = .center
         hostLabel.onDrawingChange = { [weak self] in self?.hostDrawingChanged() }
+        hostLabel.onLayout = { [weak self] in
+            // The phone bar's widening glass moves the label every frame; there is no top band then.
+            guard let self, collapseOutset == 0 else { return }
+            onHostLayout()
+        }
         // Drawn at its size, never stretched to a frame on its way somewhere: a pill that
         // narrows inside a spring (the side pane opening) moved a label whose text was already
         // drawn for the new width, and the default `.redraw` scaled that drawing with the frame.
@@ -1354,7 +1368,8 @@ final class AddressPill: UIView {
         // symbol gives its room to the host, which says where the user is. Not Secure stays in
         // the page sheet's address row; a pill that is not private
         // never drops it (docs/decisions.md, "The SE's phone bar"; the lead's call, 2026-12-07).
-        if result.kept < floor, keep > 0, privateLeadIsNotSecure, let host = privateHostOnly {
+        // Nor does one in a top bar (`keepsWarning`).
+        if !keepsWarning, result.kept < floor, keep > 0, privateLeadIsNotSecure, let host = privateHostOnly {
             let bare = fitted(host, keep: 0, word: false)
             if bare.kept > result.kept { result = bare }
         }
@@ -2710,13 +2725,34 @@ final class AddressPill: UIView {
         updateAccessibilityElements()
     }
 
+    /// The address as the resting label draws it: the top band draws the same, so the two never
+    /// say or fit it differently (`TopBand.show`).
+    struct HostDrawing: Equatable {
+        let text: NSAttributedString
+        let hostLength: Int?
+        let font: UIFont?
+        let color: UIColor?
+        let lineBreakMode: NSLineBreakMode
+        let size: CGSize
+    }
+    /// Nil without a page: the placeholder is no address.
+    var hostDrawing: HostDrawing? {
+        guard url != nil, let text = hostLabel.attributedText else { return nil }
+        return HostDrawing(
+            text: text, hostLength: hostLabel.hostLength, font: hostLabel.font, color: hostLabel.textColor,
+            lineBreakMode: hostLabel.lineBreakMode, size: hostLabel.bounds.size
+        )
+    }
+    /// The resting label laid out or moved: its place, its text, its host or its room may be new (`hostDrawing`). Never
+    /// called by the collapse's own frames, which move the pill by transform.
+    var onHostLayout: () -> Void = {}
+
     /// The host text's center from the pill's center, untransformed (it shifts off center when
-    /// Page Appearance or Reload takes room), and its font size: the top band's host matches both
-    /// at the handoff (`TopBand.apply`).
-    var hostTextPlacement: (offset: CGPoint, fontSize: CGFloat) {
+    /// Page Appearance or Reload takes room): the top band's host starts from it (`TopBand.apply`).
+    var hostTextOffset: CGPoint {
         // In the pill's own coordinates: the glass is inset from it on the skinny bar.
         let center = hostLabel.superview.map { convert(hostLabel.center, from: $0) } ?? hostLabel.center
-        return (CGPoint(x: center.x - bounds.midX, y: center.y - bounds.midY), hostLabel.font?.pointSize ?? 0)
+        return CGPoint(x: center.x - bounds.midX, y: center.y - bounds.midY)
     }
 
     /// The bar's collapse (0 at rest, 1 the compact pill): the glyph fades out over the first
@@ -3269,6 +3305,13 @@ final class HostLabel: UILabel {
     /// Called when what the label draws changes (its text, font or host): the pill's small-pill
     /// drawing follows it (`AddressPill.hostDrawingChanged`).
     var onDrawingChange: (() -> Void)?
+    /// Called at each layout of the label (a new text, host or width all ask for one), and when it moves.
+    var onLayout: (() -> Void)?
+
+    override var center: CGPoint {
+        didSet { if center != oldValue { onLayout?() } }
+    }
+
     /// Called when a trait changed the line's pixels: a label never shown itself (the small
     /// pill's shared line, copied into `HostReveal`) has its copy made again through it.
     var onTraitRedraw: (() -> Void)?
@@ -3697,6 +3740,7 @@ final class HostLabel: UILabel {
             laidOutSize = bounds.size
             if hostLength != nil { setNeedsDisplay() }
         }
+        onLayout?()
     }
 
     #if DEBUG

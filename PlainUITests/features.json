@@ -153,6 +153,7 @@
         "StickyHeaderTests",
         "LargeContentViewerTests",
         "BarScrollMotionTests",
+        "TopBandHostCaptureTests",
         "FramelessTests",
         "NoticesTests/testRemovalToastShowsAboveTheKeyboardUnderATopBar"
       ]

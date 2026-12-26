@@ -543,7 +543,7 @@ struct TopBarPairsTests {
     }
 
     /// A browser at rest (no field open) with every button of the row showing.
-    private static func host(
+    static func host(
         _ size: CGSize, corner: CGRect?, wide: Bool = true, direction: UISemanticContentAttribute = .unspecified
     ) throws -> (BrowserViewController, UIWindow) {
         let (browser, window) = try unloaded(corner: corner)
@@ -570,7 +570,7 @@ struct TopBarPairsTests {
         return (browser, window)
     }
 
-    private static func tearDown(_ browser: BrowserViewController, in window: UIWindow) {
+    static func tearDown(_ browser: BrowserViewController, in window: UIWindow) {
         if browser.sidePaneUI.isRequested { browser.closeSidePane(animated: false, cause: .user) }
         BrowserViewController.debugStatusCorner = nil
         browser.sheetUI.driver.stop()

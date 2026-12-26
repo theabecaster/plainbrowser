@@ -145,7 +145,13 @@ import UIKit
         window.layoutIfNeeded()
         CATransaction.flush()
         #expect(starts == (toPrivate ? 1 : 0))
-        try await Self.wait { ink.veilForTests > 0.99 } // whole ink
+        // A pour's is whole ink; a drain's picture dims and stays so, however long the screen takes.
+        try await Self.wait { ink.veilForTests > (toPrivate ? 0.99 : 0.49) }
+        if !toPrivate {
+            let dimmed = CACurrentMediaTime()
+            try await Self.wait { CACurrentMediaTime() - dimmed > 0.2 }
+            #expect(ink.veilForTests < 0.51, "never a black screen that waits")
+        }
         let start = ink.start, share = ink.shareOnScreen
         if !toPrivate { #expect(try #require(ink.time(passing: 100)) > CACurrentMediaTime() + 10, "its surface stands") }
         ink.screenIsReady()
@@ -175,12 +181,23 @@ import UIKit
         defer { window.isHidden = true }
         let ink = try #require(InkFillView(frame: window.bounds, toPrivate: false, scale: 3, mirrored: false))
         window.addSubview(ink)
-        var veils: [Float] = []
-        ink.play(toPrivate: false, picture: UIView(), started: { [weak ink] in veils.append(ink?.veilForTests ?? 0) }, finished: {})
+        var starts = 0
+        let picture = UIView()
+        ink.play(toPrivate: false, picture: picture, started: { starts += 1 }, finished: {})
         window.layoutIfNeeded()
-        #expect(veils.isEmpty, "its surface stands")
-        try await Self.wait { !veils.isEmpty }
-        #expect(veils.count == 1 && veils[0] > 0.99)
+        CATransaction.flush()
+        // All of it is in this one commit: nothing after it waits for the main thread.
+        #expect(starts == 1 && ink.start > CACurrentMediaTime() + 0.04, "its surface stands")
+        let band = try #require(ink.rendererForTests).layer
+        let clip = try #require(picture.superview).layer
+        var seen: [(top: CGFloat, veil: Float, band: Float)] = []
+        try await Self.wait {
+            seen.append((clip.presentation()?.position.y ?? 0, ink.veilForTests, band.presentation()?.opacity ?? 1))
+            return CACurrentMediaTime() > ink.start + 0.05
+        }
+        #expect(seen.allSatisfy { $0.band == 0 || $0.veil > 0.95 }, "\(seen)")
+        #expect(seen.allSatisfy { $0.band > 0 || $0.top <= 0 }, "the picture reaches the window's top until the band is there: \(seen)")
+        #expect(seen.contains { $0.band == 0 } && seen.last?.band == 1 && (seen.last?.veil ?? 0) > 0.99)
         try await Self.wait { ink.superview == nil }
     }
 

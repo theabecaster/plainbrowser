@@ -1025,7 +1025,7 @@ Test iPhone (iPhone 14 Pro), Release, without `xcodebuild`: the app made each ch
   surface of a drain now starts 144 ms after the tap over a page (118 before) and 174 ms in the switcher (85), and
   is out of the window at 554 and 582 ms; the picture darkens from the commit on, at 80 and 39 ms. Pours start as
   before, at 68 and 85 ms.
-- **How long Leave Private holds the main thread** (simulators on test Mac 1, full speed, no recorder, load 5 to 25;
+- **How long Leave Private holds the main thread** (simulators on test Mac 1, full speed, no recorder, load 5 to 38;
   six times from the private start screen on each; the first hold after the tap, ms, median and range), the ink with
   the dimming drain (`4ab3dbaa0`) against the last build before the ink (`22c753a0f`):
 

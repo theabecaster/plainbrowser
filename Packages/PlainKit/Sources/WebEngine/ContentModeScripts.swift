@@ -143,8 +143,8 @@ nonisolated enum ContentModeScripts {
     /// with; where a picture fills the top of the page, the part of the picture at the edge. The
     /// page scrolls in the frame of the new layout and before each frame after it is drawn, until
     /// 0.25 s after the last resize, so the page draws no frame with the line elsewhere and WebKit's
-    /// own later move is answered in the frame it comes in. A touch, a wheel, a key or the page's own scroll
-    /// for its new size ends it at once.
+    /// own later move is answered in the frame it comes in. Never past 1.5 s after the
+    /// last new width. A touch, a wheel, a key or the page's own scroll for its new size ends it at once.
     /// Left alone: a page at its top, zoomed in, being typed in, that snaps its own scrolling, or
     /// that will not go where it is put. A change that starts where the last one left the page
     /// keeps the last one's letter, so there and back ends where the reading was.
@@ -214,7 +214,7 @@ nonisolated enum ContentModeScripts {
           if (line) {
             const hold = { line, leftAt: scrollY, width: innerWidth };
             const inputs = ['touchstart', 'wheel', 'pointerdown', 'keydown'];
-            let until = 0, drawing = false, stopped = false, moves = 0;
+            let until = 0, limit = 0, wide = innerWidth, drawing = false, stopped = false, moves = 0;
             const put = () => {
               const top = lineTop(line);
               // Gone, or something else keeps moving the page: it is theirs.
@@ -228,14 +228,24 @@ nonisolated enum ContentModeScripts {
               hold.leftAt = scrollY;
               hold.width = innerWidth;
             };
+            const renew = () => {
+              const now = performance.now();
+              // The hard end: only a width that is still changing (a divider, a window) moves it.
+              if (!limit || innerWidth !== wide) { wide = innerWidth; limit = now + 1500; }
+              until = Math.min(now + 250, limit);
+              moves = 0;
+            };
             const draw = () => {
               if (stopped) return;
+              // A new width can reach a frame before its resize event; a frame can come late.
+              if (innerWidth !== wide) renew();
+              if (performance.now() >= limit) return hold.stop();
               put();
               if (!stopped && performance.now() < until) requestAnimationFrame(draw); else hold.stop();
             };
             const resized = () => {
-              until = performance.now() + 250;
-              moves = 0;
+              renew();
+              if (performance.now() >= limit) return hold.stop();
               put();
               if (!drawing && !stopped) { drawing = true; requestAnimationFrame(draw); }
             };
@@ -243,7 +253,10 @@ nonisolated enum ContentModeScripts {
             const answered = () => { if (Math.abs(scrollY - hold.leftAt) >= 1) hold.stop(); };
             // The new layout can be drawn a frame before the resize event comes, longer while the app
             // is busy with the fold: the observer answers in the frame of the layout itself.
-            const watch = new ResizeObserver(() => { if (drawing || innerWidth !== hold.width) resized(); });
+            // A new height alone corrects the line and renews nothing: a page may grow for ever.
+            const watch = new ResizeObserver(() => {
+              if (innerWidth !== wide) resized(); else if (drawing && performance.now() < limit) put();
+            });
             // Long enough for a divider dragged before the page gets its new width.
             const waited = setTimeout(() => { if (!drawing) hold.stop(); }, 10000);
             hold.stop = () => {

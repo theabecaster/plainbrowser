@@ -141,6 +141,44 @@ struct LineHoldTests {
         #expect(try await harness.evaluate("scrollY", in: tab) as? Double == 700)
     }
 
+    /// A page that keeps growing (a feed, an answer being written) and follows its own end does not
+    /// renew the hold: it is over within its limit, and the page's own scroll stands from then on.
+    @Test func aPageThatKeepsGrowingEndsTheHold() async throws {
+        let (harness, tab, _) = try await open("/text", scrolledTo: 3210)
+        defer { harness.cleanUp() }
+        // `overruled`: when, after the new size, the page last found itself moved from where it went.
+        _ = try await harness.evaluate("""
+            window.overruled = 0; window.ticks = 0; window.grown = false;
+            addEventListener('resize', () => {
+              const began = performance.now();
+              let went = null;
+              const timer = setInterval(() => {
+                const now = performance.now() - began;
+                if (went !== null && Math.abs(scrollY - went) > 1) window.overruled = now;
+                if (now > 4000) { clearInterval(timer); window.grown = true; return; }
+                document.querySelector('main').insertAdjacentHTML('beforeend', '<p>One more line.</p>');
+                scrollTo(0, document.documentElement.scrollHeight);
+                went = scrollY;
+                window.ticks += 1;
+              }, 50);
+            }, { once: true }); 1
+            """, in: tab)
+        harness.pool.panesWillChange()
+        harness.container.frame.size = Self.inner
+        harness.container.layoutIfNeeded()
+        harness.pool.panesDidChange()
+        try await waitUntilAsync("the page done growing") {
+            try await harness.evaluate("grown", in: tab) as? Bool == true
+        }
+        let overruled = try #require(try await harness.evaluate("overruled", in: tab) as? Double)
+        let ticks = try #require(try await harness.evaluate("ticks", in: tab) as? Int)
+        report("growing page: last overruled \(Int(overruled)) ms after the resize, \(ticks) ticks")
+        #expect(ticks > 5)
+        #expect(overruled < 2000, "the hold still moved the page \(overruled) ms after the resize")
+        let left = try await harness.evaluate("document.documentElement.scrollHeight - innerHeight - scrollY", in: tab) as? Double
+        #expect(abs(try #require(left)) <= 2, "the page ends where it scrolled itself")
+    }
+
     /// A page that replaces its text in one change is held again in the next.
     @Test func aLineThatIsGoneIsNotLookedForAgain() async throws {
         let (harness, tab, _) = try await open("/text", scrolledTo: 3210)

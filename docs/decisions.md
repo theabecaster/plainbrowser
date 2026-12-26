@@ -21668,6 +21668,7 @@ default-browser offer when Plain is the default".
 - **The fix.** `ContentModeScripts.place` already runs before a fold's first new layout. It now also
   remembers the letter the first whole line starts with (or the part of the picture at the edge), and
   the page scrolls by the difference in the frame of each new layout, until 0.25 s after the last one.
+  Only a resize renews it, never a page that grows, and it ends 1.5 s after the last new width at most.
 - **Measured** on the simulator, how far the line at the top moved, in points, over long text, pictures,
   columns, near the top and near the end:
 

@@ -267,6 +267,32 @@ final class FramelessTests: XCTestCase {
         XCTAssertTrue(waitUntil(timeout: 3) { !self.barShows(app) })
     }
 
+    /// The words of the lesson and the hint about the way back share one place. A push as the lesson has just come, and
+    /// one with its words read and still up, both bring the hint.
+    func testAPushUnderTheLessonsWordsBringsTheHint() throws {
+        for isRead in [false, true] {
+            let app = try launch("/frameless", heading: "Frameless Page", ["-PlainFramelessTip"])
+            let words = app.staticTexts["Push the address bar \(isBarOnTop(app) ? "up" : "down") to hide controls"].firstMatch
+            let hint = app.staticTexts["Tap the bottom edge to show controls"].firstMatch
+            // Asked for before: the first push comes right after the words.
+            let distance = reach(app)
+            XCTAssertTrue(app.waitForNote("framelessTip", after: 0, timeout: 6))
+            if isRead {
+                pause(2.5)
+                XCTAssertTrue(words.exists, "the words are still up")
+            }
+            push(app, distance)
+            XCTAssertTrue(app.waitForNote("framelessHint", after: 0, timeout: 3), "the hint comes, read: \(isRead)")
+            XCTAssertEqual((app.noted("framelessTipCounted") ?? 0) > 0, isRead, "pushed before the words could be read, or after")
+            XCTAssertTrue(hint.waitFor(timeout: 1) && hint.isHittable, "and is on screen")
+            XCTAssertFalse(words.exists)
+            XCTAssertTrue(app.waitForNote("framelessHintRead", after: 0, timeout: 4), "for its time")
+            XCTAssertTrue(hint.exists)
+            shot("hint-after-tip-\(isRead ? "read" : "early")")
+            app.terminate()
+        }
+    }
+
     /// Its × ends it for this launch, however quick; a scroll that takes the bar away ends it too, and then it comes again.
     func testTheTipGoesWithItsCloseAndWithTheBar() throws {
         let app = try launch("/long", heading: "Long Read", ["-PlainFramelessTip"])

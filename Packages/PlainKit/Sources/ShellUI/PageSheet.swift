@@ -101,7 +101,7 @@ final class PageSheetController: UIViewController {
     }
     private weak var copyButton: UIButton?
 
-    /// Opened over a private page: the sheet is Pine, drawn dark, as the page's chrome is.
+    /// Opened over a private page: the sheet is Coal, drawn dark, as the page's chrome is.
     let isPrivate: Bool
 
     init(isPrivate: Bool = false, build: @escaping () -> PageSheetModel) {

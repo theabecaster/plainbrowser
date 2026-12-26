@@ -56,7 +56,7 @@ public final class FrameFoldView: UIView, PaperFigure {
     public func prepare(private isPrivate: Bool) {
         guard Motion.playsPaper else { return }
         let look = FrameFoldLook(
-            sheet: isPrivate ? .pine : traitCollection.userInterfaceStyle == .dark ? .night : .day,
+            sheet: isPrivate ? .coal : traitCollection.userInterfaceStyle == .dark ? .night : .day,
             isFlat: traitCollection.accessibilityContrast == .high || UIAccessibility.isReduceTransparencyEnabled
         )
         guard self.look != look || (paper == nil && warming == nil) else { return }

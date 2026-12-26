@@ -2,7 +2,7 @@
 import UIKit
 
 /// Plain's progress bar (Brand/identity.md): mint to blue, ending in a coral tip; in a private
-/// tab leaf green to Pine's ink. The page's load wears it along the URL pill's bottom edge, only
+/// tab leaf green to Coal's ink. The page's load wears it along the URL pill's bottom edge, only
 /// while the page loads (docs/ui-reference.md, Chrome). With a `track` it is a transfer's bar: the whole length shows from the start, empty.
 ///
 /// Progress moves a full-width gradient with a transform, so an update never relayouts. Each move

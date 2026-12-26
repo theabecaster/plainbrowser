@@ -758,7 +758,7 @@ public final class TabGalleryViewController: UIViewController {
 
     private func updateChrome() {
         let isPrivate = dataSource.isShowingPrivateTabs
-        // Private tabs: Pine paper over the page, not a tinted blur (a white page behind it read
+        // Private tabs: Coal paper over the page, not a tinted blur (a white page behind it read
         // as grey fog), and no shade: the paper is the ground.
         if isShowingPrivate != isPrivate {
             isShowingPrivate = isPrivate

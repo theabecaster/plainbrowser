@@ -1,6 +1,6 @@
 // Draws the private symbols: Plain's P with a closed eye in its window ("Plain isn't looking"),
 // as custom SF Symbols in nine weights and three scales, so they line up with text, follow
-// Dynamic Type and work in menus, widgets and controls (docs/decisions.md, "Private in Pine, with
+// Dynamic Type and work in menus, widgets and controls (docs/decisions.md, "Private in Coal, with
 // its own mark").
 //
 //   swiftc -parse-as-library -o /tmp/gen Brand/tools/gen_private_symbol.swift && /tmp/gen <Symbols.xcassets> [preview.png]

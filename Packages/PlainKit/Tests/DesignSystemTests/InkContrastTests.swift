@@ -68,7 +68,7 @@ final class InkContrastTests: XCTestCase {
     private func worstContrast(_ sheet: PaperTexture.Sheet, strength: Double) -> Double {
         let t = traits(sheet == .day ? .light : .dark)
         let ink = components(Palette.inkSecondary, t)
-        let glow = components(sheet == .pine ? Palette.privateGlow : Palette.startGlow, t)
+        let glow = components(sheet == .coal ? Palette.privateGlow : Palette.startGlow, t)
         return boxMeans(sheet, strength: strength).map { paper in
             let ground = over(glow.rgb, alpha: glow.alpha, paper)
             return contrast(over(ink.rgb, alpha: ink.alpha, ground), ground)
@@ -120,12 +120,12 @@ final class InkContrastTests: XCTestCase {
         }
     }
 
-    // MARK: Pine, the private look (docs/decisions.md, "Private in Pine, with its own mark")
+    // MARK: Coal, the private look (docs/decisions.md, "Private in Coal, with its own mark")
 
     /// The private chrome over a white and a black page, in the light and the dark app, with and
     /// without Increase Contrast: words and live glyphs 10:1, the mark and "Private" 8:1, a glyph
     /// that cannot act 4:1. The glass is modeled as its tint over the page.
-    func testPineKeepsItsContrastOverAnyPage() {
+    func testCoalKeepsItsContrastOverAnyPage() {
         let pages: [RGB] = [(255, 255, 255), (0, 0, 0)]
         for style in [UIUserInterfaceStyle.light, .dark] {
             for level in [UIAccessibilityContrast.normal, .high] {
@@ -142,7 +142,7 @@ final class InkContrastTests: XCTestCase {
                         ], floors) {
                             let ink = components(color, t)
                             let ratio = contrast(over(ink.rgb, alpha: ink.alpha, ground), ground)
-                            print("InkContrast pine \(surface) \(style == .dark ? "dark" : "light") \(level == .high ? "high" : "normal") page \(Int(page.r)) \(name): \(String(format: "%.2f", ratio))")
+                            print("InkContrast coal \(surface) \(style == .dark ? "dark" : "light") \(level == .high ? "high" : "normal") page \(Int(page.r)) \(name): \(String(format: "%.2f", ratio))")
                             XCTAssertGreaterThanOrEqual(ratio, least, "\(name) on the \(surface), page \(page)")
                         }
                     }
@@ -153,7 +153,7 @@ final class InkContrastTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(contrast(components(Palette.privateSelectionInk, t).rgb, components(Palette.privateSelection, t).rgb), 10)
     }
 
-    /// Inside what is private the accent is Pine's ink, and nothing regular's blue comes along;
+    /// Inside what is private the accent is Coal's ink, and nothing regular's blue comes along;
     /// outside it stays Lagoon. Words on a filled button keep their contrast in both.
     func testTheAccentFollowsThePrivateLook() {
         // In a window, as every surface that turns private is: outside one the trait
@@ -194,7 +194,7 @@ final class InkContrastTests: XCTestCase {
             Palette.privateGlassTint, Palette.privateBandGlassTint, Palette.privateBarGround, Palette.privateBackground,
             Palette.privateSheetTint, Palette.privateTabPlate, Palette.privateGlow, Palette.privateAccent,
             Palette.privateSelection, Palette.privateSelectionInk, Palette.privatePullFill, Palette.privatePullRest,
-        ] + Palette.privateFocusRim + Palette.privateProgress.dropLast() + Palette.privatePullCycle + Palette.pineUnderside
+        ] + Palette.privateFocusRim + Palette.privateProgress.dropLast() + Palette.privatePullCycle + Palette.coalUnderside
         for style in [UIUserInterfaceStyle.light, .dark] {
             for color in colors {
                 let c = components(color, traits(style)).rgb

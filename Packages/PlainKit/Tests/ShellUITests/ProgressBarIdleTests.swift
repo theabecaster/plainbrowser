@@ -29,7 +29,7 @@ import UIKit
         try #require(bar.subviews.first?.layer)
     }
 
-    /// No blue inside private: the bar takes Pine's colors with the private look, and leaves them with it.
+    /// No blue inside private: the bar takes Coal's colors with the private look, and leaves them with it.
     @Test func thePrivateLookTurnsTheBarGreen() throws {
         let (bar, window) = bar()
         defer { withExtendedLifetime(window) {} }

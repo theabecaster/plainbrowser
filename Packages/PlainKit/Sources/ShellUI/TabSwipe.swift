@@ -1050,7 +1050,7 @@ private final class NewTabCard: UIView {
     /// Looked up once: the card is made during a swipe.
     private static let title = String(localized: "New Tab")
 
-    /// `isPrivate`: the tab it opens is private, so the card is Pine, drawn dark.
+    /// `isPrivate`: the tab it opens is private, so the card is Coal, drawn dark.
     init(frame: CGRect, isPrivate: Bool) {
         super.init(frame: frame)
         autoresizingMask = [.flexibleWidth, .flexibleHeight]

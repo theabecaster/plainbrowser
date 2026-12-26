@@ -536,7 +536,7 @@ final class SplitSideCell: UICollectionViewCell, SideRowWidthFollowing, TabDragH
 
     private func applyMark() {
         if split?.isOnScreen == true {
-            mark.backgroundColor = isPrivate ? Palette.pineLifted : Palette.pressed
+            mark.backgroundColor = isPrivate ? Palette.coalLifted : Palette.pressed
             mark.layer.borderWidth = TabPlateEdge.onScreen
         } else {
             // Not on screen: a plate that holds the two icons together, so the pair reads as one

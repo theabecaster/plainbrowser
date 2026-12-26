@@ -125,7 +125,7 @@ extension BrowserViewController {
         if let button = item.customView as? BarButton {
             if button.isEnabled != item.isEnabled { button.isEnabled = item.isEnabled }
             // Its accent is the regular one in a private tab too: it is on only while Messages fills the
-            // window, on Paper, and the bar's capsule is light with it (Pine's pale mint was lost there).
+            // window, on Paper, and the bar's capsule is light with it (Coal's pale mint was lost there).
             button.applyMessagesFace(selected: rules.messagesButtonSelected, unread: MessagesUnreadWatch.unread)
         }
         // The overflow menu's row wears a check mark. The same action, changed in place: a new one

@@ -248,7 +248,7 @@ public final class ToastView: UIView, UIGestureRecognizerDelegate {
         NSLayoutConstraint.activate(fit(in: host.safeAreaLayoutGuide) + [bottomAnchor.constraint(equalTo: bottom, constant: -Spacing.s)])
     }
 
-    /// Pine paper with a mint button while a private tab is on screen.
+    /// Coal paper with a mint button while a private tab is on screen.
     public func setPrivate(_ isPrivate: Bool) {
         self.isPrivate = isPrivate
         setPrivateLook(isPrivate)
@@ -259,7 +259,7 @@ public final class ToastView: UIView, UIGestureRecognizerDelegate {
         let high = traitCollection.accessibilityContrast == .high
         // In the dark a step over the cards and bubbles it can cover, which are `paperCard` too.
         let card = traitCollection.userInterfaceStyle == .dark && !high ? Palette.surface : Palette.paperCard
-        // In private a step over Pine, which the start screen and the switcher under it are.
+        // In private a step over Coal, which the start screen and the switcher under it are.
         paper.backgroundColor = isPrivate ? Palette.paperCard : card
         paper.layer.borderWidth = high ? 1 : 0.5
         paper.layer.borderColor = (high ? Palette.paperHairline : Palette.cardEdge).resolvedColor(with: traitCollection).cgColor

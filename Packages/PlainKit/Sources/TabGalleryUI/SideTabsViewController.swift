@@ -20,7 +20,7 @@ import UIKit
 /// offers the other kind).
 ///
 /// Private is a mode (docs/decisions.md, "Private as a clear mode on wide screens"): the list shows
-/// the shown mode's tabs only, and while private the whole column is Pine, drawn dark. The mode
+/// the shown mode's tabs only, and while private the whole column is Coal, drawn dark. The mode
 /// changes in the tab switcher (its Private | Tabs) or from a menu; the sidebar has no switch of
 /// its own (owner, 2026-11-28: keep the main interface plain).
 public final class SideTabsViewController: UIViewController, UICollectionViewDelegate, UICollectionViewDelegateFlowLayout,
@@ -260,7 +260,7 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
             },
         ])
         // No Private and Tabs rows (owner, 2026-11-28: keep the main interface plain): the tab
-        // switcher's Private | Tabs is the mode control, and the column's Pine says private.
+        // switcher's Private | Tabs is the mode control, and the column's Coal says private.
         titlesButton.accessibilityIdentifier = "sideTabs.titles"
         titlesButton.addAction(UIAction { [weak self] _ in self?.onToggleTitles?() }, for: .primaryActionTriggered)
         titlesButton.translatesAutoresizingMaskIntoConstraints = false
@@ -405,7 +405,7 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
         newTabButton.isHidden = !shown
     }
 
-    /// The column's look: Paper, or Pine drawn dark while private, as the top bar's glass, so the
+    /// The column's look: Paper, or Coal drawn dark while private, as the top bar's glass, so the
     /// whole screen says which mode it is in. Set inside the chrome's mode change (`Motion.quick`).
     public func setPrivate(_ isPrivate: Bool) {
         loadViewIfNeeded()

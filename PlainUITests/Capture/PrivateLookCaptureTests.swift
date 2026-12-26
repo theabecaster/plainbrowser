@@ -1,6 +1,6 @@
 import XCTest
 
-/// Screenshots of private's look (docs/decisions.md, "Private in Pine, with its own mark"): a
+/// Screenshots of private's look (docs/decisions.md, "Private in Coal, with its own mark"): a
 /// regular page and start screen for comparison, then the private search sheet, start screen,
 /// page, page menu, tabs menu, switcher and lock, and, on a wide window, the sidebar. For design
 /// review, not a test of behavior: it skips itself unless `PLAIN_CAPTURE=1` reaches the runner.

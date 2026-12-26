@@ -310,7 +310,7 @@ final class SideTabCell: UICollectionViewCell, TabDragHeldCell {
             mark.alpha = SideTabMetrics.titleAlpha(visibleWidth: visibleWidth)
         case .focused:
             // The tab on screen: Lagoon, tinted with the pane ring's color around it.
-            mark.backgroundColor = isPrivate ? Palette.pineLifted : Palette.pressed
+            mark.backgroundColor = isPrivate ? Palette.coalLifted : Palette.pressed
             mark.layer.borderWidth = TabPlateEdge.onScreen
             mark.alpha = 1
         case .otherPane:
@@ -481,7 +481,7 @@ final class SideActionRow: UIControl {
         label.alpha = SideTabMetrics.titleAlpha(visibleWidth: width)
     }
 
-    /// A switch row (the sidebar's Private): on, its tile fills in Pine's ink with the glyph in ink,
+    /// A switch row (the sidebar's Private): on, its tile fills in Coal's ink with the glyph in ink,
     /// as the switcher's filled Private side, and the glyph takes its filled form, so on is told by
     /// shape too, not colour alone. VoiceOver hears a toggle button with its state.
     func setOn(_ on: Bool, symbolName: String, onSymbolName: String) {

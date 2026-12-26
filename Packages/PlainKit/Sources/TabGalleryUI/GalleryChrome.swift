@@ -238,7 +238,7 @@ final class GalleryBottomBar: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    /// Over the private list the bar is the private chrome's Pine, as the address bar is (design
+    /// Over the private list the bar is the private chrome's Coal, as the address bar is (design
     /// review: the blue-grey glass read as borrowed from the regular list).
     private var glassEffect: UIGlassEffect {
         let effect = UIGlassEffect(style: .regular)
@@ -350,7 +350,7 @@ final class GalleryBottomBar: UIView {
 
 /// The switcher's two lists as one two-state control, Safari's "Private | N Tabs": Private on the
 /// leading side (Safari's order), each side named, with its count. The side shown sits on a
-/// filled capsule: Pine's ink for Private, light for Tabs, so the mode reads from across the room and
+/// filled capsule: Coal's ink for Private, light for Tabs, so the mode reads from across the room and
 /// the way back is the other word, one tap away (owner, 2026-11-27: "confusing how to turn off
 /// private mode"; NN/g: name the modes, show the active one, keep the exit labelled).
 ///
@@ -442,7 +442,7 @@ final class GalleryModeSwitch: UIView {
         return (fittingWidth(showingCounts: showsCounts), fittingWidth(showingCounts: true)) != before
     }
 
-    /// The text of a side: ink on the filled capsule (Pine's ink, or the light Tabs one), light on
+    /// The text of a side: ink on the filled capsule (Coal's ink, or the light Tabs one), light on
     /// the gallery's dark glass.
     private func textColor(selected: Bool, privateSide isPrivateSide: Bool) -> UIColor {
         if selected { return isPrivateSide ? Palette.privateSelectionInk : Palette.galleryModeInk }

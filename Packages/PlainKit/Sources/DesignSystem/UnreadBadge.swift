@@ -3,7 +3,7 @@ import CoreText
 import UIKit
 
 /// The system's unread red, as iOS draws an app icon's badge and a bar button's indicator: one
-/// red in both appearances and on Pine, never Plain's accent (it means "unread", nothing else).
+/// red in both appearances and on Coal, never Plain's accent (it means "unread", nothing else).
 public enum UnreadMark {
     public static let color = UIColor.systemRed
 }

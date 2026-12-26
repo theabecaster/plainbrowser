@@ -385,7 +385,7 @@ extension BrowserViewController {
 
     /// A picture of a tab without a web view: the 2x snapshot or thumbnail kept for neighbours,
     /// pinned to the top; the paper where there is none. An empty tab shows its start screen (its
-    /// own picture, else its mode's), on Pine when private: a bar swipe onto it lands on what
+    /// own picture, else its mode's), on Coal when private: a bar swipe onto it lands on what
     /// moved in.
     func tabPicture(for id: TabID, size: CGSize) -> UIView {
         let view = UIView(frame: CGRect(origin: .zero, size: size))

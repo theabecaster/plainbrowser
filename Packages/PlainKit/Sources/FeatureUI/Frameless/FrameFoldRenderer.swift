@@ -20,7 +20,7 @@ nonisolated struct FrameFoldLook: Hashable, Sendable {
         switch sheet {
         case .day: (0xFFF6E6, 0xF0E2C8, 0xE2D1B0)
         case .night: (0x0A2133, 0x10293C, 0x7D8A90)
-        case .pine: (0x17362E, 0x1D4237, 0x829389)
+        case .coal: (0x17362E, 0x1D4237, 0x829389)
         }
     }
 
@@ -320,7 +320,7 @@ nonisolated final class FrameFoldRenderer: NSObject, CAMetalDisplayLinkDelegate,
             under: SIMD4(FrameFoldLook.rgb(colors.under), look.isFlat ? 0 : isDay ? 2.5 : 1.5),
             edge: SIMD4(FrameFoldLook.rgb(colors.edge), isDay ? 0.5 : 0.1),
             shade: SIMD4(isDay ? 0.34 : 0.4, isDay ? 0.22 : 0.26, 1.5, 0.45),
-            // Night's and Pine's grain is a level or two of 255: under a moving light it takes more to be seen.
+            // Night's and Coal's grain is a level or two of 255: under a moving light it takes more to be seen.
             tone: SIMD4(isDay ? 1 : 3, isDay ? 0 : 1, 0, 0),
             sides: (side(.top), side(.left), side(.right), side(.bottom))
         )

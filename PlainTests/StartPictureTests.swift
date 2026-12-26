@@ -4,7 +4,7 @@ import UIKit
 import XCTest
 
 /// An empty tab's card drawn off screen (docs/decisions.md, "Empty-tab cards are drawn at rest"):
-/// the resting copy takes the window's appearance it is given, Light, Dark and private Pine,
+/// the resting copy takes the window's appearance it is given, Light, Dark and private Coal,
 /// drawn one after another as the shell does after an appearance change.
 @MainActor
 final class StartPictureTests: XCTestCase {
@@ -34,13 +34,13 @@ final class StartPictureTests: XCTestCase {
         return pixel.prefix(3).map(Double.init)
     }
 
-    /// Each look's own paper, within its grain: navy and Pine are both dark, so brightness alone
+    /// Each look's own paper, within its grain: navy and Coal are both dark, so brightness alone
     /// would pass one for the other.
     func testRestingCopyTakesTheAppearanceItIsGiven() {
-        let day = [255.0, 246, 230], navy = [10.0, 33, 51], pine = [23.0, 54, 46]
+        let day = [255.0, 246, 230], navy = [10.0, 33, 51], coal = [23.0, 54, 46]
         for (isPrivate, style, expected, name) in [
             (false, UIUserInterfaceStyle.light, day, "day paper"), (false, .dark, navy, "navy after a switch to Dark"),
-            (false, .light, day, "day paper again"), (true, .light, pine, "Pine in a light app"), (true, .dark, pine, "Pine in a dark app"),
+            (false, .light, day, "day paper again"), (true, .light, coal, "Coal in a light app"), (true, .dark, coal, "Coal in a dark app"),
         ] {
             let got = paper(private: isPrivate, style: style)
             for (a, b) in zip(got, expected) { XCTAssertEqual(a, b, accuracy: 10, "\(name): \(got)") }

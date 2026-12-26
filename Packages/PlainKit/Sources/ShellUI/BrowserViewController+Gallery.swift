@@ -609,7 +609,7 @@ extension BrowserViewController: GalleryHost {
     private func cardPicture(for id: TabID, top: CGFloat, size: CGSize? = nil) -> UIView {
         let size = size ?? webContainer.bounds.size
         let view = UIView(frame: CGRect(origin: .zero, size: size))
-        // A private page with no picture is Pine, as its card is.
+        // A private page with no picture is Coal, as its card is.
         if session.tabs.entry(id)?.isPrivate == true {
             view.setPrivateLook(true)
             Paper.apply(to: view, private: true)
@@ -935,7 +935,7 @@ extension BrowserViewController: GalleryHost {
         if showsStart, !isEditingAddress, start.isReceded { start.setReceded(false, animated: !(arrives && start.isImprinted)) }
         if showsStart {
             applyStartShortcuts()
-            // An empty private tab says what it is, on Pine; with profiles, the
+            // An empty private tab says what it is, on Coal; with profiles, the
             // window's is named.
             start.setPrivate(showsPrivateMode)
             updateStartScreenMessage()

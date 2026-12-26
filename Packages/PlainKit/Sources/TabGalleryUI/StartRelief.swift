@@ -262,11 +262,6 @@ final class StartRelief {
         settle(up: up)
     }
 
-    /// The parts under a finger that has pulled the sheet `uncovered` of its way down.
-    func hold(uncovered: Double) {
-        place { StartReliefMotion.held($0, uncovered: uncovered) }
-    }
-
     /// Ends any motion at once with the parts at rest (`up`) or under the paper.
     func settle(up: Bool) {
         place { _ in up ? 1 : 0 }

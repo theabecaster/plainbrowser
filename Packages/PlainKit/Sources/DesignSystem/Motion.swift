@@ -55,6 +55,9 @@ public enum Motion {
     /// long tail left old text faintly visible). The next keystroke picks up from what is on
     /// screen.
     public static let suggestionFade: TimeInterval = 0.12
+    /// The start screen standing whole as a finger takes the search sheet, and going under once the
+    /// sheet is back: only what shows above the sheet is seen to change.
+    public static let startStandsFade: TimeInterval = 0.12
     /// A screen's rows leaving before the next step's arrive (the import screen: choosing, the
     /// summary, the result), then the next fading in over `suggestionFade`. In sequence, so two
     /// steps' words never show at once; short, so the whole change is 0.2 s and the next rows

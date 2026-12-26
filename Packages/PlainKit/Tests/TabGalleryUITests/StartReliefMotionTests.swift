@@ -19,7 +19,7 @@ import Testing
     }
 
     @Test func aShapeStandsBlankBeforeItsColorAndItsWordsComeLast() {
-        let blank = Motion.pose(Motion.blank)
+        let blank = Motion.pose(Motion.breaks / Motion.rests)
         #expect(blank.relief > 0.8)
         #expect(blank.cover == 0)
         for share in stride(from: 0.0, through: 1, by: 0.01) {
@@ -68,18 +68,6 @@ import Testing
                 #expect(down.length <= Motion.clock(part).under + 1e-9)
             }
         }
-    }
-
-    @Test func aFingerUncoversOnlyBlankPaper() {
-        for uncovered in stride(from: 0.0, through: 1, by: 0.05) {
-            for part in Motion.Part.allCases {
-                let share = Motion.held(part, uncovered: uncovered)
-                #expect(part.isShape || share == 0)
-                #expect(Motion.pose(share).cover == 0)
-            }
-            #expect(Motion.held(.mark, uncovered: uncovered) >= Motion.held(.shortcuts, uncovered: uncovered))
-        }
-        #expect(Motion.held(.shortcuts, uncovered: 1) == Motion.blank)
     }
 
     /// A new tab: made slowly, and bound for the sheet before it is all there. One way, no jump, and

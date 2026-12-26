@@ -55,6 +55,12 @@ final class StartReliefCaptureTests: XCTestCase {
                 rest(2)
                 close("\(kind)-search\(turn)-close")
             }
+            app.buttons["addressPill"].tap()
+            rest(2)
+            // Let go in a swipe: nothing of the paper is seen.
+            step("\(kind)-swipe-close")
+            app.buttons["search.close"].swipeDown(velocity: .fast)
+            rest(2)
             page()
         }
         print("[start-relief]\n\(log.joined(separator: "\n"))\n[start-relief end]")

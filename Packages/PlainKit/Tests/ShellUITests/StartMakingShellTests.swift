@@ -181,6 +181,68 @@ import UIKit
         #expect(start.showsButtons)
     }
 
+    /// A finger on the sheet, moved by hand.
+    private final class Finger: UIPanGestureRecognizer {
+        var stage = UIGestureRecognizer.State.possible, down: CGFloat = 0, speed: CGFloat = 0
+        override var state: UIGestureRecognizer.State { get { stage } set { stage = newValue } }
+        override func translation(in view: UIView?) -> CGPoint { CGPoint(x: 0, y: down) }
+        override func velocity(in view: UIView?) -> CGPoint { CGPoint(x: 0, y: speed) }
+    }
+
+    enum Release: CaseIterable { case down, up, cancelled }
+
+    /// The sheet under a finger: the start screen is whole at every place, does nothing once the sheet
+    /// is let go down, and is under again only when the sheet is back over it.
+    @Test(arguments: Release.allCases, [false, true])
+    func aPulledSheetUncoversAWholeStartScreen(_ release: Release, isPrivate: Bool) async throws {
+        let (browser, window) = try await Self.host(private: isPrivate)
+        defer { Walk.tearDown(browser, in: window) }
+        let start = browser.tabsUI.start, relief = start.reliefForTests, finger = Finger()
+        browser.beginAddressEditing()
+        Self.frame(browser)
+        browser.sheetUI.driver.complete()
+        try await Self.until("under the sheet") { relief.isUnder }
+        var felt: [String] = []
+        start.imprintFigures = { if let figure = $0 { felt.append(figure.name) } }
+        func isWhole() -> Bool { start.showsButtons && !start.isPaperMoving && relief.share(of: .mark) == 1 && relief.share(of: .captions) == 1 }
+        finger.stage = .began
+        browser.searchSheetPanned(finger)
+        #expect(browser.sheetUI.driver.value == 1 && isWhole(), "whole before anything is uncovered")
+        finger.stage = .changed
+        for share in [0.25, 0.5, 0.75] {
+            finger.down = browser.sheetUI.travel * share
+            browser.searchSheetPanned(finger)
+            #expect(abs(browser.sheetUI.driver.value - (1 - share)) < 0.01 && isWhole(), "\(share) of the way down")
+            // The rows can change under the finger.
+            browser.queryChanged()
+            #expect(isWhole())
+        }
+        finger.stage = release == .cancelled ? .cancelled : .ended
+        finger.speed = release == .down ? 2000 : -2000
+        browser.searchSheetPanned(finger)
+        #expect(isWhole(), "whole as it is let go")
+        browser.sheetUI.driver.stepForTesting(by: 0.03)
+        #expect(isWhole(), "whole while the sheet is on its way")
+        browser.sheetUI.driver.complete()
+        #expect(felt.isEmpty, "\(felt)")
+        if release == .down {
+            #expect(!browser.sheetUI.isLaidOutOpen && isWhole())
+            // The next search presses it in as ever.
+            try await Self.until("the keyboard gone") { !browser.sheet.keyboardIsUp }
+            browser.view.layoutIfNeeded()
+            #expect(!start.stands && start.takesTouches)
+            browser.beginAddressEditing()
+            Self.frame(browser)
+            browser.sheetUI.driver.complete()
+            try await Self.until("under again") { relief.isUnder }
+        } else {
+            #expect(browser.sheetUI.driver.value == 1 && relief.isUnder && start.isReceded && !start.stands)
+            // A tap closes it as ever.
+            browser.dismissSearchSheet(.outside)
+            #expect(start.isPaperMoving && felt == ["startOut"])
+        }
+    }
+
     enum Asks: CaseIterable { case key, tap }
 
     @Test(arguments: Asks.allCases, [false, true])

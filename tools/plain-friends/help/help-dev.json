@@ -16250,6 +16250,18 @@
      "text": "In an iPad window, the + and the tabs in the left sidebar now sit below the window buttons instead of under them."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "new-tab",
+     "text": "Pulling the search sheet down now shows the start screen in full color the whole way."
+    }
+   ]
   }
  ]
 }

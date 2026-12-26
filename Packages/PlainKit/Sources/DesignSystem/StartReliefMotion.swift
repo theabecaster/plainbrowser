@@ -99,18 +99,6 @@ package nonisolated enum StartReliefMotion {
         return t * t * (3 - 2 * t)
     }
 
-    // MARK: Under a finger
-
-    /// The last share with no color yet: a finger that pulls the sheet down uncovers blank imprints.
-    package static let blank = breaks / rests
-
-    /// A part's share while a finger holds the sheet, `uncovered` of its way down.
-    package static func held(_ part: Part, uncovered: Double) -> Double {
-        guard part.isShape else { return 0 }
-        let from = 0.15 * Double(part.rawValue)
-        return blank * min(max((uncovered - from) / 0.5, 0), 1)
-    }
-
     // MARK: Legs
 
     /// One part's way from where it stands to one of its two ends, on the media clock.

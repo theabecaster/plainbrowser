@@ -1039,6 +1039,9 @@ extension BrowserViewController {
             } else if old != nil {
                 pill.progressBar.finish()
                 finishFramelessProgress()
+                #if DEBUG
+                FramelessWatch.endSoon()
+                #endif
                 pullIndicator.endRefreshing()
                 pullIndicator.prepareColors()
                 // A typed load that ended without a new page (it failed): later visits are links.

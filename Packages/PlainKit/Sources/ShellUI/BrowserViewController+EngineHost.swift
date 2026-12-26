@@ -134,7 +134,7 @@ extension BrowserViewController: EngineHost {
     }
 
     public func tab(_ tab: Tab, shouldProceedPast error: CertificateError) async -> Bool {
-        await presentPrompt(about: tab, needing: .barsForGood) { finish in
+        await presentPrompt(about: tab, needing: .typing) { finish in
             let alert = UIAlertController(
                 title: String(localized: "This connection isn't private"),
                 message: String(localized: "\(error.host) can't prove who it is, so someone could read or change what you send."),
@@ -202,12 +202,10 @@ extension BrowserViewController: EngineHost {
     enum PromptNeeds {
         /// It names its site and wants no typing: the page stays alone under it.
         case nothing
-        /// Something is typed: the address is there to compare with.
+        /// Something is typed, or trusted: the address is there to compare with.
         case typing
         /// It names no site: the address does.
         case address
-        /// The page after it may be one whose Not Secure mark must be seen.
-        case barsForGood
     }
 
     private static func needs(of site: String) -> PromptNeeds { FramelessRules.namesItsSite(site) ? .nothing : .address }

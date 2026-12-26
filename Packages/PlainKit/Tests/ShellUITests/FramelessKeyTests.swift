@@ -31,7 +31,7 @@ import WebKit
         let action = try #require(escape.action)
         #expect(!browser.canPerformAction(action, withSender: escape), "with the bars here it is the page's")
 
-        browser.hideControls(of: tab, on: try #require(FramelessOrigin(tab.url)))
+        browser.hideControls(of: tab)
         await Self.until(5) { browser.framelessUI.isOn }
         try #require(browser.framelessUI.isOn)
         #expect(browser.canPerformAction(action, withSender: escape))

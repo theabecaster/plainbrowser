@@ -8,55 +8,57 @@ import Testing
 
     private var reading: FramelessState { FramelessState(url: url("https://site.example/a")) }
 
+    /// Any web page, whatever it did to its fields and however far its load is.
     @Test func aWebPageMayHideItsControls() {
         #expect(FramelessRules.mayHide(reading))
+        for change: (inout FramelessState) -> Void in [
+            { $0.condition = .loading }, { $0.condition = .loading; $0.hasDrawn = false }, { $0.hasDrawn = false },
+            { $0.isInPageField = true },
+        ] { #expect(FramelessRules.mayHide(with(change))) }
+        #expect(!FramelessRules.mayHide(with { $0.isKeyboardUp = true }), "somebody types")
         #expect(!FramelessRules.mayHide(with { $0.isInFront = false }), "nobody sees it")
-        #expect(!FramelessRules.mayHide(with { $0.url = nil }))
-        #expect(!FramelessRules.mayHide(with { $0.url = url("about:blank") }))
-        #expect(!FramelessRules.mayHide(with { $0.url = url("file:///a.html") }))
-        #expect(FramelessRules.mayHide(with { $0.condition = .loading; $0.hasDrawn = false }), "however far its load is")
-        #expect(FramelessRules.mayHide(with { $0.isInPageField = true }), "a push says more than a focus nobody types in")
-        #expect(FramelessRules.mayReturn(reading) && FramelessRules.mayReturn(with { $0.condition = .loading }))
-        #expect(!FramelessRules.mayReturn(with { $0.isInPageField = true }))
-        #expect(!FramelessRules.mayReturn(with { $0.condition = .loading; $0.hasDrawn = false }))
-        for condition in [PageCondition.failed, .crashed, .awaitingResubmit] {
-            #expect(!FramelessRules.mayHide(with { $0.condition = condition }))
+        for condition in [PageCondition.loading, .loaded] {
+            for address in [nil, "about:blank", "file:///a.html"] {
+                #expect(!FramelessRules.mayHide(with { $0.condition = condition; $0.url = address.flatMap(url) }))
+            }
         }
     }
 
-    /// What ends it also keeps it from beginning.
-    @Test func endsAndDoesNotBegin() throws {
-        let origin = try #require(FramelessOrigin(reading.url))
+    /// Only an assistive technology ends it. Whatever else needs the bars has them for a while.
+    @Test func whatNeedsTheBarsIsAPause() {
         typealias Change = (inout FramelessState) -> Void
-        let ends: [(FramelessEnd, Change)] = [
-            (.accessibility, { $0.usesAssistiveTech = true }),
-            (.origin, { $0.url = URL(string: "https://other.example/") }),
-            (.origin, { $0.url = nil }),
-            (.page, { $0.condition = .failed }),
-            (.page, { $0.condition = .crashed }),
-            (.page, { $0.condition = .awaitingResubmit }),
-            (.screen, { $0.isCovered = true }),
-            (.panes, { $0.hasOtherPane = true }),
-        ]
         let pauses: [(FramelessPause, Change)] = [
-            (.question, { $0.hasOpenQuestion = true }), (.field, { $0.isKeyboardUp = true }), (.reader, { $0.isReaderOpen = true }),
+            (.page, { $0.url = nil }), (.page, { $0.url = URL(string: "about:blank") }),
+            (.page, { $0.condition = .failed }), (.page, { $0.condition = .crashed }), (.page, { $0.condition = .awaitingResubmit }),
+            (.screen, { $0.isCovered = true }), (.panes, { $0.hasOtherPane = true }), (.question, { $0.hasOpenQuestion = true }),
+            (.field, { $0.isKeyboardUp = true }), (.field, { $0.isInPageField = true }), (.reader, { $0.isReaderOpen = true }),
         ]
-        for (reason, change) in ends {
-            let state = with(change)
-            #expect(FramelessRules.outcome(state, origin: origin) == .end(reason))
-            if reason != .origin || state.url == nil { #expect(!FramelessRules.mayHide(state)) }
-            // Whatever else needs the bars, an end is one.
-            for (_, pause) in pauses {
-                #expect(FramelessRules.outcome(with { change(&$0); pause(&$0) }, origin: origin) == .end(reason))
-            }
-        }
         for (cause, change) in pauses {
-            #expect(FramelessRules.outcome(with(change), origin: origin) == .pause(cause))
-            #expect(!FramelessRules.mayHide(with(change)))
+            let state = with(change)
+            #expect(FramelessRules.outcome(state) == .pause(cause))
+            #expect(!FramelessRules.mayReturn(state))
+            #expect(FramelessRules.mayHide(state) == state.isInPageField, "a push says more than a focus nobody types in")
+            #expect(FramelessRules.outcome(with { change(&$0); $0.usesAssistiveTech = true }) == .end(.accessibility))
         }
         // Find has its own bar: it stays, but nothing begins under it.
-        #expect(FramelessRules.outcome(with { $0.isFindOpen = true }, origin: origin) == .stay)
+        #expect(FramelessRules.outcome(with { $0.isFindOpen = true }) == .stay)
         #expect(!FramelessRules.mayHide(with { $0.isFindOpen = true }))
+    }
+
+    /// Another site, a load, and a link's new tab before it has an address.
+    @Test func itStaysThroughEveryLoad() {
+        for address in ["https://site.example/b", "https://other.example/", nil] {
+            #expect(FramelessRules.outcome(with { $0.condition = .loading; $0.url = address.flatMap(url) }) == .stay)
+        }
+    }
+
+    /// By itself it goes on only where there is something to see.
+    @Test func itComesBackToAPageThatShowsSomething() {
+        #expect(FramelessRules.mayReturn(reading))
+        #expect(FramelessRules.mayReturn(with { $0.condition = .loading }))
+        #expect(FramelessRules.mayReturn(with { $0.hasDrawn = false }), "loaded, and an empty page")
+        #expect(!FramelessRules.mayReturn(with { $0.condition = .loading; $0.hasDrawn = false }))
+        #expect(!FramelessRules.mayReturn(with { $0.isInFront = false }))
     }
 
     @Test func aQuestionNamesItsSiteByItsHost() {
@@ -97,16 +99,6 @@ import Testing
         #expect(byKey.happened, "closed by a key: the touch before was for something else")
     }
 
-    /// Loading on the same site is no reason.
-    @Test func staysOnTheSite() throws {
-        let origin = try #require(FramelessOrigin(reading.url))
-        let state = with {
-            $0.condition = .loading
-            $0.url = url("https://www.site.example/b?c#d")
-        }
-        #expect(FramelessRules.outcome(state, origin: origin) == .stay)
-    }
-
     @Test func originIsSchemeHostAndPort() throws {
         let cases: [(String, String, Bool)] = [
             ("https://site.example/a", "https://site.example/b", true),
@@ -127,30 +119,20 @@ import Testing
         }
     }
 
-    /// The move to https counts once it has committed, and there is no way back from it.
-    @Test func anUpgradeNeverGoesBack() throws {
-        let plain = try #require(FramelessOrigin(url("http://site.example/")))
-        let secure = plain.committed(url("https://www.site.example/a"))
-        #expect(secure.covers(url("https://site.example/b")))
-        #expect(!secure.covers(url("http://site.example/")))
-        #expect(secure.committed(url("http://site.example/")) == secure)
-        #expect(plain.committed(url("http://site.example/b")) == plain)
-        #expect(plain.committed(url("https://other.example/")) == plain)
-    }
-
     @Test func itComesBackOnceThePageIsQuiet() {
         var quiet = FramelessQuiet()
         func looks(_ offsets: [Double?]) -> [Bool] { offsets.map { quiet.look($0) } }
         #expect(looks([nil, nil, 10, nil, 10, 12, 12]) == [false, false, false, false, false, false, true])
     }
 
-    @Test func aPageThatTakesTheKeysOverAndOverKeepsTheBars() {
+    @Test func aPageThatTakesTheKeysOverAndOverKeepsTheBarsForAWhile() {
         var pauses = FramelessPauses()
-        let start = ContinuousClock.now
-        func comesBack(after seconds: Double) -> Bool { pauses.comesBack(at: start + .seconds(seconds)) }
-        #expect(comesBack(after: 0) && comesBack(after: 5))
-        #expect(!comesBack(after: 10), "the third within the time")
-        #expect(comesBack(after: 10 + FixedChoices.framelessPauseWindow))
+        let start = ContinuousClock.now, window = FixedChoices.framelessPauseWindow
+        func another(after seconds: Double) -> ContinuousClock.Instant? { pauses.another(at: start + .seconds(seconds)) }
+        #expect(another(after: 0) == nil && another(after: 5) == nil)
+        #expect(another(after: 10) == start + .seconds(window), "the third: until the first is long enough ago")
+        #expect(another(after: 11) == start + .seconds(5 + window))
+        #expect(another(after: 11 + window) == nil)
     }
 
     @Test func pushEntersPastTheLineOrByAFlick() {

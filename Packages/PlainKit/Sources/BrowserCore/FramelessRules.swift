@@ -5,9 +5,9 @@ import Foundation
 // alone on screen, with nothing of Plain's around it. The shell describes the state it is in and
 // applies the answer; every "may it show, may it stay" is decided and tested here.
 
-/// The site a page was on when the person went frameless.
+/// The site a page is on, for a question that names none and for a push under way.
 ///
-/// With no address on screen, another site must never pass for the one that was read, so this is
+/// With no address on screen, another site must never pass for the one that asks, so this is
 /// the full origin. Only two differences are forgiven, since sites make them between their own
 /// pages: a leading `www.`, and the move from http to https.
 public struct FramelessOrigin: Equatable, Sendable {
@@ -34,41 +34,20 @@ public struct FramelessOrigin: Equatable, Sendable {
         return !isSecure && port == Self.defaultPort(isSecure: false) && other.port == Self.defaultPort(isSecure: true)
     }
 
-    /// The origin to hold on to once `url` has committed: a site that moved to https stays there, and
-    /// a page of it over http later is another site.
-    public func committed(_ url: URL?) -> FramelessOrigin {
-        guard !isSecure, covers(url), let other = FramelessOrigin(url), other.isSecure else { return self }
-        return other
-    }
-
     private static func defaultPort(isSecure: Bool) -> Int { isSecure ? 443 : 80 }
 }
 
-/// Why frameless ended (the `frameless.leave` signpost).
+/// Why frameless ended (the `frameless.leave` signpost): the person's doing, all of them. The page never ends it.
 public enum FramelessEnd: String, Sendable, CaseIterable {
     /// The person tapped the bottom edge.
     case edge
     /// Escape on a keyboard.
     case escape
-    /// A page of another site, or of none.
-    case origin
-    /// The page failed, crashed, or asks to send a form again.
-    case page
-    /// A field of the page took the keys.
-    case field
-    /// Another tab, or none, is on screen.
-    case tab
-    /// One of Plain's screens, a sheet or an alert came up.
-    case screen
-    /// A split or the side pane opened.
-    case panes
     /// VoiceOver or Switch Control turned on.
     case accessibility
-    /// Something else asked for the bar.
-    case bar
 }
 
-/// What needs the bars for a while and then is over.
+/// What needs the bars for a while and then is over: they go again by themselves, on whatever page is there by then.
 public enum FramelessPause: String, Sendable, CaseIterable {
     /// A question of the page's that needs the address.
     case question
@@ -76,6 +55,12 @@ public enum FramelessPause: String, Sendable, CaseIterable {
     case field
     /// The reader, whose way out is in the bar.
     case reader
+    /// No web page to be alone with: Start, one that failed or crashed, or one that asks to send a form again.
+    case page
+    /// One of Plain's screens is there, or was asked for.
+    case screen
+    /// A split or the side pane.
+    case panes
 }
 
 /// What becomes of frameless in the state the window is in.
@@ -127,6 +112,8 @@ public struct FramelessState: Equatable, Sendable {
         self.usesAssistiveTech = usesAssistiveTech
         self.isInFront = isInFront
     }
+
+    fileprivate var isWebPage: Bool { FramelessOrigin(url) != nil }
 }
 
 public enum FramelessRules {
@@ -136,26 +123,26 @@ public enum FramelessRules {
     public static func mayHide(_ state: FramelessState) -> Bool {
         var state = state
         state.isInPageField = false
-        guard state.isInFront, !state.isFindOpen, let origin = FramelessOrigin(state.url) else { return false }
-        return outcome(state, origin: origin) == .stay
+        return state.isInFront && !state.isFindOpen && state.isWebPage && outcome(state) == .stay
     }
 
     /// Whether the bars may go again by themselves: there is something to see once they are gone.
     public static func mayReturn(_ state: FramelessState) -> Bool {
-        mayHide(state) && !state.isInPageField && (state.condition == .loaded || state.hasDrawn)
+        mayHide(state) && outcome(state) == .stay && (state.condition == .loaded || state.hasDrawn)
     }
 
-    /// What becomes of frameless, begun on `origin`: an end wins over a pause. A load on the same site is
-    /// no reason for either, nor is Find, and where the bar is does not matter: frameless holds it away.
-    public static func outcome(_ state: FramelessState, origin: FramelessOrigin) -> FramelessOutcome {
+    /// What becomes of frameless. Another site, another tab, a load and Find are no reason for anything, and where the
+    /// bar is does not matter: frameless holds it away.
+    public static func outcome(_ state: FramelessState) -> FramelessOutcome {
         if state.usesAssistiveTech { return .end(.accessibility) }
-        if !origin.covers(state.url) { return .end(.origin) }
         switch state.condition {
-        case .loading, .loaded: break
-        case .failed, .crashed, .awaitingResubmit: return .end(.page)
+        // A link's new tab has no address before its first page is there.
+        case .loading: break
+        case .loaded where state.isWebPage: break
+        default: return .pause(.page)
         }
-        if state.isCovered { return .end(.screen) }
-        if state.hasOtherPane { return .end(.panes) }
+        if state.isCovered { return .pause(.screen) }
+        if state.hasOtherPane { return .pause(.panes) }
         if state.hasOpenQuestion { return .pause(.question) }
         if state.isKeyboardUp || state.isInPageField { return .pause(.field) }
         if state.isReaderOpen { return .pause(.reader) }
@@ -196,8 +183,8 @@ public struct FramelessQuiet: Equatable, Sendable {
     }
 }
 
-/// Whether the person used the bars while they are here for the reader only. The input that closes the reader
-/// is no use of them, and it is the newest there is.
+/// Whether the person used the bars while they are here for a while, which means that they stay. The input that
+/// closes the reader is no use of them, and it is the newest there is.
 public struct FramelessControlUse: Equatable, Sendable {
     public private(set) var happened = false
     private var beforeNewest = false
@@ -249,16 +236,18 @@ public struct FramelessPush: Equatable, Sendable {
     }
 }
 
-/// How often frameless stepped aside for one page lately.
+/// How often one page brought the bars back lately.
 public struct FramelessPauses: Equatable, Sendable {
     private var times: [ContinuousClock.Instant] = []
 
     public init() {}
 
-    /// One more. False: it is one too many, and the bars stay.
-    public mutating func comesBack(at now: ContinuousClock.Instant = .now) -> Bool {
-        times = times.filter { $0 + .seconds(FixedChoices.framelessPauseWindow) > now } + [now]
-        return times.count < FixedChoices.framelessPauseLimit
+    /// One more. Where it is one too many, the bars stay at least until the instant this answers.
+    public mutating func another(at now: ContinuousClock.Instant = .now) -> ContinuousClock.Instant? {
+        let window = Duration.seconds(FixedChoices.framelessPauseWindow)
+        times = times.filter { $0 + window > now } + [now]
+        guard times.count >= FixedChoices.framelessPauseLimit else { return nil }
+        return times[times.count - FixedChoices.framelessPauseLimit] + window
     }
 }
 

@@ -462,8 +462,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         session.pool.onFieldFocus = { [weak self] tab, focused in
             if let self, tab === currentTab { framelessFieldFocus(focused) }
         }
-        session.pool.onPageArriving = { [weak self] tab, url, committed in
-            if let self, tab === currentTab { framelessPageArriving(url, committed: committed) }
+        session.pool.onPageArriving = { [weak self] tab, committed in
+            if let self, tab === currentTab { framelessPageArriving(committed: committed) }
         }
         session.pool.onPageLost = { [weak self] tab in
             if let self, tab === currentTab { framelessPageLost() }
@@ -1937,7 +1937,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     }
 
     func expandChrome(animated: Bool) {
-        if framelessUI.isOn { return endFrameless(.bar, animated: animated) }
+        if framelessUI.isOn { return pauseFrameless(.screen, animated: animated) }
         settleCollapse(at: 0, animated: animated)
     }
 
@@ -1986,9 +1986,12 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     func revealChrome(_ reason: ChromeRevealReason) {
         if framelessUI.isOn {
             // Find has a bar of its own, a question says itself what it needs (`presentPrompt`), and whose
-            // keyboard it is the rules know.
-            if reason == .find || reason == .alert || reason == .keyboard { return }
-            return endFrameless(FramelessEnd(reason))
+            // keyboard it is and what a tab needs the rules know.
+            switch reason {
+            case .find, .alert, .keyboard, .newTab: return
+            case .accessibility: return endFrameless(.accessibility)
+            default: return pauseFrameless(.screen)
+            }
         }
         if reason == .alert { completeFramelessReturn() }
         cancelFramelessPush()
@@ -2085,7 +2088,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// A new page brings the bar back. A finger on the page keeps the bar until it lifts, and then
     /// the snap expands it.
     func expandForNewPage() {
-        // A load on the same site is no reason to leave; `checkFrameless` finds the others.
+        // Frameless stays through every load.
         guard !framelessUI.isOn else { return }
         if pageScrollView?.isDragging == true {
             expandOnRelease = true
@@ -2909,9 +2912,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // `+Listen`), then Site Settings, Hide Controls and Save PDF to Files.
         if let listen = listenSheetRow(for: tab, rules: rules) { rows.append(listen) }
         if let site = siteSettingsMenu(for: tab, url: url, rules: rules) { rows.append(.menu(site)) }
-        if mayHideControls, let origin = FramelessOrigin(tab.url) {
+        if mayHideControls {
             let hide = UIAction(title: String(localized: "Hide Controls"), image: UIImage(glyph: .frameless)) { [weak self] _ in
-                self?.hideControls(of: tab, on: origin)
+                self?.hideControls(of: tab)
             }
             hide.accessibilityIdentifier = "menu.hideControls"
             rows.append(.action(hide))

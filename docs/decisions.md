@@ -21396,16 +21396,18 @@ item was read, and a video over about eight minutes was prepared for minutes and
   hold or a double tap on the bottom edge would do the opposite of the tap there.
 - **One way back by touch:** a tap on the bottom 44 pt, read on the browser's root view, so no page can hold
   it back. No pull from the top: that edge is the system's.
-- **Its bars come back by themselves** before another site shows and as soon as a field has the keys, so no page can draw
-  an address bar of its own over typing. A closed shadow root says nothing of what is in it: a focused
-  element that may hold one counts as a field, unless it is a plain control. A focus counts with a keyboard on
+- **Only the person ends it** (owner, 2026-12-26: "frameless mode shouldn't be auto turned off"). A link to another site
+  used to end it, and a new tab, a failed page or the search field too. Now it is a mode of the window: it goes along to
+  the next site and the next tab, through the load too, and what needs the bars has them for a while. The address is one
+  tap away, and it is there whenever something is typed or a question needs it.
+- **Typing brings the bars** (2026-12-24), before the first letter. A closed shadow root says nothing of what is in it: a
+  focused element that may hold one counts as a field, unless it is a plain control. A focus counts with a keyboard on
   screen, a finger that has just put it there, or a keyboard of the device's own; one the page took by itself has nobody
   typing (2026-12-26). An element with the focus that is taken out of its page never says it: the page is asked after
   the next touch.
 - **A sheet over the page leaves it frameless** (owner, 2026-12-24: it ended after every summary). A sheet
   has its own container above the browser, so frameless has nothing to do for it: the page is there as it
-  was when the sheet goes, with no bar, motion or haptic in between. What ends it under a sheet (another
-  site) does so at once and unanimated, so the address is there first.
+  was when the sheet goes, with no bar, motion or haptic in between.
 - **A question that names its site leaves the page alone** (2026-12-24): there the address adds nothing. It
   comes back for a question with something to type and for one that names no site, such as opening another
   app, and goes again after the answer. Over a sheet there is no address to bring back, so that one is not
@@ -21414,13 +21416,15 @@ item was read, and a video over about eight minutes was prepared for minutes and
 - **One place makes the window ready for such a question** (`showAddressForQuestion`): whatever had the
   address away (frameless, a push, Find, a way back that was not over) ends at once, without motion.
 - **A sheet hides what the page does with its fields,** so as it closes the page is asked whether one has the
-  keys, and nothing goes away until it answers. No answer within 1 s, or keys in a frame: the bars stay.
+  keys, and nothing goes away until it answers. No answer within 1 s, or keys in a frame: what it said last holds.
 - **Find stays, and `<select>` is no field:** Find has its own bar and its own keys, and picking from a list
   types nothing.
-- **A field, a question and the reader are an aside, not an end** (2026-12-24): the person chose the page
-  alone, and typing one word did not change that. No paper on the way: it marks a choice of theirs, and
-  this is Plain stepping aside. Anyone who touches the bars wants them, so they stay. A page that failed or
-  crashed is an end, with no memory of it.
+- **What needs the bars is an aside, not an end** (2026-12-24 for a field, a question and the reader; 2026-12-26 for all of
+  it): the person chose the page alone, and typing one word or a page that failed did not change that. No paper on the
+  way: it marks a choice of theirs, and this is Plain stepping aside. Anyone who touches the bars over a page wants them, so
+  they stay. On Start, a failed page and in Plain's own screens they are the only way on, and touching them says nothing.
+- **The limits against flicker only wait, they never end it** (2026-12-26). A page that took the keys three times in half a
+  minute, or that never came to rest within 10 s, used to keep the bars for good, which nobody could explain.
 - **A fold keeps the page alone** (2026-12-24). The person chose the page, not the screen it was on. The new
   screen's bar is held away from its first layout, and comes back as that screen's own. A fold in the middle
   of a motion lands it, takes back a push, and leaves a field, a question or the reader with the new bars.

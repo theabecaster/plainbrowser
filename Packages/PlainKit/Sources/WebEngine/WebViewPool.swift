@@ -144,9 +144,9 @@ public final class WebViewPool {
     public var onTranslationFailed: ((Tab) -> Void)?
     /// A field in one of the tab's frames took the keys (true) or lost them.
     public var onFieldFocus: ((Tab, Bool) -> Void)?
-    /// The tab's page is about to be the one at `url`: its answer is in, after every redirect, or it
-    /// commits (true). Called before anything of it is drawn.
-    public var onPageArriving: ((Tab, URL?, Bool) -> Void)?
+    /// The tab is about to have another page: its answer is in, after every redirect, or it commits (true).
+    /// Called before anything of it is drawn.
+    public var onPageArriving: ((Tab, Bool) -> Void)?
     /// The process that draws the tab's page ended. Called before the pool loads the page again.
     public var onPageLost: ((Tab) -> Void)?
     /// False without the web-browser entitlement (Plain Dev: Apple granted it to the TestFlight

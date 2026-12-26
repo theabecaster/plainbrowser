@@ -412,17 +412,18 @@ base URL, and that sets a boundary there"; docs/research/safari-duo-top.md).
 ### Frameless: the page alone (docs/research/frameless-plan.md)
 
 The way in is the push of the address off its own edge (§3), or More's **Hide Controls** at any time, once the sheet
-has gone (`FramelessRules.mayHide`): on a web page with nothing in the way. Not on Start, a page that has drawn nothing
-yet, a failed or crashed page, while Editing, in Find, with a field of the page in use, in the reader, under any surface
-of Plain's over the page, with a split or side pane, or with VoiceOver or Switch Control. A page is ready once it has
-drawn something and is longer than the screen, whatever of it still loads.
+has gone (`FramelessRules.mayHide`): on any web page on screen, short or long, loading or not, and whatever the page
+put the focus in. It says no only where it would take away what is needed there: on Start and other pages with no web
+address, on a failed, crashed or resend page (the ways on are in the bars), with the keyboard up, while Editing, in Find
+(which has a bar on that edge), in the reader (its way out is in the bar), under any surface of Plain's over the page,
+Post View too, with an open question, a split or a side pane, or with VoiceOver or Switch Control.
 
 | Control | Shows when | Hidden when |
 |---|---|---|
 | The bars, the status items, the sidebar, the Duo's vertical bar | not frameless | frameless |
 | The lesson of the push, with its × | the whole bar and the page have been still for 1 s, on a page that scrolls by more than half a screen and may go frameless, with nothing over it, no other toast and no Dark Pages card; once in a launch, three times in all | after 5 s; at once with the bar touched or going, another page, tab or size, or anything over the page; from 2 s on with a scroll; for this launch with its ×; for good once a push has hidden the controls |
 | The hint, with its × | on each way in, as the frame leaves the screen, until it was up for 2 s and the bottom edge then brought the bars back | after that; the ×, the way out, or a scroll once it has had its time |
-| A thin load line at the top edge | a page of the same site loads while frameless | otherwise |
+| A thin load line at the top edge | a page loads while frameless | otherwise |
 
 **The lesson** (`FramelessTip`): the address dips toward its edge twice, and a line beside the bar says "Push the address
 bar down to hide controls" ("up" under a top bar). It takes no touch but on its ×: the rest is the page's. Up for less than 2 s
@@ -431,25 +432,32 @@ tabs too. The taught swipe up (§4.6 of docs/ui-motion.md) goes first, and the 1
 does not end it: it says nothing about knowing the push. Never with VoiceOver or Switch Control, where nothing hides the
 controls; under Reduce Motion the words come alone.
 
-**Back** (`FramelessRules.outcome`): one tap on the bottom 44 pt, whatever the page does with
-touches; Escape on a keyboard does the same, after
-it has closed Find. A scroll, a swipe or a long press that begins there is the page's or the system's. The
-page's top and end, a load on the same site, turning the phone, folding or unfolding the Duo, an iPad window
-of another size, and a sheet over the page (a summary, Downloads, Settings) keep it frameless. A new size
-lands a running motion at once, takes back a push and gives the hint its time again. So do Find, which has a bar of its own, a list of the page's to pick
-from, and an alert or a permission question that names its site.
+**Back**: one tap on the bottom 44 pt, whatever the page does with touches; Escape on a keyboard does the same, after
+it has closed Find. A scroll, a swipe or a long press that begins there is the page's or the system's. Only the person
+ends it, and VoiceOver or Switch Control (`FramelessEnd`). A new launch begins with the bars.
 
-**The bars come back by themselves** for another site (before its first frame), a failed or crashed
-page, the certificate warning, one of Plain's screens in place of the page, another tab, a split or side
-pane (one that a wider window brings back too), and VoiceOver or Switch Control.
+**It stays** (`FramelessRules.outcome`) through everything else that leaves a web page on screen: the page's top and end,
+a load, a link to another site, a redirect, Back and Forward, a link's new tab, another tab, turning the phone, folding or
+unfolding the Duo, an iPad window of another size, Find, a list of the page's to pick from, an alert or a permission
+question that names its site, and a sheet over the page (a summary, Downloads, Settings). A new size lands a running
+motion at once, takes back a push and gives the hint its time again.
 
-**They come back for a while** (`FramelessPause`) for a field of the page (or a focused element that may
-hide one), a question that needs the address (one with something to type, or one that names no site) and the
-reader. Under such a question the address is whole before it shows, whatever had it away, and Find closes.
-Once that is over and the page has been quiet for 0.4 s, the bars go again: alone, with no paper,
-nothing felt, and no hint that was read before. They stay when the person used them meanwhile (a touch on
-the bar, the sidebar or the Duo's vertical bar; the pointer on the slim band; in the reader, all but the touch or key that closes it),
-when the page is not quiet within 10 s, at the third time for one page within 30 s, and after any end above.
+**The bars come for a while** (`FramelessPause`) for what needs them:
+
+- a field of the page: the keyboard is up, a finger has just put the focus there, or the device has a keyboard of its
+  own. A focus the page took by itself shows no keyboard and brings nothing;
+- a question that needs the address: one with something to type, the certificate warning, or one that names no site.
+  The address is whole before it shows, whatever had it away, and Find closes;
+- the reader;
+- no web page: Start, a failed, crashed or resend page, and a tab a page opened that is still empty after 1 s;
+- one of Plain's screens in place of the page (the search field, All Tabs, Messages, a post), and a split or side pane.
+
+Once that is over and a page that shows something has been quiet for 0.4 s, on whatever site or tab, the bars go again:
+alone, with no paper, nothing felt, and no hint that was read before. A page that is never quiet is looked at every 2 s
+after the first 10. At the third time for a field of one page within 30 s they wait until those are over.
+They stay when the person used them meanwhile over a page that could be alone, or during a field: a touch on the bar, the
+sidebar or the Duo's vertical bar; the pointer on the slim band; in the reader, all but the touch or key that closes it. On
+Start, a failed page, in Plain's screens and beside a pane they are the only way on, and using them there says nothing.
 
 ## 4. The page sheet (More, and a long press on the pill)
 

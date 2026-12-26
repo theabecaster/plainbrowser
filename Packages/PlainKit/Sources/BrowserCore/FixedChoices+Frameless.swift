@@ -67,20 +67,24 @@ extension FixedChoices {
     /// After a field, a question or the reader the page must be this quiet, in seconds, before it is alone
     /// again: moving on to the next field or a page that starts to load comes well inside it.
     public static let framelessReturnWait: Double = 0.4
-    /// It waits this long for that, in seconds, and then leaves the bars: later, their going would no longer
-    /// read as the end of what brought them.
-    public static let framelessReturnLimit: Double = 10
-    /// The bars come and go for a page this often within this many seconds, and then stay: a page that
-    /// takes and leaves the keys by itself must not make them flicker.
+    /// After this long without a quiet page, in seconds, it is looked at only every so often: a page that moves
+    /// all the time, or a load that hangs. The bars still go once it is quiet: only the person ends frameless.
+    public static let framelessReturnPatience: Double = 10
+    public static let framelessReturnSlowLook: Double = 2
+    /// The bars come for a field of one page this often within this many seconds, and then stay until that time is
+    /// over: a page that takes and leaves the keys by itself must not make them flicker.
     public static let framelessPauseLimit = 3
-    /// A page that was under a sheet, or got a new size, says within this long whether a field has the keys, in seconds; one that
-    /// does not keeps the bars. A page at rest answers in a few milliseconds.
-    public static let framelessFieldWait: Double = 1
     public static let framelessPauseWindow: Double = 30
+    /// A page that was under a sheet, or got a new size, says within this long whether a field has the keys, in seconds; of one that
+    /// does not, what it said last holds. A page at rest answers in a few milliseconds.
+    public static let framelessFieldWait: Double = 1
     /// A focus this soon after a finger came down on the page is that finger's, in seconds: a tap and what a slow page
     /// makes of it. Any other the page took by itself.
     public static let framelessFieldTouch: Double = 1
     /// A keyboard is one from this height on, in points: a keyboard on a desk leaves a bar of shortcuts of about 70
     /// on screen, and the lowest real one, on a phone on its side, takes about 160.
     public static let framelessKeyboardLeast: Double = 120
+    /// The tab a page opens is empty for a moment before its load begins. After this long, in seconds, it is a page
+    /// that shows nothing, and the bars come.
+    public static let framelessNewTabWait: Double = 1
 }

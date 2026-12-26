@@ -2,10 +2,10 @@
 import BrowserCore
 import UIKit
 
-/// `-PlainFramelessWatch`, isolated runs only: looks at every frame from a sheet's coming over a
-/// frameless page until half a second after it has gone, at what is drawn, and notes
-/// `framelessBarSeen` once if anything of the bars was. `framelessWatched` says that it ran. A test's own
-/// looks are too far apart to catch a flash.
+/// `-PlainFramelessWatch`, isolated runs only: looks at what is drawn in every frame, from the moment a sheet comes
+/// over a frameless page, or another page or tab does, until half a second after the sheet has gone or the page has
+/// loaded. Notes `framelessBarSeen` once if anything of the bars was there, and `framelessWatched` when it ran. A
+/// test's own looks are too far apart to catch a flash.
 @MainActor
 final class FramelessWatch: NSObject {
     private static var running: FramelessWatch?

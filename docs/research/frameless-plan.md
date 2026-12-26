@@ -19,6 +19,9 @@ Where the sections below disagree, this, docs/state-rules.md ("Frameless") and d
 - **No icon** (owner, 2026-12-25). The push of the address off its edge is the way in, from the whole bar, the small
   pill and the slim band, with More's Hide Controls beside it, and the bar
   teaches it with a dip and a line of words. Everything about the icon below is history.
+- **Only the person ends it** (owner, 2026-12-26): the bottom edge, Escape, or using the bars while they are here for
+  a while; VoiceOver and Switch Control too. Another site, another tab and a load keep it, and what section 2 lists
+  under "Ends" is a pause, after which the bars go again. So no site is noted at entry any more.
 - **The hint** does not come back for someone who looks lost.
 - **Right to left on the Duo's outer screen** the address pill stands off by the column's width: the
   shared lane's fault, open.

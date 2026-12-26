@@ -8,9 +8,14 @@ final class FramelessTests: XCTestCase {
     /// Across the class: the job knows a fold by its number.
     private static var folds = 0
 
-    private func launch(_ path: String = "/long", heading: String = "Long Read", isPrivate: Bool = false, behind: String? = nil, _ extra: [String] = []) throws -> XCUIApplication {
+    /// `makePath`: a path that has the server's own address in it.
+    private func launch(
+        _ path: String = "/long", heading: String = "Long Read", isPrivate: Bool = false, behind: String? = nil, _ extra: [String] = [],
+        makePath: ((TestServer) -> String)? = nil
+    ) throws -> XCUIApplication {
         continueAfterFailure = false
         server = try startTestServer()
+        let path = makePath?(server) ?? path
         let app = XCUIApplication.isolated()
         app.launchArguments += ["-PlainIntroSeen", "YES", "-PlainPaneProbe", isPrivate ? "-PlainOpenPrivate" : "-PlainOpen",
                                 ([behind, path].compactMap { $0 }.map { "http://" + server.address($0) }).joined(separator: ",")] + extra
@@ -457,28 +462,28 @@ final class FramelessTests: XCTestCase {
         XCTAssertFalse(barShows(app), "still frameless")
     }
 
-    /// The page goes to another site by itself under the summary: its bars and address are in place as
-    /// the sheet closes, with nothing left to move.
-    func testAnotherSiteUnderTheSummaryHasItsBars() throws {
+    /// The page goes to another site by itself under the summary: it is alone there too as the sheet closes, and the
+    /// edge brings back that site's bars.
+    func testAnotherSiteUnderTheSummaryIsAloneToo() throws {
         // On a wide screen with the sidebar docked, which two tabs show.
         let app = try launch(
             "/frameless-article-leaves", heading: "Frameless Article", behind: "/a",
-            ["-PlainTestSummaries", "-PlainTabLayout", "left", "-PlainSidebar", "expanded"]
+            ["-PlainTestSummaries", "-PlainFramelessWatch", "-PlainTabLayout", "left", "-PlainSidebar", "expanded"]
         )
         let sidebar = app.otherElements["sideTabs"].firstMatch, hadSidebar = sidebar.exists && sidebar.isHittable
         try needsAPinchThePageFeels(app)
         enter(app)
         pause(2)
         pinchForSummary(app)
-        XCTAssertTrue(app.waitForNote("framelessEnded.origin", after: 0, timeout: 10), "another site ends it, under the sheet")
+        // It leaves 3 s after the pinch.
+        pause(5)
         app.buttons["Done"].firstMatch.tap()
         XCTAssertTrue(app.webViews.staticTexts["Page B"].waitFor(timeout: 5))
-        XCTAssertTrue(waitUntil(timeout: 2) { self.barShows(app) }, "with its address")
-        let pill = app.buttons["addressPill"].firstMatch.frame
-        XCTAssertEqual(sidebar.exists && sidebar.isHittable, hadSidebar, "and its sidebar")
+        staysAlone(app, "another site under the sheet")
         shot("left-under-summary")
-        pause(0.7)
-        XCTAssertEqual(app.buttons["addressPill"].firstMatch.frame, pill, "and nothing moves any more")
+        tapEdge(app)
+        XCTAssertTrue(waitUntil(timeout: 3) { self.barShows(app) }, "with its address")
+        XCTAssertEqual(sidebar.exists && sidebar.isHittable, hadSidebar, "and its sidebar")
     }
 
     /// On a phone on its side XCTest's pinch over the whole window reaches Plain but not the page, without frameless
@@ -493,17 +498,156 @@ final class FramelessTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Summary"].waitFor(timeout: 4), "the pinch summarizes the page")
     }
 
-    /// Its own test: a simulator that delivers no keys skips it, and not the edge's checks above.
-    func testEscapeAndANewTabEndIt() throws {
+    /// Its own test: a simulator that delivers no keys skips it, and not the edge's checks above. A new tab has the bars
+    /// until a page is in it.
+    func testEscapeEndsItAndANewTabDoesNot() throws {
         let app = try launch("/long", heading: "Long Read", ["-PlainTestHardwareKeyboard"])
         enter(app)
         try app.typeKeyReachingPlain(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
-        XCTAssertTrue(app.waitForNote("framelessEnded.escape", after: 0, timeout: 2), "and so does Escape")
-        // A new tab ends it itself, and not the search sheet that comes after it.
+        XCTAssertTrue(app.waitForNote("framelessEnded.escape", after: 0, timeout: 2), "Escape ends it")
         enter(app)
         try app.typeKeyReachingPlain("t", modifierFlags: .command)
-        XCTAssertTrue(app.waitForNote("framelessEnded.tab", after: 0, timeout: 2), "a new tab has its bars")
+        XCTAssertTrue(app.waitForNote("framelessPaused.page", after: 0, timeout: 2), "Start has the bars")
         shot("new-tab")
+        pause(1)
+        app.typeText(server.address("/b") + "\n")
+        XCTAssertTrue(app.webViews.staticTexts["Page B"].waitFor(timeout: 10))
+        XCTAssertTrue(app.waitForNote("framelessReturned", after: 0, timeout: 5), "and its page is alone")
+        XCTAssertTrue(waitUntil(timeout: 2) { !self.barShows(app) })
+        shot("new-tab-page")
+    }
+
+    /// Another site by a link and by a redirect, back, and a link's new tab: the page is alone all the way, and the
+    /// bars are not seen for a frame. Wherever it went, the edge brings them back and a push hides them again.
+    func testItGoesAlongToOtherSitesAndTabs() throws {
+        let app = try launchWay(to: "/frameless-hop?+", then: "/frameless-inner", ["-PlainFramelessWatch"])
+        push(app, reach(app))
+        XCTAssertTrue(waitUntil(timeout: 3) { !self.barShows(app) })
+        pause(1)
+        let page = app.webViews.firstMatch
+        for round in 1...2 {
+            page.links["Onward"].firstMatch.tap()
+            XCTAssertTrue(app.webViews.staticTexts["Short Page"].waitFor(timeout: 10), "over a redirect, on another site")
+            staysAlone(app, "another site \(round)")
+            guard round == 1 else { break }
+            page.buttons["Return"].firstMatch.tap()
+            XCTAssertTrue(app.webViews.staticTexts["Link Page"].waitFor(timeout: 10))
+            staysAlone(app, "back")
+        }
+        shot("another-site")
+        page.links["Onward"].firstMatch.tap()
+        XCTAssertTrue(app.webViews.staticTexts["Inner Page"].waitFor(timeout: 10), "in a new tab")
+        staysAlone(app, "a link's new tab")
+        XCTAssertGreaterThan(app.noted("framelessWatched") ?? 0, 2, "every frame of the loads was looked at")
+        shot("new-tab-alone")
+        tapEdge(app)
+        XCTAssertTrue(waitUntil(timeout: 3) { self.barShows(app) }, "the edge ends it there too")
+        pause(0.7)
+        push(app, reach(app))
+        XCTAssertTrue(waitUntil(timeout: 3) { !self.barShows(app) }, "a push hides the bar of a page that scrolls inside itself")
+    }
+
+    /// A page that puts the focus in its own search field: where that shows no keyboard it stays alone, and with the
+    /// bars back both ways in work. Where the keyboard comes, so do the bars, until it is gone.
+    func testAPageThatFocusesItsOwnField() throws {
+        let app = try launchWay(to: "/frameless-focus")
+        push(app, reach(app))
+        XCTAssertTrue(waitUntil(timeout: 3) { !self.barShows(app) })
+        pause(1)
+        app.webViews.links["Onward"].firstMatch.tap()
+        XCTAssertTrue(app.webViews.staticTexts["Focus Page"].waitFor(timeout: 10))
+        pause(1.5)
+        shot("own-focus")
+        if app.keyboards.firstMatch.exists {
+            XCTAssertEqual(app.noted("framelessPaused.field"), 1)
+            // The check above the keyboard: a tap on this page's text leaves the field as it is.
+            let done = app.buttons.matching(NSPredicate(format: "label IN {'Done', 'selected'}")).firstMatch
+            XCTAssertTrue(done.exists, "\(app.toolbars.buttons.allElementsBoundByIndex.map(\.label))")
+            done.tap()
+            XCTAssertTrue(app.waitForNote("framelessReturned", after: 0, timeout: 4), "alone once the keyboard is gone")
+        }
+        staysAlone(app, "nobody types", watched: false)
+        tapEdge(app)
+        XCTAssertTrue(waitUntil(timeout: 3) { self.barShows(app) })
+        pause(0.7)
+        push(app, reach(app))
+        XCTAssertTrue(waitUntil(timeout: 3) { !self.barShows(app) }, "a push")
+        pause(0.7)
+        tapEdge(app)
+        XCTAssertTrue(waitUntil(timeout: 3) { self.barShows(app) })
+        pause(0.7)
+        app.buttons["more"].firstMatch.tap()
+        let row = app.buttons["menu.hideControls"].firstMatch
+        XCTAssertTrue(row.waitForStableFrame())
+        row.tap()
+        pause(1)
+        XCTAssertTrue(waitUntil(timeout: 4) { !self.barShows(app) }, "and More's Hide Controls")
+    }
+
+    /// A menu that took the focus and was taken out of its page never says that it lost it: the bars it brought go
+    /// again once it is closed.
+    func testAMenuThatTookTheFocusIsLeft() throws {
+        let app = try launch("/frameless-menu", heading: "Menu Page")
+        push(app, reach(app))
+        XCTAssertTrue(waitUntil(timeout: 3) { !self.barShows(app) })
+        pause(1)
+        let page = app.webViews.firstMatch
+        page.buttons["Open menu"].firstMatch.tap()
+        XCTAssertTrue(app.waitForNote("framelessPaused.field", after: 0, timeout: 3), "it may hold a field")
+        pause(1)
+        page.buttons["Close menu"].firstMatch.tap()
+        XCTAssertTrue(app.waitForNote("framelessReturned", after: 0, timeout: 5), "it is gone")
+        XCTAssertTrue(waitUntil(timeout: 2) { !self.barShows(app) })
+    }
+
+    /// A page that fails has the bars, whose Back is the way on, and the page that leads to is alone again. So is the page
+    /// typed into a new tab, which has the bars until then.
+    func testAFailedPageAndStartHaveTheBarsForAWhile() throws {
+        let app = try launchWay(to: "/frameless-short?")
+        push(app, reach(app))
+        XCTAssertTrue(waitUntil(timeout: 3) { !self.barShows(app) })
+        for round in 0...1 {
+            pause(1)
+            app.webViews.links["Onward"].firstMatch.tap()
+            XCTAssertTrue(app.webViews.staticTexts["Short Page"].waitFor(timeout: 10))
+            pause(1)
+            app.webViews.links["Onward"].firstMatch.tap()
+            XCTAssertTrue(app.waitForNote("framelessPaused.page", after: round, timeout: 10), "nobody answers")
+            XCTAssertTrue(waitUntil(timeout: 3) { self.barShows(app) })
+            pause(1)
+            guard round == 0 else { break }
+            shot("failed")
+            app.buttons["back"].firstMatch.tap()
+            XCTAssertTrue(app.waitForNote("framelessReturned", after: 0, timeout: 8), "back at a page")
+            XCTAssertTrue(waitUntil(timeout: 2) { !self.barShows(app) })
+            XCTAssertTrue(app.webViews.staticTexts["Link Page"].exists)
+        }
+        app.tapNewTab()
+        XCTAssertTrue(app.keyboards.firstMatch.waitFor(timeout: 5))
+        pause(1)
+        app.typeText(server.address("/b") + "\n")
+        XCTAssertTrue(app.webViews.staticTexts["Page B"].waitFor(timeout: 10))
+        XCTAssertTrue(app.waitForNote("framelessReturned", after: 1, timeout: 6), "a page is there")
+        XCTAssertTrue(waitUntil(timeout: 2) { !self.barShows(app) })
+        shot("start-and-on")
+    }
+
+    /// A page with a link to `path` on another site. One that ends in a question for an address gets that of `next`
+    /// back on this one, or one where nobody answers.
+    private func launchWay(to path: String, then next: String? = nil, _ extra: [String] = []) throws -> XCUIApplication {
+        let escaped = { (text: String) in text.addingPercentEncoding(withAllowedCharacters: .alphanumerics)! }
+        return try launch(heading: "Link Page", extra) { server in
+            let here = server.address("")
+            let last = path.contains("?") ? escaped(next.map { "http://" + here + $0 } ?? "http://127.0.0.1:49151/") : ""
+            return "/frameless-link?" + escaped("http://127.0.0.1" + here.dropFirst("localhost".count) + path + last)
+        }
+    }
+
+    /// No bar, now and a moment later. `watched`: nor in any frame since the launch (`-PlainFramelessWatch`).
+    private func staysAlone(_ app: XCUIApplication, _ name: String, watched: Bool = true) {
+        pause(1.5)
+        XCTAssertFalse(barShows(app), "\(name): alone")
+        if watched { XCTAssertEqual(app.noted("framelessBarSeen") ?? 0, 0, "\(name): the bars never showed") }
     }
 
     /// Find has its own bar, over the page alone. Plain opens it (`-PlainTopWalk`): after a typed
@@ -528,7 +672,7 @@ final class FramelessTests: XCTestCase {
     }
 
     /// A question that says whose it is leaves the page alone, under a summary too. The bars are back, with the
-    /// site's own address, for one that does not, for a field in a frame of the page and for another site.
+    /// site's own address, for one that does not and for a field in a frame of the page, and go again after it.
     func testWhatThePageAsksForBringsTheBarsBack() throws {
         let app = try launch("/frameless", heading: "Frameless Page")
         let page = app.webViews.firstMatch
@@ -543,7 +687,7 @@ final class FramelessTests: XCTestCase {
 
         page.buttons["Other app"].firstMatch.tap()
         XCTAssertTrue(app.alerts["Open this link in another app?"].waitFor(timeout: 3))
-        XCTAssertTrue(app.waitForNote("framelessEnded.bar", after: 0, timeout: 1), "the address says whose question it is")
+        XCTAssertTrue(app.waitForNote("framelessPaused.question", after: 0, timeout: 1), "the address says whose question it is")
         shot("other-app")
         app.alerts.buttons["Cancel"].firstMatch.tap()
         XCTAssertTrue(app.waitForNote("framelessReturned", after: 0, timeout: 4), "and goes again after the answer")
@@ -551,30 +695,32 @@ final class FramelessTests: XCTestCase {
 
         // The keys went into a component that shows nothing of its inside: it may be a field.
         page.buttons["Component"].firstMatch.tap()
-        XCTAssertTrue(app.waitForNote("framelessEnded.field", after: 0, timeout: 3), "a closed component brings the bar back")
+        XCTAssertTrue(app.waitForNote("framelessPaused.field", after: 0, timeout: 3), "a closed component brings the bar back")
         page.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Taps'")).firstMatch.tap()
         XCTAssertTrue(app.waitForNote("framelessReturned", after: 1, timeout: 4), "it lost the keys")
 
-        // The third time in a row for one page: the bars stay.
         page.textFields["Framed field"].firstMatch.tap()
-        XCTAssertTrue(app.waitForNote("framelessEnded.field", after: 1, timeout: 3), "a field brings the bar back")
+        XCTAssertTrue(app.waitForNote("framelessPaused.field", after: 1, timeout: 3), "a field brings the bar back")
         // The page moves for the keyboard: a tap before that lands somewhere else.
         if app.keyboards.firstMatch.waitFor(timeout: 3) { pause(0.7) }
         shot("field")
         // The text above the keyboard: the count beside the field may have moved off the screen.
         app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.25)).tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 3), "the keyboard goes with the field")
+        XCTAssertTrue(app.waitForNote("framelessReturned", after: 2, timeout: 4), "and it goes after it")
+        pause(1)
+
+        // The third time in a row for one page: the bars stay for now, and go again on the next page.
+        page.buttons["Component"].firstMatch.tap()
+        XCTAssertTrue(app.waitForNote("framelessPaused.field", after: 2, timeout: 3))
+        page.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Taps'")).firstMatch.tap()
         pause(1.5)
         XCTAssertTrue(barShows(app), "no more coming and going")
-
-        enter(app)
         page.links["Elsewhere"].firstMatch.tap()
         XCTAssertTrue(app.webViews.staticTexts["Page B"].waitFor(timeout: 5))
-        XCTAssertTrue(barShows(app), "another site shows with its address")
+        XCTAssertTrue(app.waitForNote("framelessReturned", after: 3, timeout: 4), "another site is another page")
+        XCTAssertTrue(waitUntil(timeout: 2) { !self.barShows(app) })
         shot("elsewhere")
-        pause(0.7)
-        push(app, reach(app))
-        XCTAssertTrue(waitUntil(timeout: 3) { !self.barShows(app) }, "and a push hides the bar there too")
     }
 
     /// The bars are here while a field has the keys, and go again after it; not once the person has used them.

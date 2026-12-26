@@ -57,6 +57,17 @@ struct ModeFillTests {
         }
     }
 
+    /// From the regular start screen, which is still on its way out as the ink asks what it comes to.
+    @Test func aPageWaitsUnderInkFromTheStartScreenToo() async throws {
+        try await Self.withHost { browser, _, hidden in
+            browser.show(browser.session.tabs.newTab(isPrivate: false))
+            await Self.rest(browser)
+            try #require(!browser.tabsUI.start.isHidden && browser.modeFillUI.ink == nil)
+            browser.show(hidden)
+            #expect(try #require(browser.modeFillUI.ink).ground?.superview === browser.panes.view)
+        }
+    }
+
     /// Search opens with the change: of the start screen only the ground shows, until the ink is gone.
     @Test(arguments: [true, false]) func noMarkGhostsThroughTheInk(toPrivate: Bool) async throws {
         try await Self.withHost { browser, regular, hidden in

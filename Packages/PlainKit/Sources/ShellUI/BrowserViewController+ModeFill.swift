@@ -157,11 +157,11 @@ extension BrowserViewController {
         defer { modeFillUI.fills = false }
         modeFillUI.generation += 1
         modeFillUI.fieldFollows = false
-        let starts = startInk(picture, toPrivate: toPrivate)
+        // The cards take half the time of a page: the ink waits for them (`startInk`), and no frame is late.
         UIView.performWithoutAnimation(change)
         let locks = !toPrivate && privateLock.closesOnLeaving
         modeFillUI.picturesPrivate = !toPrivate && !locks
-        if starts { showUnderInk(toPrivate: toPrivate, locks: locks) } else { pour(picture: locks ? nil : picture, toPrivate: toPrivate) }
+        pour(picture: locks ? nil : picture, toPrivate: toPrivate)
         return true
     }
 

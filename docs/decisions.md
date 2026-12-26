@@ -21657,3 +21657,30 @@ default-browser offer when Plain is the default".
   swipe up works from the upper half of the address and not from its lower half. Left as it is.
 - Tests: `IPadWindowSizeTests/testTheMenuAndTheSwitcherWithTheIPadOnItsSide`,
   `testABarAcrossAWideWindowOnItsSide` and `testAPageMadeNarrowOnItsSide`, `WindowControlsRuleTests`.
+
+## The line stays under the bar through a fold (2026-12-25, unfold-place)
+
+- **The bug.** A page read part way down moved when the Duo was folded or unfolded, a phone was turned
+  or an iPad turned. WebKit keeps roughly the block at the top of the page, not the line in it, and
+  loses columns and pages of pictures by more. Plain only put a page back when it returned to the exact
+  size it left (`PageTurnAnchor`), which a fold does not reach: the safe area changes first and lays
+  the page out once before the anchor is set.
+- **The fix.** `ContentModeScripts.place` already runs before a fold's first new layout. It now also
+  remembers the letter the first whole line starts with (or the part of the picture at the edge), and
+  the page scrolls by the difference in the frame of each new layout, until 0.25 s after the last one.
+- **Measured** on the simulator, how far the line at the top moved, in points, over long text, pictures,
+  columns, near the top and near the end:
+
+  | Change | Before, worst | After, worst |
+  |---|---|---|
+  | Duo, unfold and fold, there and back | 952 | 1 |
+  | iPhone 17, turned and back | 620 | 1 |
+  | iPad Pro 13, turned and back | 280 | 1 |
+
+- **Left alone:** a page at its top, moving, under a finger, zoomed in, being typed in, or with scroll
+  snapping. A touch, a wheel or a key ends it. So does a page that scrolls itself in its own resize
+  handler; one that does so later, within the 0.25 s, is overruled.
+- **No work on ordinary scrolling:** it runs only when a pane is about to change size.
+- Rejected: scrolling from the app after the change. The app hears of the new layout after it is drawn,
+  so the reader would see the page move twice.
+- Tests: `LineHoldTests`, `ReadingPlaceTests`.

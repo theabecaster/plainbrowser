@@ -142,8 +142,8 @@ nonisolated enum ContentModeScripts {
     /// The line is the first whole one below the page's top edge, known by the letter it starts
     /// with; where a picture fills the top of the page, the part of the picture at the edge. The
     /// page scrolls in the frame of the new layout and before each frame after it is drawn, until
-    /// 0.25 s after the last resize, so no frame shows the line elsewhere and WebKit's own later
-    /// move is answered in the frame it comes in. A touch, a wheel, a key or the page's own scroll
+    /// 0.25 s after the last resize, so the page draws no frame with the line elsewhere and WebKit's
+    /// own later move is answered in the frame it comes in. A touch, a wheel, a key or the page's own scroll
     /// for its new size ends it at once.
     /// Left alone: a page at its top, zoomed in, being typed in, that snaps its own scrolling, or
     /// that will not go where it is put. A change that starts where the last one left the page

@@ -9,10 +9,10 @@ kind: howto
 since: 2612241116
 changed: {}
 ---
-Push the address bar off the screen: down if it is at the bottom, up if it is at the top. Or open More and tap Hide Controls. Only the page is left.
+Push the address bar off the screen: down if it is at the bottom, up if it is at the top. Or open More and tap Hide Controls. Only the page is left. No bar in sight? Scroll up a little first.
 
 To bring everything back, tap the bottom edge of the screen. Going to another site or typing on the page brings it back too.
 <!-- es -->
-Empuja la barra de direcciones fuera de la pantalla: hacia abajo si está abajo, hacia arriba si está arriba. O abre More y toca Hide Controls. Queda solo la página.
+Empuja la barra de direcciones fuera de la pantalla: hacia abajo si está abajo, hacia arriba si está arriba. O abre More y toca Hide Controls. Queda solo la página. ¿No ves la barra? Sube un poco primero.
 
 Para que todo vuelva, toca el borde inferior de la pantalla. También vuelve al ir a otro sitio o al escribir en la página.

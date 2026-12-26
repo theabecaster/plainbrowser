@@ -44,7 +44,7 @@ struct ModeFillTests {
             browser.show(regular)
             browser.endModeFill()
             browser.show(hidden)
-            let ink = try #require(browser.modeFillUI.ink), ground = try #require(ink.ground)
+            let ink = try #require(browser.modeFillUI.ink), ground = try #require(ink.ground, "\(Self.page(browser))")
             #expect(ground.superview === browser.panes.view && ground.frame == browser.panes.view.bounds && !ground.isUserInteractionEnabled)
             // Turned back: the regular page is above the surface at once.
             browser.show(regular)
@@ -64,7 +64,7 @@ struct ModeFillTests {
             await Self.rest(browser)
             try #require(!browser.tabsUI.start.isHidden && browser.modeFillUI.ink == nil)
             browser.show(hidden)
-            #expect(try #require(browser.modeFillUI.ink).ground?.superview === browser.panes.view)
+            #expect(try #require(browser.modeFillUI.ink).ground?.superview === browser.panes.view, "\(Self.page(browser))")
         }
     }
 
@@ -327,7 +327,9 @@ struct ModeFillTests {
                 let ink = try #require(browser.modeFillUI.ink)
                 #expect(ink.toPrivate == toPrivate && tabs.isShowingPrivateTabs == toPrivate)
                 #expect(tabs.tabs.map(\.id) == [toPrivate ? hidden.id : regular.id])
-                #expect(!Self.hasTransition(gallery.view.layer) && felt.figures.last?.name == (toPrivate ? "privateIn" : "privateOut"))
+                #expect(Self.transitions(in: gallery.view.layer) == [])
+                // A drain is felt as its surface starts, over whole ink.
+                try await Self.wait { felt.figures.last?.name == (toPrivate ? "privateIn" : "privateOut") }
                 try await Self.wait { browser.modeFillUI.ink == nil }
                 #expect(Self.inks(in: browser) == 0)
             }
@@ -345,10 +347,12 @@ struct ModeFillTests {
             browser.presentGallery(source: "test")
             let gallery = try #require(browser.tabsUI.gallery), tabs = try #require(browser.tabsUI.galleryTabs)
             try await Self.wait { browser.isShowingGallery && browser.tabsUI.galleryTransition == nil }
+            // What the switcher faded as it opened is not this change's.
+            await Self.rest(browser)
             Motion.debugPlaysPaper = false
             gallery.showPrivate(false)
             #expect(!tabs.isShowingPrivateTabs && browser.modeFillUI.ink == nil)
-            #expect(!Self.hasTransition(gallery.view.layer))
+            #expect(Self.transitions(in: gallery.view.layer) == [])
         }
     }
 
@@ -730,6 +734,13 @@ struct ModeFillTests {
 
     private static func covers(in browser: BrowserViewController) -> Int {
         browser.view.subviews.count { $0.tag == BrowserViewController.modeCoverTag }
+    }
+
+    /// What the shell knows of the page on screen, for a failure's message.
+    private static func page(_ browser: BrowserViewController) -> String {
+        guard let tab = browser.currentTab else { return "no tab" }
+        return "empty \(browser.session.tabs.isEmpty(tab.id)), url \(tab.url?.absoluteString ?? "nil"), asked \(tab.askedURL?.absoluteString ?? "nil"), "
+            + "loading \(tab.isLoading), error \(tab.loadError.map { "\($0)" } ?? "nil"), start hidden \(browser.tabsUI.start.isHidden)"
     }
 
     private static func hasTransition(_ layer: CALayer) -> Bool { !transitions(in: layer).isEmpty }

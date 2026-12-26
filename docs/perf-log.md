@@ -1020,8 +1020,11 @@ Test iPhone (iPhone 14 Pro), Release, without `xcodebuild`: the app made each ch
 - **Memory:** 20 to 26 MB more at its most during a change, the fold 15 to 21. After all of them the app stood at
   83.6 MB, with the fold at 79.2.
 - **GPU:** at most 4 ms a frame.
-- **After this run** a drain's surface was made to wait until its picture is whole ink. By the arithmetic that
-  adds 0.08 s to the switcher's drain and up to about 0.02 s elsewhere on this phone; not in the table.
+- **After this run** a drain's surface was made to wait until its picture is whole ink (not in the table). Run again
+  on the same phone, 12 times in and 12 out over a white page and in the switcher: no late frame in 48 changes. The
+  surface of a drain now starts 144 ms after the tap over a page (118 before) and 174 ms in the switcher (85), and
+  is out of the window at 554 and 582 ms; the picture darkens from the commit on, at 80 and 39 ms. Pours start as
+  before, at 68 and 85 ms.
 - **At 60 Hz, by the motion's own arithmetic, not filmed:** 25 to 27 frames with the surface in the window, the
   largest step 7.3% of its height (62 points on an iPhone 17), and no step more than 4.2 points longer than the one before.
 

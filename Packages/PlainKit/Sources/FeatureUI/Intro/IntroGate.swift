@@ -1,6 +1,7 @@
 import BrowserCore
 import Foundation
 import os
+import PerfSignposts
 
 /// Whether the first-run intro shows on this launch, and the flag that remembers it was seen.
 ///
@@ -85,36 +86,72 @@ public nonisolated enum DefaultBrowserPrompts {
         arguments: [String] = ProcessInfo.processInfo.arguments, entitled: Bool = WebBrowserEntitlement.isPresent
     ) -> Bool {
         #if DEBUG
-        if arguments.contains("-PlainForceDefaultBrowserPrompts") { return true }
+        if arguments.contains("-PlainForceDefaultBrowserPrompts") || DefaultBrowserKept.from(arguments) != nil { return true }
         #endif
         guard entitled, TestIsolation.mode(for: arguments) == .off else { return false }
         return FixedChoices.defaultBrowserPromptsEnabled
     }
 
-    /// The later ask that may show now, if any (`DefaultBrowserAsks`): prompts on, not in the launch
-    /// that showed an intro, whose last pages made the same offer, and only once the system said
-    /// Plain is not the default (`DefaultBrowserStatus`). Before the first answer, or when the only
-    /// reads failed, the asks wait: a phone where Plain already is the default never sees one.
+    /// Whether the reminder may show now, or the one thing that holds it back.
+    public enum LaterAsk: Sendable, Equatable {
+        case shows
+        /// A build that can't be the default, or a test run.
+        case off
+        case isDefault
+        /// The system has not answered yet, or a trip to Settings has no answer yet.
+        case unanswered
+        /// An intro made the same offer today.
+        case introDay
+        /// The last ask ended; the next may show from this day.
+        case ended(until: Date)
+    }
+
+    /// The later ask: a reminder that comes back while Plain is not the default (docs/decisions.md,
+    /// "The default-browser reminder really shows"), and while the system refuses to say so.
     public static func laterAsk(
         now: Date = .now, arguments: [String] = ProcessInfo.processInfo.arguments,
         defaults: UserDefaults = TestIsolation.defaults, calendar: Calendar = .current,
-        introSeenThisLaunch: Bool = IntroGate.wasSeenThisLaunch || UpdateIntroGate.shownThisLaunch,
         entitled: Bool = WebBrowserEntitlement.isPresent
-    ) -> DefaultBrowserAsk? {
-        guard isEnabled(arguments: arguments, entitled: entitled), !introSeenThisLaunch else { return nil }
-        let introEndedAt = IntroGate.finishedAt(now: now, defaults: defaults)
+    ) -> LaterAsk {
+        guard isEnabled(arguments: arguments, entitled: entitled) else { return .off }
+        // First: a phone from an older build starts afresh here, its status too.
         let asks = DefaultBrowserAsks.load(now: now, defaults: defaults, calendar: calendar)
-        guard let ask = asks.ask(now: now, introEndedAt: introEndedAt, calendar: calendar) else { return nil }
+        var standing = DefaultBrowserStatus.standing(now: now, defaults: defaults)
         #if DEBUG
-        // The prompts' own tests: shown whatever the system would answer.
-        if arguments.contains("-PlainForceDefaultBrowserPrompts") { return ask }
+        // The prompts' own tests: shown unless Plain is known to be the default.
+        if arguments.contains("-PlainForceDefaultBrowserPrompts"), standing != .isDefault { standing = .notDefault }
         #endif
-        // Someone who used Plain before its setup pages is owed them once, as an update intro: the
-        // same offer, made there first, so never both on one day.
-        guard UpdateIntroGate.isSeen(.setup, defaults: defaults) else { return nil }
-        // A trip to Settings whose answer the system refused: Plain may be the default by now.
-        guard !DefaultBrowserStatus.awaitsRefusedAnswer(now: now, defaults: defaults) else { return nil }
-        return DefaultBrowserStatus.cached(defaults: defaults) == false ? ask : nil
+        switch standing {
+        case .isDefault: return .isDefault
+        case .unanswered: return .unanswered
+        case .notDefault, .unknown: break
+        }
+        if let intro = IntroGate.finishedAt(now: now, defaults: defaults),
+           now < DefaultBrowserAsks.day(FixedChoices.defaultBrowserFirstAskDays, after: intro, calendar) { return .introDay }
+        if let notBefore = asks.notBefore, now < notBefore { return .ended(until: notBefore) }
+        return .shows
+    }
+
+    /// What a window makes of the ask, for the log: shown as the field's row or the start screen's
+    /// card, or an empty tab without it (its field open or closed), a page or a private tab.
+    public enum LaterAskPlace: Sendable { case row, card, openField, closedField, page, `private` }
+
+    private static let log = Logger(subsystem: Signposts.subsystem, category: "default-browser")
+    private static let lastLogged = OSAllocatedUnfairLock(initialState: "")
+
+    /// Says in the system log why the ask shows or not, off the main thread, when that changed:
+    /// a sysdiagnose from a TestFlight build answers "why did I never see it". Nothing personal: counts,
+    /// days and states only.
+    public static func logLaterAsk(place: LaterAskPlace, defaults: UserDefaults = TestIsolation.defaults) {
+        nonisolated(unsafe) let defaults = defaults
+        Task.detached(priority: .utility) {
+            let line = "ask=\(laterAsk(defaults: defaults)) place=\(place) \(DefaultBrowserStatus.summary(defaults: defaults))"
+            let isNew = lastLogged.withLock { last in
+                defer { last = line }
+                return last != line
+            }
+            if isNew { log.notice("\(line, privacy: .public)") }
+        }
     }
 
     /// Whether the intro has its default-browser step: prompts on, and Plain not known to be the
@@ -129,55 +166,43 @@ public nonisolated enum DefaultBrowserPrompts {
     }
 
     /// Whether Settings has its Set as Default Browser row: a build that can be the default, and
-    /// Plain not known to be it. The later asks ending doesn't take it away.
+    /// Plain not known to be it. The later ask's waits don't take it away.
     public static func showsSettingsRow(
-        arguments: [String] = ProcessInfo.processInfo.arguments, defaults: UserDefaults = TestIsolation.defaults,
-        entitled: Bool = WebBrowserEntitlement.isPresent
-    ) -> Bool {
-        isEnabled(arguments: arguments, entitled: entitled) && DefaultBrowserStatus.cached(defaults: defaults) != true
-    }
-
-    /// Whether Plain asks the system if it is the default: only while an offer could still show
-    /// (prompts on, the later asks not over), while Plain is the default as far as it knows (the
-    /// person may have picked another browser since), or on the return from Settings after any
-    /// offer, whatever became of the asks. Asks that ended with Plain not the default stay ended,
-    /// and nothing is asked. Never with
-    /// `-PlainForceDefaultBrowserPrompts`: the prompts' own tests and screenshots show them
-    /// whatever the simulator would answer.
-    public static func asksSystem(
         now: Date = .now, arguments: [String] = ProcessInfo.processInfo.arguments, defaults: UserDefaults = TestIsolation.defaults,
         entitled: Bool = WebBrowserEntitlement.isPresent
+    ) -> Bool {
+        isEnabled(arguments: arguments, entitled: entitled) && DefaultBrowserStatus.standing(now: now, defaults: defaults) != .isDefault
+    }
+
+    /// Whether Plain asks the system if it is the default, when an answer is due
+    /// (`DefaultBrowserStatus.isDue`). Never with `-PlainForceDefaultBrowserPrompts`: the prompts'
+    /// own tests and screenshots show them whatever the simulator would answer.
+    public static func asksSystem(
+        arguments: [String] = ProcessInfo.processInfo.arguments, entitled: Bool = WebBrowserEntitlement.isPresent
     ) -> Bool {
         #if DEBUG
         if arguments.contains("-PlainForceDefaultBrowserPrompts") { return false }
         #endif
-        guard isEnabled(arguments: arguments, entitled: entitled) else { return false }
-        return !DefaultBrowserAsks.load(now: now, defaults: defaults).isOver
-            || DefaultBrowserStatus.cached(defaults: defaults) == true
-            || defaults.object(forKey: DefaultBrowserStatus.askOnReturnKey) != nil
+        return isEnabled(arguments: arguments, entitled: entitled)
     }
 
-    /// `ask` ended: closed, or its button opened Settings. Tells every window. `unanswerable`: it
-    /// opened Settings with the year's answers used up, so Plain can't learn what was picked there,
-    /// and the last ask could offer what the person already did: none follows.
-    public static func endAsk(
-        _ ask: DefaultBrowserAsk, unanswerable: Bool = false, now: Date = .now, defaults: UserDefaults = TestIsolation.defaults
-    ) {
-        DefaultBrowserAsks.update(now: now, defaults: defaults) { $0.end(ask, at: now, forGood: unanswerable) }
+    /// The ask ended: closed, or its button opened Settings. Tells every window.
+    public static func endAsk(now: Date = .now, defaults: UserDefaults = TestIsolation.defaults) {
+        DefaultBrowserAsks.update(now: now, defaults: defaults) { $0.end(at: now) }
         NotificationCenter.default.post(name: changed, object: nil)
     }
 
-    /// `ask` was on screen today.
-    public static func noteAskSeen(_ ask: DefaultBrowserAsk, now: Date = .now, defaults: UserDefaults = TestIsolation.defaults) {
-        DefaultBrowserAsks.update(now: now, defaults: defaults) { $0.noteSeen(ask, now: now) }
+    /// The ask was on screen today.
+    public static func noteAskSeen(now: Date = .now, defaults: UserDefaults = TestIsolation.defaults) {
+        DefaultBrowserAsks.update(now: now, defaults: defaults) { $0.noteSeen(now: now) }
     }
 
-    /// Plain is the default: no ask, until the system says it no longer is (`DefaultBrowserAsks.startOver`).
-    static func retireAsks(now: Date = .now, defaults: UserDefaults) {
-        DefaultBrowserAsks.update(now: now, defaults: defaults) { $0.isOver = true }
+    /// Plain became the default: should another browser be picked later, the asks begin again.
+    static func resetAsks(now: Date = .now, defaults: UserDefaults) {
+        DefaultBrowserAsks.update(now: now, defaults: defaults) { $0 = DefaultBrowserAsks() }
     }
 
-    /// Posted when an ask ended or all were retired, or the system's answer came in: every window
+    /// Posted when an ask ended, or the system's answer or a link came in: every window
     /// reads `laterAsk()` again, and the intro `offersIntroStep()`.
     public static let changed = Notification.Name("PlainDefaultBrowserPromptsChanged")
 }
@@ -194,9 +219,8 @@ public nonisolated enum DefaultBrowserPrompts {
 /// A web link from another app is the same answer for free: iOS sends those only to the default
 /// browser (`recordLinkFromAnotherApp`), so each one starts that wait over.
 ///
-/// "Is the default" retires the later asks; "not the default" after it means another browser was
-/// picked, and starts them over (`DefaultBrowserAsks.startOver`). While rate-limited (or after any other failure) the last
-/// answer stands; with none, no offer shows.
+/// "Is the default" ends the later asks for as long as it holds. When its proof is old and the system
+/// refuses to renew it, Plain no longer claims to know (`standing`).
 public nonisolated enum DefaultBrowserStatus {
     /// What one call to the system gave.
     public enum Reading: Sendable, Equatable {
@@ -234,21 +258,76 @@ public nonisolated enum DefaultBrowserStatus {
     /// and the last year's answers leave room: after "not the default", `FixedChoices.defaultBrowserScheduledAnswers`, so the
     /// return from Settings keeps its own; after "is the default", see `defaultBrowserProofLasts`.
     public static func isDue(now: Date = .now, defaults: UserDefaults = TestIsolation.defaults) -> Bool {
-        if let retry = defaults.object(forKey: retryAtKey) as? Date, now < retry { return false }
-        let spent = answers(since: now.addingTimeInterval(-budgetSpan), defaults: defaults).count
-        if defaults.object(forKey: askOnReturnKey) != nil { return spent < FixedChoices.defaultBrowserYearlyAnswers }
-        guard let answered = defaults.object(forKey: answeredAtKey) as? Date else { return true }
-        let wait: TimeInterval, limit: Int
-        if !defaults.bool(forKey: isDefaultKey) {
-            (wait, limit) = (FixedChoices.defaultBrowserRecheckInterval, FixedChoices.defaultBrowserScheduledAnswers)
-        } else if defaults.integer(forKey: quietChecksKey) == 0 {
-            (wait, limit) = (FixedChoices.defaultBrowserProofLasts, FixedChoices.defaultBrowserYearlyAnswers)
-        } else {
-            (wait, limit) = (FixedChoices.defaultBrowserQuietProofLasts, FixedChoices.defaultBrowserQuietAnswers)
+        let hasTrip = defaults.object(forKey: askOnReturnKey) != nil
+        guard mayAnswer(now: now, limit: hasTrip ? FixedChoices.defaultBrowserYearlyAnswers : belief(defaults).limit, defaults: defaults)
+        else { return false }
+        guard !hasTrip, let answered = defaults.object(forKey: answeredAtKey) as? Date else { return true }
+        return isOld(answered, after: belief(defaults).lasts, now: now)
+    }
+
+    /// How long the last answer stands with no new proof, and how many of the year's answers may be
+    /// spent on renewing it.
+    private static func belief(_ defaults: UserDefaults) -> (lasts: TimeInterval, limit: Int) {
+        switch cached(defaults: defaults) {
+        case false?: (FixedChoices.defaultBrowserRecheckInterval, FixedChoices.defaultBrowserScheduledAnswers)
+        case true? where defaults.integer(forKey: quietChecksKey) > 0:
+            (FixedChoices.defaultBrowserQuietProofLasts, FixedChoices.defaultBrowserQuietAnswers)
+        default: (FixedChoices.defaultBrowserProofLasts, FixedChoices.defaultBrowserYearlyAnswers)
         }
-        let age = now.timeIntervalSince(answered)
-        guard age >= wait || isFromTheFuture(answered, now: now) else { return false }
-        return spent < limit
+    }
+
+    /// Neither before the system's retry date nor past `limit` answers in the last year.
+    private static func mayAnswer(now: Date, limit: Int, defaults: UserDefaults) -> Bool {
+        if let retry = defaults.object(forKey: retryAtKey) as? Date, now < retry { return false }
+        return answers(since: now.addingTimeInterval(-budgetSpan), defaults: defaults).count < limit
+    }
+
+    private static func isOld(_ date: Date, after wait: TimeInterval, now: Date) -> Bool {
+        now.timeIntervalSince(date) >= wait || isFromTheFuture(date, now: now)
+    }
+
+    /// What Plain can say now about being the default.
+    enum Standing: Sendable, Equatable {
+        case isDefault, notDefault
+        /// Once believed, or never known, and the system refuses to say: an offer shows, since a
+        /// refusal can last a year. A link from another app ends it.
+        case unknown
+        /// Nothing known yet, or a trip to Settings whose answer the system refused: a link may
+        /// still prove Plain within `FixedChoices.defaultBrowserProofLasts`.
+        case unanswered
+    }
+
+    static func standing(now: Date = .now, defaults: UserDefaults = TestIsolation.defaults) -> Standing {
+        let known = cached(defaults: defaults)
+        let trip = awaitsRefusedAnswer(now: now, defaults: defaults) ? defaults.object(forKey: askOnReturnKey) as? Date : nil
+        if known == false, trip == nil { return .notDefault }
+        let (lasts, limit) = known == true ? belief(defaults)
+            : (FixedChoices.defaultBrowserProofLasts, FixedChoices.defaultBrowserYearlyAnswers)
+        let since = known == true ? defaults.object(forKey: answeredAtKey) as? Date
+            : trip ?? IntroGate.finishedAt(now: now, defaults: defaults)
+        // The system can be asked: its answer decides, not a guess.
+        guard since.map({ isOld($0, after: lasts, now: now) }) ?? true, !mayAnswer(now: now, limit: limit, defaults: defaults)
+        else { return known == true ? .isDefault : .unanswered }
+        return .unknown
+    }
+
+    /// An older build's phone meets the reminder: a refused trip to Settings holds nothing back any
+    /// more, and an old proof is checked again after the short wait.
+    static func startAfresh(now: Date, defaults: UserDefaults) {
+        defaults.removeObject(forKey: quietChecksKey)
+        if awaitsRefusedAnswer(now: now, defaults: defaults) { defaults.removeObject(forKey: askOnReturnKey) }
+    }
+
+    /// What is kept, for the log: no address, no date of a visit, only states and whole days.
+    static func summary(now: Date = .now, defaults: UserDefaults) -> String {
+        func days(_ key: String) -> String {
+            (defaults.object(forKey: key) as? Date).map { "\(Int(now.timeIntervalSince($0) / 86_400))d" } ?? "never"
+        }
+        let known = cached(defaults: defaults).map { $0 ? "default" : "other" } ?? "nothing"
+        let spent = answers(since: now.addingTimeInterval(-budgetSpan), defaults: defaults).count
+        return "knows=\(known) since=\(days(answeredAtKey)) answers=\(spent) quietChecks=\(defaults.integer(forKey: quietChecksKey)) "
+            + "retry=\(days(retryAtKey)) trip=\(days(askOnReturnKey)) intro=\(days(IntroGate.finishedAtKey)) "
+            + "ended=\(defaults.integer(forKey: DefaultBrowserAsks.endedKey))"
     }
 
     /// More than an hour ahead: the clock was set back, and the date says nothing.
@@ -278,7 +357,7 @@ public nonisolated enum DefaultBrowserStatus {
     /// A web link (http or https) another app opened in Plain: iOS opens those only in the default
     /// browser ("The system invokes the default web browser in iOS whenever the user opens an HTTP
     /// or HTTPS link", Apple, "Preparing your app to be the default web browser"), so Plain is the
-    /// default, known without spending one of the system's answers. Records it and retires the
+    /// default, known without spending one of the system's answers. Records it, which ends the
     /// asks, as the system's "is the default" does. Known already, only its date is renewed.
     /// Returns whether anything else changed.
     ///
@@ -311,13 +390,14 @@ public nonisolated enum DefaultBrowserStatus {
         if defaults.object(forKey: answerDatesKey) == nil {
             defaults.set(answers(since: now.addingTimeInterval(-budgetSpan), defaults: defaults), forKey: answerDatesKey)
         }
-        let known = cached(defaults: defaults) == true && DefaultBrowserAsks.load(now: now, defaults: defaults).isOver
-        if cached(defaults: defaults) != true { defaults.removeObject(forKey: quietChecksKey) }
+        let known = standing(now: now, defaults: defaults) == .isDefault
+        if cached(defaults: defaults) != true {
+            defaults.removeObject(forKey: quietChecksKey)
+            DefaultBrowserPrompts.resetAsks(now: now, defaults: defaults)
+        }
         // The system's retry date stands: it said nothing.
         keep(isDefault: true, now: now, askedAt: nil, defaults: defaults)
-        guard !known else { return false }
-        DefaultBrowserPrompts.retireAsks(now: now, defaults: defaults)
-        return true
+        return !known
     }
 
     /// An offer opened Settings: ask again when Plain comes back. Kept as the time it was asked
@@ -416,8 +496,7 @@ public nonisolated enum DefaultBrowserStatus {
         return cached(defaults: defaults) == true ? .isDefault : .notDefault
     }
 
-    /// Keeps what the system said. Returns true when Plain is the default (the caller retires the
-    /// asks). A failure keeps the last answer and waits for the retry date (or a fixed while).
+    /// Keeps what the system said. Returns true when Plain is the default. A failure keeps the last answer and waits for the retry date (or a fixed while).
     /// `askedAt`: when the read started; a return from Settings asked for after it still stands.
     @discardableResult
     public static func record(
@@ -447,9 +526,8 @@ public nonisolated enum DefaultBrowserStatus {
         }
     }
 
-    /// Asks the system when `asking` (an offer can still show, or Plain is the default as far as it
-    /// knows) and an answer is due, and records it. Plain is the default: the later asks retire. It
-    /// was and no longer is: they start over. Then posts `DefaultBrowserPrompts.changed`.
+    /// Asks the system when `asking` (`DefaultBrowserPrompts.asksSystem`) and an answer is due, and
+    /// records it. Then posts `DefaultBrowserPrompts.changed`.
     /// One call at a time across windows. `read` is the system call (tests inject it); it runs on
     /// a utility-priority task, off the main thread. Returns whether it asked.
     @discardableResult
@@ -458,6 +536,8 @@ public nonisolated enum DefaultBrowserStatus {
         read: @escaping @Sendable () -> Reading
     ) async -> Bool {
         guard asking else { return false }
+        // A phone from an older build starts afresh before it is decided whether an answer is due.
+        _ = DefaultBrowserAsks.load(now: now(), defaults: defaults)
         // Claimed before the due check, and released only after the answer is kept: a second
         // window never reads a stale "due" and asks again.
         let claimed = inFlight.withLock { flight in
@@ -499,10 +579,9 @@ public nonisolated enum DefaultBrowserStatus {
         let isDefault = record(reading, now: now, askedAt: askedAt, defaults: defaults)
         if isDefault {
             defaults.set(wasDefault && !isTrip ? defaults.integer(forKey: quietChecksKey) + 1 : 0, forKey: quietChecksKey)
-            DefaultBrowserPrompts.retireAsks(now: now, defaults: defaults)
-        } else if reading == .notDefault, wasDefault {
+            if !wasDefault { DefaultBrowserPrompts.resetAsks(now: now, defaults: defaults) }
+        } else if reading == .notDefault {
             defaults.removeObject(forKey: quietChecksKey)
-            DefaultBrowserAsks.update(now: now, defaults: defaults) { $0.startOver(at: now) }
         }
     }
 

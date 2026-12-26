@@ -324,6 +324,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         #endif
         pendingCommands = Self.commands(urls: options.urlContexts.map(\.url), activities: Array(options.userActivities))
             .map { PendingCommand(command: $0, ticket: nil) }
+        #if DEBUG
+        DefaultBrowserKept.putInPlace()
+        #endif
         // A web link that launched Plain: iOS sends those only to the default browser.
         if !options.urlContexts.isEmpty { DefaultBrowserStatus.recordLinkFromAnotherApp(options.urlContexts.map(\.url)) }
         // A launch for another browser's data: the browser comes up (no intro) and imports it.

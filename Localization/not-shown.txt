@@ -371,3 +371,7 @@ Plain/SceneDelegate.swift	iPhone - Apple	test-isolation seed data and folder nam
 PlainShare/ShareViewController.swift	Plain	fallback app name: the brand
 PlainWidgets/CountdownAnswerIntent.swift	card answer dropped: performed with no handler (\(…))	log text, never shown
 Packages/PlainKit/Sources/Messages/Engine/MediaPreparer.swift	File	the name a file gets on the wire when its own is empty (protocol §9), stored by the recipient, so never in this phone's language
+Packages/PlainKit/Sources/FeatureUI/Intro/IntroGate.swift	ask=\(…) place=\(…) \(…)	log text, never shown
+Packages/PlainKit/Sources/FeatureUI/Intro/IntroGate.swift	knows=\(…) since=\(…) answers=\(…) quietChecks=\(…) 	log text, never shown
+Packages/PlainKit/Sources/FeatureUI/Intro/IntroGate.swift	retry=\(…) trip=\(…) intro=\(…) 	log text, never shown
+Packages/PlainKit/Sources/FeatureUI/Intro/IntroGate.swift	ended=\(…)	log text, never shown

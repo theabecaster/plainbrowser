@@ -16262,6 +16262,18 @@
      "text": "Pulling the search sheet down now shows the start screen in full color the whole way."
     }
    ]
+  },
+  {
+   "build": 2612252305,
+   "order": 2612252305,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "new-tab",
+     "text": "When you close search, the start screen's shortcuts get their color as quickly as the rest."
+    }
+   ]
   }
  ]
 }

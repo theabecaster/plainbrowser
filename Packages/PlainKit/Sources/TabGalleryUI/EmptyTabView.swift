@@ -77,7 +77,7 @@ public final class EmptyTabView: UIView {
     /// column, `VerticalBarGround`): the private Coal, drawn dark. Nil on Paper, whose texture
     /// the column's own veil already is.
     public var groundColor: UIColor? {
-        isPrivate ? Palette.privateBackground.resolvedColor(with: UITraitCollection(userInterfaceStyle: .dark)) : nil
+        isPrivate ? Palette.privateBackground.resolvedColor(with: PrivateLook.traits) : nil
     }
 
     /// The main button's title; nil hides it.

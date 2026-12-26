@@ -40,6 +40,12 @@ final class GalleryBottomBar: UIView {
             }
         }
 
+        /// What stands round the glass comes and goes with it: the ground under it, and private's edge.
+        func setSurround(alpha: CGFloat) {
+            scrim.alpha = alpha
+            Glass.setPrivateEdge(alpha: alpha, on: glass)
+        }
+
         func place(_ frame: CGRect) {
             glass.frame = frame
             scrim.frame = frame
@@ -169,7 +175,7 @@ final class GalleryBottomBar: UIView {
             for (piece, shown) in pieces {
                 piece.isHidden = !shown
                 piece.glass.effect = glassEffect
-                piece.scrim.alpha = 1
+                piece.setSurround(alpha: 1)
             }
             setNeedsLayout()
             layout()
@@ -188,14 +194,14 @@ final class GalleryBottomBar: UIView {
         if trailing.isHidden { UIView.performWithoutAnimation { placePieces() } }
         for piece in arrivingPieces where piece.isHidden {
             piece.glass.effect = nil
-            piece.scrim.alpha = 0
+            piece.setSurround(alpha: 0)
             piece.isHidden = false
         }
         Motion.animate(Motion.quick, changes: {
             for button in leaving { button.alpha = 0 }
             for piece in leavingPieces {
                 piece.glass.effect = nil
-                piece.scrim.alpha = 0
+                piece.setSurround(alpha: 0)
             }
         }, completion: Motion.ensured(Motion.quickSpring) { [weak self] in
             guard let self, generation == rowGeneration else { return }
@@ -217,7 +223,7 @@ final class GalleryBottomBar: UIView {
                 for button in arriving { button.alpha = 1 }
                 for piece in arrivingPieces {
                     piece.glass.effect = self.glassEffect
-                    piece.scrim.alpha = 1
+                    piece.setSurround(alpha: 1)
                 }
             }
         }
@@ -256,6 +262,7 @@ final class GalleryBottomBar: UIView {
                 // One fading away keeps fading; it takes the color when it comes back.
                 if piece.glass.effect != nil { piece.glass.effect = glassEffect }
                 piece.scrim.isPrivate = isPrivate
+                Glass.setPrivateEdge(isPrivate, on: piece.glass)
             }
         }
         if changed { setNeedsLayout() }

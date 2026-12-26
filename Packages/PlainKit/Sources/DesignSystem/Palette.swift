@@ -126,10 +126,16 @@ public enum Palette {
     /// Coal): a dimmed Back alone in its capsule must not look like empty glass.
     public static let privateGlyphDimmed = privateGlyph.withAlphaComponent(0.55)
 
-    /// The glass tint of the chrome while a private tab is on screen: raised Coal in both
-    /// appearances, drawn with the dark style (light text and glyphs), as Safari darkens its bar. Text on it is
-    /// 10:1 or more over a white page.
-    public static let privateGlassTint = coalRaised.withAlphaComponent(0.92)
+    /// The glass tint of the chrome while a private tab is on screen, in both appearances, drawn with the
+    /// dark style (light text and glyphs), as Safari darkens its bar. Dark glass shows its tint at a little
+    /// over half its light, so this is lighter than the raised step it shows (`coalRaised`): with that step
+    /// itself the capsule sank into the paper and into a black page. Text on it is 10:1 or more over a
+    /// white page.
+    public static let privateGlassTint = UIColor(rgb: 0x3A3A3A, alpha: 0.96)
+
+    /// The line at that glass's edge (`Glass.setPrivateEdge`): it stands out on a black page, and is lost
+    /// in the capsule's own dark edge on a white one.
+    public static let privateGlassEdge = coalPaper.withAlphaComponent(0.24)
 
     /// The top band's private tint: Coal itself, so the band and the sidebar beside it are one
     /// sheet and the capsules on it, a step lifted, read as their own layer; drawn dark like them

@@ -2114,10 +2114,9 @@ final class AddressPill: UIView {
         }
         // The dark style's text colors, fixed: the private glass is always dark, whatever the glass
         // decides from the page behind it.
-        let dark = UITraitCollection(userInterfaceStyle: .dark)
         let light = NSMutableAttributedString(attributedString: text)
         light.enumerateAttribute(.foregroundColor, in: NSRange(location: 0, length: light.length)) { value, range, _ in
-            if let color = value as? UIColor { light.addAttribute(.foregroundColor, value: color.resolvedColor(with: dark), range: range) }
+            if let color = value as? UIColor { light.addAttribute(.foregroundColor, value: color.resolvedColor(with: PrivateLook.traits), range: range) }
         }
         marked.append(light)
         return marked
@@ -2266,7 +2265,7 @@ final class AddressPill: UIView {
         let symbol = UIImage(
             systemName: glyph.rawValue, withConfiguration: UIImage.SymbolConfiguration(font: font, scale: .small)
         )?.withTintColor(
-            onCoal ? Palette.textSecondary.resolvedColor(with: UITraitCollection(userInterfaceStyle: .dark)) : Palette.textSecondary,
+            onCoal ? Palette.textSecondary.resolvedColor(with: PrivateLook.traits) : Palette.textSecondary,
             renderingMode: .alwaysOriginal
         )
         let text = NSMutableAttributedString()
@@ -2294,6 +2293,7 @@ final class AddressPill: UIView {
         effect.tintColor = isPrivate ? Palette.privateGlassTint : Palette.glassTint
         effect.isInteractive = true
         glass.effect = effect
+        Glass.setPrivateEdge(isPrivate, on: glass)
         scrim.isPrivate = isPrivate
         setPrivateLook(isPrivate)
         // On the effect view too: glass picks light or dark content from what is behind it, and
@@ -3295,6 +3295,7 @@ final class HostLabel: UILabel {
         let traits: [UITrait] = [
             UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self, UITraitLegibilityWeight.self,
             UITraitPreferredContentSizeCategory.self, UITraitDisplayScale.self, UITraitDisplayGamut.self, UITraitUserInterfaceLevel.self,
+            PrivateLook.self,
         ]
         registerForTraitChanges(traits) { (label: HostLabel, _) in
             label.syncDisplayScale(forceRedraw: true)

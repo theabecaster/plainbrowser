@@ -223,6 +223,9 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
         self.isPrivate = isPrivate
         setPrivateLook(isPrivate)
         tint.backgroundColor = isPrivate ? Palette.privateSheetTint : Palette.sheetTint
+        // Over a black page only a line tells the black sheet from it.
+        card.layer.borderWidth = isPrivate ? TabPlateEdge.hairline : 0
+        card.layer.borderColor = isPrivate ? Palette.cardEdge.resolvedColor(with: PrivateLook.traits).cgColor : nil
     }
 
     override convenience init(frame: CGRect) {

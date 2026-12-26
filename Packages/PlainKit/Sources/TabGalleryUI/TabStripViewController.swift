@@ -261,7 +261,7 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
             view.addSubview(label)
         }
         applyCountFont()
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (strip: TabStripViewController, _) in strip.applyCountFont() }
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, PrivateLook.self]) { (strip: TabStripViewController, _) in strip.applyCountFont() }
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (strip: TabStripViewController, previous) in
             strip.applyCountFont()
             // The first text size the strip learns (it joined a window) is no change: the tabs

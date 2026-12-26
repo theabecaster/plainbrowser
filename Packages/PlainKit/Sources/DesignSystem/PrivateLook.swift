@@ -12,6 +12,12 @@ public nonisolated struct PrivateLook: UITraitDefinition {
     public static let affectsColorAppearance = true
     public static let identifier = "dev.abrahamgonzalez.plainbrowser.privateLook"
     public static let name = "PrivateLook"
+
+    /// What a private surface resolves its colors with, for one resolved before it is on that surface.
+    public static let traits = UITraitCollection {
+        $0.userInterfaceStyle = .dark
+        $0[PrivateLook.self] = true
+    }
 }
 
 extension UIView {

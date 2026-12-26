@@ -639,6 +639,7 @@ final class ButtonBar: UIView {
         }
         glass.effect = effect
         trailingGlass.effect = effect
+        for glass in [glass, trailingGlass] { Glass.setPrivateEdge(isPrivate && !isBare, on: glass) }
         scrim.isPrivate = isPrivate
         for case let button as BarButton in buttons.values { button.isPrivate = isPrivate }
         setPrivateLook(isPrivate)

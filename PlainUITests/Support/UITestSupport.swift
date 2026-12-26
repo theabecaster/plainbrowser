@@ -233,6 +233,27 @@ func skipIfDuoRotation() throws {
     try XCTSkipIf(isDuoDevice, "Duo rotates only through Device Hub")
 }
 
+extension UIDeviceOrientation {
+    /// The way the device matrix's row lies (`PLAIN_MATRIX_ORIENTATION`), upright without one: how a
+    /// test that turns the device leaves it.
+    static var ofTheRow: Self {
+        ProcessInfo.processInfo.environment["PLAIN_MATRIX_ORIENTATION"] == "landscape" ? .landscapeLeft : .portrait
+    }
+}
+
+extension XCTestCase {
+    /// Turns the launched app upright, for a test that turns it itself: a device matrix row on its
+    /// side (`PLAIN_MATRIX_ORIENTATION`) launches the app already lying the way the test turns to.
+    /// The test ends the way its row lies, upright without one.
+    @MainActor
+    func startUpright(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        addTeardownBlock { @MainActor in XCUIDevice.shared.orientation = .ofTheRow }
+        XCUIDevice.shared.orientation = .portrait
+        let window = app.windows.firstMatch
+        XCTAssertTrue(waitUntil(timeout: 10) { window.frame.height > window.frame.width }, "the app never stood upright", file: file, line: line)
+    }
+}
+
 /// Leaves `app` for another app via `XCUIApplication.leaveForAnotherApp()` (Settings on every
 /// simulator, since the Duo simulator drops Home presses; Home on hardware so no other app opens
 /// on the owner's phone) and waits deterministically for it to enter the background, failing with

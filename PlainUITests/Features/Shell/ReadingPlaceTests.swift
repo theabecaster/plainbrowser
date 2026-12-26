@@ -121,11 +121,11 @@ final class ReadingPlaceTests: XCTestCase {
 
     func testATurnKeepsTheLine() throws {
         try skipIfDuoRotation()
-        addTeardownBlock { @MainActor in XCUIDevice.shared.orientation = .portrait }
         for (kind, place) in [("text", Place.middle), ("images", .middle), ("columns", .middle), ("text", .nearTop), ("short", .nearEnd)] {
             let app = XCUIApplication.introSeen()
             app.launchArguments += ["-PlainPaneProbe"]
             app.launch()
+            startUpright(app)
             app.go(to: server.address("/place/\(kind)"), heading: "Place")
             pause(1)
             let upright = try read(app, place)

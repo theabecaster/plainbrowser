@@ -969,7 +969,7 @@ final class FramelessTests: XCTestCase {
     /// Hub (`TEST_RUNNER_PLAIN_DUO_STEPS=1`, as for `DuoReturnLayoutTests`); elsewhere it skips.
     func testFoldingStaysFrameless() throws {
         try skipUnlessFolded()
-        let app = try launch()
+        let app = try launch("/frameless", heading: "Frameless Page")
         try staysThroughAnotherBar(app, toCompact: { self.fold(app, "Closed") }, toWide: { self.fold(app, "Open") })
     }
 
@@ -977,7 +977,7 @@ final class FramelessTests: XCTestCase {
     func testAnIPadWindowMadeNarrowStaysFrameless() throws {
         try skipUnlessIPad()
         try XCTSkipIf(isMatrixWindowRow, "the row holds its window's size")
-        let app = try launch()
+        let app = try launch("/frameless", heading: "Frameless Page")
         addTeardownBlock { @MainActor in self.widenWindow(of: app) }
         // Its lines wrap again at every width on the way: the page drifts, and the paragraph stays on screen.
         try staysThroughAnotherBar(app, within: 300, toCompact: { self.narrowWindow(of: app) }, toWide: { self.widenWindow(of: app) })

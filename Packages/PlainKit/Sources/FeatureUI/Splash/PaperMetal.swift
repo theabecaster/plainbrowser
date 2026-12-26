@@ -14,12 +14,12 @@ import QuartzCore
 
 /// What the splash's renderer and the Passport card's turn (`PaperCardKit`) share: paper lit by the
 /// one light, pipelines set up one way, pictures uploaded one way, multisampled targets that never
-/// leave the GPU's tile memory, and the `vertex_id`-indexed grid the fold's corner is drawn on.
-/// Built here once so the two cannot drift apart; the splash's shaders and calls are unchanged by it
-/// (`PaperMetalTests.theSplashShadersAreUnchanged` pins their sources).
+/// leave the GPU's tile memory, and the `vertex_id`-indexed grid bent paper is drawn on. Built here once so
+/// they cannot drift apart. The splash uses no depth and no grid, and
+/// `PaperMetalTests.theSplashShadersAreUnchanged` pins its shaders.
 nonisolated extension PaperMetal {
 
-    /// A render pipeline as the splash makes them: 4x MSAA, depth, premultiplied blending into
+    /// A render pipeline as the splash makes them: 4x MSAA, depth unless told otherwise, premultiplied blending into
     /// `bgra8Unorm` (gamma space, as Core Animation composes), from the archive when it has it.
     static func pipeline(
         device: MTLDevice, library: MTLLibrary, vertex: String, fragment: String, archive: (any MTLBinaryArchive)?,

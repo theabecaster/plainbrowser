@@ -375,12 +375,13 @@ final class LaunchSplashView: UIView {
         let strips = fold.bend()
         strips.play(at: start, duration: length, eye: CGPoint(x: layout.size.width / 2, y: layout.size.height / 2), rate: Self.frameRate, progress: progress)
         // The flat corner's own picture until the turn starts.
-        for layer in [strips.paper, strips.underside] {
-            layer.add(hold("opacity", 0, from: CACurrentMediaTime(), until: start), forKey: "fold")
-            layer.opacity = 1
+        let now = CACurrentMediaTime()
+        if now < start {
+            for layer in [strips.paper, strips.underside, strips.shadow] {
+                layer.add(hold("opacity", 0, from: now, until: start), forKey: "fold")
+            }
+            fold.front.add(hold("opacity", 1, from: now, until: start), forKey: "fold")
         }
-        strips.shadow.add(hold("opacity", 0, from: CACurrentMediaTime(), until: start), forKey: "fold")
-        fold.front.add(hold("opacity", 1, from: CACurrentMediaTime(), until: start), forKey: "fold")
         fold.front.opacity = 0
 
         let shadow = CAKeyframeAnimation(keyPath: "opacity")
@@ -394,7 +395,6 @@ final class LaunchSplashView: UIView {
 
         // The swap: the fold's layers hold until the turn's end, the mark stays hidden until
         // then. Both end at the same media time, so one frame has the one and the next the other.
-        let now = CACurrentMediaTime()
         fold.group.add(hold("opacity", 1, from: now, until: start + length), forKey: "fold")
         fold.group.opacity = 0
         mark.add(hold("opacity", 0, from: now, until: start + length), forKey: "fold")

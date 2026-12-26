@@ -152,7 +152,7 @@ nonisolated extension SplashFold {
         let bendEnd = shape.start + shape.length
         var papers = [min(from, shape.start)]
         for i in 0...bendRows { papers.append(min(shape.start + shape.length * Float(i) / Float(bendRows), tip)) }
-        papers += [max((bendEnd + tip) / 2, min(bendEnd, tip)), tip]
+        if bendEnd < tip { papers += [(bendEnd + tip) / 2, tip] }
         var rising = papers.count
         if let upright = shape.upright, upright < tip {
             rising = papers.firstIndex { $0 >= upright } ?? papers.count

@@ -474,7 +474,7 @@ nonisolated struct SplashFoldArt: Sendable {
     /// One of `strips`' four pictures, in lengths of `unit` to a canvas unit: half its width along the
     /// crease, and from where to where it goes along the crease's normal.
     static func stripCell(unit: CGFloat, pixel: CGFloat) -> (half: CGFloat, from: CGFloat, to: CGFloat) {
-        let from = SplashFold.bendsFrom * unit - pixel, outer = StemGeometry.outer * unit
+        let from = max(SplashFold.bendsFrom * unit - pixel, StemGeometry.inner * unit), outer = StemGeometry.outer * unit
         return ((outer * outer - from * from).squareRoot() + 2 * pixel, from, outer + 2 * pixel)
     }
 
@@ -560,7 +560,7 @@ nonisolated struct SplashFoldArt: Sendable {
               let front = picture(cap, { ctx in
                   // A physical pixel into the ring: the two part-covered edges would otherwise leave a
                   // faint seam on the flat corner (design review). That pixel never lifts.
-                  ctx.addPath(corner(from: SplashFold.bendsFrom - 1 / k))
+                  ctx.addPath(corner(from: max(SplashFold.bendsFrom - 1 / k, StemGeometry.inner)))
                   ctx.clip()
                   SplashArt.drawPaper(ctx, theme: theme)
               }),

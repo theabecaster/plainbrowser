@@ -104,12 +104,6 @@ enum SplashFilm {
         add(fold.shadow, layout.tileRect, SplashFold.resting(progress))
         points.addSublayer(strips.shadow)
         points.addSublayer(strips.underside)
-        let eye = CGPoint(x: size.width / 2, y: size.height / 2), start = CACurrentMediaTime() + 100
-        if seconds == nil {
-            strips.show(progress, eye: eye)
-        } else {
-            strips.play(at: start, duration: SplashFold.duration, eye: eye, rate: .default) { SplashFold.progress(at: $0 * SplashFold.duration) }
-        }
         CATransaction.commit()
         CATransaction.flush()
 
@@ -123,7 +117,18 @@ enum SplashFilm {
         renderer.layer = root
         renderer.bounds = root.frame
         CATransaction.flush()
-        renderer.beginFrame(atTime: seconds.map { start + $0 } ?? CACurrentMediaTime(), timeStamp: nil)
+        // Only layers that are shown somewhere keep an animation.
+        let eye = CGPoint(x: size.width / 2, y: size.height / 2), start: CFTimeInterval = 100
+        if seconds == nil {
+            strips.show(progress, eye: eye)
+        } else {
+            // The layers' clock stands at that moment.
+            root.speed = 0
+            root.timeOffset = start + (seconds ?? 0)
+            strips.play(at: start, duration: SplashFold.duration, eye: eye, rate: .default) { SplashFold.progress(at: $0 * SplashFold.duration) }
+        }
+        CATransaction.flush()
+        renderer.beginFrame(atTime: CACurrentMediaTime(), timeStamp: nil)
         renderer.addUpdate(renderer.bounds)
         renderer.render()
         renderer.endFrame()
@@ -168,6 +173,15 @@ enum SplashFilm {
                 }
             }
         }
+        // Up to the window's own edge, before anything hangs over it.
+        for step in 1...5 {
+            let frame = try SplashFilm.frame(painter, at: SplashFilm.fold(SplashFold.duration * Double(step) / 13))
+            for along in stride(from: CGFloat(80), through: 210, by: 2) {
+                for across in stride(from: CGFloat(-210), through: 210, by: 3) {
+                    #expect(Self.apart(Self.pixel(along, across, in: frame), Self.pixel(along, across, in: still)) <= 1, "step \(step) at \(along), \(across)")
+                }
+            }
+        }
         // The corner does move.
         let midway = try SplashFilm.frame(painter, at: SplashFilm.fold(SplashFold.duration * 0.6)), mark = try SplashFilm.frame(painter, at: -0.01)
         for end in [still, mark] { #expect(zip(midway.bytes, end.bytes).count { abs(Int($0) - Int($1)) > 40 } > 1000) }
@@ -200,7 +214,7 @@ enum SplashFilm {
             let painter = try SplashFilm.painter(SplashTheme.theme(for: icon), size: Self.size, scale: Self.scale, grained: false)
             for step in 0...5 {
                 let frame = try SplashFilm.frame(painter, at: SplashFilm.fold(SplashFold.duration * Double(step) / 13))
-                for across in [CGFloat(-150), 150] {
+                for across in [CGFloat(-196), -150, 150, 196] {
                     var last = Self.pixel(180, across, in: frame)
                     for along in stride(from: CGFloat(181), through: 226, by: 1) {
                         let next = Self.pixel(along, across, in: frame)

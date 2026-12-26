@@ -116,8 +116,8 @@ nonisolated struct SplashLayout: Equatable, Sendable {
     /// Clear space around the mark in its picture, for its shadow on the field. Whole points, so
     /// whole pixels at any scale.
     static let tileMargin: CGFloat = 32
-    /// The dawn is drawn this far past the window's edge (canvas units), under the ring: the
-    /// rolled-back rim uncovers a little of it. Less than the ring's width.
+    /// The dawn is drawn this far past the window's edge (canvas units), under the ring, so
+    /// no edge of it shows while it comes nearer. Less than the ring's width.
     static let viewOverscan: CGFloat = 60
 
     let size: CGSize

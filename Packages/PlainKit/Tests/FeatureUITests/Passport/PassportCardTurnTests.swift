@@ -20,7 +20,7 @@ import simd
 
     @Test func theSplashShadersAreUnchanged() {
         #expect(Self.sha(splashShaderSource) == "0b40be916797549adfa968634290d6d5d0301a45bd54812b0e2bf4683eb1ac69")
-        #expect(Self.sha(splashFoldShaderSource) == "5741d750fa2d45abb8eb2ab28f5747a5b906877560c6586020c6a48a62e06061")
+        #expect(Self.sha(splashFoldShaderSource) == "ce1f986ab810b569b70bb793e36975d54146d0da9ce9788f3b8bd1cbd9b22508")
     }
 
     @Test func theCardIsLitByTheSplashsLight() {

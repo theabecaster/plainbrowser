@@ -216,7 +216,9 @@ fragment float4 corner_fragment(CornerOut in [[stage_in]], texture2d<float> pape
 \(PaperMetal.lightSource)
     if (front) {
         // The paper's own color, from inside its picture's soft outline.
-        float2 q = in.flat * min(1.0, (u.ring.z - 0.8) / max(r, 1e-3));
+        // Moved along the crease only: toward the middle it would leave the picture where that begins.
+        float rim = sqrt(max((u.ring.z - 0.8) * (u.ring.z - 0.8) - in.flat.x * in.flat.x, 0.0));
+        float2 q = float2(in.flat.x, clamp(in.flat.y, -rim, rim));
         float4 c = paper.sample(smooth, (u.ring.xy + u.bend.xy * q.x + across(u) * q.y - u.rect.xy) / u.rect.zw, level(0.0));
         float3 p = mix(saturate(c.rgb / max(c.a, 0.004)), u.shadow.rgb, \(SplashFold.paperShade) * saturate(1.0 - lit));
         return float4(p * cover, cover);

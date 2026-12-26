@@ -334,7 +334,7 @@ final class StemMarkView: UIView {
     }
 
     /// The screen's pixels to a canvas unit.
-    private var pixelsPerUnit: CGFloat { max(canvas.affineTransform().a * max(traitCollection.displayScale, 1), 0.1) }
+    private var pixelsPerUnit: CGFloat { max(canvas.affineTransform().a * hypot(transform.a, transform.b) * max(traitCollection.displayScale, 1), 0.1) }
 
     /// The fold's pictures at this mark's size on the screen, drawn off the main thread while the P is written.
     private func strips(theme: SplashTheme) -> Task<SplashBitmap?, Never> {
@@ -370,6 +370,8 @@ final class StemMarkView: UIView {
     /// Under Reduce Motion it is a short fade-in of the finished mark instead.
     func assemble(onLanded: @escaping @MainActor () -> Void, completion: @escaping @MainActor () -> Void) {
         showAssembled()
+        // The fold's pictures are drawn for the size it has on the screen.
+        layoutIfNeeded()
         let now = CACurrentMediaTime()
         if Motion.prefersCrossfade {
             add(basic("opacity", from: 0, to: 1, at: now, duration: Motion.crossfadeDuration), to: stage)
@@ -381,7 +383,7 @@ final class StemMarkView: UIView {
         // Write the P: stem up, then the bowl round from the left.
         ringGroup.mask = drawMask
         // The corner is a piece of its own from where it can bend.
-        paperMask.path = geometry.paper.intersection(StemGeometry.polygon(SplashGeometry.side(of: SplashFold.bendsFrom, outward: false)))
+        paperMask.path = Self.stillPaper
         corner.opacity = 1
         flap.opacity = 0
         flapShadow.opacity = 0
@@ -439,6 +441,10 @@ final class StemMarkView: UIView {
         let c = StemGeometry.center, r = IntroSheetOpening.ring
         return canvas.convert(CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r), to: target.layer)
     }
+
+    /// The ring's paper up to where it can bend.
+    private static let stillPaper = StemGeometry().paper
+        .intersection(StemGeometry.polygon(SplashGeometry.side(of: SplashFold.bendsFrom, outward: false)))
 
     /// Runs `body` after `seconds` unless a skip (`showAssembled`) cancels it first.
     private func after(_ seconds: CFTimeInterval, _ body: @escaping @MainActor () async -> Void) {

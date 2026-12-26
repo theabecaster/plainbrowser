@@ -21956,9 +21956,9 @@ circle does weird shape shifts, the shadows don't make sense, the fold looks wei
   corner (92 canvas units) at first, starts near the tip, travels to the crease and tightens there. The
   ring's paper may bend from 2.5 units outside the window on, so the window is a still circle and the
   paper beside the crease follows the corner a little.
-- **Drawn three times from it, to look the same.** The renderer draws one strip of 52 rows whose outline is
-  the ring's circle itself, not a picture's soft edge. Core Animation (`SplashFoldStrips`) draws 36 narrow
-  layers, each with keyframes, played whole on the render server; it stays because a fresh install's
+- **Drawn three times from it, to look the same.** The renderer draws one strip of about 50 rows whose outline is
+  the ring's circle itself, not a picture's soft edge. Core Animation (`SplashFoldStrips`) draws 29 narrow
+  strips, 26 of them with an underside, each with keyframes and made only when they are needed, played whole on the render server; it stays because a fresh install's
   first splash cannot wait for shaders. The intro's mark (`StemMarkView.assemble`) plays the same
   strips. `bothPathsDrawTheSameFold` compares the two.
 - **One light, one shadow.** Both sides take the light of `PaperLight`. Paper lets some light through, so
@@ -21977,4 +21977,3 @@ circle does weird shape shifts, the shadows don't make sense, the fold looks wei
   splash may not get longer); waiting for the shaders on a fresh install (the first frame would be late).
 - Tests: `SplashFoldTests`, `SplashFoldFrameTests` (drawn off screen on a Mac), and frame strips from
   `PLAIN_FOLD_FILM=<folder> swift test --filter SplashFilm`.
-||||||| 953bdaf70

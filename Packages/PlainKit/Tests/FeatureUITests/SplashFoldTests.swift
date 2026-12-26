@@ -242,8 +242,8 @@ import simd
             #expect(checked > 1000 && flap > 20, "\(choice): \(checked) \(flap)")
             // The corner's paper side is the ring's paper, where it continues past the crease.
             let lay = CGPoint(x: g.creasePoint.x + g.normal.x * 6 + g.axis.x * 60, y: g.creasePoint.y + g.normal.y * 6 + g.axis.y * 60)
-            let inside = CGPoint(x: g.creasePoint.x - g.normal.x * 6 + g.axis.x * 60, y: g.creasePoint.y - g.normal.y * 6 + g.axis.y * 60)
-            let front = pixel(lay, in: fold.front, frame: cap), ring = pixel(inside, in: fold.front, frame: cap), level = strip(0, at: lay)
+            let inside = CGPoint(x: g.creasePoint.x - g.normal.x * 14 + g.axis.x * 70, y: g.creasePoint.y - g.normal.y * 14 + g.axis.y * 70)
+            let front = pixel(lay, in: fold.front, frame: cap), ring = pixel(inside, in: fold.base, frame: tile), level = strip(0, at: lay)
             #expect(front.a == 255 && ring.a == 255)
             #expect(abs(front.r - ring.r) + abs(front.g - ring.g) + abs(front.b - ring.b) < 12, "\(choice): \(front) \(ring)")
             #expect(level.a == 255 && abs(front.r - level.r) + abs(front.g - level.g) + abs(front.b - level.b) < 6, "\(choice): \(front) \(level)")

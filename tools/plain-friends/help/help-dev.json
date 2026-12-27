@@ -16527,6 +16527,18 @@
      "text": "A new private tab stays black while its first page loads, with no white flash."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "popups",
+     "text": "On iPad, a window that a page opens and writes into keeps its text."
+    }
+   ]
   }
  ]
 }

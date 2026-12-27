@@ -45,14 +45,32 @@ public enum Paper {
     /// Paper for these traits: the textured pattern when its tile is ready and texture is wanted,
     /// otherwise the flat color. Starts making the tile when it is missing.
     public static func resolved(for traits: UITraitCollection, private isPrivate: Bool = false) -> UIColor {
-        let flat = flat(for: traits, private: isPrivate), dark = traits.userInterfaceStyle == .dark
-        guard traits.accessibilityContrast != .high, !Surfaces.shared.reduceTransparency else { return flat }
-        // Private's light step is a strip behind the status bar: no sheet of its own.
-        if isPrivate, !dark { return flat }
-        let sheet: PaperTexture.Sheet = isPrivate ? .coal : dark ? .night : .day
+        let flat = flat(for: traits, private: isPrivate)
+        guard let sheet = sheet(for: traits, private: isPrivate) else { return flat }
         // A trait collection outside a window has no scale yet; every iPhone Plain runs on is 3x.
         let scale = traits.displayScale > 0 ? traits.displayScale : 3
         return Tiles.shared.pattern(sheet, scale: scale) ?? flat
+    }
+
+    /// Whether Paper for these traits is flat only until its tile is made, and still so on screen: a
+    /// picture drawn now, or taken of the screen, may not be the finished one. Asking starts nothing.
+    public static func awaitsTile(for traits: UITraitCollection, private isPrivate: Bool = false) -> Bool {
+        sheet(for: traits, private: isPrivate).map { !Tiles.shared.shows($0) } ?? false
+    }
+
+    #if DEBUG
+    /// As before private's tile was first asked for (tests): it is made again when next drawn, or is
+    /// back with the closure returned.
+    static func debugForgetCoal() -> () -> Void { Tiles.shared.forget(.coal) }
+    #endif
+
+    /// The sheet these traits show; nil where Paper stays flat.
+    private static func sheet(for traits: UITraitCollection, private isPrivate: Bool) -> PaperTexture.Sheet? {
+        guard traits.accessibilityContrast != .high, !Surfaces.shared.reduceTransparency else { return nil }
+        let dark = traits.userInterfaceStyle == .dark
+        // Private's light step is a strip behind the status bar: no sheet of its own.
+        if isPrivate { return dark ? .coal : nil }
+        return dark ? .night : .day
     }
 
     /// The size of the generated tiles, in bytes; only the first one's are in memory.
@@ -140,8 +158,25 @@ private final class Tiles {
     private struct Key: Hashable { var sheet: PaperTexture.Sheet; var scale: CGFloat }
     private var patterns: [Key: UIColor] = [:]
     private var pending: Set<PaperTexture.Sheet> = []
+    private var shown: Set<PaperTexture.Sheet> = []
 
     var bytes: Int { images.values.reduce(0) { $0 + $1.bytesPerRow * $1.height } }
+
+    /// The tile is made, and what stands on it has been sent to the screen so.
+    func shows(_ sheet: PaperTexture.Sheet) -> Bool { shown.contains(sheet) }
+
+    #if DEBUG
+    func forget(_ sheet: PaperTexture.Sheet) -> () -> Void {
+        let image = images.removeValue(forKey: sheet)
+        shown.remove(sheet)
+        patterns = patterns.filter { $0.key.sheet != sheet }
+        pending.remove(sheet)
+        return {
+            self.images[sheet] = image
+            self.shown.insert(sheet)
+        }
+    }
+    #endif
 
     /// The pattern color for `sheet` at `scale`, or nil while its tile is being made.
     func pattern(_ sheet: PaperTexture.Sheet, scale: CGFloat) -> UIColor? {
@@ -172,6 +207,12 @@ private final class Tiles {
                 guard let image else { return }
                 Tiles.shared.images[sheet] = image
                 Surfaces.shared.refresh()
+                // Until Core Animation's commit (its observer's order is 2,000,000) the screen still
+                // shows them flat. Once per tile.
+                let committed = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, false, 2_000_001) { _, _ in
+                    MainActor.assumeIsolated { _ = Tiles.shared.shown.insert(sheet) }
+                }
+                CFRunLoopAddObserver(CFRunLoopGetMain(), committed, .commonModes)
             }
         }
     }

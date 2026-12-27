@@ -48,6 +48,9 @@ extension PaneGateTests {
             size(wide: wide)
             let model = model
             await MessagesReadingTests.until("the chats") { model.conversations.count >= 2 }
+            // The launch puts its own tab on screen, which closes a post: the app opens no chat before it.
+            let browser = browser
+            await MessagesReadingTests.until("the launch") { browser.canOpenMessages }
             await settle()
         }
 
@@ -94,6 +97,20 @@ extension PaneGateTests {
         func settle(_ seconds: Double = 0.8) async {
             try? await Task.sleep(for: .seconds(seconds))
             window.layoutIfNeeded()
+        }
+
+        /// The post just asked for has landed: its zoom, or its fade beside the pane, is over.
+        func postLands() async {
+            await MessagesReadingTests.until("the post on screen") {
+                self.browser.messagesUI.zoom == nil && self.browser.messagesUI.viewer.rules.phase == .shown
+            }
+        }
+
+        /// The post is gone, its zoom with it.
+        func postLeaves() async {
+            await MessagesReadingTests.until("the post gone") {
+                self.browser.messagesUI.zoom == nil && !self.browser.isShowingPostViewer
+            }
         }
 
         func tap(_ chat: UUID) {
@@ -342,6 +359,7 @@ extension PaneGateTests {
         await s.settle(1.2)
         let from = try #require(folded ? s.pane : s.browser.messagesUI.surface)
         #expect(s.browser.openPostViewer(Self.post(in: chat), from: from, cause: .user))
+        await s.postLands()
         await s.settle(1.2)
         if folded {
             #expect(s.showing(chat) == 1, "beside the post the chat is on screen")
@@ -378,6 +396,7 @@ extension PaneGateTests {
         await s.settle(0.3)
         #expect(screen.hiddenVisit.mayShow && screen.hiddenVisit.shown == [secret], "nothing hidden shows: this proves nothing")
         #expect(s.browser.openPostViewer(Self.post(in: chat), from: surface, cause: .user))
+        await s.postLands()
         await s.settle(1.2)
         #expect(s.browser.isShowingPostViewer, "no post is open: this proves nothing")
         #expect(s.showing(chat) == 0, "read under the post")
@@ -401,9 +420,12 @@ extension PaneGateTests {
         await s.settle(1.2)
         let surface = try #require(s.browser.messagesUI.surface)
         #expect(s.browser.openPostViewer(Self.post(in: chat), from: surface, cause: .user))
+        await s.postLands()
         await s.settle(1.2)
         #expect(await s.said(chat) == [true, false], "no post covers the chat: this proves nothing")
         if way == "tab" { #expect(s.browser.promotePostViewer(cause: .user)) } else { s.tap(other) }
+        await s.postLeaves()
+        if way == "other" { await Self.until("the other chat on screen") { s.showing(other) == 1 } }
         await s.settle(1.2)
         #expect(!s.browser.isShowingPostViewer)
         #expect(await s.said(chat) == [true, false], "it was read on its way out")
@@ -427,6 +449,7 @@ extension PaneGateTests {
         let screen = try #require(surface.openConversationControllerForTests)
         screen.composer.setText("before", mentions: [], people: [])
         #expect(s.browser.openPostViewer(Self.post(in: chat), from: surface, cause: .user))
+        await s.postLands()
         await s.settle(1.2)
         #expect(s.model.draft(in: chat) == "before", "the draft was not kept as the post came")
         if way == "lastWord" {
@@ -437,6 +460,7 @@ extension PaneGateTests {
             s.model.setDraft("newer", mentions: [], in: chat)
         }
         if way != "close" { #expect(s.browser.promotePostViewer(cause: .user)) } else { s.browser.closePostViewer() }
+        await s.postLeaves()
         await s.settle(1.5)
         #expect(!s.browser.isShowingPostViewer)
         #expect(s.model.draft(in: chat) == "newer", "the older text came back over it")
@@ -456,6 +480,7 @@ extension PaneGateTests {
         s.size(wide: false)
         await s.settle(1.2)
         #expect(s.browser.openPostViewer(Self.post(in: chat), from: pane, cause: .user))
+        await s.postLands()
         await s.settle(1.2)
         #expect(s.browser.isShowingPostViewer && !s.browser.postViewerCoversTheBar, "the post is not behind the chat: this proves nothing")
         #expect(s.showing(chat) == 1, "the chat that shows is not read")
@@ -481,6 +506,7 @@ extension PaneGateTests {
         screen.composer.setText("newer", mentions: [], people: [])
         s.model.setDraft("newer", mentions: [], in: chat)
         #expect(s.browser.openPostViewer(Self.post(in: chat), from: pane, cause: .user))
+        await s.postLands()
         await s.settle(1.2)
         #expect(s.browser.isShowingPostViewer && s.browser.isMessagesInPane, "no post beside the pane: this proves nothing")
         #expect(s.model.draft(in: chat) == "newer", "the older text was saved over it")
@@ -508,6 +534,7 @@ extension PaneGateTests {
             screen.hiddenVisit.show([card], in: raw)
         }
         #expect(s.browser.openPostViewer(Self.post(in: chat, message: card), from: surface, cause: .user))
+        await s.postLands()
         await s.settle(1.2)
         #expect(await s.said(chat) == [true, false], "no post covers the chat: this proves nothing")
         let scene = try #require(s.window.windowScene)

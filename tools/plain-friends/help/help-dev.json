@@ -16576,6 +16576,11 @@
      "kind": "Fixed",
      "article": "icloud-sync",
      "text": "iCloud sync handles a change of iCloud account better."
+    },
+    {
+     "kind": "Fixed",
+     "article": "private-tabs",
+     "text": "The card of an empty private tab always shows its paper."
     }
    ]
   }

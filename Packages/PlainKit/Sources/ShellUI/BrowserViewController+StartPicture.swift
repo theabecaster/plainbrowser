@@ -59,10 +59,10 @@ extension BrowserViewController {
     /// under the look it asked for, and the change asks again.
     func startPictureOnceDrawn(for id: TabID) async -> UIImage? {
         guard let look = startLook(of: id) else { return nil }
-        let key = startPictureKey(private: look.isPrivate, profile: look.profile)
-        if let work = tabsUI.startPictureWork[key] {
+        let key = startLookKey(private: look.isPrivate, profile: look.profile)
+        while let work = tabsUI.startPictureWork[key] {
             await work.value
-            guard let now = startLook(of: id), startPictureKey(private: now.isPrivate, profile: now.profile) == key else { return nil }
+            guard let now = startLook(of: id), startLookKey(private: now.isPrivate, profile: now.profile) == key else { return nil }
         }
         return startPicture(for: id)
     }
@@ -128,11 +128,12 @@ extension BrowserViewController {
     /// thread (about 10 ms on an iPhone 14 Pro): UIKit's renderer notes down what is drawn and works
     /// out the pixels as the drawing ends, on its own thread, 70 ms that held the main thread before.
     private func drawStartPictureAside(private isPrivate: Bool, profile: ProfileID) {
+        let look = startLookKey(private: isPrivate, profile: profile)
         let key = startPictureKey(private: isPrivate, profile: profile)
         let size = tabsUI.start.bounds.size, top = startPictureTop
-        guard tabsUI.startPictures[key] == nil, tabsUI.startPictureWork[key] == nil, size.width > 0, size.height > top else { return }
+        guard tabsUI.startPictures[key] == nil, tabsUI.startPictureWork[look] == nil, size.width > 0, size.height > top else { return }
         let renderer = startPictureRenderer(size: size, top: top)
-        tabsUI.startPictureWork[key] = Task { [weak self] in
+        tabsUI.startPictureWork[look] = Task { [weak self] in
             let picture = await StartPictureDrawing.image(renderer) { context in
                 // Changed since it was asked for: the change asks for its own.
                 guard let self, key == self.startPictureKey(private: isPrivate, profile: profile) else { return false }
@@ -142,7 +143,13 @@ extension BrowserViewController {
                 return self.drawRestingStartScreen(private: isPrivate, profile: profile, top: top, in: context)
             }
             guard let self else { return }
-            self.tabsUI.startPictureWork[key] = nil
+            self.tabsUI.startPictureWork[look] = nil
+            // Only the paper's tile came meanwhile: the flat picture is not kept, and nothing else asks.
+            if key != self.startPictureKey(private: isPrivate, profile: profile),
+               look == self.startLookKey(private: isPrivate, profile: profile),
+               self.neededStartLooks().contains(where: { $0 == (isPrivate, profile) }) {
+                return self.drawStartPictureAside(private: isPrivate, profile: profile)
+            }
             // One drawn meanwhile (the live start screen's, or one that could not wait) stays.
             guard let picture, self.tabsUI.startPictures[key] == nil,
                   self.neededStartLooks().contains(where: { self.startPictureKey(private: $0.isPrivate, profile: $0.profile) == key })
@@ -221,10 +228,19 @@ extension BrowserViewController {
 
     // MARK: Drawing
 
-    /// What a start picture shows: the mode (private is always Coal), the appearance, text size,
+    /// What a start picture is filed under: its look, and whether the paper's tile was still being made
+    /// (`Paper.awaitsTile`). A picture drawn flat until then is another one than the finished, so the
+    /// next use after the tile draws anew.
+    func startPictureKey(private isPrivate: Bool, profile: ProfileID) -> String {
+        let look = startLookKey(private: isPrivate, profile: profile)
+        let traits = isPrivate ? view.traitCollection.modifyingTraits { $0.userInterfaceStyle = .dark } : view.traitCollection
+        return "\(look)|\(Paper.awaitsTile(for: traits, private: isPrivate))"
+    }
+
+    /// What a start screen shows at rest: the mode (private is always Coal), the appearance, text size,
     /// contrast and bold text, the size, safe area and bar it is drawn in, the strip left out at the
     /// top, its sentence (the profile's name), the default-browser card and its shortcuts.
-    func startPictureKey(private isPrivate: Bool, profile: ProfileID) -> String {
+    func startLookKey(private isPrivate: Bool, profile: ProfileID) -> String {
         let start = tabsUI.start
         let traits = view.traitCollection
         let size = start.bounds.size, insets = start.safeAreaInsets, chrome = start.chromeInsets

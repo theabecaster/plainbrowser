@@ -599,7 +599,7 @@ extension XCUIApplication {
             // The menu's end: the drag moved nothing, so the item sits where the menu can show it.
             if before != .null, item.exists, item.frame == before { break }
         }
-        print("MENUREACH \(item.identifier): item \(item.frame), window \(windowFrame)")
+        print("MENUREACH \(item.identifier): item \(item.frame), list \(menuList.exists ? menuList.frame : .null), window \(windowFrame)")
         XCTAssertTrue(item.exists && item.isHittable, "scrolling the menu reaches the item", file: file, line: line)
         return item
     }
@@ -612,7 +612,18 @@ extension XCUIApplication {
     private func wholeInMenu(_ item: XCUIElement) -> Bool {
         guard item.exists, item.isHittable else { return false }
         let window = windowFrame
+        // A menu that fits needs no drag, and a drag there slides along its items and picks the one
+        // it lifts on. Its list lies whole in the window, with the item in it. On an iPhone with a
+        // Home button that menu ends closer to the bottom than the margin below (iPhone SE, where
+        // the drags picked New Private Tab, 2026-12-27).
+        let list = menuList
+        if list.exists, window.contains(list.frame), list.frame.contains(item.frame) { return true }
         return item.frame.minY >= window.minY && item.frame.maxY <= window.maxY - Self.menuBottomMargin
+    }
+
+    /// The list of the tabs menu on screen: the one that holds New Tab.
+    private var menuList: XCUIElement {
+        collectionViews.containing(.button, identifier: "menu.newTab").firstMatch
     }
 
     /// The menu's distance from the window's bottom on a phone on its side (21 pt, the bottom safe

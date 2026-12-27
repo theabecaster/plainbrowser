@@ -14,7 +14,7 @@ import Testing
         return PostCard(url: url, platform: SocialLink(url)?.platform)
     }
 
-    @Test func framedPlatformsOpenTheirEmbedAndOthersTheirPage() {
+    @Test func postsOpenInTheViewerAndOrdinaryLinksDoNot() {
         for address in [
             "https://www.instagram.com/reel/DDmBy_zRria/?igsh=abc", "https://www.instagram.com/p/CUyGAcRJBLx/",
             "https://www.tiktok.com/@nba/video/7255379108241198378", "https://x.com/NASA/status/1383221042504638464",
@@ -22,7 +22,7 @@ import Testing
             "https://www.reddit.com/r/space/comments/1bq1s8a/x/", "https://www.facebook.com/reel/1234567890123456",
             "https://www.threads.com/@mosseri/post/C0j585AvsJq", "https://open.spotify.com/track/4PTG3Z6ehGkBFwjybzWkR8?si=1",
         ] {
-            guard case .frame(let post) = PostViewerContent(card(address)) else {
+            guard let post = FramedPost(card(address)) else {
                 Issue.record("\(address) did not open in the post frame")
                 continue
             }
@@ -36,14 +36,8 @@ import Testing
             "https://open.spotify.com/artist/0gxyHStUsqpMadRV0Di1Qt", "https://music.apple.com/us/album/x/1559885420?i=1559885421",
             "https://arstechnica.com/",
         ] {
-            #expect(PostViewerContent(card(address)) == .page(URL(string: address)!), "\(address)")
+            #expect(FramedPost(card(address)) == nil, "\(address)")
         }
-    }
-
-    @Test func onlyWebAddressesOpen() {
-        #expect(PostViewerContent(card("ftp://example.com/a")) == nil)
-        #expect(PostViewerContent(card("plainbrowser://open")) == nil)
-        #expect(PostViewerContent(card("https://example.com/a"))?.url == URL(string: "https://example.com/a"))
     }
 
     @Test func placementFollowsWhereMessagesIs() {

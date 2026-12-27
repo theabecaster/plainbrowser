@@ -104,7 +104,7 @@ final class PostViewerCaptureTests: XCTestCase {
 
     /// Every platform of the audit: what its post looks like in the viewer, signed out.
     func testCapture5Platforms() throws {
-        // Twelve real posts, about 25 s each.
+        // Eight real posts, about 25 s each.
         executionTimeAllowance = 600
         let posts: [(String, String, CGFloat)] = [
             ("instagram-post", "https://www.instagram.com/p/BJBGjUSDf2T/", 0.5),
@@ -114,11 +114,7 @@ final class PostViewerCaptureTests: XCTestCase {
             ("youtube-short", "https://www.youtube.com/shorts/tPEE9ZwTmy0", 0.5),
             ("x", "https://x.com/NASA/status/1383221042504638464", 0),
             ("reddit", "https://www.reddit.com/r/space/comments/1bq1s8a/", 0),
-            ("facebook", "https://www.facebook.com/NASA/", 0),
-            ("threads", "https://www.threads.com/@zuck", 0),
             ("spotify", "https://open.spotify.com/track/4PTG3Z6ehGkBFwjybzWkR8", 0),
-            ("apple-music", "https://music.apple.com/us/album/never-gonna-give-you-up/1559885420?i=1559885421", 0),
-            ("article", "https://arstechnica.com/", 0),
         ]
         for (name, address, tapY) in posts {
             let app = launch(address)

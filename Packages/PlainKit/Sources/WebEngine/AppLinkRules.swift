@@ -8,8 +8,8 @@ nonisolated public enum LinkSource: Hashable, Sendable {
     case otherApp
     /// Handoff, Spotlight, Siri, Shortcuts, a widget: the user asked for Plain. Never offered.
     case system
-    /// A link in a Messages bubble. The ids name where Back returns to; the caller keeps them.
-    case chat(conversation: String, message: String)
+    /// An ordinary link in a Messages chat: in a message's text or as its card.
+    case chat
     /// A link in a Site Comments comment.
     case comments
     /// A saved package's carrier page, from Packages (Track).

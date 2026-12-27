@@ -966,6 +966,23 @@ import UIKit
         #expect(screen.controller.followsNewest, "after the lift, the view no longer follows")
     }
 
+    /// A chat left by a tap with the keyboard up (a link opens its tab): the keyboard goes while the
+    /// finger is still on the history, or its release still glides. Opened again, the chat stands at
+    /// the newest message, with no empty room under it.
+    @Test(arguments: [false, true]) func aChatLeftUnderAFingerStandsAtItsNewestMessage(lifted: Bool) async throws {
+        let screen = try await open(history(60))
+        screen.controller.fingerDown()
+        screen.window.frame.size.height = Self.phoneHeight
+        screen.controller.view.layoutIfNeeded()
+        if lifted { screen.controller.fingerUp() }
+        screen.controller.isSurfaceShown = false
+        #expect(!screen.controller.scrollAnimates)
+        screen.controller.isSurfaceShown = true
+        screen.controller.view.layoutIfNeeded()
+        #expect(abs(screen.distanceFromEnd) < 0.5, "\(describe(screen))")
+        #expect(screen.controller.followsNewest)
+    }
+
     /// A finger resting on the history at the newest message while the content below it shrinks
     /// (a message there taken away): what is under the finger stays where it is; lifting it, the
     /// view settles on the newest message (Codex review on 565049aa6: the hold clamped to the

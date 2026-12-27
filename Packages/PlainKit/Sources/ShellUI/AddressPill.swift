@@ -4472,7 +4472,9 @@ private final class AddressField: UITextField, InlineCompletionField {
         while index < queue.count, editor == nil || fragment == nil {
             let (view, depth) = queue[index]
             index += 1
-            let name = String(describing: type(of: view))
+            // Not `String(describing:)`: it looks for protocols first, 1.2 ms of the main thread a search
+            // (docs/perf-log.md, "Speed pass, part two"), and the field takes the focus in every launch.
+            let name = NSStringFromClass(type(of: view))
             if editor == nil, name.contains("FieldEditor") {
                 editor = (view, name)
             }

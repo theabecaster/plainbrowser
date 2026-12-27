@@ -1024,7 +1024,7 @@ extension AppDatabase {
                     let value: SyncSnapshot.Value = excluded
                         ? .excluded
                         : try Self.payload(for: entity, now: now, checkExcluded: false, eligibleSince: .some(since), in: db)
-                            .map { .value($0) } ?? .gone
+                            .map { .value($0) } ?? Self.absent(entity, in: db)
                     snapshots.append(SyncOutboxSnapshot(
                         change: change, recordName: recordName, value: value,
                         systemFields: systemFields, lastHash: lastHash))
@@ -1363,7 +1363,7 @@ extension AppDatabase {
                 try Row.fetchOne(db, sql: "SELECT systemFields, lastHash FROM \(Schema.syncRecord) WHERE recordName = ?", arguments: [$0])
             }
             let value: SyncSnapshot.Value = excluded
-                ? .excluded : try Self.payload(for: entity, now: now, checkExcluded: false, in: db).map { .value($0) } ?? .gone
+                ? .excluded : try Self.payload(for: entity, now: now, checkExcluded: false, in: db).map { .value($0) } ?? Self.absent(entity, in: db)
             var devicePurgeHeld = false
             if entity.kind == .device, pending == nil {
                 devicePurgeHeld = try Data.fetchOne(
@@ -1374,6 +1374,28 @@ extension AppDatabase {
                 value: value, pending: pending, systemFields: row?["systemFields"], lastHash: row?["lastHash"],
                 devicePurgeHeld: devicePurgeHeld)
         }
+    }
+
+    /// What a send reads for a thing with nothing to send: gone, or a page whose visits here are
+    /// kept ones (`DatedAhead`), left alone in iCloud.
+    private static func absent(_ entity: SyncEntity, in db: Database) throws -> SyncSnapshot.Value {
+        guard entity.kind == .historyPage, let ahead = try datedAhead(in: db), let visitedAt = ahead.visitedAt,
+              let since = try eligibleSince(in: db)
+        else { return .gone }
+        let kept = try Bool.fetchOne(
+            db,
+            sql: """
+            SELECT EXISTS (SELECT 1 FROM \(Schema.historyVisit)
+            WHERE url = ? AND visitedAt >= ? AND id <= ? AND visitedAt <= ?)
+            """,
+            arguments: [entity.key, since, ahead.visitID, visitedAt])
+        return kept == true ? .excluded : .gone
+    }
+
+    private static func isExcluded(_ entity: SyncEntity, in db: Database) throws -> Bool {
+        try Bool.fetchOne(
+            db, sql: "SELECT EXISTS (SELECT 1 FROM \(Schema.syncExcluded) WHERE kind = ? AND key = ?)",
+            arguments: [entity.kind.rawValue, entity.key]) ?? false
     }
 
     static func payload(
@@ -1833,16 +1855,16 @@ extension AppDatabase {
     private static func releaseExcluded(
         _ entity: SyncEntity, holding payload: SyncPayload, localIsNewer: Bool, now: Date, in db: Database
     ) throws {
-        let arguments: StatementArguments = [entity.kind.rawValue, entity.key]
-        guard !localIsNewer, try Bool.fetchOne(
-            db, sql: "SELECT EXISTS (SELECT 1 FROM \(Schema.syncExcluded) WHERE kind = ? AND key = ?)", arguments: arguments) == true
-        else { return }
-        // A profile's fetched name is written by the shell, after this.
-        if entity.kind != .profile {
+        guard try isExcluded(entity, in: db) else { return }
+        if entity.kind == .profile {
+            // A profile's fetched name is written by the shell, after this.
+            guard !localIsNewer else { return }
+        } else {
             let here = try Self.payload(for: entity, now: now, checkExcluded: false, in: db)
             guard here?.fingerprint == payload.fingerprint else { return }
         }
-        try db.execute(sql: "DELETE FROM \(Schema.syncExcluded) WHERE kind = ? AND key = ?", arguments: arguments)
+        try db.execute(
+            sql: "DELETE FROM \(Schema.syncExcluded) WHERE kind = ? AND key = ?", arguments: [entity.kind.rawValue, entity.key])
     }
 
     /// Adds the visits this database does not have (dates within `HistoryChange.visitDateTolerance`
@@ -1948,6 +1970,8 @@ extension AppDatabase {
                     guard let entity = try Self.entity(forRecordName: recordName, in: db) else { continue }
                     try db.execute(sql: "DELETE FROM \(Schema.syncRecord) WHERE recordName = ?", arguments: [recordName])
                     guard try Self.pendingChange(entity, in: db) == nil else { continue }
+                    // Kept from before a switch of account: the account's copy goes, this one stays.
+                    guard try !Self.isExcluded(entity, in: db) else { continue }
                     switch entity.kind {
                     case .favorite:
                         try db.execute(sql: "DELETE FROM \"\(Schema.favorite)\" WHERE \"url\" = ?", arguments: [entity.key])

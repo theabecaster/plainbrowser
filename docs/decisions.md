@@ -7675,7 +7675,8 @@ entry's bullets).
   and of history and open tabs only what is newer than the switch. What was here then with a later
   date (a clock that was wrong) stays too (`datedAhead` in `syncState`; a tab until it is used
   again). A kept thing the account also holds syncs its edits once both are the same; while this
-  device's holds something the account's lacks (a note, a title), it stays here. The user deleting Plain's iCloud data in Settings (`purged`) keeps it deleted
+  device's holds something the account's lacks (a note, a title), it stays here, also when the
+  account's copy is deleted on another device. The user deleting Plain's iCloud data in Settings (`purged`) keeps it deleted
   there; changes from then on sync. Encrypted data reset: everything is saved again from the
   device (the local copy is the only one). A missing profile zone deletes nothing: only the
   profile record's deletion deletes a profile; a zone still missing after the next fetch for a

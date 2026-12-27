@@ -258,7 +258,7 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
                 slot.warmUpNavigation = nil
                 if !tab.showsPostFrame, let url = webView.url { tab.set(\.url, url) }
             }
-            slot.ground?.pageCommitted()
+            slot.ground?.pageCommitted(isBlank: webView.url?.scheme == "about")
             pool.navigationLeftProvisional(slot, navigation)
             pool.savedStateNavigationCommitted(slot)
             slot.postView.pending = nil

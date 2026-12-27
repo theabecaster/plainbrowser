@@ -39,20 +39,30 @@ struct PageGroundTests {
         #expect(harness.pool.slot(for: tab)?.ground == nil)
     }
 
-    /// Only what a script opened may be written into by its opener: no cover over that.
-    @Test(arguments: [true, false])
-    func aWindowAScriptOpenedHasNoGround(byLinkTap: Bool) async throws {
-        let harness = try await Harness()
+    /// A window a script opened has the ground too, until its opener writes into it: at once, or
+    /// later, with or without an address on its way.
+    @Test(arguments: ["", "/slow"], [true, false])
+    func whatAnOpenerWritesShows(address: String, atOnce: Bool) async throws {
+        let harness = try await Harness { request in
+            request.path == "/slow" ? .html("", headers: ["X-Never-Answers": "1"]) : Pages.route(request)
+        }
         defer { harness.cleanUp() }
-        let tab = harness.pool.makeTab()
+        let tab = harness.pool.makeTab(isPrivate: true)
         harness.pool.attach(tab, to: harness.container)
         try await harness.load("/a", in: tab)
-        let configuration = try #require(harness.pool.existingWebView(for: tab)).configuration
-        let child = WKWebViewConfiguration()
-        child.websiteDataStore = configuration.websiteDataStore
-        _ = try #require(harness.pool.openChild(configuration: child, from: tab, byLinkTap: byLinkTap))
-        let opened = try #require(harness.host.opened.last?.child)
-        #expect((harness.pool.slot(for: opened)?.ground != nil) == byLinkTap)
+        let write = "window.child.document.write('<h1>Written</h1>');"
+        _ = try await harness.evaluate("window.child = window.open('\(address)'); \(atOnce ? write : "") 0", in: tab)
+        try await waitUntil("opened") { harness.host.opened.last?.child != nil }
+        let child = try #require(harness.host.opened.last?.child)
+        harness.pool.attach(child, to: harness.container)
+        if !atOnce, !address.isEmpty {
+            // Nothing is in it and its page is on its way: the ground stays.
+            try await Task.sleep(for: .seconds(3))
+            #expect(harness.pool.slot(for: child)?.ground != nil)
+        }
+        if !atOnce { _ = try await harness.evaluate("\(write) 0", in: tab) }
+        try await waitUntil("the ground is gone") { harness.pool.slot(for: child)?.ground == nil }
+        #expect(try await harness.evaluate("document.body.innerText", in: child) as? String == "Written")
     }
 
     private static func rgb(_ color: UIColor?) -> [Int] {

@@ -2236,9 +2236,15 @@ public final class WebViewPool {
             id: UUID(), openerID: opener.id, isPrivate: opener.isPrivate, profileID: opener.profileID, pool: self, restoring: nil
         )
         let slot = Slot(tab: child, webView: webView, controller: controller, pool: self)
+        slot.showGround()
         // A window a script opened is its opener's to write into, with or without an address: the
         // page may never come, and what is written must show.
-        if byLinkTap { slot.showGround() }
+        if !byLinkTap {
+            slot.ground?.watchForWriting { [weak webView] in
+                guard let webView else { return false }
+                return await Self.isWrittenInto(webView)
+            }
+        }
         slot.popups.openedByItself = gate.byItself || (self.slot(for: opener)?.popups.openedByItself ?? false)
         slot.lastUse = tick()
         slots[child.id] = slot

@@ -104,6 +104,40 @@ extension WebViewPool {
         return answered && tab.navigationCount == started
     }
 
+    /// Resolves once a script has put anything into the empty document a web view starts with, and
+    /// two frames have passed (or a moment: a hidden page has no frames).
+    static let writtenSource = """
+        const isEmpty = () => {
+          const root = document.documentElement;
+          return !root || root.outerHTML === '<html><head></head><body></body></html>';
+        };
+        if (isEmpty()) {
+          await new Promise((done) => {
+            const observer = new MutationObserver(() => {
+              if (isEmpty()) return;
+              observer.disconnect();
+              done();
+            });
+            observer.observe(document, { childList: true, subtree: true, attributes: true, characterData: true });
+          });
+        }
+        await new Promise((done) => {
+          requestAnimationFrame(() => requestAnimationFrame(done));
+          setTimeout(done, 100);
+        });
+        return true;
+        """
+
+    /// Waits until the empty document of a window a script opened has been written into; false when
+    /// it can't be asked, or another document takes its place.
+    static func isWrittenInto(_ webView: WKWebView) async -> Bool {
+        await withCheckedContinuation { continuation in
+            webView.callAsyncJavaScript(writtenSource, arguments: [:], in: nil, in: paintWorld) { result in
+                continuation.resume(returning: (try? result.get()) as? Bool == true)
+            }
+        }
+    }
+
     /// Whether `tab` has a web view at all (live, or on its way to it).
     public func hasWebView(for tab: Tab) -> Bool {
         existingWebView(for: tab) != nil

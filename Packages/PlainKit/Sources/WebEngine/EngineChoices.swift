@@ -41,6 +41,10 @@ nonisolated public enum EngineChoices {
     /// A page that is asked whether it has painted, and draws nothing that counts as content (a
     /// spinner of bare boxes), shows after this much even if it never ends loading.
     public static let pageGroundPaintLimitMs = 5000
+    /// A window a script opened that can't be asked whether it was written into (its process is not
+    /// up yet, or it died) is asked again this often, and shows whatever it has after this many: 2 s.
+    static let pageGroundWriteAskWait: Duration = .milliseconds(100)
+    static let pageGroundWriteAsks = 20
 
     // MARK: The post frame
 

@@ -1216,6 +1216,7 @@ final class TestServer: @unchecked Sendable {
             return ("200 OK", html("Plain Held Link", """
                 <h1>Held Link</h1><p><a href="/held">Go to the slow page</a></p>
                 <p><a href="#" onclick="window.open('').document.write('<title>Written</title><h1>Written Page</h1>'); return false">Write a page</a></p>
+                <p><a href="#" onclick="window.open('/held'); return false">Open a slow window</a></p>
                 """))
         case "/camera":
             return ("200 OK", html("Plain Camera", """

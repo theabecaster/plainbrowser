@@ -26,6 +26,8 @@ final class PageGround {
     private var hasPainted = false
     /// The wait after the load's end, until another load begins.
     private var endWait: Task<Void, Never>?
+    /// Asks the empty document of a window a script opened whether its opener has written into it.
+    private var writeWatch: Task<Void, Never>?
     private let paints: @MainActor () async -> Void
     private let givesEdgesBack: @MainActor () -> Void
     private let lifted: @MainActor () -> Void
@@ -56,8 +58,32 @@ final class PageGround {
         webView.underPageBackgroundColor = isPrivate ? Palette.coal : Palette.background.resolvedColor(with: webView.traitCollection)
     }
 
-    /// The tab's page is in, not drawn yet.
-    func pageCommitted() {
+    /// A window a script opened: its opener can write into the empty document itself, and then no
+    /// page comes to take the ground away. `written` returns true once something is in it, false when
+    /// the document could not be asked.
+    func watchForWriting(_ written: @escaping @MainActor () async -> Bool) {
+        writeWatch = Task { [weak self] in
+            for _ in 1...EngineChoices.pageGroundWriteAsks {
+                let isWritten = await written()
+                guard !Task.isCancelled, self != nil else { return }
+                if isWritten { break }
+                try? await Task.sleep(for: EngineChoices.pageGroundWriteAskWait)
+                guard !Task.isCancelled else { return }
+            }
+            // Written, or never answered: what is there must show.
+            guard let self else { return }
+            hasPainted = true
+            givesEdgesBack()
+            lift(after: EngineChoices.pageGroundPaintWait)
+        }
+    }
+
+    /// The tab's page is in, not drawn yet. `isBlank`: an `about:` page, which in a window a script
+    /// opened is only the empty document its opener may still write into.
+    func pageCommitted(isBlank: Bool) {
+        if isBlank, writeWatch != nil { return }
+        writeWatch?.cancel()
+        writeWatch = nil
         guard !hasCommitted, let webView else { return }
         hasCommitted = true
         // Now, under the cover, not with it: WebKit applies this color a turn later, and the page's
@@ -115,6 +141,7 @@ final class PageGround {
         watch?.invalidate()
         watch = nil
         endWait?.cancel()
+        writeWatch?.cancel()
         emptyRoot = nil
         cover.removeFromSuperview()
         lifted()

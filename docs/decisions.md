@@ -22258,7 +22258,7 @@ moment, between Plain's paper and the page, and in a dark Plain too.
   past the document's edges, so it could not help (measured: colored edges round a white middle).
 - **Chosen: a cover of the tab's own ground** (`PageGround`) over the web view, from its making to its
   first paint: private's black paper, in a light Plain too, or Plain's paper. The page under it is not
-  touched: not transparent, no style, no script. WebKit's edge color is the same ground until the page
+  touched: not transparent, no style, no script of Plain's left in it. WebKit's edge color is the same ground until the page
   commits, for what the shell draws beside the page (a split's gutter, the side bar's veil). It goes back
   at the commit and not with the cover: WebKit applies it a turn later, and the page's first frame had
   black strips above and below it (seen in a recording, frame by frame).
@@ -22273,8 +22273,10 @@ moment, between Plain's paper and the page, and in a dark Plain too.
   painted (`firstPaint`, as the launch picture does). A second after the load's end the ground goes in any
   case, and a PDF's at its end.
 - **Once per web view.** A later page replaces a page, and WebKit keeps that one up by itself.
-- **No ground** in a window a script opens (`window.open`): its opener can write into the empty document
-  itself, and then no page comes. A link that opens a tab (`target=_blank`) has it.
+- **A window a script opens** (`window.open`) has it too, or a slow sign-in window was white for its whole
+  wait. Its opener can also write into the empty document itself, and then no page comes: that document
+  is asked, once, to say when anything is in it (`isWrittenInto`), and the ground goes then. Only these
+  windows are asked. One that can't answer for 2 s shows whatever it has; one left empty stays paper.
 - **At most 5 s in the one case that is asked about** (`EngineChoices.pageGroundPaintLimitMs`): past it the
   page shows whatever it has, white perhaps. A page that draws nothing WebKit counts as content must not
   stay hidden.

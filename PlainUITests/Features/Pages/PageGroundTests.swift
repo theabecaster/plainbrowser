@@ -160,6 +160,19 @@ final class PageGroundTests: XCTestCase {
         checkPage("relaunch-private", app, heading: "Slow Page")
     }
 
+    /// A window a script opened, whose page is slow.
+    func testAWindowAScriptOpened() throws {
+        let app = try launch(private: true)
+        submit("/held-link", in: app)
+        app.waitForPage("Held Link")
+        app.webViews.links["Open a slow window"].firstMatch.tap()
+        // The new tab is on screen: its page is the one still loading.
+        XCTAssertTrue(waitUntil(timeout: 8) { self.middle(app).red < 40 }, "the window never showed: \(middle(app))")
+        checkGround("window-private", app, private: true)
+        server.releaseHeld()
+        checkPage("window-private", app, heading: "Slow Page")
+    }
+
     /// A window a page opened to write into has no page on its way: what is written shows.
     func testAWindowItsOpenerWritesInto() throws {
         // On iPad the switch to the desktop site reloads the written window, and what was written is

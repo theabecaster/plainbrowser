@@ -100,6 +100,7 @@ final class TestServer: @unchecked Sendable {
     /// relaunch over a slow network, fix-relaunch-white).
     private var slowLaunches = 0
     private var freshLoads = 0
+    private var heavyLoads: [Int: Int] = [:]
     /// Answers to `/held` requests not sent yet (`releaseHeld`).
     private var held: [Int: @Sendable () -> Void] = [:]
     private var heldCount = 0
@@ -446,7 +447,7 @@ final class TestServer: @unchecked Sendable {
         const exitAfter = Number(new URLSearchParams(location.search).get('exit') || 0);
         // `?slack=<pt>`: how far the page may move and still count as kept (a turn reflows it).
         const slack = Number(new URLSearchParams(location.search).get('slack') || 1);
-        let scrollAtEntry = 0, hiddenAt = 0, timeAtHide = 0;
+        let scrollAtEntry = 0;
         document.getElementById('fe').textContent = 'Element fullscreen ' + (document.fullscreenEnabled ? 'on' : 'off');
         // The simulator has no picture in picture (Safari's own `document.pictureInPictureEnabled` is false there).
         document.getElementById('pp').textContent = 'Picture in picture ' + (document.pictureInPictureEnabled ? 'on' : 'off');
@@ -455,7 +456,10 @@ final class TestServer: @unchecked Sendable {
           log('Native player');
           if (exitAfter) setTimeout(() => v.webkitExitFullscreen(), exitAfter * 1000);
         });
-        v.addEventListener('webkitendfullscreen', () => setTimeout(() => log('Left native player, ' + scrollNote()), 600));
+        // Not when it went on into picture in picture: that has its own words, which these came over.
+        v.addEventListener('webkitendfullscreen', () => setTimeout(() => {
+          if (v.webkitPresentationMode !== 'picture-in-picture') log('Left native player, ' + scrollNote());
+        }, 600));
         // The app turned while the player was up (the page under it turns with it).
         addEventListener('resize', () => {
           if (v.webkitDisplayingFullscreen && innerWidth > innerHeight) document.getElementById('fe').textContent += ', turned';
@@ -468,13 +472,12 @@ final class TestServer: @unchecked Sendable {
         });
         v.addEventListener('enterpictureinpicture', () => log('In picture in picture'));
         v.addEventListener('leavepictureinpicture', () => log('Left picture in picture'));
-        v.addEventListener('playing', () => { if (!v.webkitDisplayingFullscreen && state.textContent === 'Video') log('Playing inline'); });
-        document.addEventListener('visibilitychange', () => {
-          if (document.hidden) { hiddenAt = Date.now(); timeAtHide = v.currentTime; return; }
-          if (!hiddenAt || v.webkitPresentationMode !== 'picture-in-picture') return;
-          const away = (Date.now() - hiddenAt) / 1000, played = v.currentTime - timeAtHide;
-          log(played > away * 0.6 ? 'Kept playing in picture in picture' : 'Stalled in picture in picture ' + played.toFixed(1) + ' of ' + away.toFixed(1));
+        // Where the small window's video is. WebKit counts a page with one as visible, in another tab and with the
+        // app away, so nothing here says that the page was left: the test reads the clock before and after.
+        v.addEventListener('timeupdate', () => {
+          if (v.webkitPresentationMode === 'picture-in-picture') document.getElementById('pp').textContent = 'Picture in picture at ' + Math.floor(v.currentTime) + ' s';
         });
+        v.addEventListener('playing', () => { if (!v.webkitDisplayingFullscreen && state.textContent === 'Video') log('Playing inline'); });
         const fullscreen = () => {
           scrollAtEntry = scrollY;
           const player = document.getElementById('player');
@@ -539,6 +542,25 @@ final class TestServer: @unchecked Sendable {
                 + "i{display:block;height:36px;margin:20px 0;background:rgba(0,0,0,.28)}"
             let stripes = String(repeating: "<i></i>", count: 14)
             return ("200 OK", styled("Tab \(n)", css, "<h1>\(n)</h1><p>Tab \(n)</p>" + stripes))
+        }
+        // `/heavy-tab<n>-<m>`: a page that holds m MB it has written, and says how often it was loaded (device pass).
+        if path.hasPrefix("/heavy-tab"), let n = Int(path.dropFirst(10).prefix { $0.isNumber }) {
+            heavyLoads[n, default: 0] += 1
+            let mb = path.components(separatedBy: "-").last.flatMap { Int($0) } ?? 100
+            return ("200 OK", html("Plain Heavy \(n)", """
+                <h1>Heavy \(n)</h1><h2>Load \(heavyLoads[n]!)</h2><p id="held">Filling</p><script>
+                window.keep = [];
+                function fill() {
+                  if (window.keep.length >= \(mb) / 10) { document.getElementById('held').textContent = 'Holding \(mb) MB'; return; }
+                  const a = new Uint32Array(2621440);
+                  let x = 88172645 + window.keep.length;
+                  for (let i = 0; i < a.length; i++) { x ^= x << 13; x ^= x >>> 17; x ^= x << 5; a[i] = x; }
+                  window.keep.push(a);
+                  setTimeout(fill, 0);
+                }
+                fill();
+                </script>
+                """))
         }
         // `/upright`: two bands of color at the page's top, magenta then green, each named for
         // accessibility: a screenshot is the right way up when each is found in its own frame

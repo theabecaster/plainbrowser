@@ -81,6 +81,13 @@ final class MediaTests: XCTestCase {
         try XCTSkipUnless(on.waitFor(timeout: 2), "no picture in picture here (the simulator has none)")
     }
 
+    /// The small window's place in its video, in seconds, as its page says it.
+    private func pictureInPictureClock(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) -> Int {
+        let clock = app.webViews.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Picture in picture at '")).firstMatch
+        XCTAssertTrue(clock.waitFor(timeout: 5), "the page has no video in picture in picture", file: file, line: line)
+        return clock.label.split(separator: " ").compactMap { Int($0) }.first ?? 0
+    }
+
     /// The Duo's inner screen and other regular-width windows.
     private func isWide(_ app: XCUIApplication) -> Bool { app.windows.firstMatch.frame.width >= 600 }
 
@@ -218,6 +225,12 @@ final class MediaTests: XCTestCase {
         // Settle before the shot.
         pause(1)
         shot("pip-in-page")
+        // The phone's bar went with the scroll to the buttons. A short move down brings it back: a long one
+        // from the page's top would reload it, and end picture in picture. Below the small window.
+        let from = app.webViews.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.45))
+        from.press(forDuration: 0.02, thenDragTo: from.withOffset(CGVector(dx: 0, dy: 60)))
+        pause(1)
+        let before = pictureInPictureClock(app), left = Date()
         app.openTabsMenu()
         let newTab = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "New Tab")).firstMatch
         XCTAssertTrue(newTab.waitFor(timeout: 3))
@@ -235,8 +248,10 @@ final class MediaTests: XCTestCase {
         let card = gallery.descendants(matching: .any).matching(identifier: "tabCard")
             .matching(NSPredicate(format: "label BEGINSWITH %@", "Plain Video")).firstMatch
         XCTAssertTrue(card.waitFor(timeout: 3))
-        card.tap()
-        waitForState(app, "Kept playing in picture in picture")
+        // By its left edge: on the phone the next tab's card lies over its middle.
+        card.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)).withOffset(CGVector(dx: 8, dy: 0)).tap()
+        let away = Date().timeIntervalSince(left)
+        XCTAssertGreaterThan(Double(pictureInPictureClock(app) - before), away * 0.6 - 1, "it stood still in the other tab")
         expectPageBack(app, at: "/video")
         #endif
     }
@@ -259,13 +274,13 @@ final class MediaTests: XCTestCase {
         shot("native-before-home")
         XCUIDevice.shared.press(.home)
         // Picture in picture starts in the system's UI, outside Plain.
-        pause(3)
+        pause(6)
         shot("pip-home-screen")
         app.activate()
         // Settle before the shot.
         pause(2)
         shot("pip-back-in-app")
-        waitForState(app, "Kept playing in picture in picture")
+        XCTAssertGreaterThanOrEqual(pictureInPictureClock(app), 8, "it stood still on the Home Screen")
         #endif
     }
 
@@ -274,7 +289,8 @@ final class MediaTests: XCTestCase {
         // The screen that is on: the Duo's largest (inner) one only while it is open; the other
         // one is black. `XCUIScreen.main` is the outer screen.
         let open = (app?.windows.firstMatch.frame.width ?? 0) >= 600
-        let shots = XCUIScreen.screens.map { $0.screenshot() }
+        // An iPhone may list a second screen that has no picture, so the others are asked only when open.
+        let shots = open ? XCUIScreen.screens.map { $0.screenshot() } : []
         let area = { (s: XCUIScreenshot) in s.image.size.width * s.image.size.height }
         let screenshot = open ? shots.max { area($0) < area($1) } : XCUIScreen.main.screenshot()
         let attachment = XCTAttachment(screenshot: screenshot ?? XCUIScreen.main.screenshot())

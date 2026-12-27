@@ -10,7 +10,7 @@ import UIKit
 /// The texture is an opaque tile baked onto the Paper color, drawn by Core Animation as a pattern
 /// in the layer's background color: no extra layer, no blending, no offscreen pass, nothing per
 /// frame. Each tile (day, night) is generated once, off the main thread, the first time an
-/// appearance needs it (Coal's once private is opened), and kept: 256 KB each. Until it is ready,
+/// appearance needs it, and kept: 256 KB each, in a file for all but the first. Until it is ready,
 /// and whenever Increase Contrast or Reduce Transparency is on, the surface is the flat `Palette.background`, which the texture
 /// averages to, so the change can't be seen.
 ///
@@ -55,7 +55,7 @@ public enum Paper {
         return Tiles.shared.pattern(sheet, scale: scale) ?? flat
     }
 
-    /// The memory the generated tiles hold, in bytes.
+    /// The size of the generated tiles, in bytes; only the first one's are in memory.
     public static var tileBytes: Int { Tiles.shared.bytes }
 
     private nonisolated static func flat(for traits: UITraitCollection, private isPrivate: Bool) -> UIColor {
@@ -160,10 +160,13 @@ private final class Tiles {
 
     /// Generates the tile on a background thread, then refreshes the surfaces.
     private func make(_ sheet: PaperTexture.Sheet) {
+        // The launch's own sheet writes nothing. The others, private's Coal among them, are made ahead for
+        // screens most launches never show: they wait in a file, outside Plain's memory.
+        let isFirst = pending.isEmpty
         guard pending.insert(sheet).inserted else { return }
         Task.detached(priority: .userInitiated) {
             let state = Signposts.signposter.beginInterval(Signposts.paperTile)
-            let image = PaperTexture.makeImage(sheet)
+            let image = PaperTexture.makeImage(sheet, inFile: !isFirst)
             Signposts.signposter.endInterval(Signposts.paperTile, state)
             await MainActor.run {
                 guard let image else { return }

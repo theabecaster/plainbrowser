@@ -119,7 +119,8 @@ held message and a held countdown under their menu (nothing moves; on the test M
 Wide runs on an iPad Pro 13-inch simulator (1032 pt wide upright), because `simctl` cannot unfold
 the Duo. A phone never launches the Wide tests just to skip them. `PLAIN_WIDE=1`
 (`TEST_RUNNER_PLAIN_WIDE=1` through xcodebuild) runs them anyway; `0` skips them on every phone,
-the Duo too.
+the Duo too. `scripts/test.sh` sets `0` for the Duo, which is closed there: the tests see its two screens and
+can't tell. Tests that fold the Duo themselves (through Device Hub) don't ask this rule.
 
 ## A keyboard with no first responder
 

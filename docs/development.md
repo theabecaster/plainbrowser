@@ -520,6 +520,9 @@ tab list through its motions (titles in and out, a tab picked, opened and closed
 hidden and back) for a screen recording. `-PlainSeedFavorites` and `-PlainSeedHistory` fill an isolated store for
 screenshots of the focused address bar (`FocusCaptureTests`, with `TEST_RUNNER_PLAIN_CAPTURE=1`;
 `TEST_RUNNER_PLAIN_CAPTURE_FAVORITES=1` and `TEST_RUNNER_PLAIN_CAPTURE_HISTORY=1` pick the seeds).
+`-PlainDefaultBrowserKept believed|closed` (isolated runs) puts what an older build left on a stuck phone in
+place and lets the default-browser reminder's real rules decide (`DefaultBrowserKept`). Why the reminder shows or
+not: `log show --predicate 'category == "default-browser"'`, in a TestFlight build's sysdiagnose too.
 On a Duo `XCUIScreen.main` is the outer screen; `XCUIScreen.screens` can list both screens,
 and the one that is off is black. The capture tests shoot every screen (the inner one is 2853x2007
 px). For frames between shots, record the

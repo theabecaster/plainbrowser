@@ -359,7 +359,6 @@ public final class UpdateIntroAttempt {
         phase = .shown
         host.presentUpdateIntro(intro, slides: slides, generation: generation)
         UpdateIntroGate.markSeen(intro, defaults: defaults)
-        UpdateIntroGate.markShownThisLaunch()
         if slides.contains(.defaultBrowser) { IntroGate.noteDefaultPageShown(defaults: defaults) }
         Signposts.signposter.endInterval(Signposts.updateIntroBuild, build, "shown")
         Signposts.signposter.emitEvent(Signposts.updateIntroDecide, "\(intro.id, privacy: .public) show")

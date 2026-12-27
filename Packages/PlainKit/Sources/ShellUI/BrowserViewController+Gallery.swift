@@ -977,7 +977,7 @@ extension BrowserViewController: GalleryHost {
     }
 
     /// The default-browser card on a regular start screen, in place of its sentence and Search
-    /// button (state rules, start screen): the first later ask, with the field closed.
+    /// button (state rules, start screen): the later ask, with the field closed.
     func updateStartOffer(animated: Bool) {
         let start = tabsUI.start
         let shows = startShowsOffer(private: start.isPrivate, profile: session.tabs.activeProfile)
@@ -987,9 +987,10 @@ extension BrowserViewController: GalleryHost {
     }
 
     /// Whether a start screen in that mode and profile shows the default-browser card: a regular
-    /// one whose sentence names no profile (that sentence keeps a search out of the wrong one).
+    /// one whose sentence names no profile (that sentence keeps a search out of the wrong one; there
+    /// the field's row alone carries the ask).
     func startShowsOffer(private isPrivate: Bool, profile: ProfileID) -> Bool {
-        guard laterDefaultAsk == .first, !isPrivate else { return false }
+        guard mayShowDefaultAsk, !isPrivate else { return false }
         return startScreenMessage(private: false, profile: profile) == EmptyTabView.defaultMessage
     }
 
@@ -999,10 +1000,10 @@ extension BrowserViewController: GalleryHost {
             message: DefaultBrowserPrompts.cardMessage, buttonTitle: DefaultBrowserPrompts.cardButtonTitle,
             buttonID: DefaultBrowserPrompts.cardButtonID, closeID: DefaultBrowserPrompts.cardCloseID,
             // The trip's answer needs no words here: the ask is over once Settings opened.
-            action: { DefaultBrowserPrompts.openSettings(for: .first, trip: DefaultBrowserPrompts.beginTrip()) },
+            action: { DefaultBrowserPrompts.openSettings(for: DefaultBrowserPrompts.beginTrip()) },
             close: {
                 Signposts.signposter.emitEvent(Signposts.defaultBrowserCardClose)
-                DefaultBrowserPrompts.endAsk(.first)
+                DefaultBrowserPrompts.endAsk()
             }
         )
     }
@@ -1010,7 +1011,10 @@ extension BrowserViewController: GalleryHost {
     /// Asks the system whether Plain is the default, when an answer is due (after the launch, and
     /// back from Settings after an offer's button): never on the launch path or the main thread.
     func refreshDefaultBrowserStatus() {
-        Task { await DefaultBrowserPrompts.refreshStatusIfDue() }
+        Task { [weak self] in
+            await DefaultBrowserPrompts.refreshStatusIfDue()
+            self?.logDefaultAsk()
+        }
     }
 
     /// The start screen while typing (state rules §3): with a query, the mark and its shortcuts

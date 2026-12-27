@@ -16552,6 +16552,11 @@
      "kind": "Fixed",
      "article": "post-view",
      "text": "Opening a post again from a chat no longer flickers."
+    },
+    {
+     "kind": "Fixed",
+     "article": "post-view",
+     "text": "On a closed iPhone Duo, a post opened from a chat no longer runs under the side buttons."
     }
    ]
   }

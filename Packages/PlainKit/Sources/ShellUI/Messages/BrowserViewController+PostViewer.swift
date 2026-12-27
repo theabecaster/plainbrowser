@@ -313,12 +313,14 @@ extension BrowserViewController {
         return viewerView
     }
 
-    /// Where the viewer sits in the window: all of it over Messages' surface, or the page area
-    /// when Messages is beside the page, the whole of it, as a page fills it.
-    private func postViewerFrame(_ placement: PostViewerPlacement) -> CGRect {
+    /// Where the viewer sits in the window: the page area, as a page fills it. Over Messages'
+    /// surface it is the window's whole height, between the page's own sides: on the closed Duo it
+    /// ends where the vertical bar's column starts, and the chat's paper stays under the bar.
+    func postViewerFrame(_ placement: PostViewerPlacement) -> CGRect {
+        let page = pageClip.convert(pageClip.bounds, to: view)
         switch placement {
-        case .overMessages: view.bounds
-        case .pageArea: pageClip.convert(pageClip.bounds, to: view)
+        case .overMessages: return CGRect(x: page.minX, y: 0, width: page.width, height: view.bounds.height)
+        case .pageArea: return page
         }
     }
 

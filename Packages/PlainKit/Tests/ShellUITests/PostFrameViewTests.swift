@@ -148,6 +148,43 @@ struct PostFrameViewTests {
         }
     }
 
+    /// Over a chat the viewer keeps to the page's own sides, whichever side the vertical bar's column
+    /// takes, fills the window's height, and takes the touches in the column.
+    @Test func theViewerEndsWhereThePageDoes() async throws {
+        let database = try AppDatabase.inMemory()
+        let stores = AppStores(database: { database }, profileData: ProfileDataLocation(directory: nil))
+        let session = BrowserSession(database: { database }, stores: stores, tabStates: nil)
+        let data = LiveAddressBarData()
+        let browser = BrowserViewController(
+            session: session, data: data, sheets: FeatureSheets(addressBar: data), launch: .search, onLaunchReady: {}
+        )
+        browser.sidePaneUI.didRestore = true
+        let window = UIWindow(frame: CGRect(origin: .zero, size: Self.size))
+        window.rootViewController = browser
+        window.isHidden = false
+        defer {
+            browser.sheetUI.driver.stop()
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        _ = await session.tabs.restoreSession()
+        for sides in [UIEdgeInsets.zero, UIEdgeInsets(top: 0, left: 0, bottom: 0, right: 84), UIEdgeInsets(top: 0, left: 84, bottom: 0, right: 0)] {
+            browser.additionalSafeAreaInsets = sides
+            browser.view.setNeedsLayout()
+            window.layoutIfNeeded()
+            let frame = browser.postViewerFrame(.overMessages)
+            let whole = browser.view.bounds
+            #expect(frame == CGRect(x: sides.left, y: 0, width: whole.width - sides.left - sides.right, height: whole.height))
+            let viewer = PostViewerView(frame: frame)
+            browser.view.addSubview(viewer)
+            let edges = [CGPoint(x: 2, y: 300), CGPoint(x: whole.width - 2, y: 300)]
+            #expect(edges.allSatisfy { viewer.point(inside: viewer.convert($0, from: browser.view), with: nil) })
+            viewer.accessibilityViewIsModal = false
+            #expect(edges.filter { viewer.point(inside: viewer.convert($0, from: browser.view), with: nil) }.count == (sides == .zero ? 2 : 1))
+            viewer.removeFromSuperview()
+        }
+    }
+
     // MARK: The Page Appearance question
 
     /// The question is the website's: it is dropped for a post in the tab, waits under the post

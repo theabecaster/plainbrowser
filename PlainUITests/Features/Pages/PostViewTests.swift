@@ -278,6 +278,7 @@ final class PostViewTests: XCTestCase {
         let origin = "http://" + server.address("")
         for (name, path, end) in [
             ("long", "/post/www.instagram.com/p/LONG123/", "Last line of LONG123"),
+            ("short", "/post/www.instagram.com/p/SHORT123/", nil),
             ("video", "/post/www.tiktok.com/@plain/video/7255379108241198378", nil),
         ] as [(String, String, String?)] {
             let app = XCUIApplication.isolated()
@@ -307,6 +308,30 @@ final class PostViewTests: XCTestCase {
             }
             app.terminate()
         }
+    }
+
+    /// The viewer over a chat, right to left: on the closed Duo the column can be on the other side.
+    /// Runs on request.
+    func testCaptureViewerRightToLeft() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        continueAfterFailure = false
+        server = try startTestServer()
+        let origin = "http://" + server.address("")
+        let app = XCUIApplication.isolated()
+        app.launchArguments += [
+            "-PlainInMemoryStore", "-PlainPostViewTestSite", origin, "-PlainMessagesDesign", "standard",
+            "-PlainMessagesOpen", "conversation:3", "-PlainFixturePost", origin + "/post/www.instagram.com/p/LONG123/",
+            "-AppleTextDirection", "YES", "-NSForceRightToLeftWritingDirection", "YES",
+        ]
+        app.launch()
+        let card = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Ivy Tran")).firstMatch
+        XCTAssertTrue(card.waitFor(timeout: 30), "the card is on screen")
+        pause(2)
+        shot("viewer-rtl-chat")
+        app.tapMiddle(of: card)
+        XCTAssertTrue(postView(app).waitFor(timeout: 15), "the post shows in the viewer")
+        pause(2)
+        shot("viewer-rtl")
     }
 
     /// The viewer while its post loads, then turned on its side and back: the card's picture and the

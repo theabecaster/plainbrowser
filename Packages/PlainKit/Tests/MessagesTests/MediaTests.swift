@@ -47,6 +47,25 @@ import UniformTypeIdentifiers
         }
     }
 
+    /// An extension that fills the limit alone leaves no room for a name: the whole name is cut.
+    @Test(arguments: ["x", "😀"], [254, 255, 300])
+    func aNameThatIsAllExtensionIsCut(letter: String, length: Int) {
+        let raw = "name." + String(repeating: letter, count: length)
+        let name = MediaPreparer.fileName(raw)
+        #expect(name.unicodeScalars.count == MessagesRules.maxFileNameScalars)
+        #expect(raw.hasPrefix(name))
+        #expect(FileRef.isFileName(name))
+    }
+
+    @Test func aLongNameKeepsItsExtension() {
+        #expect(MediaPreparer.fileName(String(repeating: "a", count: 300) + ".pdf") == String(repeating: "a", count: 251) + ".pdf")
+        // The longest extension with room for one letter before it.
+        let ext = "." + String(repeating: "x", count: 253)
+        #expect(MediaPreparer.fileName("name" + ext) == "n" + ext)
+        #expect(MediaPreparer.fileName(String(repeating: "a", count: 300)) == String(repeating: "a", count: 255))
+        #expect(MediaPreparer.fileName("Report.pdf") == "Report.pdf")
+    }
+
     static func media(_ item: MessageItem?) -> [MessageAttachment] {
         if case .media(let items, _)? = item?.content { items } else { [] }
     }

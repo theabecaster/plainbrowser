@@ -1,6 +1,7 @@
 #if canImport(UIKit)
 import BrowserCore
 import DesignSystem
+import os
 import PerfSignposts
 import UIKit
 
@@ -20,9 +21,6 @@ public final class LostPageView: UIView {
     public var phaseChanged: ((Phase) -> Void)?
     /// How far the ground has moved since the run began, in points.
     public var groundMoved: ((CGFloat) -> Void)?
-    /// The still world is drawn.
-    public var appeared: (() -> Void)?
-    public var hasAppeared: Bool { still != nil }
     /// Whether something covers the page now. Asked each frame of a run.
     public var isCovered: () -> Bool = { false }
 
@@ -30,15 +28,14 @@ public final class LostPageView: UIView {
     private var still: LostPagePictures.Still?
     private var stillKey: LostPagePictures.Key?
     private var run: LostPagePictures.Run?
+    /// From the press to the first frame with the plane off the ground.
+    private var takeOff: OSSignpostIntervalState?
     /// The pictures under way; nil once they are there.
     private var making: Task<Void, Never>?
 
     private var flight: LostPageFlight?
     private var link: CADisplayLink?
     private var lastFrame: CFTimeInterval = 0
-    /// The way from where the plane lay into its flight, 0 to 1.
-    private var takeOff = 1.0
-    private var takeOffFrom = CGPoint.zero
     /// The strips of a new run on a wide page are still to come in.
     private var stripsEnter = false
     private var shownPose: LostPageArt.Pose?
@@ -121,7 +118,7 @@ public final class LostPageView: UIView {
     public var place: LostPageLayout? {
         didSet {
             guard place != oldValue else { return }
-            if let place { flight?.setField(width: place.width, height: place.height) }
+            if let place { flight?.setField(width: place.width, height: place.height, planeX: Double(place.planeX / place.unit)) }
             pause()
             make()
         }
@@ -174,7 +171,9 @@ public final class LostPageView: UIView {
                 return
             }
             // Nothing holds the view while its pictures are drawn: an error page that leaves is gone.
+            let strips = Signposts.signposter.beginInterval(Signposts.lostPageMakeRun)
             let run = await Self.drawRun(next)
+            Signposts.signposter.endInterval(Signposts.lostPageMakeRun, strips)
             self?.take(run, for: next)
         }
     }
@@ -193,14 +192,18 @@ public final class LostPageView: UIView {
         guard let made else { return }
         run = made
         shownPose = nil
+        // The first strip may be in view by now: it fades in, as at a start.
+        let isLate = phase == .flying && !stripsEnter && strips.contains { !$0.hanging.isHidden && $0.hanging.contents == nil }
         for i in strips.indices { strips[i].kind = nil }
         if flight != nil { render() }
+        if isLate { stripHost.add(Self.fade(from: 0, to: 1), forKey: "opacity") }
+        // For the UI tests: all is drawn.
+        accessibilityIdentifier = "lostPage.world"
     }
 
     private func show(_ still: LostPagePictures.Still) {
         self.still = still
         stillKey = key
-        defer { appeared?() }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         dawn.contents = still.dawn
@@ -232,7 +235,7 @@ public final class LostPageView: UIView {
     @objc private func dropSpare() {
         guard phase != .flying else { return }
         // Pictures of a run still under way would come after this; the resting page's are kept.
-        if hasAppeared, stillKey == key {
+        if still != nil, stillKey == key {
             making?.cancel()
             making = nil
         }
@@ -307,14 +310,13 @@ public final class LostPageView: UIView {
     /// The plane takes off. Every run is a new one.
     public func start(seed: UInt64 = .random(in: 1 ... .max)) {
         guard let place, phase != .flying, !isCovered() else { return }
+        takeOff = Signposts.signposter.beginInterval(Signposts.lostPageTakeOff)
         (wentGround, wentHills) = (groundWay, hillsWay)
         hillsDrift = !Motion.prefersCrossfade
         flight = LostPageFlight(
             width: place.width, height: place.height, planeX: Double(place.planeX / place.unit),
             firstStrip: place.firstStrip(wordsEnd: wordsEnd), seed: seed
         )
-        takeOffFrom = plane.position
-        takeOff = Motion.prefersCrossfade ? 1 : 0
         Signposts.signposter.emitEvent(Signposts.lostPage, "start")
         phase = .flying
         stripHost.removeAllAnimations()
@@ -388,32 +390,34 @@ public final class LostPageView: UIView {
         weak var view: LostPageView?
         init(_ view: LostPageView) { self.view = view }
         @objc func tick(_ link: CADisplayLink) {
-            if let view { view.step(to: link.targetTimestamp) } else { link.invalidate() }
+            if let view { view.step(to: link.targetTimestamp, frame: link.targetTimestamp - link.timestamp) } else { link.invalidate() }
         }
     }
 
-    private func step(to time: CFTimeInterval) {
+    /// `frame`: how long one frame is, for the first after a start or a pause: a tap shows in it.
+    private func step(to time: CFTimeInterval, frame: CFTimeInterval) {
         if isCovered() { return pause() }
-        // Pictures under way (a tap at once, a turn, another paper): the run waits these few frames.
-        guard run != nil || making == nil else {
+        // Pictures under way (a tap at once, a turn, another paper): the plane is off at once all the
+        // same, and the run waits only where a strip not drawn yet is near.
+        guard run != nil || making == nil || (still != nil && flight?.isClear == true) else {
             lastFrame = time
             return
         }
-        let elapsed = lastFrame == 0 ? 0 : time - lastFrame
+        let elapsed = lastFrame == 0 ? frame : time - lastFrame
         lastFrame = time
         advance(by: elapsed)
+        if let takeOff, flight?.isOffTheGround == true {
+            Signposts.signposter.endInterval(Signposts.lostPageTakeOff, takeOff)
+            self.takeOff = nil
+        }
     }
 
     /// One frame of `elapsed` seconds. Tests call it without a screen.
     func advance(by elapsed: Double) {
         #if DEBUG
-        if let pilotGaps, let flight, flight.phase == .flying, flight.score < pilotGaps, flight.velocity < 60 {
-            let next = flight.strips.first { $0.x + LostPageFlight.Rule.stripWidth / 2 > flight.planeX - 20 }
-            if flight.y < (next?.gapY ?? 0) - 16 { puff() }
-        }
+        if let pilotGaps, let flight, flight.score < pilotGaps, flight.wantsKick { puff() }
         #endif
         guard let events = flight?.advance(by: elapsed) else { return }
-        takeOff = min(1, takeOff + elapsed / 0.6)
         if events.passed > 0 {
             Haptic.selection.play(in: self)
             showScore()
@@ -474,18 +478,11 @@ public final class LostPageView: UIView {
     }
 
     private func renderPlane(_ flight: LostPageFlight, in place: LostPageLayout) {
-        var position = place.point(flight.planeX, flight.shownY), tilt = flight.tilt
-        if takeOff < 1 {
-            let t = CGFloat(takeOff * takeOff * (3 - 2 * takeOff))
-            position.x = takeOffFrom.x + (position.x - takeOffFrom.x) * t
-            position.y = takeOffFrom.y + (position.y - takeOffFrom.y) * t
-            // Nose up on the way.
-            tilt += (16 - tilt) * Double(1 - t)
-        }
-        plane.position = position
-        plane.transform = Self.turn(tilt)
+        // The rule's own place and angle, with nothing between: a kick shows in the next frame.
+        plane.position = place.point(flight.planeX, flight.shownY)
+        plane.transform = Self.turn(flight.tilt)
         let pose: LostPageArt.Pose = flight.phase != .flying ? .down
-            : takeOff < 1 || flight.lift > 0.35 ? .climb : flight.velocity > -50 ? .level : .glide
+            : flight.lift > 0.35 ? .climb : flight.tilt > 0 ? .level : .glide
         if pose != shownPose, let run {
             plane.contents = run.planes[pose.rawValue]
             shownPose = pose

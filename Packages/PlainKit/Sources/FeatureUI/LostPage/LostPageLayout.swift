@@ -1,8 +1,10 @@
 import CoreGraphics
 
 /// Where the lost page's world lies on an error page. The world is the whole page: the ground is just
-/// above the bottom bars, the ceiling just under the clock or the top bar. The plane and the gaps
-/// have one size on every screen; a larger one shows more of the world, not a larger one.
+/// above the bottom bars, the ceiling just under the clock or the top bar. Between them the world is
+/// as many units high on every screen, so a kick is the same share of what is seen; a wider page
+/// shows more of what comes. Only a very low page (a phone on its side) has fewer, for a plane that
+/// can still be seen.
 ///
 /// With no room for the plane beside the sentence and its buttons (the largest text) there is no
 /// world at all, and they have the page to themselves.
@@ -16,7 +18,8 @@ public nonisolated struct LostPageLayout: Equatable, Sendable {
     /// Where the plane flies and rests, from the leading edge.
     public var planeX: CGFloat
 
-    static let fullUnit: CGFloat = 1.15
+    /// Smaller than the first the plane is a speck; the last is a large iPad's.
+    static let units: ClosedRange<CGFloat> = 0.8 ... 2.1
     private static let wide: CGFloat = 700
     /// Half the plane's drawn length, in units: its outline for a touch is smaller (`LostPageFlight.outline`).
     static let planeHalf: CGFloat = 34.5
@@ -29,9 +32,9 @@ public nonisolated struct LostPageLayout: Equatable, Sendable {
         self.size = size
         ceiling = top
         ground = size.height - bottom - (size.height < 500 ? 22 : 40)
-        unit = min(Self.fullUnit, (ground - ceiling) / LostPageFlight.Rule.leastHeight)
-        // Smaller than this the plane is a speck.
-        guard unit >= 0.8 else { return nil }
+        let field = ground - ceiling
+        unit = min(Self.units.upperBound, max(Self.units.lowerBound, field / LostPageFlight.Rule.fullHeight))
+        guard field / unit >= LostPageFlight.Rule.leastHeight else { return nil }
         planeX = size.width >= Self.wide ? 210 : 126
         guard words.minY >= top, !words.insetBy(dx: -12, dy: -8).intersects(restingFrame) else { return nil }
     }

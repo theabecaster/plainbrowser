@@ -398,7 +398,7 @@ public struct ControlRules: Sendable, Equatable {
     /// refresh"), with pull to refresh's predicate, so the button and the gesture never disagree
     /// (principle 3): on a page that shows, Reload, or Stop while it loads. Not on Start (nothing
     /// to reload), not in the reader (the article is already what the page has; Back leaves it),
-    /// not on a failed, crashed or resend page (its one button, Try Again or Reload, is the next
+    /// not on a failed, crashed or resend page (its main button, Reload, is the next
     /// step; a second would repeat it), not while editing (the pill is the field). Private tabs
     /// keep it. The collapsed pill and the inner screen's slim band leave it out on their own:
     /// they take a tap that brings the bar back, nothing else.

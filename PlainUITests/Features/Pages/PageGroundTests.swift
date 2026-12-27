@@ -125,7 +125,7 @@ final class PageGroundTests: XCTestCase {
         checkPage("link-private", app, heading: "Slow Page")
     }
 
-    /// The error page goes at Try Again: under it is the ground, not white.
+    /// The error page goes at Reload: under it is the ground, not white.
     func testTryAgainAfterAnError() throws {
         let app = try launch(private: true)
         submit("/held-dropped", in: app)

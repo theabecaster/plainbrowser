@@ -31,7 +31,7 @@ final class DidYouMeanCaptureTests: XCTestCase {
         XCTAssertTrue(app.staticTexts[LF("Plain can't find \u{201C}%@\u{201D}.", "developer.apple.co")].exists)
         XCTAssertEqual(app.buttons["didYouMean.suggestion.0"].label, "developer.apple.com")
         XCTAssertTrue(app.buttons["didYouMean.search"].label.contains("developer.apple.co"))
-        XCTAssertTrue(app.buttons["didYouMean.tryAgain"].exists)
+        XCTAssertEqual(app.buttons["didYouMean.reload"].label, L("Reload"))
         XCTAssertFalse(app.buttons["pageState.button"].exists)
         pause(0.6)
         attachEveryScreen("did-you-mean-page")
@@ -57,7 +57,7 @@ final class DidYouMeanCaptureTests: XCTestCase {
         app.submit("developer.apple.clm")
         XCTAssertTrue(app.staticTexts[L("You're offline.")].waitFor(timeout: 15))
         XCTAssertFalse(app.otherElements["didYouMean"].exists)
-        XCTAssertEqual(app.buttons["pageState.button"].label, L("Try Again"))
+        XCTAssertEqual(app.buttons["pageState.button"].label, L("Reload"))
         pause(0.4)
         attachEveryScreen("did-you-mean-offline")
     }

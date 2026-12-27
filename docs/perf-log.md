@@ -1108,3 +1108,20 @@ committed, 100 times. A frame is one 1/120 s step of a run and its commit, 3,000
   the view could be made in the turn after it. Not tried.
 - Of 3,000 frames, 3 took over 1 ms. None came near 8.3 ms.
 - Not measured on a phone.
+
+### From the press to the plane in the air (2026-12-26, lane `lost-page-2`)
+
+A Release build on the test iPhone, 10 presses each, by signposts (a throwaway UI test, not kept). The press is
+the button's action; the end is the step whose frame has the plane off the ground.
+
+| | median, ms | worst, ms |
+|---|---|---|
+| Play Instead, pressed as soon as a new error page has its button (`page.lostPageTakeOff`) | 7.8 | 8.2 |
+| Play Again | 7.9 | 8.2 |
+| The resting world drawn, off the main thread (`page.lostPageMake`) | 30 | 30 |
+| Then what only a run needs, off the main thread (`page.lostPageMakeRun`) | 54 | 56 |
+
+- That is one frame at 120 Hz.
+- Before, a run waited for the strips to be drawn: at most those 54 ms on this phone, but 2 s in an unoptimised
+  build on a simulator, as a film showed. Now the plane leaves at once, and the run waits only if a strip that is not drawn
+  yet comes near (over a second into a run).

@@ -249,7 +249,7 @@ On a phone the surface hides the bar (§3): none of this applies there.
 | Start screen (mark, sentence, Search button) | shown; Search only while the keyboard is down | — | | The empty state: one sentence, one button. With two or more profiles the sentence names the window's profile ("Start with a search or an address in Work."), so a search never starts in the wrong one unnoticed. |
 | Default-browser card (on the start screen) | in place of the sentence and Search: "Open links from every app in Plain, with blocking on.", Set as Default Browser, and a close button level with the mark. The later ask (`DefaultBrowserPrompts.laterAsk()` is `.shows`: "Later default-browser asks" below) while the field is closed, on a regular start screen whose sentence names no profile | — | Never on a private start screen, and never in view with the search field's row, which is the same ask while the field is open | The prompts need the default-browser entitlement (`FixedChoices.defaultBrowserPromptsEnabled`, `WebBrowserEntitlement`): on in the TestFlight app since 2026-12-02, off in Plain Dev. Its close button, or its button once Settings opened, ends the ask in every window. A named profile keeps its sentence: it keeps a search out of the wrong profile; the field's row carries the ask there. |
 | Start screen shortcuts (under the Search button) | Private Tab always (a new private tab; the empty regular tab stays); "Leave Private" on an empty private tab: an empty regular tab takes its place and the empty private tab goes with no trace, so leaving private leaves no private tab behind and adds none; Reopen Closed Tab with `closed`; Archived Tabs with `archived`. No Messages shortcut since 2026-12-07 (later): the bar's Messages button is on the start screen too, in the same place as on a page, so a second way in under the mark would only repeat it (owner: "that other navigation will be pointless at that point"). Only while the keyboard is down. Import (`square.and.arrow.down`, VoiceOver "Import from Another Browser") last, on a regular start screen while the window's profile keeps nothing yet (no favorites, recent pages or unread reading list, once read); it retires for good once anything is kept or an import ran (docs/research/import.md). | — | | Small, quiet, one tap: the tabs items in plain sight when no switcher shows (owner). Leave Private kept on 2026-11-29: the one-tap way out of private from its start screen; New Private Tab stays in the tabs menu and the private list's "+". |
-| Pull to refresh | off | on a loaded or loading page; off on failed and crashed pages (their Try Again / Reload owns it) and in the reader | Off | Nothing to reload on Start; a second reload control next to Try Again is noise. The reloaded page comes back at its top, where the pull started (`Tab.reloadAtTop`). |
+| Pull to refresh | off | on a loaded or loading page; off on failed and crashed pages (their Reload owns it) and in the reader | Off | Nothing to reload on Start; a second reload control next to Reload is noise. The reloaded page comes back at its top, where the pull started (`Tab.reloadAtTop`). |
 | Bar swipe sideways | to neighbours in `list` | to neighbours in `list` | Rubber-band with no neighbour | The same gesture as on a page. An empty neighbour slides in as its start screen (its picture), and leaving an empty tab keeps it. |
 | New Tab card past the last tab | when the tab is last in `list` | when the tab is last in `list` | Not offered | New Tab always adds a tab, past an empty one too (until 2026-11-29: from a page only). It commits only while armed (80 pt, `threshold` haptic; a tick if pulled back under 70 pt) and only when the finger lets go: a touch the system cancels springs back. |
 | Collapsed pill | n/a | taps, and the push off its edge ("Frameless") | | It sits in the home-indicator zone. |
@@ -1252,23 +1252,25 @@ apply only to what it leaves open.
    refresh follows the page underneath (off in the reader).
 6. **Reader**: reader items in the page menu (§4); pull to refresh off; Back closes the reader.
 7. **What the page shows**, first match wins: crashed → waiting to resend a form → failed → loading
-   → loaded. Crashed and resend have one button each (Reload); failed has Try Again. A typed or
+   → loaded. Crashed, resend and failed have the same main button, Reload. A typed or
    pasted address whose site can't be found is not left there: Plain opens the site it surely
    meant (a toast says so), shows the "Did you mean" page (the likely sites as rows, Search for
-   what was typed, Try Again), or searches (a toast says so); while it checks (at most 1.5 s) the
+   what was typed, Reload), or searches (a toast says so); while it checks (at most 1.5 s) the
    page the load left stays. Offline, a site that can't be found says "You're offline.", and the
    page loads again by itself once the device is back online (while the person flies the lost page it
    waits: "You're back online." and Open Page). A page that could not be reached
-   (`LoadFailure.isUnreachable`) has "You can still play." and the paper plane behind the sentence, where
-   there is room for it (`LostPageLayout`; docs/decisions.md, "The lost page"). Failed for
+   (`LoadFailure.isUnreachable`) has Play Instead under Reload and the paper plane behind the sentence, where
+   there is room for it (`LostPageLayout`; docs/decisions.md, "The lost page"). In a run a tap anywhere is
+   the plane's and the buttons are away; after it Play Again takes Play Instead's place, also beside Open
+   Page. Failed for
    want of the network while cellular data or Wi-Fi is off for Plain: "Wi-Fi is off for Plain." when
    the network path reports Wi-Fi denied (the WLAN switch some regions have), else "Cellular data is
    off for Plain." (the path reports cellular denied, or cellular is restricted for Plain and there
-   is no Wi-Fi), with Open Settings, and Try Again under it; when the block clears while that tab is
+   is no Wi-Fi), with Open Settings, and Reload under it; when the block clears while that tab is
    on screen, the page reloads by itself.
    Blocked by Plain's pages list (WebKit 104): "Plain's ad and tracker blocking stopped
    this page." with Go Back (to the page the load left, or as Back) and Open Anyway under it, or Open
-   Anyway alone; no Try Again. Open Anyway remembers the site and loads the page.
+   Anyway alone; no Reload. Open Anyway remembers the site and loads the page.
    Loading, before the tab's first page has painted: the tab's own ground, private's black or Plain's
    paper, never white (`PageGround`). Later pages: the page before stays until the next one paints.
    **Stop** ends a load without an error page. Stopped before the new page committed: the tab
@@ -1310,7 +1312,7 @@ phone bar the Tabs slot column is the grabber (§3), with the page sheet's Show 
 | Private only (one private page) | ✓ / dim | — / ✓ | Tabs (private gallery: its card) | ✓ | ✓ | gallery (its card) | ≠ rubber-band | ✓ (private) | ✓ | while loading | — |
 | Private + regular | ✓ / dim | — / ✓ | Tabs | ✓ | ✓ | gallery (this list) | within this list | when last in this list | ✓ | while loading | — |
 | Page loading | ✓ / dim | — / ✓ | as above | ✓ | ✓, Stop | as above | as above | as above | ✓ (Stop in the pill) | ✓ | — |
-| Page failed / offline | ✓ / dim | — / ✓ | as above | ✓ | ✓, reduced (§4) | as above | as above | as above | off (Try Again) | — | — |
+| Page failed / offline | ✓ / dim | — / ✓ | as above | ✓ | ✓, reduced (§4) | as above | as above | as above | off (Reload) | — | — |
 | Crashed page | ✓ / dim | — / ✓ | as above | ✓ | ✓, reduced (§4) | as above | as above | as above | off (Reload) | — | — |
 | Reader open | ≠ closes reader | — / dim | as above | ✓ | ✓, reader items (§4) | as above | as above | as above | off | — | — |
 | Find open | bar replaced by the find bar | | | | | off | off | — | as the page (off in reader) | ✓ | — |

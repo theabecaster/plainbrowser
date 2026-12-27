@@ -1,7 +1,7 @@
 import XCTest
 
 /// The lost page on an error page (docs/decisions.md, "The lost page"): a page that could not be
-/// reached has a paper plane to fly while waiting. Only a clean tap starts, Try Again always works,
+/// reached has a paper plane to fly while waiting. Only Play Instead starts, Reload always works,
 /// and the sentence is back when the round is over. Shots for the device matrix: `lost-page-1-start`,
 /// `-2-take-off`, `-3-flying`, `-4-over`.
 @MainActor
@@ -24,21 +24,26 @@ final class LostPageTests: XCTestCase {
         // A reserved name: it is never found, and offline is why.
         field.typeText("http://lost-page.invalid/\n")
         XCTAssertTrue(app.staticTexts[L("You're offline.")].waitFor(timeout: 20))
-        XCTAssertTrue(tryAgain(app).isHittable)
-        XCTAssertTrue(plane(app).waitFor(timeout: 5))
+        XCTAssertTrue(reload(app).isHittable)
+        XCTAssertTrue(play(app).waitFor(timeout: 5))
+        // An unoptimised build draws the world for a second.
+        XCTAssertTrue(app.otherElements["lostPage.world"].waitFor(timeout: 10))
         return app
     }
 
-    private func tryAgain(_ app: XCUIApplication) -> XCUIElement { app.buttons["pageState.button"] }
+    private func reload(_ app: XCUIApplication) -> XCUIElement { app.buttons["pageState.button"] }
+    private func play(_ app: XCUIApplication) -> XCUIElement { app.buttons["pageState.play"] }
     private func plane(_ app: XCUIApplication) -> XCUIElement { app.buttons["lostPage.plane"] }
+
+    /// Gaps passed so far in the run under way; none once it is over and the plane is no button.
+    private func passed(_ app: XCUIApplication) -> Int {
+        let plane = try? plane(app).snapshot()
+        return (plane?.value as? String).flatMap(Int.init) ?? -1
+    }
 
     private func wait(_ what: String, _ timeout: TimeInterval, until condition: @escaping () -> Bool) {
         let met = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in condition() }, object: nil)
         XCTAssertEqual(XCTWaiter().wait(for: [met], timeout: timeout), .completed, "no \(what)")
-    }
-
-    private func tapPage(_ app: XCUIApplication) {
-        point(app, 0.8, 0.3).tap()
     }
 
     /// In the window, not the app: on the Duo's inner screen a point of the app's frame is off the
@@ -48,18 +53,22 @@ final class LostPageTests: XCTestCase {
     }
 
     func testCaptureLostPage() {
-        let app = launch(gaps: 2)
+        let app = launch(gaps: 3)
         shot("lost-page-1-start")
-        tapPage(app)
+        play(app).tap()
         shot("lost-page-2-take-off")
-        wait("a passed gap", 30) { self.plane(app).value as? String == "1" }
+        wait("a passed gap", 30) { self.passed(app) >= 1 }
         shot("lost-page-3-flying")
-        wait("Try Again after the round", 30) { self.tryAgain(app).exists && self.tryAgain(app).isHittable }
+        wait("Reload after the round", 30) { self.reload(app).exists && self.reload(app).isHittable }
+        wait("Play Again", 5) { self.play(app).label == L("Play Again") }
         shot("lost-page-4-over")
-        XCTAssertEqual(plane(app).value as? String, "2")
-        tryAgain(app).tap()
-        // Another failed load is another lost page, with no score yet.
-        wait("a new error page", 10) { self.plane(app).exists && self.plane(app).value as? String != "2" }
+        // Another failed load is another lost page. Just after the loss a tap is still the lost
+        // round's (`FixedChoices.lostPageRestDelay`): it is made again.
+        wait("a new error page", 15) {
+            if self.play(app).exists, self.play(app).label == L("Play Instead") { return true }
+            if self.reload(app).exists, self.reload(app).isHittable { self.reload(app).tap() }
+            return false
+        }
         XCTAssertTrue(app.staticTexts[L("You're offline.")].exists)
     }
 
@@ -67,40 +76,42 @@ final class LostPageTests: XCTestCase {
     /// second run that begins anew.
     func testFilmLostPage() {
         let app = launch(gaps: 4)
-        tapPage(app)
-        wait("the fourth gap", 40) { self.plane(app).value as? String == "4" }
-        wait("Try Again after the round", 30) { self.tryAgain(app).exists && self.tryAgain(app).isHittable }
+        play(app).tap()
+        wait("the third gap", 40) { self.passed(app) >= 3 }
+        wait("Reload after the round", 30) { self.reload(app).exists && self.reload(app).isHittable }
         // Just after the loss a tap is still the lost round's (`FixedChoices.lostPageRestDelay`).
         wait("a second run", 10) {
-            self.tapPage(app)
-            return self.tryAgain(app).waitForNonExistence(timeout: 1)
+            if self.play(app).exists, self.play(app).isHittable { self.play(app).tap() }
+            return self.reload(app).waitForNonExistence(timeout: 1)
         }
-        wait("a passed gap of the second run", 30) { self.plane(app).value as? String == "1" }
+        wait("a passed gap of the second run", 30) { self.passed(app) >= 1 }
     }
 
     /// Private's black paper, plane and all.
     func testCapturePrivateLostPage() {
-        let app = launch(gaps: 1, ["-PlainPrivate"])
+        let app = launch(gaps: 3, ["-PlainPrivate"])
         shot("lost-page-private-1-start")
-        tapPage(app)
-        wait("a passed gap", 30) { self.plane(app).value as? String == "1" }
+        play(app).tap()
+        wait("a passed gap", 30) { self.passed(app) >= 1 }
         shot("lost-page-private-2-flying")
-        wait("Try Again after the round", 30) { self.tryAgain(app).exists && self.tryAgain(app).isHittable }
+        wait("Reload after the round", 30) { self.reload(app).exists && self.reload(app).isHittable }
+        wait("Play Again", 5) { self.play(app).label == L("Play Again") }
         shot("lost-page-private-3-over")
     }
 
-    /// A swipe and a long press leave the page as it is; a tap flies, and nobody tapping any more
-    /// brings Try Again back.
-    func testOnlyATapStartsAndTryAgainComesBack() {
+    /// A tap, a swipe and a long press beside the buttons leave the page as it is; Play Instead flies,
+    /// and nobody tapping any more brings the buttons back.
+    func testOnlyPlayInsteadStartsAndReloadComesBack() {
         let app = launch(gaps: 0)
         let from = point(app, 0.5, 0.3)
+        from.tap()
         from.press(forDuration: 0.05, thenDragTo: point(app, 0.5, 0.55))
-        XCTAssertTrue(tryAgain(app).isHittable, "a swipe started a run")
         from.press(forDuration: 1)
-        XCTAssertTrue(tryAgain(app).isHittable, "a long press started a run")
-        tapPage(app)
-        XCTAssertTrue(tryAgain(app).waitForNonExistence(timeout: 2), "a tap did not start a run")
-        wait("Try Again after the round", 15) { self.tryAgain(app).exists && self.tryAgain(app).isHittable }
+        XCTAssertTrue(reload(app).isHittable, "a touch on the page started a run")
+        play(app).tap()
+        XCTAssertTrue(reload(app).waitForNonExistence(timeout: 2), "Play Instead did not start a run")
+        wait("Reload after the round", 15) { self.reload(app).exists && self.reload(app).isHittable }
+        XCTAssertEqual(play(app).label, L("Play Again"))
     }
 
     /// Every screen, named `<name>-<width>x<height>` when there is more than one (the Duo). On a

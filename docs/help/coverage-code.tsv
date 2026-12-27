@@ -42,7 +42,7 @@ Search	Closed Tab suggestion	(a suggestion row with the closed page's name)	Tap 
 Search	Switch to an open tab	Switch to Tab | Switch to Window	Tap the address bar, type a page already open › Switch to Tab	dev	switch-to-tab	covered	
 Search	Close the search sheet	Close Search	Swipe down on the sheet	dev		none	swipe down as everywhere
 Search	Search engine choice applies	(search goes to engine)	Type words in the address bar	dev	search-engine	covered	
-Search	Did you mean / went to	Did you mean | Try Again	Type a mistyped address › the line under the bar	dev	did-you-mean	covered	Plain silently searches or corrects; no article says why or how to go back
+Search	Did you mean / went to	Did you mean | Reload	Type a mistyped address › the line under the bar	dev	did-you-mean	covered	Plain silently searches or corrects; no article says why or how to go back
 Start screen	Private Tab shortcut	Private Tab	New tab start screen › Private Tab	dev	private-tabs	covered	article gives the Tabs menu and the switcher, not this shortcut
 Start screen	Leave Private shortcut	Leave Private	Private start screen › Leave Private	dev	leave-private	covered	
 Start screen	Reopen Tab shortcut	Reopen Tab	Start screen › Reopen Tab	dev	reopen-tab	covered	shortcut not mentioned
@@ -106,7 +106,7 @@ Page features	Listen: Stop Listening	Stop Listening	Address bar › headphones �
 Page features	Pinch to summarize	(gesture)	Pinch in on a page zoomed all the way out	dev	summarize	covered	
 Page features	Share sheet: Print, Save as PDF	Print | Save as PDF	More › Share › Print or Save as PDF	dev	share	covered	
 Page features	Private tab lock	Unlock with Face ID | Touch ID | Optic ID	Return to Plain with private tabs open	dev	private-tabs	covered	
-Page states	Load error pages	Try Again | Open Settings	A page that fails to load	dev	page-errors	covered	no 'page won't load' article
+Page states	Load error pages	Reload | Play Instead | Open Settings	A page that fails to load	dev	page-errors	covered	no 'page won't load' article
 Page states	Blocked page	(Plain's ad and tracker blocking stopped this page.) | Open Anyway	A page Plain blocked	dev	blocked-page	covered	
 Page states	Certificate warning	Go Back | Visit Anyway	A site with a bad certificate	dev	connection-not-private	covered	
 Page states	Site sign-in prompt	Sign In | Cancel	A site that asks for a name and password	dev		none	the site's own prompt

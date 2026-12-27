@@ -538,7 +538,7 @@ struct PullToRefreshTests {
     }
 }
 
-/// Try Again that fails again: the warning once, when the retried load ends (haptics plan, §4.7).
+/// Reload on an error page that fails again: the warning once, when the retried load ends (haptics plan, §4.7).
 @MainActor
 struct RetryWatchTests {
     let tab = UUID()
@@ -546,7 +546,7 @@ struct RetryWatchTests {
 
     @Test func warnsOnceWhenTheRetriedLoadFailsAgain() {
         var watch = RetryWatch()
-        #expect(watch.update(tab: tab, isLoading: false, isFailed: true, failures: 1, failedAddress: page) == false, "no Try Again yet")
+        #expect(watch.update(tab: tab, isLoading: false, isFailed: true, failures: 1, failedAddress: page) == false, "no Reload yet")
         watch.begin(tab, address: page, failures: 1)
         #expect(watch.update(tab: tab, isLoading: false, isFailed: true, failures: 1, failedAddress: page) == false,
                 "the old failure, before the load starts")

@@ -19,7 +19,7 @@ import Testing
     /// What a send of `entity` would carry, by both ways a send reads it; nil when nothing goes.
     private func sent(_ entity: SyncEntity, _ database: AppDatabase) async throws -> SyncPayload? {
         let single = try await database.syncSnapshot(for: entity, recordName: nil).value
-        let change = SyncChange(revision: 1, entity: entity, changedAt: Date())
+        let change = SyncChange(entity: entity, changedAt: Date(), revision: 1)
         let batched = try #require(try await database.syncOutboxSnapshots(for: [change]).first).value
         func payload(_ value: SyncSnapshot.Value) -> SyncPayload? {
             if case .value(let payload) = value { payload } else { nil }

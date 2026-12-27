@@ -1,3 +1,4 @@
+import notify
 import XCTest
 
 /// Locked private browsing (docs/state-rules.md, "Private lock"): private tabs are covered while
@@ -597,6 +598,90 @@ final class PrivateLockTests: XCTestCase {
         tapUnlock(app)
         XCTAssertTrue(waitForGone(app.otherElements["privateShield"]))
         pause(1.5)
+    }
+
+    /// For a film: the system's own prompt, answered as the Simulator's menu does, then the ink: New Private Tab
+    /// from a page, a link's Open in Private Tab, and the switcher's Private side.
+    func testCaptureTheAskThenTheInk() throws {
+        // Capture only: the pauses pace the shots.
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        executionTimeAllowance = 600
+        try startServer()
+        Self.enrollBiometrics(true)
+        addTeardownBlock { await Self.enrollBiometrics(false) }
+        let app = try launch([
+            "-PlainUITestNoMenuDrag", "-PlainPrivateLock", "system", "-PlainOpen", "http://" + server.address("/opener"),
+        ])
+        // The ink's part of the GPU is made at idle.
+        pause(6)
+        func openLink() {
+            app.webViews.links["Read the long page"].firstMatch.press(forDuration: 1.2)
+            let item = app.buttons["Open in Private Tab"]
+            XCTAssertTrue(item.waitFor(timeout: 8))
+            pause(1)
+            item.tap()
+        }
+        func leave() {
+            app.buttons["more"].firstMatch.tap()
+            let leave = app.buttons["more.leavePrivate"].firstMatch
+            XCTAssertTrue(leave.waitFor(timeout: 8) && leave.waitForStableFrame())
+            leave.tap()
+            pause(4)
+            app.closeSearchSheet()
+            pause(2)
+            // Back on the page the links are on.
+            app.openSwitcher()
+            pause(2)
+            app.scrollViews["tabGallery"].descendants(matching: .any).matching(identifier: "tabCard").firstMatch.tap()
+            pause(3)
+        }
+        func answer(_ name: String) {
+            pause(2)
+            attachEveryScreen("ask-\(name)")
+            // The first ask of an app: may it use Face ID?
+            let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons["Allow"]
+            if allow.exists {
+                allow.tap()
+                pause(2)
+                attachEveryScreen("ask-\(name)-allowed")
+            }
+            XCTAssertFalse(app.otherElements["privateShield"].exists, "no locked screen under the prompt")
+            Self.answerBiometrics()
+            pause(6)
+        }
+        openLink()
+        pause(4)
+        leave()
+        openLink()
+        answer("link")
+        XCTAssertFalse(app.otherElements["privateShield"].exists)
+        leave()
+        app.pickInTabsMenu("menu.newPrivateTab")
+        answer("new-tab")
+        XCTAssertTrue(app.textFields["searchField"].firstMatch.exists, "the field after the prompt")
+        app.closeSearchSheet()
+        pause(2)
+        leave()
+        app.openSwitcher()
+        pause(2)
+        app.buttons["galleryPrivate"].firstMatch.tap()
+        answer("switcher")
+        XCTAssertTrue(app.buttons["galleryPrivate"].isSelected)
+        app.terminate()
+    }
+
+    /// The simulator's own notifications for its Face ID and Touch ID (its Features menu posts them).
+    private static func enrollBiometrics(_ isEnrolled: Bool) {
+        var token: Int32 = 0
+        notify_register_check("com.apple.BiometricKit.enrollmentChanged", &token)
+        notify_set_state(token, isEnrolled ? 1 : 0)
+        notify_post("com.apple.BiometricKit.enrollmentChanged")
+        notify_cancel(token)
+    }
+
+    private static func answerBiometrics() {
+        notify_post("com.apple.BiometricKit_Sim.pearl.match")
+        notify_post("com.apple.BiometricKit_Sim.fingerTouch.match")
     }
 
     /// The two ways private leaves the locked screen without an unlock, for a frame strip

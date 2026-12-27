@@ -16,7 +16,7 @@ public final class DeviceOwner {
 
     #if DEBUG
     /// `-PlainPrivateLock faceID|touchID|opticID|none` (test runs): Plain behaves as on a device
-    /// with that enrolled and a passcode (`noPasscode`: on one without, whatever the simulator says),
+    /// with that enrolled and a passcode (`system`: the device itself asks, in a test run too; `noPasscode`: on one without, whatever the simulator says),
     /// and `-PlainPrivateLockAnswer fail|cancel|unlock` is what
     /// the asks get, in turn, the last one for every later ask (`cancel,unlock`: the first ask is
     /// cancelled, the next one confirms; none given: every ask confirms). The simulator has no
@@ -25,6 +25,7 @@ public final class DeviceOwner {
     private let debugBiometry: PrivateLockBiometry?
     private var debugAnswers: [Outcome]
     private let debugLacksPasscode: Bool
+    private let debugAsksSystem: Bool
     #endif
 
     init(arguments: [String] = ProcessInfo.processInfo.arguments) {
@@ -33,6 +34,7 @@ public final class DeviceOwner {
             arguments.firstIndex(of: flag).flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil }
         }
         debugLacksPasscode = value(after: "-PlainPrivateLock") == "noPasscode"
+        debugAsksSystem = value(after: "-PlainPrivateLock") == "system"
         debugBiometry = value(after: "-PlainPrivateLock").flatMap(PrivateLockBiometry.init(rawValue:))
         debugAnswers = (value(after: "-PlainPrivateLockAnswer") ?? "").split(separator: ",").map { answer in
             switch answer {
@@ -44,6 +46,13 @@ public final class DeviceOwner {
         #endif
     }
 
+    private var isTestRun: Bool {
+        #if DEBUG
+        if debugAsksSystem { return false }
+        #endif
+        return TestIsolation.isActive
+    }
+
     /// Whether the device can ask at all (a passcode is set), and what it asks with. Read when it
     /// matters (Face ID can be turned off for Plain at any time).
     public func availability() -> (canAsk: Bool, biometry: PrivateLockBiometry) {
@@ -52,7 +61,7 @@ public final class DeviceOwner {
         if debugLacksPasscode { return (false, .none) }
         #endif
         // A test run never asks for the owner's face or passcode: only `-PlainPrivateLock` asks.
-        if TestIsolation.isActive { return (false, .none) }
+        if isTestRun { return (false, .none) }
         let context = LAContext()
         guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) else { return (false, .none) }
         // Enrolled and usable now; else the passcode asks.
@@ -73,7 +82,7 @@ public final class DeviceOwner {
         if debugBiometry != nil { return false }
         if debugLacksPasscode { return true }
         #endif
-        if TestIsolation.isActive { return true }
+        if isTestRun { return true }
         var error: NSError?
         guard !LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else { return false }
         return error?.domain == LAErrorDomain && error?.code == LAError.Code.passcodeNotSet.rawValue

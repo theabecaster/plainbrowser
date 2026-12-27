@@ -525,8 +525,7 @@ public enum FixedChoices {
     /// 2026-12-02): without it Plain could not be chosen as the default, so the prompts would have
     /// pointed at a choice that was not there.
     public static let defaultBrowserPromptsEnabled = true
-    /// How old the system's "not the default" gets before Plain asks again while an ask can still
-    /// show ("is the default" has its own wait, `defaultBrowserProofLasts`): 30 days. Someone who
+    /// How old the system's "not the default" gets before Plain asks again ("is the default" has its own wait, `defaultBrowserProofLasts`): 30 days. Someone who
     /// picked Plain in Settings on their own, not through an ask, stops seeing them within a month
     /// (sooner when a link from another app opens Plain). The budget below keeps this from
     /// spending the system's answers.
@@ -539,7 +538,8 @@ public enum FixedChoices {
     /// How long "Plain is the default" is believed with no new proof before the system is asked: 5
     /// days. Every web link from another app is a new proof, so someone whose links open in Plain is
     /// hardly ever asked about; five days without one is longer than a quiet weekend, and soon
-    /// enough to notice another browser within the week.
+    /// enough to notice another browser within the week. The system refuses: from then on Plain no
+    /// longer claims to know, and the offers show.
     public static let defaultBrowserProofLasts: TimeInterval = 5 * 24 * 60 * 60
     /// The system said "still the default" after such a silence: few links are normal for this
     /// person, so from then on the silence has to last 30 days.
@@ -548,9 +548,6 @@ public enum FixedChoices {
     /// for the return from Settings. The first check may use the last answer: a switch nobody
     /// notices offers nothing, and then there is no return to keep an answer for.
     public static let defaultBrowserQuietAnswers = 3
-    /// Someone who had Plain as the default and picked another browser gets the later asks afresh
-    /// at most twice, ever. Once can be a mistake or a trial; after the second they know the way.
-    public static let defaultBrowserSwitchRounds = 2
     /// The intro's default page asks the system after at most 2 trips to Settings. With the ask
     /// after the splash that is three of the year's four answers, so one is left for later. A third
     /// trip still opens Settings; its return only offers the way on.
@@ -566,12 +563,16 @@ public enum FixedChoices {
     /// later ask's trip past them opens Settings and asks nothing.
     public static let defaultBrowserYearlyAnswers = 4
     /// The first later ask waits for the calendar day after the intro ended: never twice on the
-    /// day someone met Plain, and soon enough that they still remember why it matters.
+    /// day someone met Plain, and soon enough that they still remember why it matters. The same after
+    /// an update intro with the default-browser page.
     public static let defaultBrowserFirstAskDays = 1
-    /// The second and last waits 14 calendar days after the first ended: Chrome spaces its own at
-    /// least that far apart (docs/decisions.md, "Two later asks for the default browser"), and two
-    /// weeks of browsing is a new reason to say yes.
-    public static let defaultBrowserLastAskDays = 14
+    /// The second waits 14 calendar days after the first ended: Chrome spaces its own at least that
+    /// far apart (docs/decisions.md, "Two later asks for the default browser"), and two weeks of
+    /// browsing is a new reason to say yes.
+    public static let defaultBrowserSecondAskDays = 14
+    /// Every later one waits 30 calendar days: it is a reminder, so it never stops while Plain is not
+    /// the default (owner, 2026-12-26), and once a month in an empty field is easy to pass over.
+    public static let defaultBrowserAskEveryDays = 30
     /// An ask nobody answers ends after 3 different days on screen: seen, and passed over.
     public static let defaultBrowserAskDaysSeen = 3
     /// A day counts once the ask has been in sight for a second, so one that flashes by on the way

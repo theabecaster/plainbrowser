@@ -47,12 +47,6 @@ public nonisolated enum UpdateIntroGate {
     private static func seen(_ defaults: UserDefaults) -> [String: Int] {
         (defaults.dictionary(forKey: seenKey) as? [String: Int]) ?? [:]
     }
-
-    /// An update intro showed in this process (`DefaultBrowserPrompts.laterAsk` stays away, as
-    /// after onboarding).
-    public static var shownThisLaunch: Bool { shown.withLock { $0 } }
-    static func markShownThisLaunch() { shown.withLock { $0 = true } }
-    private static let shown = OSAllocatedUnfairLock(initialState: false)
 }
 
 /// What the launch arguments do to the update intro (update-intro.md §2.5). First match wins:

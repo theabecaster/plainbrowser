@@ -20324,7 +20324,9 @@ default browser, then the account.
 ## Two later asks for the default browser (2026-12-21)
 
 The owner asked for the default-browser ask to be "a little bit more annoying", streamlined and
-elegant, in 1.0. After the intro's page, Plain now asks at most twice more.
+elegant, in 1.0. After the intro's page, Plain now asks at most twice more. (Since 2026-12-26 it is a
+reminder that comes back, in every profile: "The default-browser reminder really shows" has the rules for
+when and where; the row, its motion and its trip are still as here.)
 
 - **How far "no nags" is loosened.** Before: one start-screen card, which its X ended for good. Now
   one X ends one ask, and there are two. Still never: an alert, sheet, badge or notification,
@@ -21858,7 +21860,8 @@ landed or the corner began to fold.
 The owner had Plain as the default, picked Safari to test the reminder, and Plain never reminded them.
 "Is the default" ended the asks for good and Plain stopped asking the system, so it never learned of
 the switch, and Settings' row stayed hidden too. This replaces "retires the card for good" in "No
-default-browser offer when Plain is the default".
+default-browser offer when Plain is the default". What the asks do since: "The default-browser reminder
+really shows", below.
 
 - **A proof has a date.** Every web link from another app renews it, for free. After 5 days with no
   proof, the next launch or return asks the system (`FixedChoices.defaultBrowserProofLasts`): longer
@@ -21867,24 +21870,59 @@ default-browser offer when Plain is the default".
   the next check waits for 30 days of silence. A link renews the date but does not undo the back-off,
   or one link a week would spend the year's four answers in a month.
 - **The answers.** The first check may use the last of the four; later ones leave one for the return
-  from Settings. Rejected: always leaving one. The intro alone can use three, and those people would
-  not be noticed for a year; a switch nobody notices has no return to keep an answer for. The cost:
-  someone whose first check found nothing, after an intro that used two, is not checked again until
-  the intro's answers are a year old.
-- **"Not the default" after "is the default" starts the two later asks over,** from the next calendar
-  day, with their usual spacing, days and endings. Settings' row is back at once. A refused or failed
-  read shows nothing and changes nothing.
-- **At most two such rounds, ever** (`defaultBrowserSwitchRounds`). Once can be a trial. After that
-  only Settings' row comes back. Rejected: a count per year, which never ends.
+  from Settings. Rejected: always leaving one. The intro alone can use three.
 - **Never a fifth question.** Settings' own row used to ask the system on the return whatever was
   left; now no path does past four. Its row stays until a link or a later answer proves Plain.
-- **Never an offer for what was already done.** With no answer left, a trip to Settings ends both
-  asks, because Plain can't learn what was picked there. A trip whose answer the system refused
-  holds the last ask until the system answers.
 - **A link leaves the system's retry date alone,** and does not count as one of its answers. Both
   were harmless while Plain never asked again.
-- **Phones already stuck recover by themselves.** They hold "is the default" and an old date, so the
-  first launch or return on the new build asks. Asks that ended with "not the default" stay ended.
+
+## The default-browser reminder really shows (2026-12-26, default-shown)
+
+The owner kept Safari as the default for days to see the reminder and never saw it. Every condition
+between "Safari is the default" and a visible ask, and whether a person could be stuck behind it:
+
+| Condition | Stuck before | Now |
+|---|---|---|
+| The build can be the default (not Plain Dev) | For good, on purpose | The same |
+| The start screen names no profile | For good, with a second profile | The row shows in every regular profile; the card gives way to the name |
+| Asks that ended | For good, after two closes or 3 days in sight each | 14 days after the first, then every 30 |
+| Plain believes it is the default, and the system refuses or its four answers are spent | Up to a year | 5 days after the last proof (30 once the system said "still the default") |
+| The system never answered, and refuses | Up to a year | 5 days after the intro |
+| A trip to Settings whose answer the system refused | Up to a year | 5 days |
+| The last ask, only beside a copied link | Nearly for good | Gone |
+| The setup update intro still owed | As long as every launch is offline or from a link | Gone |
+| Not in a launch that showed an update intro | As long as iOS keeps the process, days | Gone |
+| Not on the day an intro made the same offer | One day | The same |
+| Not on the day the switch was noticed | One day | Gone: 5 days of silence came before it |
+| The field is empty, over an empty regular tab | Someone who only taps the address of a page | Also the empty field Plain opens by itself after hours away |
+| The launch's field opens before its tab is in | That opening, when the splash goes first or there is none | Gone: decided for the launch's own search before anyone can touch it |
+| The answer comes in after the field opened | Until the next opening | The same: nothing arrives under a finger |
+| A link from another app came within 5 days | 5 days after a switch | The same: it proves Plain is the default |
+
+- **A reminder, not a two-time offer.** This replaces the counts, dates and copied-link rule of "Two later
+  asks for the default browser", and the "at most two rounds" of "Noticing that another browser was picked".
+  While Plain is not the default an ask comes back: from the day after the intro, 14 days after the first
+  ended, then every 30 (`FixedChoices.defaultBrowserSecondAskDays`, `defaultBrowserAskEveryDays`). Closing it
+  ends it for that wait. All asks are alike now, so each has the row and the start screen's card. Still
+  never: an alert, sheet, badge or notification, a private tab, or while Plain is the default.
+- **Silence is not proof.** The system answers four times a year and may refuse for months. When a check
+  is owed and can't be had, Plain stops claiming to know (`DefaultBrowserStatus.standing`): the ask shows,
+  once per wait, and Settings has its row. The words offer to open the setting and claim nothing, so they
+  are true for someone who already chose Plain. A link from another app ends it. A refusal stands until a
+  real answer or a link, past its retry date too, or the ask would leave just as Plain opens. With no
+  refusal and an answer left, the system's answer decides.
+- **The fresh search counts as an empty field** (lead). After hours away Plain opens the field by itself
+  over the last page; the sheet is what the person looks at, and nobody was reading the page. "Never over
+  a page" holds for the field a person opens from a page, and for anything laid on the page itself.
+- **Being the default starts the waits over,** so another browser picked later is asked about as soon as
+  it is noticed. A person whose links are rare, and whom the system no longer answers about, keeps the
+  waits of an ask they closed: a link does not bring it back sooner.
+- **Phones already stuck start afresh, once.** The first run of this build drops what older builds kept
+  about their asks, a refused trip, and the 30-day back-off. A phone that is proved the default shows nothing.
+- **It says why.** The system log has one line at launch and whenever it changes (category
+  `default-browser`): the one reason the ask shows or not, the place, and the kept states as counts and whole days.
+  A sysdiagnose from a TestFlight build has it. No address and no name.
+- **Which of these held the owner's phone back is not known:** the log line did not exist yet.
 
 ## A narrow iPad window with the iPad on its side (2026-12-25, narrow-ipad)
 

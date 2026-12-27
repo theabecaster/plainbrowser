@@ -178,7 +178,10 @@ final class DefaultAskTests: XCTestCase {
 private extension XCUIApplication {
     /// New Profile from the switcher, named Work, and its New Tab.
     func makeWorkProfile() {
+        // On a wide screen the first tap outside an open field only closes it.
+        closeSearchSheet()
         openSwitcher()
+        XCTAssertTrue(buttons["galleryMenu"].waitFor(timeout: 5))
         buttons["galleryMenu"].tap()
         let item = buttons.matching(NSPredicate(format: "label BEGINSWITH %@", L("New Profile"))).firstMatch
         XCTAssertTrue(item.waitFor(timeout: 3))

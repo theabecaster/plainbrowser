@@ -1227,3 +1227,29 @@ told that no hardware keyboard is there (a throwaway argument):
 
 - About 30 ms, in both groups and on both days' builds, and absent when the system starts the app. The two groups make
   the gate's verdict "inconclusive": read it beside starts by the system.
+
+### The comparison with perf-baseline
+
+`scripts/perf-ab.sh perf-baseline 0063efbd8` in parts on test Mac 1, iPhone Duo simulator, both builds in turn inside
+each part. It holds the speed pass's part one, not the log fix. Medians:
+
+| Metric | perf-baseline | dev | Difference (95% interval) | Margin | Rounds | Verdict |
+|---|---|---|---|---|---|---|
+| Launch to first frame, ms | 441.7 | 464.9 | +34.8 (-18.3 to +87.8) | 22.1 | 8 | inconclusive |
+| Launch to search field, ms | 252.9 | 257.8 | +4.9 (-1.3 to +11.2) | 12.6 | 4 | same |
+| Launch with a last tab, ms | 357.5 | 359.8 | +4.8 (-12.2 to +21.7) | 17.9 | 6 | inconclusive |
+| Link tap to first paint, ms | 66.0 | 67.0 | +0.3 (-6.8 to +7.5) | 8.3 | 3 | same |
+| Address tap to keyboard at rest, ms | 452.5 | 468.9 | +16.2 (+11.6 to +20.9) | 22.6 | 4 | same, a known cost |
+| New Tab to keyboard at rest, ms | 456.4 | 469.6 | +13.3 (+5.1 to +21.4) | 22.8 | 3 | same, a known cost |
+| Switcher opens, ms | 300.0 | 300.0 | 0.0 (-0.4 to +0.5) | 15.0 | 3 | same |
+| Bar swipe settles, ms | 297.0 | 300.0 | +4.0 (-9.6 to +17.7) | 14.8 | 4 | inconclusive |
+| Keystroke to suggestions, ms | 1.4 | 1.4 | -0.1 (-0.1 to 0.0) | 8.3 | 3 | same |
+| Switcher card tap to page, ms | 303.3 | 288.8 | -8.9 (-17.5 to -0.3) | 15.2 | 6 | inconclusive: same or faster |
+| Memory, ten tabs, MB | 59.8 | 63.8 | +3.9 (+1.7 to +6.1) | 3.0 | 3 | worse |
+| Tab close; switcher card close | none | | | | 0 | not compared: the baseline fails both tests |
+
+- **Address tap and New Tab are slower**, inside the margin: both intervals lie above zero. The causes are above.
+- **Memory** was +7.2 MB before the pass. +3.9 is inside the +4.2 MB the owner accepted, but the interval, up to +6.1,
+  does not prove it.
+- **Inconclusive is not "same".** The card tap's interval lies below zero: it is not slower. Last tab and swipe were stopped at 6 and 4 rounds to keep the jobs short. They and
+  launch run again with a fixed number of rounds on the release branch.

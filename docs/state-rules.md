@@ -1562,7 +1562,8 @@ Each row names its signpost (`Signposts+MessagesUI.swift`).
 | Control | Shows when | Signpost |
 |---|---|---|
 | Messages button (the bar's) | See "Every bar control". A tap: the Passport signed out, else Messages (the pane on wide screens); while Messages is on screen, back to the page. The page sheet's chip, the pill's glyph and the start screen's shortcut are gone (2026-12-07) | `messages.entry` ("bar"), then `messages.open` |
-| A link or card in a thread beside the page (the pane) | Opens in a new tab in the page. With the pane wider than Narrow or at the whole width, the pane steps down to Narrow on the divider's spring (the user's resize is the undo); already Narrow (or a split's one rest), the page comes out from under the pane: 28 pt and from 60 % opacity, `Motion.surfaceArrive` (Reduce Motion: the fade alone). Owner, 2026-12-07: "if I'm full screen chat I don't even realize it went" | `messages.linkBeside` ("narrowed", "arrival") |
+| A link in a thread (its text, its card when it is no post, the gallery, a held notice), or a tracking number | An app that claims it opens, and Plain stays as it was. Else one new tab after the one on screen, shown, and Messages goes away, over the page and beside it (owner, 2026-12-26: "should open a new tab with that link and dismiss messages"). Opened again, Messages is on the same chat, place and draft. A second tap while iOS is asked does nothing | `appLink.check` |
+| A post's card in a thread beside the page (the pane) | Opens in the post viewer beside the chat (below). With the pane wider than Narrow or at the whole width, the pane steps down to Narrow on the divider's spring (the user's resize is the undo); already Narrow (or a split's one rest), the page comes out from under the pane: 28 pt and from 60 % opacity, `Motion.surfaceArrive` (Reduce Motion: the fade alone). Owner, 2026-12-07: "if I'm full screen chat I don't even realize it went" | `messages.linkBeside` ("narrowed", "arrival") |
 | Messages section (side pane, fourth segment) | The side pane can show and the app has Messages | `messages.open` |
 | Send in Plain (page sheet chip "Send", beside Favorite and Read Later; a row until 2026-12-09) | A regular page that can be shared, not private, with at least one conversation. The sheet: the page's card, a search field, then the people grid of the share sheet above (the same faces and rules, most recent first, a pinned chat not moved up; at its own larger size, 64 pt, three to a phone's row: `ShareGrid`, where the extension's card uses `ShareGrid.Card`); "Add a message" and Send rise from the bottom once someone is picked. Opens at 72% of the screen's height (full at the accessibility sizes). No row of other actions under the grid: Copy Link and Share sit beside Send in Plain wherever it opens | `messages.sendPage`, `messages.sendPage.sent`, `messages.share.pick`, `messages.share.search` |
 | Done (list) | Full screen only; the pane has its own close | `messages.close` |
@@ -1630,9 +1631,10 @@ Each row names its signpost (`Signposts+MessagesUI.swift`).
 
 ### The post viewer (post-viewer lane, 2026-12-07)
 
-A card's tap opens its post in a viewer over the chat, not in a new tab (owner, 2026-12-07;
-`docs/research/post-viewing.md`, `docs/decisions.md` "The post viewer"). Instagram, TikTok and X
-show in the post frame inside it (below); YouTube and every other address as the page itself.
+A post card's tap opens its post in a viewer over the chat, not in a new tab (owner, 2026-12-07;
+`docs/research/post-viewing.md`, `docs/decisions.md` "The post viewer"). Only what Post View can
+show opens here, in the post frame (below); every other card is an ordinary link and opens a tab
+(owner, 2026-12-26).
 Code: `BrowserCore/PostViewer/`, `ShellUI/Messages/PostViewerView.swift`,
 `BrowserViewController+PostViewer.swift`. Signposts: `Signposts+PostViewer.swift`.
 
@@ -1640,7 +1642,7 @@ Code: `BrowserCore/PostViewer/`, `ShellUI/Messages/PostViewerView.swift`,
 |---|---|---|
 | The viewer, over all of Messages | A card was tapped on Messages' full-screen surface. It zooms from the card's picture; the bar stays away (Messages has none) | Messages is in the side pane |
 | The viewer, in the page area beside the chat | A card was tapped with Messages in the side pane (inner screen, iPad), or the window widened with a post open over the chat. A fade; the chat stays. Another card replaces the post shown. It sits under the top bar, which stays in reach, and under the pane and its divider (Full Width covers it as it covers the page); not modal for VoiceOver | Another tab or the switcher is shown from the bar, or a page arrives from outside: the viewer closes. Messages leaves the pane (another section, the pane closes): it fades away with it, as Done takes it on a phone |
-| Close (header), a swipe down on the header | Always. The viewer shrinks into its card (fades when the card is gone, or beside the pane). Its page pauses and is kept one minute | |
+| Close (header), a swipe down on the header | Always. The viewer shrinks into its card (fades when the card is gone, or beside the pane). Its page pauses and is kept one minute, and shows again only if it is still on the post | |
 | Back (header) | The viewer's page went on from the post: a link followed, or "Open in <platform>" loaded the full site (Back then shows the post frame again) | The post's own first page |
 | The page's title over its host | A page. Over a post frame only the host: the frame's header names who posted | |
 | The load's progress, along the header's edge | The page is loading | |

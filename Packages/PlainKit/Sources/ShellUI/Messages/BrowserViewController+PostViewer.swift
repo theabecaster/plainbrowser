@@ -35,7 +35,7 @@ final class PostViewerShellState: Observable {
     /// The page on screen.
     var tab: Tab?
     var post: MessagesPost?
-    var content: PostViewerContent?
+    var content: FramedPost?
     var placement = PostViewerPlacement.overMessages {
         didSet { if placement != oldValue { onCoverChange() } }
     }
@@ -99,12 +99,12 @@ extension BrowserViewController {
     /// A card was tapped: its post opens in the viewer, over the chat. From Messages'
     /// full-screen surface the viewer grows out of the card (the switcher's card-to-page zoom);
     /// with Messages in the side pane it takes the page area beside the chat, in a fade.
-    /// - Returns: false when the card's address is not one the viewer loads.
+    /// - Returns: false when the card is not a post Post View shows (an ordinary link: a tab).
     @discardableResult
     func openPostViewer(
         _ post: MessagesPost, from controller: MessagesViewController, cause: PaneCause
     ) -> Bool {
-        guard let content = PostViewerContent(post.card) else { return false }
+        guard let content = FramedPost(post.card) else { return false }
         let state = messagesUI
         let viewer = viewerUI
         _ = finishAutomaticPostViewerCloseIfNeeded()
@@ -130,10 +130,12 @@ extension BrowserViewController {
         case .reuseWarm:
             viewer.warmExpiry?.cancel()
             viewer.warmExpiry = nil
-            if let warm = viewer.warmTab {
+            if let warm = viewer.warmTab, warm.showsPostFrame, warm.postFrame?.post == content {
                 tab = warm
                 reused = true
             } else {
+                // The person had gone on from the post to another page: the card shows its post.
+                releasePostViewerPage(viewer.warmTab)
                 tab = session.tabs.makeDetachedTab()
             }
             viewer.warmTab = nil
@@ -185,19 +187,15 @@ extension BrowserViewController {
         let picture = controller.postPicture(for: post.message)
         let pageSize = viewerView.pageContainer.bounds.size
         func makeCover() -> UIView {
-            switch content {
-            case .frame(let framed): PostFrameView.standIn(for: framed, picture: picture, size: pageSize, top: 0)
-            case .page: PostViewerView.pictureCover(picture, size: pageSize)
-            }
+            PostFrameView.standIn(for: content, picture: picture, size: pageSize, top: 0)
         }
         if !reused {
-            if case .frame(let framed) = content { session.pool.framePost(framed, in: tab) }
+            session.pool.framePost(content, in: tab)
             viewerView.setCover(makeCover())
         } else {
             viewerView.setCover(nil)
         }
         session.pool.attach(tab, to: viewerView.pageContainer)
-        if case .page(let url) = content, !reused, tab.url == nil { tab.load(url) }
         viewerView.keepCoverOnTop()
         watchPostViewerPage(tab, reused: reused)
 

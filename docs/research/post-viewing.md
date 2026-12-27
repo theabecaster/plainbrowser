@@ -147,6 +147,9 @@ disponible" block and no body. Both answer 200.
 
 ## Bottom line (the post viewer, 2026-12-07)
 
+Since 2026-12-26 the viewer shows posts only; a card with any other link opens a new tab
+(`docs/decisions.md`, "A chat's link opens one new tab").
+
 - **A card's tap opens the post in a viewer over the chat.** No tab is made. Close, or a swipe
   down, puts it back in its card.
 - **"Open as Tab" makes the same page a tab, with no reload.** A playing video keeps playing.

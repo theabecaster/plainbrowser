@@ -9,8 +9,8 @@ extension FixedChoices {
     /// The red dot on the pill's glyph and on More: the size of the system's indicator badge on a
     /// bar button (`UIBarButtonItem.Badge.indicator()`), so it reads as the iOS dot it is.
     public static let messagesDotDiameter = 8.0
-    /// A link opened from a thread while the side pane is wider than Narrow (or has the whole
-    /// width): the pane steps down to Narrow, so the page that just opened is plainly in sight
+    /// A post opened from a thread while the side pane is wider than Narrow (or has the whole
+    /// width): the pane steps down to Narrow, so the post that just opened is plainly in sight
     /// (owner, 2026-12-07: "if I'm full screen chat I don't even realize it went"). The user's
     /// own resize is the undo.
     public static let messagesLinkNarrowsPane = true

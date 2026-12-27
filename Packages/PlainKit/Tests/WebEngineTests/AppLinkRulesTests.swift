@@ -7,7 +7,7 @@ import Testing
 /// `swift test` too.
 @Suite struct AppLinkRulesTests {
     private func url(_ string: String) -> URL { URL(string: string)! }
-    private let chat = LinkSource.chat(conversation: "c", message: "m")
+    private let chat = LinkSource.chat
 
     // MARK: Schemes
 

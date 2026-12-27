@@ -262,7 +262,8 @@ control The share sheet | A failed pick's line = share-from-apps
 control The share sheet | A sign-out during Send = share-from-apps
 control The share sheet | "Couldn't save this. Try again." = share-from-apps
 control Messages: the interface | Messages button = messages
-control Messages: the interface | A link or card in a thread beside the page - wide-screen layout detail (iPad); the articles name the controls a person uses
+control Messages: the interface | A link in a thread, or a tracking number - wide-screen layout detail (iPad); the articles name the controls a person uses
+control Messages: the interface | A post's card in a thread beside the page - wide-screen layout detail (iPad); the articles name the controls a person uses
 control Messages: the interface | Messages section - wide-screen layout detail (iPad); the articles name the controls a person uses
 control Messages: the interface | Send in Plain = send-page
 control Messages: the interface | Done - a chat works as in any messaging app; no question of its own

@@ -186,7 +186,7 @@ final class MessagesShellState: Observable {
     /// Messages is passing under the finger. Gone once it rests. Done stays in reach through it,
     /// so the arrival can be turned around from Messages itself (the bar is under the surface).
     let surfaceShield = MessagesSurfaceShield()
-    /// The card-to-tab zoom running now.
+    /// The zoom between a card and its post running now.
     var zoom: TabGalleryTransition? {
         didSet { if zoom == nil, oldValue != nil { onZoomEnd() } }
     }
@@ -195,8 +195,6 @@ final class MessagesShellState: Observable {
     var zoomSource: MessagesZoomSource?
     /// Side-pane ticket captured when the running zoom started, used to gate its ending.
     var zoomTicket: IntentGate.Ticket?
-    /// Signpost door carried into `messagesOpenEnded` from a late card offer.
-    var zoomDoor: StaticString?
     /// Bumped when a zoom is replaced, so a late end is ignored.
     var zoomGeneration = 0
     /// The generation of the last zoom Back runs into a chat's card (`messagesBeginBack`): that
@@ -208,8 +206,8 @@ final class MessagesShellState: Observable {
     var pageAskedDuringBack: (ask: PageAsk, animated: Bool, ticket: IntentGate.Ticket)?
     /// The zoom running now is Back's, into a chat's card.
     var isZoomingBack: Bool { zoom != nil && backZoomGeneration == zoomGeneration }
-    /// A card's link is with iOS, which may hand it to its app (`messagesOpenPost`): a second
-    /// tap meanwhile does nothing.
+    /// A chat's link or card is with iOS, which may hand it to its app (`messagesOpenLink`,
+    /// `messagesOpenPost`): a second tap meanwhile does nothing.
     var isOfferingCardToApp = false
     var openInterval: OSSignpostIntervalState?
     /// Messages was connected to this window (`startMessagesIfNeeded`), once.
@@ -479,9 +477,11 @@ extension BrowserViewController {
         controller.onDone = { [weak self] in self?.hideMessagesSurface(animated: true, cause: .user) }
         // Plain Team's cards open their places in this window (`+HelpPlaces`).
         controller.helpPlaces = self
+        // Only while Messages is open: a second quick tap lands on it as it leaves for the first
+        // one's tab, and is the same tap.
         controller.onOpenPost = { [weak self, weak controller] post in
-            guard let controller else { return }
-            self?.messagesOpenPost(post, from: controller, cause: .user)
+            guard let self, let controller, self.isMessagesOpen else { return }
+            self.messagesOpenPost(post, from: controller, cause: .user)
         }
         controller.onCoveredAgain = { [weak self] conversation, messages in
             // A hidden message's post goes with its visit (docs/state-rules.md, "Messages:
@@ -489,7 +489,10 @@ extension BrowserViewController {
             guard let self, let post = self.messagesUI.viewer.post, post.conversation == conversation, messages.contains(post.message) else { return }
             self.dismissPostViewer()
         }
-        controller.onOpenLink = { [weak self] url in self?.messagesOpenLink(url, cause: .user) }
+        controller.onOpenLink = { [weak self] url in
+            guard let self, self.isMessagesOpen else { return }
+            self.messagesOpenLink(url, cause: .user)
+        }
         controller.packages = sheets.packages()
         controller.onShowPackage = { [weak self] key in self?.showPackage(key: key, from: "messages") }
         controller.takeLateOpener = { [weak self, weak controller] in
@@ -1181,24 +1184,21 @@ extension BrowserViewController {
         if let conversation { messages.open(conversation, animated: false) } else { messages.showList(animated: false) }
     }
 
-    /// A link or a post's card tapped in a held notice's chat: as from the chat in Messages.
-    func openInAppNoticeLink(_ url: URL) {
-        // The chat was held over the switcher: the page shows, not the cards over it.
-        if isShowingGallery { dismissGalleryFading() }
-        messagesOpenLink(url, cause: .user)
-    }
-
-    /// A link in a message: a new tab over Messages' place. On a phone Messages steps aside for
-    /// it; beside the page (the pane) it stays, and gives the page its room
-    /// (`givePageItsRoom(for: .chat, cause:)`).
-    private func messagesOpenLink(_ url: URL, cause: PaneCause) {
+    /// The one way an ordinary link leaves Messages: a link in a message's text, its card, the
+    /// chat's gallery, a held notice's chat. The app that claims it first, else one new tab that
+    /// loads it, on screen (`openLink(_:from:)`); Messages makes way (`givePageItsRoom`).
+    /// - Parameter isWanted: asked once iOS has answered: a card unsent or hidden meanwhile
+    ///   opens nothing.
+    func messagesOpenLink(_ url: URL, cause: PaneCause, isWanted: @escaping () -> Bool = { true }) {
         if messagesOpenSiteComment(url, cause: cause) { return }
-        givePageItsRoom(for: .chat, cause: cause)
-        // Loading before it shows, as a link from another app does: a tab that only carries its
-        // address was left blank under the leaving surface (UI test, 2026-12-09).
-        let tab = session.tabs.newTab(url: url)
-        tab.load(url)
-        show(tab)
+        // A second tap while iOS is asked is the same tap: one tab.
+        guard !messagesUI.isOfferingCardToApp else { return }
+        messagesUI.isOfferingCardToApp = true
+        let late: PaneCause = cause.isUser ? .late(sidePaneUI.ticket(), door: "messages.link") : cause
+        Task {
+            await openLink(url, from: .chat, cause: late, isWanted: isWanted)
+            messagesUI.isOfferingCardToApp = false
+        }
     }
 
     // MARK: Launch
@@ -1272,14 +1272,12 @@ extension BrowserViewController {
         FramedPost(card)?.url ?? card.url
     }
 
-    /// A card was tapped: its post opens in a new tab. From the full-screen surface the tab grows
-    /// out of the card (the switcher's card-to-tab zoom) and the bar comes in over the end of it;
-    /// from the side pane the post opens in the page beside the conversation.
+    /// A card was tapped: a post opens in the post viewer over the chat (Post View); any other
+    /// link opens in a new tab, as the same link in a message's text does (owner, 2026-12-26).
     func messagesOpenPost(_ post: MessagesPost, from controller: MessagesViewController, cause: PaneCause) {
         let state = messagesUI
         guard state.zoom == nil, !isShowingGallery, !state.isOfferingCardToApp else { return }
         if presentedViewController != nil { return }
-        let url = Self.postAddress(for: post.card)
         // A mention card opens its kept page (comment mentions, design §3, "The card in the chat").
         if let mention = messagesMentionCard(post), siteCommentsHooks.messages != nil {
             let signpost = CommentMentionSignpost(source: "card")
@@ -1289,15 +1287,14 @@ extension BrowserViewController {
             openSiteComments(host: mention.host, comment: mention.comment, mention: (mention.page, signpost))
             return
         }
-        if messagesOpenSiteComment(url, cause: cause) { return }
+        guard FramedPost(post.card) != nil else {
+            return messagesOpenLink(post.card.url, cause: cause) { [weak controller] in controller?.postStillOpenable(post) == true }
+        }
         // iOS first: the app that claims the link opens it, as a link tapped anywhere would
         // (owner, 2026-12-08: "if a link opens to an app go to the app"). Only a universal link
         // opens, with nothing on screen when no app claims it (4 to 161 ms, app-links §3); then
         // the post opens in Plain.
         let original = post.card.url
-        guard let scheme = original.scheme?.lowercased(), scheme == "https" || scheme == "http" else {
-            return messagesOpenPostInPlain(post, from: controller, cause: cause)
-        }
         state.isOfferingCardToApp = true
         #if DEBUG
         state.debugOfferStarts += 1
@@ -1347,162 +1344,13 @@ extension BrowserViewController {
     }
     #endif
 
-    /// A card's post opens in Plain: no app took its link.
+    /// A card's post opens in Plain: no app took its link. In the viewer over the chat, never in
+    /// a new tab (owner, 2026-12-07; docs/research/post-viewing.md).
     private func messagesOpenPostInPlain(
         _ post: MessagesPost, from controller: MessagesViewController, cause: PaneCause
     ) {
-        let state = messagesUI
-        guard state.zoom == nil, !isShowingGallery, presentedViewController == nil else { return }
-        let url = Self.postAddress(for: post.card)
-        // The post opens in the viewer over the chat, never in a new tab (owner, 2026-12-07;
-        // docs/research/post-viewing.md). What follows is the post tab this replaced: kept for an
-        // address the viewer does not load.
-        if openPostViewer(post, from: controller, cause: cause) { return }
-        guard controller === state.surface, isMessagesSurfaceOpen else {
-            // Beside the page: the conversation stays where it is.
-            Signposts.signposter.emitEvent(Signposts.messagesOpenPost, "pane")
-            let beside = isMessagesInPane
-            let openContent = {
-                let tab = self.session.tabs.newTab(url: url)
-                self.openPost(post.card, in: tab)
-                // Loading before it shows, unless a post frame is its page: one that only carries its
-                // address stays blank.
-                if !tab.showsPostFrame { tab.load(url) }
-                self.show(tab)
-            }
-            switch cause {
-            case .user:
-                openContent()
-                if beside { givePageItsRoom(for: .chat, cause: .user) }
-            case .late(let ticket, let door):
-                sidePaneUI.finish(LateWork(ticket: ticket), door: door, content: openContent, pane: {
-                    if beside { self.givePageItsRoom(for: .chat, cause: .late(ticket, door: door)) }
-                })
-            }
-            return
-        }
-        let interval = Signposts.signposter.beginInterval(Signposts.messagesOpenPost)
-        let firstFrame = Signposts.signposter.beginInterval(Signposts.messagesOpenPostFirstFrame)
-        controller.view.endEditing(true)
-        // A tab with its address from the start: an empty one would open the search field.
-        let tab = session.tabs.newTab(url: url)
-        // Before it shows: a framed post's tab loads nothing but the embed.
-        openPost(post.card, in: tab)
-        // Loading before it shows, unless a post frame is its page: one that only carries its
-        // address stays blank.
-        if !tab.showsPostFrame { tab.load(url) }
-        show(tab)
-        MessagesEntry.openers[tab.id] = MessagesOpener(conversation: post.conversation, message: post.message)
-        saveMessagesOpeners()
-        // `show` put the page on top: the conversation is still the screen until the zoom covers it.
-        view.bringSubviewToFront(controller.view)
-        let top = session.pool.obscuredTop(for: tab)
-        let picture = controller.postPicture(for: post.message)
-        let snapshot = messagesPostPicture(picture, for: tab, size: webContainer.bounds.size, top: top)
-        // The bar starts gone (Messages covered it) and arrives as the page lands.
-        setChromeGalleryProgress(1)
-        state.zoomGeneration += 1
-        let generation = state.zoomGeneration
-        state.zoomTicket = cause.ticket ?? sidePaneUI.ticket()
-        state.zoomDoor = if case .late(_, let door) = cause { door } else { nil }
-        let source = MessagesZoomSource(controller)
-        state.zoomSource = source
-        let transition = TabGalleryTransition(
-            itemID: post.message, source: source, container: view, snapshot: snapshot,
-            pageFrame: pageClip.convert(pageClip.bounds, to: view), contentTop: top, from: .gallery,
-            fades: controller.postFrame(for: post.message, in: view) == nil,
-            signposts: (Signposts.messagesOpenPost, Signposts.messagesOpenPostFirstFrame),
-            interval: interval, firstFrameInterval: firstFrame
-        ) { [weak self, weak tab] end in
-            self?.messagesOpenEnded(at: end, tab: tab, picture: picture, generation: generation)
-        }
-        transition.onReverse = { [weak self] end, staggered in
-            self?.setChromeHiddenForGallery(end == .gallery, animated: true, staggered: staggered)
-        }
-        view.bringSubviewToFront(chromeGlass)
-        state.zoom = transition
-        transition.run()
-        setChromeHiddenForGallery(false, animated: true)
-    }
-
-    private func messagesOpenEnded(at end: TabGalleryTransition.End, tab: Tab?, picture: UIImage?, generation: Int) {
-        let state = messagesUI
-        guard generation == state.zoomGeneration, let surface = state.surface else { return }
-        state.zoom = nil
-        state.zoomSource = nil
-        let ticket = state.zoomTicket ?? sidePaneUI.ticket()
-        state.zoomTicket = nil
-        let zoomDoor = state.zoomDoor
-        state.zoomDoor = nil
-        // The window may have changed sides while the zoom ran: where Messages shows follows.
-        defer { messagesFollowLayout() }
-        switch end {
-        case .page:
-            // The tab is the screen; Messages waits under it, at the card (gated against newer
-            // pane choices while the zoom ran).
-            if setMessagesOpen(false, motion: .placed, cause: .late(ticket, door: zoomDoor ?? "messagesOpenEnded")) {
-                surface.view.isHidden = true
-            } else if isMessagesSurfaceOpen {
-                view.bringSubviewToFront(surface.view)
-                setChromeHiddenForGallery(true, animated: false)
-            }
-            if let tab, tab === currentTab {
-                holdMessagesPostPicture(
-                    messagesPostPicture(picture, for: tab, size: webContainer.bounds.size, top: session.pool.obscuredTop(for: tab)), over: tab
-                )
-            }
-        case .gallery:
-            // Turned back to the card mid-way: the tab goes.
-            if isShowingGallery {
-                if setMessagesOpen(false, motion: .placed, cause: .late(ticket, door: zoomDoor ?? "messagesOpenEnded.gallery")) {
-                    surface.view.isHidden = true
-                }
-                setChromeHiddenForGallery(false, animated: false)
-            } else {
-                view.bringSubviewToFront(surface.view)
-                setChromeHiddenForGallery(true, animated: false)
-            }
-            if let tab {
-                MessagesEntry.openers[tab.id] = nil
-                saveMessagesOpeners()
-                if session.tabs.existingTab(tab.id) != nil { closeTab(tab, offer: .undoOnly) }
-            }
-        }
-    }
-
-    /// Keeps the card's picture over the new post tab until its page can take over, never a blank
-    /// page (`PictureHold`, the launch picture's rules), so the zoom lands on what stays.
-    private func holdMessagesPostPicture(_ cover: UIView, over tab: Tab) {
-        cover.frame = webContainer.bounds
-        webContainer.addSubview(cover)
-        let hold = PictureHold(cover: cover, tab: tab, pool: session.pool, shownAt: .now, arrivedAt: .now)
-        launchUI.postHolds.append(hold)
-        hold.run(isCurrent: { [weak self] tab in self?.currentTab === tab }) { [weak self, weak cover, weak hold] _ in
-            self?.launchUI.postHolds.removeAll { $0 === hold }
-            hold?.removeBacking(animated: true)
-            guard let cover else { return }
-            Motion.animate(Motion.quick, changes: { cover.alpha = 0 }, completion: Motion.ensured(Motion.quickSpring) { cover.removeFromSuperview() })
-        }
-    }
-
-    /// The post as its card shows it, sized like the page: the card's picture under the strip a
-    /// floating bar covers, on the page's ground. The moving page's stand-in until it paints. A
-    /// post that opens in Plain's post frame gets the frame's own stand-in (its header, its
-    /// ground), so the zoom lands on what stays.
-    private func messagesPostPicture(_ image: UIImage?, for tab: Tab, size: CGSize, top: CGFloat) -> UIView {
-        if tab.showsPostFrame, let post = tab.postFrame?.post {
-            return PostFrameView.standIn(for: post, picture: image, size: size, top: top)
-        }
-        let picture = UIView(frame: CGRect(origin: .zero, size: size))
-        picture.backgroundColor = Palette.surface
-        picture.clipsToBounds = true
-        if let image, image.size.width > 0 {
-            let imageView = UIImageView(image: image)
-            imageView.contentMode = .scaleAspectFill
-            imageView.frame = CGRect(x: 0, y: top, width: size.width, height: size.width * image.size.height / image.size.width)
-            picture.addSubview(imageView)
-        }
-        return picture
+        guard messagesUI.zoom == nil, !isShowingGallery, presentedViewController == nil else { return }
+        openPostViewer(post, from: controller, cause: cause)
     }
 
     // MARK: Tab back to card

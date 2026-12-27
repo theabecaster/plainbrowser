@@ -910,9 +910,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         // even if the screen was already hidden before disappearing.
         fingerOn = false
         if hold != nil {
-            dropHold()
-            place = isNearEnd ? .newest(shown: nil) : .reading
-            closeKeptRows()
+            endHoldAway()
         } else {
             thawRowMotion()
         }
@@ -1046,9 +1044,13 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             composer.endWaitingSend()
         }
         if hold != nil, !visible || (!collectionView.isDragging && !collectionView.isDecelerating && !fingerOn) {
-            dropHold()
-            place = isNearEnd ? .newest(shown: nil) : .reading
-            closeKeptRows()
+            endHoldAway()
+        }
+        if !visible, let glide {
+            // A move cut off by leaving is where it was going: UIKit may stop it and never say so.
+            stopScrollAnimation()
+            setOffset(offset(for: glide))
+            glideEnded(glide)
         }
         // Leaving the screen ends the visit to its hidden messages.
         if !visible { endHiddenVisit("leave") }
@@ -3930,6 +3932,16 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         thawRowMotion()
         stopScrollAnimation()
         endScrollInterval()
+    }
+
+    /// The hold ends with the screen away: where the history rests decides the place, and one that
+    /// follows stands there at once. The room the keyboard gave back under the finger (a link
+    /// tapped while typing) left it past its end.
+    private func endHoldAway() {
+        dropHold()
+        place = isNearEnd ? .newest(shown: nil) : .reading
+        if followsNewest, hasShownFirstRows { setOffset(followOffset()) }
+        closeKeptRows()
     }
 
     /// Uploads that ended under the person's hold: their rows close once it is over, or the screen

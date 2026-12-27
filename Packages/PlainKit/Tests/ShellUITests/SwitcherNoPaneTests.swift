@@ -220,10 +220,18 @@ import UIKit
         card.show(.init(title: "Ana Reyes", body: "Hello", chat: nil))
         #expect(abs(browser.placeInAppNotice(card, in: world.window).midX - world.window.bounds.midX) <= 1)
 
-        let url = try #require(URL(string: "about:blank"))
-        browser.openInAppNoticeLink(url)
+        let opener = AppLinkCenter.shared.opener
+        AppLinkCenter.shared.opener = NoAppOpener()
+        defer { AppLinkCenter.shared.opener = opener }
+        let url = try #require(URL(string: "http://127.0.0.1:9/"))
+        browser.messagesOpenLink(url, cause: .user)
         await world.spin { !browser.isShowingGallery }
         #expect(!browser.isShowingGallery)
+    }
+
+    /// No app claims any link.
+    private final class NoAppOpener: AppLinkOpening {
+        func openInApp(_ url: URL) async -> Bool { false }
     }
 
     /// The chat is out of sight: it marks nothing read, its keyboard goes and its draft stays.

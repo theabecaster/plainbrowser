@@ -20,6 +20,9 @@ nonisolated enum ContentModeRules {
         case pdf
         /// The page came from a form submission: reloading would send it again.
         case formResult
+        /// Another page's script wrote what shows (`window.open('').document.write(...)`): no address
+        /// holds it, so a reload would lose it.
+        case written
         /// The page has not finished its own load; it is checked again when it has.
         case loading
         case media
@@ -40,6 +43,7 @@ nonisolated enum ContentModeRules {
         var isWebPage = true
         var isPDF = false
         var isFormResult = false
+        var isWritten = false
         var isLoading = false
         var isPlayingMedia = false
         var isInPictureInPicture = false
@@ -90,6 +94,7 @@ nonisolated enum ContentModeRules {
         if !state.isWebPage { return .notWebPage }
         if state.isPDF { return .pdf }
         if state.isFormResult { return .formResult }
+        if state.isWritten { return .written }
         if state.isLoading { return .loading }
         if state.isFullscreen { return .fullscreen }
         if state.isInPictureInPicture { return .pictureInPicture }

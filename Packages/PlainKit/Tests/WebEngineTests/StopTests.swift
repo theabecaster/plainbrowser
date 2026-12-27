@@ -300,10 +300,21 @@ struct StopTests {
         let harness = try await Self.harness()
         defer { harness.cleanUp() }
         let (tab, webView) = try await Self.hung(harness)
+        // Plain's load is stopped as it starts, about 5 ms after it was asked for: a look now and then
+        // misses it on a busy Mac. The web view tells its new address as the load is asked for, so the
+        // command comes right then.
+        var commands = 0
+        let watch = webView.observe(\.url) { _, _ in
+            MainActor.assumeIsolated {
+                guard commands == 0, harness.pool.slot(for: tab)?.stop.wayOutURL != nil else { return }
+                commands += 1
+                harness.pool.performUserLoad(in: tab) { _ in false }
+            }
+        }
+        defer { watch.invalidate() }
         tab.stopLoading()
-        try await waitUntil("on its way out") { harness.pool.slot(for: tab)?.stop.wayOutURL != nil }
-        harness.pool.performUserLoad(in: tab) { _ in false }
         try await waitUntil("WebKit let go") { !webView.isLoading }
+        #expect(commands == 1, "the command never came while Plain's load was on its way")
         #expect(tab.url == harness.server.url("/field") && !tab.isLoading)
         #expect(try await harness.evaluate("window.marker", in: tab) as? Int == 1)
     }

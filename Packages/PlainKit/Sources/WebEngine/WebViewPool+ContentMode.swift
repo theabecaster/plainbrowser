@@ -331,6 +331,7 @@ extension WebViewPool {
             isWebPage: scheme == "http" || scheme == "https",
             isPDF: tab.isPDF,
             isFormResult: tab.isFormResult || tab.isAwaitingResubmit,
+            isWritten: showsWrittenDocument(webView),
             isLoading: webView.isLoading,
             isPlayingMedia: tab.isPlayingMedia || slot.media != .idle,
             isInPictureInPicture: tab.isInPictureInPicture,
@@ -340,6 +341,13 @@ extension WebViewPool {
             isFindActive: webView.findInteraction?.isFindNavigatorVisible ?? false,
             isTranslated: tab.translation != .original
         )
+    }
+
+    /// Whether another page's script wrote the document that shows. WebKit gives such a document its
+    /// writer's address, while the window's history still has the page before it, or nothing; a
+    /// reload loads that instead. A page on its way differs too: that is `isLoading`.
+    private func showsWrittenDocument(_ webView: WKWebView) -> Bool {
+        !webView.isLoading && webView.url != webView.backForwardList.currentItem?.url
     }
 
     private func checkContentMode(of slot: Slot, generation: Int) async {

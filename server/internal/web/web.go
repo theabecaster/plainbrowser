@@ -150,13 +150,12 @@ var pageTemplate = template.Must(template.New("page").Parse(`<!doctype html>
 {{if .Refresh}}<meta http-equiv="refresh" content="0; url=/get/go">
 {{end}}<style>{{.Style}}</style>
 </head>
-<body><main id="m"{{if .Open}} data-s="{{.Scheme}}"{{if .Handle}} data-h="{{.Handle}}"{{end}}{{if .Comment}} data-c="1"{{end}}{{end}}><h1>{{.Heading}}</h1>{{if .Lead}}<p>{{.Lead}}</p>{{end}}{{.Body}}{{if .Unavailable}}{{if ne .Lang "es"}}<p>Plain isn't available yet.</p>{{end}}{{else}}{{if .Link}}<a href="/get/go">{{if eq .Lang "es"}}Obtener Plain{{else}}Get Plain{{end}}</a>{{end}}{{end}}{{if .Email}}<p>Questions, reports and appeals: {{.Email}}</p>{{if .SiteLineES}}<p lang="es">¿Tienes un sitio? <a href="/site?lang=es">Administra sus comentarios en Plain</a></p>{{else}}<p>Own a site? <a href="/site">Manage its comments in Plain</a></p>{{end}}{{end}}{{if .Open}}<p id="t">{{if .Then}}{{.Then}}{{else}}Then come back here and tap Open in Plain.{{end}}</p><a id="o" hidden>Open in Plain</a>{{end}}</main>{{if .Open}}<script>{{.Script}}</script>{{end}}</body>
+<body><main id="m"{{if .Open}} data-s="{{.Scheme}}"{{if .Handle}} data-h="{{.Handle}}"{{end}}{{if .Comment}} data-c="1"{{end}}{{end}}><h1>{{.Heading}}</h1>{{if .Lead}}<p>{{.Lead}}</p>{{end}}{{.Body}}{{if .Unavailable}}{{if ne .Lang "es"}}<p>Plain isn't available yet.</p>{{end}}{{else}}{{if .Link}}<a href="/get/go">{{if eq .Lang "es"}}Obtener Plain{{else}}Get Plain{{end}}</a>{{end}}{{end}}{{if .Email}}<p>{{if eq .Lang "es"}}Preguntas, reportes y apelaciones:{{else}}Questions, reports and appeals:{{end}} {{.Email}}</p>{{if eq .Lang "es"}}<p>¿Tienes un sitio? <a href="/site?lang=es">Administra sus comentarios en Plain</a></p>{{else}}<p>Own a site? <a href="/site">Manage its comments in Plain</a></p>{{end}}{{end}}{{if .Open}}<p id="t">{{if .Then}}{{.Then}}{{else}}Then come back here and tap Open in Plain.{{end}}</p><a id="o" hidden>Open in Plain</a>{{end}}</main>{{if .Open}}<script>{{.Script}}</script>{{end}}</body>
 </html>
 `))
 
 type pageData struct {
 	Lang        string // "" is "en"
-	SiteLineES  bool   // /support?lang=es: its line about /site in Spanish
 	Description string
 	Host        string
 	Path        string // for og:url; never holds a handle or a code
@@ -261,7 +260,7 @@ func New(cfg Config) *Site {
 		d := pageData{Description: "Help with Plain.", Path: "/support", Heading: "Plain support",
 			Link: false, Email: supportLink(cfg.SupportEmail)}
 		s.support = s.render(d)
-		d.SiteLineES = true
+		d.Lang, d.Heading = "es", "Ayuda de Plain"
 		s.supportES = s.render(d)
 	}
 	s.site = s.render(pageData{Description: "Manage your site's comments in Plain.", Path: "/site", Heading: "Manage your site's comments",
@@ -393,11 +392,7 @@ func (s *Site) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case routeComment:
 		s.page(w, r, s.comment, s.cspScript, "public, max-age=300")
 	case routeSupport:
-		body := pickLanguage(w, r, s.support, s.supportES)
-		if h.Get("Content-Language") == "es" {
-			h.Set("Content-Language", "en, es") // only the line about /site has Spanish
-		}
-		s.page(w, r, body, s.cspPlain, "public, max-age=300")
+		s.page(w, r, pickLanguage(w, r, s.support, s.supportES), s.cspPlain, "public, max-age=300")
 	case routeSite:
 		s.page(w, r, pickLanguage(w, r, s.site, s.siteES), s.cspPlain, "public, max-age=300")
 	case routePrivacy:

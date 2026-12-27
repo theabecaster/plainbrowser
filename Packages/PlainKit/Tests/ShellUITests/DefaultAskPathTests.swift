@@ -23,8 +23,8 @@ import WebEngine
 
     /// `launch`: what happens to the launch's own field, before any tab is in.
     private func withBrowser(
-        _ phone: UserDefaults, splash: Bool = false, launch: (BrowserViewController) throws -> Void = { _ in },
-        _ body: (BrowserViewController) async throws -> Void = { _ in }
+        _ phone: UserDefaults, splash: Bool = false, launch: (BrowserViewController) -> Void = { _ in },
+        _ body: (BrowserViewController) async throws -> Void
     ) async throws {
         let database = try AppDatabase.inMemory()
         let stores = AppStores(database: { database }, profileData: ProfileDataLocation(directory: nil))
@@ -46,7 +46,7 @@ import WebEngine
             window.isHidden = true
             window.rootViewController = nil
         }
-        try launch(browser)
+        launch(browser)
         _ = await session.tabs.restoreSession()
         browser.endAddressEditing()
         try await body(browser)
@@ -102,12 +102,12 @@ import WebEngine
         }
         try await withBrowser(phone(kept), launch: { browser in
             #expect(hasRow(browser), "a window with no splash")
-        })
+        }, { _ in })
         try await withBrowser(phone(kept), splash: true, launch: { browser in
             #expect(!browser.defaultAsk.isRead, "the first frame does not pay for it")
             browser.releaseLaunchKeyboard()
             #expect(hasRow(browser), "the splash went before the tabs came")
-        })
+        }, { _ in })
     }
 
     @Test func neverInAPrivateTab() async throws {

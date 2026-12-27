@@ -383,6 +383,29 @@ import UIKit
         #expect(felt.isEmpty, "only the fold is felt: \(felt)")
     }
 
+    /// The swipe past the last tab was felt as its card armed: the start screen goes under unfelt. Search opened
+    /// on it afterwards is felt again.
+    @Test(arguments: [false, true])
+    func aTabTheSwipeOpenedIsNotFeltAgain(isPrivate: Bool) async throws {
+        let (browser, window) = try await Self.host(private: isPrivate)
+        defer { Walk.tearDown(browser, in: window) }
+        let start = browser.tabsUI.start
+        var felt: [String] = []
+        start.imprintFigures = { if let figure = $0 { felt.append(figure.name) } }
+        browser.openNewTab(private: isPrivate, keepingSwipeQueue: true)
+        try #require(start.isImprinted && !browser.sheetUI.waitsForMaking)
+        Self.frame(browser)
+        browser.sheetUI.driver.complete()
+        #expect(felt.isEmpty, "the swipe was felt already: \(felt)")
+        browser.dismissSearchSheet(.escape)
+        browser.sheetUI.driver.complete()
+        try await Self.until("out of the paper") { !start.reliefForTests.isPlaying }
+        felt = []
+        browser.beginAddressEditing()
+        Self.frame(browser)
+        #expect(felt == ["startIn"], "\(felt)")
+    }
+
     /// A page over the start screen before it is made: nothing is felt there and nothing waits.
     @Test func whatCoversItFirstLeavesNothingToFeel() async throws {
         let (browser, window) = try await Self.host(private: false)

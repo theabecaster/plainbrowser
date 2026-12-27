@@ -21,7 +21,7 @@ struct PageGroundTests {
         #expect(harness.pool.slot(for: tab)?.ground != nil)
         let cover = try #require(webView.subviews.last)
         #expect(cover.frame == webView.bounds)
-        #expect(!cover.isUserInteractionEnabled)
+        #expect(cover.isUserInteractionEnabled, "nothing under it can be tapped unseen")
         // Private is black in a light app too.
         #expect(cover.traitCollection.userInterfaceStyle == .dark || !isPrivate)
         let ground = isPrivate ? Palette.coal : Palette.background.resolvedColor(with: webView.traitCollection)
@@ -37,6 +37,22 @@ struct PageGroundTests {
         // Once in the web view's life: the next page replaces a page, not an empty document.
         try await harness.load("/b", in: tab)
         #expect(harness.pool.slot(for: tab)?.ground == nil)
+    }
+
+    /// Only what a script opened may be written into by its opener: no cover over that.
+    @Test(arguments: [true, false])
+    func aWindowAScriptOpenedHasNoGround(byLinkTap: Bool) async throws {
+        let harness = try await Harness()
+        defer { harness.cleanUp() }
+        let tab = harness.pool.makeTab()
+        harness.pool.attach(tab, to: harness.container)
+        try await harness.load("/a", in: tab)
+        let configuration = try #require(harness.pool.existingWebView(for: tab)).configuration
+        let child = WKWebViewConfiguration()
+        child.websiteDataStore = configuration.websiteDataStore
+        _ = try #require(harness.pool.openChild(configuration: child, from: tab, byLinkTap: byLinkTap))
+        let opened = try #require(harness.host.opened.last?.child)
+        #expect((harness.pool.slot(for: opened)?.ground != nil) == byLinkTap)
     }
 
     private static func rgb(_ color: UIColor?) -> [Int] {

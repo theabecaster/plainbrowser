@@ -241,6 +241,7 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
         tab?.set(\.loadError, nil)
         // Not the tab's page until it commits: its state is not saved meanwhile (`currentState`).
         if let tab, let pool, let slot = pool.slot(for: tab) {
+            slot.ground?.loadBegan()
             pool.navigationBecameProvisional(slot, navigation)
             pool.loadStarted(slot, navigation)
         }
@@ -309,7 +310,7 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
         signposter.webView(webView, didFail: navigation, withError: error)
         endRestore()
         if let tab, let pool, let slot = pool.slot(for: tab) {
-            slot.ground?.loadEnded(isPDF: tab.isPDF)
+            if !webView.isLoading { slot.ground?.loadEnded(isPDF: tab.isPDF) }
             pool.appLinkNavigationEnded(navigation, in: slot, committed: false)
             pool.contentModeDidFail(slot, navigation: navigation)
         }
@@ -330,6 +331,7 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
             if !slot.hasNewerNavigation(than: navigation) {
                 slot.pendingNavigationIsFormSubmission = false
             }
+            if !webView.isLoading { slot.ground?.loadEnded(isPDF: tab.isPDF) }
             pool.navigationLeftProvisional(slot, navigation)
             pool.appLinkNavigationEnded(navigation, in: slot, committed: false)
             pool.contentModeDidFail(slot, navigation: navigation)
@@ -449,8 +451,7 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
     ) -> WKWebView? {
         guard let tab, let pool else { return nil }
         return pool.openChild(
-            configuration: configuration, from: tab, byLinkTap: navigationAction.navigationType == .linkActivated,
-            loadsPage: ["http", "https"].contains(navigationAction.request.url?.scheme?.lowercased())
+            configuration: configuration, from: tab, byLinkTap: navigationAction.navigationType == .linkActivated
         )
     }
 

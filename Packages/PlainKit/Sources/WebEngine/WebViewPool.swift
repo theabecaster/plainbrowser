@@ -2224,11 +2224,7 @@ public final class WebViewPool {
     /// the configuration WebKit passes in, or `window.opener` breaks. It gets its own controller.
     /// - Parameter byLinkTap: a link the person tapped asked for the new window (`target=_blank`),
     ///   not a script's `window.open` (`openedByLinkTap`).
-    /// - Parameter loadsPage: the window opens on an address. One that doesn't is its opener's to
-    ///   write into, with no page of its own to wait for, so it shows no ground (`PageGround`).
-    func openChild(
-        configuration: WKWebViewConfiguration, from opener: Tab, byLinkTap: Bool = false, loadsPage: Bool = false
-    ) -> WKWebView? {
+    func openChild(configuration: WKWebViewConfiguration, from opener: Tab, byLinkTap: Bool = false) -> WKWebView? {
         // Plain's own open of a held-back pop-up passes the page's rate limit (one child, by its gate).
         let gate = mayOpenChild(from: opener)
         guard let host, gate.allowed, gate.replaying || popupLimiter.allow(opener.id, at: popupClock()) else { return nil }
@@ -2240,7 +2236,9 @@ public final class WebViewPool {
             id: UUID(), openerID: opener.id, isPrivate: opener.isPrivate, profileID: opener.profileID, pool: self, restoring: nil
         )
         let slot = Slot(tab: child, webView: webView, controller: controller, pool: self)
-        if loadsPage { slot.showGround() }
+        // A window a script opened is its opener's to write into, with or without an address: the
+        // page may never come, and what is written must show.
+        if byLinkTap { slot.showGround() }
         slot.popups.openedByItself = gate.byItself || (self.slot(for: opener)?.popups.openedByItself ?? false)
         slot.lastUse = tick()
         slots[child.id] = slot

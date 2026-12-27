@@ -22271,8 +22271,11 @@ moment, between Plain's paper and the page, and in a dark Plain too.
   painted (`firstPaint`, as the launch picture does). A second after the load's end the ground goes in any
   case, and a PDF's at its end.
 - **Once per web view.** A later page replaces a page, and WebKit keeps that one up by itself.
-- **No ground** in a window a page opens with no address (`window.open('')`): its opener writes into the
-  empty document itself, and no page is on its way.
+- **No ground** in a window a script opens (`window.open`): its opener can write into the empty document
+  itself, and then no page comes. A link that opens a tab (`target=_blank`) has it.
+- **At most 5 s in the one case that is asked about** (`EngineChoices.pageGroundPaintLimitMs`): past it the
+  page shows whatever it has, white perhaps. A page that draws nothing WebKit counts as content must not
+  stay hidden.
 - **Rejected:** a web view that is not opaque until the commit (the page could draw its first frame
   transparent); a ground colored by a page of Plain's own (one more load per private tab); asking every
   first page by script (its answer came up to 20 ms before WebKit showed the drawing, so white

@@ -15,7 +15,11 @@ final class PageGroundTests: XCTestCase {
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainNoLaunchSearch"] + (isPrivate ? ["-PlainPrivate"] : []) + extra
         app.launch()
-        XCTAssertTrue(app.buttons["addressPill"].firstMatch.waitFor(timeout: 15))
+        let pill = app.buttons["addressPill"].firstMatch
+        XCTAssertTrue(pill.waitFor(timeout: 15))
+        // The private tab opens a moment after the launch: a tap before it is lost.
+        pill.waitForStableFrame()
+        pause(1)
         return app
     }
 
@@ -35,12 +39,25 @@ final class PageGroundTests: XCTestCase {
         return (Int(rgba[0]), Int(rgba[1]), Int(rgba[2]))
     }
 
+    /// The step from the darkest to the lightest dot of what shows where `element` is, 0 to 255.
+    private func contrast(_ element: XCUIElement) -> Int {
+        guard let image = element.screenshot().image.cgImage else { return 0 }
+        let width = 200, height = 40
+        var gray = [UInt8](repeating: 0, count: width * height)
+        CGContext(
+            data: &gray, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
+            space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue
+        )?.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return Int(gray.max() ?? 0) - Int(gray.min() ?? 0)
+    }
+
     private var isDark: Bool { XCUIDevice.shared.appearance == .dark }
 
     /// The page is on its way: its place is the tab's ground, and stays so.
     private func checkGround(_ name: String, _ app: XCUIApplication, private isPrivate: Bool, line: UInt = #line) {
         // Past the search sheet's way out, and WebKit's empty document's way in (2 s on a busy Mac).
         pause(1)
+        attachShowingScreen("ground-\(name)-held", line: line)
         for _ in 1...8 {
             let color = middle(app)
             if isPrivate {
@@ -53,7 +70,6 @@ final class PageGroundTests: XCTestCase {
             }
             pause(0.2)
         }
-        attachShowingScreen("ground-\(name)-held", line: line)
     }
 
     /// The page has painted: it looks as it always did.
@@ -65,6 +81,9 @@ final class PageGroundTests: XCTestCase {
             return isDark || min(color.red, color.green, color.blue) > 250
         }
         XCTAssertTrue(isPage, "\(name): the page is not white: \(middle(app))", line: line)
+        // On screen, not only in the page: its words are drawn over its ground.
+        let words = app.webViews.staticTexts[heading].firstMatch
+        XCTAssertTrue(waitUntil(timeout: 3) { self.contrast(words) > 100 }, "\(name): the page's words do not show", line: line)
         attachShowingScreen("ground-\(name)-page", line: line)
     }
 

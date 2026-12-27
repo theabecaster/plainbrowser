@@ -24,6 +24,8 @@ final class PageGround {
     private var hasCommitted = false
     /// The page said that it painted: WebKit's next drawing shows it.
     private var hasPainted = false
+    /// The wait after the load's end, until another load begins.
+    private var endWait: Task<Void, Never>?
     private let paints: @MainActor () async -> Void
     private let lifted: @MainActor () -> Void
 
@@ -38,7 +40,7 @@ final class PageGround {
         content = webView.scrollView.subviews.first
         cover.frame = webView.bounds
         cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        cover.isUserInteractionEnabled = false
+        // It takes the touches too: nothing under it can be seen, so nothing under it is tapped.
         cover.accessibilityElementsHidden = true
         // A private tab is black in a light Plain too.
         if isPrivate { cover.overrideUserInterfaceStyle = .dark }
@@ -64,7 +66,14 @@ final class PageGround {
     func loadEnded(isPDF: Bool) {
         guard hasCommitted else { return }
         if isPDF { return lift() }
-        lift(after: EngineChoices.pageGroundLoadEndWait)
+        endWait?.cancel()
+        endWait = lift(after: EngineChoices.pageGroundLoadEndWait)
+    }
+
+    /// Another load began before anything was drawn: the last one's end says nothing about it.
+    func loadBegan() {
+        endWait?.cancel()
+        endWait = nil
     }
 
     private func didDraw() {
@@ -84,10 +93,11 @@ final class PageGround {
         if root !== emptyRoot { lift() }
     }
 
-    private func lift(after wait: Duration) {
+    @discardableResult
+    private func lift(after wait: Duration) -> Task<Void, Never> {
         Task { [weak self] in
             try? await Task.sleep(for: wait)
-            self?.lift()
+            if !Task.isCancelled { self?.lift() }
         }
     }
 
@@ -95,6 +105,7 @@ final class PageGround {
         guard cover.superview != nil else { return }
         watch?.invalidate()
         watch = nil
+        endWait?.cancel()
         emptyRoot = nil
         cover.removeFromSuperview()
         lifted()

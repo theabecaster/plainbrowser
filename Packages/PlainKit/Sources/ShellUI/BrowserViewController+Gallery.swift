@@ -111,7 +111,7 @@ final class TabsUIState: Observable {
     /// The resting start screen of each look an empty tab has (`startPictureKey`): every empty tab
     /// of a mode and profile shows the same card (`+StartPicture`).
     var startPictures: [String: UIImage] = [:]
-    /// The ones being drawn off the main thread now (`drawStartPictureAside`).
+    /// The ones being drawn off the main thread now, by look (`startLookKey`, `drawStartPictureAside`).
     var startPictureWork: [String: Task<Void, Never>] = [:]
     /// Bumped when the live start screen redraws a look's picture, so that look's cards take it.
     var startPictureGenerations: [String: Int] = [:]

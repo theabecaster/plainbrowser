@@ -5348,6 +5348,11 @@ swapped the card's paper and mark for the live start screen at its start.
   and reloads the kept gallery, so the switcher's open and a card's tap do not draw. The page on
   screen also takes a fresh thumbnail after a change of appearance, text size, contrast or bold
   text; other pages' wait for their next visit (a page off screen may have no web view to draw).
+- **A picture on unfinished paper is not kept (2026-12-27).** Paper is flat until its tile is made off
+  the main thread, so a card drawn in that moment kept a flat ground. `startPictureKey` now says when
+  the tile was missing (`Paper.awaitsTile`), and the next use draws anew; one being drawn aside as the
+  tile comes is drawn again at once. With the tile there from the start nothing more is drawn. The
+  paper imprints go by `startLookKey`, the look alone: they make their own paper.
 - **⌘⇧\ over the open field.** The key follows Show All Tabs' predicate alone, the field open or
   not, as in Safari (`ControlRules.allows`). The field closes at once (`closeFieldForSwitcher`:
   no shrink of its own, the frost gone with it) and the page zooms into its card as from rest; a

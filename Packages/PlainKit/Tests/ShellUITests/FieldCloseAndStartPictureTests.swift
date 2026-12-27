@@ -43,6 +43,9 @@ extension PaneGateTests {
         browser.endAddressEditing()
         browser.sheetUI.driver.complete()
         let id = try #require(browser.currentTab?.id)
+        // Before the paper's tile is made, a picture is flat, and another one than the finished.
+        await Self.paperIsMade(in: browser, private: isPrivate)
+        await Self.drawingEnds(in: browser)
         browser.tabsUI.startPictures = [:]
         browser.prewarmStartPictures()
         #expect(browser.tabsUI.startPictures.isEmpty && !browser.tabsUI.startPictureWork.isEmpty, "not on this turn")
@@ -59,6 +62,51 @@ extension PaneGateTests {
         #expect(Self.pixels(aside) == Self.pixels(here))
     }
 
+    /// Private's paper is flat until its tile is made: a picture drawn before that is never the one
+    /// that stays, whether it is drawn on the spot or aside.
+    @Test(arguments: [false, true])
+    func aPictureOnUnfinishedPaperIsNotKept(aside: Bool) async throws {
+        let (browser, window) = try await Walk.makeHost(width: .phone, layout: .above)
+        defer { Walk.tearDown(browser, in: window) }
+        browser.openNewTab(private: true)
+        browser.endAddressEditing()
+        browser.sheetUI.driver.complete()
+        let id = try #require(browser.currentTab?.id)
+        try #require(!UIAccessibility.isReduceTransparencyEnabled && browser.view.traitCollection.accessibilityContrast != .high, "Paper is always flat: this proves nothing")
+        await Self.paperIsMade(in: browser, private: true)
+        await Self.drawingEnds(in: browser)
+        let profile = browser.session.tabs.activeProfile
+        let look = browser.startLookKey(private: true, profile: profile)
+        browser.tabsUI.startPictures = [:]
+
+        // In one turn, so the tile cannot come in between.
+        let tileIsBack = Paper.debugForgetCoal()
+        let unfinished = browser.startPictureKey(private: true, profile: profile)
+        let revision = browser.startPictureRevision(for: id)
+        let flat = try #require(browser.startPicture(for: id))
+        #expect(browser.tabsUI.startPictures[unfinished] === flat)
+        if aside {
+            browser.tabsUI.startPictures = [:]
+            browser.prewarmStartPictures()
+            #expect(!browser.tabsUI.startPictureWork.isEmpty)
+            // The tile comes while the picture is on its way.
+            tileIsBack()
+        }
+        await Self.paperIsMade(in: browser, private: true)
+        await Self.drawingEnds(in: browser)
+
+        #expect(browser.startLookKey(private: true, profile: profile) == look, "only the paper changed")
+        let finished = browser.startPictureKey(private: true, profile: profile)
+        #expect(finished != unfinished)
+        if aside { #expect(browser.tabsUI.startPictures[finished] != nil, "the one on its way was not drawn again") }
+        #expect(browser.startPictureRevision(for: id) != revision, "its card asks again")
+        let kept = try #require(await browser.startPictureOnceDrawn(for: id))
+        browser.tabsUI.startPictures = [:]
+        let fresh = try #require(browser.startPicture(for: id))
+        #expect(kept !== fresh && Self.pixels(kept) == Self.pixels(fresh))
+        #expect(Self.pixels(flat) != Self.pixels(fresh), "the flat one looks the same: this proves nothing")
+    }
+
     /// A card waits for the picture on its way, and one whose look changed meanwhile gets none: the
     /// gallery would keep it under the old look.
     @Test(arguments: [false, true])
@@ -69,7 +117,7 @@ extension PaneGateTests {
         browser.endAddressEditing()
         browser.sheetUI.driver.complete()
         let id = try #require(browser.currentTab?.id)
-        for work in browser.tabsUI.startPictureWork.values { await work.value }
+        await Self.drawingEnds(in: browser)
         browser.tabsUI.startPictures = [:]
         let revision = browser.startPictureRevision(for: id)
         browser.prewarmStartPictures()
@@ -90,7 +138,7 @@ extension PaneGateTests {
         let (browser, window) = try await Walk.makeHost(width: .phone, layout: .above)
         defer { Walk.tearDown(browser, in: window) }
         browser.openNewTab(private: false)
-        for work in browser.tabsUI.startPictureWork.values { await work.value }
+        await Self.drawingEnds(in: browser)
         browser.tabsUI.startPictures = [:]
         browser.holdLaunchKeyboard()
         browser.refreshStartLook()
@@ -101,6 +149,23 @@ extension PaneGateTests {
         #expect(browser.tabsUI.startPictureWork.isEmpty && browser.tabsUI.startPictures.isEmpty, "the keyboard is on its way")
         NotificationCenter.default.post(name: UIResponder.keyboardDidShowNotification, object: nil)
         #expect(!browser.tabsUI.startPictureWork.isEmpty, "it is up")
+    }
+
+    /// The tile of the paper the start screen stands on is there (it is made off the main thread).
+    private static func paperIsMade(in browser: BrowserViewController, private isPrivate: Bool) async {
+        let traits = isPrivate ? browser.view.traitCollection.modifyingTraits { $0.userInterfaceStyle = .dark } : browser.view.traitCollection
+        let deadline = ContinuousClock.now + .seconds(30)
+        while Paper.awaitsTile(for: traits, private: isPrivate), ContinuousClock.now < deadline {
+            _ = Paper.resolved(for: traits, private: isPrivate)
+            // The interval of a bounded poll: the tile tells nobody when it is made.
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        if Paper.awaitsTile(for: traits, private: isPrivate) { Issue.record("waited 30 s for the paper's tile") }
+    }
+
+    /// No start picture is on its way, one drawn again included.
+    private static func drawingEnds(in browser: BrowserViewController) async {
+        while let work = browser.tabsUI.startPictureWork.values.first { await work.value }
     }
 
     private static func pixels(_ image: UIImage) -> Data? {

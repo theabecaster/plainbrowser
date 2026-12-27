@@ -97,8 +97,8 @@ extension BrowserViewController {
         if ProcessInfo.processInfo.arguments.contains("-PlainNoReliefPictures") { return }
         #endif
         let profile = session.tabs.activeProfile
-        // Everything the pictures show is in the card picture's key.
-        let key = startPictureKey(private: isPrivate, profile: profile)
+        // Everything the pictures show is in the look's key; the paper in them is their own.
+        let key = startLookKey(private: isPrivate, profile: profile)
         guard tabsUI.imprintKeys[isPrivate] != key, let copy = restingStartCopy(private: isPrivate, profile: profile) else { return }
         tabsUI.imprintKeys[isPrivate] = key
         tabsUI.start.prepareImprint(from: copy)

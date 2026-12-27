@@ -322,12 +322,15 @@ struct HelpPlaceDriver {
         XCTAssertGreaterThan(colorChange, 0.01, "\(id): the tint showed on \(identifier) (\(seen))", file: file, line: line)
         XCTAssertGreaterThan(baseline.inkSpan, 0, "\(id): \(identifier) has ink to measure", file: file, line: line)
         XCTAssertEqual(look.contains("scale"), grows, "\(id): the mark's look \(look)", file: file, line: line)
+        // A width is a count of dots: the tint can take the soft dot at a letter's edge over the ink's
+        // limit, one dot more on a small tile (122 to 123 on the closed Duo). The pulse adds several.
+        let still = max(0.005, 1.5 / baseline.inkSpan)
         if grows {
             XCTAssertGreaterThan(widest, 1.01, "\(id): the growth showed (widest \(widest)x)", file: file, line: line)
         } else {
-            XCTAssertLessThan(widest, 1.005, "\(id): no growth with the tint alone (widest \(widest)x)", file: file, line: line)
+            XCTAssertLessThan(widest, 1 + still, "\(id): no growth with the tint alone (widest \(widest)x)", file: file, line: line)
         }
-        XCTAssertGreaterThan(narrowest, 0.995, "\(id): never smaller than at rest", file: file, line: line)
+        XCTAssertGreaterThan(narrowest, 1 - still, "\(id): never smaller than at rest", file: file, line: line)
         // Back as it was.
         let after = Self.look(of: region, in: window, frame: windowFrame)
         let left = zip(after.color, baseline.color).map { abs($0 - $1) }.max() ?? 0

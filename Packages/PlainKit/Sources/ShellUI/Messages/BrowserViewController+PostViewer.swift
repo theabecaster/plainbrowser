@@ -274,7 +274,8 @@ extension BrowserViewController {
         case .page:
             viewer.rules.openEnded(landed: true)
             viewerView.isHidden = false
-            view.bringSubviewToFront(viewerView)
+            // In front again, and where the page is now: the screen may have turned under the zoom.
+            placePostViewer(viewerView, viewer.placement)
             dropPostViewerCoverIfReady()
             // The window changed sides while the zoom ran: Messages, and the post with it,
             // follows the layout first, so VoiceOver lands on the viewer where it now is.
@@ -635,7 +636,10 @@ extension BrowserViewController {
             viewer.isClosingAutomatically = false
             viewer.automaticCloseTicket = nil
             viewer.rules.closeEnded(closed: false, now: Date())
-            viewer.view?.isHidden = false
+            if let viewerView = viewer.view {
+                viewerView.isHidden = false
+                placePostViewer(viewerView, viewer.placement)
+            }
             dropPostViewerCoverIfReady()
         }
         // The window changed sides while the zoom ran: Messages follows the layout now.

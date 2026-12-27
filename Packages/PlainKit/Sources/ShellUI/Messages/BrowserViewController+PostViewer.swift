@@ -49,6 +49,8 @@ final class PostViewerShellState: Observable {
     var observation: TabObservation?
     /// Watches for the page having something to show (the cover drops, the ready interval ends).
     var readyWatch: Task<Void, Never>?
+    /// The page has something to show: the cover goes as soon as the viewer itself is on screen.
+    var isPageReady = false
     var readyInterval: OSSignpostIntervalState?
     /// The closing zoom while a swipe down drives it.
     var closing: TabGalleryTransition?
@@ -185,19 +187,17 @@ extension BrowserViewController {
         updatePostViewerAccessibility()
         viewerView.layoutIfNeeded()
         let picture = controller.postPicture(for: post.message)
+        // Kept warm and done loading: closed while it still loaded, it waits as a new one does.
+        let isReady = reused && tab.postFrame.map { $0.phase != .loading && $0.phase != .idle } == true
         let pageSize = viewerView.pageContainer.bounds.size
-        func makeCover() -> UIView {
-            PostFrameView.standIn(for: content, picture: picture, size: pageSize, top: 0, bottom: view.safeAreaInsets.bottom)
+        func makeCover() -> PostFrameView {
+            PostFrameView.standIn(for: content, picture: picture, size: pageSize, top: 0, bottom: view.safeAreaInsets.bottom, waits: !isReady)
         }
-        if !reused {
-            session.pool.framePost(content, in: tab)
-            viewerView.setCover(makeCover())
-        } else {
-            viewerView.setCover(nil)
-        }
+        if !reused { session.pool.framePost(content, in: tab) }
+        viewerView.setCover(isReady ? nil : makeCover())
         session.pool.attach(tab, to: viewerView.pageContainer)
         viewerView.keepCoverOnTop()
-        watchPostViewerPage(tab, reused: reused)
+        watchPostViewerPage(tab, isReady: isReady)
 
         switch placement {
         case .pageArea:
@@ -236,10 +236,12 @@ extension BrowserViewController {
                 viewer.rules.openEnded(landed: true)
                 return true
             }
-            // The live viewer loads under the moving picture of it.
+            // The live viewer loads under the moving picture of it. A page that is ready
+            // has it too: the zoom lands on the card's picture, which then fades off the post.
+            if isReady { viewerView.setCover(makeCover()) }
             viewerView.isHidden = true
             let standIn = PostViewerView.standIn(
-                title: reused ? tab.title : nil, url: content.url, cover: makeCover(), size: viewerView.bounds.size,
+                url: content.url, cover: makeCover(), size: viewerView.bounds.size,
                 safeTop: view.safeAreaInsets.top
             )
             state.zoomGeneration += 1
@@ -273,6 +275,7 @@ extension BrowserViewController {
             viewer.rules.openEnded(landed: true)
             viewerView.isHidden = false
             view.bringSubviewToFront(viewerView)
+            dropPostViewerCoverIfReady()
             // The window changed sides while the zoom ran: Messages, and the post with it,
             // follows the layout first, so VoiceOver lands on the viewer where it now is.
             messagesFollowLayout()
@@ -459,7 +462,7 @@ extension BrowserViewController {
     }
 
     /// The header follows the page, and the cover leaves once the page has something to show.
-    private func watchPostViewerPage(_ tab: Tab, reused: Bool) {
+    private func watchPostViewerPage(_ tab: Tab, isReady: Bool) {
         let viewer = viewerUI
         viewer.observation?.cancel()
         tab.onProgress = { [weak self, weak tab] progress in
@@ -474,7 +477,8 @@ extension BrowserViewController {
             viewerView.setCanGoBack(new.canGoBack || tab.returnsToPostFrame)
         }
         viewer.readyWatch?.cancel()
-        if reused {
+        viewer.isPageReady = isReady
+        if isReady {
             endPostViewerReady("warm")
             return
         }
@@ -503,8 +507,16 @@ extension BrowserViewController {
             }
             guard !Task.isCancelled, let self, let tab, tab === self.viewerUI.tab else { return }
             self.endPostViewerReady(how)
-            self.viewerUI.view?.dropCover()
+            self.viewerUI.isPageReady = true
+            self.dropPostViewerCoverIfReady()
         }
+    }
+
+    /// The cover fades off a page that is ready, once the viewer is on screen: under a zoom the
+    /// moving picture still shows it, and dropped there the landing would cut to the page.
+    private func dropPostViewerCoverIfReady() {
+        guard viewerUI.isPageReady, let viewerView = viewerUI.view, !viewerView.isHidden else { return }
+        viewerView.dropCover()
     }
 
     private func endPostViewerReady(_ how: String) {
@@ -622,6 +634,7 @@ extension BrowserViewController {
             viewer.automaticCloseTicket = nil
             viewer.rules.closeEnded(closed: false, now: Date())
             viewer.view?.isHidden = false
+            dropPostViewerCoverIfReady()
         }
         // The window changed sides while the zoom ran: Messages follows the layout now.
         messagesFollowLayout()

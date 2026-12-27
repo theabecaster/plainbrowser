@@ -1604,6 +1604,8 @@ Research and sources: docs/research/cookie-banners.md.
     tilda.cc and taschen.com are rejected too, and were not before.
   - **Costs:** `rules.json` grows 12% (865 to 969 KB), the generic rules sent to a page with a sign of
     a banner 15% (365 to 418 KB), the script 3%. Pages without a sign get the same probe as before.
+    Since 2026-12-27 `rules.json` is an index (90 KB) and the rulesets lie in `rulesets.txt` (805 KB), mapped: one
+    becomes a string only for a frame that gets it. Held as strings they took 1.8 MB of every launch.
   - **Not a gain:** shorter page blocks. The longest one on a banner page is about 15 ms in both.
   - **Batches of 100 rules** (`FixedChoices.cookieBannerDetectionBatchSize`), not autoconsent's 25:
     the engine now pauses between batches, and with 25 a page that locks scrolling until its banner
@@ -21143,6 +21145,8 @@ came out." Supersedes "Private folds"; there is no switch between the two.
   80 allowed, the system took the whole display down to 80 Hz as the keyboard came, one 25 ms gap and then 12.5 ms
   frames: 24 of 24 changes that open search on the test iPhone, against 0 of 16 with the new request. It goes with
   the view. A 60 Hz screen runs at its own rate.
+  The search sheet, its field's border and the launch splash ask the same since 2026-12-27
+  (`SpringDriver.fullFrameRateRange`; numbers in docs/perf-log.md, "Speed pass, part one").
 - **One clock.** `InkFill.Move` is a cubic with the speed it has at its start, on the media clock. The
   picture, the surface, the status clock and the haptics are all read from it. A second change starts a new
   one at the same place and speed on the same view; turned back before a frame was drawn, nothing moves.

@@ -1125,3 +1125,59 @@ the button's action; the end is the step whose frame has the plane off the groun
 - Before, a run waited for the strips to be drawn: at most those 54 ms on this phone, but 2 s in an unoptimised
   build on a simulator, as a film showed. Now the plane leaves at once, and the run waits only if a strip that is not drawn
   yet comes near (over a second into a run).
+
+## Speed pass, part one: memory with ten tabs, and 120 Hz in search (2026-12-27, lane `speed-pass`)
+
+### Memory
+
+iPhone Duo simulator, test Mac 1 alone, Release, `testMemoryWithTenTabs`, 5 rounds of each build in turn. Read
+once a round, after the fourth closing of the switcher. MB.
+
+| | perf-baseline | dev `932bf24ab` | with the four fixes |
+|---|---|---|---|
+| Live allocations, each round | 31.7, 31.3, 31.5, 31.3, 31.2 | 34.5, 34.4, 34.4, 34.3, 34.4 | 32.2 in all five |
+| Footprint, each round | 67.2, 56.1, 51.9, 59.9, 56.4 | 69.8, 61.8, 60.3, 60.3, 54.9 | 59.5, 53.6, 56.8, 59.9, 54.0 |
+| The test's own number, median | 63.0 | 64.9 | 61.5 |
+
+- **Read the live allocations beside the footprint.** One build's footprint moved by 15 MB between rounds (52 to 67 on
+  the baseline) while its live allocations moved by 0.5. So a footprint difference of a few MB over a few rounds
+  can be the reading: the audit before this pass said +7.2 MB (interval +0.1 to +14.3), and the live allocations had
+  grown by 3.0. Why the footprint moves is not proved; the best guess is when macOS counts freed pages.
+  To read them: `vmmap -summary <pid>`, the malloc zones' TOTAL, the column of bytes allocated.
+- **The four fixes give back 2.2 of the 3.0 MB:** the cookie banner rules' texts read from a mapped file, one
+  AutoFill and one reader script for all tabs, paper tiles but the first in a mapped file, Plain Team's picture
+  and the icon previews mapped.
+- **What is left:** 0.8 MB of live allocations, among them the field's options, and about 0.9 MB of `__DATA_CONST` from
+  the bigger binary, which may not count on a phone (not measured). The kits of the private ink and the
+  frameless paper stay: made later, their first use could wait.
+- Not counted here: memory the GPU holds. The simulator does not show it.
+
+### The display's rate, on the phone
+
+Test iPhone (iPhone 14 Pro), Release, no `xcodebuild`, a throwaway probe: 11 openings of search and 4 starts a
+round, 3 rounds. "Every spring" asked for 120 Hz only in all of the app's springs and the splash; what is kept asks for
+it in the search sheet, its field's border and the splash. "Before" and "every spring" took turns; "kept" ran
+later, alone.
+
+| | before | every spring | kept |
+|---|---|---|---|
+| Openings with frames of 12.5 ms | 33 of 33 | 25 of 33 | 26 of 33 |
+| Such frames in an opening, median | 7 | 1 | 1 |
+| Tap to keyboard at rest, ms, median | 496 | 492 | 491 |
+| Refreshes the splash skipped, median of 12 starts | 40.5 | 30 | 34.5 |
+
+- **Nothing asks for the rate at rest.** In 33 openings and 33 closings, 1 s after each no animation in any window
+  asked for 80 Hz or more, and the sheet's own link was off.
+- **Low Power Mode and Reduce Motion** decide where they did: that code is unchanged. Reduce Motion has its test
+  (`underReduceMotionNothingMoves`). Low Power Mode was not tried on the phone.
+- **The splash still skips refreshes.** Once a frame takes the GPU more than about 6 ms, every second refresh gets
+  none. The kept arm's starts overlap with those before (27 to 46 against 31 to 49), so its gain is likely, not proved.
+
+### Tap to keyboard: where the 9 to 12 ms are
+
+- The simulator's address tap and New Tab start the keyboard 9 and 12 ms later than perf-baseline. Sampled
+  twice for each build, the added time is inside the field's `becomeFirstResponder`: the web page gives up the
+  keys, then the system lays out the keyboard's keys again. The baseline does neither.
+- The page holds the keys only while a hardware keyboard is attached, and a simulator always reports one (decisions,
+  "Safari's gestures and keys"). That a phone without one pays nothing fits the phone's numbers of 24 December
+  (above); it is still to be confirmed on this code.

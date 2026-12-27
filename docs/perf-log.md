@@ -1182,4 +1182,48 @@ later, alone.
   keys, then the system lays out the keyboard's keys again. The baseline does neither.
 - The page holds the keys only while a hardware keyboard is attached, and a simulator always reports one (decisions,
   "Safari's gestures and keys"). That a phone without one pays nothing fits the phone's numbers of 24 December
-  (above); it is still to be confirmed on this code.
+  (above), and part two confirms it on this code.
+
+## Speed pass, part two: launch, and the comparison with perf-baseline (2026-12-27, lane `speed-pass`)
+
+### Tap to keyboard without a hardware keyboard
+
+iPhone Duo simulator, test Mac 1 alone, 15 taps of each kind a build, median ms. The last column is the same build
+told that no hardware keyboard is there (a throwaway argument):
+
+| | perf-baseline | dev with part one | told there is none |
+|---|---|---|---|
+| Address tap, keyboard starts | 53.5 | 63.2 | 55.5 |
+| New Tab, keyboard starts | 63.6 | 77.0 | 67.7 |
+| Address tap, keyboard at rest | 452.9 | 470.0 | 468.6 |
+| New Tab, keyboard at rest | 456.7 | 469.7 | 459.9 |
+
+- **Most of the later start is the page handing the keys over**, which only an attached keyboard asks for. Left as it is.
+- The address tap's 16 ms to rest stay without one: the notice waits behind the system's select-all (24 December, above).
+
+### Launch
+
+- **The address field's layout log took 3.8 ms of the main thread in a launch**, in samples from `main` on (24 starts a
+  build): each time the field takes the focus it looks for the text's views by class name, and `String(describing:)`
+  searches for protocols first. It reads the names with `NSStringFromClass` now; the log's text is the same.
+- **Started by the system**, as a person starts it (`simctl launch`, a tab store on disk without tabs, 36 starts a
+  build, four at a time in rotation, test Mac 1 alone), median ms:
+
+| | perf-baseline | dev `932bf24ab` | that with the memory fixes | dev `0063efbd8` | with the log fix |
+|---|---|---|---|---|---|
+| `launch`: `main` to the search field's focus | 153.0 | 158.7 | 158.7 | 158.4 | 156.3 |
+| `launch.firstFrame` | 216.8 | 207.5 | 205.1 | 193.2 | 208.3 |
+
+- The first frame lands on one of two refreshes, near 192 or near 220 ms, so its median jumps with the share. No build
+  is behind the baseline there.
+- The 3 ms that stay to the focus have no name: in the samples, the rest of the way there is shorter than the baseline's.
+- **Started by the UI test, launch is slower than the baseline, and why is not known.** The gate's `testLaunch` on three
+  builds in turn, 35 starts each, ms:
+
+| | perf-baseline | dev `932bf24ab` | dev `0063efbd8` |
+|---|---|---|---|
+| Fast starts, median (count) | 415 (22) | 452 (24) | 443 (17) |
+| Slow starts, over 485, median (count) | 525 (13) | 554 (11) | 554 (18) |
+
+- About 30 ms, in both groups and on both days' builds, and absent when the system starts the app. The two groups make
+  the gate's verdict "inconclusive": read it beside starts by the system.

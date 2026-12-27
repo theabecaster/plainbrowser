@@ -416,19 +416,29 @@ extension AppDatabase {
         guard let account = try storedAccount(in: db) else { return }
         var spans = try visitSpans(in: db)
         if emptied {
+            // Only removes: a purge's reset must work where a new row can't be written.
+            guard spans.contains(where: { $0.account == account }) else { return }
             spans.removeAll { $0.account == account }
-        } else {
-            // Already stopped: visits made since are no account's. A switch made by a build
-            // without `datedAhead` left no row to start from.
-            guard try readSyncTracking(db) else { return }
-            let ahead = try datedAhead(in: db)
-            let switched = try eligibleSince(in: db) != nil
-            guard ahead != nil || !switched else { return }
-            let after = ahead?.visitID ?? 0
-            let upTo = try Int64.fetchOne(db, sql: "SELECT MAX(id) FROM \(Schema.historyVisit)") ?? 0
-            spans.removeAll { $0.account == account && $0.after == after }
-            if upTo > after { spans.append(VisitSpan(account: account, after: after, upTo: upTo)) }
+            guard !spans.isEmpty else {
+                try db.execute(sql: "DELETE FROM \(Schema.syncState) WHERE key = ?", arguments: [SyncSchema.visitSpansKey])
+                return
+            }
+            try db.execute(
+                sql: "UPDATE \(Schema.syncState) SET value = ? WHERE key = ?",
+                arguments: [try JSONEncoder().encode(spans), SyncSchema.visitSpansKey])
+            return
         }
+        // Already stopped: visits made since are no account's. A switch made by a build without
+        // `datedAhead` left no row to start from.
+        guard try readSyncTracking(db) else { return }
+        let ahead = try datedAhead(in: db)
+        let switched = try eligibleSince(in: db) != nil
+        guard ahead != nil || !switched else { return }
+        let after = ahead?.visitID ?? 0
+        let upTo = try Int64.fetchOne(db, sql: "SELECT MAX(id) FROM \(Schema.historyVisit)") ?? 0
+        guard upTo > after else { return }
+        spans.removeAll { $0.account == account && $0.after == after }
+        spans.append(VisitSpan(account: account, after: after, upTo: upTo))
         try db.execute(
             sql: "INSERT OR REPLACE INTO \(Schema.syncState) (key, value) VALUES (?, ?)",
             arguments: [SyncSchema.visitSpansKey, try JSONEncoder().encode(spans)])

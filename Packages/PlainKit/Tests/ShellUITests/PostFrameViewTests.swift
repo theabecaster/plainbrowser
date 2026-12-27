@@ -1,4 +1,4 @@
-#if os(iOS)
+#if os(iOS) && DEBUG
 import BrowserCore
 import Foundation
 import Testing
@@ -73,6 +73,8 @@ struct PostFrameViewTests {
             #expect(stage.convert(stage.bounds, to: view).maxY == view.bounds.maxY, "its ground reaches the bottom edge")
             #expect(webView.convert(webView.bounds, to: view).maxY == view.bounds.maxY - Self.bar)
             #expect(webView.scrollView.adjustedContentInset.bottom == 0)
+            // Facebook's landscape video keeps its own size on Plain's ground; the others stand on black.
+            #expect(stage.backgroundColor == (address.contains("facebook") ? .clear : .black))
             #expect(view.embedSize == webView.bounds.size)
         }
     }

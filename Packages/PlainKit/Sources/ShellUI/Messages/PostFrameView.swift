@@ -40,9 +40,9 @@ final class PostFrameView: UIView, PostFrameSurface {
     private var platform: String { post.link.platform.displayName }
     /// The embed plays on black; a post, the fallback and the wait sit on Plain's ground.
     /// A player that fills the frame stands on black; an embed that keeps its own size (Facebook's
-    /// landscape video) on Plain's ground, as a post does.
+    /// landscape video) on Plain's ground, as a post does, and so does Spotify's, which is no video.
     private var showsBlackStage: Bool {
-        post.isVideo && (postFrame?.page.fillsFrame ?? EmbedHostPage(post.link).fillsFrame) && postFrame?.phase != .unavailable
+        (post.isVideo || post.link.platform == .youtube) && (postFrame?.page.fillsFrame ?? EmbedHostPage(post.link).fillsFrame) && postFrame?.phase != .unavailable
     }
 
     convenience init(_ postFrame: PostFrame) {
@@ -275,7 +275,8 @@ final class PostFrameView: UIView, PostFrameSurface {
         webView.frame = embedFrame
         guard embedScrolls else { return }
         let insets = UIEdgeInsets(top: 0, left: 0, bottom: coveredBottom, right: 0)
-        if webView.obscuredContentInsets != insets { webView.obscuredContentInsets = insets }
+        guard webView.obscuredContentInsets != insets else { return }
+        webView.obscuredContentInsets = insets
         webView.scrollView.followObscuredBottom(coveredBottom)
     }
 

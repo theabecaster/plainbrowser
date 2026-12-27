@@ -23,7 +23,7 @@ import WebEngine
 
     /// `launch`: what happens to the launch's own field, before any tab is in.
     private func withBrowser(
-        _ phone: UserDefaults, splash: Bool = false, launch: (BrowserViewController) -> Void = { _ in },
+        _ phone: UserDefaults, splash: Bool = false, launch: (BrowserViewController) throws -> Void = { _ in },
         _ body: (BrowserViewController) async throws -> Void = { _ in }
     ) async throws {
         let database = try AppDatabase.inMemory()
@@ -46,7 +46,7 @@ import WebEngine
             window.isHidden = true
             window.rootViewController = nil
         }
-        launch(browser)
+        try launch(browser)
         _ = await session.tabs.restoreSession()
         browser.endAddressEditing()
         try await body(browser)

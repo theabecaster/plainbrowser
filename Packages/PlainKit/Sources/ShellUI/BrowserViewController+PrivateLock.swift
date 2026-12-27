@@ -423,12 +423,13 @@ extension BrowserViewController {
         guard !privateLock.isUnlocking else { return true }
         modeFillUI.haptics.prepare(in: view)
         let lock = privateLock
-        let departures = privateLockUI.departures, tab = currentTab?.id, isInSwitcher = isShowingGallery
+        let departures = privateLockUI.departures, tab = currentTab?.id, switcher = tabsUI.galleryGeneration
         // At once: a second wish in this turn finds the ask up.
         Task.immediate { [weak self] in
             let outcome = await lock.unlock(ifStill: {
                 guard let self, await self.isBack(since: departures) else { return false }
-                return self.currentTab?.id == tab && self.isShowingGallery == isInSwitcher
+                // A switcher on its way out or in since is another screen too.
+                return self.currentTab?.id == tab && self.tabsUI.galleryGeneration == switcher
             })
             if outcome == .unlocked { act() }
         }

@@ -87,9 +87,10 @@ extension ModeFillTests {
                 browser.privateSceneDidLeave()
             case .lockOpens: lock.hasPrivatePages = { false }
             }
-            if refusal != .backgroundAfterTheAnswer { browser.privateSceneDidBecomeActive() }
-            try await Self.wait { !lock.isUnlocking }
+            // The answer comes first, then the window is active again.
+            try await Self.wait { !lock.isUnlocking || browser.privateLockUI.returning != nil }
             browser.privateSceneDidBecomeActive()
+            try await Self.wait { !lock.isUnlocking }
             await Self.settle(browser)
             Self.expectNothingChanged(browser, regular, before)
             #expect(felt.figures.isEmpty && felt.ticks.isEmpty)
@@ -114,8 +115,12 @@ extension ModeFillTests {
             }
             defer { NotificationCenter.default.removeObserver(observer) }
             Door.switcher.ask(browser, from: regular)
-            try #require(lock.isUnlocking)
+            browser.privateSceneWillResignActive()
+            try await Self.wait { browser.privateLockUI.returning != nil }
+            // Still fading out as the answer comes to count.
             browser.dismissGalleryFading()
+            try #require(browser.isShowingGallery)
+            browser.privateSceneDidBecomeActive()
             try await Self.wait { !lock.isUnlocking }
             await Self.settle(browser)
             #expect(lock.isLocked && !opened && !browser.showsPrivateContent)

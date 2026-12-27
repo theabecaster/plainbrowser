@@ -630,9 +630,7 @@ final class PrivateLockTests: XCTestCase {
             app.closeSearchSheet()
             pause(2)
             // Back on the page the links are on.
-            app.openSwitcher()
-            pause(2)
-            app.descendants(matching: .any).matching(NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "tabCard", "Opener")).firstMatch.tap()
+            app.pickInTabsMenu("menu.closeTab")
             app.waitForPage("Opener Page")
             pause(2)
         }

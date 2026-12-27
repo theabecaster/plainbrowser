@@ -94,9 +94,11 @@ final class ChatLinksTests: XCTestCase {
         field.typeText("See you at eight")
         let card = card(app)
         XCTAssertTrue(card.waitFor(timeout: 10), "the link's card")
-        let middle = app.point(in: card)
+        // Its caption: over the keyboard on a short window the card's middle is under the header.
+        pause(1)
+        let caption = app.point(in: card, at: CGVector(dx: 0.3, dy: 0.9))
         shot(app, "quick-taps-0-before")
-        middle.doubleTap()
+        caption.doubleTap()
         for index in 1...4 { shot(app, "quick-taps-\(index)") }
         app.waitForPage("Page A")
         pause(1)

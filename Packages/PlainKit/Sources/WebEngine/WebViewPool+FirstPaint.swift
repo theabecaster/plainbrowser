@@ -9,6 +9,16 @@ import WebKit
     var done = false
 }
 
+/// The one answer to `isWrittenInto`: the page's, or the end of the wait.
+@MainActor private final class WrittenAnswer {
+    var continuation: CheckedContinuation<Bool, Never>?
+
+    func give(_ value: Bool) {
+        continuation?.resume(returning: value)
+        continuation = nil
+    }
+}
+
 // Whether a tab's page has painted something (fix-relaunch-white): what lets a remembered page's
 // picture give way to the live page without a blank screen between them. Asked only for the one
 // web view a picture is held over, for its current document, in a world of its own: no script is
@@ -102,6 +112,57 @@ extension WebViewPool {
             }
         }
         return answered && tab.navigationCount == started
+    }
+
+    /// Resolves once a script has put something to see into the empty document a web view starts
+    /// with, and two frames have passed (or a moment: a hidden page has no frames). A title or a
+    /// script alone is nothing to see. The browser's own first contentful paint counts too, for what
+    /// the document's tree does not tell (a shadow root).
+    static let writtenSource = """
+        const isEmpty = () => {
+          const root = document.documentElement, body = document.body;
+          return !root || !body || !(body.childNodes.length || body.attributes.length || root.attributes.length
+            || document.querySelector('head style, head link'));
+        };
+        if (isEmpty()) {
+          await new Promise((done) => {
+            const observers = [];
+            const finish = () => { for (const one of observers) one.disconnect(); done(); };
+            const tree = new MutationObserver(() => { if (!isEmpty()) finish(); });
+            observers.push(tree);
+            tree.observe(document, { childList: true, subtree: true, attributes: true });
+            try {
+              const paint = new PerformanceObserver((list) => {
+                if (list.getEntriesByName('first-contentful-paint').length) finish();
+              });
+              observers.push(paint);
+              paint.observe({ type: 'paint', buffered: true });
+            } catch (e) {}
+          });
+        }
+        await new Promise((done) => {
+          requestAnimationFrame(() => requestAnimationFrame(done));
+          setTimeout(done, 100);
+        });
+        return true;
+        """
+
+    /// Waits until the empty document of a window a script opened has been written into; false when
+    /// it can't be asked, another document takes its place, or the wait is cancelled. The web view is
+    /// not held meanwhile: the wait can be as long as the window's life.
+    static func isWrittenInto(_ webView: @MainActor () -> WKWebView?) async -> Bool {
+        let answer = WrittenAnswer()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                answer.continuation = continuation
+                guard !Task.isCancelled, let webView = webView() else { return answer.give(false) }
+                webView.callAsyncJavaScript(writtenSource, arguments: [:], in: nil, in: paintWorld) { result in
+                    answer.give((try? result.get()) as? Bool == true)
+                }
+            }
+        } onCancel: {
+            Task { @MainActor in answer.give(false) }
+        }
     }
 
     /// Whether `tab` has a web view at all (live, or on its way to it).

@@ -72,6 +72,10 @@ import UIKit
 ///   `SHORT123` ends on it; an X post is dark, a TikTok one is a player that fills its frame).
 /// - `/held`: a page whose answer waits until the test calls `releaseHeld()` (at most
 ///   `heldLimit`): it stays loading for as long as the test needs, however slow the steps before.
+/// - `/held-style`: a page that commits at once and can't paint until its style sheet comes, which
+///   waits as `/held` does; `/held-link`: a page with a link to `/held`, and one that opens an
+///   empty window and writes a page into it; `/held-dropped`: no answer at all until
+///   `stopDroppingHeld()`, then `/held`; `/held-later`: answers once, then `/held`.
 /// - `/downloads`: links to every kind of download (`serveDownload`): an attachment, files WebKit
 ///   can't show (zip, dmg, pkg), a PDF shown and one as an attachment, an `<a download>` link, a
 ///   `blob:` and a `data:` link made by the page's script, a large slow file, one that fails half
@@ -98,6 +102,8 @@ final class TestServer: @unchecked Sendable {
     /// Answers to `/held` requests not sent yet (`releaseHeld`).
     private var held: [Int: @Sendable () -> Void] = [:]
     private var heldCount = 0
+    private var dropsHeld = true
+    private var answersNextHeld = true
     /// The longest a `/held` answer waits, so a test that never releases it leaves no connection open.
     private static let heldLimit: Double = 600
     private var freshPictureLoads = 0
@@ -199,7 +205,13 @@ final class TestServer: @unchecked Sendable {
                     connection.cancel()
                 })
             }
-            if path.hasPrefix("/held") {
+            // The page a style sheet holds back comes at once, and its sheet waits.
+            if path.hasPrefix("/held"), !path.hasPrefix("/held-style"), !path.hasPrefix("/held-link") {
+                if path.hasPrefix("/held-dropped"), self.dropsHeld { return connection.cancel() }
+                if path.hasPrefix("/held-later"), self.answersNextHeld {
+                    self.answersNextHeld = false
+                    return send()
+                }
                 self.heldCount += 1
                 let id = self.heldCount
                 self.held[id] = send
@@ -273,6 +285,9 @@ final class TestServer: @unchecked Sendable {
         guard tries > 0 else { return }
         queue.asyncAfter(deadline: .now() + 0.05) { [weak self] in self?.sendHeldWhenIn(tries: tries - 1) }
     }
+
+    /// `/held-dropped` waits like `/held` from here on.
+    func stopDroppingHeld() { queue.sync { dropsHeld = false } }
 
     /// Sends every `/held` answer waiting so far.
     func releaseHeld() {
@@ -1200,8 +1215,16 @@ final class TestServer: @unchecked Sendable {
                 """, autoplay: true, top: "<p id=\"paused\">Never paused</p>"))
         case "/big":
             return ("200 OK", Self.bigPage)
-        case "/slow", "/held":
+        case "/slow", "/held", "/held-dropped", "/held-later":
             return ("200 OK", html("Plain Slow", "<h1>Slow Page</h1>"))
+        case "/held-style":
+            return ("200 OK", html("Plain Styled", "<link rel=\"stylesheet\" href=\"/held-sheet.css\"><h1>Styled Page</h1>"))
+        case "/held-link":
+            return ("200 OK", html("Plain Held Link", """
+                <h1>Held Link</h1><p><a href="/held">Go to the slow page</a></p>
+                <p><a href="#" onclick="window.open('').document.write('<title>Written</title><h1>Written Page</h1>'); return false">Write a page</a></p>
+                <p><a href="#" onclick="window.open('/held'); return false">Open a slow window</a></p>
+                """))
         case "/camera":
             return ("200 OK", html("Plain Camera", """
                 <h1 id="state">Calling</h1>

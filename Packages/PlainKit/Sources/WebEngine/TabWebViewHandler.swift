@@ -241,6 +241,7 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
         tab?.set(\.loadError, nil)
         // Not the tab's page until it commits: its state is not saved meanwhile (`currentState`).
         if let tab, let pool, let slot = pool.slot(for: tab) {
+            slot.ground?.loadBegan()
             pool.navigationBecameProvisional(slot, navigation)
             pool.loadStarted(slot, navigation)
         }
@@ -257,6 +258,7 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
                 slot.warmUpNavigation = nil
                 if !tab.showsPostFrame, let url = webView.url { tab.set(\.url, url) }
             }
+            slot.ground?.pageCommitted(isBlank: webView.url?.scheme == "about", isPDF: slot.pendingNavigationIsPDF)
             pool.navigationLeftProvisional(slot, navigation)
             pool.savedStateNavigationCommitted(slot)
             slot.postView.pending = nil
@@ -294,6 +296,7 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
         updateSecurity(of: webView)
         endRestore()
         if let tab, let pool, let slot = pool.slot(for: tab) {
+            slot.ground?.loadEnded()
             pool.scheduleSave(slot)
             pool.contentModeDidFinish(slot, navigation: navigation)
         }
@@ -307,6 +310,7 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
         signposter.webView(webView, didFail: navigation, withError: error)
         endRestore()
         if let tab, let pool, let slot = pool.slot(for: tab) {
+            if !webView.isLoading { slot.ground?.loadEnded() }
             pool.appLinkNavigationEnded(navigation, in: slot, committed: false)
             pool.contentModeDidFail(slot, navigation: navigation)
         }
@@ -327,6 +331,7 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
             if !slot.hasNewerNavigation(than: navigation) {
                 slot.pendingNavigationIsFormSubmission = false
             }
+            if !webView.isLoading { slot.ground?.loadEnded() }
             pool.navigationLeftProvisional(slot, navigation)
             pool.appLinkNavigationEnded(navigation, in: slot, committed: false)
             pool.contentModeDidFail(slot, navigation: navigation)

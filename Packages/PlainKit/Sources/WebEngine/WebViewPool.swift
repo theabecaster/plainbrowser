@@ -1698,6 +1698,7 @@ public final class WebViewPool {
         let (webView, controller, warmUp) = takeWebView(isPrivate: tab.isPrivate, profile: tab.profileID)
         let slot = Slot(tab: tab, webView: webView, controller: controller, pool: self)
         slot.warmUpNavigation = warmUp
+        slot.showGround()
         slot.lastUse = tick()
         slots[tab.id] = slot
         tab.set(\.tier, .live)
@@ -2235,6 +2236,12 @@ public final class WebViewPool {
             id: UUID(), openerID: opener.id, isPrivate: opener.isPrivate, profileID: opener.profileID, pool: self, restoring: nil
         )
         let slot = Slot(tab: child, webView: webView, controller: controller, pool: self)
+        slot.showGround()
+        // A window a script opened is its opener's to write into, with or without an address: the
+        // page may never come, and what is written must show.
+        if !byLinkTap {
+            slot.ground?.watchForWriting { [weak webView] in await Self.isWrittenInto { webView } }
+        }
         slot.popups.openedByItself = gate.byItself || (self.slot(for: opener)?.popups.openedByItself ?? false)
         slot.lastUse = tick()
         slots[child.id] = slot
@@ -2523,6 +2530,20 @@ extension WebViewPool {
             guard let warmUp = warmUpNavigation, let navigation, navigation === warmUp else { return false }
             if ended { warmUpNavigation = nil }
             return true
+        }
+        /// The tab's own ground, until its first page has painted.
+        private(set) var ground: PageGround?
+        func showGround() {
+            guard let tab else { return }
+            ground = PageGround(over: webView, isPrivate: tab.isPrivate, paints: { [weak tab] in
+                guard let tab, let pool = tab.pool else { return false }
+                return await pool.firstPaint(in: tab, contentfulOnly: true, limitMs: EngineChoices.pageGroundPaintLimitMs)
+            }, givesEdgesBack: { [weak self] in
+                guard let self else { return }
+                webView.underPageBackgroundColor = convertedOverscroll
+            }, lifted: { [weak self] in
+                self?.ground = nil
+            })
         }
         var isRestoring: Bool { pendingRestore != nil }
         /// A new tab waiting for its store's session cookies (`holdForCookies`): its commands

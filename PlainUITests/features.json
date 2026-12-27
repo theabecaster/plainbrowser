@@ -602,6 +602,15 @@
         "HideItemsTests"
       ]
     },
+    "page-ground": {
+      "about": "A tab's own ground until its first page paints.",
+      "paths": [
+        "Packages/PlainKit/Sources/WebEngine/PageGround.swift"
+      ],
+      "classes": [
+        "PageGroundTests"
+      ]
+    },
     "lost-page": {
       "about": "The paper plane on an error page.",
       "paths": [

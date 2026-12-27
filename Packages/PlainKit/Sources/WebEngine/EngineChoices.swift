@@ -30,6 +30,23 @@ nonisolated public enum EngineChoices {
     /// keep the rewarm waiting for ever.
     public static let rewarmRetries = 20
 
+    // MARK: The ground under a tab's first page (`PageGround`)
+
+    /// A page draws within a frame or two of the end of its load (up to 70 ms on the simulator).
+    /// This is the end of the ground should WebKit's drawing never tell, far past any of them.
+    public static let pageGroundLoadEndWait: Duration = .seconds(1)
+    /// A page tells of its first paint up to 20 ms before WebKit applies the drawing (simulator);
+    /// two frames at 60 Hz more than that, for a drawing that was already in.
+    public static let pageGroundPaintWait: Duration = .milliseconds(50)
+    /// A page that is asked whether it has painted, and draws nothing that counts as content (a
+    /// spinner of bare boxes), shows after this much even if it never ends loading.
+    public static let pageGroundPaintLimitMs = 5000
+    /// An ask that fails (the page's process is not up yet, or another document took its place) is
+    /// made again after this much. A window a script opened shows whatever it has after this many
+    /// failed asks. An ask that waits has not failed: a page too busy to answer can't draw either.
+    static let pageGroundWriteAskWait: Duration = .milliseconds(100)
+    static let pageGroundWriteAsks = 20
+
     // MARK: The post frame
 
     /// The bar's progress while a post frame's embed loads: WebKit tells no progress for a frame

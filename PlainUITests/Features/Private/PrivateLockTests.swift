@@ -635,7 +635,7 @@ final class PrivateLockTests: XCTestCase {
             app.waitForPage("Opener Page")
             pause(2)
         }
-        func answer(_ name: String) {
+        func answer(_ name: String, until isOpen: () -> Bool) {
             pause(2)
             attachEveryScreen("ask-\(name)")
             // The first ask of an app: may it use Face ID?
@@ -646,8 +646,8 @@ final class PrivateLockTests: XCTestCase {
                 attachEveryScreen("ask-\(name)-allowed")
             }
             XCTAssertFalse(app.otherElements["privateShield"].exists, "no locked screen under the prompt")
-            // Until the prompt has started to look, an answer is lost.
-            for _ in 1...6 {
+            // An answer is lost until the prompt has started to look, which the first one takes long to do.
+            for _ in 1...25 where !isOpen() {
                 Self.answerBiometrics()
                 pause(1)
             }
@@ -657,11 +657,11 @@ final class PrivateLockTests: XCTestCase {
         pause(4)
         leave()
         openLink()
-        answer("link")
-        XCTAssertFalse(app.otherElements["privateShield"].exists)
+        answer("link") { app.webViews.staticTexts["Long Read"].exists }
+        XCTAssertTrue(app.webViews.staticTexts["Long Read"].exists && !app.otherElements["privateShield"].exists)
         leave()
         app.pickInTabsMenu("menu.newPrivateTab")
-        answer("new-tab")
+        answer("new-tab") { app.textFields["searchField"].firstMatch.exists }
         XCTAssertTrue(app.textFields["searchField"].firstMatch.exists, "the field after the prompt")
         app.closeSearchSheet()
         pause(2)
@@ -669,7 +669,7 @@ final class PrivateLockTests: XCTestCase {
         app.openSwitcher()
         pause(2)
         app.buttons["galleryPrivate"].firstMatch.tap()
-        answer("switcher")
+        answer("switcher") { app.buttons["galleryPrivate"].isSelected }
         XCTAssertTrue(app.buttons["galleryPrivate"].isSelected)
         app.terminate()
     }

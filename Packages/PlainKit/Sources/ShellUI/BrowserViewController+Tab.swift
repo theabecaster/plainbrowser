@@ -437,22 +437,21 @@ extension BrowserViewController {
             // Direct tab switch under user or browser action: drop the slide and any queued presses.
             tabsUI.swipe.cancel()
         }
-        // Into private or out of it: the page area's picture as it is now, crossfading into the
-        // other mode once the tab is on screen (`endModeCrossfade`).
-        let modeCover: UIView?
+        // Into private or out of it: the screen's picture as it is now, for the ink that pours over it
+        // or drains from it once the tab is on screen (`endModeChange`).
+        let modeCover: ModeCover?
         let changesMode = tab.isPrivate != showsPrivateMode
         if changesMode {
             // A cover from the other mode must never stay over this one.
             tabsUI.closeCovers.removeAll()
             dropPanePictures()
-            modeCover = beginModeCrossfade()
-            prepareModeFold(cover: modeCover, fieldFollows: keysGoToField)
+            modeCover = beginModeChange(fieldFollows: keysGoToField)
         } else {
             modeCover = nil
         }
         defer {
             if let modeCover {
-                endModeCrossfade(modeCover)
+                endModeChange(modeCover)
             } else if changesMode, !showsPrivateMode, privateLock.closesOnLeaving {
                 // No picture to fade (the switcher is up): the lists change at once all the same.
                 endTabListCrossfades()
@@ -601,7 +600,7 @@ extension BrowserViewController {
         }
         currentTab = nil
         updateHandoff(page: nil, title: "", isPrivate: false)
-        displayAddress(nil, notSecure: false)
+        pill.display(url: nil)
         pill.progressBar.finish()
         // An empty pane beside a private page is in the window's private mode.
         setPrivateChrome(showsPrivateMode)
@@ -701,7 +700,7 @@ extension BrowserViewController {
         defer {
             settlePanesWithStore()
             collapse?()
-            // A mode change crossfades the whole screen on its own (`beginModeCrossfade` in
+            // A mode change pours over the whole screen on its own (`beginModeChange` in
             // `show`); drop any cover from the old mode so a private snapshot never stays over
             // a regular pane.
             if wasShown, currentTab?.isPrivate != tab.isPrivate {
@@ -864,37 +863,16 @@ extension BrowserViewController {
 
     // MARK: Changing mode
 
-    /// The page area's picture before a change of mode (Coal to paper or back), laid over the
-    /// page area to crossfade into what shows next (docs/ui-motion.md, "Crossfade or slide": a
-    /// mode change keeps its place). Above the panes only: the chrome over it changes its own
-    /// material on the same curve (`setPrivateChrome`), so the pill and the field that rise
-    /// from it never show twice. A render-server picture (`afterScreenUpdates: false`): no
-    /// drawing on the main thread. Nil where nothing is seen to change: before the launch is
-    /// done, off screen, or under the switcher, whose own motion takes the screen. Never while
-    /// the private shield is up (locked, or the cover): the panes under it are private, and the
-    /// shield's own fade is the change the user sees.
-    func beginModeCrossfade() -> UIView? {
-        guard tabsUI.isLaunchDone, view.window != nil, !isShowingGallery, !panes.view.isHidden,
-              !isUnderPrivateShield,
-              let cover = panes.view.snapshotView(afterScreenUpdates: false) else { return nil }
-        cover.bounds = panes.view.bounds
-        cover.center = panes.view.center
-        cover.transform = panes.view.transform
-        cover.isUserInteractionEnabled = false
-        cover.tag = Self.modeCoverTag
-        cover.accessibilityElementsHidden = true
-        view.insertSubview(cover, aboveSubview: panes.view)
-        return cover
-    }
-
-    /// The new mode is on screen under `cover`: it fades away over `Motion.modeChangeDuration`.
+    /// Where no ink pours (`beginModeChange`): the page area's picture before the change crossfades into
+    /// what shows next (docs/ui-motion.md, "Crossfade or slide": a mode change keeps its place). Above the
+    /// panes only: the chrome over it changes its own material on the same curve (`setPrivateChrome`), so
+    /// the pill and the field that rise from it never show twice. The new mode is on screen under `cover`:
+    /// it fades away over `Motion.modeChangeDuration`.
     /// Input never waits (the picture takes no touches), and a second change starts its own
     /// cover over this one, so nothing snaps.
-    func endModeCrossfade(_ page: UIView) {
-        let cover = pictureLeft(page)
+    func crossfadeMode(from cover: UIView) {
         let signposter = Signposts.signposter
         let toPrivate = showsPrivateMode
-        if playModeFold(cover) { return }
         // The shield came up with the change: nothing fades under it.
         guard !isUnderPrivateShield else { return cover.removeFromSuperview() }
         #if DEBUG
@@ -907,14 +885,14 @@ extension BrowserViewController {
             UIView.animate(withDuration: Motion.modeChangeDuration / 2) { self?.updateStatusBarForStart() }
         }
         let state = signposter.beginInterval(Signposts.privateModeSwitch, "\(toPrivate ? "in" : "out")")
-        let change = modeFoldUI.generation
+        let change = modeFillUI.generation
         UIView.animate(
             withDuration: Motion.modeChangeDuration, delay: 0,
             options: [.curveEaseInOut, .allowUserInteraction, .beginFromCurrentState],
             animations: { cover.alpha = 0 },
             completion: { [weak self] _ in
                 cover.removeFromSuperview()
-                if self?.modeFoldUI.generation == change { self?.modeFoldUI.picturesPrivate = false }
+                if self?.modeFillUI.generation == change { self?.modeFillUI.picturesPrivate = false }
                 self?.updateStatusBarForStart()
                 signposter.endInterval(Signposts.privateModeSwitch, state)
                 #if DEBUG
@@ -929,10 +907,10 @@ extension BrowserViewController {
     /// A mode crossfade is running (its picture is over the panes).
     var isChangingMode: Bool {
         // Its model alpha is already 0 once the fade is set: what shows is the presentation's.
-        modeFoldUI.holdsClock || view.subviews.contains { $0.tag == Self.modeCoverTag && ($0.layer.presentation()?.opacity ?? 1) > 0.5 }
+        modeFillUI.holdsClock || view.subviews.contains { $0.tag == Self.modeCoverTag && ($0.layer.presentation()?.opacity ?? 1) > 0.5 }
     }
 
-    /// A mode crossfade still running ends at once: the switcher takes the screen (its picture
+    /// Private's ink, or a mode crossfade, still running ends at once: the switcher takes the screen (its picture
     /// must never lie over the cards), the window changes size (it would no longer fit), or the
     /// app leaves the front (a private page's picture must never reach the app switcher's
     /// snapshot after Leave Private).
@@ -941,8 +919,7 @@ extension BrowserViewController {
             cover.layer.removeAllAnimations()
             cover.removeFromSuperview()
         }
-        endModeFold()
-        settleModeChrome()
+        endModeFill()
         forgetModeChange()
         updateStatusBarForStart()
     }
@@ -957,9 +934,6 @@ extension BrowserViewController {
         // The lock hears every change of mode on screen (leaving private locks it; arriving
         // while locked shows the locked screen).
         defer { updatePrivateShield(animated: true) }
-        // The page folds: the bars change colour as its edge passes them (`settleModeChrome`). Their
-        // tabs are the new mode's at once.
-        guard !modeFoldUI.holdsChrome else { return reloadTabLists() }
         setChromeLook(private: isPrivate)
     }
 
@@ -967,8 +941,8 @@ extension BrowserViewController {
     func setChromeLook(private isPrivate: Bool) {
         guard pill.isPrivateTint != isPrivate else { return }
         pill.isPrivateTint = isPrivate
-        // Out of private by any way but the fold's: the clock is the system's again.
-        if !isPrivate, modeFoldUI.fold == nil { setClock(nil) }
+        // Out of private by any way but the ink's: the clock is the system's again.
+        if !isPrivate, modeFillUI.ink == nil { setClock(nil) }
         // The search sheet takes the mode at once and the pill in `quick`: the field that opens
         // with a change rises from the pill in the new mode. On the long ease their glass and blur
         // kept the old mode's dark through the change and then switched in one frame; the pill's
@@ -977,10 +951,14 @@ extension BrowserViewController {
             sheet.setPrivate(isPrivate)
             launchUI.frost.setPrivateAccent(isPrivate)
         }
-        Motion.animate(Motion.quick) { self.pill.setPrivate(isPrivate) }
-        if modeFoldUI.fieldFollows { pill.coverWithMode() }
+        if modeFillUI.fills, !modeFillUI.fieldFollows {
+            UIView.performWithoutAnimation { pill.setPrivate(isPrivate) }
+        } else {
+            Motion.animate(Motion.quick) { self.pill.setPrivate(isPrivate) }
+        }
+        if modeFillUI.fieldFollows { pill.coverWithMode() }
         // The whole screen changes mode together: the material on the page area's crossfade, or
-        // whole and at once beside a folding page.
+        // whole and at once under the ink.
         let material = {
             self.duo.top.band.setPrivate(isPrivate)
             self.duo.strip?.setPrivate(isPrivate)
@@ -995,7 +973,7 @@ extension BrowserViewController {
             // The strip under the status bar too, so the whole screen says private, quietly.
             self.view.backgroundColor = isPrivate ? Paper.privateBackground : Paper.background
         }
-        if modeFoldUI.folds {
+        if modeFillUI.fills {
             UIView.performWithoutAnimation(material)
         } else {
             Motion.animate(Motion.modeChange, changes: material)
@@ -1022,7 +1000,7 @@ extension BrowserViewController {
             // A failed load shows the address that was tried, as Share and Copy Link use it
             // (state rules §4), not the page before it. Nothing loaded, so nothing is "Not Secure".
             let notSecure = !new.isFailed && (new.security == .notSecure || new.security == .certificateBypassed)
-            displayAddress(new.shownAddress, notSecure: notSecure)
+            pill.display(url: new.shownAddress, notSecure: notSecure)
             if !isEditingAddress { pill.textField.text = new.shownAddress?.absoluteString }
         }
         if let old, old.url != new.url, isShowingReader, !ReaderRenderer.isReaderURL(new.url) {

@@ -134,8 +134,10 @@
         "Packages/PlainKit/Sources/BrowserCore/FixedChoices+FramelessMotion.swift",
         "Packages/PlainKit/Sources/ShellUI/BrowserViewController+Frameless.swift",
         "Packages/PlainKit/Sources/ShellUI/BrowserViewController+FramelessTip.swift",
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+FramelessPaper.swift",
         "Packages/PlainKit/Sources/BrowserCore/FramelessRules.swift",
         "Packages/PlainKit/Sources/BrowserCore/FramelessTip.swift",
+        "Packages/PlainKit/Sources/BrowserCore/FramelessPaper.swift",
         "Packages/PlainKit/Sources/BrowserCore/FixedChoices+Frameless.swift"
       ],
       "classes": [

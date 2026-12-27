@@ -285,4 +285,71 @@ final class PrivateStatusBarTests: XCTestCase {
         }
         app.terminate()
     }
+
+    /// For a film: private's ink in and out over a page, in the start screen, and over a dark and a
+    /// colourful page.
+    func testCaptureTheInk() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        executionTimeAllowance = 600
+        let server = try startTestServer()
+        func leave(_ app: XCUIApplication) {
+            app.buttons["more"].firstMatch.tap()
+            let leave = app.buttons["more.leavePrivate"].firstMatch
+            XCTAssertTrue(leave.waitFor(timeout: 8) && leave.waitForStableFrame())
+            pause(2)
+            leave.tap()
+            pause(5)
+            app.closeSearchSheet()
+            pause(4)
+        }
+        func launched(_ path: String) -> XCUIApplication {
+            let app = XCUIApplication.introSeen()
+            app.launchArguments += ["-PlainUITestNoMenuDrag", "-PlainOpen", "http://" + server.address(path)]
+            app.launch()
+            XCTAssertTrue(app.waitForFirstScreen(timeout: 20))
+            // The ink's part of the GPU is made at idle.
+            pause(6)
+            return app
+        }
+        // Over a page and back to it, from a private page of the same ground.
+        for (path, link) in [("/opener", "Read the long page"), ("/ground-dark", "The same ground"), ("/ground-busy", "The same ground")] {
+            let app = launched(path)
+            app.webViews.links[link].firstMatch.press(forDuration: 1.2)
+            let item = app.buttons["Open in Private Tab"]
+            XCTAssertTrue(item.waitFor(timeout: 8))
+            pause(2)
+            item.tap()
+            pause(6)
+            if path == "/opener" {
+                // The switcher's two sides.
+                app.openSwitcher()
+                pause(4)
+                app.buttons["galleryRegular"].firstMatch.tap()
+                pause(4)
+                app.buttons["galleryPrivate"].firstMatch.tap()
+                pause(4)
+                app.scrollViews["tabGallery"].descendants(matching: .any).matching(identifier: "tabCard").firstMatch.tap()
+                pause(5)
+                leave(app)
+                app.terminate()
+                continue
+            }
+            // The last private tab closes: back on the page.
+            app.pickInTabsMenu("menu.closeTab")
+            pause(5)
+            app.terminate()
+        }
+        // The start screen, search opening with it.
+        let app = launched("/opener")
+        app.pickInTabsMenu("menu.newTab")
+        pause(4)
+        app.closeSearchSheet()
+        pause(4)
+        app.buttons["start.privateTab"].firstMatch.tap()
+        pause(5)
+        app.closeSearchSheet()
+        pause(4)
+        leave(app)
+        app.terminate()
+    }
 }

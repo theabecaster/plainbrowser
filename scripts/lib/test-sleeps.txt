@@ -17,6 +17,7 @@
 2 Packages/PlainKit/Tests/FeatureUITests/HistoryAndFavoritesModelTests.swift
 2 Packages/PlainKit/Tests/FeatureUITests/ImportModelTests.swift
 1 Packages/PlainKit/Tests/FeatureUITests/InAppNoticeCardTests.swift
+3 Packages/PlainKit/Tests/FeatureUITests/InkFillTests.swift
 1 Packages/PlainKit/Tests/FeatureUITests/MessagesNewPhoneUITests.swift
 4 Packages/PlainKit/Tests/FeatureUITests/MessagesSafetyTests.swift
 4 Packages/PlainKit/Tests/FeatureUITests/MessagesUITests.swift
@@ -109,7 +110,7 @@
 1 Packages/PlainKit/Tests/ShellUITests/LaunchOrderTests.swift
 1 Packages/PlainKit/Tests/ShellUITests/MessagesAdapterTests.swift
 2 Packages/PlainKit/Tests/ShellUITests/MessagesReadingTests.swift
-2 Packages/PlainKit/Tests/ShellUITests/ModeFoldTests.swift
+2 Packages/PlainKit/Tests/ShellUITests/ModeFillTests.swift
 1 Packages/PlainKit/Tests/ShellUITests/OwnMotion.swift
 1 Packages/PlainKit/Tests/ShellUITests/PagePopoverMotionTests.swift
 2 Packages/PlainKit/Tests/ShellUITests/PrivateFlowWalkTests.swift

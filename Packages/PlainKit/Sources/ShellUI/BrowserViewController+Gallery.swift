@@ -178,6 +178,8 @@ extension BrowserViewController: GalleryHost {
             dismissPostViewer()
         }
         guard let opening = galleryListToOpen() else { return nil }
+        // It has Private | Tabs: there again if a memory warning took it.
+        InkFillView.warm(now: true)
         let (profile, showsPrivate) = opening
         // Opening the tab switcher takes over from any running tab slide and its queued presses.
         tabsUI.swipe.cancel()
@@ -314,6 +316,7 @@ extension BrowserViewController: GalleryHost {
         let gallery = TabGalleryViewController(dataSource: tabs)
         gallery.shortTitles = session.shortTitles
         gallery.onLastTabClosed = { [weak self] in self?.galleryLastTabClosed() }
+        gallery.onPresent = { [weak self] in self?.dropModeCrossfades() }
         addChild(gallery)
         gallery.view.frame = view.bounds
         gallery.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -536,6 +539,11 @@ extension BrowserViewController: GalleryHost {
         tabsUI.galleryTransition = nil
         running?.cancel()
         tabsUI.gallery?.dropCardsTurn()
+        // Ink between its two sides ends with the switcher.
+        if modeFillUI.ink != nil {
+            endModeFill()
+            forgetModeChange()
+        }
     }
 
     /// Fades the gallery out with no zoom (a new tab, the last tab closed).
@@ -854,7 +862,7 @@ extension BrowserViewController: GalleryHost {
         case .switchList:
             if wasPrivate { tabs.setShowingProfile(session.tabs.activeProfile) }
             tabs.setShowingPrivateTabs(!wasPrivate)
-            gallery.reloadTabs(animated: false)
+            gallery.turnSide()
             if let batch {
                 tabs.offerReopen(batch)
                 gallery.showReopenToast()
@@ -916,7 +924,7 @@ extension BrowserViewController: GalleryHost {
             start.onAction = { [weak self] in self?.beginAddressEditing() }
             start.onPaperLost = { [weak self] in self?.bringSheetNow() }
             start.onPressShortcut = { [weak self] id in
-                if id == "start.privateTab" || id == "start.regularTab" { self?.modeFoldUI.haptics.prepare(in: self?.view) }
+                if id == "start.privateTab" || id == "start.regularTab" { self?.modeFillUI.haptics.prepare(in: self?.view) }
             }
             webContainer.addSubview(start)
             updateStartChrome()

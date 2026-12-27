@@ -49,9 +49,9 @@ two-hit pattern. A *bump* is a faint soft impact, at most one a second.
 - [ ] `[run 1]` Long-press and reorder across three slots: the system's lift, three ticks, a drop on letting go. Drop it back where it started: no drop.
 - [ ] `[run 1]` Gallery scrolling and snapping: silent.
 - [ ] `[run 2]` Close All: the confirmation is silent, then one soft close. Reopen (menu or toast): a light tap as the card comes back.
-- [ ] `[private]` Private | Tabs in the switcher: a tick per side change; tapping the shown side: silent. (The strip and the sidebar have no switch any more.)
+- [ ] `[private]` Private | Tabs in the switcher: the ink's two taps per side change (one tick with Reduce Motion); tapping the shown side: silent. (The strip and the sidebar have no switch any more.)
 - [ ] `[private]` Close All Private Tabs (switcher More, or the tabs menu on a private page): one soft close, no tick with it.
-- [ ] `[private]` New Private Tab (hold "+", the tabs menu, More, the start screen's Private Tab, a link's Open in Private Tab), Leave Private, closing the new private tab's search untouched: no haptic of Plain's (the menus' own only); the screen turns Night or back.
+- [ ] `[private]` New Private Tab (hold "+", the tabs menu, More, the start screen's Private Tab, a link's Open in Private Tab), Leave Private, closing the new private tab's search untouched: the ink's two taps, soft then light on the way in, light then soft on the way out.
 - [ ] `[run 2]` New profile: success only (no tick glued to it). Delete profile: a soft close only.
 
 ## Inner screen (unfolded)

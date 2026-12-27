@@ -117,7 +117,7 @@ extension BrowserViewController {
                 guard let self else { return }
                 // The lock closed during a change of mode: the change ends now, and the lists' own.
                 if self.privateLock.isLocked {
-                    if self.modeFoldUI.picturesPrivate { self.dropModeCrossfades() }
+                    if self.modeFillUI.picturesPrivate { self.dropModeCrossfades() }
                     self.endTabListCrossfades()
                 }
                 self.updatePrivateShield(animated: true)

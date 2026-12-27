@@ -109,6 +109,106 @@ final class FramelessTests: XCTestCase {
         XCTAssertEqual(after, before.y, accuracy: accuracy, "the lines being read stay where they were")
     }
 
+    /// The first push after a launch folds its paper in, however quick the finger is, and so do the next ones. Its
+    /// shader was never compiled before, as after an update.
+    func testTheFirstPushHasItsPaper() throws {
+        for isPrivate in [false, true] {
+            let kind = isPrivate ? "private" : "regular"
+            let app = try launch(isPrivate: isPrivate, ["-PlainPaperCold"])
+            let since = Date(), isAsked = app.waitForNote("framelessPaper.asked", after: 0, timeout: 15), asked = Date().timeIntervalSince(since)
+            XCTAssertTrue(isAsked, "\(kind): asked for before anybody pushes")
+            let isMade = app.waitForNote("framelessPaper.made", after: 0, timeout: 60), made = Date().timeIntervalSince(since)
+            print("[paper] \(kind) asked \(isAsked) \(String(format: "%.1f", asked)) s, made \(isMade) \(String(format: "%.1f", made)) s")
+            XCTAssertTrue(isMade, "\(kind): made before anybody pushes")
+            for time in 1...2 {
+                flick(app)
+                XCTAssertTrue(waitUntil(timeout: 4) { !self.barShows(app) }, "\(kind) \(time): in")
+                XCTAssertTrue(app.waitForNote("framelessFold.in.paper", after: time - 1, timeout: 4), "\(kind) \(time): with paper")
+                pause(1.5)
+                tapEdge(app)
+                XCTAssertTrue(waitUntil(timeout: 4) { self.barShows(app) }, "\(kind) \(time): back")
+                XCTAssertTrue(app.waitForNote("framelessFold.back.paper", after: time - 1, timeout: 4), "\(kind) \(time): with paper")
+                pause(1)
+            }
+            XCTAssertEqual(app.noted("framelessPaper.made"), 1, "\(kind): made once, and kept")
+            app.terminate()
+        }
+    }
+
+    /// A push that ends before its paper is made: the bars leave alone and the paper joins them on that same way.
+    /// It prints when each flick came, for the films.
+    func testAPushThatBeatsThePaperGetsItOnItsWay() throws {
+        for isPrivate in [false, true] {
+            let kind = isPrivate ? "private" : "regular"
+            let app = try launch(isPrivate: isPrivate, ["-PlainPaperTakes", "0.3"])
+            pause(1)
+            print("[paper] \(kind) joined at=\(Date().timeIntervalSince1970)")
+            flick(app)
+            XCTAssertTrue(app.waitForNote("framelessFold.in.joined", after: 0, timeout: 4), "\(kind): on the same way")
+            XCTAssertEqual(app.noted("framelessFold.in.notReady"), 1, "\(kind): the push was first")
+            XCTAssertTrue(waitUntil(timeout: 4) { !self.barShows(app) }, "\(kind): in")
+            pause(1.5)
+            tapEdge(app)
+            XCTAssertTrue(waitUntil(timeout: 4) { self.barShows(app) }, "\(kind): back")
+            XCTAssertTrue(app.waitForNote("framelessFold.back.paper", after: 0, timeout: 4), "\(kind): with paper")
+            app.terminate()
+        }
+    }
+
+    /// Which ways in and back had their paper, launch by launch and after all that throws it away. For
+    /// `scripts/matrix.sh --record`: it prints when each flick came, to find it in the film.
+    func testCaptureThePaperOfEveryPush() throws { try captureThePaperOfEveryPush(isPrivate: false) }
+    func testCaptureThePaperOfEveryPrivatePush() throws { try captureThePaperOfEveryPush(isPrivate: true) }
+
+    private func captureThePaperOfEveryPush(isPrivate: Bool) throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        addTeardownBlock { await MainActor.run { XCUIDevice.shared.orientation = .portrait } }
+        func goThere(_ app: XCUIApplication, _ what: String, push: () -> Void) {
+            func paper(_ way: String) -> [Int] { ["paper", "notReady", "occupied"].map { app.noted("framelessFold.\(way).\($0)") ?? 0 } }
+            func said(_ way: String, since before: [Int]) -> String {
+                let new = zip(paper(way), before).map { $0 - $1 }
+                return "paper \(new[0]) notReady \(new[1]) occupied \(new[2])"
+            }
+            let into = paper("in"), back = paper("back")
+            print("[paper] \(what) at=\(Date().timeIntervalSince1970)")
+            push()
+            _ = waitUntil(timeout: 4) { !self.barShows(app) }
+            pause(1.5)
+            print("[paper] \(what) in: \(said("in", since: into))")
+            tapEdge(app)
+            _ = waitUntil(timeout: 4) { self.barShows(app) }
+            pause(1)
+            print("[paper] \(what) back: \(said("back", since: back))")
+        }
+        let kind = isPrivate ? "private" : "regular"
+        /// A Debug build in a busy simulator makes it many times slower than a phone does.
+        func waitForPaper(_ app: XCUIApplication, after made: Int, _ what: String) {
+            let since = Date(), isMade = app.waitForNote("framelessPaper.made", after: made, timeout: 15)
+            print("[paper] \(kind) \(what): made \(isMade) after \(String(format: "%.1f", Date().timeIntervalSince(since))) s")
+        }
+        let app = try launch(isPrivate: isPrivate)
+        waitForPaper(app, after: 0, "launch")
+        for time in ["first", "second"] { goThere(app, "\(kind) \(time)") { self.flick(app) } }
+        let made = app.noted("framelessPaper.made") ?? 0
+        leaveAppAndReturn(app)
+        waitForPaper(app, after: made, "return")
+        goThere(app, "\(kind) back from another app") { self.flick(app) }
+        app.terminate()
+        let menu = try launch(isPrivate: isPrivate)
+        goThere(menu, "\(kind) Hide Controls first") { self.hideControlsFromMore(menu) }
+        XCUIDevice.shared.orientation = .landscapeLeft
+        pause(3)
+        goThere(menu, "\(kind) turned") { self.flick(menu) }
+        XCUIDevice.shared.orientation = .portrait
+        pause(3)
+        let look = XCUIDevice.shared.appearance
+        XCUIDevice.shared.appearance = look == .dark ? .light : .dark
+        pause(3)
+        goThere(menu, "\(kind) other appearance") { self.flick(menu) }
+        XCUIDevice.shared.appearance = look
+        menu.terminate()
+    }
+
     /// The way in and back on a private page, for `scripts/matrix.sh --record`: the paper that folds
     /// is coal.
     func testCaptureInAndBackInPrivate() throws {
@@ -387,6 +487,12 @@ final class FramelessTests: XCTestCase {
     private func push(_ app: XCUIApplication, _ distance: CGFloat, hold: TimeInterval = 0.3) {
         let start = pill(app).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         start.press(forDuration: 0.02, thenDragTo: start.withOffset(CGVector(dx: 0, dy: isBarOnTop(app) ? -distance : distance)), withVelocity: 120, thenHoldForDuration: hold)
+    }
+
+    /// As a hand does it: a flick, which leaves no time to make anything on the way.
+    private func flick(_ app: XCUIApplication) {
+        let start = pill(app).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)), way = reach(app)
+        start.press(forDuration: 0.02, thenDragTo: start.withOffset(CGVector(dx: 0, dy: isBarOnTop(app) ? -way : way)), withVelocity: 700, thenHoldForDuration: 0)
     }
 
     /// Past the push's line, and still on the screen.
@@ -818,6 +924,10 @@ final class FramelessTests: XCTestCase {
         XCTAssertTrue(waitUntil(timeout: 2) { !self.barShows(app) })
         pause(0.5)
         shot("returned")
+        // The paper is kept, and marks only what the person does.
+        XCTAssertEqual(app.noted("framelessFold.back.alone"), 1)
+        XCTAssertEqual(app.noted("framelessFold.in.alone"), 1)
+        XCTAssertEqual(app.noted("framelessFold.back.paper"), 0)
 
         // It takes the keys and shows no keyboard: the bar can be touched meanwhile.
         page.buttons["Component"].firstMatch.tap()
@@ -910,24 +1020,29 @@ final class FramelessTests: XCTestCase {
         XCTAssertFalse(app.textFields["searchField"].waitFor(timeout: 1), "a double tap brings the bar back and no more")
     }
 
-    /// A way in or back that is cut off (turned round at once, the window turned, the app left, a private
-    /// page locked) leaves no paper and no picture on screen and never holds the bar, with the paper and
-    /// under Reduce Motion, and an ordinary scroll still moves the bar.
-    func testCutOffCrossfadesNeverHoldTheBar() throws {
+    /// A way in or back that is cut off (turned round at once, the window turned, the app left) leaves no paper
+    /// and no picture on screen and never holds the bar, and an ordinary scroll still moves the bar.
+    func testCutOffFoldsNeverHoldTheBar() throws { try cutOff([]) }
+
+    /// The same under Reduce Motion.
+    func testCutOffCrossfadesNeverHoldTheBar() throws { try cutOff(["-PlainReduceMotion"]) }
+
+    private func cutOff(_ motion: [String]) throws {
         addTeardownBlock { await MainActor.run { XCUIDevice.shared.orientation = .portrait } }
-        for motion in [["-PlainReduceMotion"], []] {
-            let app = try launch("/long", heading: "Long Read", motion)
-            for cut in ["tap", "turn", "away"] {
-                enterAndCut(app, cut, "\(motion) \(cut)")
-                // The next way in starts from the page's top, however many went before.
-                app.webViews.firstMatch.swipeDown(velocity: .fast)
-            }
-            app.webViews.firstMatch.swipeUp(velocity: .fast)
-            XCTAssertTrue(waitUntil(timeout: 3) { !self.barShows(app) }, "an ordinary scroll still hides the bar")
+        let app = try launch("/long", heading: "Long Read", motion)
+        for cut in ["tap", "turn", "away"] {
+            enterAndCut(app, cut, "\(motion) \(cut)")
+            // The next way in starts from the page's top, however many went before.
             app.webViews.firstMatch.swipeDown(velocity: .fast)
-            XCTAssertTrue(waitUntil(timeout: 3) { self.barShows(app) }, "and brings it back")
-            app.terminate()
         }
+        app.webViews.firstMatch.swipeUp(velocity: .fast)
+        XCTAssertTrue(waitUntil(timeout: 3) { !self.barShows(app) }, "an ordinary scroll still hides the bar")
+        app.webViews.firstMatch.swipeDown(velocity: .fast)
+        XCTAssertTrue(waitUntil(timeout: 3) { self.barShows(app) }, "and brings it back")
+    }
+
+    /// The same for a private page that is locked meanwhile.
+    func testACutUnderThePrivateShieldLeavesNothing() throws {
         let locked = try launch("/long", heading: "Long Read", isPrivate: true, ["-PlainPrivateLock", "faceID", "-PlainPrivateLockAnswer", "unlock"])
         enterAndCut(locked, "away", "under the private shield")
     }

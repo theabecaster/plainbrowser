@@ -1002,6 +1002,44 @@ after one that is not counted, ms (the rounds' medians in brackets):
 - **Left as it is.** The time inside the selection is the system's. Selecting earlier would show the highlight on a
   moving field; selecting after the notice would only move the number.
 
+## Private pours in as ink (2026-12-26, lane `private-fill`)
+
+Test iPhone (iPhone 14 Pro), Release, without `xcodebuild`: the app made each change itself, 12 times in and
+12 times out per place. Medians in ms from the tap; "first" is the first frame of the motion on the screen,
+"commit" the end of the main thread's work, "late" the changes with one frame late. The fold is `36f363cc8`.
+
+| | Ink: first in / out | Fold: first in / out | Ink: commit in / out | Fold: commit in / out | Ink: late in / out |
+|---|---|---|---|---|---|
+| Start screen | 66 / 110 | 110 / 106 | 71 / 73 | 68 / 64 | 0 / 0 |
+| Page | 69 / 118 | 87 / 115 | 54 / 80 | 44 / 72 | 2 / 0 |
+| With search | 95 / 127 | 134 / 145 | 116 / 112 | 101 / 108 | 0 / 0 |
+| Page with a video | 57 / 129 | 84 / 121 | 56 / 87 | 44 / 78 | 0 / 0 |
+| Switcher | 82 / 85 | 102 / 99 | 37 / 35 | 40 / 41 | 2 / 1 |
+
+- Way out, "first" is the surface; the picture darkens before it.
+- **Memory:** 20 to 26 MB more at its most during a change, the fold 15 to 21. After all of them the app stood at
+  83.6 MB, with the fold at 79.2.
+- **GPU:** at most 4 ms a frame.
+- **After this run** a drain's surface was made to wait until its picture is whole ink (not in the table). Run again
+  on the same phone, 12 times in and 12 out over a white page and in the switcher: no late frame in 48 changes. The
+  surface of a drain now starts 144 ms after the tap over a page (118 before) and 174 ms in the switcher (85), and
+  is out of the window at 554 and 582 ms; the picture darkens from the commit on, at 80 and 39 ms. Pours start as
+  before, at 68 and 85 ms.
+- **How long Leave Private holds the main thread** (simulators on test Mac 1, full speed, no recorder, load 5 to 38;
+  six times from the private start screen on each; the first hold after the tap, ms, median and range), the ink with
+  the dimming drain (`4ab3dbaa0`) against the last build before the ink (`22c753a0f`):
+
+  | | Before the ink | Ink |
+  |---|---|---|
+  | iPhone 17 | 107 (102-116) | 116 (88-118) |
+  | iPhone Duo, closed | 105 (103-111) | 124 (105-141) |
+
+  A second hold of 41 to 62 follows on both, in both builds. The surface starts 153 ms after the tap on both devices
+  (medians; 122 to 203); before the drain dimmed (`f72c67fb0`) 178 and 173. **For the final speed pass:** the closed Duo's 19 ms more. A film of the closed Duo on the
+  same Mac at load 26 to 47 once showed some 2 s before the surface; not seen again, its cause not found.
+- **At 60 Hz, by the motion's own arithmetic, not filmed:** 25 to 27 frames with the surface in the window, the
+  largest step 7.3% of its height (62 points on an iPhone 17), and no step more than 4.2 points longer than the one before.
+
 ## The launch splash's fold and dive, on the phone (2026-12-26, lane `logo-fold`)
 
 Test iPhone (iPhone 14 Pro), Release, under `xcodebuild`, dev `649763b54` against the lane, in blocks of old, new,
@@ -1028,3 +1066,28 @@ old, new, then old, new, new, old. Medians; the splash is on in every start.
   time, because the display link hands out later ones. To try first: the whole screen is drawn with 4x
   multisampling although only the mark moves. For the final speed pass.
 - **Not measured:** the frames of Core Animation's fold, which the system draws, and the memory given back.
+
+## Frameless's push with the paper made ahead, on the phone (2026-12-26, lane `frameless-paper`)
+
+Test iPhone (iPhone 14 Pro, 120 Hz), Release, isolated runs, no `xcodebuild`. The app called what the finger's
+push and the tap on the edge call: a quick push is 44 pt in 50 ms, a slow one 110 pt in 500 ms; ten of each, in
+and back, regular and private, so 40 ways in and 40 back for each build. Medians, regular / private:
+
+| | dev | paper made ahead |
+|---|---|---|
+| Paper there before the push | 0 of 40 | 40 of 40 |
+| Paper drawn, in and back | 80 of 80 | 80 of 80 |
+| Quick push to the bar's first moved frame, ms | 32.2 / 31.7 | 31.7 / 31.9 |
+| Quick push let go to the paper's first frame, ms | 44.0 / 39.9 | 44.2 / 43.2 |
+| Main thread in the turn it lets go, quick / slow, regular, ms | 3.5 / 8.9 | 3.9 / 8.8 |
+| Late frames of the paper, in / back | 0 / 40 | 0 / 40 |
+
+- **No difference where the shader was compiled before.** The paper is made in 20 to 50 ms, within a quick push.
+  The first push after a new install, where it takes 379 ms, was not measured here. The first making after
+  installing over an older copy took 47 to 52 ms: the compiled shader was still there.
+- **The one late frame of every way back (25 ms) is on dev too.**
+- **Making it at rest:** 0.04 ms of the main thread, no late frame, 5 to 6 MB kept the first time and up to about
+  0.3 MB for a new look.
+- A simulator A/B of launch, link tap and memory with ten tabs (3 rounds) had level medians and was inconclusive.
+- Measured with the paper made at a low priority. It is made at the push's own priority since, off the main thread
+  still; not measured again.

@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import BrowserCore
 import DesignSystem
 import Metal
 import os
@@ -65,7 +66,11 @@ nonisolated final class FrameFoldKit: @unchecked Sendable {
         }
         self.device = device
         self.queue = queue
-        let library = try device.makeLibrary(source: frameFoldShaderSource, options: nil)
+        var source = frameFoldShaderSource
+        #if DEBUG
+        if let salt = Self.debugCold.withLock({ $0.salt }) { source += "\n// " + salt }
+        #endif
+        let library = try device.makeLibrary(source: source, options: nil)
         paper = try PaperMetal.pipeline(device: device, library: library, vertex: "paper_vertex", fragment: "paper_fragment", archive: nil).0
         shade = try PaperMetal.pipeline(device: device, library: library, vertex: "shade_vertex", fragment: "shade_fragment", archive: nil).0
         paperDepth = try PaperMetal.depthState(device: device, .less, write: true)
@@ -138,10 +143,38 @@ nonisolated final class FrameFoldKit: @unchecked Sendable {
     }
 
     private static let shared = Mutex<FrameFoldKit?>(nil)
+
+    #if DEBUG
+    /// `salt`: a shader Metal has not compiled before, as after a first install (`-PlainPaperCold`). `takes`: the
+    /// paper is made at the push only and takes so many seconds, so the push beats it (`-PlainPaperTakes <seconds>`).
+    struct DebugCold {
+        var salt: String?
+        var takes = 0.0
+    }
+
+    /// The arguments work in isolated runs only.
+    static let debugCold = Mutex<DebugCold>({
+        let arguments = ProcessInfo.processInfo.arguments
+        guard TestIsolation.isActive else { return DebugCold() }
+        let at = arguments.firstIndex(of: "-PlainPaperTakes").map { $0 + 1 }
+        return DebugCold(
+            salt: arguments.contains("-PlainPaperCold") ? UUID().uuidString : nil,
+            takes: at.flatMap { arguments.indices.contains($0) ? Double(arguments[$0]) : nil } ?? 0
+        )
+    }())
+
+    static var debugMakesAtPush: Bool { debugCold.withLock { $0.takes > 0 } }
+
+    static func debugForget() {
+        debugCold.withLock { $0 = DebugCold(salt: UUID().uuidString) }
+        shared.withLock { $0 = nil }
+    }
+    #endif
+
     static let logger = Logger(subsystem: "dev.abrahamgonzalez.plainbrowser", category: "frameless")
 
-    /// The paper of `look`, made off the main thread, ahead of the page's own idle work: a
-    /// finger is on the bar or the edge, and lets go in a moment. Nil where there is no Metal.
+    /// The paper of `look`, made off the main thread and ahead of the page's own idle work, at a quiet
+    /// moment too: it lets go in a moment, and a shader's first compile starved for many seconds at a low priority. Nil where there is no Metal.
     static func load(_ look: FrameFoldLook) async -> FrameFoldPaper? {
         await withCheckedContinuation { done in
             DispatchQueue.global(qos: .userInitiated).async {
@@ -153,155 +186,63 @@ nonisolated final class FrameFoldKit: @unchecked Sendable {
                 let paper = kit.flatMap { kit in (try? kit.grain(for: look)).map { FrameFoldPaper(kit: kit, look: look, grain: $0) } }
                 Signposts.signposter.endInterval(Signposts.framelessFoldKit, interval)
                 logger.debug("fold kit: ready \(paper != nil, privacy: .public) in \((CACurrentMediaTime() - begun) * 1000, format: .fixed(precision: 1), privacy: .public) ms")
+                #if DEBUG
+                Thread.sleep(forTimeInterval: max(0, begun + debugCold.withLock { $0.takes } - CACurrentMediaTime()))
+                #endif
                 done.resume(returning: paper)
             }
         }
     }
 }
 
-/// Draws the frame into its own layer from its own thread, at the time each frame will be seen, so the
-/// shell's work in the tap's turn (bars, a sidebar, a layout) holds none of it back. Lives for one
-/// motion: made at its start, stopped at rest, its drawables gone with it.
-///
-/// The link, the targets and the last frame belong to the render thread, which holds the renderer until it
-/// has cleaned up after itself: nobody waits for it.
-nonisolated final class FrameFoldRenderer: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sendable {
+/// Draws the frame (`PaperLinkRenderer`). Lives for one motion: made at its start, stopped at rest, its
+/// drawables gone with it.
+nonisolated final class FrameFoldRenderer: PaperLinkRenderer, @unchecked Sendable {
     enum Drive: Sendable {
         /// Under a finger.
         case held(Double)
         case move(FrameFold.Move)
     }
 
-    /// What was drawn, for the signpost.
-    struct Record: Sendable {
-        var frames = 0
-        /// Media time the first frame was for.
-        var first = 0.0
-        var last = 0.0
-        /// The longest wait between two frames, and how many came more than half a frame late.
-        var gap = 0.0
-        var late = 0
-        var encodeMost = 0.0
-        var encodeSum = 0.0
-        /// The slowest frame on the GPU.
-        var gpuMost = 0.0
-    }
-
-    let layer = CAMetalLayer()
     private let kit: FrameFoldKit
     private let look: FrameFoldLook
     private let grain: MTLTexture
-    private let scale: Double
     private let drive: Mutex<Drive>
-    private let recorded = Mutex(Record())
-    private let wanted = Atomic(true)
-    private let loop = Mutex<CFRunLoop?>(nil)
     private var color: MTLTexture?
     private var depth: MTLTexture?
-    private var lastCommit: MTLCommandBuffer?
 
     init(paper: FrameFoldPaper, scale: CGFloat, drive: Drive) {
         kit = paper.kit
         look = paper.look
         grain = paper.grain
-        self.scale = Double(scale)
         self.drive = Mutex(drive)
-        super.init()
-        layer.device = kit.device
-        layer.pixelFormat = .bgra8Unorm
-        layer.colorspace = SplashColor.space
-        layer.isOpaque = false
-        layer.framebufferOnly = true
-        // Three: with two, the way back missed two single frames on the test iPhone (120 Hz), always the
-        // ones where the paper first shows.
-        layer.maximumDrawableCount = 3
-        layer.contentsScale = scale
+        super.init(device: paper.kit.device, queue: paper.kit.queue, scale: scale, name: "PlainFrameFold")
     }
-
-    var record: Record { recorded.withLock { $0 } }
 
     /// What to draw from the next frame on; a move starts the record again.
     func set(_ drive: Drive) {
         self.drive.withLock { $0 = drive }
-        if case .move = drive { recorded.withLock { $0 = Record() } }
+        if case .move = drive { recordAgain() }
     }
 
-    func start() {
-        guard wanted.load(ordering: .relaxed) else { return }
-        let thread = Thread { [self] in run() }
-        thread.name = "PlainFrameFold"
-        thread.qualityOfService = .userInteractive
-        thread.start()
-    }
-
-    /// No new frame starts from here on. Returns at once: a frame being worked out ends on its own thread,
-    /// into a layer its caller has taken off the screen.
-    func stop() {
-        wanted.store(false, ordering: .relaxed)
-        loop.withLock { loop in
-            guard let loop else { return }
-            CFRunLoopPerformBlock(loop, CFRunLoopMode.defaultMode.rawValue) { CFRunLoopStop(loop) }
-            CFRunLoopWakeUp(loop)
-        }
-    }
-
-    private func run() {
-        loop.withLock { $0 = CFRunLoopGetCurrent() }
-        let link = makeLink()
-        while wanted.load(ordering: .relaxed) {
-            _ = RunLoop.current.run(mode: .default, before: .distantFuture)
-        }
-        loop.withLock { $0 = nil }
-        link.invalidate()
-        lastCommit?.waitUntilScheduled()
-        lastCommit = nil
-        color = nil
-        depth = nil
-    }
-
-    private func makeLink() -> CAMetalDisplayLink {
-        let link = CAMetalDisplayLink(metalLayer: layer)
-        link.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
-        link.preferredFrameLatency = 1
-        link.delegate = self
-        link.add(to: .current, forMode: .default)
-        return link
-    }
-
-    func metalDisplayLink(_ link: CAMetalDisplayLink, needsUpdate update: CAMetalDisplayLink.Update) {
-        guard wanted.load(ordering: .relaxed) else { return }
-        let begun = CACurrentMediaTime(), time = update.targetPresentationTimestamp
+    override func draw(into target: MTLTexture, at time: Double, with cb: MTLCommandBuffer) -> Bool {
         let progress = switch drive.withLock({ $0 }) {
         case let .held(value): value
         case let .move(move): move.value(at: time)
         }
-        let target = update.drawable.texture
         if color?.width != target.width || color?.height != target.height {
             color = PaperMetal.multisampleTarget(device: kit.device, .bgra8Unorm, like: target)
             depth = PaperMetal.multisampleTarget(device: kit.device, .depth32Float, like: target)
         }
-        guard let color, let depth, let cb = kit.queue.makeCommandBuffer() else { return }
+        guard let color, let depth else { return false }
         let size = CGSize(width: Double(target.width) / scale, height: Double(target.height) / scale)
         kit.encode(Self.uniforms(look, size: size, scale: scale, progress: progress), grain: grain, color: color, depth: depth, into: target, with: cb)
-        cb.present(update.drawable)
-        cb.addCompletedHandler { [weak self] cb in
-            let gpu = cb.gpuEndTime - cb.gpuStartTime
-            self?.recorded.withLock { $0.gpuMost = max($0.gpuMost, gpu) }
-        }
-        cb.commit()
-        lastCommit = cb
-        let spent = CACurrentMediaTime() - begun, frame = link.preferredFrameRateRange.preferred.map { 1 / Double($0) } ?? 1 / 60
-        recorded.withLock { r in
-            if r.frames == 0 { r.first = time } else {
-                let gap = time - r.last
-                r.gap = max(r.gap, gap)
-                if gap > max(frame, 1.0 / 60) * 1.5 { r.late += 1 }
-            }
-            r.last = time
-            r.frames += 1
-            r.encodeMost = max(r.encodeMost, spent)
-            r.encodeSum += spent
-        }
+        return true
+    }
+
+    override func cleanUp() {
+        color = nil
+        depth = nil
     }
 
     static func uniforms(_ look: FrameFoldLook, size: CGSize, scale: Double, progress: Double) -> FrameFoldUniforms {

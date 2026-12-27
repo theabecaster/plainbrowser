@@ -16432,6 +16432,21 @@
      "kind": "New",
      "article": "page-errors",
      "text": "When a page cannot be reached, tap beside Try Again to fly a paper plane while you wait."
+    },
+    {
+     "kind": "Changed",
+     "article": "private-tabs",
+     "text": "Private now pours in like black ink and drains away when you leave."
+    },
+    {
+     "kind": "Changed",
+     "article": "hide-controls",
+     "text": "The page folds open in paper when you push the address bar away, the first time too."
+    },
+    {
+     "kind": "Fixed",
+     "article": "first-launch-intro",
+     "text": "The first page now opens evenly from behind the logo."
     }
    ]
   }

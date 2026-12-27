@@ -5,9 +5,9 @@ import Testing
 /// Which start screens are made in front of the person.
 @Suite struct StartMakingTests {
     private func decide(
-        _ door: StartMaking.Door, canPlay: Bool = true, searchCoversIt: Bool = false, folds: Bool = false, sinceLast: TimeInterval? = nil
+        _ door: StartMaking.Door, canPlay: Bool = true, searchCoversIt: Bool = false, pours: Bool = false, sinceLast: TimeInterval? = nil
     ) -> StartMaking {
-        .decide(door, canPlay: canPlay, searchCoversIt: searchCoversIt, folds: folds, sinceLast: sinceLast)
+        .decide(door, canPlay: canPlay, searchCoversIt: searchCoversIt, pours: pours, sinceLast: sinceLast)
     }
 
     @Test func aNewTabIsMadeAndThenSearchComes() {
@@ -32,15 +32,9 @@ import Testing
         #expect(decide(.lastTabClosed, searchCoversIt: true) == .made)
     }
 
-    /// A new tab of the other mode: the fold plays alone over a start screen at rest, and the sheet
-    /// waits as for a made one, in a row too.
-    @Test func theOtherModesFoldPlaysAlone() {
-        #expect(decide(.newTab, folds: true) == .restsThenSearch)
-        #expect(decide(.newTab, folds: true, sinceLast: 1) == .restsThenSearch)
-        #expect(decide(.newTab, canPlay: false, folds: true) == .plain)
-        #expect(decide(.newTab, searchCoversIt: true, folds: true) == .plain)
-        #expect(decide(.lastTabClosed, folds: true) == .plain)
-        #expect(decide(.swipe, folds: true) == .plain)
+    /// A tab of the other mode: the ink plays alone, and the sheet waits for nothing under it.
+    @Test(arguments: StartMaking.Door.allCases) func theOtherModesInkPlaysAlone(_ door: StartMaking.Door) {
+        #expect(decide(door, pours: true) == .plain)
     }
 
     @Test func tabsMadeInARowOpenStraightToSearch() {

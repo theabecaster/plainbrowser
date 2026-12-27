@@ -21043,6 +21043,9 @@ Mac jobs stopped starting and the API limit ran out once.
 
 ## Private folds, profiles turn (2026-12-22, mode-motion)
 
+Superseded for private on 2026-12-26 by "Private pours in as ink": the fold, its tokens and its tests are
+gone. The privacy rules below and the profiles' turn stand.
+
 Owner, choosing from three filmed prototypes (Fold, Leaf, Horizon): Fold for private, in and out;
 Horizon's sideways turn for profiles.
 
@@ -21084,6 +21087,72 @@ Horizon's sideways turn for profiles.
   Turned back, dropped or covered, the taps still ahead are cancelled; one the main thread is too late
   for is dropped.
 
+## Private pours in as ink (owner, 2026-12-26, private-fill)
+
+Owner: "replacing the fold with an effect where the private colors fill up the screen like a liquid filling
+a cup ... when private is left then it does the inverse and the fluid flushes down to reveal regular mode";
+"performant GPU graphics and motion so it feels 3D and premium"; "subtle yet realistic shadows and
+reflections if needed, don't overdo it, do it just right". Of the fold: "I just didn't like how the fold
+came out." Supersedes "Private folds"; there is no switch between the two.
+
+- **The whole window.** The live screen is in the new mode at once and takes every touch. Over it lies one
+  picture of the screen left, taken by the render server, and the ink. Coming, the picture stands above the
+  surface and what is black in private (the bars, the search sheet, the start screen) clears out of the ink
+  below it. A page does not: it stays under whole ink until the window is full, then the ink thins over all of
+  it at once (`FixedChoices.inkThins`), whatever of the page is there by then. Clearing a page from the surface
+  down read as smoke over a white one. Going, the regular screen is above the surface from the
+  first frame and the picture darkens to ink at once. So no bar changes in a step of its own any more, and
+  the held pictures of the bars are gone. The keyboard, a sheet and a menu on their way out are other windows
+  or containers, over the ink. Where search opens with the change, the start screen shows only its ground
+  until the ink is gone: its mark on the way into the paper ghosted through.
+- **It starts before the tap's work.** A change of mode takes the main thread some 60 ms. The picture is taken
+  first and the ink goes to the screen with it (`InkFillView.play(holds:)`), before anything of the new mode is
+  made. A pour rises over it with whole ink below its surface; a drain's picture dims evenly to
+  half, and its surface waits at the top. Then the new screen is there (`screenIsReady`), and the same motion goes
+  on. A drain's surface never starts before its picture is whole ink (0.08 s in all), the switcher's too: over a
+  light page the band at the window's top showed as a black bar. Half and no more while the work goes on: where it
+  took long (the closed Duo in a simulator, 2 s), a picture gone to ink at once left a black screen standing. The
+  rest of the darkening and the surface's way are one commit with the new screen, so nothing after it waits for the
+  main thread. Where leaving locks private there is no picture to dim, and the ink starts with the new screen. On the test iPhone a
+  pour's first ink came 18 to 44 ms sooner than the fold's first frame, and the new screen itself 3 to 15 ms later
+  than the fold's (the window's picture takes about 10 ms, and the bars change at once). 5 of the last 120 changes had
+  one late frame (docs/perf-log.md). Accepted by the lead. The switcher waits
+  for its new cards instead: they take 35 ms, and started before them 10 of 24 changes there had a late frame.
+- **Who draws what.** The surface and its light are one Metal pass over a band of 114 points
+  (`InkFillRenderer`); the picture's edge, the ink under it and the band itself hang on one set of Core
+  Animation keyframes (`InkFillView`). Metal content reaches the screen a frame off UIKit's, so nothing
+  that must meet is split between them: the picture ends 36 points inside solid ink, and a late Metal frame
+  only holds a ripple still. No page is copied into a texture. The render server runs the way, so a busy
+  main thread holds no frame.
+- **The surface** is a height for every x: two sines and a lean, worked out in the shader with their slope,
+  so the edge is exact without samples (the idea is GPU Gems 1, chapter 1; no code is taken). Waves are in
+  points: a wide window shows more of them, not bigger ones. They travel sideways with the surface's own
+  way, are nearly flat at the foot, highest midway and calm at the top. A simulation of water was not used:
+  it has no end known beforehand, cannot be turned round, and nobody could tell in half a second.
+- **The light** is black lacquer's, at the surface only: a thin rim brighter where the crest turns to the top
+  left (Schlick's Fresnel, simplified), a very soft highlight, and one shade on the page above, gone in 24
+  points. It comes with the pour and goes as it settles. A far edge behind the crest was tried and dropped:
+  it read as a second cut-out sheet. Nothing reflects the page.
+- **120 Hz and nothing less** (`InkFillRenderer.frameRates`), for the ink's own link and animations only. With
+  80 allowed, the system took the whole display down to 80 Hz as the keyboard came, one 25 ms gap and then 12.5 ms
+  frames: 24 of 24 changes that open search on the test iPhone, against 0 of 16 with the new request. It goes with
+  the view. A 60 Hz screen runs at its own rate.
+- **One clock.** `InkFill.Move` is a cubic with the speed it has at its start, on the media clock. The
+  picture, the surface, the status clock and the haptics are all read from it. A second change starts a new
+  one at the same place and speed on the same view; turned back before a frame was drawn, nothing moves.
+- **The clock and battery** turn once at most, as the surface passes them. What they turn to is said
+  outright: the system's own choice follows the ink, there and back.
+- **The switcher's Private | Tabs pours too** (it crossfaded under the fold). Its cards are pages: ink lies on
+  them as on a page, and they come up evenly.
+- **Privacy** is as it was under "Private folds": where leaving locks private, no picture of it is made
+  part of the ink, and only bare ink drains.
+- **Felt:** a soft tap at the foot, a lighter one at the top; the other way round on the way out.
+- **What it keeps.** One pipeline, with no texture and no buffer (`InkFillKit`), made off the main thread at
+  a quiet moment after launch or as a press that may change the mode begins, stored in the pipeline archive,
+  and let go on a memory warning and in the background. Until it is there the mode crossfades. The view, its thread, drawables and
+  picture live only as long as the motion.
+- **Fallback.** Reduce Motion, Low Power Mode and a phone at `serious` heat keep the crossfade.
+
 ## The start screen, pressed into the paper (owner, 2026-12-23, start-relief)
 
 Owner: "I like C", "build it", "also show it when a new tab is added or created", and "the imprint paper
@@ -21109,8 +21178,8 @@ effect needs to work the same in private tabs too".
   (`FixedChoices.startMakingRest`; the rule is `StartMaking`). So do the swipe past the last tab, whose
   card already showed the start screen, and the wide layouts, whose search card covers the mark.
 - **One motion at a time.** A new tab of the other mode comes with the fold ("Private folds, profiles
-  turn"), which plays alone with its own taps: the start screen is at rest under it. The keyboard comes
-  at once and the sheet after the same 0.5 s, or at the first key or tap (`StartMaking.restsThenSearch`).
+  turn"), which plays alone with its own taps. Since 2026-12-26 that is private's ink, and the keyboard and the
+  sheet come at once under it.
 - **Private is no variant.** Same motion, times, depth, light, haptics and moments, on Pine, with the
   closed-eye P. Only the strength of light and shadow is Pine's own, because the paper is dark.
 - **Two pictures, no filters.** `StartReliefArt` draws a part's shade and its light once, off the main
@@ -21503,10 +21572,34 @@ item was read, and a video over about eight minutes was prepared for minutes and
   flat paper color, with the app's own grain laid on the sheet.
 - **Its own thread.** The renderer and the main thread's `SpringDriver` each work out the same spring,
   so a busy main thread delays the bars, not the paper.
-- **Nothing at rest.** The view is hidden and empty: no layer, thread or display link. The paper is made
-  off the main thread when the icon shows (`prepare`) and given back when it leaves (`discard`). Ending it
-  waits for nobody: the render thread cleans up after itself.
-- **Not ready is no wait.** A tap before the paper is made, or while another paper figure is on screen
+- **Nothing at rest but the paper itself.** The view is hidden and empty: no layer, thread or display link.
+  Ending the motion waits for nobody: the render thread cleans up after itself.
+- **The paper is there before the push** (2026-12-26, frameless-paper). It used to be asked for as a push began
+  and thrown away after each way back and each push given up. A finger that lets go sooner than the paper
+  is made sends the bars off alone: in the simulator (Debug) every quick push did, the first after a launch
+  and the later ones, regular and private. The test iPhone makes it in 20 to 50 ms once its shader was
+  compiled before, and had it on 40 of 40 pushes; the first time after an install takes 379 ms (below), longer
+  than a quick push, so there it is that push that misses it (worked out, not filmed; an install over an
+  older copy with the same shader took 47 to 52 ms, so an update alone does not explain every miss). Hide Controls waits for the paper, and the way back asks as the finger
+  comes down, so those had it. Now it is made ahead, off the main thread, once the bar
+  rests on a page that has drawn, the launch is over, nobody has touched the window for half a second, and
+  nothing scrolls, moves or is typed (`FramelessPaperMoment`, `keepFramelessPaper`). It is kept through pushes, tabs, turns and folds:
+  the window's size and the bar's side change nothing of it. Another look (private, dark, Increase
+  Contrast, Reduce Transparency) makes another in its place. A memory warning and the background
+  give it back; it is made again 5 s after the warning at the earliest, or once the window is back. A push
+  before that makes its own, as it always did. Where the bars go or come by themselves, for a field, a
+  question or a load, they still do it without paper. On the test iPhone the first making keeps 5 to 6 MB
+  (Metal's pipelines), which the first push used to take and which stay after a warning, now also for
+  someone who never pushes; each paper after it is 256 KB. The call takes the main thread 0.04 ms, and no
+  frame is late meanwhile.
+- **Not at a low priority.** There a shader's first compile took 4 to 6 s in a simulator on a busy Mac, and once
+  over 15 s: the first push had beaten it. It is one short job, once.
+- **A push that beats it gets it on the same way.** Metal compiles the shader anew where it has not seen it
+  (a first install, changed shader text), which takes longer than a quick push. The bars leave at once; the paper, once made, starts a whole way of its own from
+  past the window's edges, where nothing shows, so nothing pops up half turned. It ends a little after the bars
+  (`FrameFoldView.joinWay`). Turned back meanwhile, it goes back from where it is. Made after the bars have
+  come to rest, it waits for the next way.
+- **Not ready is no wait.** A push before the paper is made (which then joins it), or while another paper figure is on screen
   (`PaperStage`: one at a time; the launch splash and the start screen's moving paper count too),
   moves the bars alone, with one tap felt.
 - **One fallback:** `Motion.playsPaper`. Reduce Motion, Low Power Mode or a hot phone gets the 0.2 s
@@ -21530,7 +21623,7 @@ item was read, and a video over about eight minutes was prepared for minutes and
 - **The underside is barely seen.** A side hinged at the window's edge is edge-on, off the screen, before
   its back faces the eye.
 - **Not proven:** how the taps feel, and the Duo's own screen at 120 Hz.
-- Tests: `FrameFoldTests`.
+- Tests: `FrameFoldTests`, `FramelessPaperTests`, `FramelessPaperKeepTests`, `FramelessTests/testTheFirstPushHasItsPaper`.
 
 ## What is picked opens before it is sent (2026-12-23, media-send-feel, part C)
 
@@ -21698,25 +21791,21 @@ new one comes, before it used to be a continuous thing."
   (`LaunchSplash.leads(into:)`, `IntroViewController.takeMark`). From then on the mark is the intro's own
   `StemMarkView`. It wears the splash's two pictures as one, which fade off it as it moves: its own shadow is
   softer.
-- **The icon's paper opens** (`IntroSheetView`, `IntroSheetOpening`): a round hole with a lit edge and a
-  shadow on the paper below grows from under the mark's ring until it has left the screen, 0.62 s, slowly at
-  first. That is the dive's hole seen from outside, and the paper itself never changes color. It is a circle
-  with the intro's paper in it, not a mask, so the render server moves it alone.
+- **The icon's paper opens** (`IntroSheetView`, `IntroSheetOpening`): a round hole grows from behind the
+  mark until it has left the screen, 0.62 s, faster and faster. That is the dive's hole seen from outside, and
+  the paper itself never changes color. It is a circle with the intro's paper in it, not a mask, so the render
+  server moves it alone. How it comes out and its shadow: "First run: what opens behind the logo".
 - **One movement.** 0.16 s after the paper starts to open, the dawn opens out of the mark and the mark goes
   straight to its place on the first page. The other version let the mark stop in the middle, as it did when
   it was written there: it grew, waited and shrank, and on the open Duo it ran out of the hole on its way to
   the left column. The first words come about 1.4 s sooner than before.
-- **Nothing sticks out of the fold.** The ring is cut off at the crease. A hole (and the dawn) that
-  started small enough to be covered whole showed at that corner alone for five frames, like a scrap. Both
-  start at the ring's edge, so they come out all round at once, and at the corner within two frames.
 - **Whoever drew the fold.** On a truly fresh install the renderer is late, and Core Animation turns the
   corner. The mark goes on there too: that is the first run most people have.
 - **Felt.** Crackle, burst, settle and fold as on every start. Then six taps, closer and
   stronger, the last as the hole passes the screen's farthest edge. No landing tap:
   nothing lands. The music starts as the paper opens.
 - **When the mark is written as before**, on empty paper: no splash, a splash that was missed, a
-  touch before the intro has the mark, a window that changed its size before the paper opened, and
-  Reduce Motion (a fade). A window that changes while the paper opens loses the icon's paper at once
+  touch before the intro has the mark, and a window that changed its size before the paper opened. A window that changes while the paper opens loses the icon's paper at once
   and keeps the mark. The what's-new screen comes after an ordinary dive and has no mark.
 - **A touch in the last two frames before the opening.** The intro takes the mark 33 ms before the paper
   opens. A touch in that time ends the splash, and the paper opens at once, up to two frames early: the
@@ -22046,3 +22135,36 @@ circle does weird shape shifts, the shadows don't make sense, the fold looks wei
   splash may not get longer); waiting for the shaders on a fresh install (the first frame would be late).
 - Tests: `SplashFoldTests`, `SplashFoldFrameTests` (drawn off screen on a Mac), and frame strips from
   `PLAIN_FOLD_FILM=<folder> swift test --filter SplashFilm`.
+
+## First run: what opens behind the logo (owner, 2026-12-26, logo-fold-2)
+
+Owner, after the fold was one sheet: "there might be more details I missed so look at it for yourself and
+fix please." Filmed on the iPhone 17 in light and dark, the closed Duo and an iPad, the steps after the fold
+had these faults:
+
+- **The opening is a perfect circle from its first frame to its last.** It used to start at the ring's edge,
+  so it showed first in the folded corner, and it stood on the stem for several frames as if it cut it. Now it
+  starts hidden whole behind the mark: a circle between the ring's edge and the crease, its centre 39 canvas
+  units toward the stem. The centre glides to the ring's while the circle grows, at most a tenth as fast as
+  the edge, so nobody sees it move. The edge is past the stem's foot in 0.08 s
+  (`FixedChoices.introSheetClearsMark`). Rejected: an opening in the mark's own shape that turns into a
+  circle, which is the shape shift the owner complained about.
+- **Its shadow follows the one light** at the top left: it falls down and right, changes evenly round the
+  circle, and is never wider than 0.8 of the new paper that shows round the ring. A shadow of 14 pt in a band
+  of 5 pt had filled it as a patchy gray rim. The white line on the edge is gone.
+- **The dawn comes out of the mark's own window** (`DawnOpening`): a band all round the ring, centred on
+  the window and going with it, and only then on to its place on the page. It grew from the ring's circle
+  toward the page's rectangle in a straight line, so blue slivers stood out at one side of the mark.
+- **One sun while the picture is small.** The window in the mark has a sun. The page's own comes up only once
+  the picture is about one and a half times the ring, both ways.
+- **One mark under Reduce Motion.** The intro takes the still mark there too, and the paper under it fades.
+  Then the mark fades out where it was and in at its place on the page, one after the other in one crossfade's
+  time. Both crossfades had shown two marks at once.
+- **The grain stays on the paper through Core Animation's dive,** with the field's hole cut out of it. It used
+  to fade as the dive began, and the paper went flat.
+- **The start screen's mark has the icon's fold.** `MarkView` (start screen, blank tab card, gallery, the
+  private mark) had a crease and a shadow of its own: the flap was too narrow and its shadow fell to the wrong
+  side. The crease, the flap, its color stops and its shadows are now in `MarkGeometry`, which the splash, the
+  intro and the start screen all read.
+- **Unchanged:** the times (0.62 s, 0.16 s, 0.85 s), the order, the sound and the taps' rule. Nothing new runs
+  before the first frame.

@@ -83,6 +83,11 @@ final class StartRelief: PaperMover {
         host.layer.insertSublayer(over, above: content.layer)
     }
 
+    /// Nothing of it shows, wherever its motion is; the motion goes on.
+    var isOutOfSight = false {
+        didSet { for layer in [over, under] { layer.mask = isOutOfSight ? CALayer() : nil } }
+    }
+
     // MARK: Pictures
 
     /// Whether there are pictures of exactly `scene`.

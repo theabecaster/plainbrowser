@@ -10,6 +10,8 @@ import WebEngine
 @MainActor
 protocol GalleryHost: AnyObject {
     func galleryOpenTab(_ id: TabID)
+    /// Private's ink over the switcher, `change` under it; false where none pours.
+    func galleryPours(toPrivate: Bool, _ change: () -> Void) -> Bool
     func galleryCloseTab(_ id: TabID)
     /// A split card's ×, swipe or Close Split: both tabs as one close.
     func galleryCloseSplit(_ id: UUID)
@@ -234,6 +236,8 @@ final class GalleryTabs: TabGalleryDataSource {
         isShowingPrivateTabs = isPrivate
         onListModeChange?()
     }
+
+    func pourList(toPrivate: Bool, _ change: () -> Void) -> Bool { host?.galleryPours(toPrivate: toPrivate, change) ?? false }
 
     /// The list turned private or regular.
     var onListModeChange: (() -> Void)?

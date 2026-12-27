@@ -120,10 +120,10 @@ extension BrowserViewController {
     }
 
     /// The tabs menu, item by item from `ControlRules` (docs/state-rules.md §5).
-    private func tabsMenuElements(recordingOpen: Bool = true) -> [UIMenuElement] {
+    func tabsMenuElements(recordingOpen: Bool = true) -> [UIMenuElement] {
         if recordingOpen { TabsMenuTip.menuOpened() }
         let rules = currentRules()
-        if recordingOpen, rules.menuNewPrivateTab || showsPrivateMode { modeFoldUI.haptics.prepare(in: view) }
+        if recordingOpen, rules.menuNewPrivateTab || showsPrivateMode { modeFillUI.haptics.prepare(in: view) }
         var opening: [UIMenuElement] = []
         if rules.menuNewTab {
             let newTab = UIAction(title: String(localized: "New Tab"), image: UIImage(systemName: "plus")) { [weak self] _ in
@@ -202,7 +202,7 @@ extension BrowserViewController {
     /// tabs menu and the start screen (docs/decisions.md, "The page sheet, simplified").
     func leavePrivateAction() -> UIAction {
         // The sheet with it opens now.
-        modeFoldUI.haptics.prepare(in: view)
+        modeFillUI.haptics.prepare(in: view)
         let action = UIAction(title: String(localized: "Leave Private"), image: UIImage(glyph: .leavePrivate)) { [weak self] _ in
             self?.leavePrivate()
         }
@@ -337,7 +337,7 @@ extension BrowserViewController {
         UIMenu(children: [
             UIDeferredMenuElement.uncached { [weak self] completion in
                 let isPrivate = self?.showsPrivateMode ?? false
-                self?.modeFoldUI.haptics.prepare(in: self?.view)
+                self?.modeFillUI.haptics.prepare(in: self?.view)
                 let other = UIAction(
                     title: isPrivate ? String(localized: "New Tab") : String(localized: "New Private Tab"), image: UIImage(symbol: isPrivate ? "plus" : Glyph.privateBrowsing.rawValue)
                 ) { [weak self] _ in
@@ -613,6 +613,8 @@ extension BrowserViewController {
 
     /// The page's link menu is one of the menus things that start on their own wait for.
     public func tab(_ tab: Tab, linkMenuShown shown: Bool) {
+        // It has Open in Private Tab.
+        if shown, !tab.isPrivate { modeFillUI.haptics.prepare(in: view) }
         if shown { MenuPresence.opened(tab) } else { MenuPresence.ended(tab) }
     }
 

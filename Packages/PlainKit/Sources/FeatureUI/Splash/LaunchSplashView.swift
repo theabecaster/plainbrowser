@@ -75,6 +75,25 @@ final class SplashGrainLayers {
         group.instanceCount = Int(((layout.size.height - tile.frame.minY) / side).rounded(.up))
         group.instanceTransform = CATransform3DMakeTranslation(0, side, 0)
     }
+
+    /// Cuts `hole` out of the grain from `start` on: it lies over the whole screen, the opening too. From then
+    /// on the paper grows, and its grain with it, smoothly.
+    func open(_ hole: CGPath, at start: CFTimeInterval) {
+        let whole = CGPath(rect: group.bounds, transform: nil), cut = CGMutablePath()
+        cut.addRect(group.bounds)
+        cut.addPath(hole)
+        let mask = CAShapeLayer()
+        mask.frame = group.bounds
+        mask.fillRule = .evenOdd
+        mask.path = cut
+        let hold = CABasicAnimation(keyPath: "path")
+        hold.fromValue = whole
+        hold.toValue = whole
+        hold.duration = max(start - CACurrentMediaTime(), 0.001)
+        mask.add(hold, forKey: "whole")
+        group.mask = mask
+        tile.magnificationFilter = .linear
+    }
 }
 
 /// The splash: the chosen icon's world, three pictures drawn once (`SplashArt`) in three layers.
@@ -520,9 +539,8 @@ final class LaunchSplashView: UIView {
 
         dawn.add(basic("opacity", from: 1, to: 0, at: t0, duration: SplashTimeline.dawnClear * k, .easeInEaseOut), forKey: "clear")
         dawn.opacity = 0
-        // The grain lies over the whole screen, the opening too: it goes while the dawn still fills that.
-        grain?.group.add(basic("opacity", from: 1, to: 0, at: t0, duration: SplashTimeline.dawnClear * k, .easeInEaseOut), forKey: "clear")
-        grain?.group.opacity = 0
+        // The grain stays on the paper to the end, with the field's own hole in it.
+        grain?.open(SplashIrisArt.fieldHole(in: layout), at: t0)
 
         // The depth: in as the dawn clears, there while the opening is small, lifting as it opens.
         let end = SplashTimeline.depthOut * k

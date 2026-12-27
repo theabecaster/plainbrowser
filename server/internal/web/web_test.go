@@ -594,7 +594,7 @@ func TestSitePage(t *testing.T) {
 	}
 }
 
-// ?lang=es: /site in Spanish, and /support's line about it (owner, 2026-12-24).
+// ?lang=es: /site and /support in Spanish (owner, 2026-12-24 and 2026-12-27).
 // Any other language gets the English.
 func TestSitePageSpanish(t *testing.T) {
 	s, _ := site(t, func(c *Config) { c.SupportEmail = "help@example.com" })
@@ -606,9 +606,12 @@ func TestSitePageSpanish(t *testing.T) {
 			`content="https://plainbrowser.com/site?lang=es"`}},
 		{"/site?lang=fr", "en", "en", []string{"<h1>Manage your site&#39;s comments</h1>", `<a href="/get/go">Get Plain</a>`}},
 		{"/site", "en", "en", []string{"<h1>Manage your site&#39;s comments</h1>"}},
-		{"/support?lang=es", "en, es", "en", []string{`<p lang="es">¿Tienes un sitio? <a href="/site?lang=es">Administra sus comentarios en Plain</a></p>`}},
-		{"/support?lang=fr", "en", "en", []string{`Own a site? <a href="/site">Manage its comments in Plain</a>`}},
-		{"/support", "en", "en", []string{`Own a site? <a href="/site">Manage its comments in Plain</a>`}},
+		{"/support?lang=es", "es", "es", []string{"<h1>Ayuda de Plain</h1>", "<p>Preguntas, reportes y apelaciones: <!--email_off-->",
+			`<p>¿Tienes un sitio? <a href="/site?lang=es">Administra sus comentarios en Plain</a></p>`}},
+		{"/support?lang=fr", "en", "en", []string{"<h1>Plain support</h1>", "<p>Questions, reports and appeals: <!--email_off-->",
+			`Own a site? <a href="/site">Manage its comments in Plain</a>`}},
+		{"/support", "en", "en", []string{"<h1>Plain support</h1>", "<p>Questions, reports and appeals: <!--email_off-->",
+			`Own a site? <a href="/site">Manage its comments in Plain</a>`}},
 	} {
 		rec := do(s, "GET", c.path)
 		webHeaders(t, rec, false)

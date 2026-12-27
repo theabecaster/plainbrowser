@@ -61,6 +61,8 @@ struct HelpPlaceDriver {
         case "tabs.private+fade": return ([], ["-PlainOpenPrivate", "http://" + server.address("/a"), "-PlainHelpPlaceRegularFallback"])
         // A tab closed first: Reopen Closed Tab is in the menu, marked.
         case "tabs.menu": return (["/a", "/b"], ["-PlainHelpPlaceClosesTab"])
+        // The only tab closed first: the start screen, with nothing for the switcher to show.
+        case "tabs.menu+alone": return (["/a"], ["-PlainHelpPlaceClosesTab"])
         case "downloads": return (["/dl/attachment.txt", "/a"], [])
         default: return ([], [])
         }
@@ -127,7 +129,9 @@ struct HelpPlaceDriver {
         case "page.permissions": ["menu.siteSettings"]
         case "page.appearance": ["menu.pageAppearance"]
         case "tabs.private", "tabs.private+fade": ["galleryPrivate"]
-        case "tabs.menu": ["menu.reopenClosedTab"]
+        // The closed Duo: the switcher's More, as the bar there is the system's.
+        case "tabs.menu": isDuoDevice ? ["menu.reopenClosedTab", "gallery.reopenClosedTab"] : ["menu.reopenClosedTab"]
+        case "tabs.menu+alone": isDuoDevice ? ["menu.reopenClosedTab", "start.reopenClosedTab"] : ["menu.reopenClosedTab"]
         case "messages.new", "messages.addFriends": [id]
         case "page.menu", "tabs.switcher", "tabs.archived", "history", "readingList", "favorites", "downloads", "messages", "passport":
             ["screen"]

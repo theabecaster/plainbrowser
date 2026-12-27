@@ -98,6 +98,7 @@ final class HelpPlaceTests: XCTestCase {
     }
     func testTabsArchived() { driver.expectMarked("tabs.archived") }
     func testTabsMenu() { driver.expectMarked("tabs.menu") }
+    func testTabsMenuWithTheOnlyTabClosed() { driver.expectMarked("tabs.menu+alone") }
     func testHistory() { driver.expectMarked("history") }
     func testReadingList() { driver.expectMarked("readingList") }
     func testFavorites() { driver.expectMarked("favorites") }

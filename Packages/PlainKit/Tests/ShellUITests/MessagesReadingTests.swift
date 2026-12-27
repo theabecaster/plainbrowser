@@ -528,7 +528,7 @@ extension PaneGateTests {
 
     private static func post(in chat: UUID, message: UUID = UUID()) -> MessagesPost {
         MessagesPost(conversation: chat, message: message, card: PostCard(
-            url: URL(string: "https://example.com/post")!, platform: nil, authorName: nil, handle: nil, caption: nil, title: "Post",
+            url: URL(string: "https://www.instagram.com/p/reading/")!, platform: .instagram, authorName: nil, handle: nil, caption: nil, title: "Post",
             imageAspect: nil, isVideo: false, durationSeconds: nil
         ))
     }

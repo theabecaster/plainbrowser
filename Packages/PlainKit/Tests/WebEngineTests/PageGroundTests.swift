@@ -57,7 +57,8 @@ struct PageGroundTests {
         harness.pool.attach(child, to: harness.container)
         if !atOnce, !address.isEmpty {
             // Nothing is in it and its page is on its way: the ground stays.
-            try await Task.sleep(for: .seconds(3))
+            try await waitUntil("asked for") { harness.server.requests.contains { $0.path == "/slow" } }
+            try await Self.drawFrames(in: child, harness)
             #expect(harness.pool.slot(for: child)?.ground != nil)
         }
         if !atOnce { _ = try await harness.evaluate("\(write) 0", in: tab) }
@@ -75,7 +76,7 @@ struct PageGroundTests {
         _ = try await harness.evaluate("window.child = window.open(''); window.child.document.title = 'T'; 0", in: tab)
         let child = try #require(harness.host.opened.last?.child)
         harness.pool.attach(child, to: harness.container)
-        try await Task.sleep(for: .seconds(1))
+        try await Self.drawFrames(in: child, harness)
         #expect(harness.pool.slot(for: child)?.ground != nil)
         _ = try await harness.evaluate("""
             window.child.document.body.attachShadow({ mode: 'closed' }).innerHTML = '<h1>Shadow</h1>'; 0
@@ -94,12 +95,23 @@ struct PageGroundTests {
         weak var ground: PageGround?
         do {
             let child = try #require(harness.host.opened.last?.child)
+            harness.pool.attach(child, to: harness.container)
             ground = harness.pool.slot(for: child)?.ground
             #expect(ground != nil)
-            try await Task.sleep(for: .milliseconds(500))
+            // The ask is on its way in the page by then.
+            try await Self.drawFrames(in: child, harness)
             harness.pool.close(child)
         }
         try await waitUntil("the ground is let go") { ground == nil }
+    }
+
+    /// The window has drawn 30 frames: many times what the ground needs to go once it is told to.
+    private static func drawFrames(in tab: Tab, _ harness: Harness) async throws {
+        let webView = try #require(harness.pool.existingWebView(for: tab))
+        _ = try await webView.callAsyncJavaScript(
+            "for (let i = 0; i < 30; i++) await new Promise((next) => requestAnimationFrame(next)); return 0",
+            contentWorld: .page
+        )
     }
 
     private static func rgb(_ color: UIColor?) -> [Int] {

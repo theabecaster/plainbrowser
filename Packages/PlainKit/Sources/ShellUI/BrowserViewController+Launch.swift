@@ -128,7 +128,10 @@ extension BrowserViewController {
     /// opening asks not to). Releasing a hold that is not held does nothing.
     public func releaseLaunchKeyboard(_ hold: LaunchKeyboardHold = .splash, reload: Bool = true) {
         // The saved tabs are late: the field's rows are settled before anyone can touch them.
-        if currentTab == nil { decideDefaultAskOnceMore() }
+        if currentTab == nil {
+            decideDefaultAskOnceMore()
+            if defaultAsk.isInField { sheet.applyPendingNow() }
+        }
         guard launchUI.keyboardHolds.remove(hold) != nil else { return }
         if hold == .splash { letImprintsInAfterKeyboard() }
         guard launchUI.keyboardHolds.isEmpty else { return }

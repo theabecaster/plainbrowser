@@ -79,7 +79,7 @@ extension BrowserViewController {
 
     /// The field opens: whether this opening has the row, before its first frame.
     /// Under the launch splash it waits for the tab (`startSession`), or for the splash to go
-    /// (`releaseLaunchKeyboard`): the first frame pays nothing for it.
+    /// (`releaseLaunchKeyboard`): the row adds no read before the first frame.
     func decideDefaultAskForOpening() {
         guard currentTab != nil || !isFieldUnderSplash else { return endDefaultAskRow() }
         decideDefaultAsk()

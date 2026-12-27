@@ -104,7 +104,7 @@ import WebEngine
             #expect(hasRow(browser), "a window with no splash")
         }, { _ in })
         try await withBrowser(phone(kept), splash: true, launch: { browser in
-            #expect(!browser.defaultAsk.isRead, "the first frame does not pay for it")
+            #expect(!browser.defaultAsk.isInField, "undecided under the splash")
             browser.releaseLaunchKeyboard()
             #expect(hasRow(browser), "the splash went before the tabs came")
         }, { _ in })

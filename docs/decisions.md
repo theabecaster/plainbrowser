@@ -21109,10 +21109,13 @@ came out." Supersedes "Private folds"; there is no switch between the two.
   until the ink is gone: its mark on the way into the paper ghosted through.
 - **It starts before the tap's work.** A change of mode takes the main thread some 60 ms. The picture is taken
   first and the ink goes to the screen with it (`InkFillView.play(holds:)`), before anything of the new mode is
-  made. A pour rises over it with whole ink below its surface; a drain's picture darkens evenly, and its surface waits at
-  the top. Then the new screen is there (`screenIsReady`), and the same motion goes on. A drain's surface never
-  starts before its picture is whole ink (0.08 s), the switcher's too: over a light page the band at the
-  window's top showed as a black bar. On the test iPhone a
+  made. A pour rises over it with whole ink below its surface; a drain's picture dims evenly to
+  half, and its surface waits at the top. Then the new screen is there (`screenIsReady`), and the same motion goes
+  on. A drain's surface never starts before its picture is whole ink (0.08 s in all), the switcher's too: over a
+  light page the band at the window's top showed as a black bar. Half and no more while the work goes on: where it
+  took long (the closed Duo in a simulator, 2 s), a picture gone to ink at once left a black screen standing. The
+  rest of the darkening and the surface's way are one commit with the new screen, so nothing after it waits for the
+  main thread. Where leaving locks private there is no picture to dim, and the ink starts with the new screen. On the test iPhone a
   pour's first ink came 18 to 44 ms sooner than the fold's first frame, and the new screen itself 3 to 15 ms later
   than the fold's (the window's picture takes about 10 ms, and the bars change at once). 5 of the last 120 changes had
   one late frame (docs/perf-log.md). Accepted by the lead. The switcher waits

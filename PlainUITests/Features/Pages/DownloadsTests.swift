@@ -59,6 +59,9 @@ final class DownloadsTests: XCTestCase {
     private func openPageSheet(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         let more = app.buttons["more"].firstMatch
         XCTAssertTrue(more.waitFor(timeout: 3), file: file, line: line)
+        // Coming back to Plain, the bar is there while the window still slides in: a tap then
+        // lands on the button beside it (Messages).
+        XCTAssertTrue(waitUntil(timeout: 5) { more.isHittable }, "More is clear to tap", file: file, line: line)
         more.tap()
     }
 

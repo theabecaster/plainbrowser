@@ -16444,6 +16444,18 @@
      "text": "The first page now opens evenly from behind the logo."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "private-tabs",
+     "text": "From a regular tab, Plain asks for Face ID, Touch ID or the passcode first; private opens after it."
+    }
+   ]
   }
  ]
 }

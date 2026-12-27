@@ -6834,7 +6834,8 @@ cold start never starts in private tabs ever". Research: docs/research/private-l
   on screen, `failed` for a failure, none for a cancel. The field cannot open under it.
 - **Leave Private and New Private Tab while locked:** Leave Private needs no unlock (Safari's
   swipe to the regular tabs). A new private tab opens behind the locked screen: one lock for all
-  private tabs.
+  private tabs. (Since 2026-12-26 only from outside the app; inside it the system asks first: "Private pours in
+  as ink".)
 - **Cold start is never private:** the launch picture skips private pages, so a relaunch, a
   link, the widget, Handoff, Spotlight, scene restoration and a fold during launch all land in
   regular tabs. **The one stated exception** (owner, 2026-12-02: "Keep it"): the New Private Tab
@@ -21144,6 +21145,14 @@ came out." Supersedes "Private folds"; there is no switch between the two.
   outright: the system's own choice follows the ink, there and back.
 - **The switcher's Private | Tabs pours too** (it crossfaded under the fold). Its cards are pages: ink lies on
   them as on a page, and they come up evenly.
+- **Locked private: the prompt, then the ink** (owner, 2026-12-26: "private mode touch/faceid prompt skips the
+  fill up transition, the animation should happen after the prompt"). The mode used to change at once to the
+  locked screen, whose own fade took the ink's place. Now each way in from inside the app starts with one
+  question (`unlocksFirst`): where private is locked the system asks over the regular screen, and only a yes, with
+  the window active again, opens private and does what was asked. Private stays locked until that moment, so
+  nothing private is made or drawn before it, and a yes that comes too late opens nothing. The waiting is the
+  lock's (`PrivateLock.unlock(ifStill:)`), not each door's. New Private Tab from outside the app keeps the locked
+  screen: there is no screen the person was on.
 - **Privacy** is as it was under "Private folds": where leaving locks private, no picture of it is made
   part of the ink, and only bare ink drains.
 - **Felt:** a soft tap at the foot, a lighter one at the top; the other way round on the way out.

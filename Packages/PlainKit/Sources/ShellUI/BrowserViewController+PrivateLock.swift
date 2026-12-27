@@ -49,6 +49,10 @@ final class PrivateLockUIState: Observable {
     /// never asks again until the screen goes and comes back (the app leaves and returns, or the
     /// window leaves private and comes back). The unlock sheet's own inactivity is not leaving.
     var askedThisAppearance = false
+    /// How often the window went to the background or away: what was asked for before is dropped.
+    fileprivate var departures = 0
+    /// Something waits for the window to be active again, or to leave (`unlocksFirst`).
+    fileprivate(set) var returning: CheckedContinuation<Void, Never>?
     /// The scene currently marked covered by this window's private shield, cleared when the shield
     /// window hides (or if the state deallocates).
     var coveredScene: ObjectIdentifier?
@@ -159,12 +163,20 @@ extension BrowserViewController {
     public func privateSceneDidBecomeActive() {
         privateLockUI.isInactive = false
         updatePrivateShield(animated: true)
+        endWaitForReturn()
+    }
+
+    private func endWaitForReturn() {
+        privateLockUI.returning?.resume()
+        privateLockUI.returning = nil
     }
 
     /// The scene went to the background (another window may stay in front) or away for good: it
     /// shows nothing private now; the last window to stop showing private locks it.
     public func privateSceneDidLeave() {
         dropInAppNotices()
+        privateLockUI.departures += 1
+        endWaitForReturn()
         privateLock.window(self, showsPrivate: false)
         // The return is a new appearance of the locked screen: it may ask once more.
         privateLockUI.askedThisAppearance = false
@@ -399,6 +411,33 @@ extension BrowserViewController {
             Motion.privateUncover, changes: { shield.alpha = 0 },
             completion: Motion.ensured(within: Motion.privateUncoverDuration) { leave() }
         )
+    }
+
+    /// The first line of every way from regular into private: true where private is locked. The system
+    /// asks then, over the screen as it is, and `act` runs once, on a yes and with the window active again.
+    /// On anything else nothing happens, and `act` is forgotten: a cancel, a failure, the window going to
+    /// the background, the lock closing again. One ask at a time: a second wish meanwhile is dropped.
+    func unlocksFirst(then act: @escaping @MainActor () -> Void) -> Bool {
+        guard !showsPrivateContent, privateLock.isLocked else { return false }
+        guard !privateLock.isUnlocking else { return true }
+        modeFillUI.haptics.prepare(in: view)
+        let lock = privateLock
+        let departures = privateLockUI.departures
+        Task { [weak self] in
+            guard await lock.unlock(ifStill: { await self?.isBack(since: departures) ?? false }) == .unlocked else { return }
+            act()
+            // Nothing came of it (what it was asked from has gone): private is not left open.
+            lock.lockIfUnseen()
+        }
+        return true
+    }
+
+    /// Waits until the system's prompt has left the window. False: the window left instead.
+    private func isBack(since departures: Int) async -> Bool {
+        if privateLockUI.isInactive, departures == privateLockUI.departures {
+            await withCheckedContinuation { privateLockUI.returning = $0 }
+        }
+        return departures == privateLockUI.departures
     }
 
     /// The locked screen's Unlock: Face ID, Touch ID or Optic ID, else the passcode.

@@ -58,6 +58,22 @@ final class PrivateLockTests: XCTestCase {
         unlock.tap()
     }
 
+    /// The switcher's Private side while private is locked, with the answers `cancel,unlock`: the ask comes over
+    /// the regular list, which stays after the cancel; asked again, the private list comes with no locked screen.
+    private func openLockedPrivateSide(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        let privateSide = app.buttons["galleryPrivate"]
+        XCTAssertTrue(privateSide.waitFor(timeout: 3), file: file, line: line)
+        privateSide.tap()
+        // Proves nothing comes of a cancel: there is no state to wait for
+        pause(1)
+        XCTAssertTrue(app.buttons["galleryRegular"].isSelected, "a cancel stays on the regular list", file: file, line: line)
+        XCTAssertFalse(app.otherElements["privateShield"].exists, "with no locked screen", file: file, line: line)
+        privateSide.tap()
+        let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isSelected == true"), object: privateSide)
+        XCTAssertEqual(fastWait(for: [selected], timeout: 3), .completed, "asked again and unlocked", file: file, line: line)
+        XCTAssertFalse(app.otherElements["privateShield"].exists, "with no locked screen on the way", file: file, line: line)
+    }
+
     // MARK: Tests
 
     /// Leaving the app with a private page locks it; Unlock opens it where it was. (The first
@@ -100,12 +116,15 @@ final class PrivateLockTests: XCTestCase {
         let pill = app.buttons["addressPill"]
         XCTAssertTrue(pill.waitFor(timeout: 3))
         XCTAssertFalse(pill.label.contains("Private"), "out of private: \(pill.label)")
-        // The switcher's Private side is still locked.
+        // The switcher's Private side is still locked: its ask is cancelled too, and the regular list stays.
         app.openSwitcher()
         let privateSide = app.buttons["galleryPrivate"]
         XCTAssertTrue(privateSide.waitFor(timeout: 3))
         privateSide.tap()
-        XCTAssertTrue(unlockButton(app).waitFor(timeout: 3), "the private cards are covered")
+        // Proves nothing comes of a cancel: there is no state to wait for
+        pause(1)
+        XCTAssertTrue(app.buttons["galleryRegular"].isSelected, "no private card without an unlock")
+        XCTAssertFalse(unlockButton(app).exists)
     }
 
     /// Switching away from private in the app locks it too (Safari).
@@ -138,12 +157,7 @@ final class PrivateLockTests: XCTestCase {
         XCTAssertFalse(unlockButton(app).exists, "a regular tab shows as it is")
         app.closeSearchSheet()
         app.openSwitcher()
-        let privateSide = app.buttons["galleryPrivate"]
-        XCTAssertTrue(privateSide.waitFor(timeout: 3))
-        privateSide.tap()
-        XCTAssertTrue(unlockButton(app).waitFor(timeout: 3), "back to private asks again")
-        tapUnlock(app)
-        XCTAssertTrue(waitForGone(unlockButton(app)))
+        openLockedPrivateSide(app)
     }
 
     /// Search Tabs over the switcher's private list, on a regular page: Leave Private closes it too.
@@ -408,16 +422,7 @@ final class PrivateLockTests: XCTestCase {
         XCTAssertTrue(pill.waitFor(timeout: 3))
         XCTAssertFalse(pill.label.contains("Private"), "a relaunch is never private: \(pill.label)")
         app.openSwitcher()
-        let privateSide = app.buttons["galleryPrivate"]
-        XCTAssertTrue(privateSide.waitFor(timeout: 3))
-        privateSide.tap()
-        let unlock = unlockButton(app)
-        XCTAssertTrue(unlock.waitFor(timeout: 3), "the kept private tabs are locked")
-        // Proves no second ask comes: there is no state to wait for
-        pause(1)
-        XCTAssertTrue(unlock.exists, "the ask it made by itself was cancelled: no second ask")
-        tapUnlock(app)
-        XCTAssertTrue(waitForGone(unlock), "unlocked")
+        openLockedPrivateSide(app)
         let card = app.descendants(matching: .any).matching(identifier: "tabCard").firstMatch
         XCTAssertTrue(card.waitFor(timeout: 3), "the kept private tab is in the list")
         card.tap()
@@ -466,11 +471,7 @@ final class PrivateLockTests: XCTestCase {
         app = try launch(["-PlainTestStore", "-PlainPrivateLock", "faceID", "-PlainPrivateLockAnswer", "cancel,unlock"])
         app.closeSearchSheet()
         app.openSwitcher()
-        let privateSide = app.buttons["galleryPrivate"]
-        XCTAssertTrue(privateSide.waitFor(timeout: 3))
-        privateSide.tap()
-        tapUnlock(app)
-        XCTAssertTrue(waitForGone(unlockButton(app)), "unlocked")
+        openLockedPrivateSide(app)
         let splitClose = app.buttons.matching(identifier: "closeSplit").firstMatch
         XCTAssertTrue(splitClose.waitFor(timeout: 3), "the private split came back as one split card")
         app.descendants(matching: .any).matching(identifier: "tabCard").firstMatch.tap()

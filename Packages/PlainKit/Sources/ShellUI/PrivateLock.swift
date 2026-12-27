@@ -74,13 +74,19 @@ public final class PrivateLock {
             // when it only passed through no private screen in this turn (a private tab closing):
             // the user never left.
             if showing.insert(id).inserted, !leaveCheckScheduled { retryHeldLock() }
-        } else if showing.remove(id) != nil, showing.isEmpty, !leaveCheckScheduled {
-            leaveCheckScheduled = true
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                leaveCheckScheduled = false
-                if showing.isEmpty { lock(reason: "left private") }
-            }
+        } else if showing.remove(id) != nil {
+            lockIfUnseen()
+        }
+    }
+
+    /// No window shows private once this turn is over: it locks.
+    func lockIfUnseen() {
+        guard showing.isEmpty, !leaveCheckScheduled else { return }
+        leaveCheckScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            leaveCheckScheduled = false
+            if showing.isEmpty { lock(reason: "left private") }
         }
     }
 
@@ -142,8 +148,9 @@ public final class PrivateLock {
     }
 
     /// Asks Face ID, Touch ID or Optic ID, falling back to the passcode
-    /// (`.deviceOwnerAuthentication`). Unlocks every window.
-    public func unlock() async -> Outcome {
+    /// (`.deviceOwnerAuthentication`). Unlocks every window. `isWanted`: asked once the answer is yes, and
+    /// may wait; private stays locked until it says so, and on a no.
+    public func unlock(ifStill isWanted: () async -> Bool = { true }) async -> Outcome {
         guard locked, !isUnlocking else { return locked ? .cancelled : .unlocked }
         isUnlocking = true
         defer { isUnlocking = false }
@@ -158,10 +165,11 @@ public final class PrivateLock {
         case .cancelled: Signposts.signposter.emitEvent(Signposts.privateLock, "cancelled")
         case .failed: Signposts.signposter.emitEvent(Signposts.privateLock, "failed")
         }
+        guard outcome == .unlocked else { return outcome }
         // The app left, or the last window left private, while the sheet was up: that lock stands.
-        guard asked == generation else { return .cancelled }
-        if outcome == .unlocked { setLocked(false) }
-        return outcome
+        guard await isWanted(), asked == generation, isLocked else { return .cancelled }
+        setLocked(false)
+        return .unlocked
     }
 
     private func setLocked(_ value: Bool) {

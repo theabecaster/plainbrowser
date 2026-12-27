@@ -141,6 +141,9 @@ public protocol TabGalleryDataSource: AnyObject {
     var isShowingPrivateTabs: Bool { get }
     /// The private toggle. The gallery reads `tabs` again after it.
     func setShowingPrivateTabs(_ isPrivate: Bool)
+    /// The private side is locked: the shell has the system ask, and runs `act` after a yes. False: it is
+    /// open, and nothing was asked.
+    func unlocksFirst(then act: @escaping @MainActor () -> Void) -> Bool
     /// The switcher turns between the private and a regular list: the shell runs `change`, which puts the
     /// other list on screen, under its own motion over the whole window. False: it does not and changed
     /// nothing; the gallery crossfades.
@@ -233,6 +236,7 @@ extension TabGalleryDataSource {
     public var supportsPrivateTabs: Bool { false }
     public var isShowingPrivateTabs: Bool { false }
     public func setShowingPrivateTabs(_ isPrivate: Bool) {}
+    public func unlocksFirst(then act: @escaping @MainActor () -> Void) -> Bool { false }
     public func pourList(toPrivate: Bool, _ change: () -> Void) -> Bool { false }
     public func cardCount(private isPrivate: Bool) -> Int { isPrivate == isShowingPrivateTabs ? tabs.count : 0 }
     public var canShowArchive: Bool { false }

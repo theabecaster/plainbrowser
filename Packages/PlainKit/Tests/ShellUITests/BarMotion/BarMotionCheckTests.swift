@@ -465,4 +465,26 @@ struct BarMotionCheckTests {
         #expect(failures(drawn.insetBy(dx: 0, dy: -3)).count == 1)
         #expect(failures(hidden).count == 1)
     }
+
+    /// The main thread held through the reveal (0.68 s, a busy Mac, 2026-12-27): the first frame
+    /// seen is already on its way to the field. The try is made again, and nothing failed. On time,
+    /// off that way or with nothing playing, the same frame fails.
+    @Test func aRevealSeenOnlyOnItsWayIsTriedAgain() {
+        let resting = CGRect(x: 62, y: 792, width: 234, height: 48), field = CGRect(x: 12, y: 179, width: 378, height: 48)
+        let hidden = CGRect(x: 59.25, y: 886, width: 283.5, height: 36)
+        let seen = CGRect(x: 15.6, y: 223.16, width: 367.68, height: 48)
+        func verdict(_ drawn: CGRect, ticks: Double = 41, animations: Int = 10) -> BarMotionCheck.RevealVerdict {
+            BarMotionCheck.judgeReveal(
+                before: Self.revealFrame(0, 2, drawn: hidden, model: hidden),
+                reveal: Self.revealFrame(ticks, 0, drawn: drawn, model: field, morphing: true, animations: animations, sets: [resting, field]),
+                next: Self.revealFrame(ticks + 5, 0, drawn: CGRect(x: 13.64, y: 199.06, width: 373.46, height: 48), model: field,
+                                       morphing: true, animations: 10, sets: []),
+                resting: resting, screen: CGRect(x: 0, y: 0, width: 402, height: 874), tick: Self.tick)
+        }
+        #expect(verdict(seen).failures.isEmpty, "\(verdict(seen).failures)")
+        #expect(verdict(seen).retry != nil)
+        #expect(!verdict(seen, ticks: 1).failures.isEmpty)
+        #expect(!verdict(seen, animations: 0).failures.isEmpty)
+        #expect(!verdict(seen.offsetBy(dx: 3, dy: 0)).failures.isEmpty)
+    }
 }

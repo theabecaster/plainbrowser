@@ -208,7 +208,13 @@ struct BarMotionCheck {
         let window = [before, reveal, next].compactMap { $0 }
         let failing = BarMotionCheck().failingFrames(window, tick: tick)
         let revealIndex = before == nil ? 0 : 1
-        if failing.contains(revealIndex) {
+        // After a missed tick the first frame seen can be one of the opening's own, on its way to
+        // the field: the reveal's frame was not seen, which is missing evidence (the retry below),
+        // not a wrong frame.
+        let gap = before.map { reveal.time - $0.time } ?? 0
+        let isMissed = reveal.morphing && gap > 1.5 * tick
+        let isOpening = isMissed && reveal.animations > 0 && isOnTheWay(reveal.drawn, from: resting, to: reveal.model)
+        if failing.contains(revealIndex), !isOpening {
             failures.append("one-step reveal, the reveal's frame: \(drawn(reveal))")
         }
         // The frame after draws as set too. Opening the field holds the main thread (80 to 293
@@ -245,8 +251,7 @@ struct BarMotionCheck {
         // still 1: under load, 3 runs of 5 sampled it so), so the frame is judged by the glass
         // it set, not by whether the morph has begun. When the reveal's frame came after a
         // missed tick and is already morphing, that resting-model evidence is missing: retry.
-        let gap = before.map { reveal.time - $0.time } ?? 0
-        if reveal.morphing && gap > 1.5 * tick {
+        if isMissed {
             return RevealVerdict(failures: failures, retry: "the reveal's frame was not sampled")
         }
         let m = reveal.model

@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import DesignSystem
 import Metal
 import QuartzCore
 import Synchronization
@@ -219,7 +220,7 @@ nonisolated final class SplashRenderer: NSObject, CAMetalDisplayLinkDelegate, @u
         if lag > 0 { Thread.sleep(forTimeInterval: lag) }
         #endif
         let link = CAMetalDisplayLink(metalLayer: layer)
-        link.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
+        link.preferredFrameRateRange = SpringDriver.fullFrameRateRange
         link.delegate = self
         link.add(to: .current, forMode: .default)
         self.link = link

@@ -12,6 +12,12 @@ import UIKit
 public final class SpringDriver {
     /// Big motion asks for the display's top rate; 80 is the floor before it reads as stutter.
     public static let frameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
+    /// For a motion the system's own animations run beside (the keyboard, the launch): with 80 allowed the
+    /// system took the whole display down to it, 7 frames of 12.5 ms in every opening of search (test iPhone,
+    /// 2026-12-27). It is asked for only while the motion runs. A 60 Hz screen runs at its own rate.
+    public nonisolated static let fullFrameRateRange = CAFrameRateRange(minimum: 120, maximum: 120, preferred: 120)
+    /// What this driver's motion asks the display for.
+    public var frameRates = SpringDriver.frameRateRange
 
     /// The value on screen.
     public private(set) var value: CGFloat
@@ -139,7 +145,7 @@ public final class SpringDriver {
         if link == nil {
             let link = UIUpdateLink(view: view)
             link.addAction { [weak self] _, info in self?.step(to: info.modelTime) }
-            link.preferredFrameRateRange = Self.frameRateRange
+            link.preferredFrameRateRange = frameRates
             link.requiresContinuousUpdates = true
             link.isEnabled = true
             self.link = link

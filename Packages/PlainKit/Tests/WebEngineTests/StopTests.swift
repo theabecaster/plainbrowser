@@ -120,7 +120,7 @@ struct StopTests {
         let kept = try await harness.evaluate("window.marker + document.getElementById('t').value + (scrollY > 600)", in: tab)
         #expect(kept as? String == "1typedtrue")
         try await harness.load("/b", in: tab)
-        #expect(tab.title == "B")
+        try await waitUntil("its title") { tab.title == "B" }
     }
 
     enum Next: CaseIterable { case address, sameAddress, link, back, close }
@@ -220,7 +220,7 @@ struct StopTests {
         #expect(tab.url == nil && !tab.isLoading && tab.loadError == nil)
         #expect(Self.count("/slow", harness) == 1)
         try await harness.load("/b", in: tab)
-        #expect(tab.title == "B")
+        try await waitUntil("its title") { tab.title == "B" }
     }
 
     /// The page moved within itself just before: Stop goes back to where it was, not to before.
@@ -359,7 +359,7 @@ struct StopTests {
         #expect(harness.server.requests.count == asked)
         #expect(!tab.isLoading && tab.url == harness.server.url("/result") && tab.isFormResult)
         try await harness.load("/b", in: tab)
-        #expect(tab.title == "B")
+        try await waitUntil("its title") { tab.title == "B" }
     }
 }
 #endif

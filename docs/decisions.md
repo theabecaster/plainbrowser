@@ -7672,7 +7672,13 @@ entry's bullets).
   Account** than the one this device synced with before gets only changes from then on: this
   device's existing data is never copied into someone else's account (a fingerprint of the
   account is kept): what was here then (favorites, reading list, profiles) is never sent to it,
-  and of history and open tabs only what is newer than the switch. The user deleting Plain's iCloud data in Settings (`purged`) keeps it deleted
+  and of history and open tabs only what is newer than the switch. What was here then with a later
+  date (a clock that was wrong) stays too (`datedAhead` in `syncState`; a tab until it is used
+  again). A kept thing the account also holds syncs its edits once both are the same; while this
+  device's holds something the account's lacks (a note, a title), it stays here, also when the
+  account's copy is deleted on another device. Deleting a history page the account cannot hold
+  (no record, no visit from after the switch or from when it synced here before) stays here, and goes once the account's copy of the
+  page is fetched; a range delete names no address and always goes. The user deleting Plain's iCloud data in Settings (`purged`) keeps it deleted
   there; changes from then on sync. Encrypted data reset: everything is saved again from the
   device (the local copy is the only one). A missing profile zone deletes nothing: only the
   profile record's deletion deletes a profile; a zone still missing after the next fetch for a

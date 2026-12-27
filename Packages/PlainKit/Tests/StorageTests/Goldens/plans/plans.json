@@ -203,6 +203,12 @@
   },
   {
     "plan" : [
+      "SEARCH historyVisit"
+    ],
+    "sql" : "SELECT MAX(id) FROM historyVisit"
+  },
+  {
+    "plan" : [
       "SEARCH sitePermission USING INDEX sqlite_autoindex_sitePermission_1 (site=? AND permission=?)"
     ],
     "sql" : "SELECT allowed FROM sitePermission WHERE site = ? AND permission = ?"
@@ -216,10 +222,20 @@
   },
   {
     "plan" : [
-      "SEARCH o USING COVERING INDEX sqlite_autoindex_syncOutbox_1 (kind=?)",
+      "SEARCH x USING COVERING INDEX sqlite_autoindex_syncExcluded_1 (kind=?)",
       "SEARCH c USING INDEX sqlite_autoindex_syncHistoryClear_1 (id=?)"
     ],
-    "sql" : "SELECT c.id, c.url, c.fromDate, c.toDate FROM syncHistoryClear c\nJOIN syncOutbox o ON o.kind = ? AND o.key = c.id"
+    "sql" : "SELECT c.id, c.toDate FROM syncExcluded x JOIN syncHistoryClear c ON c.id = x.key\nWHERE x.kind = ? AND c.url = ?"
+  },
+  {
+    "plan" : [
+      "SCAN c",
+      "CORRELATED SCALAR SUBQUERY 1",
+      "  SEARCH o USING COVERING INDEX sqlite_autoindex_syncOutbox_1 (kind=? AND key=?)",
+      "CORRELATED SCALAR SUBQUERY 2",
+      "  SEARCH x USING COVERING INDEX sqlite_autoindex_syncExcluded_1 (kind=? AND key=?)"
+    ],
+    "sql" : "SELECT c.id, c.url, c.fromDate, c.toDate FROM syncHistoryClear c\nWHERE EXISTS (SELECT 1 FROM syncOutbox o WHERE o.kind = ? AND o.key = c.id)\nOR EXISTS (SELECT 1 FROM syncExcluded x WHERE x.kind = ? AND x.key = c.id)"
   },
   {
     "plan" : [
@@ -314,6 +330,12 @@
   },
   {
     "plan" : [
+      "SCAN tab"
+    ],
+    "sql" : "SELECT id, lastActiveAt FROM tab WHERE lastActiveAt >= ?"
+  },
+  {
+    "plan" : [
       "SCAN profile"
     ],
     "sql" : "SELECT id, name FROM profile"
@@ -344,9 +366,12 @@
   },
   {
     "plan" : [
-      "SEARCH syncExcluded USING COVERING INDEX sqlite_autoindex_syncExcluded_1 (kind=?)"
+      "SEARCH syncExcluded USING COVERING INDEX sqlite_autoindex_syncExcluded_1 (kind=?)",
+      "LIST SUBQUERY 1",
+      "  SEARCH syncRecord USING COVERING INDEX sqlite_autoindex_syncRecord_2 (kind=?)",
+      "  CREATE BLOOM FILTER"
     ],
-    "sql" : "SELECT key FROM syncExcluded WHERE kind = ?"
+    "sql" : "SELECT key FROM syncExcluded WHERE kind = ?\nAND key NOT IN (SELECT key FROM syncRecord WHERE kind = ?)"
   },
   {
     "plan" : [
@@ -611,6 +636,12 @@
       "SEARCH historyVisit USING INDEX historyVisit_on_url (url=?)"
     ],
     "sql" : "SELECT visitedAt FROM historyVisit WHERE url = ?"
+  },
+  {
+    "plan" : [
+      "SEARCH historyVisit USING COVERING INDEX historyVisit_on_visitedAt (visitedAt>?)"
+    ],
+    "sql" : "SELECT visitedAt FROM historyVisit WHERE visitedAt >= ? ORDER BY visitedAt DESC LIMIT 1"
   },
   {
     "plan" : [

@@ -275,6 +275,192 @@ import Testing
         #expect(page.encryptedValues["title"] == nil)
     }
 
+    /// A visit dated ahead of the change stays on the device; the page's next visit goes alone.
+    @Test func aVisitDatedAheadOfAnAccountChangeStaysOnTheDevice() async throws {
+        let a = try FakeDevice("A", server: server)
+        let ahead = Date().addingTimeInterval(3600)
+        try await a.database.apply([.visit(HistoryVisit(url: url("page"), title: "Kept", visitedAt: ahead))])
+        await a.start(account: "first")
+        await a.coordinator.stop()
+        await a.start(account: "second")
+        let visited = Date()
+        try await a.database.apply([.visit(HistoryVisit(url: url("page"), title: nil, visitedAt: visited))])
+        await a.send(to: server)
+        let page = try #require(server.records(ofType: SyncRecordType.historyPage).first)
+        let visits = try JSONDecoder().decode([SyncedVisit].self, from: page.encryptedValues["visits"] as! Data)
+        #expect(visits.count == 1)
+        #expect(visits.allSatisfy { abs($0.date.timeIntervalSince(visited)) < 0.01 })
+        #expect(page.encryptedValues["title"] == nil)
+        // The account's clear leaves the kept visit here.
+        let b = try FakeDevice("B", server: server)
+        await b.start(account: "second")
+        try await b.database.clearHistory(since: nil)
+        await b.sync(server)
+        await a.fetch(from: server)
+        #expect(try await a.database.recentVisits(limit: 10).map(\.title) == ["Kept"])
+    }
+
+    /// The account holds the same page without a note: the note kept here stays here.
+    @Test func aNoteKeptAtAnAccountChangeStaysOnTheDevice() async throws {
+        let a = try FakeDevice("A", server: server)
+        let b = try FakeDevice("B", server: server)
+        let item = try await a.database.saveForLater(SavedPage(url: url("shared"), title: "Mine", excerpt: "Kept note"))
+        await a.start(account: "first")
+        await a.coordinator.stop()
+        await a.start(account: "second")
+        try await b.database.saveForLater(SavedPage(url: url("shared"), title: "Theirs"))
+        await b.start(account: "second")
+        await b.sync(server)
+        await a.fetch(from: server)
+        try await a.database.setReadingListItemRead(id: item.id!, at: Date())
+        await a.sync(server)
+        let records = server.records(ofType: SyncRecordType.readingItem)
+        #expect(records.count == 1)
+        #expect(records.allSatisfy { $0.encryptedValues["excerpt"] == nil })
+        #expect(try await a.database.readingListItem(for: url("shared"))?.excerpt == "Kept note")
+    }
+
+    /// Signs `a` into the first account, then the second, with a visit to `page` an hour old.
+    private func afterAccountChange(_ page: URL) async throws -> FakeDevice {
+        let a = try FakeDevice("A", server: server)
+        try await a.database.apply([.visit(HistoryVisit(url: page, title: "Kept", visitedAt: Date().addingTimeInterval(-3600)))])
+        await a.start(account: "first")
+        await a.coordinator.stop()
+        await a.start(account: "second")
+        return a
+    }
+
+    private var clearedPages: [String?] {
+        server.records(ofType: SyncRecordType.historyClear).map { $0.encryptedValues["url"] as? String }
+    }
+
+    /// Deleting a page with only kept visits stays on the device; a range names no address.
+    @Test func deletingAKeptPageStaysOnTheDevice() async throws {
+        let a = try await afterAccountChange(url("page"))
+        try await a.database.deleteHistory(for: url("page"))
+        await a.send(to: server)
+        #expect(server.records(ofType: SyncRecordType.historyClear).isEmpty)
+        // Nor when everything is sent again.
+        try await a.database.markEverythingForSync()
+        await a.send(to: server)
+        #expect(server.records(ofType: SyncRecordType.historyClear).isEmpty)
+        #expect(try await a.database.recentVisits(limit: 10).isEmpty)
+        try await a.database.clearHistory(since: Date().addingTimeInterval(-7200))
+        await a.send(to: server)
+        #expect(clearedPages == [nil])
+    }
+
+    @Test func deletingAPageVisitedBeforeAndAfterTheChangeReachesTheAccount() async throws {
+        let a = try await afterAccountChange(url("page"))
+        try await a.database.apply([.visit(HistoryVisit(url: url("page"), title: "New", visitedAt: Date()))])
+        // Before its visit was ever sent.
+        try await a.database.deleteHistory(for: url("page"))
+        await a.send(to: server)
+        #expect(clearedPages == [url("page").absoluteString])
+    }
+
+    /// A page fetched from the account, with a visit older than the change, also once its record
+    /// is gone from iCloud (past the sync window).
+    @Test(arguments: [false, true]) func deletingAFetchedPageReachesTheAccount(recordGone: Bool) async throws {
+        let a = try await afterAccountChange(url("other"))
+        let b = try FakeDevice("B", server: server)
+        await b.start(account: "second")
+        try await b.database.apply([.visit(HistoryVisit(url: url("page"), title: "Theirs", visitedAt: Date().addingTimeInterval(-7200)))])
+        await b.sync(server)
+        await a.fetch(from: server)
+        #expect(try await a.database.recentVisits(limit: 10).count == 2)
+        if recordGone {
+            let record = try #require(server.records(ofType: SyncRecordType.historyPage).first)
+            try await a.database.applySyncDeletion(recordName: record.recordID.recordName)
+        }
+        try await a.database.deleteHistory(for: url("page"))
+        await a.send(to: server)
+        #expect(clearedPages == [url("page").absoluteString])
+        await b.fetch(from: server)
+        #expect(try await b.database.recentVisits(limit: 10).isEmpty)
+    }
+
+    /// Deleted while nothing goes out, before the account's copy of the page was fetched, also
+    /// with a sign-out between: it goes once the account proves to hold the page.
+    @Test(arguments: [false, true]) func aDeleteMadeBeforeTheFetchReachesTheAccount(signsOut: Bool) async throws {
+        let b = try FakeDevice("B", server: server)
+        await b.start(account: "second")
+        try await b.database.apply([.visit(HistoryVisit(url: url("page"), title: "Theirs", visitedAt: Date().addingTimeInterval(-7200)))])
+        await b.sync(server)
+        let a = try await afterAccountChange(url("page"))
+        try await a.database.deleteHistory(for: url("page"))
+        if signsOut {
+            await a.coordinator.stop()
+            await a.start(account: "second")
+        }
+        await a.send(to: server)
+        #expect(clearedPages.isEmpty)
+        server.register("A", fetchesAll: true)
+        await a.fetch(from: server)
+        #expect(try await a.database.recentVisits(limit: 10).isEmpty)
+        await a.send(to: server)
+        #expect(clearedPages == [url("page").absoluteString])
+        await b.fetch(from: server)
+        #expect(try await b.database.recentVisits(limit: 10).isEmpty)
+    }
+
+    /// A delete held while signed out, of a page visited after the change, goes on the return.
+    @Test func aHeldDeleteOfAPageTheAccountHoldsGoesOnTheReturn() async throws {
+        let a = try await afterAccountChange(url("page"))
+        try await a.database.apply([.visit(HistoryVisit(url: url("page"), title: "New", visitedAt: Date()))])
+        await a.send(to: server)
+        try await a.database.deleteHistory(for: url("page"))
+        await a.coordinator.stop()
+        await a.start(account: "second")
+        await a.send(to: server)
+        #expect(clearedPages == [url("page").absoluteString])
+    }
+
+    /// Back on an earlier account: a page visited under it reaches it when deleted, also when its
+    /// record is past the sync window; one visited under another account, or signed out, stays.
+    @Test func deletesAfterAReturnGoToTheAccountThePageWasVisitedUnder() async throws {
+        let a = try FakeDevice("A", server: server)
+        let old = Date().addingTimeInterval(-40 * 86_400)
+        func visit(_ path: String) async throws {
+            try await a.database.apply([.visit(HistoryVisit(url: url(path), title: path, visitedAt: old))])
+        }
+        try await visit("before")
+        await a.start(account: "first")
+        try await visit("first")
+        await a.coordinator.stop()
+        try await visit("signed-out")
+        await a.start(account: "second")
+        try await visit("second")
+        await a.coordinator.stop()
+        await a.start(account: "first")
+        for path in ["before", "first", "signed-out", "second"] { try await a.database.deleteHistory(for: url(path)) }
+        await a.send(to: server)
+        #expect(Set(clearedPages) == [url("before").absoluteString, url("first").absoluteString])
+        #expect(try await a.database.recentVisits(limit: 10).isEmpty)
+    }
+
+    /// Deleting other kept things sends nothing to an account that never held them.
+    @Test func deletingOtherKeptThingsSendsNothing() async throws {
+        let a = try FakeDevice("A", server: server)
+        let work = UUID()
+        try await a.database.insertTestProfile(id: work, name: "Work", position: 1)
+        try await a.database.addFavorite(url: url("kept"), title: "Kept")
+        try await a.database.saveForLater(SavedPage(url: url("kept"), title: "Kept"))
+        let package = try await a.database.savePackage(key: "1Z999", code: "1Z999", carrier: .ups, name: "Kept")
+        await a.start(account: "first")
+        await a.coordinator.stop()
+        await a.start(account: "second")
+        try await a.database.removeFavorite(url: url("kept"))
+        try await a.database.removeFromReadingList(url: url("kept"))
+        try await a.database.removePackage(id: package.id)
+        try await a.database.deleteTestProfile(id: work)
+        await a.coordinator.pushOutbox(deviceNow: true)
+        #expect(a.transport.pendingDeletes.isEmpty)
+        #expect(a.transport.zoneDeletes.isEmpty)
+        await a.send(to: server)
+        #expect(server.records.allSatisfy { $0.recordType == SyncRecordType.device })
+    }
+
     @Test func aTitleThatLoadsAfterItsVisitReachesTheOtherDevice() async throws {
         let (a, b) = try await pair()
         let visit = HistoryVisit(url: url("late"), title: nil, visitedAt: Date())

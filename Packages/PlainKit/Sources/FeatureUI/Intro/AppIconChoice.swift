@@ -153,7 +153,7 @@ public enum AppIcons {
     }
 
     @concurrent private static func load(_ choice: AppIconChoice) async -> UIImage? {
-        guard let url = choice.previewURL, let data = try? Data(contentsOf: url),
+        guard let url = choice.previewURL, let data = try? Data(contentsOf: url, options: .mappedIfSafe),
               let image = UIImage(data: data) else { return nil }
         return await image.byPreparingForDisplay()
     }

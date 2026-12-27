@@ -361,6 +361,54 @@ extension AppDatabase {
         ).flatMap { String(data: $0, encoding: .utf8) }.flatMap(Double.init).map(Date.init(timeIntervalSince1970:))
     }
 
+    /// The visits and open tabs that were here at a switch of account with a date after it (a
+    /// clock that was ahead, here or on another device, or is behind at the switch).
+    /// `eligibleSince` alone would take them for new.
+    struct DatedAhead: Codable {
+        /// The newest visit row at the switch, and the latest visit date, as stored: a row up to
+        /// both was here then (row ids are never reused).
+        var visitID: Int64
+        var visitedAt: String?
+        /// Each such open tab's `lastActiveAt`: it stays until it is used again.
+        var tabs: [String: Double]
+
+        /// Leaves the visits that were here out of a query on `historyVisit`.
+        var visitCondition: String? { visitedAt == nil ? nil : "NOT (id <= ? AND visitedAt <= ?)" }
+        var visitArguments: StatementArguments { visitedAt.map { [visitID, $0] } ?? [] }
+
+        func holds(tab id: String, lastActiveAt: Date) -> Bool {
+            tabs[id].map { abs($0 - lastActiveAt.timeIntervalSince1970) < 0.002 } ?? false
+        }
+    }
+
+    static func datedAhead(in db: Database) throws -> DatedAhead? {
+        try Data.fetchOne(
+            db, sql: "SELECT value FROM \(Schema.syncState) WHERE key = ?", arguments: [SyncSchema.datedAheadKey]
+        ).map { try JSONDecoder().decode(DatedAhead.self, from: $0) }
+    }
+
+    /// Notes what is dated after the switch at `now`; usually nothing, and then nothing is kept.
+    private static func noteDatedAhead(of now: Date, in db: Database) throws {
+        let visitedAt = try String.fetchOne(
+            db, sql: "SELECT visitedAt FROM \(Schema.historyVisit) WHERE visitedAt >= ? ORDER BY visitedAt DESC LIMIT 1",
+            arguments: [now])
+        var tabs: [String: Double] = [:]
+        for row in try Row.fetchAll(
+            db, sql: "SELECT id, lastActiveAt FROM \(Schema.tab) WHERE lastActiveAt >= ?", arguments: [now]) {
+            let lastActiveAt: Date = row[1]
+            tabs[row[0] as String] = lastActiveAt.timeIntervalSince1970
+        }
+        guard visitedAt != nil || !tabs.isEmpty else {
+            try db.execute(sql: "DELETE FROM \(Schema.syncState) WHERE key = ?", arguments: [SyncSchema.datedAheadKey])
+            return
+        }
+        let ahead = DatedAhead(
+            visitID: try Int64.fetchOne(db, sql: "SELECT MAX(id) FROM \(Schema.historyVisit)") ?? 0, visitedAt: visitedAt, tabs: tabs)
+        try db.execute(
+            sql: "INSERT OR REPLACE INTO \(Schema.syncState) (key, value) VALUES (?, ?)",
+            arguments: [SyncSchema.datedAheadKey, try JSONEncoder().encode(ahead)])
+    }
+
     /// Whether this database's changes are being tracked for iCloud.
     public var isSyncTracking: Bool { syncFlags.isTracking }
 
@@ -408,6 +456,7 @@ extension AppDatabase {
                 try db.execute(
                     sql: "INSERT OR REPLACE INTO \(Schema.syncState) (key, value) VALUES (?, ?)",
                     arguments: [SyncSchema.eligibleSinceKey, Data(String(now.timeIntervalSince1970).utf8)])
+                try Self.noteDatedAhead(of: now, in: db)
                 return 0
             }
             return try Self.markEverything(now: now, in: db)
@@ -1367,16 +1416,21 @@ extension AppDatabase {
                 sourceTitle: package.sourceTitle.map(SyncLimits.text)))
         case .historyPage:
             guard let url = URL(string: entity.key) else { return nil }
+            // Only after a switch of account that found visits dated after it.
+            let ahead = since == nil ? nil : try datedAhead(in: db)
+            let notHere = ahead?.visitCondition.map { " AND \($0)" } ?? ""
+            let from = max(now.addingTimeInterval(-FixedChoices.historySyncWindow), since ?? .distantPast)
+            var eligible: StatementArguments = [entity.key, from]
+            if let ahead { eligible += ahead.visitArguments }
+            var limited = eligible
+            limited += [FixedChoices.historySyncVisitsPerPage]
             let rows = try Row.fetchAll(
                 db,
                 sql: """
                 SELECT visitedAt, kind FROM \(Schema.historyVisit)
-                WHERE url = ? AND visitedAt >= ? ORDER BY visitedAt DESC LIMIT ?
+                WHERE url = ? AND visitedAt >= ?\(notHere) ORDER BY visitedAt DESC LIMIT ?
                 """,
-                arguments: [
-                    entity.key, max(now.addingTimeInterval(-FixedChoices.historySyncWindow), since ?? .distantPast),
-                    FixedChoices.historySyncVisitsPerPage,
-                ]
+                arguments: limited
             )
             guard !rows.isEmpty else { return nil }
             let visits = rows.map { SyncedVisit(date: $0["visitedAt"], kind: VisitKind(rawValue: $0["kind"]) ?? .link) }.reversed()
@@ -1386,10 +1440,10 @@ extension AppDatabase {
                 db,
                 sql: """
                 SELECT title FROM \(Schema.historyVisit)
-                WHERE url = ? AND visitedAt >= ? AND title IS NOT NULL AND title != ''
+                WHERE url = ? AND visitedAt >= ?\(notHere) AND title IS NOT NULL AND title != ''
                 ORDER BY visitedAt DESC LIMIT 1
                 """,
-                arguments: [entity.key, max(now.addingTimeInterval(-FixedChoices.historySyncWindow), since ?? .distantPast)])
+                arguments: eligible)
             return .historyPage(url: url, title: title.map(SyncLimits.text), visits: Array(visits))
         case .historyClear:
             guard let row = try Row.fetchOne(
@@ -1405,14 +1459,17 @@ extension AppDatabase {
             else { return nil }
             return .profile(id: id, name: row["name"], position: row["position"])
         case .device:
+            let ahead = since == nil ? nil : try datedAhead(in: db)
             let rows = try Row.fetchAll(
                 db,
                 sql: """
-                SELECT url, title, profileID, lastActiveAt FROM \(Schema.tab)
+                SELECT url, title, profileID, lastActiveAt\(ahead == nil ? "" : ", id") FROM \(Schema.tab)
                 WHERE NOT isArchived AND url IS NOT NULL AND lastActiveAt >= ? ORDER BY lastActiveAt DESC LIMIT ?
                 """,
-                arguments: [since ?? .distantPast, FixedChoices.deviceTabsLimit]
-            )
+                arguments: [since ?? .distantPast, FixedChoices.deviceTabsLimit + (ahead?.tabs.count ?? 0)]
+            ).filter { row in
+                ahead.map { !$0.holds(tab: row["id"], lastActiveAt: row["lastActiveAt"]) } ?? true
+            }.prefix(FixedChoices.deviceTabsLimit)
             let tabs = rows.compactMap { row -> DeviceTab? in
                 let address: String = row["url"]
                 guard address.count <= SyncLimits.url, let url = URL(string: address),
@@ -1658,9 +1715,6 @@ extension AppDatabase {
         // bookkeeping changes.
         let localIsNewer = try localWins(entity, over: payload, modifiedAt: modifiedAt, now: now, in: db)
         try adopt(recordName, for: entity, systemFields: systemFields, hash: payload.fingerprint, modifiedAt: modifiedAt, in: db)
-        // The current account holds it already: it is no longer this device's alone.
-        try db.execute(
-            sql: "DELETE FROM \(Schema.syncExcluded) WHERE kind = ? AND key = ?", arguments: [entity.kind.rawValue, entity.key])
         if !localIsNewer {
             try db.execute(
                 sql: "UPDATE \(Schema.syncRecord) SET modifiedAt = ? WHERE kind = ? AND key = ?",
@@ -1768,7 +1822,27 @@ extension AppDatabase {
         case .device:
             break
         }
+        try releaseExcluded(entity, holding: payload, localIsNewer: localIsNewer, now: now, in: db)
         return outcome
+    }
+
+    /// The current account holds `entity` as it is here now: it is no longer this device's alone,
+    /// and later edits sync. While this device still holds more or other than the fetched
+    /// `payload` (a note or title the account's copy lacks, an edit made before the fetch), that
+    /// part was here before the switch, so the thing stays excluded.
+    private static func releaseExcluded(
+        _ entity: SyncEntity, holding payload: SyncPayload, localIsNewer: Bool, now: Date, in db: Database
+    ) throws {
+        let arguments: StatementArguments = [entity.kind.rawValue, entity.key]
+        guard !localIsNewer, try Bool.fetchOne(
+            db, sql: "SELECT EXISTS (SELECT 1 FROM \(Schema.syncExcluded) WHERE kind = ? AND key = ?)", arguments: arguments) == true
+        else { return }
+        // A profile's fetched name is written by the shell, after this.
+        if entity.kind != .profile {
+            let here = try Self.payload(for: entity, now: now, checkExcluded: false, in: db)
+            guard here?.fingerprint == payload.fingerprint else { return }
+        }
+        try db.execute(sql: "DELETE FROM \(Schema.syncExcluded) WHERE kind = ? AND key = ?", arguments: arguments)
     }
 
     /// Adds the visits this database does not have (dates within `HistoryChange.visitDateTolerance`
@@ -1828,6 +1902,10 @@ extension AppDatabase {
         if let since {
             conditions.append("visitedAt >= ?")
             arguments += [since]
+            if let ahead = try datedAhead(in: db), let condition = ahead.visitCondition {
+                conditions.append(condition)
+                arguments += ahead.visitArguments
+            }
         }
         if let url = clear.url {
             conditions.append("url = ?")

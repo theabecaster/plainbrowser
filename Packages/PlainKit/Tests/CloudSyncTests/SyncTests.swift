@@ -275,6 +275,51 @@ import Testing
         #expect(page.encryptedValues["title"] == nil)
     }
 
+    /// A visit dated ahead of the change stays on the device; the page's next visit goes alone.
+    @Test func aVisitDatedAheadOfAnAccountChangeStaysOnTheDevice() async throws {
+        let a = try FakeDevice("A", server: server)
+        let ahead = Date().addingTimeInterval(3600)
+        try await a.database.apply([.visit(HistoryVisit(url: url("page"), title: "Kept", visitedAt: ahead))])
+        await a.start(account: "first")
+        await a.coordinator.stop()
+        await a.start(account: "second")
+        let visited = Date()
+        try await a.database.apply([.visit(HistoryVisit(url: url("page"), title: nil, visitedAt: visited))])
+        await a.send(to: server)
+        let page = try #require(server.records(ofType: SyncRecordType.historyPage).first)
+        let visits = try JSONDecoder().decode([SyncedVisit].self, from: page.encryptedValues["visits"] as! Data)
+        #expect(visits.count == 1)
+        #expect(visits.allSatisfy { abs($0.date.timeIntervalSince(visited)) < 0.01 })
+        #expect(page.encryptedValues["title"] == nil)
+        // The account's clear leaves the kept visit here.
+        let b = try FakeDevice("B", server: server)
+        await b.start(account: "second")
+        try await b.database.clearHistory(since: nil)
+        await b.sync(server)
+        await a.fetch(from: server)
+        #expect(try await a.database.recentVisits(limit: 10).map(\.title) == ["Kept"])
+    }
+
+    /// The account holds the same page without a note: the note kept here stays here.
+    @Test func aNoteKeptAtAnAccountChangeStaysOnTheDevice() async throws {
+        let a = try FakeDevice("A", server: server)
+        let b = try FakeDevice("B", server: server)
+        let item = try await a.database.saveForLater(SavedPage(url: url("shared"), title: "Mine", excerpt: "Kept note"))
+        await a.start(account: "first")
+        await a.coordinator.stop()
+        await a.start(account: "second")
+        try await b.database.saveForLater(SavedPage(url: url("shared"), title: "Theirs"))
+        await b.start(account: "second")
+        await b.sync(server)
+        await a.fetch(from: server)
+        try await a.database.setReadingListItemRead(id: item.id!, at: Date())
+        await a.sync(server)
+        let records = server.records(ofType: SyncRecordType.readingItem)
+        #expect(records.count == 1)
+        #expect(records.allSatisfy { $0.encryptedValues["excerpt"] == nil })
+        #expect(try await a.database.readingListItem(for: url("shared"))?.excerpt == "Kept note")
+    }
+
     @Test func aTitleThatLoadsAfterItsVisitReachesTheOtherDevice() async throws {
         let (a, b) = try await pair()
         let visit = HistoryVisit(url: url("late"), title: nil, visitedAt: Date())

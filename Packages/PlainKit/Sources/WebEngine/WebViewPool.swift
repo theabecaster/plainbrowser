@@ -1110,7 +1110,7 @@ public final class WebViewPool {
             // The gallery keeps its own copy of the card's image until the revision moves.
             tab.thumbnailRevision += 1
         } else {
-            thumbnails.capture(slot.webView, for: tab)
+            thumbnails.capture(slot.webView, for: tab, isCovered: slot.ground != nil)
         }
     }
 

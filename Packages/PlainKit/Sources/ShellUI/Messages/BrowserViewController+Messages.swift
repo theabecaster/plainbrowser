@@ -477,9 +477,11 @@ extension BrowserViewController {
         controller.onDone = { [weak self] in self?.hideMessagesSurface(animated: true, cause: .user) }
         // Plain Team's cards open their places in this window (`+HelpPlaces`).
         controller.helpPlaces = self
+        // Only while Messages is open: a second quick tap lands on it as it leaves for the first
+        // one's tab, and is the same tap.
         controller.onOpenPost = { [weak self, weak controller] post in
-            guard let controller else { return }
-            self?.messagesOpenPost(post, from: controller, cause: .user)
+            guard let self, let controller, self.isMessagesOpen else { return }
+            self.messagesOpenPost(post, from: controller, cause: .user)
         }
         controller.onCoveredAgain = { [weak self] conversation, messages in
             // A hidden message's post goes with its visit (docs/state-rules.md, "Messages:
@@ -487,7 +489,10 @@ extension BrowserViewController {
             guard let self, let post = self.messagesUI.viewer.post, post.conversation == conversation, messages.contains(post.message) else { return }
             self.dismissPostViewer()
         }
-        controller.onOpenLink = { [weak self] url in self?.messagesOpenLink(url, cause: .user) }
+        controller.onOpenLink = { [weak self] url in
+            guard let self, self.isMessagesOpen else { return }
+            self.messagesOpenLink(url, cause: .user)
+        }
         controller.packages = sheets.packages()
         controller.onShowPackage = { [weak self] key in self?.showPackage(key: key, from: "messages") }
         controller.takeLateOpener = { [weak self, weak controller] in

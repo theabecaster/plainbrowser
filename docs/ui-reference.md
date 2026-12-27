@@ -362,7 +362,7 @@ Every text field's Return says what it does and does it, as iOS users expect:
   (no haptic: the progress answers). A long press is a menu with one item, Reload Without Cache
   ("Fresh from the site"; `tap` when chosen, since on screen it looks like any
   reload); VoiceOver reads Page Appearance (when it shows), the address, then "Reload" or "Stop" and offers Reload Without Cache as
-  an action. Not on the start screen, error pages (Try Again), the reader, the open field, the
+  an action. Not on the start screen, error pages (Reload), the reader, the open field, the
   collapsed pill and slim band, which are the host alone, or a pill where the site's name would
   not fit whole beside it (measured: stackoverflow.com on the SE's and the 402 pt phones' pill,
   never x.com), where the name takes its room and the page sheet keeps Reload and Stop. The host stays centred in the capsule.
@@ -451,7 +451,7 @@ Site Comments and Messages. Never a second one.
 ## Empty and first-run states
 
 - Each empty state is one sentence and one main button. An error page of a site that could not be reached also
-  has one quiet line, "You can still play.", and the lost page's world behind it (docs/decisions.md, "The lost page").
+  has a quieter second button, Play Instead, with the lost page's world behind it (docs/decisions.md, "The lost page").
 - In sheets an empty list shows its symbol and the sentence in ink secondary, body text
   (`PaperEmptyState`), as the start screen does; never the system's bold black title. Where the
   sentence points at a button it shows the button's symbol ("Tap (More) on a page, then Favorite.").
@@ -527,20 +527,20 @@ Site Comments and Messages. Never a second one.
 - Short and plain, with Title Case for labels and sentence case for footers and messages.
 - Packages says "tracking number" (Spanish "número de rastreo"), never "code" (owner, 2026-12-20): "Tracking Number", "Copy Tracking Number", "Not a tracking number". "Code" stays for the Plain code a friend scans.
 - Error messages are written by Plain from known error cases, never raw WebKit or server text.
-  A page that can't load says why in one sentence, with Try Again (`LoadFailure`): "You're
+  A page that can't load says why in one sentence, with Reload (`LoadFailure`): "You're
   offline.", "Plain can't find this site.", "The site refused the connection.", "The site isn't answering.", "The site took too
   long to answer.", "This site's connection isn't private.", "This address doesn't work.",
   "This site keeps redirecting.", "The site sent something Plain can't show.", "Plain doesn't
   open pages on this port.", "This site is restricted on this device." (Screen Time), else
   "Plain couldn't open this page." A page Plain's own lists blocked (a `$document` rule; WebKit
   error 104) says "Plain's ad and tracker blocking stopped this page." with Go Back
-  (to the page the load left, or as Back) and Open Anyway under it, never Try Again, which would only fail
+  (to the page the load left, or as Back) and Open Anyway under it, never Reload, which would only fail
   again. Open Anyway remembers the site; its ads and trackers stay blocked.
   They name the real cause: "Cellular data is off for Plain." is not "You're offline."
   An address the person typed whose site can't be found is never left on "Plain can't find this
   site.": Plain goes to the site meant ("Went to developer.apple.com instead"),
   offers it ("Plain can't find “developer.apple.co”." / "Did you mean", the sites, Search for
-  "developer.apple.co", Try Again), or searches ("Can't find plaintest.com. Searched instead.").
+  "developer.apple.co", Reload), or searches ("Can't find plaintest.com. Searched instead.").
 - A summary that can't be written says so in one line of Plain's (`SummaryFailure`), never the
   model's text and never "Apple Intelligence": "This page can't be summarized." (or "This search
   can't be summarized."), "Summaries don't support this page's language yet.", "This page is too

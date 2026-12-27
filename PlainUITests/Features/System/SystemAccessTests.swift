@@ -103,7 +103,7 @@ final class SystemAccessTests: XCTestCase {
     }
 
     /// Cellular data off for Plain with no Wi-Fi: the error page says so, with Open Settings and
-    /// Try Again. (`-PlainSystemAccess cellular=denied` counts any connection failure as the
+    /// Reload. (`-PlainSystemAccess cellular=denied` counts any connection failure as the
     /// network's, as the phone reports it offline.)
     func testCellularOffErrorPage() throws {
         let app = try launch(["-PlainSystemAccess", "cellular=denied"])
@@ -112,7 +112,7 @@ final class SystemAccessTests: XCTestCase {
         field.typeText("localhost:65530/nothing\n")
         XCTAssertTrue(app.staticTexts["Cellular data is off for Plain."].waitFor(timeout: 10))
         XCTAssertEqual(app.buttons["pageState.button"].label, "Open Settings")
-        XCTAssertEqual(app.buttons["pageState.secondary"].label, "Try Again")
+        XCTAssertEqual(app.buttons["pageState.secondary"].label, "Reload")
         shot("n1-cellular-off")
     }
 

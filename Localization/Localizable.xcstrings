@@ -10182,16 +10182,6 @@
         }
       }
     },
-    "Paper plane" : {
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Avión de papel"
-          }
-        }
-      }
-    },
     "PLAIN" : {
       "localizations" : {
         "es" : {
@@ -10319,6 +10309,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Papel"
+          }
+        }
+      }
+    },
+    "Paper plane" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Avión de papel"
           }
         }
       }
@@ -11136,6 +11136,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Reproducir"
+          }
+        }
+      }
+    },
+    "Play Again" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jugar de nuevo"
+          }
+        }
+      }
+    },
+    "Play Instead" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jugar mientras tanto"
           }
         }
       }
@@ -16982,16 +17002,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Podrás enviar más reportes mañana. Aún puedes bloquear."
-          }
-        }
-      }
-    },
-    "You can still play." : {
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Aún puedes jugar."
           }
         }
       }

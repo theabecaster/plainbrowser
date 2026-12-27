@@ -2,10 +2,10 @@ import CoreGraphics
 @testable import FeatureUI
 import Testing
 
-/// The lost page's world on every screen Plain runs on: one size of plane, and never over the sentence.
+/// The lost page's world on every screen Plain runs on: as high for the plane, and never over the sentence.
 @Suite struct LostPageLayoutTests {
-    /// The sentence, its line and Try Again, where the error page puts them.
-    private func words(in size: CGSize, top: CGFloat, bottom: CGFloat, width: CGFloat = 240, height: CGFloat = 104) -> CGRect {
+    /// The sentence with Reload and Play Instead, where the error page puts them.
+    private func words(in size: CGSize, top: CGFloat, bottom: CGFloat, width: CGFloat = 240, height: CGFloat = 132) -> CGRect {
         CGRect(x: (size.width - width) / 2, y: (top + size.height - bottom) / 2 - 48 - height / 2, width: width, height: height)
     }
 
@@ -17,11 +17,11 @@ import Testing
     @Test(arguments: [
         (402.0, 874.0, 62.0, 84.0), (440, 956, 62, 84), (375, 667, 20, 70), (466, 640, 40, 84),
         (950, 668, 118, 20), (744, 1133, 110, 20), (1376, 1032, 110, 20),
-    ]) func onePlaneSizeEverywhere(width: CGFloat, height: CGFloat, top: CGFloat, bottom: CGFloat) throws {
+    ]) func oneWorldHeightEverywhere(width: CGFloat, height: CGFloat, top: CGFloat, bottom: CGFloat) throws {
         let place = try #require(layout(width, height, top: top, bottom: bottom))
-        #expect(place.unit == LostPageLayout.fullUnit)
+        #expect(abs(place.height - LostPageFlight.Rule.fullHeight) < 25, "a kick is the same share of what is seen")
+        #expect(LostPageLayout.units.contains(place.unit))
         #expect(place.ground < height - bottom)
-        #expect(place.height >= LostPageFlight.Rule.leastHeight)
         #expect(place.point(0, 0).y == place.ground)
         #expect(abs(place.point(0, place.height).y - place.ceiling) < 0.001)
     }
@@ -48,8 +48,8 @@ import Testing
             if width < 700, words == 114 { #expect(place.firstStrip(wordsEnd: end) == LostPageFlight.Rule.firstStrip) }
             // Level with the first gap all the way: when does its edge reach the nose?
             var time = 0.0
-            while flight.phase == .flying, let strip = flight.strips.first, strip.x - half > planeX + 25, time < 20 {
-                if flight.velocity < 60, flight.y < strip.gapY - 16 { flight.puff() }
+            while flight.phase == .flying, let strip = flight.strips.first, strip.x - half > planeX + 28, time < 20 {
+                if flight.wantsKick { flight.puff() }
                 _ = flight.advance(by: 1 / 120)
                 time += 1 / 120
             }
@@ -80,24 +80,46 @@ import Testing
         }
     }
 
-    /// A turn in a run: the plane stays in the field, and in the gap it is flying through.
+    /// A turn or a fold at any moment of a run: the plane is at the new page's own place, touches
+    /// nothing, and the tap that goes on is never the one that loses.
     @Test func aTurnKeepsTheRound() {
-        for seed in 1 ... 40 as ClosedRange<UInt64> {
-            var flight = LostPageFlight(width: 350, height: 620, seed: seed)
-            func inGap() -> LostPageFlight.Strip? { flight.strips.first { abs($0.x - flight.planeX) < 10 } }
-            for _ in 0 ..< 2000 where flight.phase == .flying && inGap() == nil {
-                let next = flight.strips.first { $0.x + LostPageFlight.Rule.stripWidth / 2 > flight.planeX - 20 }
-                if flight.velocity < 60, flight.y < (next?.gapY ?? 0) - 16 { flight.puff() }
-                _ = flight.advance(by: 1 / 120)
+        let fields = [(350.0, 598.0, 110.0), (1090, 375, 262), (582, 595, 158), (1160, 598, 256)]
+        var turns = 0, inGaps = 0
+        for seed in 1 ... 12 as ClosedRange<UInt64> {
+            for (from, to) in [(0, 1), (1, 0), (2, 3), (3, 2)] {
+                let (one, other) = (fields[from], fields[to])
+                var flight = LostPageFlight(width: one.0, height: one.1, planeX: one.2, seed: seed)
+                for frame in 1 ... 900 {
+                    if flight.wantsKick { flight.puff() }
+                    _ = flight.advance(by: 1 / 120)
+                    guard flight.phase == .flying else { break }
+                    guard frame.isMultiple(of: 9) else { continue }
+                    var turned = flight
+                    turned.setField(width: other.0, height: other.1, planeX: other.2)
+                    #expect(turned.planeX == other.2)
+                    if turned.strips.contains(where: { abs($0.x - turned.planeX) < 20 }) { inGaps += 1 }
+                    turned.puff()
+                    // To the top of the kick.
+                    for _ in 0 ..< 34 { #expect(!turned.advance(by: 1 / 120).ended, "seed \(seed) frame \(frame) \(from) to \(to)") }
+                    turns += 1
+                }
             }
-            guard let before = inGap() else { continue }
-            let offset = flight.y - before.gapY
-            flight.setField(width: 700, height: 240)
-            #expect(flight.y <= 240 - 12)
-            #expect(abs(flight.y - (inGap()?.gapY ?? 0) - offset) < 0.001 || flight.y == 240 - 12)
-            flight.puff()
-            #expect(!flight.advance(by: 1 / 120).ended)
         }
+        #expect(turns > 1000 && inGaps > 100)
+    }
+
+    /// The plane is touched where its paper is, at every tilt (picture and outline turn together): a
+    /// little inside it, in the player's favour, and never far from its nose.
+    @Test(arguments: [LostPageArt.Pose.climb, .level, .glide]) func theTouchIsThePaper(pose: LostPageArt.Pose) {
+        let half = Double(LostPageLayout.planeHalf)
+        let plane = LostPageArt.PlanePainter(pose: pose, tones: .of(.day), half: half, scale: 1, grain: 1, tiles: .init())
+        let paper = plane.path(plane.wing(far: false)).union(plane.path(plane.wing(far: true))).union(plane.path(plane.body))
+        for corner in LostPageFlight.outline {
+            #expect(paper.contains(CGPoint(x: corner.x / half, y: corner.y / half)), "\(corner)")
+        }
+        let drawn = paper.boundingBox, xs = LostPageFlight.outline.map(\.x)
+        #expect(Double(drawn.maxX) * half - (xs.max() ?? 0) < 8)
+        #expect((xs.min() ?? 0) - Double(drawn.minX) * half < 13)
     }
 
     /// The pictures come out for every paper, and stay within their memory.

@@ -50,7 +50,7 @@ final class EngineUIState {
     /// The current tab's network error page was shown because of a switch of Plain's (cellular
     /// data off for Plain): turning it back on retries the page.
     var networkBlockedTab: UUID?
-    /// Try Again on the error page, until its load ends (the warning if it fails again).
+    /// Reload on the error page, until its load ends (the warning if it fails again).
     var retry = RetryWatch()
     /// Checks a few times a second, while the find bar is open, whether it has closed: UIKit
     /// tells no one when the system find bar goes away (it can close without the keyboard).
@@ -987,7 +987,7 @@ extension BrowserViewController {
         // Plain Team's place cards beside the page say again whether they open (a page came, a
         // translation was offered): Messages checks once, after this change has landed.
         shownMessages?.helpPlacesMayHaveChanged()
-        // Try Again that failed again: the warning, as the error page shows again, unless the
+        // Reload that failed again: the warning, as the error page shows again, unless the
         // gallery or a sheet covers it.
         if engineUI.retry.update(
             tab: old == nil ? nil : currentTab?.id, isLoading: new.isLoading, isFailed: new.isFailed,
@@ -1092,8 +1092,8 @@ extension BrowserViewController {
             state.show(nil)
         } else if let error = tab.loadError, !tab.isLoading {
             let retry = error.url ?? tab.url
-            let tryAgain = { [weak self, weak tab] in
-                Signposts.signposter.emitEvent(Signposts.pageStateAction, "try again")
+            let reload = { [weak self, weak tab] in
+                Signposts.signposter.emitEvent(Signposts.pageStateAction, "reload")
                 guard let tab else { return }
                 self?.engineUI.retry.begin(tab.id, address: retry, failures: tab.loadFailures)
                 self?.reloadFailedPage(tab, address: retry)
@@ -1108,7 +1108,7 @@ extension BrowserViewController {
                 engineUI.networkBlockedTab = tab.id
                 state.show(.init(
                     message: block.notice.message, button: String(localized: "Open Settings"),
-                    action: { Self.openSettings() }, secondary: (String(localized: "Try Again"), tryAgain)
+                    action: { Self.openSettings() }, secondary: (String(localized: "Reload"), reload)
                 ))
             } else if error.failure == .blockedByPlain, let retry, let host = retry.host(),
                       !session.blocker.isPageOpenedAnyway(retry, isPrivate: tab.isPrivate) {
@@ -1146,7 +1146,7 @@ extension BrowserViewController {
                 let message = isReady ? String(localized: "You're back online.")
                     : isOffline ? LoadFailure.offline.message : PageStateView.message(for: error)
                 state.show(.init(
-                    message: message, button: isReady ? String(localized: "Open Page") : String(localized: "Try Again"), action: tryAgain,
+                    message: message, button: isReady ? String(localized: "Open Page") : String(localized: "Reload"), action: reload,
                     lostPage: isOffline || error.failure.isUnreachable ? failedLoad : nil,
                     isReady: isReady
                 ))
@@ -1521,7 +1521,7 @@ extension BrowserViewController {
 
     /// A saved page failed to load for want of the network (`ControlRules.opensSavedCopy`): its
     /// reader copy, if the reading list has one, opens over the error, as if the user had opened
-    /// the reader. Back or Hide Reader returns to the error and its Try Again.
+    /// the reader. Back or Hide Reader returns to the error and its Reload.
     func openSavedCopy(of url: URL) {
         guard let tab = currentTab, !isShowingReader, let failure = tab.loadError else { return }
         let signposter = Signposts.signposter

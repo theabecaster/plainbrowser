@@ -132,8 +132,9 @@ Page features › Pinch to summarize		summarizes the article, as Summarize does	
 Page features › Share sheet: Print, Save as PDF	Print	prints the page, the PDF or the Reader article	in Share on a page that finished loading, a PDF or Reader; not while loading, on an error page or the start screen	4. The page sheet | Print, Save as PDF#153193c0
 Page features › Share sheet: Print, Save as PDF	Save as PDF	saves the page or the Reader article as a PDF	as Print, but not on a PDF, which has Save PDF to Files in More	4. The page sheet | Print, Save as PDF#153193c0
 Page features › Private tab lock		unlocks your private tabs with Face ID, Touch ID or Optic ID	on private tabs after you leave Plain or switch away, when one has a page and the iPhone has a passcode; no setting (by design); just Unlock with only a passcode	
-Page states › Load error pages	Try Again	loads the page again	when a page can't load: offline, site not found, not answering or too slow	
-Page states › Load error pages	Open Settings	opens iPhone Settings to turn on Wi-Fi or cellular data for Plain	when the page failed because Wi-Fi or cellular data is off for Plain; Try Again stays beside it	
+Page states › Load error pages	Reload	loads the page again	when a page can't load: offline, site not found, not answering or too slow	
+Page states › Load error pages	Play Instead	flies a paper plane while you wait; tap to lift it (Play Again after a round)	when the site could not be reached: offline, not found, refused, not answering or too slow	
+Page states › Load error pages	Open Settings	opens iPhone Settings to turn on Wi-Fi or cellular data for Plain	when the page failed because Wi-Fi or cellular data is off for Plain; Reload stays beside it	
 Page states › Blocked page		says Plain stopped a page that only serves ads or tracking; Open Anyway opens it	when Plain's blocking stops a whole page; then the site is remembered until you undo it in Site Settings	4. The page sheet | Open Blocked Pages#1113de5c
 Page states › Certificate warning		warns the site can't prove who it is; Go Back is the safe choice	when a site's certificate can't be trusted; Visit Anyway opens it and the address bar shows Not Secure	
 Page states › Site sign-in prompt		asks for the name and password a site wants	when a site asks for its own sign-in; says so if the password would be sent unencrypted	

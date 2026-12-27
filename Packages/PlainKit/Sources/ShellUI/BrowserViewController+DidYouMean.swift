@@ -230,7 +230,7 @@ extension BrowserViewController {
             engineUI.typedVisitTabs.insert(tab.id)
             tab.load(url)
         }
-        view.onTryAgain = { [weak self] in
+        view.onReload = { [weak self] in
             guard let self, let tab = currentTab, let page = engineUI.corrections.pages[tab.id] else { return }
             Signposts.signposter.emitEvent(Signposts.didYouMeanAction, "retry")
             // Still the typed address: if it still can't be found, the page comes back.
@@ -257,7 +257,7 @@ extension BrowserViewController {
         reloadFailedPage(tab, address: error.url ?? tab.url)
     }
 
-    /// Loads a failed page again (Try Again, back online, cellular data back on): an address that
+    /// Loads a failed page again (Reload, back online, cellular data back on): an address that
     /// was typed stays typed, so it is still corrected if its site can't be found. The one way
     /// every retry goes, so a retry never loses that, and the offline note is used once.
     func reloadFailedPage(_ tab: Tab, address: URL?) {

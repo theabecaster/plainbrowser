@@ -2,7 +2,7 @@ import Foundation
 
 /// Why a page couldn't load, in the user's terms, and Plain's one sentence for it
 /// (docs/ui-reference.md, "Wording": Plain writes error messages from known cases, never WebKit's
-/// or the server's text). The error page shows the sentence and one button, Try Again (for
+/// or the server's text). The error page shows the sentence and one button, Reload (for
 /// `blockedByPlain`, Go Back and Open Anyway).
 public enum LoadFailure: Equatable, Sendable {
     /// No network: Wi-Fi and cellular are off, or the connection dropped.

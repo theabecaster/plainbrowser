@@ -119,4 +119,4 @@ two-hit pattern. A *bump* is a faint soft impact, at most one a second.
 
 ## The lost page (lost-page lane, 2026-12-26)
 
-- [ ] Offline, open a site and tap beside Try Again: nothing per tap, one tick for each gap passed, one soft tap as the round is lost.
+- [ ] Offline, open a site and tap Play Instead: nothing per tap, one tick for each gap passed, one soft tap as the round is lost.

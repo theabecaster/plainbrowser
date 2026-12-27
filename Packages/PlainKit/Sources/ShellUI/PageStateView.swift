@@ -10,16 +10,16 @@ import WebEngine
 /// button (docs/ui-reference.md, "Empty and first-run states"), in Plain's words, never WebKit's.
 ///
 /// Where the page could not be reached there is also the lost page to fly while waiting
-/// (`LostPageView`): the world lies behind the sentence, a clean tap beside the buttons starts, and
-/// the sentence moves away with the ground until the round is over.
-final class PageStateView: UIView, UIGestureRecognizerDelegate {
+/// (`LostPageView`): the world lies behind the sentence, Play Instead starts, and the sentence moves
+/// away with the ground until the round is over. Then Play Again starts the next.
+final class PageStateView: UIView {
     struct State {
         var message: String
         var button: String
         var action: () -> Void
         /// A quieter second button under the main one, only where a page can't show for a reason
         /// the user can fix in two places (cellular data off for Plain: Open Settings, or join
-        /// Wi-Fi and Try Again).
+        /// Wi-Fi and Reload).
         var secondary: (title: String, action: () -> Void)?
         /// Which failed load this is, where the lost page may be flown meanwhile; nil for no game.
         /// The same one again leaves a run alone.
@@ -36,10 +36,10 @@ final class PageStateView: UIView, UIGestureRecognizerDelegate {
     }
 
     private let label = UILabel()
-    /// "You can still play.", only with the world behind it.
-    private let playLabel = UILabel()
-    private let button = ReachingButton(configuration: .borderedProminent())
-    private let secondaryButton = ReachingButton(configuration: .plain())
+    private let button = UIButton(configuration: .borderedProminent())
+    private let secondaryButton = UIButton(configuration: .plain())
+    /// Starts the lost page's runs; only with the world behind it.
+    private let playButton = UIButton(configuration: .tinted())
     private let stack = UIStackView()
     private var action: (() -> Void)?
     private var secondaryAction: (() -> Void)?
@@ -61,8 +61,6 @@ final class PageStateView: UIView, UIGestureRecognizerDelegate {
     private var restsUntil: TimeInterval = 0
     /// Touches' own clock; a test has its own.
     var now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
-    private var press: (time: TimeInterval, place: CGPoint, world: ObjectIdentifier)?
-    private lazy var planeElement = PlaneElement(accessibilityContainer: self)
     /// Whether something covers the page; asked each frame of a run.
     var isCovered: () -> Bool = { false }
     /// A round is over: what the page says may have changed meanwhile.
@@ -86,24 +84,22 @@ final class PageStateView: UIView, UIGestureRecognizerDelegate {
         // Private's button is pale: white words would be lost on it.
         button.configuration?.baseForegroundColor = Palette.onAccent
         button.tintColor = Palette.accent
-        button.addAction(UIAction { [weak self] _ in self?.action?() }, for: .primaryActionTriggered)
+        button.addAction(UIAction { [weak self] _ in self?.press() }, for: .primaryActionTriggered)
         button.accessibilityIdentifier = "pageState.button"
         secondaryButton.tintColor = Palette.accent
         secondaryButton.isHidden = true
         secondaryButton.accessibilityIdentifier = "pageState.secondary"
         secondaryButton.addAction(UIAction { [weak self] _ in self?.secondaryAction?() }, for: .primaryActionTriggered)
 
-        playLabel.text = String(localized: "You can still play.")
-        playLabel.font = .preferredFont(forTextStyle: .subheadline)
-        playLabel.adjustsFontForContentSizeCategory = true
-        playLabel.textColor = Palette.inkSecondary
-        playLabel.textAlignment = .center
-        playLabel.numberOfLines = 0
-        playLabel.isHidden = true
-        // The plane says it (`planeElement`).
-        playLabel.isAccessibilityElement = false
+        playButton.configuration?.cornerStyle = .capsule
+        // The page's own ink: blue words on the blue wash are 3:1.
+        playButton.configuration?.baseForegroundColor = Palette.textPrimary
+        playButton.tintColor = Palette.accent
+        playButton.isHidden = true
+        playButton.accessibilityIdentifier = "pageState.play"
+        playButton.addAction(UIAction { [weak self] _ in self?.play() }, for: .primaryActionTriggered)
 
-        for part in [label, playLabel, button, secondaryButton] { stack.addArrangedSubview(part) }
+        for part in [label, button, secondaryButton, playButton] { stack.addArrangedSubview(part) }
         stack.axis = .vertical
         stack.alignment = .center
         stack.spacing = Spacing.l
@@ -114,15 +110,15 @@ final class PageStateView: UIView, UIGestureRecognizerDelegate {
             stack.leadingAnchor.constraint(greaterThanOrEqualTo: readableContentGuide.leadingAnchor),
             stack.trailingAnchor.constraint(lessThanOrEqualTo: readableContentGuide.trailingAnchor),
             stack.centerXAnchor.constraint(equalTo: centerXAnchor),
-            button.heightAnchor.constraint(greaterThanOrEqualToConstant: Metrics.tapTarget),
-            secondaryButton.heightAnchor.constraint(greaterThanOrEqualToConstant: Metrics.tapTarget),
-        ])
+        ] + [button, secondaryButton, playButton].map {
+            // Under required: a hidden button is 0 high.
+            let height = $0.heightAnchor.constraint(greaterThanOrEqualToConstant: Metrics.tapTarget)
+            height.priority = .required - 1
+            return height
+        })
         stack.setCustomSpacing(Spacing.xs, after: button)
 
         isMultipleTouchEnabled = true
-        let tap = UITapGestureRecognizer(target: self, action: #selector(tapped(_:)))
-        tap.delegate = self
-        addGestureRecognizer(tap)
     }
 
     @available(*, unavailable)
@@ -165,7 +161,8 @@ final class PageStateView: UIView, UIGestureRecognizerDelegate {
         if playID != nil { setNeedsLayout() }
         if playID != state.lostPage {
             playID = state.lostPage
-            showPlayLine(true)
+            playButton.configuration?.title = String(localized: "Play Instead")
+            showPlayButton(true)
         }
         readyMessage = state.isReady ? state.message : nil
         lostPage?.note = readyMessage
@@ -193,26 +190,29 @@ final class PageStateView: UIView, UIGestureRecognizerDelegate {
             words: [label.text, button.configuration?.title, secondaryButton.isHidden ? nil : secondaryButton.configuration?.title]
         )
         guard wanted != fitted else { return }
-        // It had no room before: measured with its line back, in the pass this asks for.
-        if playLabel.isHidden { return showPlayLine(true) }
+        // It had no room before: measured with its button back, in the pass this asks for.
+        if playButton.isHidden { return showPlayButton(true) }
         fitted = wanted
         // `center`, not `frame`: in a run the sentence is on its way out.
         let size = stack.bounds.size
         let words = CGRect(x: stack.center.x - size.width / 2, y: stack.center.y - size.height / 2, width: size.width, height: size.height)
         guard let place = LostPageLayout(size: bounds.size, words: words, top: room.top, bottom: room.bottom) else {
-            return dropLostPage()
+            let wasPlaying = isPlaying
+            dropLostPage()
+            // What the page says may have changed in the run: asked once this layout is done.
+            if wasPlaying { DispatchQueue.main.async { [weak self] in self?.runEnded() } }
+            return
         }
         let world = lostPage ?? makeLostPage()
         world.frame = bounds
         world.isUnderClock = room.isUnderClock
         world.place = place
         world.wordsEnd = words.maxX
-        updateAccessibility()
     }
 
-    private func showPlayLine(_ shows: Bool) {
-        playLabel.isHidden = !shows
-        stack.setCustomSpacing(shows ? Spacing.s : Spacing.l, after: label)
+    private func showPlayButton(_ shows: Bool) {
+        playButton.isHidden = !shows
+        stack.setCustomSpacing(shows ? Spacing.s : Spacing.xs, after: button)
         setNeedsLayout()
     }
 
@@ -221,17 +221,12 @@ final class PageStateView: UIView, UIGestureRecognizerDelegate {
         world.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         world.isCovered = { [weak self] in self?.isCovered() ?? true }
         world.phaseChanged = { [weak self] in self?.lostPagePhaseChanged($0) }
-        world.appeared = { [weak self] in
-            self?.updateAccessibility()
-            UIAccessibility.post(notification: .layoutChanged, argument: nil)
-        }
         world.groundMoved = { [weak self] in self?.moveWords($0) }
         world.note = readyMessage
         insertSubview(world, belowSubview: stack)
         // Its first pictures are for this page's paper: private's, not the app's.
         world.updateTraitsIfNeeded()
         lostPage = world
-        for button in [button, secondaryButton] { button.reaches = true }
         return world
     }
 
@@ -240,9 +235,7 @@ final class PageStateView: UIView, UIGestureRecognizerDelegate {
         lostPage?.pause()
         lostPage?.removeFromSuperview()
         lostPage = nil
-        press = nil
-        for button in [button, secondaryButton] { button.reaches = false }
-        showPlayLine(false)
+        showPlayButton(false)
         showWords()
         accessibilityElements = nil
     }
@@ -268,12 +261,16 @@ final class PageStateView: UIView, UIGestureRecognizerDelegate {
             runEnded()
             // The page may have gone meanwhile, or be another one.
             guard world != nil, world === lostPage else { return }
+            playButton.configuration?.title = String(localized: "Play Again")
             showWords()
             stack.alpha = 0
-            UIView.animate(withDuration: Motion.crossfadeDuration, delay: 0, options: .allowUserInteraction) { self.stack.alpha = 1 }
+            // There as the rest ends. A button blends its old title into the new one by itself, as
+            // long as a crossfade: that is over before the words show.
+            let delay = FixedChoices.lostPageRestDelay - Motion.crossfadeDuration
+            UIView.animate(withDuration: Motion.crossfadeDuration, delay: delay, options: .allowUserInteraction) { self.stack.alpha = 1 }
         }
-        updateAccessibility()
-        if phase == .over { UIAccessibility.post(notification: .layoutChanged, argument: label) }
+        accessibilityElements = phase == .flying ? [planeElement] : nil
+        UIAccessibility.post(notification: .layoutChanged, argument: phase == .flying ? planeElement : label)
     }
 
     private func showWords() {
@@ -287,78 +284,49 @@ final class PageStateView: UIView, UIGestureRecognizerDelegate {
     private func moveWords(_ distance: CGFloat) {
         guard !Motion.prefersCrossfade, stack.alpha > 0 else { return }
         stack.transform = CGAffineTransform(translationX: -distance, y: 0)
-        stack.alpha = max(0, 1 - distance / 170)
+        stack.alpha = max(0, 1 - distance / 120)
     }
 
     // MARK: Touches
 
-    /// Try Again and the button under it reach a little past their edges, so a tap beside one never
-    /// starts a run instead.
-    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        guard lostPage != nil, !isHidden, isUserInteractionEnabled, self.point(inside: point, with: event) else {
-            return super.hitTest(point, with: event)
-        }
-        guard stack.isUserInteractionEnabled else { return self }
-        let buttons = [button, secondaryButton].filter { !$0.isHidden }
-        let touched = buttons.first { $0.bounds.contains($0.convert(point, from: self)) }
-            ?? buttons.first { $0.point(inside: $0.convert(point, from: self), with: event) }
-        guard let touched else { return self }
-        // The last tap of a lost round is not a press.
-        return now() < restsUntil ? self : touched
+    private func press() {
+        // The last tap of a lost round, by VoiceOver too.
+        guard now() >= restsUntil else { return }
+        action?()
     }
 
-    /// In a run the plane goes up as the finger lands, not as it leaves.
+    private func play() {
+        guard now() >= restsUntil else { return }
+        lostPage?.start()
+    }
+
+    /// In a run the whole page is the plane's, and just after it nothing answers: the last tap of a
+    /// lost round is not a press.
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard let hit = super.hitTest(point, with: event) else { return nil }
+        return isPlaying || (lostPage != nil && now() < restsUntil) ? self : hit
+    }
+
+    /// The plane goes up as the finger lands, not as it leaves. A run that waits goes on.
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         super.touchesBegan(touches, with: event)
-        if isPlaying, lostPage?.isPaused == false { lostPage?.puff() }
-    }
-
-    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        // A run that waits goes on with a tap too, not with a swipe that only passes.
-        guard touch.view === self, let lostPage, lostPage.hasAppeared, lostPage.phase != .flying || lostPage.isPaused,
-              touch.timestamp >= restsUntil else { return false }
-        press = (touch.timestamp, touch.location(in: self), ObjectIdentifier(lostPage))
-        return true
-    }
-
-    @objc private func tapped(_ tap: UITapGestureRecognizer) {
-        guard let press, let lostPage, press.world == ObjectIdentifier(lostPage), Self.isCleanTap(
-            seconds: now() - press.time,
-            moved: hypot(tap.location(in: self).x - press.place.x, tap.location(in: self).y - press.place.y)
-        ) else { return }
-        self.press = nil
-        fly(lostPage)
-    }
-
-    private func fly(_ world: LostPageView) {
-        if world.phase == .flying { world.puff() } else if now() >= restsUntil { world.start() }
-    }
-
-    /// A press, a scroll or a swipe never starts a run.
-    static func isCleanTap(seconds: TimeInterval, moved: CGFloat) -> Bool {
-        seconds <= FixedChoices.lostPageTapDuration && moved <= FixedChoices.lostPageTapSlop
+        if isPlaying { lostPage?.puff() }
     }
 
     // MARK: VoiceOver
 
-    /// The sentence, its buttons, then the plane: one button that starts, and flies.
-    private func updateAccessibility() {
-        guard let lostPage else { return }
-        planeElement.accessibilityLabel = String(localized: "Paper plane")
-        planeElement.accessibilityHint = String(localized: "You can still play.")
-        planeElement.accessibilityTraits = .button
-        planeElement.accessibilityIdentifier = "lostPage.plane"
-        planeElement.frame = { [weak lostPage] in lostPage?.planeFrame ?? .zero }
-        planeElement.activated = { [weak self, weak lostPage] in
-            if let lostPage { self?.fly(lostPage) }
-        }
-        planeElement.score = { [weak lostPage] in
-            guard let lostPage, lostPage.phase != .resting else { return nil }
-            return lostPage.score.formatted()
-        }
-        let words: [Any] = secondaryButton.isHidden ? [label, button] : [label, button, secondaryButton]
-        accessibilityElements = lostPage.phase == .flying ? [planeElement] : words + (lostPage.hasAppeared ? [planeElement] : [])
-    }
+    /// The plane in a run: one button that lifts it, and says the score. At rest the buttons are all
+    /// there is.
+    private lazy var planeElement: PlaneElement = {
+        let element = PlaneElement(accessibilityContainer: self)
+        element.accessibilityLabel = String(localized: "Paper plane")
+        element.accessibilityTraits = .button
+        element.accessibilityIdentifier = "lostPage.plane"
+        element.frame = { [weak self] in self?.lostPage?.planeFrame ?? .zero }
+        element.activated = { [weak self] in self?.lostPage?.puff() }
+        element.score = { [weak self] in self?.lostPage?.score.formatted() }
+        return element
+    }()
 
     private final class PlaneElement: UIAccessibilityElement {
         var frame: () -> CGRect = { .zero }
@@ -375,17 +343,6 @@ final class PageStateView: UIView, UIGestureRecognizerDelegate {
         override func accessibilityActivate() -> Bool {
             activated()
             return true
-        }
-    }
-
-    /// Takes touches a little past its edges, where the lost page's field would.
-    private final class ReachingButton: UIButton {
-        /// Only with the field round it: elsewhere two buttons would take each other's edges.
-        var reaches = false
-
-        override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-            let reach = reaches ? FixedChoices.lostPageButtonReach : 0
-            return bounds.insetBy(dx: -reach, dy: -reach).contains(point)
         }
     }
 

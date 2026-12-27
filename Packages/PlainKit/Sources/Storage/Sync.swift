@@ -396,8 +396,47 @@ extension AppDatabase {
         ).map { try JSONDecoder().decode(DatedAhead.self, from: $0) }
     }
 
+    /// The visits an account synced with: rows after `after`, up to `upTo`. Kept across switches,
+    /// so back on that account a delete of a page it held still reaches it.
+    struct VisitSpan: Codable {
+        var account: String
+        var after: Int64
+        var upTo: Int64
+    }
+
+    private static func visitSpans(in db: Database) throws -> [VisitSpan] {
+        try Data.fetchOne(
+            db, sql: "SELECT value FROM \(Schema.syncState) WHERE key = ?", arguments: [SyncSchema.visitSpansKey]
+        ).map { try JSONDecoder().decode([VisitSpan].self, from: $0) } ?? []
+    }
+
+    /// Sync stops for the current account: notes the visits it synced with, or, after a purge
+    /// (`emptied`), that it holds none.
+    private static func closeVisitSpan(emptied: Bool, in db: Database) throws {
+        guard let account = try storedAccount(in: db) else { return }
+        var spans = try visitSpans(in: db)
+        if emptied {
+            spans.removeAll { $0.account == account }
+        } else {
+            // Already stopped: visits made since are no account's. A switch made by a build
+            // without `datedAhead` left no row to start from.
+            guard try readSyncTracking(db) else { return }
+            let ahead = try datedAhead(in: db)
+            let switched = try eligibleSince(in: db) != nil
+            guard ahead != nil || !switched else { return }
+            let after = ahead?.visitID ?? 0
+            let upTo = try Int64.fetchOne(db, sql: "SELECT MAX(id) FROM \(Schema.historyVisit)") ?? 0
+            spans.removeAll { $0.account == account && $0.after == after }
+            if upTo > after { spans.append(VisitSpan(account: account, after: after, upTo: upTo)) }
+        }
+        try db.execute(
+            sql: "INSERT OR REPLACE INTO \(Schema.syncState) (key, value) VALUES (?, ?)",
+            arguments: [SyncSchema.visitSpansKey, try JSONEncoder().encode(spans)])
+    }
+
     /// Whether the current account can hold the page at `url`: there was no switch, it has a
-    /// record for it, or a visit here came after the switch (made here or fetched, whatever its date).
+    /// record for it, or a visit here came after the switch (made here or fetched, whatever its
+    /// date) or while this account synced before.
     static func accountCanHold(page url: String, in db: Database) throws -> Bool {
         guard let since = try eligibleSince(in: db) else { return true }
         if try Bool.fetchOne(
@@ -412,6 +451,12 @@ extension AppDatabase {
             }
             condition = "(\(condition)) OR id > ?"
             arguments += [ahead.visitID]
+        }
+        if let account = try storedAccount(in: db) {
+            for span in try visitSpans(in: db) where span.account == account {
+                condition += " OR (id > ? AND id <= ?)"
+                arguments += [span.after, span.upTo]
+            }
         }
         return try Bool.fetchOne(
             db, sql: "SELECT EXISTS (SELECT 1 FROM \(Schema.historyVisit) WHERE url = ? AND (\(condition)))",
@@ -641,6 +686,7 @@ extension AppDatabase {
     /// forgotten, iCloud's copy of the visits they removed would come back with the next fetch.
     private static func forgetAccountState(holdingClears: Bool = true, in db: Database) throws {
         if holdingClears { try holdUnsentHistoryClears(in: db) } else { try dropHeldHistoryClears(in: db) }
+        try closeVisitSpan(emptied: !holdingClears, in: db)
         for table in [Schema.syncOutbox, Schema.syncRecord, Schema.syncLoser, Schema.syncHistoryClear, Schema.syncDevice] {
             try db.execute(sql: "DELETE FROM \(table)")
         }

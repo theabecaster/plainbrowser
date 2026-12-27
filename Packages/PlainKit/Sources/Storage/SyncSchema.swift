@@ -68,6 +68,8 @@ enum SyncSchema {
     static let eligibleSinceKey = "eligibleSince"
     /// The newest visit then, and what was here but dated after it (`AppDatabase.DatedAhead`): stays too.
     static let datedAheadKey = "datedAhead"
+    /// Which visits came while which account synced (`AppDatabase.VisitSpan`, JSON).
+    static let visitSpansKey = "visitSpans"
     /// The favorites' order last fetched or sent, kept to place favorites that arrive after it.
     static let favoritesOrderKey = "favoritesOrder"
     /// Every iCloud account this device synced with (main database), so a database that starts
@@ -83,7 +85,9 @@ enum SyncSchema {
     /// visits never returns to this device.
     static let heldHistoryClearsKey = "heldHistoryClears"
     /// What `stopSyncTracking` keeps: about this device and its data, not the account's state.
-    static let keptKeys = [deviceIDKey, deviceIDBoundKey, accountKey, eligibleSinceKey, datedAheadKey, accountsSeenKey, heldHistoryClearsKey]
+    static let keptKeys = [
+        deviceIDKey, deviceIDBoundKey, accountKey, eligibleSinceKey, datedAheadKey, visitSpansKey, accountsSeenKey, heldHistoryClearsKey,
+    ]
     /// A fingerprint of the iCloud account last synced (kept across sign-outs), so a different
     /// account never receives this device's existing data.
     static let accountKey = "account"

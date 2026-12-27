@@ -269,6 +269,10 @@ public enum Signposts {
     /// Event: the button on a page that can't show (crashed, failed, form waiting): Reload or Try
     /// Again. The message says which.
     public static let pageStateAction: StaticString = "page.stateAction"
+    /// Event: the lost page on an error page ("start", "puff", "end", "pause", "resume").
+    public static let lostPage: StaticString = "page.lostPage"
+    /// Interval: the lost page's still world, from the error page's first layout until it shows.
+    public static let lostPageMake: StaticString = "page.lostPageMake"
     /// Event: Show Reader or Hide Reader from the page menu (or Back closing the reader).
     public static let readerToggle: StaticString = "page.reader"
     /// Event: the leading edge swipe in Reader began, or was let go short ("began", "cancelled");

@@ -2383,6 +2383,23 @@ public enum FixedChoices {
     /// Records per batch sent to iCloud: CloudKit takes at most 400 per request.
     public static let syncBatchSize = 300
 
+    // MARK: The lost page (the error page's small game)
+
+    /// After a lost round nothing on the page answers for this long: the last tap was still meant
+    /// for the plane, and must neither start a new run nor press Try Again.
+    public static let lostPageRestDelay: TimeInterval = 0.4
+    /// A run starts with a clean tap only: longer or farther than this is a press or a swipe.
+    public static let lostPageTapDuration: TimeInterval = 0.35
+    public static let lostPageTapSlop: CGFloat = 10
+    /// How far round Try Again a touch still belongs to it, so a tap a little beside it never starts
+    /// a run instead.
+    public static let lostPageButtonReach: CGFloat = 12
+    /// The world comes up behind the sentence this quickly, once its pictures are made: a change of
+    /// light, not something to wait for. The sentence and its buttons never fade with it.
+    public static let lostPageWorldFade: TimeInterval = 0.12
+    /// The hill's part of the ground's speed: far away, so it only just moves.
+    public static let lostPageHillSpeed: CGFloat = 0.1
+
     // MARK: Messages
 
     /// Measured gallery header and status heights kept in memory: about 2 widths x 2 categories x 60 months, enough for one screen's life, small in memory.

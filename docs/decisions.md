@@ -22078,6 +22078,39 @@ shapes, motion, words, the mark and the contrast floors there stand. In code Pin
 - **No old green can come back from a cache:** private pictures live in memory or in files without a name, and
   the splash's cache holds no private colour.
 
+## The lost page (2026-12-26, lost-page)
+
+Owner: a small game while a page can't be reached, played by "a paper plane from that paper", with the
+whole error page as its world and the sentence as its start screen. "should be a simple game. Nothing to
+save on it, every run is a new run."
+
+- **An error page first.** The sentence, "You can still play." and Try Again stand as they always did, at the
+  same time as before. The world comes up behind them once its pictures are made off the main thread.
+- **Where.** Only where the page could not be reached and waiting is all there is to do
+  (`LoadFailure.isUnreachable`): offline, not found, refused, not answering, timed out. Never where there is a
+  warning to read, a choice to make or a switch to turn on, nor on a crashed page.
+- **One rule.** A tap lifts the plane, it glides down by itself, and torn strips of paper have a gap to pass.
+  The first four gaps are wide and slow. A simulated unsure player passes at least one in nine runs of ten
+  (`LostPageFlightTests`). Nothing is stored: no best score, no setting.
+- **The plane is one folded sheet seen from the side.** Its outline, crease and coral corner are calculated from
+  the folds of a real dart (`LostPageArt.Fold`); a pose turns or bends that sheet and never redraws it.
+- **Only a clean tap beside the buttons starts.** A swipe, a scroll or a long press does not. The buttons reach
+  12 pt past their edges, and for 0.4 s after a lost round nothing answers: the last tap was meant for the plane.
+- **The sentence is part of the world:** it goes by with the ground, and is back the moment the round is lost.
+- **Back online in a run** the page does not load by itself: a quiet line says so, and the button is Open Page
+  once the round is over. With nobody flying it still loads at once.
+- **The first strip stands clear of the words** (40 pt past the widest line, or at the page's edge), never under
+  them, and is reached 1.5 s after take-off at the earliest. A wide page has several strips in view at once:
+  they slide in from the top edge and from behind the ground, nearest first, and never fade into the open sky.
+- **The hill drifts at a tenth of the ground's speed** (`FixedChoices.lostPageHillSpeed`), the sun stays. Each hill
+  ends under the ground's edge, so no seam shows where the next one begins. With Reduce Motion it stands still.
+- **Layers, not a game engine.** Measured on a Mac without a screen: the first frame took 0.5 to 0.7 ms with
+  Core Animation, 19 to 23 ms with Canvas, 42 to 94 ms with SpriteKit. A handful of layers show prepared
+  pictures (about 8 MB on a phone, gone with the error page); one display link lives only while the plane is in
+  the air, so the resting page draws nothing.
+- **A run waits** under a menu, a sheet, the switcher, the reader, the address field, a fold, or another app; the
+  next tap goes on. Another tab ends it: back on this tab the sentence and Try Again are what is needed.
+
 ## The top bar's small address is the pill's own drawing (2026-12-26, pill-text)
 
 Owner, on the open Duo: "when the Duo address bar is minimizing as I scroll, the URL text can sometimes

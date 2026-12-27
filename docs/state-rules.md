@@ -1257,7 +1257,10 @@ apply only to what it leaves open.
    meant (a toast says so), shows the "Did you mean" page (the likely sites as rows, Search for
    what was typed, Try Again), or searches (a toast says so); while it checks (at most 1.5 s) the
    page the load left stays. Offline, a site that can't be found says "You're offline.", and the
-   page loads again by itself once the device is back online. Failed for
+   page loads again by itself once the device is back online (while the person flies the lost page it
+   waits: "You're back online." and Open Page). A page that could not be reached
+   (`LoadFailure.isUnreachable`) has "You can still play." and the paper plane behind the sentence, where
+   there is room for it (`LostPageLayout`; docs/decisions.md, "The lost page"). Failed for
    want of the network while cellular data or Wi-Fi is off for Plain: "Wi-Fi is off for Plain." when
    the network path reports Wi-Fi denied (the WLAN switch some regions have), else "Cellular data is
    off for Plain." (the path reports cellular denied, or cellular is restricted for Plain and there

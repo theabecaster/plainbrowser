@@ -116,3 +116,7 @@ two-hit pattern. A *bump* is a faint soft impact, at most one a second.
 - [ ] A message arrives while you read a page: a soft tap as the sticker touches and a light, crisp one as its last corner sticks. Three more from the same chat: nothing.
 - [ ] Push the sticker up slowly: one firm tap at the point, a tick if you come back, silence when it leaves. A quick flick: one soft tap.
 - [ ] Hold the sticker: one firm tap as the chat opens, nothing more when you let go.
+
+## The lost page (lost-page lane, 2026-12-26)
+
+- [ ] Offline, open a site and tap beside Try Again: nothing per tap, one tick for each gap passed, one soft tap as the round is lost.

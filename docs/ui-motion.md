@@ -391,6 +391,13 @@ on screen (lead, 2026-12-11: a bare gap teaches nothing). It stays well short of
   switcher's own `gallery.show` and `gallery.showFirstFrame` (source `hint`) measure the hitch of
   building it behind the page.
 
+### 4.7 The lost page (the error page's game)
+
+The one place a display link drives motion for as long as someone plays: 120 Hz is asked for only while the
+plane is in the air, and at rest nothing is drawn. The sentence leaves with the ground (gone after 170 pt) and
+comes back in 0.2 s. Under Reduce Motion the sentence fades instead of moving, the plane is in its place at
+once, and nothing moves until a tap; the hill stands still.
+
 ## 5. Performance
 
 Motion is checked at the end of each release batch (Animation Hitches trace, 120 Hz on the Duo).

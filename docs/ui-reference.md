@@ -450,7 +450,8 @@ Site Comments and Messages. Never a second one.
 
 ## Empty and first-run states
 
-- Each empty state is one sentence and one main button.
+- Each empty state is one sentence and one main button. An error page of a site that could not be reached also
+  has one quiet line, "You can still play.", and the lost page's world behind it (docs/decisions.md, "The lost page").
 - In sheets an empty list shows its symbol and the sentence in ink secondary, body text
   (`PaperEmptyState`), as the start screen does; never the system's bold black title. Where the
   sentence points at a button it shows the button's symbol ("Tap (More) on a page, then Favorite.").

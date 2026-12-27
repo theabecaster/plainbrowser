@@ -1253,3 +1253,13 @@ each part. It holds the speed pass's part one, not the log fix. Medians:
   does not prove it.
 - **Inconclusive is not "same".** The card tap's interval lies below zero: it is not slower. Last tab and swipe were stopped at 6 and 4 rounds to keep the jobs short. They and
   launch run again with a fixed number of rounds on the release branch.
+
+## Device gate of 1.1.0 (2026-12-27)
+
+iPhone 14 Pro, iOS 27.2.1, Release. Every hitch ratio is 0. One metric is over its fail budget: launch to first frame,
+335.6 ms (single launches 321 to 360) against 300. The same phone gave 322 for 1.0 on 2026-12-10 and 318 on 2026-12-21,
+so the miss is not new; whether the last 14 to 18 ms are real is not proved.
+
+| Date | SHA | Target | Launch ms | Field ms | Hitch ms/s | Gallery ms | Swipe ms | Last tab ms | Focus ms | Suggest ms | Link paint ms | Gallery tab ms | Close ms | Card close ms | New tab ms | Memory MB | Heavy hitch ms/s | Sheet drag hitch ms/s | Collapse hitch ms/s | Chat hitch ms/s | Close hitch ms/s | Card close hitch ms/s | OS | Result |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2026-12-27 08:49 | 23337813f | device | 335.6 | 260.7 | 0 | 299.9 | 297.9 | 248.3 | 548.8 | 3.8 | 59 | 314.3 | 543.2 | 465.7 | 540.6 | 100.2 | 0 | 0 | 0 | 0 | 0 | 0 | iOS 27.2.1 (24B156) | FAIL |

@@ -1654,7 +1654,7 @@ Code: `BrowserCore/PostViewer/`, `ShellUI/Messages/PostViewerView.swift`,
 | "Open as Tab" (header) | The viewer rests. The same page becomes a tab at the end of the list, with no load; Messages leaves and the bar returns. From then it is in History | While the viewer opens or closes |
 | The menu: Share…, Copy Link | Always, with the post's real address | |
 | Reader, Find on Page, Translate, Zoom, Page Appearance and the page sheet's other items | Never in the viewer: they are a tab's, one tap away ("Open as Tab") | |
-| The card's picture over the page's place | Until the page's load ends or the embed shows, at most 15 s | A page kept warm from the last close: it shows at once |
+| The card's picture over the page's place | Until the page's load ends or the embed shows, at most 15 s | A page kept warm from the last close: the picture fades off it as the zoom lands, with no spinner |
 
 ### Post View: the post frame (msg-post-frame lane, 2026-12-05; post-view lane, 2026-12-08)
 

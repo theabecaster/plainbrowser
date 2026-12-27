@@ -16525,6 +16525,21 @@
      "kind": "Fixed",
      "article": "private-tabs",
      "text": "A new private tab stays black while its first page loads, with no white flash."
+    },
+    {
+     "kind": "Fixed",
+     "article": "post-view",
+     "text": "Plain no longer asks about Page Appearance over a post; it asks on the website."
+    },
+    {
+     "kind": "Fixed",
+     "article": "post-view",
+     "text": "A post still loading in a chat keeps its picture in place when you turn or fold the phone."
+    },
+    {
+     "kind": "Fixed",
+     "article": "post-view",
+     "text": "Opening a post again from a chat no longer flickers."
     }
    ]
   }

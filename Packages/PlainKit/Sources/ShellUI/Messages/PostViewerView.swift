@@ -189,12 +189,13 @@ final class PostViewerView: UIView, UIGestureRecognizerDelegate {
 
     /// A picture of the viewer as it opens, for the zoom from the card: the header and the
     /// cover, never live.
-    static func standIn(title: String?, url: URL?, cover: PostFrameView, size: CGSize, safeTop: CGFloat) -> UIView {
+    static func standIn(url: URL?, cover: PostFrameView, size: CGSize, safeTop: CGFloat) -> UIView {
         let view = PostViewerView(frame: CGRect(origin: .zero, size: size))
         view.standInSafeTop = safeTop
         view.isUserInteractionEnabled = false
         view.accessibilityElementsHidden = true
-        view.setTitle(title, url: url)
+        // A post frame's own header names the post (`setTitle`).
+        view.setTitle(nil, url: url)
         view.layoutIfNeeded()
         view.setCover(cover)
         return view

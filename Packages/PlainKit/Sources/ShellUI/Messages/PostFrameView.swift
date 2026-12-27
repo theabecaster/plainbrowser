@@ -51,7 +51,7 @@ final class PostFrameView: UIView, PostFrameSurface {
         self.init(post: postFrame.post, postFrame: postFrame)
     }
 
-    /// `postFrame` nil: a stand-in (`standIn(for:picture:size:top:bottom:)`), never live.
+    /// `postFrame` nil: a stand-in (`standIn(for:picture:size:top:bottom:waits:)`), never live.
     private init(post: FramedPost, postFrame: PostFrame?) {
         self.postFrame = postFrame
         self.post = post
@@ -234,8 +234,12 @@ final class PostFrameView: UIView, PostFrameSurface {
     /// top of a post's stage; centered on a video's black). The zoom then lands on the frame's own
     /// layout and colors, not on a page that changes as the frame replaces it. `bottom`: what the
     /// live frame will keep clear there (a stand-in is laid out before it is in a window).
-    static func standIn(for post: FramedPost, picture: UIImage?, size: CGSize, top: CGFloat, bottom: CGFloat) -> PostFrameView {
+    /// `waits`: the post is still to come, so the spinner turns.
+    static func standIn(
+        for post: FramedPost, picture: UIImage?, size: CGSize, top: CGFloat, bottom: CGFloat, waits: Bool = true
+    ) -> PostFrameView {
         let view = PostFrameView(post: post, postFrame: nil)
+        if !waits { view.spinner.stopAnimating() }
         view.frame = CGRect(origin: .zero, size: size)
         view.isUserInteractionEnabled = false
         view.accessibilityElementsHidden = true

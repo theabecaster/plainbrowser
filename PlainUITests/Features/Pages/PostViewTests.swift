@@ -349,10 +349,13 @@ final class PostViewTests: XCTestCase {
     /// it is due, and a post opened there keeps it away until Show Website. Runs on request.
     func testCaptureAppearanceQuestionWaits() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
-        let look = XCUIDevice.shared.appearance
-        addTeardownBlock { XCUIDevice.shared.appearance = look }
-        XCUIDevice.shared.appearance = .dark
         let app = try launch()
+        for step in ["more", "menu.settings", "settings.appearance", "Dark", "Done"] {
+            let button = app.buttons[step].firstMatch
+            XCTAssertTrue(waitUntil(timeout: 5) { button.exists && button.isEnabled && button.isHittable }, step)
+            button.tap()
+        }
+        XCTAssertTrue(waitUntil(timeout: 5) { app.webViews.links["Shared post"].isHittable }, "Settings closed")
         app.webViews.links["Shared post"].tap()
         XCTAssertTrue(postView(app).waitFor(timeout: 10), "Post View shows")
         let question = app.buttons["darkPagesSuggestion.turnOn"]

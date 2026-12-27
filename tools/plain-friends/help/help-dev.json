@@ -16463,8 +16463,8 @@
    ]
   },
   {
-   "build": 0,
-   "order": 0,
+   "build": 2612262105,
+   "order": 2612262106,
    "version": "1.1.0",
    "lines": [
     {
@@ -16476,6 +16476,18 @@
      "kind": "New",
      "article": "page-errors",
      "text": "When a page cannot be reached, tap beside Try Again to fly a paper plane while you wait."
+    }
+   ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "private-tabs",
+     "text": "A new private tab stays black while its first page loads, with no white flash."
     }
    ]
   }

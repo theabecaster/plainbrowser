@@ -16529,8 +16529,8 @@
    ]
   },
   {
-   "build": 0,
-   "order": 0,
+   "build": 2612270449,
+   "order": 2612270449,
    "version": "1.1.0",
    "lines": [
     {
@@ -16552,7 +16552,14 @@
      "kind": "Fixed",
      "article": "post-view",
      "text": "Opening a post again from a chat no longer flickers."
-    },
+    }
+   ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
     {
      "kind": "Fixed",
      "article": "post-view",

@@ -234,4 +234,20 @@ import Testing
             return
         }
     }
+
+    /// A favorite the account holds too keeps its place in the account's order; one it does not
+    /// hold is never named there.
+    @Test func theOrderNamesOnlyFavoritesTheAccountHolds() async throws {
+        let database = try AppDatabase.inMemory()
+        let other = URL(string: "https://b.example/")!
+        try await database.addFavorite(url: other, title: "Only here")
+        try await database.addFavorite(url: page, title: "Kept")
+        try await change(database)
+        let order = SyncEntity(.favoritesOrder, "")
+        #expect(try await sent(order, database) == nil)
+        try await database.applySyncRecord(
+            recordName: "r1", payload: .favorite(url: page, title: nil), modifiedAt: Date(), systemFields: nil)
+        #expect(try await isExcluded(favorite, database))
+        #expect(try await sent(order, database) == .favoritesOrder([page]))
+    }
 }

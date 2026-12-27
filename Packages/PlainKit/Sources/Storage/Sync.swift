@@ -1416,9 +1416,14 @@ extension AppDatabase {
             guard let favorite = try Self.favorite(url: entity.key, in: db) else { return nil }
             return .favorite(url: favorite.url, title: favorite.title)
         case .favoritesOrder:
+            // One the account holds too (it has a record) keeps its place in the account's order.
             let excluded = try Set(String.fetchAll(
-                db, sql: "SELECT key FROM \(Schema.syncExcluded) WHERE kind = ?",
-                arguments: [SyncKind.favorite.rawValue]))
+                db,
+                sql: """
+                SELECT key FROM \(Schema.syncExcluded) WHERE kind = ?
+                AND key NOT IN (SELECT key FROM \(Schema.syncRecord) WHERE kind = ?)
+                """,
+                arguments: [SyncKind.favorite.rawValue, SyncKind.favorite.rawValue]))
             let urls = try Self.favoritesInOrder(db).map(\.url)
                 .filter { $0.absoluteString.count <= SyncLimits.url && !excluded.contains($0.absoluteString) }
                 .prefix(SyncLimits.orderedFavorites)

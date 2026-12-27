@@ -314,6 +314,12 @@
   },
   {
     "plan" : [
+      "SCAN tab"
+    ],
+    "sql" : "SELECT id, lastActiveAt FROM tab WHERE lastActiveAt >= ?"
+  },
+  {
+    "plan" : [
       "SCAN profile"
     ],
     "sql" : "SELECT id, name FROM profile"
@@ -344,9 +350,12 @@
   },
   {
     "plan" : [
-      "SEARCH syncExcluded USING COVERING INDEX sqlite_autoindex_syncExcluded_1 (kind=?)"
+      "SEARCH syncExcluded USING COVERING INDEX sqlite_autoindex_syncExcluded_1 (kind=?)",
+      "LIST SUBQUERY 1",
+      "  SEARCH syncRecord USING COVERING INDEX sqlite_autoindex_syncRecord_2 (kind=?)",
+      "  CREATE BLOOM FILTER"
     ],
-    "sql" : "SELECT key FROM syncExcluded WHERE kind = ?"
+    "sql" : "SELECT key FROM syncExcluded WHERE kind = ?\nAND key NOT IN (SELECT key FROM syncRecord WHERE kind = ?)"
   },
   {
     "plan" : [
@@ -611,6 +620,12 @@
       "SEARCH historyVisit USING INDEX historyVisit_on_url (url=?)"
     ],
     "sql" : "SELECT visitedAt FROM historyVisit WHERE url = ?"
+  },
+  {
+    "plan" : [
+      "SEARCH historyVisit USING COVERING INDEX historyVisit_on_visitedAt (visitedAt>?)"
+    ],
+    "sql" : "SELECT visitedAt FROM historyVisit WHERE visitedAt >= ? ORDER BY visitedAt DESC LIMIT 1"
   },
   {
     "plan" : [

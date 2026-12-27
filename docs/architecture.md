@@ -492,11 +492,10 @@ A shared post of Instagram, TikTok or X opens in its tab as Plain's post frame, 
 
 ## The post viewer
 
-A card's tap in a conversation opens its post in a viewer over the chat
+A post card's tap in a conversation opens its post in a viewer over the chat
 (`docs/research/post-viewing.md`), and "Open as Tab" makes that page a tab without a reload.
 
-- **BrowserCore** (`PostViewer/PostViewerRules.swift`, pure): `PostViewerContent` (the post
-  frame for Instagram, TikTok and X; the page for everything else), `PostViewerPlacement` (over
+- **BrowserCore** (`PostViewer/PostViewerRules.swift`, pure): `PostViewerPlacement` (over
   Messages, or the page area beside the side pane), `PostViewerState` (phases, the post shown,
   the one kept warm and until when), `PostViewerSwipe` (the swipe down).
 - **The page is a detached tab**: `EngineTabs.makeDetachedTab()` asks the pool for a `Tab` that

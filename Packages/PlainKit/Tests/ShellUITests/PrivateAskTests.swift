@@ -19,6 +19,10 @@ extension ModeFillTests {
 
         var opensATab: Bool { self != .sidebar && self != .switcher }
         var isInSwitcher: Bool { self == .switcher || self == .keyInSwitcher }
+        /// Out of the switcher into a new tab: the switcher's own fade, locked or not.
+        var pours: Bool { self != .keyInSwitcher }
+        /// Keys are felt nowhere.
+        var isFelt: Bool { self != .key && self != .keyInSwitcher }
         var opensTheField: Bool { self == .newTab || self == .key || self == .keyInSwitcher }
 
         @MainActor func ask(_ browser: BrowserViewController, from regular: Tab) {
@@ -52,15 +56,15 @@ extension ModeFillTests {
 
             browser.privateSceneDidBecomeActive()
             try await Self.wait { !lock.isLocked && browser.showsPrivateContent }
-            #expect(browser.modeFillUI.ink?.toPrivate == true, "the ink pours")
+            #expect((browser.modeFillUI.ink?.toPrivate == true) == door.pours, "the ink pours")
             #expect(browser.privateLockUI.shield == nil && browser.privateLockUI.window == nil, "no locked screen on the way")
-            try await Self.wait { felt.figures.map(\.name) == ["privateIn"] }
             #expect(Self.privateTabs(browser) == before + (door.opensATab ? 1 : 0), "once")
             if door == .sidebar { #expect(browser.currentTab === hidden) }
             if door == .link { #expect(browser.currentTab?.isPrivate == true && browser.currentTab !== hidden) }
             if door.opensTheField { #expect(browser.isEditingAddress) }
             try await Self.wait { browser.modeFillUI.ink == nil }
             await Self.settle(browser)
+            #expect(felt.figures.map(\.name) == (door.isFelt ? ["privateIn"] : []), "felt with the ink")
             #expect(!lock.isLocked && !lock.isUnlocking, "it stays open")
         }
     }
@@ -100,14 +104,52 @@ extension ModeFillTests {
         }
     }
 
-    /// A window that only passed the ask on shows nothing private: private closes again.
-    @Test func privateIsNotLeftOpenWhereNothingCameOfIt() async throws {
+    /// The screen that asked gave way to another meanwhile: private never opens, in any window.
+    @Test func anotherScreenDropsTheWish() async throws {
         try await Self.withLockedPrivate(answers: "unlock", door: .switcher) { browser, regular, _ in
+            let lock = browser.privateLock
+            var opened = false
+            let observer = NotificationCenter.default.addObserver(forName: PrivateLock.didChange, object: lock, queue: nil) { _ in
+                MainActor.assumeIsolated { opened = opened || !lock.isLocked }
+            }
+            defer { NotificationCenter.default.removeObserver(observer) }
             Door.switcher.ask(browser, from: regular)
-            browser.tabsUI.gallery = nil
-            try await Self.wait { !browser.privateLock.isUnlocking }
+            try #require(lock.isUnlocking)
+            browser.dismissGalleryFading()
+            try await Self.wait { !lock.isUnlocking }
             await Self.settle(browser)
-            #expect(browser.privateLock.isLocked && !browser.showsPrivateMode)
+            #expect(lock.isLocked && !opened && !browser.showsPrivateContent)
+        }
+    }
+
+    /// Sound held the lock open as private was left, and has stopped since: the way back in asks.
+    @Test func aLockHeldBySoundAsksOnceItIsQuiet() async throws {
+        try await Self.withLockedPrivate(answers: "unlock", door: .newTab) { browser, regular, hidden in
+            let lock = browser.privateLock
+            _ = await lock.unlock()
+            browser.show(hidden)
+            lock.privateMediaPlays = { true }
+            browser.show(regular)
+            await Self.rest(browser)
+            try #require(!lock.isLocked)
+            lock.privateMediaPlays = { false }
+            Door.newTab.ask(browser, from: regular)
+            #expect(lock.isUnlocking && !browser.showsPrivateContent)
+            try await Self.wait { browser.showsPrivateContent }
+        }
+    }
+
+    /// A locked screen that came up while another window asked has its button back when that ask ends.
+    @Test func aCancelGivesTheOtherButtonsBack() async throws {
+        try await Self.withLockedPrivate(answers: "cancel", door: .newTab) { browser, _, _ in
+            let lock = browser.privateLock
+            var told = 0
+            let observer = NotificationCenter.default.addObserver(forName: PrivateLock.didChange, object: lock, queue: nil) { _ in
+                MainActor.assumeIsolated { told += lock.isUnlocking ? 0 : 1 }
+            }
+            defer { NotificationCenter.default.removeObserver(observer) }
+            #expect(await lock.unlock() == .cancelled)
+            #expect(told == 1)
         }
     }
 

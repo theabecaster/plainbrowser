@@ -416,25 +416,28 @@ extension BrowserViewController {
     /// The first line of every way from regular into private: true where private is locked. The system
     /// asks then, over the screen as it is, and `act` runs once, on a yes and with the window active again.
     /// On anything else nothing happens, and `act` is forgotten: a cancel, a failure, the window going to
-    /// the background, the lock closing again. One ask at a time: a second wish meanwhile is dropped.
+    /// the background, another screen in the place of the one that asked, the lock closing again. One ask at
+    /// a time: a second wish meanwhile is dropped.
     func unlocksFirst(then act: @escaping @MainActor () -> Void) -> Bool {
-        guard !showsPrivateContent, privateLock.isLocked else { return false }
+        guard !showsPrivateContent, privateLock.isLockedOnEntering() else { return false }
         guard !privateLock.isUnlocking else { return true }
         modeFillUI.haptics.prepare(in: view)
         let lock = privateLock
-        let departures = privateLockUI.departures
-        Task { [weak self] in
-            guard await lock.unlock(ifStill: { await self?.isBack(since: departures) ?? false }) == .unlocked else { return }
-            act()
-            // Nothing came of it (what it was asked from has gone): private is not left open.
-            lock.lockIfUnseen()
+        let departures = privateLockUI.departures, tab = currentTab?.id, isInSwitcher = isShowingGallery
+        // At once: a second wish in this turn finds the ask up.
+        Task.immediate { [weak self] in
+            let outcome = await lock.unlock(ifStill: {
+                guard let self, await self.isBack(since: departures) else { return false }
+                return self.currentTab?.id == tab && self.isShowingGallery == isInSwitcher
+            })
+            if outcome == .unlocked { act() }
         }
         return true
     }
 
     /// Waits until the system's prompt has left the window. False: the window left instead.
     private func isBack(since departures: Int) async -> Bool {
-        if privateLockUI.isInactive, departures == privateLockUI.departures {
+        while privateLockUI.isInactive, departures == privateLockUI.departures {
             await withCheckedContinuation { privateLockUI.returning = $0 }
         }
         return departures == privateLockUI.departures

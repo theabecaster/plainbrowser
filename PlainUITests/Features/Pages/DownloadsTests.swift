@@ -29,6 +29,8 @@ final class DownloadsTests: XCTestCase {
     private func tapLink(_ app: XCUIApplication, _ label: String, file: StaticString = #filePath, line: UInt = #line) {
         let link = app.webViews.links[label]
         XCTAssertTrue(link.waitFor(timeout: 5), "link \"\(label)\"", file: file, line: line)
+        // The page's last links are below a small screen's end (the closed Duo).
+        for _ in 0..<3 where !waitUntil(timeout: 1.5, { link.isHittable }) { app.webViews.firstMatch.swipeUp(velocity: .slow) }
         // A sheet still closing over the page would take the tap: wait until the link is clear.
         XCTAssertTrue(waitUntil(timeout: 5) { link.isHittable }, "link \"\(label)\" is clear to tap", file: file, line: line)
         link.tap()

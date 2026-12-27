@@ -1410,8 +1410,8 @@ func (s *Service) ImplyConsent(ctx context.Context, account string) (string, int
 }
 
 // ConsentState is the account's choice as the phone shows it: "yes" (a
-// current yes, as ImplyConsent passes it), "no" (a no or an off, for any
-// provider or card), or "none" (never answered, or only a yes the current
+// current yes, as ImplyConsent passes it), "no", "off" (a no from a
+// build that can turn it off; both for any provider or card), or "none" (never answered, or only a yes the current
 // card or provider does not cover: the card is shown again). The epoch is the
 // record's, 0 for none.
 func (s *Service) ConsentState(ctx context.Context, account string) (string, int64, error) {
@@ -1427,7 +1427,7 @@ func (s *Service) ConsentState(ctx context.Context, account string) (string, int
 	}
 	switch {
 	case state == ConsentNo || state == ConsentOff:
-		return "no", epoch, nil
+		return state, epoch, nil
 	case state == ConsentYes && p == s.ans.Provider() && cardV >= MinConsentCardV && epoch >= withdrawn:
 		return "yes", epoch, nil
 	}

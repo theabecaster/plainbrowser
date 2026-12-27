@@ -189,16 +189,23 @@ final class PassportFlipProbe {
         return status == KERN_SUCCESS ? Double(info.phys_footprint) / 1_048_576 : 0
     }
 
+    #if DEBUG
     private typealias SelfCounts = @convention(c) (Int32, UnsafeMutableRawPointer, Int) -> Int32
     nonisolated(unsafe) private static let selfCounts: SelfCounts? = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "thread_selfcounts")
         .map { unsafeBitCast($0, to: SelfCounts.self) }
+    #endif
 
-    /// Millions of instructions the calling thread has retired; nil where the host does not count them.
+    /// Millions of instructions the calling thread has retired; nil where the host does not count
+    /// them, and in a Release build.
     private static func threadInstructions() -> Double? {
+        #if DEBUG
         guard let selfCounts else { return nil }
         var counts: (instructions: UInt64, cycles: UInt64) = (0, 0)
         let status = withUnsafeMutableBytes(of: &counts) { selfCounts(1, $0.baseAddress!, $0.count) }
         return status == 0 ? Double(counts.instructions) / 1e6 : nil
+        #else
+        return nil
+        #endif
     }
 }
 

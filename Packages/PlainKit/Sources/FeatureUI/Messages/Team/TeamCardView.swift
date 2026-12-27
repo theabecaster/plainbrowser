@@ -21,7 +21,7 @@ enum TeamCardAction: Hashable {
     case ai(Bool)
     /// The Privacy Policy link in the AI card's words: the policy names who processes questions.
     case privacy
-    /// The AI card's folded "Automatic answers" line: the card opens again to allow Plain's AI.
+    /// The AI card's folded line: the card opens again to allow Plain's AI or turn it off.
     case aiReopen
 }
 
@@ -733,9 +733,8 @@ final class TeamReportCard: UIView {
 /// The AI card (team-ai-consent, 2026-12-20; App Review 5.1.2(i)): the one moment the person
 /// decides whether Plain's AI answers, under their first question, inline in the chat. Open: a
 /// one-line title, the words, a small Privacy Policy link (the policy names the company), Not Now
-/// and Allow. After a choice the card folds in place to one quiet line in the secondary ink, with
-/// no button look. After Not Now a tap on "Automatic answers" opens the card again in place;
-/// after Allow, "Answers from Plain's AI" is plain text: a yes is for good (owner, 2026-12-20).
+/// and Allow. After a choice the card folds in place to one quiet line ("Automatic answers",
+/// "Answers from Plain's AI"); a tap on it opens the card again in place (owner, 2026-12-27).
 final class TeamAICardView: UIView {
     /// A control's reach past this view's edge counts (the folded line's 44 pt target; Codex r1).
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
@@ -755,7 +754,7 @@ final class TeamAICardView: UIView {
     private let policy = TeamTextLink()
     private let notNow = TeamCapsule(filled: false)
     private let allow = TeamCapsule(filled: true)
-    /// The folded card: one quiet line ("Automatic answers" opens the card again).
+    /// The folded card: one quiet line, which opens the card again.
     private let line = TeamQuietLine()
     private var fonts: ChatFonts?
     private var linkTitle = ""
@@ -829,10 +828,8 @@ final class TeamAICardView: UIView {
         layoutPair(quiet: notNow, quietTitle: words.notNow, filled: allow, filledTitle: words.allow, in: metrics.buttons, fonts: fonts)
         box.frame = CGRect(x: 0, y: 0, width: bounds.width, height: metrics.openHeight)
         let open = card.answer == nil
-        // After Not Now the line opens the card again (VoiceOver: a button, its hint the card's
-        // question); after Allow it is text.
-        let reopens = card.answer == .no
-        line.show(card.answer == .yes ? words.on : words.off, hint: reopens ? words.title : nil, frame: metrics.line, fonts: fonts)
+        // The line opens the card again (VoiceOver: a button, its hint the card's question).
+        line.show(card.answer == .yes ? words.on : words.off, hint: words.title, frame: metrics.line, fonts: fonts)
         // A choice folds the card in place (docs/ui-motion.md, "a card folding to a line"): the
         // card fades first (`stepFadeOut`), then the line fades in where the card began, while the
         // chat closes the room on `Motion.content`. Opened again, the reverse. Reduce Motion: the
@@ -849,7 +846,7 @@ final class TeamAICardView: UIView {
             line.alpha = open ? 0 : 1
         }
         box.isUserInteractionEnabled = open
-        line.isUserInteractionEnabled = reopens
+        line.isUserInteractionEnabled = !open
         notNow.isEnabled = open
         allow.isEnabled = open
         accessibilityElements = open ? [title, body, policy, notNow, allow] : [line]
@@ -867,16 +864,15 @@ final class TeamAICardView: UIView {
     var controls: [UIView] { accessibilityElements?.compactMap { $0 as? UIView } ?? [] }
 }
 
-/// The AI card's folded line. "Automatic answers" is the way back to the card: it takes the
-/// link's colour (as Privacy Policy), a 44 pt target, and VoiceOver reads it as a button (design
-/// lead, 2026-12-20). "Answers from Plain's AI" has nothing to tap: quiet secondary text.
+/// The AI card's folded line, the way back to the card: it takes the link's colour (as Privacy
+/// Policy), a 44 pt target, and VoiceOver reads it as a button (design lead, 2026-12-20).
 final class TeamQuietLine: UIControl {
     private let label = UILabel()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         label.numberOfLines = 0
-        label.textColor = Palette.inkSecondary
+        label.textColor = Palette.accentOnPaper
         label.isUserInteractionEnabled = false
         addSubview(label)
         isAccessibilityElement = true
@@ -886,16 +882,14 @@ final class TeamQuietLine: UIControl {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    func show(_ text: String, hint: String?, frame: CGRect, fonts: ChatFonts) {
+    func show(_ text: String, hint: String, frame: CGRect, fonts: ChatFonts) {
         self.frame = frame
         label.font = fonts.cardMeta
         label.text = text
-        label.textColor = hint == nil ? Palette.inkSecondary : Palette.accentOnPaper
         label.textAlignment = .natural
         label.frame = bounds
         accessibilityLabel = text
         accessibilityHint = hint
-        accessibilityTraits = hint == nil ? .staticText : .button
     }
 
     /// At least a 44 pt target around the line.

@@ -89,7 +89,7 @@ import Testing
                 if object["state"] as? String == "ask" {
                     let choice = accountChoice
                     Task { @MainActor in self.onAnswer?(TeamAnswer(inReplyTo: "consent", kind: TeamAnswer.consentKind, text: choice, epoch: 1)) }
-                } else if let state = object["state"] as? String, accountChoice != "yes" {
+                } else if let state = object["state"] as? String {
                     accountChoice = state
                 }
                 return clientID ?? UUID().uuidString.lowercased()
@@ -138,10 +138,10 @@ import Testing
 
     func make(_ recorder: Recorder) async -> TeamChat { await make(recorder, consent: Self.allowed) }
 
-    func make(_ recorder: Recorder, consent: TeamConsent?) async -> TeamChat {
+    func make(_ recorder: Recorder, consent: TeamConsent?, entries: [TeamEntry] = []) async -> TeamChat {
         let chat = TeamChat(
             conversation: UUID(), transport: recorder, facts: TeamDeviceFacts(version: "1.0", build: 7, ios: "27.2", device: "phone-large", lang: "en"),
-            logURL: nil, consent: consent, helpData: { Self.data() }
+            logURL: nil, entries: entries, consent: consent, helpData: { Self.data() }
         )
         await until("the first read of the trust and the kill switch") { chat.refreshes > 0 }
         return chat
@@ -162,7 +162,7 @@ import Testing
     }
 
     /// The chat's last entry is an answer (not the question just asked).
-    func answered(_ chat: TeamChat) -> Bool { chat.entries.last?.role == .assistant }
+    func answered(_ chat: TeamChat) -> Bool { chat.said.last?.role == .assistant }
 
     /// With no AI to answer (no offer here), the phone gives no help answer of its own: the
     /// unavailable line with Send to the Team, and nothing leaves (owner, 2026-12-17).
@@ -171,7 +171,7 @@ import Testing
         let chat = await make(recorder)
         chat.ask("can I save my credit card")
         await until("the answer") { answered(chat) }
-        #expect(chat.entries.count == 2)
+        #expect(chat.said.count == 2)
         #expect(chat.entries.last?.text == HelpLine.unavailable.fallback)
         #expect(chat.entries.last?.places == [])
         #expect(chat.entries.last?.report?.words == "can I save my credit card")
@@ -217,9 +217,9 @@ import Testing
         let chat = await make(recorder)
         chat.ask("someone said they will hurt me")
         chat.ask("tell Abe the share sheet is slow")
-        await until("two answers") { chat.entries.filter { $0.role == .assistant }.count == 2 }
+        await until("two answers") { chat.said.filter { $0.role == .assistant }.count == 2 }
         // Each is decided off the main thread: under load they may land in any order.
-        let answers = chat.entries.filter { $0.role == .assistant }
+        let answers = chat.said.filter { $0.role == .assistant }
         #expect(Set(answers.map(\.text)) == [HelpLine.safety.fallback, HelpLine.passOn.fallback])
         #expect(answers.first { $0.text == HelpLine.passOn.fallback }?.report?.words == "tell Abe the share sheet is slow")
         // Never to the AI, even with it offered: no consent word, no question.
@@ -623,7 +623,7 @@ import Testing
         recorder.releaseSends()
         // A "nothing happens" pause (docs/testing.md): a slow Mac makes it pass, never fail.
         try? await Task.sleep(for: .milliseconds(300))
-        #expect(chat.entries.filter { $0.role == .assistant }.count == 2)
+        #expect(chat.said.filter { $0.role == .assistant }.count == 2)
         #expect(!chat.isWriting)
         #expect(chat.entries.allSatisfy { $0.owed != true })
     }
@@ -850,7 +850,7 @@ import Testing
         let chat = await makeWithAI(recorder)
         let entry = try #require(await deviceAsk(chat, recorder))
         // This build says it can show the card.
-        #expect(recorder.sent[0]["can"] as? [String] == [TeamAnswer.deviceCardCapability, TeamAnswer.consentCardCapability])
+        #expect(recorder.sent[0]["can"] as? [String] == [TeamAnswer.deviceCardCapability, TeamAnswer.consentCardCapability, TeamAnswer.consentOffCapability])
         let card = try #require(entry.device)
         #expect(entry.text == TeamWording.deviceAsk(.version, lang: "en"))
         #expect(entry.ai == nil, "a fixed line: never the AI byline")
@@ -943,4 +943,9 @@ import Testing
         await until("the unavailable line") { chat.entries.last?.text == HelpLine.unavailable.fallback }
         #expect(!recorder.kinds().contains("team_device"))
     }
+}
+
+extension TeamChat {
+    /// The chat without the AI card's folded line, which every allowed chat shows once.
+    var said: [TeamEntry] { entries.filter { $0.aiCard?.answer == nil } }
 }

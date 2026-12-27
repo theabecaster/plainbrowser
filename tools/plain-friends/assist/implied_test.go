@@ -54,7 +54,7 @@ func TestImplyConsentNeedsARealYes(t *testing.T) {
 	if _, _, err := s.ImplyConsent(ctx, "a1"); !errors.Is(err, ErrNoConsent) {
 		t.Fatalf("after an off: %v", err)
 	}
-	state("no")
+	state("off")
 	if s.OwnProvider() != p {
 		t.Fatal("OwnProvider")
 	}

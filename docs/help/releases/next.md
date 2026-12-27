@@ -7,3 +7,4 @@ version: 1.1.0
 - Fixed reopen-tab: On the closed Duo, Plain Team's Reopen Closed Tab card opens the menu with it marked.
 - Fixed reader: Reader no longer keeps looking for an article on a page that loaded very fast.
 - Fixed group-members: In Spanish, a line about who was added or removed no longer repeats a word.
+- Changed ai-answers: You can turn Plain's AI off again: tap Answers from Plain's AI in the chat, then Not Now.

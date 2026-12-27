@@ -360,8 +360,14 @@ func TestRound2NoAnswerAfterPurgeOrOff(t *testing.T) {
 	if fx.count(`SELECT count(*) FROM outbox`) != 0 {
 		t.Fatal("an answer was written after the purge")
 	}
-	// An off during the call no longer ends it: a yes is for good (owner, 2026-12-20,
-	// team-ai-consent), so only a purge can.
+	// Not Now during the call ends it too (owner, 2026-12-27).
+	ai.during = func() { fx.deliver(p, choiceBody("no", 200, 0)) }
+	id := proto.NewV4().String()
+	fx.deliver(p, question(id, fx.clock.now().Add(5*time.Second).Unix()))
+	fx.team.answerOne(fx.ctx)
+	if fx.count(`SELECT count(*) FROM outbox WHERE key = ?`, "answer-"+id) != 0 {
+		t.Fatal("an answer was written after the no")
+	}
 }
 
 func TestRound2QuestionsErasedWithAIOff(t *testing.T) {

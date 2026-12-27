@@ -313,6 +313,28 @@ import Testing
         #expect(defaults.string(forKey: IntroGate.resumeStepKey) == nil)
     }
 
+    /// The Duo's inner screen on its side: the safe area keeps 84 pt clear at the right for the
+    /// clock. The words' column runs to the page's margin all the same, as the art's does at the
+    /// left, and only the row with Skip keeps the clock's room.
+    @Test func besideTheFoldOnlySkipKeepsClearOfTheClock() {
+        let duo = CGRect(x: 0, y: 0, width: 951, height: 669)
+        let words = IntroLayout.words(507.5...843, bounds: duo, hasFold: true)
+        #expect(words.span == 507.5...927)
+        #expect(words.rowInset == 84)
+        // Nothing kept clear at the right: nothing changes.
+        let even = IntroLayout.words(507.5...927, bounds: duo, hasFold: true)
+        #expect(even.span == 507.5...927 && even.rowInset == 0)
+    }
+
+    /// iPads have no fold: their column and Skip stay where they are, whatever the safe area.
+    @Test func withoutAFoldTheWordsStayWhereTheyAre() {
+        for width in [1133.0, 1376] {
+            let pad = CGRect(x: 0, y: 0, width: width, height: 1032)
+            let words = IntroLayout.words(590.5...1042.5, bounds: pad, hasFold: false)
+            #expect(words.span == 590.5...1042.5 && words.rowInset == 0)
+        }
+    }
+
     @Test func theBandsSunNeverStandsOnTheTopRowsWords() {
         let se = CGRect(x: 0, y: 20, width: 320, height: 548)
         func scene(_ controls: CGFloat) -> DawnView.Scene {

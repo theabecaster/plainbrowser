@@ -1012,8 +1012,6 @@ extension MessagesEngine {
                 let parkedOwn = s.own
                 let parkedShownName = ownShownName
                 let parkedNow = nowMs
-                let parkedActive = active
-                let parkedVisibleConv = visibleConversation
                 let parkedWaits = waitsSQL()
                 let parkedTeam = config.plainTeam
                 let parkedTeamKey = config.plainTeamKey
@@ -1044,7 +1042,7 @@ extension MessagesEngine {
                             if !parked.isEmpty, let own = parkedOwn {
                                 let ctx = ApplyContext(
                                     own: own, ownShownName: parkedShownName, now: parkedNow,
-                                    visible: parkedActive && parkedVisibleConv == conv, waits: parkedWaits, keys: keys,
+                                    waits: parkedWaits, keys: keys,
                                     countdownAccountTag: batchCountdownAccountTag,
                                     plainTeam: parkedTeam, plainTeamKey: parkedTeamKey, teamLogGate: parkedGate
                                 )
@@ -1060,7 +1058,7 @@ extension MessagesEngine {
                             if let parked, !parked.isEmpty, let own = parkedOwn {
                                 let ctx = ApplyContext(
                                     own: own, ownShownName: parkedShownName, now: now,
-                                    visible: parkedActive && parkedVisibleConv == snap.conversation, waits: parkedWaits, keys: snapKeys,
+                                    waits: parkedWaits, keys: snapKeys,
                                     countdownAccountTag: batchCountdownAccountTag,
                                     plainTeam: parkedTeam, plainTeamKey: parkedTeamKey, teamLogGate: parkedGate
                                 )
@@ -1441,7 +1439,7 @@ extension MessagesEngine {
         return true
     }
 
-    /// Parked records whose sender's pin moved since (`saveTrust` marks them ready): tried again.
+    /// Parked records whose sender's pin moved since (`writePin` marks them ready): tried again.
     private func drainHistoryWait(_ keys: AccountData.Keys, touched: inout Set<ID16>) async -> Bool {
         guard let store else { return true }
         let rows = (try? await store.read { db in
@@ -1609,7 +1607,7 @@ extension MessagesEngine {
     }
 
     /// Keeps a record whose sender's key is not settled yet; seen, so the log is not read for it
-    /// again. `saveTrust` makes it ready when the sender's pin moves (a list change, Accept).
+    /// again. `writePin` makes it ready when the sender's pin moves (a list change, Accept).
     /// Throws when it could not be kept: the record waits where it is in the log.
     private func parkHistory(_ record: HistoryRecord, id: Data, sender: ID16) async throws {
         guard let store, let plain = try? record.plaintext() else { return }
@@ -1642,30 +1640,22 @@ extension MessagesEngine {
                 if trust[account] == nil { return .gone }
             }
             if let key = trust[account]?.historicalDeviceKey(device) { return .key(key) }
-            if var t = trust[account] {
-                let before = t
+            if trust[account] != nil {
                 let lists: [SignedDeviceList]
                 do { lists = try await fetchListHistory(account, after: 0) } catch {
                     if error.isUnknownOutcome || error.status == 401 || error.status == 429 { throw error }
                     lists = []
                 }
-                if t.addHistory(lists), t != before { await saveTrust(t) }
+                _ = try await addEarlierLists(lists, to: account)
                 if let key = trust[account]?.historicalDeviceKey(device) { return .key(key) }
                 // Lists above what the pin took (its own fetch of the missing versions failed on
                 // the way): the chain just fetched goes through the pin's rules here, whole.
-                if var pinned = trust[account] {
-                    let head = pinned.candidate?.head.list.version ?? pinned.head.list.version
-                    let newer = lists.filter { $0.list.version > head }
-                    if !newer.isEmpty {
-                        let held = pinned
-                        var outcome = pinned.offer(newer, source: .outOfBand(nowMs: nowMs))
-                        if case .refused(.fork) = outcome { outcome = pinned.offerServerChain(lists, source: .outOfBand(nowMs: nowMs)) }
-                        if pinned != held {
-                            await saveTrust(pinned)
-                            if case .changed = outcome { await publishAll() }
-                        }
-                        if let key = trust[account]?.historicalDeviceKey(device) { return .key(key) }
-                    }
+                if let pinned = trust[account], let newest = lists.last, newest.list.version > (pinned.candidate?.head ?? pinned.head).list.version {
+                    let evidence = TrustEvidence(between: .lists(lists), full: .lists(lists))
+                    let answers = await settleTrust([TrustItem(account: account, event: .list(newest, source: .outOfBand(nowMs: nowMs), evidence: evidence))])
+                    _ = try answers[0].get()
+                    await followTrust(answers, of: [account])
+                    if let key = trust[account]?.historicalDeviceKey(device) { return .key(key) }
                 }
             }
         }

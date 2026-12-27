@@ -20,6 +20,13 @@ extension MessagesEngine {
         }
     }
 
+    /// The photo and video kinds of a media message without a caption, for its line; empty for
+    /// any other message (one indexed read, only when the line needs it).
+    private nonisolated static func mediaKinds(kind: Int64, body: String?, message: Int64, in db: Database) throws -> [Int64] {
+        guard StoredMessageKind(rawValue: kind) == .media, body == nil else { return [] }
+        return try Int64.fetchAll(db, sql: "SELECT kind FROM attachment WHERE message_id = ? AND kind IN (0, 1)", arguments: [message])
+    }
+
     /// Whether a message of this kind is hidden by its chat's Hide Media.
     nonisolated static func mediaKind(_ kind: Int64) -> Bool {
         switch StoredMessageKind(rawValue: kind) {
@@ -28,15 +35,23 @@ extension MessagesEngine {
         }
     }
 
-    private nonisolated static func previewText(kind: Int64, state: Int64, body: String?, cardTitle: String?, cardCaption: String?, cardURL: String?) -> String {
-        if state == StoredMessageState.unsent.rawValue { return "Message unsent" }
+    /// A photo message's line ("2 Photos") is made here, in the reader's language, from its
+    /// attachments' kinds (0 photo, 1 video): the stored title was written in the language Plain
+    /// had when the message arrived, and is used only when the kinds are not known.
+    private nonisolated static func previewText(
+        kind: Int64, state: Int64, body: String?, cardTitle: String?, cardCaption: String?, cardURL: String?, mediaKinds: [Int64] = []
+    ) -> String {
+        if state == StoredMessageState.unsent.rawValue { return String(localized: "Message unsent") }
         switch StoredMessageKind(rawValue: kind) {
         case .text: return body ?? ""
-        case .card: return body ?? cardTitle ?? cardCaption ?? cardURL.flatMap { URL(string: $0)?.host() } ?? "Link"
-        case .media: return body ?? cardTitle ?? "Photo"
-        case .file: return body ?? cardTitle.map { "📎 " + $0 } ?? "File"
-        case .undecryptable: return "Message could not be decrypted"
-        default: return "Update Plain to see this message."
+        case .card: return body ?? cardTitle ?? cardCaption ?? cardURL.flatMap { URL(string: $0)?.host() } ?? String(localized: "Link")
+        case .media:
+            if let body { return body }
+            if !mediaKinds.isEmpty { return mediaTitle(videos: mediaKinds.filter { $0 == 1 }.count, total: mediaKinds.count) }
+            return cardTitle ?? String(localized: "Photo")
+        case .file: return body ?? cardTitle.map { "📎 " + $0 } ?? String(localized: "File")
+        case .undecryptable: return String(localized: "Message could not be decrypted")
+        default: return String(localized: "Update Plain to see this message.")
         }
     }
 
@@ -271,7 +286,10 @@ extension MessagesEngine {
                     let shownBody = (r["m_body"] as String?).map { body in
                         (r["m_countdown_line"] as Int64?).map { CountdownBody.display(body, line: $0 == 0 ? nil : Int($0)) } ?? body
                     }
-                    preview = Self.previewText(kind: r["m_kind"], state: r["m_state"], body: shownBody, cardTitle: r["card_title"], cardCaption: r["card_caption"], cardURL: r["card_url"])
+                    preview = Self.previewText(
+                        kind: r["m_kind"], state: r["m_state"], body: shownBody, cardTitle: r["card_title"], cardCaption: r["card_caption"], cardURL: r["card_url"],
+                        mediaKinds: try Self.mediaKinds(kind: r["m_kind"], body: shownBody, message: r["m_id"], in: db)
+                    )
                 }
                 let own = (r["m_author"] as String?) == me
                 let waiting = (r["waiting"] as Int64) > 0 || (r["outgoing_request"] as Int64) == 1
@@ -313,7 +331,7 @@ extension MessagesEngine {
                 let title: String
                 if isGroup {
                     // A group without a name shows its members.
-                    title = (r["title"] as String?) ?? (r["member_names"] as String?) ?? "Group"
+                    title = (r["title"] as String?) ?? (r["member_names"] as String?) ?? String(localized: "Group")
                 } else {
                     title = peer?.shownName ?? ""
                 }
@@ -608,7 +626,8 @@ extension MessagesEngine {
                             kind: r["kind"], state: r["state"],
                             // A countdown's words without the line old builds read (chat-timer-plan §14 T21).
                             body: (r["body"] as String?).map { CountdownBody.display($0, line: (r["countdown_line"] as Int64?).map { Int($0) }) },
-                            cardTitle: r["card_title"], cardCaption: r["card_caption"], cardURL: r["card_url"]
+                            cardTitle: r["card_title"], cardCaption: r["card_caption"], cardURL: r["card_url"],
+                            mediaKinds: try Self.mediaKinds(kind: r["kind"], body: r["body"], message: r["id"], in: db)
                         ),
                         isHidden: hidden
                     )
@@ -893,6 +912,7 @@ extension MessagesEngine {
             db,
             sql: """
                 SELECT k.id, k.sort_key, k.at, k.devices, k.quiet, k.accepted_at, c.account_id, c.handle, c.display_name, c.key_state,
+                  CASE WHEN k.accepted_at IS NULL AND c.key_state = 2 THEN coalesce(c.candidate_list, c.device_list) END AS change,
                   (SELECT max(n.id) FROM key_notice n WHERE n.conversation_id = k.conversation_id AND n.contact_id = k.contact_id) AS newest
                 FROM key_notice k JOIN contact c ON c.id = k.contact_id
                 WHERE k.conversation_id = ? AND k.sort_key >= ? ORDER BY k.sort_key, k.id
@@ -906,11 +926,17 @@ extension MessagesEngine {
                 id: keyNoticeID(id), conversationID: conversationID,
                 sender: .init(accountID: r["account_id"], handle: r["handle"], name: r["display_name"], isMe: false),
                 sentAt: date(r["at"]), content: .notice(.keyChanged(.init(
-                    isPending: pending, isDevicesOnly: (r["devices"] as Int64) == 1, isQuiet: !pending && (r["quiet"] as Int64) == 1
+                    isPending: pending, isDevicesOnly: (r["devices"] as Int64) == 1, isQuiet: !pending && (r["quiet"] as Int64) == 1,
+                    changeID: pending ? changeID(r["change"]) : nil
                 )))
             )
             return (r["sort_key"], item)
         }
+    }
+
+    /// The hash of a waiting change's newest list, as the row carries it to Accept.
+    nonisolated static func changeID(_ list: Data?) -> String? {
+        list.flatMap(SignedBlob.decode).map { Base64URL.encode(Crypto.sha256($0.0 + $0.1).raw) }
     }
 
     /// A key change row's id: stable, and never a client id (those carry their time in the first
@@ -997,6 +1023,52 @@ extension MessagesEngine {
         }
     }
 
+    /// The message at `seq` of a chat, for a push that could not be opened: that one or none.
+    /// Hidden here, by its own mark or by its chat's Hide Media, it is named without its line.
+    func pushedMessage(conversationID: String, seq: UInt64) async -> PushedMessage {
+        await withSession(orElse: .missing) {
+            guard let store, let seq = Int64(exactly: seq) else { return .missing }
+            return (try? await store.read { db -> PushedMessage in
+                guard let c = try Row.fetchOne(
+                    db, sql: "SELECT id, state, read_seq, hides_media, max(ingest_seq, last_seq) AS seen FROM conversation WHERE server_id = ?",
+                    arguments: [conversationID]
+                ) else { return .missing }
+                if seq <= (c["read_seq"] as Int64) { return .over }
+                guard let m = try Row.fetchOne(
+                    db,
+                    sql: """
+                        SELECT m.id, m.kind, m.state, m.body, m.client_id, m.card_title, m.card_caption, m.card_url,
+                          (SELECT CASE WHEN d.void = 0 THEN coalesce(d.line, 0) END FROM countdown d WHERE d.message_id = m.id) AS countdown_line,
+                          EXISTS (SELECT 1 FROM block b WHERE b.account_id = a.account_id) AS blocked,
+                          EXISTS (SELECT 1 FROM attachment t WHERE t.message_id = m.id) AS attached
+                        FROM message m JOIN contact a ON a.id = m.author_id WHERE m.conversation_id = ? AND m.seq = ?
+                        """,
+                    arguments: [c["id"] as Int64, seq]
+                ) else { return (c["seen"] as Int64) >= seq ? .unnamed : .missing }
+                guard (m["blocked"] as Int64) == 0, (m["state"] as Int64) == StoredMessageState.received.rawValue else { return .over }
+                let kind: Int64 = m["kind"]
+                guard (c["state"] as Int64) == StoredConversationState.active.rawValue, let id = ID16(blob: m["client_id"] as Data?) else { return .unnamed }
+                switch StoredMessageKind(rawValue: kind) {
+                case .text, .media, .card, .file: break
+                default: return .unnamed
+                }
+                let carriesMedia = Self.mediaKind(kind) || (m["attached"] as Int64) == 1
+                let marked = try db.int(
+                    "SELECT 1 FROM hidden_mark WHERE lower(conversation) = lower(?) AND lower(message) = lower(?)", [conversationID, id.uuidString]
+                ) != nil
+                if marked || (carriesMedia && (c["hides_media"] as Int64) == 1) { return .message(id, line: nil, carriesMedia: carriesMedia) }
+                let body = (m["body"] as String?).map { body in
+                    (m["countdown_line"] as Int64?).map { CountdownBody.display(body, line: $0 == 0 ? nil : Int($0)) } ?? body
+                }
+                let line = Self.previewText(
+                    kind: kind, state: m["state"], body: body, cardTitle: m["card_title"], cardCaption: m["card_caption"], cardURL: m["card_url"],
+                    mediaKinds: try Self.mediaKinds(kind: kind, body: body, message: m["id"], in: db)
+                )
+                return .message(id, line: line, carriesMedia: carriesMedia)
+            }) ?? .missing
+        }
+    }
+
     /// A notification reply waiting for its conversation (kept in the store, like everything
     /// this device holds, and erased with it).
     struct WaitingReply: Codable, Sendable {
@@ -1014,22 +1086,32 @@ extension MessagesEngine {
     func keepNotificationReply(_ text: String, conversationID: String?, pushThread: String) async -> Bool {
         await boot()
         return await withSession(orElse: false) {
-            guard let store else { return false }
+            guard let s = scope, let store = s.store else { return false }
             let now = nowMs
+            // A draft the store does not have yet goes in with the reply, ahead of it.
+            let unsaved = conversationID.flatMap { id in s.unsavedDrafts[id].map { (id: id, draft: $0) } }
+            if let unsaved { holdDraftRetry(unsaved.id, by: 1) }
+            defer { if let unsaved { holdDraftRetry(unsaved.id, by: -1) } }
+            enum Kept: Sendable { case no, asDraft, waiting }
             // Not stored: false, and the caller says the reply was not sent.
-            let kept = await store.attempt("messages.keepReply") { db -> Bool in
+            let kept = await store.attempt("messages.keepReply") { db -> Kept in
                 if let conversation = conversationID.flatMap(ID16.init(uuidString:)), let id = try db.conversationRowID(conversation) {
+                    if let unsaved {
+                        try Self.writeDraft(unsaved.draft.text, mentions: unsaved.draft.mentions, conversationID: unsaved.id, nowMs: now, in: db)
+                    }
                     try Self.appendDraft(text, conversationRow: id, nowMs: now, in: db)
-                    return true
+                    return .asDraft
                 }
-                guard !pushThread.isEmpty else { return false }
+                guard !pushThread.isEmpty else { return .no }
                 var waiting = try db.engineValue(Self.waitingRepliesKey).flatMap { try? JSONDecoder().decode([WaitingReply].self, from: $0) } ?? []
                 waiting.append(WaitingReply(thread: pushThread, text: text, at: now))
                 try db.setEngineValue(Self.waitingRepliesKey, try JSONEncoder().encode(waiting))
-                return true
+                return .waiting
             }
-            if kept == true { await publishAll() }
-            return kept == true
+            if kept == .asDraft, let unsaved { dropUnsavedDraft(conversationID: unsaved.id, through: unsaved.draft.write) }
+            guard let kept, kept != .no else { return false }
+            await publishAll()
+            return true
         }
     }
 
@@ -1037,7 +1119,8 @@ extension MessagesEngine {
     /// one live session from start to finish. A notification carrying no origin account, or made
     /// for another account, returns `.stale` at once without sending or keeping a draft.
     func replyFromNotification(
-        _ text: String, conversationID direct: String?, pushThread: String, originAccount: String?, within seconds: TimeInterval
+        _ text: String, conversationID direct: String?, pushThread: String, originAccount: String?, answering: NotificationRows.Made? = nil,
+        within seconds: TimeInterval
     ) async -> NotificationReplyOutcome {
         await boot()
         return await withSession(orElse: .stale) {
@@ -1059,7 +1142,27 @@ extension MessagesEngine {
                 let id = Identifiers.makeClientID(nowMs: UInt64(max(0, now.timeIntervalSince1970 * 1000))).uuidString
                 if await send(OutgoingMessage(text: text), id: id, sentAt: now, conversationID: found) {
                     guard s.live else { return .stale }
-                    return await sendDueNow(within: seconds) ? .sent : .queued
+                    // The reply is stored, whether it leaves now or later: what it answers is read,
+                    // and what came after that is not.
+                    let hasRead = if let id = answering?.messageID, let sender = answering?.sender {
+                        await markRead(conversationID: found, through: id, from: sender)
+                    } else {
+                        false
+                    }
+                    guard s.live else { return .stale }
+                    let deadline = ContinuousClock.now + .seconds(seconds)
+                    guard await sendDueNow(within: seconds) else { return .queued }
+                    if hasRead, s.live, ContinuousClock.now < deadline, let conversation = ID16(uuidString: found) {
+                        // In the time the reply left over; not told, the next connect says it.
+                        let told = Task { await sendReadPosition(conversation) }
+                        let limit = Task {
+                            try? await Task.sleep(until: deadline, clock: .continuous)
+                            told.cancel()
+                        }
+                        await told.value
+                        limit.cancel()
+                    }
+                    return .sent
                 }
             }
             guard s.live else { return .stale }
@@ -1071,24 +1174,30 @@ extension MessagesEngine {
     /// connection has read the queue). One whose conversation never comes goes after
     /// `FixedChoices.messagesWaitingReplyKeep`, as the queue row that named it does.
     func adoptWaitingReplies() async {
-        guard let store, let secret = (try? config.secrets.read(.pushSecret)) ?? nil else { return }
+        guard let s = scope, let store = s.store, let secret = (try? config.secrets.read(.pushSecret)) ?? nil else { return }
         let now = nowMs
+        // Drafts the store does not have yet go in ahead of the replies, as in `keepNotificationReply`.
+        let unsaved = s.unsavedDrafts
+        for conversation in unsaved.keys { holdDraftRetry(conversation, by: 1) }
+        defer { for conversation in unsaved.keys { holdDraftRetry(conversation, by: -1) } }
         // Lost, the replies keep waiting and are adopted at the next connection.
-        let changed = await store.attempt("messages.adoptReplies") { db -> Bool in
+        let changed = await store.attempt("messages.adoptReplies") { db -> Set<String>? in
             guard let data = try db.engineValue(Self.waitingRepliesKey),
                   let waiting = try? JSONDecoder().decode([WaitingReply].self, from: data), !waiting.isEmpty
-            else { return false }
+            else { return nil }
             let rows = try Row.fetchAll(db, sql: "SELECT id, server_id FROM conversation WHERE state != ?", arguments: [StoredConversationState.deleted.rawValue])
-            var byThread = [String: Int64]()
+            var byThread = [String: (row: Int64, server: String)]()
             for r in rows {
-                if let id = ID16(uuidString: r["server_id"]) { byThread[PushRef.ref(pushSecret: secret, conversation: id)] = r["id"] }
+                if let id = ID16(uuidString: r["server_id"]) { byThread[PushRef.ref(pushSecret: secret, conversation: id)] = (r["id"], r["server_id"]) }
             }
             var left = [WaitingReply]()
-            var adopted = false
+            var adopted = Set<String>()
             for reply in waiting {
-                if let row = byThread[reply.thread] {
-                    try Self.appendDraft(reply.text, conversationRow: row, nowMs: now, in: db)
-                    adopted = true
+                if let chat = byThread[reply.thread] {
+                    if adopted.insert(chat.server).inserted, let draft = unsaved[chat.server] {
+                        try Self.writeDraft(draft.text, mentions: draft.mentions, conversationID: chat.server, nowMs: now, in: db)
+                    }
+                    try Self.appendDraft(reply.text, conversationRow: chat.row, nowMs: now, in: db)
                 } else if Double(now - min(now, reply.at)) / 1000 < FixedChoices.messagesWaitingReplyKeep {
                     left.append(reply)
                 }
@@ -1096,7 +1205,11 @@ extension MessagesEngine {
             try db.setEngineValue(Self.waitingRepliesKey, left.isEmpty ? nil : try JSONEncoder().encode(left))
             return adopted
         }
-        if changed == true { await publishAll() }
+        guard let adopted = changed ?? nil, !adopted.isEmpty else { return }
+        for conversation in adopted {
+            if let draft = unsaved[conversation] { dropUnsavedDraft(conversationID: conversation, through: draft.write) }
+        }
+        await publishAll()
     }
 
     /// Adds `text` after the conversation's draft (a line apart), or makes it the draft.

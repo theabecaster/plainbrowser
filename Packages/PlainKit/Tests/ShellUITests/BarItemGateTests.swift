@@ -12,7 +12,7 @@ import UIKit
     @Test func offAPressAChangeRunsAtOnce() {
         let gate = Self.gate()
         var runs = 0
-        gate.apply(.hidden(.tabs)) { runs += 1 }
+        gate.apply(.enabled(.tabs)) { runs += 1 }
         #expect(runs == 1)
         #expect(gate.pendingCount == 0)
     }

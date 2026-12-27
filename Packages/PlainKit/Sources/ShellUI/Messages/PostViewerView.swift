@@ -27,13 +27,12 @@ final class PostViewerView: UIView, UIGestureRecognizerDelegate {
     private let moreButton = UIButton(configuration: .plain())
     private let titleLabel = UILabel()
     private let hostLabel = UILabel()
-    private let progressBar = ProgressBar()
+    private let progressBar = ProgressBar.pageLoad()
     private var isLoading = false
-    private let coverSpinner = UIActivityIndicatorView(style: .medium)
     /// "Open as Tab" with its words, and as its symbol alone where the header is narrow.
     private var tabConfiguration = UIButton.Configuration.plain()
-    /// The card's picture (or the post frame's stand-in) until the page has something to show.
-    private var cover: UIView?
+    /// The post frame's stand-in, with the card's picture, until the page has something to show.
+    private var cover: PostFrameView?
 
     static var headerHeight: CGFloat { CGFloat(FixedChoices.postViewerHeaderHeight) }
 
@@ -117,8 +116,6 @@ final class PostViewerView: UIView, UIGestureRecognizerDelegate {
 
         hairline.backgroundColor = Palette.paperHairline
         progressBar.isUserInteractionEnabled = false
-        coverSpinner.hidesWhenStopped = true
-        coverSpinner.color = Palette.inkSecondary
 
         header.accessibilityIdentifier = "postViewer.header"
         for view in [closeButton, backButton, titleLabel, hostLabel, tabButton, moreButton, hairline, progressBar] { header.addSubview(view) }
@@ -167,20 +164,15 @@ final class PostViewerView: UIView, UIGestureRecognizerDelegate {
     }
 
     /// Puts `view` over the page's place until the page shows (`dropCover`).
-    func setCover(_ view: UIView?) {
+    func setCover(_ view: PostFrameView?) {
         cover?.removeFromSuperview()
         cover = view
-        guard let view else { return coverSpinner.stopAnimating() }
+        guard let view else { return }
         view.isUserInteractionEnabled = false
         view.accessibilityElementsHidden = true
         view.frame = pageContainer.bounds
         view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         pageContainer.addSubview(view)
-        // The picture is not the post yet: a spinner over it says so until the post shows.
-        coverSpinner.center = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
-        coverSpinner.autoresizingMask = [.flexibleLeftMargin, .flexibleRightMargin, .flexibleTopMargin, .flexibleBottomMargin]
-        view.addSubview(coverSpinner)
-        coverSpinner.startAnimating()
     }
 
     /// The pool put the page in: the cover stays over it.
@@ -192,34 +184,18 @@ final class PostViewerView: UIView, UIGestureRecognizerDelegate {
     func dropCover() {
         guard let cover else { return }
         self.cover = nil
-        coverSpinner.stopAnimating()
-        Motion.animate(Motion.quick, changes: { cover.alpha = 0 }, completion: Motion.ensured(Motion.quickSpring) { cover.removeFromSuperview() })
-    }
-
-    /// The card's picture on the page's ground, at the page's top: what a page's cover shows.
-    static func pictureCover(_ image: UIImage?, size: CGSize) -> UIView {
-        let view = UIView(frame: CGRect(origin: .zero, size: size))
-        view.backgroundColor = Palette.background
-        view.clipsToBounds = true
-        if let image, image.size.width > 0 {
-            let imageView = UIImageView(image: image)
-            imageView.contentMode = .scaleAspectFill
-            imageView.clipsToBounds = true
-            imageView.frame = CGRect(x: 0, y: 0, width: size.width, height: size.width * image.size.height / image.size.width)
-            imageView.autoresizingMask = [.flexibleWidth]
-            view.addSubview(imageView)
-        }
-        return view
+        Motion.animate(Motion.quick, crossfading: pageContainer, changes: { cover.alpha = 0 }, completion: Motion.ensured(Motion.quickSpring) { cover.removeFromSuperview() })
     }
 
     /// A picture of the viewer as it opens, for the zoom from the card: the header and the
     /// cover, never live.
-    static func standIn(title: String?, url: URL?, cover: UIView, size: CGSize, safeTop: CGFloat) -> UIView {
+    static func standIn(url: URL?, cover: PostFrameView, size: CGSize, safeTop: CGFloat) -> UIView {
         let view = PostViewerView(frame: CGRect(origin: .zero, size: size))
         view.standInSafeTop = safeTop
         view.isUserInteractionEnabled = false
         view.accessibilityElementsHidden = true
-        view.setTitle(title, url: url)
+        // A post frame's own header names the post (`setTitle`).
+        view.setTitle(nil, url: url)
         view.layoutIfNeeded()
         view.setCover(cover)
         return view
@@ -234,6 +210,8 @@ final class PostViewerView: UIView, UIGestureRecognizerDelegate {
         let height = Self.headerHeight
         header.frame = CGRect(x: 0, y: 0, width: bounds.width, height: top + height)
         pageContainer.frame = CGRect(x: 0, y: top + height, width: bounds.width, height: max(0, bounds.height - top - height))
+        // Turned or folded, the cover keeps clear what the post will (a stand-in was told).
+        if standInSafeTop == nil { cover?.setObscured(UIEdgeInsets(top: 0, left: 0, bottom: safeAreaInsets.bottom, right: 0)) }
         let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
         func placed(_ rect: CGRect) -> CGRect {
             rtl ? CGRect(x: bounds.width - rect.maxX, y: rect.minY, width: rect.width, height: rect.height) : rect
@@ -268,6 +246,13 @@ final class PostViewerView: UIView, UIGestureRecognizerDelegate {
         let line = 1 / max(1, traitCollection.displayScale)
         hairline.frame = CGRect(x: 0, y: header.bounds.height - line, width: bounds.width, height: line)
         progressBar.frame = CGRect(x: 0, y: header.bounds.height - 2.5, width: bounds.width, height: 2.5)
+    }
+
+    /// Over the chat it takes the touches beside it too (the closed Duo's column): the chat under it
+    /// is out of reach there, for a swipe back from the edge as well.
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        if accessibilityViewIsModal, let superview { return superview.bounds.contains(convert(point, to: superview)) }
+        return super.point(inside: point, with: event)
     }
 
     // MARK: UIGestureRecognizerDelegate

@@ -8,10 +8,20 @@ import UIKit
 /// P hides in it, and the ring's top-right edge folded in, coral side up. Layers only, built once
 /// per size, so showing it costs nothing. With `isSpinnable`, a finger spins it around the ring and
 /// it keeps turning with the flick's momentum: the start screen answers a touch.
+/// Private (`isPrivate`), its window is Coal with a closed eye in place of the dawn.
 public final class MarkView: UIView {
     /// Whether a finger can spin it.
     public var isSpinnable = false {
         didSet { spinGesture.isEnabled = isSpinnable }
+    }
+
+    /// The private mark: the same paper and fold, with Coal and a closed eye in the window (Plain
+    /// isn't looking), as the private symbol has (Brand/tools/gen_private_symbol.swift).
+    public var isPrivate = false {
+        didSet {
+            guard isPrivate != oldValue else { return }
+            applyWindow()
+        }
     }
 
     private let spinner = UIView()
@@ -25,8 +35,15 @@ public final class MarkView: UIView {
     private let planet = CAGradientLayer()
     private let planetMask = CAShapeLayer()
     private let atmosphere = CAShapeLayer()
+    /// The private window: Coal, the closed lid and its lashes. Made the first time it is asked for.
+    private lazy var eye = PrivateWindow()
+    private var hasEye = false
     private let fold = CAGradientLayer()
     private let foldMask = CAShapeLayer()
+    /// The fold's contact shadow, on the paper alone (`MarkGeometry.foldShadows`).
+    private let foldShade = CALayer()
+    private let foldShadeMask = CAShapeLayer()
+    private let foldShadows = MarkGeometry.foldShadows.map { _ in CALayer() }
     private let spinGesture = UIPanGestureRecognizer()
     private var laidOutSize: CGSize = .zero
     /// The ring's center in this view, the spin's pivot.
@@ -64,13 +81,19 @@ public final class MarkView: UIView {
         atmosphere.fillColor = UIColor.clear.cgColor
         atmosphere.strokeColor = Palette.Mark.atmosphere.cgColor
         fold.colors = Palette.Mark.fold.map(\.cgColor)
+        fold.locations = MarkGeometry.foldStops.map { NSNumber(value: Double($0)) }
         fold.mask = foldMask
-        fold.shadowColor = Palette.Mark.shadow.cgColor
+        foldShade.mask = foldShadeMask
+        for layer in foldShadows {
+            layer.shadowColor = Palette.Mark.foldShade.cgColor
+            foldShade.addSublayer(layer)
+        }
 
         dawn.mask = dawnMask
         for layer in [sky, haze, sun, planet, atmosphere] { dawn.addSublayer(layer) }
         spinner.layer.addSublayer(dawn)
         spinner.layer.addSublayer(paper)
+        spinner.layer.addSublayer(foldShade)
         spinner.layer.addSublayer(fold)
 
         spinGesture.addTarget(self, action: #selector(spun(_:)))
@@ -89,6 +112,19 @@ public final class MarkView: UIView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         buildLayers(in: size)
+        CATransaction.commit()
+    }
+
+    private func applyWindow() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for layer in [sky, haze, sun, planet, atmosphere] { layer.isHidden = isPrivate }
+        if isPrivate, !hasEye {
+            hasEye = true
+            dawn.addSublayer(eye.layer)
+            eye.fit(dawn.bounds.width / 2)
+        }
+        if isPrivate || hasEye { eye.layer.isHidden = !isPrivate }
         CATransaction.commit()
     }
 
@@ -115,48 +151,39 @@ public final class MarkView: UIView {
             byRoundingCorners: [.bottomLeft, .bottomRight], cornerRadii: CGSize(width: 10 * unit, height: 10 * unit)
         ).cgPath
         let band = ring.subtracting(hole).union(stem)
-        // The crease runs across the band's top-right, about 45 degrees.
-        let creaseA = p(318, -40), creaseB = p(640, 282)
-        let beyond = CGMutablePath()
-        beyond.move(to: creaseA)
-        beyond.addLine(to: creaseB)
-        beyond.addLine(to: p(900, 282))
-        beyond.addLine(to: p(900, -300))
-        beyond.addLine(to: p(318, -300))
-        beyond.closeSubpath()
-        let cut = band.subtracting(beyond)
-        let flapShape = band.intersection(beyond)
+        // The corner past the crease is folded over: the icon's own fold (`MarkGeometry`).
+        let cut = band.subtracting(MarkGeometry.beyondCrease(center: center, unit: unit))
         paper.path = cut
         paper.shadowPath = cut
 
         // The flap is the folded-over paper: the removed corner mirrored across the crease.
-        let dx = creaseB.x - creaseA.x, dy = creaseB.y - creaseA.y
-        let length = max(1, hypot(dx, dy))
-        let ux = dx / length, uy = dy / length
-        let reflect = CGAffineTransform(
-            a: ux * ux - uy * uy, b: 2 * ux * uy, c: 2 * ux * uy, d: uy * uy - ux * ux, tx: 0, ty: 0
-        )
-        var transform = CGAffineTransform(translationX: -creaseA.x, y: -creaseA.y)
-            .concatenating(reflect)
-            .concatenating(CGAffineTransform(translationX: creaseA.x, y: creaseA.y))
-        let flap = flapShape.copy(using: &transform) ?? flapShape
+        let flap = MarkGeometry.polygon(MarkGeometry.flap(center: center, unit: unit))
         let flapBox = flap.boundingBoxOfPath
         fold.frame = flapBox
         var toFold = CGAffineTransform(translationX: -flapBox.minX, y: -flapBox.minY)
         foldMask.path = flap.copy(using: &toFold)
         // The coral runs from the crease out to the free edge.
-        fold.startPoint = CGPoint(x: 1, y: 0)
-        fold.endPoint = CGPoint(x: 0, y: 1)
-        fold.shadowPath = foldMask.path
-        fold.shadowOpacity = 0.25
-        fold.shadowRadius = 4 * unit
-        fold.shadowOffset = CGSize(width: -2 * unit, height: 3 * unit)
+        func inFlap(_ q: CGPoint) -> CGPoint { CGPoint(x: (q.x - flapBox.minX) / flapBox.width, y: (q.y - flapBox.minY) / flapBox.height) }
+        fold.startPoint = inFlap(MarkGeometry.creasePoint(center: center, unit: unit))
+        fold.endPoint = inFlap(MarkGeometry.freeEdge(center: center, unit: unit))
+        // Its shadow, down and right from the light at the top left. None in the window: the dawn is far behind the ring.
+        foldShade.frame = CGRect(origin: .zero, size: size)
+        foldShadeMask.frame = foldShade.bounds
+        foldShadeMask.path = cut
+        for (layer, shadow) in zip(foldShadows, MarkGeometry.foldShadows) {
+            layer.frame = foldShade.bounds
+            layer.shadowPath = flap
+            layer.shadowOffset = CGSize(width: shadow.dx * unit, height: shadow.dy * unit)
+            layer.shadowRadius = shadow.deviation * unit
+            layer.shadowOpacity = Float(shadow.opacity)
+        }
 
         // The dawn inside the ring.
         let disc = CGRect(x: center.x - inner, y: center.y - inner, width: inner * 2, height: inner * 2)
         dawn.frame = disc
         let local = CGRect(origin: .zero, size: disc.size)
         dawnMask.path = UIBezierPath(ovalIn: local).cgPath
+        if isPrivate { eye.fit(inner) }
         sky.frame = local
         let horizon = inner * 1.3
         let sunRadius = inner * 0.28
@@ -237,6 +264,99 @@ public final class MarkView: UIView {
     override public func didMoveToWindow() {
         super.didMoveToWindow()
         if window == nil { stopSpinning() }
+    }
+}
+
+/// The private mark's window: Coal, lighter at the top, with the closed eye in Coal's ink.
+private final class PrivateWindow {
+    let layer = CALayer()
+    fileprivate let ground = CAGradientLayer()
+    fileprivate let lid = CAShapeLayer()
+    fileprivate let lashes = CAShapeLayer()
+
+    init() {
+        ground.colors = [Palette.coalUnderside[0].cgColor, Palette.coalDeep.cgColor]
+        layer.addSublayer(ground)
+        for stroke in [lid, lashes] {
+            stroke.fillColor = nil
+            stroke.strokeColor = Palette.coalInk.cgColor
+            stroke.lineCap = .round
+            layer.addSublayer(stroke)
+        }
+    }
+
+    /// Draws for a window of radius `r`, in the generator's proportions.
+    func fit(_ r: CGFloat) {
+        layer.frame = CGRect(x: 0, y: 0, width: 2 * r, height: 2 * r)
+        for part in [ground, lid, lashes] { part.frame = layer.bounds }
+        let line = r * 0.115, across = r * 0.64, sag = r * 0.22
+        let radius = (across * across + sag * sag) / (2 * sag)
+        let center = CGPoint(x: r, y: r * 1.06 - radius)
+        let spread = asin(across / radius)
+        lid.lineWidth = line
+        lid.path = UIBezierPath(arcCenter: center, radius: radius, startAngle: .pi / 2 + spread, endAngle: .pi / 2 - spread, clockwise: false).cgPath
+        let strokes = CGMutablePath()
+        for share: CGFloat in [-0.62, 0, 0.62] {
+            let at = spread * share, lean = at * 1.1, length = r * 0.17 + line / 2
+            let from = CGPoint(x: center.x + radius * sin(at), y: center.y + radius * cos(at))
+            strokes.move(to: from)
+            strokes.addLine(to: CGPoint(x: from.x + sin(lean) * length, y: from.y + cos(lean) * length))
+        }
+        lashes.lineWidth = line * 0.72
+        lashes.path = strokes
+    }
+}
+
+// MARK: - Pressed into the paper
+
+extension MarkView {
+    /// Standing as drawn: a mark a finger has turned has no imprint of itself.
+    var isUpright: Bool { angle == 0 && link == nil }
+
+    /// What the mark presses into the paper, in its own points (`StartReliefArt`): the window low
+    /// with the dawn in it, the ring over it, the fold highest.
+    var reliefStamps: [StartReliefArt.Stamp] {
+        guard let cut = paper.path, let window = dawnMask.path, let hill = planetMask.path, let flap = foldMask.path else { return [] }
+        func placed(_ path: CGPath, _ origin: CGPoint) -> CGPath {
+            var move = CGAffineTransform(translationX: origin.x, y: origin.y)
+            return path.copy(using: &move) ?? path
+        }
+        let disc = placed(window, dawn.frame.origin)
+        let inner = dawn.bounds.width / 2
+        if isPrivate {
+            // The closed eye, drawn in the window's own points.
+            let strokes = [(eye.lid, CGFloat(0.72)), (eye.lashes, 0.66)].compactMap { line, level in
+                line.path.map { StartReliefArt.Stamp.stroke(placed($0, dawn.frame.origin), width: line.lineWidth, level: level) }
+            }
+            return [.fill(disc, level: 0.30)] + strokes + [.fill(cut, level: 1), .fill(placed(flap, fold.frame.origin), level: 1.42)]
+        }
+        return [
+            .fill(disc, level: 0.30),
+            .dome(
+                center: CGPoint(x: dawn.frame.minX + sun.frame.midX, y: dawn.frame.minY + sun.frame.midY),
+                radius: inner * 0.28, foot: 0.30, rise: 0.34
+            ),
+            .fill(placed(hill, dawn.frame.origin).intersection(disc), level: 0.62),
+            .fill(cut, level: 1),
+            .fill(placed(flap, fold.frame.origin), level: 1.42),
+        ]
+    }
+
+    /// The mark's colors in the order they come through: the fold, the ring, then the dawn from its
+    /// hill up. The shadows come last, as the mark lies flat.
+    var reliefTracks: [StartRelief.Track] {
+        if isPrivate {
+            return [
+                .color(fold, rank: 1), .color(foldShade, rank: 1), .color(paper, rank: 0.85), .color(eye.lid, rank: 0.75), .color(eye.lashes, rank: 0.7),
+                .color(eye.ground, rank: 0.58),
+                StartRelief.Track(layer: paper, path: "shadowOpacity", full: Double(paper.shadowOpacity)) { $0.settled },
+            ]
+        }
+        return [
+            .color(fold, rank: 1), .color(foldShade, rank: 1), .color(paper, rank: 0.85), .color(planet, rank: 0.75), .color(atmosphere, rank: 0.75),
+            .color(sun, rank: 0.68), .color(haze, rank: 0.6), .color(sky, rank: 0.58),
+            StartRelief.Track(layer: paper, path: "shadowOpacity", full: Double(paper.shadowOpacity)) { $0.settled },
+        ]
     }
 }
 #endif

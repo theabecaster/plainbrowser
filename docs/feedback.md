@@ -4,6 +4,17 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **A Page Appearance pick must not change every site (owner, 2026-12-26; fixed on lane
+  site-look):** "if I set it to something, it becomes the default globally everywhere. Sometimes I
+  just want to do it in one site and leave the setting toggle as the global one." A pick on a page
+  is now that site's only, the first one too (docs/decisions.md, "Page appearance").
+
+- **Messages gets special treatment while typing an address (owner, 2026-12-22; fixed on lane
+  duo-search-messages):** a Messages button popped up beside the field (closed Duo, and both ways
+  unfolded). "I want the messages button to act naturally ... the user doesn't want to send a
+  message or review messages at that point." The button is gone on every device; the bar's own
+  does what its neighbours do, its overflow priority on the closed Duo included.
+
 - **A friend whose chat was deleted shows as "Add @x" in New Message (fixed on lane friends-from-server,
   2026-12-17; ships with the server's `GET /v1/friends` deployed first):** all four parts below are
   fixed there: friends come from the server's friendships; each delete keeps its id per chat; a
@@ -1004,6 +1015,20 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   visit, so the next show asks (otherwise a cover put back by hand would open for anyone who taps
   it).
 
+- **Plain in Spanish (owner, 2026-12-09 and 2026-12-10):** "Spanish only first, with full
+  string-catalog plumbing; more languages later." On branch `spanish`, not merged. Owner,
+  2026-12-10: the 40 most visible strings approved as sent; neutral Latin American Spanish with
+  "tú"; Reading List is "Lista de lectura" (not Apple's "Lecturas"); Friends "amigos", Friend
+  Requests "Solicitudes de amistad"; Passport stays "Passport", a product name. Lead, 2026-12-10,
+  until the owner says otherwise: Browse for Me "Navega por mí", Leave Private "Salir de
+  privada", Spain gets the Latin American wording ("Configuración"). Owner, 2026-12-10: the
+  tagline is "La web, *sin más*."; the privacy policy and terms get a Spanish courtesy
+  translation with a line that the English version governs. Owner, 2026-12-10, after reading
+  the drafts: "looks good, i read the spanish"; the approved text's sha256 is recorded in
+  server/internal/web/legal-es.sha256, and any later change to its wording is a new approval
+  (show him only the changed Spanish sentences, beside their English). Lead, 2026-12-10: app
+  icon names translated (Amanecer, Noche, Coral, Papel);
+  the English the owner approved stays as it was. Glossary: docs/localization.md.
 - **The bottom bar stutters while scrolling, on a regular iPhone (owner, 2026-12-09, a TestFlight
   tester's video beside Basement Browser):** "it is sort of the handling of the conversion of the
   bar as we scroll." Fixed on branch `bar-scroll-stutter`, for the next TestFlight once merged.
@@ -1317,21 +1342,21 @@ Feedback from testing the app, newest first. Each item stays here until it ships
     forced write (round 11, finding 2). Fix: tell a missing key from a failed read, publish only
     with a saved key, and leave `snapshotInputs` unset otherwise.
 
-- **Database write failures: four areas still at dev's behavior (2026-12-08):** the core of
-  `write-errors` (the `WriteFailures` log point, Storage and Messages retries, acknowledging only
-  what is committed) is in TestFlight 2612082138 (dev f1b709b3); the work on the areas below is
-  on branch `write-errors-deferred`, not merged. Seven review rounds on `write-errors` did not
-  converge on four areas, which stay as on dev and only log a failed write:
-  (1) trust holds and trust choices (a failed pin write keeps the pin in memory, as on dev; a hold
-  or an Accept or verified code whose write fails is not retried and may not reach the account's
-  other phones); (2) the profile announcement (a rename or photo whose queueing fails waits for
-  the next message or photo check; round 7 found a photo upload clearing another conversation's
-  failed announcement); (3) drafts (a failed draft write is lost; round 7 found a retried draft
-  overwriting a stored notification reply); (4) receipts (a failed receipt flush drops those
-  receipts; the messages are stored). Also open from round 7: Downloads logs a failed save or
-  Clear List and goes on, so the entry or the clear is lost at the next launch. A queue row whose
-  pin write failed is still acknowledged, as on dev: making it wait needs the failed pin dropped
-  from memory, which is safe only once (1) is designed. Left open by the last review of
+- **Database write failures: three of the four areas left on 2026-12-08 are closed (2026-12-22, branch
+  `messages-write-gaps`; `write-errors-deferred` is not merged and is not needed):** what the disk
+  refuses is kept in memory and written again after 15 s, then 30 s, up to 8 min apart
+  (`MessagesEngine+OwedWrites.swift`), and at the next connect: the announcement of a new name or
+  photo, noted in the session file so it outlives the run where that file could be saved; drafts, never over a newer draft, a
+  send, a delete or a notification reply; receipts, never `read` ones once Read Receipts was turned
+  off. The same account signing in again carries drafts and receipts. Trust holds
+  followed the same day; a refused Accept or check now says it failed (branch `messages-trust-serial`,
+  decisions.md "Messages: one path for a friend's key"). Still open: Drafts and receipts are lost if Plain ends before the disk takes
+  them, and receipts being written when the session is replaced are lost if that write fails; `resendProfile` and `resendAccountData` (a friend's new
+  device) still only log a mark that fails; a snapshot key the Keychain cannot read leaves the old
+  trust snapshot in place (`writeTrustSnapshot`, `messages.snapshotKey`). A background refresh that iOS cancels no
+  longer deletes the extensions' trust snapshot (same branch).
+  Also open from round 7: Downloads logs a failed save or
+  Clear List and goes on, so the entry or the clear is lost at the next launch. Left open by the last review of
   `write-errors-core` (round 3): a downloaded attachment whose install write fails three times
   is deleted and may then fall past its expiry (dev deletes it at the first failure); and a
   history flush asked for again while a failed `history_out` delete waits can upload the same

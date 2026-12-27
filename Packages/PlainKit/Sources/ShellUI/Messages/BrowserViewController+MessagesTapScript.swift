@@ -419,17 +419,17 @@ extension BrowserViewController {
 
     /// The tap as the control sends it: the button's own action, the system bar item's own.
     private func debugTapMessagesButton() {
-        if usesVerticalBar {
-            barItems[.messages]?.primaryAction?.performWithSender(nil, target: nil)
-        } else {
-            buttonBar.button(.messages).sendActions(for: .primaryActionTriggered)
-        }
+        debugMessagesButton.sendActions(for: .primaryActionTriggered)
+    }
+
+    /// The bar's button on screen: the vertical bar's, or Plain's own bar's.
+    private var debugMessagesButton: UIButton {
+        (usesVerticalBar ? barItems[.messages]?.customView as? UIButton : nil) ?? buttonBar.button(.messages)
     }
 
     /// What the button shows.
     private var debugMessagesButtonSelected: Bool {
-        if usesVerticalBar, let item = barItems[.messages] { return item.isSelected }
-        return buttonBar.button(.messages).accessibilityTraits.contains(.selected)
+        debugMessagesButton.accessibilityTraits.contains(.selected)
     }
 
     /// What is on screen: Messages' view where it belongs, whole, at rest and taking touches.

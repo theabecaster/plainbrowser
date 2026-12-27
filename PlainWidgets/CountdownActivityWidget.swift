@@ -256,7 +256,7 @@ struct CountdownTitle: View {
         guard let record else { return String(localized: "Countdown") }
         if intro, let sender = record.sender {
             let first = sender.split(separator: " ").first.map(String.init) ?? sender
-            return String(localized: "\(first) started a countdown", comment: "Card headline, first time only. es: <nombre> inició una cuenta atrás")
+            return String(localized: "\(first) started a countdown", comment: "Card headline, first time only")
         }
         guard let face = record.face else {
             return record.isMine ? String(localized: "Your countdown") : String(localized: "Countdown")
@@ -285,7 +285,7 @@ struct CountdownTitle: View {
     /// On one's own countdown, who is in; nothing while nobody is.
     private var going: String? {
         guard let record, record.face != nil, record.isMine, !record.goingNames.isEmpty else { return nil }
-        return record.goingNames.joined(separator: ", ") + " " + String(localized: "in")
+        return String(localized: "\(record.goingNames.joined(separator: ", ")) in", comment: "The names of the people coming")
     }
 }
 
@@ -335,7 +335,7 @@ struct CountdownTime: View {
             } else if style == .lock {
                 // Sized by a hidden template of the widest time it can show now ("0:00:00" from an
                 // hour, "00:00" below), monospaced, so the timer text never takes more.
-                Text(end.timeIntervalSince(now) >= 3600 ? "0:00:00" : "00:00")
+                Text(verbatim: end.timeIntervalSince(now) >= 3600 ? "0:00:00" : "00:00")
                     .hidden()
                     .overlay(alignment: .trailing) {
                         Text(timerInterval: now...end, countsDown: true).foregroundStyle(ink)
@@ -602,9 +602,9 @@ struct CountdownCardAnswer {
     let title: String
 
     static let all = [
-        CountdownCardAnswer(wire: "in", emoji: "👍", title: String(localized: "I'm in", comment: "Countdown answer button. es: Voy")),
-        CountdownCardAnswer(wire: "late", emoji: "⏳", title: String(localized: "Late", comment: "Countdown answer button. es: Tarde")),
-        CountdownCardAnswer(wire: "out", emoji: "👎", title: String(localized: "Can't", comment: "Countdown answer button. es: No puedo")),
+        CountdownCardAnswer(wire: "in", emoji: "👍", title: String(localized: "I'm in", comment: "Countdown answer button")),
+        CountdownCardAnswer(wire: "late", emoji: "⏳", title: String(localized: "Late", comment: "Countdown answer button")),
+        CountdownCardAnswer(wire: "out", emoji: "👎", title: String(localized: "Can't", comment: "Countdown answer button")),
     ]
 }
 

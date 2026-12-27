@@ -84,7 +84,7 @@ final class IPadCaptureTests: XCTestCase {
             settings.tap()
             pause(1.5)
             shot("06-settings")
-            app.buttons["Done"].firstMatch.tap()
+            app.buttons[L("Done")].firstMatch.tap()
             pause(1)
         } else {
             dismiss(app)

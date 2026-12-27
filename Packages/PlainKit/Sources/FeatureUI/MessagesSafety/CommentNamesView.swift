@@ -54,6 +54,7 @@ public struct CommentNamesView: View {
                     }
                     .paperRows()
                 }
+                .paperListSpacing()
                 // The row leaves on the content spring; under Reduce Motion it goes inside a
                 // crossfade (below).
                 .animation(reduceMotion ? nil : Motion.content, value: model.rows)
@@ -74,7 +75,7 @@ public struct CommentNamesView: View {
 
 /// The system spinner, once the wait has lasted `commentNamesSpinnerDelay`: a quick answer
 /// shows nothing.
-private struct DelayedSpinner: View {
+struct DelayedSpinner: View {
     @State private var shows = false
 
     var body: some View {

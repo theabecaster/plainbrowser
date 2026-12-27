@@ -74,10 +74,14 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// The page whose edge color the ground shows, watched for a change of it (`+VerticalBar`).
     var verticalBarPageColor: NSKeyValueObservation?
     weak var verticalBarPage: WKWebView?
+    /// The system's vertical bar itself, for its style in private (`updateVerticalBarStyle`).
+    weak var verticalBarContainer: UIView?
     /// The bottom-edge strip a hidden bar leaves behind (the home-indicator zone over the focused
     /// pane): a tap there brings the bar back. It takes touches only while the bar is hidden.
-    private let revealEdge = UIView()
+    let revealEdge = UIView()
     var barItems: [PageButton: UIBarButtonItem] = [:]
+    /// The system bar's buttons as the rules last had them (`applyToolbarItems`).
+    var shownBarItems: Set<PageButton> = []
     /// Every change to the bars' items goes through it: held while a press is on a bar or one of
     /// its menus shows, so the press and the menu are never taken away (`BarItemGate`).
     let barGate = BarItemGate()
@@ -105,9 +109,13 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     #endif
     /// Messages on this window: its full-screen surface and the post tabs' ways back (`Messages/`).
     let messagesUI = MessagesShellState()
+    /// The card for a message that arrives while Plain is in front (`Messages/+InAppNotices`).
+    let inAppNoticeUI = InAppNoticeUIState()
     let summaryUI = SummaryUIState()
     /// Listen to Page in this window: the tab it reads and the pill's menu (`+Listen`).
     let listenUI = ListenUIState()
+    /// Frameless mode in this window (`+Frameless`).
+    let framelessUI = FramelessUIState()
     /// Site Comments in this window: the app's hooks, drafts and the open sheet (`SiteComments/`).
     let siteCommentsUI = SiteCommentsUIState()
     /// The pill's package glyph on a carrier's tracking page (`+PagePackage`).
@@ -120,6 +128,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     let launchUI = LaunchUIState()
     /// The private lock's shield over this window (`BrowserViewController+PrivateLock`).
     let privateLockUI = PrivateLockUIState()
+    let modeFillUI = ModeFillUIState()
     /// What the focused address bar offers before typing, and whether it edits the page's
     /// address (`+AddressFocus`).
     let focusUI = AddressFocusState()
@@ -139,6 +148,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// they are (`+System`), using the side-pane ticket captured when the command arrived.
     var showTabsAwaitingSession = false
     var showTabsTicket: IntentGate.Ticket?
+    /// What commands from outside do once nothing covers the browser, in order (`+System`).
+    var waitingForClearScreen: [() -> Void] = []
     /// docs/state-rules.md for the state last applied (`updateButtons`), for hot paths such as
     /// pull to refresh that must not walk the tab list on every scroll callback.
     var rules = ControlRules(ChromeState())
@@ -219,7 +230,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// Where a running Reduce Motion crossfade takes the bar.
     private var crossfadeTarget: CGFloat?
     /// The bar is on its way to a rest (a snap, or its Reduce Motion crossfade).
-    var isChromeSnapping: Bool { snap.isRunning || crossfadeTarget != nil }
+    var isChromeSnapping: Bool { barHeading != nil || crossfadeTarget != nil }
+    /// Where the bar is springing to, on its own spring or along with frameless's paper.
+    private var barHeading: CGFloat? { framelessUI.barTarget ?? (snap.isRunning ? snap.target : nil) }
     private var pullTracker = PullToRefreshTracker()
     /// The pull's haptics are readied for this pull (once, past half the threshold).
     private var pullHapticPrepared = false
@@ -256,8 +269,12 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
     override public func loadView() {
         let root = BrowserRootView()
-        // Before a touch is hit-tested: the taught swipe up gives the page back (`SwitcherHint`).
-        root.touchLanding = { [weak self] in self?.switcherHint.touchLanding() }
+        // Before a touch is hit-tested: the taught swipe up gives the page back (`SwitcherHint`), and the
+        // address is where it rests.
+        root.touchLanding = { [weak self] in
+            self?.switcherHint.touchLanding()
+            self?.stopFramelessDip()
+        }
         view = root
     }
 
@@ -266,7 +283,12 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         Paper.apply(to: view)
         view.tintColor = Palette.accent
         // The switcher shows the status items whatever the bar behind it is doing.
-        tabsUI.onGalleryChange = { [weak self] in self?.reconcileStatusItems() }
+        tabsUI.onGalleryChange = { [weak self] in
+            guard let self else { return }
+            reconcileStatusItems()
+            // The pane under the clock is put away, or back (`isSidePanePutAway`).
+            if sidePaneUI.holdsStatusItems { setNeedsStatusBarAppearanceUpdate() }
+        }
         startPrivateLock()
         installAutoFill()
         defer { updateStartScreen() }
@@ -277,6 +299,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             view.addSubview(subview)
         }
         tabsUI.toast.placementChanged = { [weak self] in self?.placeLowToast() }
+        tabsUI.toast.didLeave = { [weak self] in self?.showPendingToast() }
         // A pane control acting on VoiceOver's own activation (no touch): as focus moving in.
         NotificationCenter.default.addObserver(
             self, selector: #selector(paneControlActivatesWithoutTouch(_:)), name: .plainActivatesWithoutTouch, object: nil
@@ -320,7 +343,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         pill.onMic = { [weak self] in self?.toggleDictation() }
         pill.onEscape = { [weak self] in self?.dismissSearchSheet(.escape) }
         installInlineCompletion()
-        pill.onDisplay = { [weak self] url, lead, isPrivate in self?.duo.top.band.display(url: url, lead: lead, isPrivate: isPrivate) }
+        pill.onDisplay = { [weak self] url, lead, isPrivate in self?.duo.top.band.describe(url: url, lead: lead, isPrivate: isPrivate) }
+        pill.onHostLayout = { [weak self] in self.map { $0.duo.top.band.show($0.pill.hostDrawing, offset: $0.pill.hostTextOffset) } }
         pill.searchQuery = { [weak self] url in self?.data.searchEngine.query(inResults: url) }
         pill.onLongPress = { [weak self] in
             guard let self else { return }
@@ -355,12 +379,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         }
         sheet.onBrowse = { [weak self] query in self?.browseForMe(query) }
         sheet.onDismiss = { [weak self] how in self?.dismissSearchSheet(how) }
+        sheet.isStillToCome = { [weak self] in self?.sheetIsStillToCome ?? false }
+        pill.isStillToOpen = { [weak self] in self?.sheetIsStillToCome ?? false }
         sheet.onPan = { [weak self] pan in self?.searchSheetPanned(pan) }
-        sheet.onMessages = { [weak self] in
-            guard let self else { return }
-            self.dismissSearchSheet(.messages)
-            self.messagesEntryTapped(source: "search", cause: .user)
-        }
         sheet.passesTouch = { [weak self] point in
             self?.searchSheetPassesTouchToSidePane(at: point) ?? false
         }
@@ -382,11 +403,16 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // What is open at the side is one state: the bar's Messages button and Messages'
         // full-screen surface are drawn from it whenever it changes.
         sidePaneUI.onChange = { [weak self] in self?.sideRequestDidChange() }
+        messagesUI.viewer.onCoverChange = { [weak self] in
+            self?.updateWhichMessagesShows()
+            self?.darkPagesFollowCover()
+        }
         // A mention row's tap waiting for the window takes its mark in the turn it is ready.
         messagesUI.onZoomEnd = { [weak self] in self?.noteCommentMentionReadiness() }
         installGestures()
         updateButtons()
         layOut()
+        installFrameless()
         updateBarMode()
         // The first frame is the search sheet, focused (viewIsAppearing makes it first responder),
         // or the last tab with the bar resting (`LaunchPlan`).
@@ -406,7 +432,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         observeDefaultAsk()
 
         tabsUI.swipe.browser = self
-        tabsUI.swipe.install(on: [pill, buttonBar])
+        tabsUI.swipe.install(on: [pill, buttonBar, duo.top.band])
         installGrabber()
         tabsUI.openerSwipe.install(on: view, browser: self)
         tabsUI.sidebarSwipe.install(on: view, browser: self)
@@ -427,13 +453,24 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         wireProfiles()
         wireImport()
         // Which private sites were told a feature is off ends with the private session.
-        session.privateSessionDidEnd = { [weak self] in self?.engineUI.privateAccessNotices = SystemAccessNoticeMemory() }
+        session.privateSessionDidEnd = { [weak self] in
+            self?.engineUI.privateAccessNotices = SystemAccessNoticeMemory()
+        }
         session.summaries.onAvailabilityChange = { [weak self] in self?.summaryAvailabilityChanged() }
         wireListen()
         session.pool.onTranslationFailed = { [weak self] tab in
             guard let self, tab === self.currentTab else { return }
             // The user waited for the translation: the warning, with its toast (haptics plan, §4.2).
-            self.showToastWhenFree { [weak self] in self?.tabsUI.toast.show("This page couldn't be translated", haptic: .failed) }
+            self.showToastWhenFree(isFailure: true) { [weak self] in self?.tabsUI.toast.show(String(localized: "Couldn't translate this page"), haptic: .failed) }
+        }
+        session.pool.onFieldFocus = { [weak self] tab, focused in
+            if let self, tab === currentTab { framelessFieldFocus(focused) }
+        }
+        session.pool.onPageArriving = { [weak self] tab, committed in
+            if let self, tab === currentTab { framelessPageArriving(committed: committed) }
+        }
+        session.pool.onPageLost = { [weak self] tab in
+            if let self, tab === currentTab { framelessPageLost() }
         }
         session.pool.onMemoryWarning = { [weak self] in
             self?.tabsUI.previews = [:]
@@ -452,6 +489,11 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             self, selector: #selector(sidePaneSceneDidEnterBackground(_:)),
             name: UIScene.didEnterBackgroundNotification, object: nil
         )
+        // Again on the way back: the Duo may fold or unfold while Plain is away.
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(sceneWillEnterForeground(_:)),
+            name: UIScene.willEnterForegroundNotification, object: nil
+        )
         // The window's undo can bring a page back, whichever way it was asked (`browserUndoDidAct`).
         let undo = gestureUI.closeUndo
         for name in [NSNotification.Name.NSUndoManagerWillUndoChange, .NSUndoManagerWillRedoChange] {
@@ -465,10 +507,25 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         NotificationCenter.default.addObserver(
             self, selector: #selector(keyboardWillShow), name: UIResponder.keyboardWillShowNotification, object: nil
         )
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(keyboardWillHide), name: UIResponder.keyboardWillHideNotification, object: nil
+        )
         // VoiceOver and Switch Control keep the bar in reach (`ControlRules.chromeMayHide`).
         for name in [UIAccessibility.voiceOverStatusDidChangeNotification, UIAccessibility.switchControlStatusDidChangeNotification] {
             NotificationCenter.default.addObserver(self, selector: #selector(assistiveTechChanged), name: name, object: nil)
         }
+    }
+
+    /// This window's scene comes back: no finger is on it yet.
+    @objc private func sceneWillEnterForeground(_ notification: Notification) {
+        guard let scene = view.window?.windowScene, (notification.object as? UIScene) === scene else { return }
+        dropStaleTouches()
+    }
+
+    /// The window's gestures and watchers let go of touches whose end never came (`StaleTouches`).
+    /// The system's own windows (the keyboard, menus) are its to look after.
+    func dropStaleTouches() {
+        if let window = view.window { StaleTouches.drop(in: window) }
     }
 
     /// Back from the background: idle tabs move to the archive.
@@ -488,6 +545,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // Browser, the system is asked.
         defaultAskMayHaveChanged()
         refreshDefaultBrowserStatus()
+        focusUI.dictation.askAgain()
     }
 
     private func layOut() {
@@ -541,6 +599,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             ]
         }
 
+        let toast = tabsUI.toast.fit(in: lane)
+        duo.top.toastCenter = toast[0]
         NSLayoutConstraint.activate([
             rest.heightAnchor.constraint(equalToConstant: 0),
             rest.topAnchor.constraint(lessThanOrEqualTo: safe.bottomAnchor),
@@ -588,13 +648,10 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
             duo.top.pillHeight as NSLayoutConstraint,
 
-            // The toast floats just above the pill, centered on it (under a top bar: low on the
-            // page, `+TopBar`).
+            // The toast floats just above the pill (under a top bar: low on the page), in the
+            // middle of the page.
             duo.top.toastOverPill as NSLayoutConstraint,
-            tabsUI.toast.centerXAnchor.constraint(equalTo: pill.centerXAnchor),
-            tabsUI.toast.heightAnchor.constraint(greaterThanOrEqualToConstant: Metrics.tapTarget),
-            tabsUI.toast.widthAnchor.constraint(lessThanOrEqualTo: pill.widthAnchor),
-        ] + capWidth(centerX: row.centerXAnchor, width: row.widthAnchor))
+        ] + toast + capWidth(centerX: row.centerXAnchor, width: row.widthAnchor))
 
         view.addLayoutGuide(pillFrameGuide)
         NSLayoutConstraint.activate([
@@ -674,7 +731,14 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
                     self.messagesEntryTapped(source: "bar", cause: .user)
                 }
                 button.addAction(action, for: .primaryActionTriggered)
-                item = UIBarButtonItem(primaryAction: action)
+                // Plain's own button in the system's bar too, so Messages turns on the same way
+                // everywhere (`OnCircle`): a system item draws its selected look itself, a small
+                // disc behind the outline. In the overflow menu, the system's row.
+                let vertical = BarButton.forVerticalBar()
+                vertical.addAction(action, for: .primaryActionTriggered)
+                vertical.onJoiningWindow = { [weak self] in self?.updateVerticalBarStyle() }
+                item = UIBarButtonItem(customView: vertical)
+                item.menuRepresentation = action
             case .back, .forward:
                 let action = UIAction(title: kind.title, image: UIImage(systemName: kind.symbol)) { [weak self] _ in
                     kind == .back ? self?.goBack() : self?.goForward()
@@ -683,11 +747,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
                 item = UIBarButtonItem(primaryAction: action)
             }
             item.axisBehavior = .verticalPreferred
-            // Back, Forward and Tabs overflow last (docs/research/design-audit.md, Duo); Messages
-            // never, as it is the way back while Messages fills the window and the keyboard
-            // shortens the vertical bar: More goes first (design lead, 2026-12-18).
+            // Back, Forward and Tabs overflow last (docs/research/design-audit.md, Duo).
             item.visibilityPriority = kind == .more ? .standard : .high
-            if kind == .messages { item.visibilityPriority = .init(rawValue: item.visibilityPriority.rawValue + 1) }
             item.accessibilityIdentifier = kind.identifier
             item.isEnabled = false
             barItems[kind] = item
@@ -722,7 +783,11 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         barGateObserver = NotificationCenter.default.addObserver(
             forName: UIApplication.willResignActiveNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.barGate.appLeftFront() }
+            MainActor.assumeIsolated {
+                self?.barGate.appLeftFront()
+                // Its watchers wait for no touch from before, ended or not (`StaleTouches`).
+                self?.barWatchers.forEach { $0.letGo() }
+            }
         }
     }
 
@@ -732,7 +797,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// as long as that touch, no longer). One walk up the touched view's ancestors, at the touch's
     /// start only; a touch's moves cost nothing.
     private func touchIsOnABar(_ touch: UITouch) -> Bool {
-        touch.view.map { !BarItemGate.isOnPage($0) } ?? false
+        framelessWindowTouched(touch)
+        return touch.view.map { !BarItemGate.isOnPage($0) } ?? false
     }
 
     /// Whether a menu shows now: any context menu interaction in the window (the bars' and the
@@ -760,7 +826,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         let changed = vertical != usesVerticalBar || pillOnBar.isActive == pillOnEdge.isActive
         usesVerticalBar = vertical
         if changed { updateStatusBarForStart() }
-        navigationController?.setToolbarHidden(!vertical, animated: false)
+        navigationController?.setToolbarHidden(!vertical || framelessUI.isOn, animated: false)
         installBarWatchers()
         // Nothing is ever pushed; the left edge belongs to the page's swipe back.
         navigationController?.interactivePopGestureRecognizer?.isEnabled = false
@@ -780,16 +846,17 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
     /// The system's vertical bar is in use by the traits as they are now. `verticalBarEdge` keeps
     /// the system's edge while the vertical bar is disabled (a wide screen's top bar, `+TopBar`):
-    /// it is in use only where Plain leaves it on.
+    /// it is in use only where Plain leaves it on. Frameless keeps it off for a while where it is
+    /// in use, and the edge goes with it then (`FramelessUIState.verticalBarSize`).
     var wantsVerticalBar: Bool {
-        traitCollection.verticalBarEdge != .unspecified && preferredVerticalBarBehavior == .automatic
+        (traitCollection.verticalBarEdge != .unspecified || framelessUI.verticalBarSize != nil) && !wantsHorizontalBars
     }
 
     /// The bar's mode as applied differs from the traits now: the vertical bar's buttons, the
     /// glass bar and the pill's place are from another moment.
     var barModeIsStale: Bool {
         wantsVerticalBar != usesVerticalBar
-            || (navigationController.map { $0.isToolbarHidden == usesVerticalBar } ?? false)
+            || (navigationController.map { $0.isToolbarHidden != (!usesVerticalBar || framelessUI.isOn) } ?? false)
             || (buttonBar.superview == nil) != usesVerticalBar
     }
 
@@ -847,9 +914,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // The phone bar: two capsules at the bottom row's ends, the pill between them.
         buttonBar.setSplit((onTop || singleRow) && hasBar)
         buttonBar.setBare(onTop && hasBar)
+        arrangeTopBar()
         updateSingleRowPillInsets()
-        // Only the phone bar's pill is narrow enough to need its fitting rules.
-        pill.fitsNarrowRow = usesSingleRow
         buttonBar.keepsDimmedGlyphReadable = usesSingleRow
         buttonBar.setBesidePill(beside)
         if singleRow, !open {
@@ -859,7 +925,6 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             if beside, !open {
                 pillBesideBar.isActive = true
             } else {
-                pillSpansRow.constant = open && sheetUI.showsMessages ? -SearchSheet.messagesRoom : 0
                 pillSpansRow.isActive = true
             }
         }
@@ -922,6 +987,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             // Every Duo state comes from the bounds, size classes and the fold's regions here.
             updateDuoLayout()
         }
+        checkFramelessLayout()
         // The open sheet's field, before the pass that places it.
         let fieldTop = searchFieldTop
         if pillOpenTop.constant != fieldTop { pillOpenTop.constant = fieldTop }
@@ -937,7 +1003,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         updateWindowControlsInset()
         let next = ChromeGeometry(
             viewHeight: view.bounds.height, safeBottom: view.safeAreaInsets.bottom,
-            hasButtonBar: !usesVerticalBar && !usesSingleRow
+            hasButtonBar: !usesVerticalBar && !usesSingleRow,
+            framelessEdge: framelessUI.insetsEdge ? CGFloat(FixedChoices.framelessEdgeHeight) : 0
         )
         let top = duo.layout?.chromeOnTop == true
             ? makeTopGeometry(stripHeight: duo.layout?.stripHeight ?? 0) : nil
@@ -973,7 +1040,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         let bounds = view.bounds
         let onRight = (edge == .trailing) != (view.effectiveUserInterfaceLayoutDirection == .rightToLeft)
         let width = onRight ? safe.right : safe.left
-        let shown = usesVerticalBar && width > 0
+        let shown = usesVerticalBar && width > 0 && !framelessUI.isOn
         if verticalBarGround.isHidden == shown {
             verticalBarGround.isHidden = !shown
             updateVerticalBarGround()
@@ -1013,19 +1080,29 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     }
 
     /// Off where the top bar holds the buttons (`+TopBar`): the Duo's inner screen, as Safari.
+    /// Off while frameless too: hidden alone, the bar's column stays kept from the page.
     override public var preferredVerticalBarBehavior: UIVerticalBarBehavior {
-        wantsHorizontalBars ? .disabled : .automatic
+        wantsHorizontalBars || framelessUI.isOn ? .disabled : .automatic
     }
 
     /// Light over the private start screen, which is always drawn dark; otherwise the system's,
-    /// also where the side pane's paper is under the status items (`holdsStatusItems`).
+    /// also where the side pane's paper is under the status items (`holdsStatusItems`), or the
+    /// full window's Messages is.
     override public var preferredStatusBarStyle: UIStatusBarStyle {
-        tabsUI.prefersLightStatusBar && !sidePaneUI.holdsStatusItems ? .lightContent : .default
+        guard !messagesUI.holdsClock else { return .default }
+        let paneHoldsClock = sidePaneUI.holdsStatusItems && !isSidePanePutAway
+        if let style = modeFillUI.clockStyle, !paneHoldsClock, modeFillUI.ink != nil || duo.topGeometry != nil {
+            return style
+        }
+        return tabsUI.prefersLightStatusBar && !paneHoldsClock ? .lightContent : .default
     }
 
     /// Hidden while the top bar is collapsed where the status items share its row (the Duo's
     /// inner screen, `updateStatusItems`), as Safari's are.
-    override public var prefersStatusBarHidden: Bool { duo.top.statusItemsHidden }
+    /// Hidden while frameless too.
+    override public var prefersStatusBarHidden: Bool { duo.top.statusItemsHidden || framelessUI.isOn || framelessUI.clockWaits }
+
+    override public var prefersHomeIndicatorAutoHidden: Bool { framelessUI.isOn }
 
     override public var preferredStatusBarUpdateAnimation: UIStatusBarAnimation { .fade }
 
@@ -1034,6 +1111,14 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// sight keeps the keyboard, or it comes back over the next menu (a held message's).
     override public func present(_ viewController: UIViewController, animated: Bool, completion: (() -> Void)? = nil) {
         hideDarkPagesSuggestion()
+        // Private's ink is over: what comes up stands on the screen as it is.
+        dropModeCrossfades()
+        // Frameless stays under it, as the page does.
+        stopReadingFramelessHint()
+        endFramelessTip()
+        #if DEBUG
+        FramelessWatch.begin(over: self)
+        #endif
         if isEditingAddress, Self.coversTheBar(viewController) { endAddressEditing() }
         super.present(viewController, animated: animated, completion: completion)
     }
@@ -1061,6 +1146,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         hideDarkPagesSuggestion()
         removeDarkPagesFades()
         dropModeCrossfades()
+        // A new tab's start screen is not made for two sizes: its sheet comes now.
+        bringSheetNow()
         tabsUI.closeCovers.removeAll()
         // The bar is laid out again for the new size: no push for a change the resize makes.
         duo.top.pushReading = nil
@@ -1125,6 +1212,12 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         startSession()
         // After the first frame: whether the field's microphone can run here.
         prepareDictation()
+        // The options the first frame didn't show, before a finger can ask for them.
+        pill.fieldOptions.makeTheRest()
+        noteVerticalBarColumn()
+        // Not before the first frame: it starts GameController. A keyboard that was there already is
+        // seen by the claim below.
+        claimKeysWhenAKeyboardConnects()
         // The keys (and the system's undo) have a home from launch on, unless the field has them.
         claimKeyFocusIfFree()
         // `-PlainBarLog` (UI tests): Back and Forward's order as drawn, every frame.
@@ -1148,7 +1241,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         notePersonAction()
         // A collapsed bar first comes back, as Safari's does; the next tap edits. A bar already
         // springing back out takes the tap as an edit.
-        let restingProgress = snap.isRunning ? snap.target : collapse.progress
+        let restingProgress = barHeading ?? collapse.progress
         if restingProgress > 0 {
             expandChrome(animated: true)
             return
@@ -1255,6 +1348,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             return false
         }
         #endif
+        bringSheetNow()
         // Return ends dictation whatever it does, even in a field where nothing was heard.
         focusUI.dictation.stop()
         let signposter = Signposts.signposter
@@ -1358,8 +1452,12 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // empty field, until the user types.
         let isCurrentAddress = !query.isEmpty && query == pageAddress?.absoluteString
         sheet.setFavoritesAllowed(query.isEmpty || isCurrentAddress)
-        // Typed, pasted or said, a space too: the default-browser ask gives way for this opening.
-        if !query.isEmpty { endDefaultAskRow() }
+        // Typed, pasted or said, a space too: the default-browser ask gives way for this opening, and
+        // a new tab's sheet comes now.
+        if !query.isEmpty {
+            endDefaultAskRow()
+            bringSheetNow()
+        }
         // Copy sits in the field while it still shows the page's own address; an empty field
         // offers its options; a typed one, the clear button.
         updateFieldAccessory()
@@ -1540,7 +1638,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // window gives way to it first (Codex round 41: this key went round it).
         guard canOpenLocation, allowsShortcut(.openLocation) else { return }
         // A collapsed bar comes back at once: the key asked for the field, not for the bar.
-        if collapse.progress > 0 || snap.isRunning { settleCollapse(at: 0, animated: false) }
+        if collapse.progress > 0 || barHeading != nil { settleCollapse(at: 0, animated: false) }
         perform(.openLocation)
     }
 
@@ -1568,6 +1666,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // Never under a surface that covers the bar (a late launch step under Messages opened by
         // a notification or a link): the hidden field would hold the keyboard (fix-hold-keyboard).
         guard !addressBarIsCovered else { return }
+        // The field and what it searches take the mode on screen before it opens.
         // The field is the page's: under a whole-width pane the page comes forward with it.
         bringPageForwardForItsBar()
         // The user took the tab: it no longer closes for an app, and a late app answer is dropped.
@@ -1597,7 +1696,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
     /// The bar is collapsed, or on its way there.
     var isChromeCollapsed: Bool {
-        (snap.isRunning ? snap.target : collapse.progress) > 0
+        (barHeading ?? collapse.progress) > 0
     }
 
     /// Moves between the resting pill and the open search sheet: the mode changes at once (the
@@ -1610,15 +1709,22 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         if !editing {
             launchUI.isFreshSearch = false
             focusUI.intent = nil
+            focusUI.microphoneWaits = false
+            focusUI.dictation.askAgain()
             endDefaultAskRow()
         }
         guard changed || !animated else { return }
         // Editing is a mode: the bar's controls and gestures follow the rules for it, and the start
         // screen's button and shortcuts step aside for the field.
         isApplyingEditingLayout = true
+        if editing { pill.willOpen() }
         updateButtons()
         isApplyingEditingLayout = false
+        // The paper takes the start screen before its buttons step aside: they sink with the sheet.
+        // Where the paper can't have it the start screen steps back at once: its sheet waits for nothing.
+        if editing, !(animated && tabsUI.start.takeImprint()) { sheetUI.waitsForMaking = false }
         tabsUI.start.isSearchFieldActive = editing
+        tabsUI.start.isBare = editing && modeFillUI.ink != nil
         pill.setEditing(editing)
         if editing {
             settleCollapse(at: 0, animated: false)
@@ -1652,9 +1758,11 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             engineUI.typedVisitTabs.remove(tab.id)
         }
         tab.load(url)
-        pill.display(url: url)
-        pill.textField.text = url.absoluteString
+        pill.display(url: url, notSecure: false)
         if isEditingAddress { endEditing() }
+        // Once the keyboard has let go of the field: in an open one it works the new text over first,
+        // 13 ms more on a phone (docs/decisions.md, "Return, and the start screen's card").
+        pill.textField.text = url.absoluteString
     }
 
     // MARK: Buttons
@@ -1672,6 +1780,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// reader's place).
     func updatePageInsets(duringResize: Bool = false) {
         guard view.bounds.height > 0, duringResize || !duo.isResizing else { return }
+        defer { updateLostPageRoom() }
         if let top = duo.topGeometry {
             applyTopBarInsets(top)
             updateSplitGutterTop()
@@ -1679,7 +1788,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         }
         updateSplitGutterTop()
         // Back from a top bar (a fold to the outer screen): the page's top rests at the top again.
-        setPageTopStart(0, for: pageScrollView)
+        // Frameless holds it itself: the system's safe area moves as the status items and the vertical
+        // bar go, and would take the page with it.
+        setPageTopStart(framelessUI.safeTop ?? 0, leavesSafeArea: framelessUI.safeTop != nil, for: pageScrollView)
         // The reader's bottom inset was the top bar's own (`pageBottomInset`); the safe area is
         // back in its adjustment.
         engineUI.reader.webView?.scrollView.followObscuredBottom(0)
@@ -1693,6 +1804,17 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             applyEdgeToEdgePageInsets(obscuredBottom: obscured, minimumBottom: hidden, expandedBottom: expanded)
         } else {
             applyPageInsets(obscuredBottom: obscured, minimumBottom: hidden, expandedBottom: expanded)
+        }
+    }
+
+    /// What the bars and the clock leave of an error page, for the lost page's world.
+    func updateLostPageRoom() {
+        guard let state = engineUI.madePageState else { return }
+        if let top = duo.topGeometry {
+            state.setRoom(.init(top: pageObscuredTop(top), bottom: pageBottomInset))
+        } else {
+            let bottom = geometry.obscuredInset(pageBottom: panes.view.frame.maxY, rest: pageInset.rest)
+            state.setRoom(.init(top: pageStatusInset, bottom: bottom, isUnderClock: pageStatusInset > 0 && !framelessUI.isOn))
         }
     }
 
@@ -1714,10 +1836,10 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         if let tab = currentTab {
             session.pool.setInsets(for: tab, obscured: obscured, minimumViewport: minimum, maximumViewport: maximum)
             session.pool.scrollView(for: tab)?.followObscuredBottom(obscuredBottom)
-            session.pool.scrollView(for: tab)?.showStatusEdgeEffect(top > 0)
+            session.pool.scrollView(for: tab)?.showStatusEdgeEffect(showsStatusEdgeEffect)
         }
         engineUI.reader.setInsets(obscured: obscured, minimumViewport: minimum, maximumViewport: maximum)
-        engineUI.reader.webView?.scrollView.showStatusEdgeEffect(top > 0)
+        engineUI.reader.webView?.scrollView.showStatusEdgeEffect(showsStatusEdgeEffect)
     }
 
     /// Moves the page's inset to the bar's resting state, unless the page is bouncing past an
@@ -1764,6 +1886,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
     /// The rules changed (`updateButtons`): a hidden bar the state no longer allows comes back.
     func chromeRulesChanged() {
+        checkFrameless()
+        guard !framelessUI.ownsChrome else { return }
         guard collapse.rest == .hidden, !rules.chromeMayHide else { return }
         revealChrome(rules.state.usesAssistiveTech ? .accessibility : .state)
     }
@@ -1829,13 +1953,65 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     }
 
     func expandChrome(animated: Bool) {
+        if framelessUI.isOn { return pauseFrameless(.screen, animated: animated) }
         settleCollapse(at: 0, animated: animated)
+    }
+
+    /// Where the bar rests, or where it is on its way to.
+    var chromeRest: ChromeRest { collapse.rest }
+
+    /// Frameless takes the chrome over: what a drag or a load left waiting for the bar is dropped.
+    func dropPendingChromeMoves() {
+        expandOnRelease = false
+        riseFromEnd = nil
+    }
+
+    /// Frameless ended: the bar comes back whole, and the page's scroll starts fresh with it.
+    func bringBarBackFromFrameless(animated: Bool) {
+        settleCollapse(at: ChromeRest.expanded.progress, animated: animated)
+    }
+
+    /// Another kind of bar came with the window's new size, under frameless: it is there at once.
+    func placeNewBarForFrameless(at rest: ChromeRest) {
+        settleCollapse(at: rest.progress, animated: false)
+        applyCollapse(collapseProgress)
+    }
+
+    /// Frameless begins with a bottom bar still out: the bar sinks away as it does for reading. A top
+    /// bar goes as one piece (`applyTopBand`).
+    func hideBarForFrameless() {
+        if !chromeOnTop { hideChrome("frameless") }
+    }
+
+    /// The page rests within its scroll range, so an inset may change without cutting a bounce short.
+    var isPageWithinItsRange: Bool {
+        guard let scrollView = pageScrollView else { return true }
+        let range = scrollRange(scrollView)
+        let offset = scrollView.contentOffset.y
+        return offset >= range.top - 0.5 && offset <= max(range.top, range.bottom) + 0.5
+    }
+
+    /// The edge brings a hidden bar back only while the bar rests hidden; frameless has a way back
+    /// of its own.
+    func updateRevealEdge() {
+        revealEdge.isUserInteractionEnabled = collapse.rest == .hidden && !isChromeSnapping && !framelessUI.ownsChrome
     }
 
     /// Brings a collapsed or hidden bar back whole, and says why (signpost). A bar already
     /// expanded, or on its way there, is left alone.
     func revealChrome(_ reason: ChromeRevealReason) {
-        let resting = snap.isRunning ? snap.target : crossfadeTarget ?? collapse.progress
+        if framelessUI.isOn {
+            // Find has a bar of its own, a question says itself what it needs (`presentPrompt`), and whose
+            // keyboard it is and what a tab needs the rules know.
+            switch reason {
+            case .find, .alert, .keyboard, .newTab: return
+            case .accessibility: return endFrameless(.accessibility)
+            default: return pauseFrameless(.screen)
+            }
+        }
+        if reason == .alert { completeFramelessReturn() }
+        cancelFramelessPush()
+        let resting = barHeading ?? crossfadeTarget ?? collapse.progress
         guard resting > 0 else { return }
         Signposts.signposter.emitEvent(Signposts.toolbarReveal, "\(reason.rawValue, privacy: .public)")
         expandChrome(animated: true)
@@ -1843,7 +2019,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
     /// Lets the pill sink away while the user reads.
     private func hideChrome(_ reason: String) {
-        let resting = snap.isRunning ? snap.target : crossfadeTarget ?? collapse.progress
+        let resting = barHeading ?? crossfadeTarget ?? collapse.progress
         guard resting < ChromeRest.hidden.progress else { return }
         Signposts.signposter.emitEvent(Signposts.toolbarHide, "\(reason, privacy: .public)")
         settleCollapse(at: ChromeRest.hidden.progress, animated: true)
@@ -1853,10 +2029,28 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         revealChrome(.edgeTap)
     }
 
-    @objc private func keyboardWillShow() {
+    @objc private func keyboardWillShow(_ notification: Notification) {
+        startHeldSheet()
         hideDarkPagesSuggestion()
-        guard !isEditingAddress else { return }
+        guard !isEditingAddress, !keysAreInAnotherWindow else { return }
+        // The keys of a sheet over the page are not the page's: a field of its own says so itself.
+        if isUnderPresentation {
+            return revealChrome(.keyboard)
+        }
+        // Nor are Find's. A page that merely has the keys of a keyboard on a desk announces one of no height, or
+        // of its bar of shortcuts: its fields say for themselves when they take them (`onFieldFocus`).
+        let keyboard = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect
+        if (keyboard?.height ?? 0) >= CGFloat(FixedChoices.framelessKeyboardLeast), !(framelessUI.isOn && isFinding) { framelessKeyboard(isUp: true) }
         revealChrome(.keyboard)
+    }
+
+    @objc private func keyboardWillHide() { framelessKeyboard(isUp: false, leftField: !keysAreInAnotherWindow && !isUnderPresentation) }
+
+    /// The keyboard's notices go to every window: this one is for a field in another of Plain's.
+    private var keysAreInAnotherWindow: Bool {
+        guard let scene = view.window?.windowScene, let holder = KeyFocusProbe.current() else { return false }
+        let window = (holder as? UIView)?.window ?? (holder as? UIViewController)?.viewIfLoaded?.window
+        return window?.windowScene.map { $0 !== scene } ?? false
     }
 
     @objc private func assistiveTechChanged() {
@@ -1890,7 +2084,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// A hidden bar the top bar now holds (a fold to the inner screen while reading) rests at the
     /// slim band instead: under a top bar nothing hides.
     func settleHiddenChromeForTopBar() {
-        guard chromeOnTop, collapse.rest == .hidden || (snap.isRunning && snap.target > ChromeRest.pill.progress) else { return }
+        guard chromeOnTop, collapse.rest == .hidden || (barHeading ?? 0) > ChromeRest.pill.progress else { return }
         settleCollapse(at: ChromeRest.pill.progress, animated: false)
     }
 
@@ -1900,9 +2094,18 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         scrollView.contentSize.height - scrollView.bounds.height
     }
 
+    /// The page rests at its top or its end, where the whole bar is.
+    var isPageAtAnEnd: Bool {
+        guard let scrollView = pageScrollView else { return true }
+        let offset = scrollView.contentOffset.y
+        return offset <= scrollRange(scrollView).top || offset >= pageEnd(scrollView)
+    }
+
     /// A new page brings the bar back. A finger on the page keeps the bar until it lifts, and then
     /// the snap expands it.
     func expandForNewPage() {
+        // Frameless stays through every load.
+        guard !framelessUI.isOn else { return }
         if pageScrollView?.isDragging == true {
             expandOnRelease = true
         } else {
@@ -1915,9 +2118,13 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// (progress per second, from the release) is given. When the bar rests, the page's inset
     /// follows.
     private func settleCollapse(at target: CGFloat, animated: Bool, velocity: CGFloat? = nil) {
+        // Whatever moves the bar takes it from a finger that pushes it.
+        cancelFramelessPush(returnsBar: false)
         // A crossfade already on its way there finishes on its own.
         if let crossfadeTarget, crossfadeTarget == target, animated { return }
-        guard snap.isRunning || crossfadeTarget != nil || collapse.progress != target else {
+        // So does the way there with frameless's paper; any other move takes the bar from it.
+        if let framelessTarget = framelessUI.barTarget, framelessTarget == target, animated { return }
+        guard barHeading != nil || crossfadeTarget != nil || collapse.progress != target else {
             // Already there (the finger left the bar at an end): it rests now.
             snapEnded(at: target)
             // Under Reduce Motion the top band's strip follows the bar's rest, which just changed
@@ -1925,19 +2132,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             if chromeOnTop, Motion.prefersCrossfade { applyCollapse(collapse.progress) }
             return
         }
-        let signposter = Signposts.signposter
-        if collapseInterval == nil { collapseInterval = signposter.beginInterval(Signposts.toolbarCollapse) }
-        if snapInterval == nil { snapInterval = signposter.beginInterval(Signposts.toolbarSnap) }
-        // A rest that waited for a bounce is stale now that the bar moves again. A bar coming back
-        // takes its inset now, so a fixed page footer rises with it, in one motion; a bar going
-        // away keeps the inset until it rests (`snapEnded`).
-        let rest = ChromeRest(progress: target)
-        pageInset.barHeading(to: rest)
-        applyPendingInset()
-        cancelCrossfade()
-        collapse.head(to: rest)
-        // The edge takes taps only while the bar rests hidden.
-        revealEdge.isUserInteractionEnabled = false
+        framelessUI.letBarGo()
+        headBar(to: target)
         if animated, Motion.prefersCrossfade {
             // Reduce Motion: the bar crossfades to its place instead of sliding.
             snap.jump(to: target)
@@ -1978,6 +2174,45 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         })
     }
 
+    /// The bar is on its way to `target`: what follows from that before it moves.
+    private func headBar(to target: CGFloat) {
+        let signposter = Signposts.signposter
+        if collapseInterval == nil { collapseInterval = signposter.beginInterval(Signposts.toolbarCollapse) }
+        if snapInterval == nil { snapInterval = signposter.beginInterval(Signposts.toolbarSnap) }
+        // A rest that waited for a bounce is stale now that the bar moves again. A bar coming back
+        // takes its inset now, so a fixed page footer rises with it, in one motion; a bar going
+        // away keeps the inset until it rests (`snapEnded`).
+        let rest = ChromeRest(progress: target)
+        pageInset.barHeading(to: rest)
+        applyPendingInset()
+        cancelCrossfade()
+        collapse.head(to: rest)
+        if rest != .expanded { endFramelessTip() }
+        // The edge takes taps only while the bar rests hidden.
+        revealEdge.isUserInteractionEnabled = false
+    }
+
+    /// Frameless moves the bar on its own progress, with its paper, and not on the bar's spring: the bar
+    /// is let go for that, and the caller gets where it stands.
+    func takeBarForFrameless(to target: CGFloat) -> CGFloat {
+        headBar(to: target)
+        snap.stop()
+        return collapse.progress
+    }
+
+    func placeBarForFrameless(at progress: CGFloat) {
+        collapse.place(at: progress)
+        applyCollapse(progress)
+    }
+
+    /// The bar goes back to where the finger took it, on its own spring.
+    func returnBarFromPush(to rest: ChromeRest) { settleCollapse(at: rest.progress, animated: true) }
+
+    func barLandedForFrameless(at target: CGFloat) {
+        snap.jump(to: target)
+        snapEnded(at: target)
+    }
+
     /// Forgets a running Reduce Motion crossfade, so its completion no longer ends the snap.
     private func cancelCrossfade() {
         crossfades += 1
@@ -1997,15 +2232,18 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         }
         let rest = ChromeRest(progress: target)
         collapse.settle(at: target)
-        revealEdge.isUserInteractionEnabled = rest == .hidden
+        updateRevealEdge()
         pageInset.barRested(rest)
         applyPendingInset()
+        framelessMayHaveSettled()
     }
 
     // MARK: UIScrollViewDelegate
 
     public func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         guard scrollView === pageScrollView else { return }
+        // A second finger that moves the page has the bar.
+        cancelFramelessPush()
         // The reader has moved on: the taught swipe up's moment has passed.
         switcherHint.momentPassed("scrolled")
         // The page is moving under the launch picture: the live page takes over now.
@@ -2019,8 +2257,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // A drag during a snap between expanded and the pill takes the bar from where it is on
         // screen, with no jump. Hiding and coming back are not the finger's: they finish, and the
         // drag can still turn them around (`ChromeCollapse.scrolled`).
-        let runningTarget = snap.isRunning ? snap.target : crossfadeTarget
-        if let runningTarget, runningTarget <= 1, collapse.progress <= 1 {
+        let runningTarget = barHeading ?? crossfadeTarget
+        if !framelessUI.ownsChrome, let runningTarget, runningTarget <= 1, collapse.progress <= 1 {
             cancelCrossfade()
             // A reveal's inset still waiting for a bounce is the finger's call now.
             pageInset.barMoved()
@@ -2107,6 +2345,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // Two fingers are a zoom (or the pinch to summarize, whose bounce below the smallest zoom
         // moves the page down): never a pull, so the refresh arrow stays away.
         if tracking { trackPull(scrollView.isZooming || scrollView.isZoomBouncing ? 0 : top - offset) }
+        if framelessUI.ownsChrome { return framelessPageScrolledUnderIt() }
+        // Pushed by a finger, the bar and its strip are that finger's.
+        guard !framelessUI.isPushed else { return }
         // Only the user's scrolling moves the bar: a page's own scroll, a zoom or the rise at the
         // end (`applyPendingInset`) leave it alone.
         guard tracking || scrollView.isDecelerating else { return }
@@ -2120,7 +2361,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         let velocity = tracking && isHidden ? -scrollView.panGestureRecognizer.velocity(in: scrollView).y / 1000 : 0
         let change = collapse.scrolled(
             to: offset, top: top, bottom: bottom, pageEnd: pageEnd(scrollView),
-            tracking: tracking, snapping: snap.isRunning || crossfadeTarget != nil, velocity: velocity,
+            tracking: tracking, snapping: isChromeSnapping, velocity: velocity,
             canHide: !isHidden && mayHide
         )
         // Under a top bar a move up mid-page brings the tabs back with the address: the strip's
@@ -2139,6 +2380,10 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             hideChrome(tracking ? "reading" : "coast")
         case .reveal:
             revealChrome(offset <= top ? .pageTop : offset >= pageEnd(scrollView) ? .pageEnd : .scrollUp)
+        }
+        if offset != last?.offsetY {
+            framelessPageScrolled()
+            framelessTipScrolled()
         }
     }
 
@@ -2228,7 +2473,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // The strip under the finger (`followUpwardDrag`) goes on with the bar's rest.
         var expanding = true
         defer { endFingerStrip(expanding: expanding) }
-        guard !isEditingAddress else { return }
+        guard !isEditingAddress, !framelessUI.ownsChrome else { return }
         // Under a top bar an upward flick brings the tabs back with the address, however short
         // the drag before it.
         if duo.topGeometry != nil, -velocity.y > ChromeCollapse.clearVelocity,
@@ -2238,16 +2483,16 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // The snap starts as the finger lifts, toward the release velocity when it is clear, and
         // runs alongside the page's deceleration instead of waiting for it to end.
         // A reveal under way (a move up brought the bar back mid-drag) finishes as it is.
-        let runningTarget = snap.isRunning ? snap.target : crossfadeTarget
+        let runningTarget = barHeading ?? crossfadeTarget
         if runningTarget == 0, collapse.rest == .expanded { return }
         let (top, bottom) = scrollRange(scrollView)
         let offset = scrollView.contentOffset.y
         let collapsible = bottom - top > collapse.distance * 2
         let rest: ChromeRest
-        if !collapsible || offset <= top || expandOnRelease {
+        let coastEnd = targetContentOffset.pointee.y
+        if !collapsible || expandOnRelease || ChromeCollapse.staysAtTop(offset: offset, top: top, coastEnd: coastEnd) {
             rest = .expanded
         } else {
-            let coastEnd = targetContentOffset.pointee.y
             let nearEnd = pageEnd(scrollView) - collapse.distance
             rest = collapse.settleTarget(
                 velocity: velocity.y, coast: coastEnd - offset,
@@ -2288,13 +2533,14 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     }
 
     public func scrollViewDidScrollToTop(_ scrollView: UIScrollView) {
-        guard scrollView === pageScrollView else { return }
+        guard scrollView === pageScrollView, !framelessUI.ownsChrome else { return }
         expandChrome(animated: true)
     }
 
     /// A status bar tap while the bar is hidden brings the bar back and keeps the reader's place;
     /// the next tap scrolls to the top (as in DuckDuckGo and Brave).
     public func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool {
+        guard !framelessUI.ownsChrome else { return true }
         // Under a top bar the bar comes back as the page scrolls up, so its top arrives under the
         // whole bar (the strip comes in with it), never under the slim band with a gap above it.
         if scrollView === pageScrollView, chromeOnTop, collapse.rest != .expanded {
@@ -2370,7 +2616,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
     /// Whether something the user chose covers the page while its bar is there: the side pane
     /// with the whole width (a chat filling the window under the top bar), or Messages filling
-    /// the window beside the Duo's vertical bar.
+    /// the window beside the Duo's vertical bar. There the bar's buttons rest, but a menu of
+    /// theirs that was open when Messages came up can still pick a page.
     var pageIsCoveredForItsBar: Bool {
         let wholePane = sidePaneUI.isRequested && (sidePaneUI.takesOver || sidePaneUI.widthChoice.takesOver)
         return wholePane || (isMessagesSurfaceOpen && currentRules().state.usesVerticalBar)
@@ -2378,7 +2625,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
     /// The bar belongs to the page behind what covers it: a control that acts on the page brings
     /// it forward first (the chat steps back beside it, or Messages goes down), then acts, so no
-    /// control acts on something the user can't see (design lead, 2026-12-18, pending the owner;
+    /// control acts on something the user can't see (design lead, 2026-12-18;
     /// docs/state-rules.md, "A page covered by Messages").
     func bringPageForwardForItsBar() {
         guard pageIsCoveredForItsBar else { return }
@@ -2484,7 +2731,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             if presentedViewController !== pageSheet { endPageSheetShow() }
             return
         }
-        let controller = PageSheetController { [weak self] in
+        let isPrivate = currentTab?.isPrivate == true
+        let controller = PageSheetController(isPrivate: isPrivate) { [weak self] in
             self?.pageSheetModel(marks: self?.lastPageMarks) ?? PageSheetModel()
         }
         controller.onEditAddress = { [weak self, weak controller] in
@@ -2508,7 +2756,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
                 popover.permittedArrowDirections = [.up, .down]
                 // Arrow and card as one paper surface (PaperPopoverBackground), not a glass arrow
                 // and rim around a paper card.
-                popover.popoverBackgroundViewClass = PaperPopoverBackground.self
+                popover.popoverBackgroundViewClass = isPrivate ? CoalPopoverBackground.self : PaperPopoverBackground.self
                 popover.delegate = controller
                 controller.fit(popover.adaptiveSheetPresentationController)
             }
@@ -2587,24 +2835,24 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // The address row: Back, Forward, the host, Copy Link, Reload or Stop.
         var back: UIAction?
         if rules.back.isVisible {
-            let action = UIAction(title: "Back", image: UIImage(systemName: "chevron.backward")) { [weak self] _ in self?.goBack() }
+            let action = UIAction(title: String(localized: "Back"), image: UIImage(systemName: "chevron.backward")) { [weak self] _ in self?.goBack() }
             if !rules.back.isEnabled { action.attributes = .disabled }
             action.accessibilityIdentifier = "pageSheet.back"
             back = action
         }
         var forward: UIAction?
         if rules.forward.isVisible {
-            let action = UIAction(title: "Forward", image: UIImage(systemName: "chevron.forward")) { [weak self] _ in self?.goForward() }
+            let action = UIAction(title: String(localized: "Forward"), image: UIImage(systemName: "chevron.forward")) { [weak self] _ in self?.goForward() }
             if !rules.forward.isEnabled { action.attributes = .disabled }
             action.accessibilityIdentifier = "pageSheet.forward"
             forward = action
         }
-        let copy = UIAction(title: "Copy Link", image: UIImage(systemName: "link")) { [weak self] _ in self?.copyPageAddress() }
+        let copy = UIAction(title: String(localized: "Copy Link"), image: UIImage(systemName: "link")) { [weak self] _ in self?.copyPageAddress() }
         copy.accessibilityIdentifier = "menu.copyLink"
         var reload: UIAction?
         switch rules.reload {
         case .reload:
-            let action = UIAction(title: "Reload", image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in
+            let action = UIAction(title: String(localized: "Reload"), image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in
                 Signposts.signposter.emitEvent(Signposts.reload)
                 self?.reloadPage()
             }
@@ -2612,7 +2860,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             reload = action
         case .stop:
             // Not an X: in a sheet's top corner an X reads as "close the sheet" (clarity audit 8).
-            let action = UIAction(title: "Stop", image: UIImage(systemName: "stop.circle")) { [weak tab] _ in
+            let action = UIAction(title: String(localized: "Stop"), image: UIImage(systemName: "stop.circle")) { [weak tab] _ in
                 Signposts.signposter.emitEvent(Signposts.reload, "stop")
                 tab?.stopLoading()
             }
@@ -2630,7 +2878,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // Tiles: the page actions people reach for most, at most four, Share always last.
         var tiles: [UIAction] = []
         if rules.findOnPage {
-            let find = UIAction(title: "Find on Page", image: UIImage(systemName: "doc.text.magnifyingglass")) { [weak self] _ in
+            let find = UIAction(title: String(localized: "Find on Page"), image: UIImage(systemName: "doc.text.magnifyingglass")) { [weak self] _ in
                 self?.findOnPage(cause: .user)
             }
             find.accessibilityIdentifier = "menu.find"
@@ -2639,7 +2887,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         tiles += readerMenuItems(rules.reader).compactMap { $0 as? UIAction }
         tiles += summarizeMenuItems(rules).compactMap { $0 as? UIAction }
         tiles += translateMenuItems(for: tab, item: rules.translate).compactMap { $0 as? UIAction }
-        let share = UIAction(title: "Share", image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in
+        let share = UIAction(title: String(localized: "Share"), image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in
             guard let self else { return }
             self.share(from: self.moreSource)
         }
@@ -2653,7 +2901,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         if rules.favorite, let isFavorite = marks?.isFavorite {
             let title = tab.title
             let favorite = UIAction(
-                title: isFavorite ? "Remove from Favorites" : "Add to Favorites",
+                title: isFavorite ? String(localized: "Remove from Favorites") : String(localized: "Add to Favorites"),
                 image: UIImage(systemName: isFavorite ? "star.fill" : "star")
             ) { [weak self] _ in
                 self?.setFavorite(!isFavorite, url: url, title: title)
@@ -2677,9 +2925,16 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         }
 
         // The page's rows: Listen to Page first (or its controls while this page is read,
-        // `+Listen`), then Site Settings and Save PDF to Files.
+        // `+Listen`), then Site Settings, Hide Controls and Save PDF to Files.
         if let listen = listenSheetRow(for: tab, rules: rules) { rows.append(listen) }
         if let site = siteSettingsMenu(for: tab, url: url, rules: rules) { rows.append(.menu(site)) }
+        if mayHideControls {
+            let hide = UIAction(title: String(localized: "Hide Controls"), image: UIImage(glyph: .frameless)) { [weak self] _ in
+                self?.hideControls(of: tab)
+            }
+            hide.accessibilityIdentifier = "menu.hideControls"
+            rows.append(.action(hide))
+        }
         if rules.savePDF { rows += pdfMenuItems(for: tab).compactMap { ($0 as? UIAction).map { .action($0) } } }
         // The pick bar rises as the sheet goes down: one hand-over, the chrome never back between.
         model.handsOver.insert("menu.hideItems")
@@ -2730,17 +2985,17 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// every screen. They dim only while the database opens (the first moments after launch).
 
     private func placesForMore() -> [UIAction] {
-        let history = UIAction(title: "History", image: UIImage(systemName: "clock")) { [weak self] _ in
+        let history = UIAction(title: String(localized: "History"), image: UIImage(systemName: "clock")) { [weak self] _ in
             self?.showHistory(cause: .user)
         }
         history.accessibilityIdentifier = "menu.history"
         let readingList = readingListMenuItem()
         // "Favorites": the sheet opens them (clarity audit 7); editing is inside it.
-        let favorites = UIAction(title: "Favorites", image: UIImage(systemName: "star.square.on.square")) { [weak self] _ in
+        let favorites = UIAction(title: String(localized: "Favorites"), image: UIImage(systemName: "star.square.on.square")) { [weak self] _ in
             self?.showFavoritesEditor()
         }
         favorites.accessibilityIdentifier = "menu.editFavorites"
-        let settings = UIAction(title: "Settings", image: UIImage(systemName: "gearshape")) { [weak self] _ in
+        let settings = UIAction(title: String(localized: "Settings"), image: UIImage(systemName: "gearshape")) { [weak self] _ in
             self?.showSettings()
         }
         settings.accessibilityIdentifier = "menu.settings"
@@ -2774,7 +3029,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         }
         guard !sections.isEmpty else { return nil }
         let menu = UIMenu(
-            title: "Site Settings", subtitle: url.host().map(Self.siteName), image: UIImage(systemName: "slider.horizontal.3"),
+            // No host under it: the page sheet's header names the site.
+            title: String(localized: "Site Settings"), image: UIImage(systemName: "slider.horizontal.3"),
             children: sections
         )
         menu.accessibilityIdentifier = "menu.siteSettings"
@@ -2921,6 +3177,11 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // value, a page's choice).
         shownMessages?.helpPlacesMayHaveChanged(force: true)
         showPendingToast()
+        // What changed under the sheet.
+        askPageForFramelessField()
+        #if DEBUG
+        FramelessWatch.endSoon()
+        #endif
         tabsUI.tip.showIfPossible(in: self)
         session.tabs.refreshArchiveState()
         // A pass that ended while the sheet covered the switcher.
@@ -2952,6 +3213,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         let sheet = UIActivityViewController(activityItems: items, applicationActivities: exportActivities(currentRules()))
         sheet.completionWithItemsHandler = { [weak self, weak sheet] type, completed, _, _ in
             if completed, let type, let sheet { self?.runExportActivity(type, after: sheet) }
+            self?.shareSheetDidClose()
         }
         sheet.popoverPresentationController?.sourceItem = source ?? pill
         present(sheet, animated: true)

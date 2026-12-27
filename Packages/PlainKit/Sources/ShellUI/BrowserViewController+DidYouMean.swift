@@ -31,6 +31,9 @@ final class AddressCorrectionState {
     /// The tab whose page failed while the device was offline, and what was typed there: back
     /// online, it loads again (and is corrected then if it still can't be found).
     var offline: (tab: UUID, typed: TypedAddress?)?
+    /// The failed load that could go again since the network came back, while the person was flying
+    /// the lost page: it waits for their tap.
+    var ready: BrowserViewController.LostPageID?
     /// Made on first use: most sessions never show it.
     private(set) var madeView: DidYouMeanView?
 
@@ -141,7 +144,7 @@ extension BrowserViewController {
             engineUI.typedVisitTabs.insert(tab.id)
             tab.load(url)
             showCorrectionNote(
-                String(localized: "Went to \(host) instead."), shorter: String(localized: "Went to \(host)"), in: tab
+                String(localized: "Went to \(host) instead"), shorter: String(localized: "Went to \(host)"), in: tab
             )
         case .suggest(let hosts):
             let urls = hosts.compactMap { HostCorrection.url(typed.url, withHost: $0) }
@@ -153,7 +156,7 @@ extension BrowserViewController {
             tab.load(url)
             showCorrectionNote(
                 String(localized: "Can't find \(triedHost). Searched instead."),
-                shorter: String(localized: "Searched instead."), in: tab
+                shorter: String(localized: "Searched instead"), in: tab
             )
         case .showError:
             updatePageState()
@@ -163,12 +166,12 @@ extension BrowserViewController {
     /// The quiet note over the bar that says what Plain did instead (a toast: gone by itself, or
     /// at once with any other). Only for the tab on screen.
     /// `shorter` where the message would take more than two lines (the narrowest phones): never
-    /// cut (`ShellToast.show(_:orShorter:)`).
+    /// cut (`Toast.shorter`).
     private func showCorrectionNote(_ message: String, shorter: String, in tab: Tab) {
         guard tab === currentTab else { return }
         showToastWhenFree { [weak self, weak tab] in
             guard let self, let tab, tab === self.currentTab else { return }
-            tabsUI.toast.show(message, orShorter: shorter)
+            tabsUI.toast.show(Toast(message, shorter: shorter))
         }
     }
 
@@ -200,6 +203,7 @@ extension BrowserViewController {
             suggestions: page.suggestions.map { .init(host: $0.host() ?? $0.absoluteString, url: $0) },
             query: page.typed.text
         )
+        view.setPrivate(tab.isPrivate)
         view.show(content, animated: true)
         if !isShowingReader { webContainer.bringSubviewToFront(view) }
         return true
@@ -226,7 +230,7 @@ extension BrowserViewController {
             engineUI.typedVisitTabs.insert(tab.id)
             tab.load(url)
         }
-        view.onTryAgain = { [weak self] in
+        view.onReload = { [weak self] in
             guard let self, let tab = currentTab, let page = engineUI.corrections.pages[tab.id] else { return }
             Signposts.signposter.emitEvent(Signposts.didYouMeanAction, "retry")
             // Still the typed address: if it still can't be found, the page comes back.
@@ -244,16 +248,22 @@ extension BrowserViewController {
         guard let tab = currentTab, engineUI.corrections.offline?.tab == tab.id, let error = tab.loadError,
               !tab.isLoading, [.offline, .notFound].contains(error.failure), !isShowingGallery
         else { return }
+        // Someone is flying the lost page: a quiet line says it, and the page opens on their tap.
+        if engineUI.madePageState?.isPlaying == true {
+            engineUI.corrections.ready = .init(tab: tab.id, failures: tab.loadFailures)
+            return updatePageState()
+        }
         Signposts.signposter.emitEvent(Signposts.reconnectRetry)
         reloadFailedPage(tab, address: error.url ?? tab.url)
     }
 
-    /// Loads a failed page again (Try Again, back online, cellular data back on): an address that
+    /// Loads a failed page again (Reload, back online, cellular data back on): an address that
     /// was typed stays typed, so it is still corrected if its site can't be found. The one way
     /// every retry goes, so a retry never loses that, and the offline note is used once.
     func reloadFailedPage(_ tab: Tab, address: URL?) {
         let offline = engineUI.corrections.offline
         engineUI.corrections.offline = nil
+        if engineUI.corrections.ready?.tab == tab.id { engineUI.corrections.ready = nil }
         if let address, offline?.tab == tab.id, let typed = offline?.typed, Self.sameAddress(address, typed.url) {
             noteAddressLoad(address, typed: typed.text, in: tab)
         }

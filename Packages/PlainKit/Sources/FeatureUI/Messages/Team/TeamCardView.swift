@@ -489,7 +489,7 @@ final class TeamPlaceRow: UIControl {
         self.place = place
         let m = TeamCardMetrics.self
         let line = availability.line
-        glyph.image = UIImage(systemName: place.glyph)
+        glyph.image = UIImage(symbol: place.glyph)
         glyph.preferredSymbolConfiguration = UIImage.SymbolConfiguration(font: m.titleFont(fonts))
         // A place that can't open now: its glyph and name quiet, its line says why.
         glyph.tintColor = line == nil ? Palette.accentOnPaper : Palette.inkSecondary

@@ -43,6 +43,7 @@ public struct BlockedPeopleView: View {
                     }
                     .paperRows()
                 }
+                .paperListSpacing()
                 // Under Reduce Motion the rows take their places at once inside a crossfade.
                 .animation(reduceMotion ? nil : Motion.reflow, value: model.people)
             }
@@ -325,8 +326,7 @@ public struct BannedNoticeView: View {
                         .frame(maxWidth: 320)
                     }
                         .font(.headline)
-                        .buttonStyle(.bordered)
-                        .tint(Style.ink)
+                        .passportSecondButton()
                         .accessibilityIdentifier("banned.signOut")
                         .disabled(leaving != nil)
                         .accessibleQuestion(questions?.signOut ?? "", isPresented: asks(.signOut), asAlert: $signOutAsAlert) {

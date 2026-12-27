@@ -4,6 +4,55 @@ import XCTest
 // One copy here instead of one per file. The app-side helpers (isolation, the window, keys,
 // haptics) are in IsolatedApplication.swift beside this file.
 
+// MARK: - Language
+
+/// The language the run shows Plain in: `PLAIN_TEST_LANGUAGE` (scripts/matrix.sh --lang): `es`,
+/// `double` (Apple's double-length pseudolanguage), or unset for English. IsolatedApplication
+/// passes it to the app as launch arguments.
+let testLanguage = ProcessInfo.processInfo.environment["PLAIN_TEST_LANGUAGE"] ?? ""
+
+private final class LanguageBundleMarker {}
+
+/// Plain's own text for an English key in the run's language, read from the same String Catalog
+/// the app shows (docs/localization.md, compiled into this bundle too). Tests that must find a
+/// control or a line by its words use it: `app.buttons[L("Done")]`. Identifiers stay the first
+/// choice; text is for what has none. English runs get the key back unchanged.
+func L(_ english: String) -> String {
+    switch testLanguage {
+    case "es":
+        let tests = Bundle(for: LanguageBundleMarker.self)
+        guard let path = tests.path(forResource: "es", ofType: "lproj"), let bundle = Bundle(path: path) else {
+            XCTFail("the UI tests' bundle has no es.lproj: Localization/Localizable.xcstrings is not compiled into it")
+            return english
+        }
+        return bundle.localizedString(forKey: english, value: english, table: nil)
+    case "double":
+        // NSDoubleLocalizedStrings repeats each looked-up string once, with a space.
+        return english + " " + english
+    default:
+        return english
+    }
+}
+
+/// `L` for a key with arguments ("Went to %@ instead"): the line as the app shows it, with the
+/// arguments in. The double-length run repeats the whole line, as `L` does.
+func LF(_ english: String, _ arguments: CVarArg...) -> String {
+    switch testLanguage {
+    case "double":
+        let line = String(format: english, arguments: arguments)
+        return line + " " + line
+    default:
+        return String(format: L(english), arguments: arguments)
+    }
+}
+
+/// The words a line starts with, before its first argument ("Private, %@" -> "Private, "), in the
+/// run's language: for a check that the line is there whatever its arguments say.
+func LPrefix(_ english: String) -> String {
+    let line = testLanguage == "double" ? english : L(english)
+    return String(line[..<(line.range(of: "%")?.lowerBound ?? line.endIndex)])
+}
+
 // MARK: - Waits
 
 /// How often the fast waits look again. XCTest's own waits (`waitForExistence`,
@@ -184,19 +233,42 @@ func skipIfDuoRotation() throws {
     try XCTSkipIf(isDuoDevice, "Duo rotates only through Device Hub")
 }
 
+extension UIDeviceOrientation {
+    /// The way the device matrix's row lies (`PLAIN_MATRIX_ORIENTATION`), upright without one: how a
+    /// test that turns the device leaves it.
+    static var ofTheRow: Self {
+        ProcessInfo.processInfo.environment["PLAIN_MATRIX_ORIENTATION"] == "landscape" ? .landscapeLeft : .portrait
+    }
+}
+
+extension XCTestCase {
+    /// Turns the launched app upright, for a test that turns it itself: a device matrix row on its
+    /// side (`PLAIN_MATRIX_ORIENTATION`) launches the app already lying the way the test turns to.
+    /// The test ends the way its row lies, upright without one.
+    @MainActor
+    func startUpright(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        addTeardownBlock { @MainActor in XCUIDevice.shared.orientation = .ofTheRow }
+        XCUIDevice.shared.orientation = .portrait
+        let window = app.windows.firstMatch
+        XCTAssertTrue(waitUntil(timeout: 10) { window.frame.height > window.frame.width }, "the app never stood upright", file: file, line: line)
+    }
+}
+
 /// Leaves `app` for another app via `XCUIApplication.leaveForAnotherApp()` (Settings on every
 /// simulator, since the Duo simulator drops Home presses; Home on hardware so no other app opens
 /// on the owner's phone) and waits deterministically for it to enter the background, failing with
-/// the last observed state if it does not.
+/// the last observed state if it does not. `byHome`: to the Home Screen instead (`goHome`), for a
+/// test of that way out, or one that must leave at once.
 @MainActor
 @discardableResult
 func leaveApp(
     _ app: XCUIApplication,
+    byHome: Bool = false,
     timeout: TimeInterval = 15,
     file: StaticString = #filePath,
     line: UInt = #line
 ) -> Bool {
-    XCUIApplication.leaveForAnotherApp()
+    if byHome { XCUIApplication.goHome() } else { XCUIApplication.leaveForAnotherApp() }
     var lastState = app.state
     let backgrounded = waitUntil(timeout: timeout) {
         lastState = app.state
@@ -212,16 +284,17 @@ func leaveApp(
 /// for `away` seconds, checks it is still backgrounded, then returns and waits for it to be
 /// foreground again. Uses Settings on every simulator via `XCUIApplication.leaveForAnotherApp()`
 /// (the Duo simulator drops Home presses) and presses Home on hardware so no other app opens on the
-/// owner's phone.
+/// owner's phone. `byHome` as in `leaveApp`.
 @MainActor
 func leaveAppAndReturn(
     _ app: XCUIApplication,
+    byHome: Bool = false,
     away: TimeInterval = 1.2,
     timeout: TimeInterval = 15,
     file: StaticString = #filePath,
     line: UInt = #line
 ) {
-    guard leaveApp(app, timeout: timeout, file: file, line: line) else { return }
+    guard leaveApp(app, byHome: byHome, timeout: timeout, file: file, line: line) else { return }
     if away > 0 {
         RunLoop.current.run(until: Date().addingTimeInterval(away))
     }
@@ -598,7 +671,7 @@ extension XCUIApplication {
         let settings = buttons["menu.settings"]
         XCTAssertTrue(settings.waitFor(timeout: 3), file: file, line: line)
         settings.tap()
-        let layout = buttons.matching(NSPredicate(format: "label BEGINSWITH 'Tab Layout'")).firstMatch
+        let layout = buttons.matching(NSPredicate(format: "label BEGINSWITH %@", L("Tab Layout"))).firstMatch
         XCTAssertTrue(layout.waitFor(timeout: 3), "Tab Layout is in Settings", file: file, line: line)
         XCTAssertTrue(waitUntil(timeout: 15) { layout.isEnabled },
                       "Tab Layout turns on once the stored settings are read", file: file, line: line)
@@ -606,6 +679,6 @@ extension XCUIApplication {
         let option = buttons[choice]
         XCTAssertTrue(option.waitFor(timeout: 2), "\"\(choice)\" is not a Tab Layout choice", file: file, line: line)
         option.tap()
-        buttons["Done"].tap()
+        buttons[L("Done")].tap()
     }
 }

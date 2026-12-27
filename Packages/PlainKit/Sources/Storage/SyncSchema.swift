@@ -66,6 +66,10 @@ enum SyncSchema {
     static let serverTimeKey = "serverTime"
     /// With an account other than the last: history visits and tabs from before this date stay.
     static let eligibleSinceKey = "eligibleSince"
+    /// The newest visit then, and what was here but dated after it (`AppDatabase.DatedAhead`): stays too.
+    static let datedAheadKey = "datedAhead"
+    /// Which visits came while which account synced (`AppDatabase.VisitSpan`, JSON).
+    static let visitSpansKey = "visitSpans"
     /// The favorites' order last fetched or sent, kept to place favorites that arrive after it.
     static let favoritesOrderKey = "favoritesOrder"
     /// Every iCloud account this device synced with (main database), so a database that starts
@@ -81,7 +85,9 @@ enum SyncSchema {
     /// visits never returns to this device.
     static let heldHistoryClearsKey = "heldHistoryClears"
     /// What `stopSyncTracking` keeps: about this device and its data, not the account's state.
-    static let keptKeys = [deviceIDKey, deviceIDBoundKey, accountKey, eligibleSinceKey, accountsSeenKey, heldHistoryClearsKey]
+    static let keptKeys = [
+        deviceIDKey, deviceIDBoundKey, accountKey, eligibleSinceKey, datedAheadKey, visitSpansKey, accountsSeenKey, heldHistoryClearsKey,
+    ]
     /// A fingerprint of the iCloud account last synced (kept across sign-outs), so a different
     /// account never receives this device's existing data.
     static let accountKey = "account"
@@ -172,6 +178,33 @@ extension SyncSchema {
                 DELETE FROM \(Schema.syncExcluded) WHERE kind = '\(kind.rawValue)' AND key = old.\(column); END
                 """)
         }
+    }
+}
+
+extension SyncSchema {
+    /// Marks every saved package iCloud never acknowledged (migration "v20.requeuePackages").
+    /// Before Production's schema had the `Package` type, iCloud refused each one for good and its
+    /// outbox entry went, so nothing sent it again until it changed.
+    ///
+    /// Only those without the server's system fields: a package iCloud has needs no send, and a
+    /// mark would keep it here (and send it back) when another device had deleted it. Stamped with
+    /// its own latest date (saved or received), never later than its real last change: a newer
+    /// version from another device wins, and of two refused copies the later one does (at the
+    /// epoch they would tie, and an older one could win). A change already waiting keeps its date.
+    /// Nothing while this database does not sync: signing in marks everything.
+    static func requeuePackages(in db: Database) throws {
+        let kind = SyncKind.package.rawValue
+        try db.execute(
+            sql: """
+            INSERT OR IGNORE INTO \(Schema.syncOutbox) (kind, key, changedAt)
+            SELECT ?, p.key, max(p.savedAt, coalesce(p.receivedAt, p.savedAt)) FROM \(Schema.package.quotedDatabaseIdentifier) p
+            WHERE EXISTS (SELECT 1 FROM \(Schema.syncState) WHERE key = ?)
+            AND NOT EXISTS (
+                SELECT 1 FROM \(Schema.syncRecord) r WHERE r.kind = ? AND r.key = p.key AND r.systemFields IS NOT NULL)
+            AND NOT EXISTS (SELECT 1 FROM \(Schema.syncExcluded) x WHERE x.kind = ? AND x.key = p.key)
+            ORDER BY p.id
+            """,
+            arguments: [kind, trackingKey, kind, kind])
     }
 }
 

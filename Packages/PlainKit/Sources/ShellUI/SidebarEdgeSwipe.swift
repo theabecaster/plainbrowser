@@ -17,6 +17,7 @@ final class SidebarEdgeSwipe: NSObject, UIGestureRecognizerDelegate {
 
     func install(on view: UIView, browser: BrowserViewController) {
         self.browser = browser
+        pan.name = "sidebar edge"
         pan.delegate = self
         pan.addTarget(self, action: #selector(panned(_:)))
         view.addGestureRecognizer(pan)

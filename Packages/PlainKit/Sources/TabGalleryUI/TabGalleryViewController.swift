@@ -6,6 +6,19 @@ import PerfSignposts
 import UIKit
 import WebEngine
 
+/// From one profile's list to another's. `isForward`: further down the profiles' menu.
+public struct ProfileStep {
+    let from: ProfileID
+    let to: ProfileID
+    let isForward: Bool
+
+    public init(from: ProfileID, to: ProfileID, isForward: Bool) {
+        self.from = from
+        self.to = to
+        self.isForward = isForward
+    }
+}
+
 /// The tab gallery: every open tab as a card (docs/plan.md, sections 5 and 6;
 /// docs/research/arc-tab-switcher.md).
 ///
@@ -88,25 +101,31 @@ public final class TabGalleryViewController: UIViewController {
     /// other side runs to the screen's edge, as the app switcher's cards do past the Dynamic
     /// Island in landscape (UX audit, 2026-11-27).
     private let cardClip = UIView()
-    private var isShowingPrivate = false
+    /// The list the ground is drawn for; nil before the first.
+    private var isShowingPrivate: Bool?
+    private let shade = GalleryShade(frame: .zero)
     /// The last tab just closed and the shell is taking the gallery away: no empty state meanwhile.
     private var isLeavingEmpty = false
     /// A swipe up on the empty space: back to the page.
     private var backgroundSwipe: UIPanGestureRecognizer?
     /// Cards rising away after a close, with where they sit on screen.
     private var departing: [ObjectIdentifier: (card: TabCardView, screenX: CGFloat)] = [:]
+    /// Another profile's cards on their way in.
+    private(set) weak var cardsTurn: CardsTurn?
+    private var turningStep: ProfileStep?
+    /// The cards as the profiles' menu was pressed, for the turn it may start, and where they were.
+    private(set) var cardsPicture: (view: UIView, offset: CGPoint, size: CGSize)?
     /// Card closes whose reflow or departing flight has not yet finished (tests).
     private(set) var pendingCardCloses = 0
 
-    private let bottomBar = GalleryBottomBar()
+    let bottomBar = GalleryBottomBar()
     /// The grid's pages, as dots between the cards and the bar.
     private let pageDots = GalleryPageDots()
-    private let toast = ReopenToast()
-    /// "3 tabs archived · Show", once after an archive pass (`showArchiveNotice()`).
-    private let archiveNotice = ArchiveNotice()
+    /// Reopen after a close, or "3 tabs archived · Show" once after an archive pass.
+    private let toast = ToastView()
     private let emptyView = GalleryEmptyView()
     /// The profile switcher over the cards, with a second profile.
-    private let profileButton = GalleryProfileButton()
+    let profileButton = GalleryProfileButton()
     private var scrollInterval: OSSignpostIntervalState?
     private var didFocusSelection = false
 
@@ -167,7 +186,7 @@ public final class TabGalleryViewController: UIViewController {
         root.addSubview(backdrop)
         // Depth under the cards: the blur deepens toward the bottom, where the bar floats, so the
         // backdrop is not one flat slate and the bar's glyphs stand out.
-        let shade = GalleryShade(frame: root.bounds)
+        shade.frame = root.bounds
         shade.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         backdrop.contentView.addSubview(shade)
         view = root
@@ -184,13 +203,16 @@ public final class TabGalleryViewController: UIViewController {
         scroll.delaysContentTouches = false
         scroll.accessibilityIdentifier = "tabGallery"
         scroll.accessibilityProvider = self
+        // The cards scroll sideways and nothing passes under the top: the system's edge effect only
+        // drew a line across the cards' picture as they turn to another profile's.
+        scroll.topEdgeEffect.isHidden = true
         cardClip.clipsToBounds = true
         root.addSubview(cardClip)
         cardClip.addSubview(scroll)
         scrollView = scroll
         root.addInteraction(UIDropInteraction(delegate: self))
         // Like the app switcher: a tap or a swipe up on the space around the cards goes back to
-        // the tab on screen.
+        // the tab on screen, never to another mode (`backgroundTapped`).
         let backgroundTap = UITapGestureRecognizer(target: self, action: #selector(backgroundTapped))
         backgroundTap.delegate = self
         scroll.addGestureRecognizer(backgroundTap)
@@ -217,16 +239,18 @@ public final class TabGalleryViewController: UIViewController {
         pageDots.isHidden = true
         root.addSubview(pageDots)
 
-        toast.button.addAction(UIAction { [weak self] _ in self?.reopenClosedTab(offered: true) }, for: .primaryActionTriggered)
         root.addSubview(toast)
-        archiveNotice.button.addAction(UIAction { [weak self] _ in self?.showArchiveFromNotice() }, for: .primaryActionTriggered)
-        root.addSubview(archiveNotice)
 
         profileButton.isHidden = true
         profileButton.button.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] completion in
             Signposts.signposter.emitEvent(Signposts.galleryMenu, "profiles")
             completion(self?.dataSource.profileMenuElements() ?? [])
         }])
+        profileButton.button.addAction(UIAction { [weak self] _ in self?.pictureCards() }, for: .touchDown)
+        profileButton.button.addAction(
+            UIAction { [weak self] _ in self?.dropPictureWithoutMenu() }, for: [.touchUpInside, .touchUpOutside, .touchCancel]
+        )
+        profileButton.button.onMenuGone = { [weak self] in self?.cardsPicture = nil }
         root.addSubview(profileButton)
     }
 
@@ -246,11 +270,22 @@ public final class TabGalleryViewController: UIViewController {
 
     override public func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
+        dropCardsTurn()
         // Leaving the window stops a departing card's update link; finish any running close
         // flight now so the card retires to the pool and `gallery.cardClose` ends.
-        for entry in Array(departing.values) {
-            entry.card.finishFlight()
-        }
+        finishClosing()
+    }
+
+    /// A sheet or a question comes up over the cards.
+    public var onPresent: (() -> Void)?
+
+    override public func present(_ viewController: UIViewController, animated: Bool, completion: (() -> Void)? = nil) {
+        onPresent?()
+        super.present(viewController, animated: animated, completion: completion)
+    }
+
+    private func finishClosing() {
+        for entry in Array(departing.values) { entry.card.finishFlight() }
     }
 
     /// Gets a kept gallery ready to show again (or a new one ready ahead of time): the current
@@ -260,11 +295,12 @@ public final class TabGalleryViewController: UIViewController {
     public func prepareToShow() {
         loadViewIfNeeded()
         if reorder != nil { cancelReorder() }
+        dropCardsTurn()
         toast.hide(animated: false)
-        archiveNotice.hide(animated: false)
         isLeavingEmpty = false
         motion.reset()
         view.alpha = 1
+        setControlsHeld(false)
         for content in transitionContent {
             content.transform = .identity
             content.alpha = 1
@@ -289,7 +325,10 @@ public final class TabGalleryViewController: UIViewController {
         let clipLeft = barOnLeft ? safe.left : 0
         let clipRight = barOnRight ? safe.right : 0
         let clip = CGRect(x: clipLeft, y: 0, width: max(0, bounds.width - clipLeft - clipRight), height: bounds.height)
-        if cardClip.frame != clip { cardClip.frame = clip }
+        if cardClip.frame != clip {
+            dropCardsTurn()
+            cardClip.frame = clip
+        }
         // Size and center, not the frame: the open and close transitions zoom the scroll view
         // with a transform, and a layout pass mid-zoom must not undo it. It keeps the root's
         // coordinates inside the clip.
@@ -300,7 +339,7 @@ public final class TabGalleryViewController: UIViewController {
         // Floating controls center on the safe area: on the Duo's outer screen the system's
         // vertical bar takes one side.
         let midX = (safe.left + (bounds.width - safe.right)) / 2
-        let barSize = bottomBar.fit(width: bounds.width - safe.left - safe.right - Spacing.l * 2)
+        let barSize = bottomBar.fit(width: bounds.width - safe.left - safe.right - Spacing.m * 2)
         let barBottom = bounds.height - max(safe.bottom, Spacing.l)
         bottomBar.frame = CGRect(
             x: (midX - barSize.width / 2).rounded(), y: barBottom - barSize.height,
@@ -314,15 +353,11 @@ public final class TabGalleryViewController: UIViewController {
             y: (bottomBar.frame.minY - (TabGalleryMetrics.margin + dotsSize.height) / 2).rounded(),
             width: dotsSize.width, height: dotsSize.height
         )
-        let toastSize = toast.sizeThatFits(bounds.size)
+        let toastWidth = min(bounds.width - safe.left - safe.right - Spacing.l * 2, FixedChoices.toastWidth)
         toast.frame = CGRect(
-            x: (midX - toastSize.width / 2).rounded(), y: bottomBar.frame.minY - Spacing.m - toastSize.height,
-            width: toastSize.width, height: toastSize.height
+            x: (midX - toastWidth / 2).rounded(), y: bottomBar.frame.minY - Spacing.s - Metrics.tapTarget,
+            width: toastWidth, height: Metrics.tapTarget
         )
-        // The notice takes the toast's place (they never show together).
-        let noticeSize = archiveNotice.sizeThatFits(CGSize(width: bounds.width - safe.left - safe.right - Spacing.l * 2, height: bounds.height))
-        archiveNotice.bounds.size = noticeSize
-        archiveNotice.center = CGPoint(x: midX.rounded(), y: (bottomBar.frame.minY - Spacing.m - noticeSize.height / 2).rounded())
         let profileSize = profileButton.sizeThatFits(CGSize(width: min(bounds.width - Spacing.xl * 2, 280), height: bounds.height))
         profileButton.frame = CGRect(
             x: (midX - profileSize.width / 2).rounded(), y: safe.top + Spacing.s,
@@ -360,15 +395,14 @@ public final class TabGalleryViewController: UIViewController {
     }
 
     /// The bottom edge of the sensor regions the system reports over the top of the cards' area
-    /// (`reservedRegions(kind: .occlusion)`): the camera of the Duo's outer screen sits below the
+    /// (`UIView.occlusions`): the camera of the Duo's outer screen sits below the
     /// safe area's top, where the cascade's next card ran under it. Regions inside the safe area
     /// (an island, the inner screen's status items) change nothing. Bounded, so an unexpected
     /// region can never squeeze the cards.
     private func occludedTop(within clip: CGRect) -> CGFloat {
         let bounds = view.bounds
         var top: CGFloat = 0
-        for region in view.reservedRegions(kind: .occlusion) {
-            let frame = region.frame
+        for frame in view.occlusions {
             guard frame.maxX > clip.minX, frame.minX < clip.maxX, frame.minY < bounds.height / 4 else { continue }
             top = max(top, frame.maxY)
         }
@@ -579,6 +613,7 @@ public final class TabGalleryViewController: UIViewController {
 
     private func reloadTabs(animated: Bool, completion: (() -> Void)?) {
         guard isViewLoaded else { completion?(); return }
+        cardsPicture = nil
         let state = Signposts.signposter.beginInterval(Signposts.galleryReload)
         let tabs = dataSource.tabs
         let previous = items
@@ -733,11 +768,18 @@ public final class TabGalleryViewController: UIViewController {
 
     private func updateChrome() {
         let isPrivate = dataSource.isShowingPrivateTabs
-        // Private tabs: the same blur, tinted with Night.
-        let dim = isPrivate ? Palette.privateBackground.withAlphaComponent(0.7) : Palette.galleryDim
-        if backdrop.contentView.backgroundColor != dim || isShowingPrivate != isPrivate {
+        // Private tabs: Coal paper over the page, not a tinted blur (a white page behind it read
+        // as grey fog), and no shade: the paper is the ground.
+        if isShowingPrivate != isPrivate {
             isShowingPrivate = isPrivate
-            backdrop.contentView.backgroundColor = dim
+            view.setPrivateAccent(isPrivate)
+            if isPrivate {
+                Paper.apply(to: backdrop.contentView, private: true)
+            } else {
+                backdrop.contentView.backgroundColor = Palette.galleryDim
+            }
+            shade.isHidden = isPrivate
+            toast.setPrivate(isPrivate)
             emptyView.setPrivate(isPrivate)
         }
         // The switch names both lists with their counts; only a new digit count lays out again.
@@ -750,21 +792,22 @@ public final class TabGalleryViewController: UIViewController {
         }
         let isEmpty = items.isEmpty
         // VoiceOver hears how many tabs there are, cards off screen included.
-        scrollView.accessibilityValue = items.count == 1 ? "1 tab" : "\(items.count) tabs"
+        scrollView.accessibilityValue = String(localized: "\(items.count) tabs")
         if !isEmpty { isLeavingEmpty = false }
         emptyView.isHidden = !isEmpty || isLeavingEmpty
         // With the private toggle, the bar stays: it is the way between regular and private tabs.
         bottomBar.isHidden = isEmpty && !dataSource.supportsPrivateTabs
-        // Each control by docs/state-rules.md §6. A control that leaves is taken out of the row
-        // and the rest re-centre (UX audit, 2026-11-27); while a finger is on the gallery the
-        // change waits for no one and lands without motion, so nothing moves under the thumb.
+        // Each control by docs/state-rules.md §6, each at its one place; while a finger is on the
+        // gallery a change waits for no one and lands without motion.
         let rules = GalleryRules(galleryState)
         if bottomBar.setShown(menu: rules.more, newTab: rules.newTabButton, done: rules.done) {
             let atRest = { [weak self] in
                 guard let self else { return false }
                 return !isTouching && view.window != nil && !view.isHidden
             }
-            bottomBar.animateRowChange(animated: atRest(), canAnimate: atRest) { [weak self] in
+            // A list that lands without motion (another profile's) brings its whole row with it, in one
+            // step: controls of two lists drawn over each other cannot be read.
+            bottomBar.animateRowChange(animated: UIView.areAnimationsEnabled && atRest(), canAnimate: atRest) { [weak self] in
                 guard let self else { return }
                 view.setNeedsLayout()
                 view.layoutIfNeeded()
@@ -780,7 +823,6 @@ public final class TabGalleryViewController: UIViewController {
         // Another profile's emptied list keeps its Reopen (`listEmptied`).
         if isEmpty, !dataSource.staysOnEmptyList {
             toast.hide(animated: false)
-            archiveNotice.hide(animated: false)
         }
     }
 
@@ -849,6 +891,7 @@ public final class TabGalleryViewController: UIViewController {
                     guard let card, card.thumbnailKey == thumbKey else { return }
                     // Nothing yet: forget the request, so the next configure asks again.
                     if image == nil { card.thumbnailKey = nil }
+                    cardsPicture = nil
                     card.setThumbnail(image)
                 }
             }
@@ -867,6 +910,7 @@ public final class TabGalleryViewController: UIViewController {
                     }
                     guard let card, card.faviconKey == iconKey else { return }
                     if image == nil { card.faviconKey = nil }
+                    self.cardsPicture = nil
                     card.setFavicon(image, style: self.iconStyles[iconKey], animated: card.window != nil)
                 }
             }
@@ -912,14 +956,15 @@ public final class TabGalleryViewController: UIViewController {
     // MARK: Actions
 
     private func open(_ id: UUID) {
+        // The card zooms from where it is.
+        dropCardsTurn()
         toast.hide(animated: true)
-        archiveNotice.hide(animated: true)
         dataSource.selectTab(id)
         // Move the selection ring now; the shell has already hidden the card it zooms.
         reloadTabs(animated: false)
     }
 
-    /// Done, or the empty space: back to the tab on screen, by its card when it has one here.
+    /// Done, or the empty space around that tab's card: back to the tab on screen, by its card when it has one here.
     /// Opened over something that covered the page (`leavesToWhatItCovered`), back to that, as
     /// it was: no card zooms into a page that would not show.
     private func done() {
@@ -930,20 +975,20 @@ public final class TabGalleryViewController: UIViewController {
     private func newTab() {
         Signposts.signposter.emitEvent(Signposts.galleryNewTab)
         toast.hide(animated: false)
-        archiveNotice.hide(animated: false)
         dataSource.newTab()
     }
 
-    /// Private or regular tabs from the switch: the cards cross-fade to that list, which opens on
-    /// its selected tab. The side already shown does nothing.
-    private func showPrivate(_ isPrivate: Bool) {
+    /// Private or regular tabs from the switch: that list, which opens on its selected tab, comes as the
+    /// ink pours over the window or drains (`pourList`), or in a crossfade. The side already shown does
+    /// nothing.
+    func showPrivate(_ isPrivate: Bool) {
         guard isPrivate != dataSource.isShowingPrivateTabs else { return }
+        if isPrivate, dataSource.unlocksFirst(then: { [weak self] in self?.showPrivate(true) }) { return }
         Signposts.signposter.emitEvent(Signposts.privateMode, "\(isPrivate ? "on" : "off")")
-        Haptic.selection.play()
         toast.hide(animated: true)
-        archiveNotice.hide(animated: true)
         dataSource.setShowingPrivateTabs(isPrivate)
-        crossfadeToList()
+        // The ink is felt by itself.
+        if !changeList() { Haptic.selection.play() }
         // Back on the regular list: a pass that ran while the private one showed says so now.
         showArchiveNotice(animated: true)
     }
@@ -951,26 +996,143 @@ public final class TabGalleryViewController: UIViewController {
     /// The shell changed which list the data source shows (another profile's, from the
     /// switcher): the cards cross-fade to it, as for the private toggle. `tick: false` where the
     /// caller already played a haptic (deleting a profile), so it never fires twice.
-    public func showList(tick: Bool = true) {
-        if tick { Haptic.selection.play() }
+    /// `turning`: from one profile's list to another's; the
+    /// cards turn sideways to it (`CardsTurn`).
+    public func showList(tick: Bool = true, turning step: ProfileStep? = nil) {
         toast.hide(animated: true)
-        archiveNotice.hide(animated: true)
-        crossfadeToList()
+        // The turn's one tick comes as it passes its middle; the crossfade's with the crossfade.
+        let turns = step.map { turnToList($0, tick: tick) } ?? false
+        if !turns {
+            if !changeList(), tick { Haptic.selection.play() }
+        }
         // Another profile's list: its own archive pass, if one is unsaid.
         showArchiveNotice(animated: true)
     }
 
-    private func crossfadeToList() {
-        Motion.crossfade(view, changes: { [weak self] in
-            guard let self else { return }
-            reloadTabs(animated: false)
-            if let selectedID, let slot = slots[selectedID] {
-                scroll(to: metrics.restingOffset(for: slot), animated: false)
-            } else {
-                scroll(to: 0, animated: false)
+    /// The list the data source shows now takes the screen. True: under the shell's own motion.
+    private func changeList() -> Bool {
+        dropCardsTurn()
+        // Between private and regular the ground changes too: the whole window pours, or the screen fades.
+        guard isShowingPrivate == dataSource.isShowingPrivateTabs else {
+            // A card on its way out belongs to the side left.
+            finishClosing()
+            if dataSource.pourList(toPrivate: dataSource.isShowingPrivateTabs, { applyList() }) { return true }
+            Motion.crossfade(view, changes: { [weak self] in self?.applyList() })
+            return false
+        }
+        if !Motion.crossfadesAtOnce { fadeInPlace([cardClip]) }
+        UIView.performWithoutAnimation { applyList() }
+        return false
+    }
+
+    /// The last card of one side went and the other side takes the screen (`galleryLastTabClosed`).
+    public func turnSide() {
+        finishClosing()
+        if !dataSource.pourList(toPrivate: dataSource.isShowingPrivateTabs, { reloadTabs(animated: false) }) { reloadTabs(animated: false) }
+    }
+
+    /// `parts`, and what stands over the cards, fade to what they show next where they are. Never the
+    /// bar: it takes its new row whole. Plain layer fades: inside a `UIView.transition` the new cards'
+    /// own layout animated too, and their pictures grew.
+    private func fadeInPlace(_ parts: [UIView] = []) {
+        for part in parts + [profileButton, emptyView, pageDots] {
+            let fade = CATransition()
+            fade.duration = Motion.crossfadeDuration
+            part.layer.add(fade, forKey: kCATransition)
+        }
+    }
+
+    /// The shell's ink, on the cards and under the bar: they come up evenly once the window is full of it.
+    public func coverCards(with ink: UIView) {
+        ink.frame = cardClip.frame
+        ink.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.insertSubview(ink, aboveSubview: cardClip)
+    }
+
+    private func applyList() {
+        reloadTabs(animated: false)
+        if let selectedID, let slot = slots[selectedID] {
+            scroll(to: metrics.restingOffset(for: slot), animated: false)
+        } else {
+            scroll(to: 0, animated: false)
+        }
+        layoutCards()
+    }
+
+    /// The other profile's cards come in from the side, live and under the finger from the first
+    /// frame, as a picture of the ones left goes off the other (`CardsTurn`). Back again midway, it
+    /// turns back from where it is; a third profile midway ends the first turn.
+    /// False: it does not turn, and the caller crossfades.
+    private func turnToList(_ step: ProfileStep, tick: Bool) -> Bool {
+        guard Motion.playsPaper, view.window != nil,
+              let cards = pressedPicture() ?? cardClip.snapshotView(afterScreenUpdates: false) else {
+            return false
+        }
+        let turnsBack = turningStep.map { $0.from == step.to && $0.to == step.from } ?? false
+        let share = turnsBack ? cardsTurn?.shareOnScreen : nil
+        dropCardsTurn()
+        fadeInPlace()
+        UIView.performWithoutAnimation { applyList() }
+        cards.frame = cardClip.bounds
+        let turn = CardsTurn(picture: cards, over: cardClip, forward: step.isForward)
+        view.insertSubview(turn, aboveSubview: cardClip)
+        cardsTurn = turn
+        turningStep = step
+        turn.play(from: share) {}
+        if tick { tickMidway(turn) }
+        return true
+    }
+
+    /// One tick as the turn passes its middle. A turn turned back before it takes its tick along; one
+    /// turned back after it passes the middle again.
+    private func tickMidway(_ turn: CardsTurn) {
+        guard cardsTurn === turn, !Haptic.isSuppressed, let middle = turn.middle else { return }
+        Haptic.selection.prepare(in: view)
+        turn.onStart { [weak self, weak turn] time in
+            let wait = time(middle) - CACurrentMediaTime()
+            Task {
+                try? await Task.sleep(for: .seconds(max(0, wait)), tolerance: .zero)
+                guard let self, let turn, self.cardsTurn === turn else { return }
+                Haptic.selection.play(in: self.view)
             }
-            layoutCards()
-        })
+        }
+    }
+
+    /// The press on the profiles' menu: the picture of the cards, the turn's one cost the crossfade
+    /// does not have (4 to 6 ms), is taken here and not at the choice. It goes with the menu, and as
+    /// soon as a card shows something else; the turn then takes a new one.
+    func pictureCards() {
+        guard Motion.playsPaper, cardsTurn == nil, !dataSource.isShowingPrivateTabs, view.window != nil,
+              !motion.hasMovingCards, departing.isEmpty,
+              let picture = cardClip.snapshotView(afterScreenUpdates: false) else { return cardsPicture = nil }
+        cardsPicture = (picture, scrollView.contentOffset, cardClip.bounds.size)
+    }
+
+    /// The finger is up, or the press became something else. The system also cancels a press as its
+    /// menu lifts, and the menu reports itself only then: looked at after that, no menu, no picture.
+    private func dropPictureWithoutMenu() {
+        guard let pressed = cardsPicture?.view else { return }
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(FixedChoices.barMenuLiftGrace))
+            guard let self, cardsPicture?.view === pressed, !profileButton.button.isMenuOpen else { return }
+            cardsPicture = nil
+        }
+    }
+
+    /// The press's picture, while the cards still are where it shows them.
+    private func pressedPicture() -> UIView? {
+        defer { cardsPicture = nil }
+        guard let cardsPicture, cardsTurn == nil, cardsPicture.offset == scrollView.contentOffset,
+              cardsPicture.size == cardClip.bounds.size else { return nil }
+        return cardsPicture.view
+    }
+
+    /// The turn ends now: the cards are the new profile's already.
+    public func dropCardsTurn() {
+        cardsPicture = nil
+        cardsTurn?.removeFromSuperview()
+        cardsTurn = nil
+        turningStep = nil
     }
 
     /// Tracks one close's `gallery.cardClose` interval until both its reflow and every departing
@@ -1017,8 +1179,7 @@ public final class TabGalleryViewController: UIViewController {
             return
         }
         reloadTabs(animated: true, completion: close.leave)
-        archiveNotice.hide(animated: !offersReopen)
-        if offersReopen { toast.show(animated: true) } else { toast.hide(animated: true) }
+        if offersReopen { showReopenToast() } else { toast.hide(animated: true) }
     }
 
     /// Closes a split card: both its tabs go as one close (one Reopen brings the split back), and
@@ -1045,8 +1206,7 @@ public final class TabGalleryViewController: UIViewController {
             return
         }
         reloadTabs(animated: true, completion: close.leave)
-        archiveNotice.hide(animated: !offersReopen)
-        if offersReopen { toast.show(animated: true) } else { toast.hide(animated: true) }
+        if offersReopen { showReopenToast() } else { toast.hide(animated: true) }
     }
 
     /// The split halves among `order`: a split the data source names whose left half is right
@@ -1096,22 +1256,22 @@ public final class TabGalleryViewController: UIViewController {
         let count = dataSource.takeArchiveNotice()
         guard count > 0 else { return }
         Signposts.signposter.emitEvent(Signposts.archiveNotice, "\(count)")
-        toast.hide(animated: false)
-        archiveNotice.show(count: count, animated: animated)
-        view.setNeedsLayout()
+        var notice = Toast(
+            String(localized: "\(count) tabs archived"),
+            button: Toast.Button(String(localized: "Show"), accessibilityLabel: String(localized: "Show Archived Tabs"), identifier: "archiveNotice.show"),
+            stay: .timed(FixedChoices.toastUnaskedDuration), id: "archive"
+        ) { [weak self] in self?.dataSource.showArchive() }
+        notice.swiped = { Signposts.signposter.emitEvent(Signposts.archiveNotice, "dismissed") }
+        toast.show(notice, animated: animated)
     }
 
-    /// Show on the notice: Archived Tabs, over the switcher (as from its More menu).
-    private func showArchiveFromNotice() {
-        archiveNotice.hide(animated: true)
-        dataSource.showArchive()
-    }
-
-    /// The shell switched lists after the last card of the other one closed: the Reopen offer
-    /// moves with it.
-    public func showReopenToast() {
-        archiveNotice.hide(animated: false)
-        toast.show(animated: true)
+    /// Offers the last close back; `count`, the tabs it took, names it ("Reopen 7 Tabs"). The
+    /// shell calls it too, when it switched lists after the last card of the other one closed.
+    public func showReopenToast(count: Int = 1) {
+        toast.show(Toast(
+            "", button: Toast.Button(CloseOthersWording.reopen(count: count), symbol: "arrow.uturn.backward", identifier: "reopenTab"),
+            announcement: count == 1 ? String(localized: "Tab closed") : String(localized: "Tabs closed")
+        ) { [weak self] in self?.reopenClosedTab(offered: true) })
     }
 
     /// The shell answered the toast's close another way (⌘Z or shake in the switcher).
@@ -1125,8 +1285,7 @@ public final class TabGalleryViewController: UIViewController {
     private func listEmptied(offersReopen: Bool) {
         guard dataSource.staysOnEmptyList, dataSource.tabs.isEmpty else { return leaveEmpty() }
         emptyView.isHidden = false
-        archiveNotice.hide(animated: !offersReopen)
-        if offersReopen { toast.show(animated: true) } else { toast.hide(animated: true) }
+        if offersReopen { showReopenToast() } else { toast.hide(animated: true) }
     }
 
     /// The list just emptied: the shell takes over (search, or the other list). The gallery never
@@ -1141,7 +1300,6 @@ public final class TabGalleryViewController: UIViewController {
     private func reopenClosedTab(offered: Bool = false) {
         Signposts.signposter.emitEvent(Signposts.galleryReopen)
         toast.hide(animated: true)
-        archiveNotice.hide(animated: true)
         guard let id = offered ? dataSource.reopenOfferedTab() : dataSource.reopenClosedTab() else { return }
         reloadTabs(animated: true)
         // A light tap as the card comes back: it may land off to one side, and a toast button has
@@ -1169,11 +1327,10 @@ public final class TabGalleryViewController: UIViewController {
             if dataSource.tabs.isEmpty || dataSource.listHoldsOnlyFallback {
                 listEmptied(offersReopen: offersReopen)
             } else if offersReopen {
-                archiveNotice.hide(animated: false)
-                toast.show(animated: true)
+                showReopenToast()
             }
         })
-        sheet.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        sheet.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
         sheet.popoverPresentationController?.sourceView = source
         present(sheet, animated: true)
     }
@@ -1186,7 +1343,6 @@ public final class TabGalleryViewController: UIViewController {
         guard canSearchTabs else { return }
         Signposts.signposter.emitEvent(Signposts.galleryMenu, "searchTabs \(source, privacy: .public)")
         toast.hide(animated: false)
-        archiveNotice.hide(animated: false)
         dataSource.searchTabs()
     }
 
@@ -1202,14 +1358,13 @@ public final class TabGalleryViewController: UIViewController {
             elements.append(search)
         }
         if rules.reopenClosedTab {
-            elements.append(UIAction(title: "Reopen Closed Tab", image: UIImage(systemName: "arrow.uturn.backward")) { [weak self] _ in
+            elements.append(UIAction(title: String(localized: "Reopen Closed Tab"), image: UIImage(systemName: "arrow.uturn.backward")) { [weak self] _ in
                 self?.reopenClosedTab()
             })
         }
         if rules.archivedTabs {
-            let archive = UIAction(title: "Archived Tabs", image: UIImage(systemName: "archivebox")) { [weak self] _ in
+            let archive = UIAction(title: String(localized: "Archived Tabs"), image: UIImage(systemName: "archivebox")) { [weak self] _ in
                 self?.toast.hide(animated: false)
-                self?.archiveNotice.hide(animated: false)
                 self?.dataSource.showArchive()
             }
             archive.accessibilityIdentifier = "gallery.archive"
@@ -1221,7 +1376,6 @@ public final class TabGalleryViewController: UIViewController {
             let profile = UIAction(title: String(localized: "New Profile…"), image: UIImage(systemName: "person.crop.circle.badge.plus")) {
                 [weak self] _ in
                 self?.toast.hide(animated: false)
-                self?.archiveNotice.hide(animated: false)
                 self?.dataSource.newProfile()
             }
             profile.accessibilityIdentifier = "gallery.newProfile"
@@ -1229,7 +1383,7 @@ public final class TabGalleryViewController: UIViewController {
         }
         guard rules.closeAllTabs else { return elements }
         let closeAll = UIAction(
-            title: rules.state.isPrivateList ? "Close All Private Tabs" : "Close All Tabs",
+            title: rules.state.isPrivateList ? String(localized: "Close All Private Tabs") : String(localized: "Close All Tabs"),
             image: UIImage(systemName: "xmark"), attributes: .destructive
         ) { [weak self] _ in
             guard let self else { return }
@@ -1283,6 +1437,30 @@ public final class TabGalleryViewController: UIViewController {
         return frame.union(other.thumbnailContainer.convert(other.thumbnailContainer.bounds, to: target))
     }
 
+    /// The page picture `id`'s card shows, if it shows one.
+    public func shownPicture(for id: UUID) -> UIImage? { cards[id]?.picture }
+
+    /// The face of `id`'s card when it has no picture (`SiteFaceView`), on its paper, for a page of
+    /// `size` zooming out of the card: the card's own proportions at the page's width, `top` down
+    /// from the page's top, where a picture would sit. Nil for a tab with no page.
+    public func siteFace(for id: UUID, size: CGSize, top: CGFloat) -> UIView? {
+        guard let item = items[id], item.url != nil else { return nil }
+        let card = cardSize(for: id)
+        let preview = CGSize(width: card.width, height: card.height - metrics.headerHeight)
+        guard preview.width > 0, preview.height > 0, size.width > 0 else { return nil }
+        let ground = UIView(frame: CGRect(origin: .zero, size: size))
+        ground.clipsToBounds = true
+        SiteFaceView.applyPaper(to: ground, isPrivate: item.isPrivate, style: SiteFaceView.pageStyle(around: view))
+        let face = SiteFaceView()
+        face.setWords(of: item)
+        let iconKey = faviconKey(for: item)
+        face.setIcon(pipeline.cached(iconKey), style: iconStyles[iconKey], host: item.host, isPrivate: item.isPrivate, isBlank: false)
+        face.setSize(preview, column: metrics.siteColumnShare)
+        face.magnify(size.width / preview.width, from: CGPoint(x: 0, y: top))
+        ground.addSubview(face)
+        return ground
+    }
+
     /// Whether `id`'s card is half of a split card: the shell zooms the whole split for it.
     public func isSplitCard(_ id: UUID) -> Bool { pairs[id] != nil }
     func splitPartner(of id: UUID) -> UUID? { pairs[id]?.partner }
@@ -1318,7 +1496,7 @@ public final class TabGalleryViewController: UIViewController {
     }
 
     /// The views a transition zooms and fades: the cards, then the floating controls.
-    public var transitionContent: [UIView] { [scrollView, bottomBar, toast, archiveNotice, profileButton, pageDots] }
+    public var transitionContent: [UIView] { [scrollView, bottomBar, toast, profileButton, pageDots] }
 
     /// The cards' scroll view: the stack a transition zooms.
     public var transitionHost: UIView { scrollView }
@@ -1331,6 +1509,10 @@ public final class TabGalleryViewController: UIViewController {
     /// A transition is running: the cards hold still (no scroll, by finger or VoiceOver), so the
     /// card the page lands on stays where the run measured it.
     private var isTransitionLocked = false
+
+    public func setControlsHeld(_ held: Bool) {
+        bottomBar.isHeld = held
+    }
 
     public func setTransitionLock(_ locked: Bool) {
         isTransitionLocked = locked
@@ -1517,7 +1699,6 @@ public final class TabGalleryViewController: UIViewController {
 
     func dismissToastForReorder() {
         toast.hide(animated: true)
-        archiveNotice.hide(animated: true)
     }
 
     // MARK: VoiceOver
@@ -1543,7 +1724,7 @@ public final class TabGalleryViewController: UIViewController {
         scroll(to: target, animated: false)
         layoutCards()
         Signposts.signposter.endInterval(Signposts.galleryScroll, state)
-        let announcement = next >= order.count ? String(localized: "New Tab") : "Tab \(next + 1) of \(order.count)"
+        let announcement = next >= order.count ? String(localized: "New Tab") : String(localized: "Tab \(next + 1) of \(order.count)")
         UIAccessibility.post(notification: .pageScrolled, argument: announcement)
         return true
     }
@@ -1565,10 +1746,22 @@ extension TabGalleryViewController: UIGestureRecognizerDelegate {
         return velocity.y < 0 && CardSwipe.isLift(velocity: velocity)
     }
 
+    /// The space around the cards never changes the mode (owner, 2026-12-23): only a control that
+    /// says so does. An empty list has nothing to go back to, so there it does nothing.
     @objc func backgroundTapped() {
-        guard reorder == nil else { return }
-        Signposts.signposter.emitEvent(Signposts.galleryBack)
-        done()
+        guard reorder == nil, !items.isEmpty else { return }
+        // Over something that covers the page there is no page to change the mode of: back to that.
+        let onScreen = leavesToWhatItCovered || selectedID.map { items[$0] != nil } ?? false
+        let exit: GalleryEmptySpaceExit = onScreen ? .screen : dataSource.emptySpaceExit
+        switch exit {
+        case .screen:
+            Signposts.signposter.emitEvent(Signposts.galleryBack)
+            done()
+        case .tab(let id) where items[id] != nil:
+            Signposts.signposter.emitEvent(Signposts.galleryBack)
+            open(id)
+        case .tab, .nothing: break
+        }
     }
 
     @objc func backgroundSwiped(_ pan: UIPanGestureRecognizer) {
@@ -1652,7 +1845,7 @@ extension TabGalleryViewController: UIContextMenuInteractionDelegate {
     ) -> UIContextMenuConfiguration? {
         guard let (id, _) = card(for: interaction), let item = items[id] else { return nil }
         Signposts.signposter.emitEvent(Signposts.galleryMenu)
-        archiveNotice.hide(animated: true)
+        toast.remove("archive")
         revealForMenu(id)
         return UIContextMenuConfiguration(identifier: id as NSUUID, previewProvider: nil) { [weak self] _ in
             self?.cardMenu(for: item)
@@ -1715,13 +1908,13 @@ extension TabGalleryViewController: UIContextMenuInteractionDelegate {
     private func splitMenu(for half: SplitHalf) -> UIMenu {
         let split = half.split
         let left = items[split.left], right = items[split.right]
-        let separate = UIAction(title: "Separate Tabs", image: UIImage(systemName: "rectangle.split.2x1.slash")) { [weak self] _ in
+        let separate = UIAction(title: String(localized: "Separate Tabs"), image: UIImage(systemName: "rectangle.split.2x1.slash")) { [weak self] _ in
             Signposts.signposter.emitEvent(Signposts.splitSeparate, "switcher")
             self?.dataSource.separateSplit(split.id)
             self?.reloadTabs(animated: true)
         }
         separate.accessibilityIdentifier = "splitCard.separate"
-        let swap = UIAction(title: "Swap Sides", image: UIImage(systemName: "arrow.left.arrow.right")) { [weak self] _ in
+        let swap = UIAction(title: String(localized: "Swap Sides"), image: UIImage(systemName: "arrow.left.arrow.right")) { [weak self] _ in
             Signposts.signposter.emitEvent(Signposts.splitSwap, "switcher")
             self?.dataSource.swapSplit(split.id)
             self?.reloadTabs(animated: true)
@@ -1737,7 +1930,7 @@ extension TabGalleryViewController: UIContextMenuInteractionDelegate {
             closes.append(action)
         }
         let closeSplit = UIAction(
-            title: "Close Split", subtitle: "Or swipe the card up", image: UIImage(systemName: "xmark.square"), attributes: .destructive
+            title: String(localized: "Close Split"), subtitle: String(localized: "Or swipe the card up"), image: UIImage(systemName: "xmark.square"), attributes: .destructive
         ) { [weak self] _ in self?.closeSplit(split.id) }
         closeSplit.accessibilityIdentifier = "splitCard.close"
         // Close Other Tabs keeps the whole entry: both halves (`TabStore.tabsKept`).
@@ -1764,18 +1957,18 @@ extension TabGalleryViewController: UIContextMenuInteractionDelegate {
         if let half = pairs[id] { return splitMenu(for: half) }
         var top: [UIMenuElement] = []
         if dataSource.canOpenInOtherPane {
-            top.append(UIAction(title: "Open in Other Pane", image: UIImage(systemName: "rectangle.split.2x1")) { [weak self] _ in
+            top.append(UIAction(title: String(localized: "Open in Other Pane"), image: UIImage(systemName: "rectangle.split.2x1")) { [weak self] _ in
                 Signposts.signposter.emitEvent(Signposts.galleryOtherPane)
                 self?.dataSource.openInOtherPane(id)
             })
         }
         if let url = item.url {
-            top.append(UIAction(title: "Copy Link", image: UIImage(systemName: "link")) { _ in
+            top.append(UIAction(title: String(localized: "Copy Link"), image: UIImage(systemName: "link")) { _ in
                 Signposts.signposter.emitEvent(Signposts.galleryCopyLink)
                 UIPasteboard.plain.url = LinkTracking.cleanedNoting(url, for: .sharing, at: "copy")
                 Haptic.success.play()
             })
-            top.append(UIAction(title: "Share", image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in
+            top.append(UIAction(title: String(localized: "Share"), image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in
                 guard let self else { return }
                 Signposts.signposter.emitEvent(Signposts.galleryShare)
                 share(item, from: cards[id] ?? view)
@@ -1783,7 +1976,7 @@ extension TabGalleryViewController: UIContextMenuInteractionDelegate {
         }
         // Names the gesture: menus teach the shortcut (docs/ui-reference.md).
         let close = UIAction(
-            title: "Close Tab", subtitle: "Or swipe the card up", image: UIImage(systemName: "xmark"), attributes: .destructive
+            title: String(localized: "Close Tab"), subtitle: String(localized: "Or swipe the card up"), image: UIImage(systemName: "xmark"), attributes: .destructive
         ) { [weak self] _ in
             self?.closeTab(id)
         }
@@ -1805,8 +1998,7 @@ extension TabGalleryViewController: UIContextMenuInteractionDelegate {
             depart(card, animated: true)
         }
         reloadTabs(animated: true)
-        archiveNotice.hide(animated: reopens == 0)
-        if reopens > 0 { toast.show(animated: true, count: reopens) } else { toast.hide(animated: true) }
+        if reopens > 0 { showReopenToast(count: reopens) } else { toast.hide(animated: true) }
     }
 }
 

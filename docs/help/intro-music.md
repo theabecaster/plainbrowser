@@ -11,12 +11,12 @@ changed: {}
 ---
 While the first-launch screens play, tap the speaker button at the top, next to Skip. A slash on it means the music is off. Tap it again to turn it back on.
 
-The button shows only where the music can play. Once the screens end, the music ends with them.
+If your iPhone reports that another app is playing sound, the button shows a slash. Tap it to play the music and feel its vibrations too.
 
-Where the music can't play, the same button turns the screens' vibrations on and off.
+The button hides while a call or a page has the sound. Once the screens end, the music ends with them.
 <!-- es -->
 Mientras ves las pantallas de bienvenida, toca el botón de la bocina arriba, junto a Skip. Con una raya, la música está apagada. Tócalo otra vez para encenderla.
 
-El botón solo sale donde la música puede sonar. Cuando terminan las pantallas, la música termina con ellas.
+Si tu iPhone indica que otra app está reproduciendo sonido, el botón sale con una raya. Tócalo para oír la música y sentir sus vibraciones también.
 
-Donde la música no puede sonar, el mismo botón enciende y apaga las vibraciones de las pantallas.
+El botón se oculta mientras una llamada o una página usa el sonido. Cuando terminan las pantallas, la música termina con ellas.

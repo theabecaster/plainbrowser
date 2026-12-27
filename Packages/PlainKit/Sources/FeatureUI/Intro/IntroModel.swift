@@ -15,6 +15,8 @@ final class IntroModel {
         case promise, inside, icon, blocking, browseForMe, defaultBrowser, messages
         /// Packages (an update intro's slide, never onboarding's): packages-update-intro.md §2.
         case packages
+        /// Hiding the controls (an update intro's slide, never onboarding's).
+        case frameless
 
         /// The pages after the tour that set something up: Plain as the default browser, then the
         /// account. Skip leads to them, and Not Now is each one's own way on.
@@ -57,6 +59,9 @@ final class IntroModel {
     /// The safe area's leading x in the view: the steps (laid out inside the safe area) place the
     /// wide mode's columns, which are in the view's coordinates, from it.
     var safeMinX: CGFloat = 0
+    /// What the top row over the words keeps clear at its end for the clock beside a fold
+    /// (`IntroLayout.words`); 0 everywhere else.
+    var wordsRowInset: CGFloat = 0
     /// The page the steps are on (`IntroLayout.spread`): its top from the safe area's top, and its
     /// height (the safe area's on a phone). Set by the view controller with the mode.
     var spreadTop: CGFloat = 0
@@ -188,8 +193,8 @@ final class IntroModel {
             case .messages: messagesStep
             case .defaultBrowser: defaultBrowserStep
             case .promise, .inside, .blocking: true
-            // An update intro's slide only: onboarding lists Packages among its rows (`InsideStep`).
-            case .packages: false
+            // Update intros' slides only: onboarding lists Packages among its rows (`InsideStep`).
+            case .packages, .frameless: false
             }
         }
     }
@@ -253,7 +258,7 @@ final class IntroModel {
 
     var isLastStep: Bool { step == steps.last }
     /// The main button's words when it goes on: Next, or at the end Let’s Go (Done in an update).
-    var onwardTitle: String { isLastStep ? (isUpdate ? "Done" : "Let’s Go") : "Next" }
+    var onwardTitle: String { isLastStep ? (isUpdate ? String(localized: "Done") : String(localized: "Let’s Go")) : String(localized: "Next") }
     var onwardIdentifier: String { isLastStep ? (isUpdate ? "updateIntroDone" : "introLetsGo") : "introNext" }
 
     /// Opens Settings at Apple Intelligence (a test counts the calls instead).
@@ -524,6 +529,7 @@ extension UpdateIntroSlide {
         case .defaultBrowser: .defaultBrowser
         case .inside: .inside
         case .packages: .packages
+        case .frameless: .frameless
         }
     }
 }
@@ -549,7 +555,8 @@ enum IntroMotion {
     static let rise: CGFloat = 16
     static let lift: CGFloat = 10
     /// The dawn moving to a step's place (and the mark with it on the promise step).
-    static let dawn = Animation.spring(duration: 0.85, bounce: 0)
+    static let dawn = Animation.spring(duration: dawnDuration, bounce: 0)
+    static let dawnDuration: Double = 0.85
     /// The window changing shape between steps: quicker, so it is out of the way before the next
     /// step's headline arrives under it.
     static let dawnStep = Animation.spring(duration: 0.42, bounce: 0)

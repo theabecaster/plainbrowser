@@ -193,10 +193,10 @@ public final class FeatureSheets {
         { [addressBar] in await addressBar.flush() }
     }
 
-    /// The default page appearance from outside Settings (the page's control, the suggestion;
-    /// nil undoes a first pick), through the same owner and write queue as Settings itself: saved,
+    /// The default page appearance from outside Settings (Use for All Sites, the suggestion),
+    /// through the same owner and write queue as Settings itself: saved,
     /// applied here and handed to every other window, and an open (or later) Settings sheet shows it.
-    func setDefaultPageAppearance(_ appearance: PageAppearance?) async {
+    func setDefaultPageAppearance(_ appearance: PageAppearance) async {
         guard let model = makeSettingsModel() else { return }
         await model.setDefaultPageAppearance(appearance)
     }
@@ -359,8 +359,8 @@ public final class FeatureSheets {
             onOpen: onOpen, onRestore: onRestore
         )
         let controller = Self.sheet(TabSearchView(model: model, onDone: onDone), identifier: "tabSearchSheet")
-        // Private: drawn dark (Night ground, light ink, a dark keyboard), as the private search sheet.
-        if isPrivate { controller.overrideUserInterfaceStyle = .dark }
+        // Private: drawn dark (Coal ground, light ink, a dark keyboard), as the private search sheet.
+        if isPrivate { controller.setPrivateLook(true) }
         return (controller, model)
     }
 

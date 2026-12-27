@@ -142,6 +142,10 @@ public enum Signposts {
     /// Event: a hidden or collapsed bar comes back whole. Message: what brought it back (scroll
     /// up, edge tap, status bar, page end, navigation...).
     public static let toolbarReveal: StaticString = "toolbar.reveal"
+    /// Interval: from the push let go, or More's Hide Controls, to nothing of Plain's on screen.
+    public static let framelessEnter: StaticString = "frameless.enter"
+    /// Interval: from frameless ending to the bars at rest. Message: why it ended.
+    public static let framelessLeave: StaticString = "frameless.leave"
     /// Event: the tab strip, part way under the top bar's band with the bar already out, comes the
     /// rest of the way out in its own spring (another tab shown, the reader asking for the tabs).
     public static let stripRelease: StaticString = "toolbar.stripRelease"
@@ -265,6 +269,14 @@ public enum Signposts {
     /// Event: the button on a page that can't show (crashed, failed, form waiting): Reload or Try
     /// Again. The message says which.
     public static let pageStateAction: StaticString = "page.stateAction"
+    /// Event: the lost page on an error page ("start", "puff", "end", "pause", "resume").
+    public static let lostPage: StaticString = "page.lostPage"
+    /// Interval: the lost page's still world, from the error page's first layout until it shows.
+    public static let lostPageMake: StaticString = "page.lostPageMake"
+    /// Interval: what only a run needs (the strips, the plane's poses), drawn right after the still world.
+    public static let lostPageMakeRun: StaticString = "page.lostPageMakeRun"
+    /// Interval: Play Instead or Play Again pressed, until the frame with the plane off the ground.
+    public static let lostPageTakeOff: StaticString = "page.lostPageTakeOff"
     /// Event: Show Reader or Hide Reader from the page menu (or Back closing the reader).
     public static let readerToggle: StaticString = "page.reader"
     /// Event: the leading edge swipe in Reader began, or was let go short ("began", "cancelled");
@@ -445,7 +457,7 @@ public enum Signposts {
     /// Event: private browsing turned on or off (the gallery, the wide tab list's switch, a split ended by it).
     public static let privateMode: StaticString = "tab.privateMode"
     /// Interval: the screen changing mode ("in": to private, "out": to regular), from the change
-    /// to the end of its crossfade (`Motion.modeChangeDuration`).
+    /// to the end of its ink (`InkFill`) or crossfade (`Motion.modeChangeDuration`).
     public static let privateModeSwitch: StaticString = "tab.privateModeSwitch"
     /// Event: the private tabs locked ("left app", "left private"), or an unlock ended
     /// ("unlocked", "cancelled", "failed"); "leave" is Leave Private from the locked screen.
@@ -504,6 +516,9 @@ public enum Signposts {
     public static let galleryShowFirstFrame: StaticString = "gallery.showFirstFrame"
     /// Interval: the same for `gallery.openTab`, from the card's tap to its first moved frame.
     public static let galleryOpenTabFirstFrame: StaticString = "gallery.openTabFirstFrame"
+    /// Interval: a picked card's face over its page, from the zoom's rest until the page takes over
+    /// (message: `LaunchHoldRules.Reason`, or "dropped" when another tab took the screen).
+    public static let galleryFaceHold: StaticString = "gallery.faceHold"
     /// Interval: a card flicked away (or closed from its button or menu), until the card has left
     /// and the cards reflow.
     public static let galleryCardClose: StaticString = "gallery.cardClose"

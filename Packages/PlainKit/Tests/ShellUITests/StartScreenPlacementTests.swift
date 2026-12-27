@@ -55,7 +55,8 @@ struct StartScreenPlacementTests {
         if !screen.isShort { #expect(abs(mark.width - EmptyTabView.markSize) < 0.5, "whole size where there is room") }
         if screen.isWide {
             let middle = (top + bottom) / 2
-            #expect(frame.midY <= middle && frame.midY > middle - 60, "about the middle, a little above: \(frame.midY), \(middle)")
+            // At the middle or above it, to a rounding of the layout's.
+            #expect(frame.midY <= middle + 0.5 && frame.midY > middle - 60, "about the middle, a little above: \(frame.midY), \(middle)")
         }
     }
 
@@ -73,7 +74,7 @@ struct StartScreenPlacementTests {
         start.restingInsets = UIEdgeInsets(top: 20, left: 0, bottom: 0, right: 0)
         start.chromeInsets = UIEdgeInsets(top: 0, left: 0, bottom: 64, right: 0)
         window.addSubview(start)
-        start.setShortcuts([.init(id: "private", title: "Private Tab", symbol: "hand.raised") {}])
+        start.setShortcuts([.init(id: "private", title: "Private Tab", symbol: "plain.private") {}])
         start.setOffer(.init(
             message: DefaultBrowserPrompts.cardMessage, buttonTitle: DefaultBrowserPrompts.cardButtonTitle,
             buttonID: "offer", closeID: "close", action: {}, close: {}

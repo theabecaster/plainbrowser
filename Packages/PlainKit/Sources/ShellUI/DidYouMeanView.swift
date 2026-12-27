@@ -4,7 +4,7 @@ import UIKit
 
 /// What covers the page when a typed address can't be found but a site it likely meant can
 /// (`HostCorrection.Outcome.suggest`): one quiet line about the address, a New York "Did you mean"
-/// and the sites as large rows, then a search for what was typed and Try Again
+/// and the sites as large rows, then a search for what was typed and Reload
 /// (docs/decisions.md, "An address that can't be found: correct, suggest or search").
 final class DidYouMeanView: UIView {
     struct Content: Equatable {
@@ -23,7 +23,7 @@ final class DidYouMeanView: UIView {
 
     var onPick: (URL) -> Void = { _ in }
     var onSearch: () -> Void = {}
-    var onTryAgain: () -> Void = {}
+    var onReload: () -> Void = {}
 
     private let scroll = UIScrollView()
     private let caption = UILabel()
@@ -32,7 +32,7 @@ final class DidYouMeanView: UIView {
     private let suggestionRows = UIStackView()
     private let actionCard = DidYouMeanView.card()
     private let searchRow = DidYouMeanRow()
-    private let tryAgainRow = DidYouMeanRow()
+    private let reloadRow = DidYouMeanRow()
     private(set) var content: Content?
 
     override init(frame: CGRect) {
@@ -60,10 +60,10 @@ final class DidYouMeanView: UIView {
         searchRow.configure(glyph: .search, title: "", isAction: true)
         searchRow.accessibilityIdentifier = "didYouMean.search"
         searchRow.addAction(UIAction { [weak self] _ in self?.onSearch() }, for: .touchUpInside)
-        tryAgainRow.configure(glyph: .retry, title: String(localized: "Try Again"), isAction: true)
-        tryAgainRow.accessibilityIdentifier = "didYouMean.tryAgain"
-        tryAgainRow.addAction(UIAction { [weak self] _ in self?.onTryAgain() }, for: .touchUpInside)
-        let actions = UIStackView(arrangedSubviews: [searchRow, Self.separator(), tryAgainRow])
+        reloadRow.configure(glyph: .retry, title: String(localized: "Reload"), isAction: true)
+        reloadRow.accessibilityIdentifier = "didYouMean.reload"
+        reloadRow.addAction(UIAction { [weak self] _ in self?.onReload() }, for: .touchUpInside)
+        let actions = UIStackView(arrangedSubviews: [searchRow, Self.separator(), reloadRow])
         actions.axis = .vertical
         Self.fill(actionCard, with: actions)
 
@@ -104,7 +104,7 @@ final class DidYouMeanView: UIView {
             content.widthAnchor.constraint(equalTo: frame.widthAnchor),
         ])
 
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: DidYouMeanView, _) in
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, PrivateLook.self]) { (view: DidYouMeanView, _) in
             for card in [view.suggestionCard, view.actionCard] {
                 card.layer.borderColor = Palette.paperHairline.resolvedColor(with: view.traitCollection).cgColor
             }
@@ -137,6 +137,13 @@ final class DidYouMeanView: UIView {
         UIView.animate(
             withDuration: Motion.crossfadeDuration, delay: 0, options: [.allowUserInteraction, .beginFromCurrentState]
         ) { self.alpha = 1 }
+    }
+
+    /// The tab's paper: private's Coal with its own ink, or the regular one.
+    func setPrivate(_ isPrivate: Bool) {
+        guard traitOverrides.contains(PrivateLook.self) != isPrivate else { return }
+        setPrivateLook(isPrivate)
+        Paper.apply(to: self, private: isPrivate)
     }
 
     private func apply(_ content: Content) {

@@ -35,7 +35,8 @@ extension BrowserViewController {
         sidebar.view.isHidden = layout.sidebar == .hidden
         // Open over the bar (the inner screen's portrait): above the chrome before it widens. It
         // goes back under once it rests narrower (`setSidebar`'s completion), never mid-spring.
-        let isDrawer = layout.sidebarFloats && layout.expandedSidebarCoversChrome
+        // Not over the switcher (a window made narrower under it): it opens as the switcher leaves.
+        let isDrawer = layout.sidebarFloats && layout.expandedSidebarCoversChrome && !isShowingGallery
         if isDrawer { raiseSidebarOverChrome(true) } else if duo.sidebarInterval == nil { raiseSidebarOverChrome(false) }
         // The page and the bar dim under the drawer (inside a spring, with it).
         duo.sidebarScrim?.alpha = isDrawer ? 1 : 0
@@ -57,6 +58,7 @@ extension BrowserViewController {
             let scrim = UIView(frame: view.bounds)
             scrim.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             scrim.backgroundColor = Palette.drawerScrim
+            scrim.setPrivateAccent(pill.isPrivateTint)
             scrim.alpha = 0
             scrim.accessibilityIdentifier = "sideTabs.scrim"
             scrim.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(sidebarScrimTapped)))
@@ -198,6 +200,7 @@ extension BrowserViewController {
             setSidebar(layout.sidebar == .expanded ? .rail : .expanded, flicked: false)
         }
         // The footer: what left the skinny bar (owner, 2026-12-01). Each closes a drawer first.
+        sidebar.onPressPrivate = { [weak self] in self?.modeFillUI.haptics.prepare(in: self?.view) }
         sidebar.onTogglePrivate = { [weak self] in self?.sidebarTogglePrivate() }
         sidebar.onShowAllTabs = { [weak self] in
             guard let self else { return }
@@ -268,13 +271,25 @@ extension BrowserViewController {
     /// One window, one mode: the strip, the sidebar, New Tab and the chrome all follow it, and
     /// each window has its own (it is read from the window's own panes). The switcher never drops
     /// the tab on screen (an empty one is a card), so the screen under the cards keeps its mode.
+    /// A close takes the tab on screen away before the next one shows: the mode is the closing
+    /// tab's until then (`TabsUIState.closingMode`), so nothing reads regular in between and swaps
+    /// the lists, the chrome and the page's picture there and back.
     var showsPrivateMode: Bool {
         if let currentTab { return currentTab.isPrivate }
+        if let closing = tabsUI.closingMode { return closing }
         let panes = session.tabs.panes
         let focused = session.tabs.focusedPane
         return panes.indices.contains { index in
             index != focused && panes[index].map { session.tabs.store.tabs[$0]?.isPrivate == true } == true
         }
+    }
+
+    /// The close is done: the mode is the tab on screen's again. With none there (the store's next
+    /// tab was refused) the chrome and the lock follow what the window shows now, at once.
+    func endClosingMode() {
+        guard tabsUI.closingMode != nil else { return }
+        tabsUI.closingMode = nil
+        if currentTab == nil { setPrivateChrome(showsPrivateMode) }
     }
 
     /// A row tapped: the tab shows in the focused pane (or its pane gets the focus). A floating
@@ -313,12 +328,7 @@ extension BrowserViewController {
         buttonBar.setSidebarToggle(side, sidebarShown: shown)
         // The skinny bar's pill and field are compact too (owner, 2026-12-01).
         pill.setCompact(skinny)
-        let reserves = buttonBar.splitReserves(skinny: skinny)
-        let gap = ChromeGeometry.gap
-        let between = duo.top.pillBetweenButtons
-        guard between.count == 2 else { return }
-        if between[0].constant != reserves.leading + gap { between[0].constant = reserves.leading + gap }
-        if between[1].constant != -(reserves.trailing + gap) { between[1].constant = -(reserves.trailing + gap) }
+        arrangeTopBar()
     }
 
     /// The Private switch in the sidebar's footer: the other mode, as the switcher's other side
@@ -327,12 +337,16 @@ extension BrowserViewController {
     /// in the mode left changes; an empty tab there stays.
     func sidebarTogglePrivate() {
         let toPrivate = !showsPrivateMode
+        if toPrivate, unlocksFirst(then: { [weak self] in self?.sidebarTogglePrivate() }) { return }
         if toPrivate {
             Signposts.signposter.emitEvent(Signposts.privateMode, "sidebar in")
         } else {
             Signposts.signposter.emitEvent(Signposts.privateMode, "sidebar out")
         }
-        Haptic.selection.play(in: view)
+        // The fold is felt by itself, and so is Reduce Motion's crossfade; a locked page plays nothing.
+        defer {
+            if modeFillUI.ink == nil, !Motion.prefersCrossfade, !isUnderPrivateShield { Haptic.selection.play(in: view) }
+        }
         collapseFloatingSidebar()
         if isEditingAddress { endAddressEditing() }
         if let id = session.tabs.mostRecent(private: toPrivate) {
@@ -360,7 +374,7 @@ extension BrowserViewController {
     var sidebarEdgeSwipeMayBegin: Bool {
         guard let layout = duo.layout, layout.showsSidebar, layout.sidebar == .hidden else { return false }
         guard !isEditingAddress, !isShowingGallery, presentedViewController == nil, !duo.isDraggingSidebar,
-              !sidePaneUI.isAnimating, !isMessagesSurfaceOpen, !isShowingPostViewer else { return false }
+              !framelessUI.ownsChrome, !sidePaneUI.isAnimating, !isMessagesSurfaceOpen, !isShowingPostViewer else { return false }
         return !sidebarEdgeHasHistory(onRight: layout.sidebarOnRight)
     }
 
@@ -409,8 +423,25 @@ extension BrowserViewController {
         duo.sidebarRequest = state
         if state != .hidden { duo.lastShownSidebar = state }
         saveSidebarState()
+        springSidebar(to: state, flicked: flicked)
+    }
+
+    /// The sidebar's spring to where the layout puts it now, `state` for the signpost.
+    /// - Parameter animated: false where nobody sees it: it is there in the next turn (the caller may
+    ///   be inside a layout pass).
+    func springSidebar(to state: SidebarState, flicked: Bool, animated: Bool = true) {
         let signposter = Signposts.signposter
         if let interval = duo.sidebarInterval { signposter.endInterval(Signposts.sidebarState, interval, "replaced") }
+        guard animated else {
+            duo.sidebarInterval = nil
+            view.setNeedsLayout()
+            return DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                UIView.performWithoutAnimation { self.view.layoutIfNeeded() }
+                applySidebarToggle()
+                duo.sidebar?.restShadow()
+            }
+        }
         let interval = signposter.beginInterval(Signposts.sidebarState, id: signposter.makeSignpostID(), "\(state.rawValue)")
         duo.sidebarInterval = interval
         duo.sidebar?.view.isHidden = false

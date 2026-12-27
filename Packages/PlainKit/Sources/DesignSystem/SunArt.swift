@@ -37,6 +37,14 @@ public nonisolated enum SunArt {
 
         /// `color` in sRGB (black if it cannot be converted).
         public init(_ color: CGColor) {
+            // A `UIColor` made of red, green and blue is in sRGB already (the extended one holds the same
+            // numbers from 0 to 1). The first conversion of a process takes 4 ms, before the first frame.
+            let name = color.colorSpace?.name
+            if name == CGColorSpace.sRGB || name == CGColorSpace.extendedSRGB, let c = color.components, c.count == 4,
+               c.allSatisfy({ (0...1).contains($0) }) {
+                self.init(r: c[0], g: c[1], b: c[2], a: c[3])
+                return
+            }
             let srgb = color.converted(to: SunArt.space, intent: .defaultIntent, options: nil) ?? color
             let c = srgb.components ?? [0, 0, 0, 1]
             if c.count >= 4 {

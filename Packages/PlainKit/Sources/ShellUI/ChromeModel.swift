@@ -44,6 +44,8 @@ struct ChromeGeometry: Equatable {
     var safeBottom: CGFloat
     /// Whether the bottom button bar shows under the pill (iPhones without a vertical bar).
     var hasButtonBar: Bool
+    /// The bottom strip that brings the bars back while frameless; 0 otherwise.
+    var framelessEdge: CGFloat = 0
 
     static let pillHeight: CGFloat = 48
     static let barHeight: CGFloat = 48
@@ -89,7 +91,10 @@ struct ChromeGeometry: Equatable {
     /// The top of the strip a hidden bar leaves along the bottom edge: the home-indicator zone,
     /// where a tap brings the bar back. The page scrolls under it, and the page's inset covers
     /// only it, so a fixed footer rests just above the indicator.
-    var hiddenTop: CGFloat { viewHeight - max(safeBottom, Self.revealEdgeMinimum) }
+    var hiddenTop: CGFloat { viewHeight - max(safeBottom, Self.revealEdgeMinimum, framelessEdge) }
+
+    /// How far the small pill sinks to be off the screen.
+    var pillSink: CGFloat { viewHeight - collapsedTop + Self.hiddenClearance }
 
     /// The pill's vertical translation and scale at collapse `progress` (0 expanded, 1 the pill,
     /// 2 hidden), for a transform about its center. Past 1 it sinks below the bottom edge.
@@ -98,7 +103,7 @@ struct ChromeGeometry: Equatable {
         let scale = 1 - (1 - Self.compactScale) * p
         let bottom = pillRestBottom + (collapsedBottom - pillRestBottom) * p
         let restCenter = pillRestBottom - Self.pillHeight / 2
-        let sink = (viewHeight - collapsedTop + Self.hiddenClearance) * min(max(progress - 1, 0), 1)
+        let sink = pillSink * min(max(progress - 1, 0), 1)
         return (bottom - Self.pillHeight * scale / 2 - restCenter + sink, scale)
     }
 
@@ -334,6 +339,14 @@ struct ChromeCollapse: Equatable {
         resetTracking()
     }
 
+    /// A release at the page's top keeps the bar out, unless the flick carries the page on from there:
+    /// a quick flick on a busy main thread comes in one go, its release before the page has moved a
+    /// point (logged on the Duo: began and ended 5 ms apart at the top, then coasted 630 pt under a
+    /// bar that stayed). A page pulled past its top bounces back first, and the bar stays for that.
+    static func staysAtTop(offset: CGFloat, top: CGFloat, coastEnd: CGFloat) -> Bool {
+        offset < top - 0.5 || (offset <= top && coastEnd <= top)
+    }
+
     /// Where the bar should settle when the finger lifts.
     ///
     /// - Parameters:
@@ -455,7 +468,7 @@ struct PullToRefreshTracker: Equatable {
     }
 }
 
-/// Try Again on an error page, watched until its load ends: one that fails again gets the warning
+/// Reload on an error page, watched until its load ends: one that fails again gets the warning
 /// haptic (haptics plan, §4.7), since the same sentence coming back is no answer by itself. The
 /// watch is for one tab and one address: another tab on screen, a load that ends without failing,
 /// or a failure of another address (a new one typed meanwhile) ends it silently.
@@ -465,7 +478,7 @@ struct RetryWatch: Equatable {
     private var failures = 0
     private var started = false
 
-    /// Try Again was tapped on `tab`'s error page, loading `address` again; `failures` is the
+    /// Reload was tapped on `tab`'s error page, loading `address` again; `failures` is the
     /// tab's failed-load count then.
     mutating func begin(_ tab: UUID, address: URL?, failures: Int) {
         self.tab = tab

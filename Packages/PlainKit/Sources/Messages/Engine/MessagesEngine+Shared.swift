@@ -314,6 +314,15 @@ extension MessagesEngine: HandoffOutbox {
             return
         }
         snapshotWriting = true
+        // On a task of its own: a caller's cancel (iOS ending a background refresh) would throw out
+        // of the store's reads, which look like a store that cannot be read, and the file would go
+        // (the Share sheet empty, every notification "New message"). Kept as it was instead, it
+        // could show what was hidden or blocked since. One short read and one small file: it
+        // finishes. The calls folded into this write do not depend on this caller either.
+        await Task { await self.writeRequestedTrustSnapshots() }.value
+    }
+
+    private func writeRequestedTrustSnapshots() async {
         defer { snapshotWriting = false }
         repeat {
             snapshotAgain = false

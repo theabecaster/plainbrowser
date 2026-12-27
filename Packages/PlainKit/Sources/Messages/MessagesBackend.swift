@@ -172,9 +172,9 @@ protocol MessagesBackend: Sendable {
     func setBlocked(_ blocked: Bool, accountID: String) async throws
     /// Accept on a key change row: the person's new key becomes the pinned one (protocol §6),
     /// held messages show, waiting ones go, and the account's other devices follow.
-    /// `devicesOnly` is what the row said: a change that has since become another kind is not
-    /// accepted under the old words.
-    func acceptKeyChange(accountID: String, devicesOnly: Bool) async
+    /// `changeID` is the change the row showed (`MessageItem.KeyChange`): a later one is not
+    /// accepted with it. Throws when it was not stored: the row still asks.
+    func acceptKeyChange(accountID: String, changeID: String) async throws
 
     func blockedPeople() async throws -> [Friend]
     func report(
@@ -261,13 +261,18 @@ protocol MessagesBackend: Sendable {
     /// engine at a cold launch, and reads the queue for a conversation not stored yet. Nil when
     /// this account holds no such conversation.
     func conversationID(forPushThread thread: String) async -> String?
+    /// The message a push names by its chat and its place there, as it may show now.
+    func pushedMessage(conversationID: String, seq: UInt64) async -> PushedMessage
     /// Keeps an inline reply that could not be stored as a message: the conversation's draft, or,
     /// for a conversation not found yet, kept until a connection finds it. False: nothing kept it.
     func keepNotificationReply(_ text: String, conversationID: String?, pushThread: String) async -> Bool
     /// Handles an inline notification reply inside one live session, refusing replies whose
-    /// `originAccount` is missing or belongs to another account with `.stale`.
+    /// `originAccount` is missing or belongs to another account with `.stale`. `answering`: what the
+    /// notification was made with; stored, the reply reads the chat up to that message, if this
+    /// device has it, and no further.
     func replyFromNotification(
-        _ text: String, conversationID: String?, pushThread: String, originAccount: String?, within seconds: TimeInterval
+        _ text: String, conversationID: String?, pushThread: String, originAccount: String?, answering: NotificationRows.Made?,
+        within seconds: TimeInterval
     ) async -> NotificationReplyOutcome
     func retry(messageID: String, conversationID: String) async
     /// `mentions`: the new text's picked names (group mentions), in `text`'s UTF-16 units.
@@ -307,7 +312,8 @@ protocol MessagesBackend: Sendable {
     func setDraft(_ text: String, mentions: [OutgoingMention], conversationID: String) async
     func markRead(conversationID: String) async
     /// The conversation is on screen (or left it): reads follow, and the server holds its pushes.
-    func setVisible(_ visible: Bool, conversationID: String) async
+    /// `order` counts what was said, over all conversations: an older word never undoes a newer.
+    func setVisible(_ visible: Bool, conversationID: String, order: Int?) async
     /// The composer has text the person is writing (call on every change), or no longer does.
     /// The engine decides when a signal goes (`TypingRules`), and to whom.
     func setTyping(_ typing: Bool, conversationID: String) async

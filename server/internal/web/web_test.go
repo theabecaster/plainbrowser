@@ -561,3 +561,76 @@ func TestSupport(t *testing.T) {
 		}
 	}
 }
+
+// What a site claim's DNS record does, for the person asked to add it: the
+// same constant page for everyone, whatever the link carries.
+func TestSitePage(t *testing.T) {
+	s, _ := site(t, func(c *Config) { c.SupportEmail = "help@example.com" })
+	rec := do(s, "GET", "/site")
+	webHeaders(t, rec, false)
+	body := rec.Body.String()
+	for _, want := range []string{"<h1>Manage your site&#39;s comments</h1>", "It is one TXT record at your domain.",
+		"<strong>Add it only if you know who sent it.</strong>", `<a href="/get/go">Get Plain</a>`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("missing %s in %s", want, body)
+		}
+	}
+	if rec.Code != 200 || strings.Contains(body, "<script") || strings.Contains(body, "http-equiv") {
+		t.Fatalf("%d %s", rec.Code, body)
+	}
+	if got := do(s, "GET", "/site?host=example.com").Body.String(); got != body {
+		t.Error("the page follows its query")
+	}
+	// No GET_PLAIN_URL yet: no button at all, never a dead link.
+	early, _ := site(t, func(c *Config) { c.Target = "" })
+	if got := do(early, "GET", "/site").Body.String(); strings.Contains(got, "/get/go") || !strings.Contains(got, "Plain isn't available yet.") {
+		t.Errorf("without a target: %s", got)
+	}
+	if rec := do(s, "GET", "/site/x"); rec.Code != 404 {
+		t.Errorf("/site/x: %d", rec.Code)
+	}
+	if got := do(s, "GET", "/support").Body.String(); !strings.Contains(got, `Own a site? <a href="/site">Manage its comments in Plain</a>`) {
+		t.Errorf("/support has no link to /site: %s", got)
+	}
+}
+
+// ?lang=es: /site and /support in Spanish (owner, 2026-12-24 and 2026-12-27).
+// Any other language gets the English.
+func TestSitePageSpanish(t *testing.T) {
+	s, _ := site(t, func(c *Config) { c.SupportEmail = "help@example.com" })
+	for _, c := range []struct {
+		path, lang, html string
+		want             []string
+	}{
+		{"/site?lang=es", "es", "es", []string{"<h1>Administra los comentarios de tu sitio</h1>", `<a href="/get/go">Obtener Plain</a>`,
+			`content="https://plainbrowser.com/site?lang=es"`}},
+		{"/site?lang=fr", "en", "en", []string{"<h1>Manage your site&#39;s comments</h1>", `<a href="/get/go">Get Plain</a>`}},
+		{"/site", "en", "en", []string{"<h1>Manage your site&#39;s comments</h1>"}},
+		{"/support?lang=es", "es", "es", []string{"<h1>Ayuda de Plain</h1>", "<p>Preguntas, reportes y apelaciones: <!--email_off-->",
+			`<p>¿Tienes un sitio? <a href="/site?lang=es">Administra sus comentarios en Plain</a></p>`}},
+		{"/support?lang=fr", "en", "en", []string{"<h1>Plain support</h1>", "<p>Questions, reports and appeals: <!--email_off-->",
+			`Own a site? <a href="/site">Manage its comments in Plain</a>`}},
+		{"/support", "en", "en", []string{"<h1>Plain support</h1>", "<p>Questions, reports and appeals: <!--email_off-->",
+			`Own a site? <a href="/site">Manage its comments in Plain</a>`}},
+	} {
+		rec := do(s, "GET", c.path)
+		webHeaders(t, rec, false)
+		body := rec.Body.String()
+		if rec.Code != 200 || rec.Header().Get("Content-Language") != c.lang || !strings.Contains(body, `<html lang="`+c.html+`">`) {
+			t.Errorf("%s: %d %q", c.path, rec.Code, rec.Header().Get("Content-Language"))
+		}
+		for _, w := range c.want {
+			if !strings.Contains(body, w) {
+				t.Errorf("%s: missing %s in %s", c.path, w, body)
+			}
+		}
+		if head := do(s, "HEAD", c.path); head.Code != 200 || head.Body.Len() != 0 || head.Header().Get("Content-Language") != c.lang {
+			t.Errorf("%s HEAD: %d", c.path, head.Code)
+		}
+	}
+	// No GET_PLAIN_URL: no button, and no English line on the Spanish page.
+	early, _ := site(t, func(c *Config) { c.Target = "" })
+	if got := do(early, "GET", "/site?lang=es").Body.String(); strings.Contains(got, "/get/go") || strings.Contains(got, "available yet") {
+		t.Errorf("without a target: %s", got)
+	}
+}

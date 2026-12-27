@@ -21,6 +21,22 @@ extension Signposts {
     /// own, the sign-in and the setup, until the Passport is asked for). Its message names where
     /// the tap went: `card`, `own`, `signIn`, `setup`.
     public static let commentsPerson: StaticString = "comments.person"
+    /// Interval: the hidden row tapped, until the hidden comments, or why not, are on screen.
+    public static let commentsHidden: StaticString = "comments.hidden"
+    /// Interval: Hide or Unhide tapped, until the server answers. The row leaves at the tap.
+    public static let commentsHide: StaticString = "comments.hide"
+    /// Interval: Pin or Unpin tapped, until the server answers.
+    public static let commentsPin: StaticString = "comments.pin"
+    /// Interval: Slow Mode, Turn Off or Turn On Comments tapped, until the server answers.
+    public static let commentsOwnerMode: StaticString = "comments.ownerMode"
+    /// Interval: a site's claim screen asked for, until its record, or why not, is on screen.
+    public static let claimOpen: StaticString = "claim.open"
+    /// Interval: one look at the record, until the server answers.
+    public static let claimCheck: StaticString = "claim.check"
+    /// Event: Copy or Send to Someone on the claim screen; its message says which.
+    public static let claimShare: StaticString = "claim.share"
+    /// Interval: Stop Managing confirmed, until the server answers.
+    public static let claimStop: StaticString = "claim.stop"
     /// Interval: the commenter's card's button (Add, Message, Accept, Unblock), until it answers.
     public static let commentsPersonAction: StaticString = "comments.person.action"
 }

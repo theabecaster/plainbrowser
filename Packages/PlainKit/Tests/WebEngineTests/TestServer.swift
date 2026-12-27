@@ -38,6 +38,7 @@ final class TestServer: @unchecked Sendable {
     private let route: @Sendable (Request) -> Response
     private let lock = NSLock()
     private var _requests: [Request] = []
+    private var unanswered: [NWConnection] = []
 
     var requests: [Request] { lock.withLock { _requests } }
     private var _tlsHellos = 0
@@ -80,6 +81,7 @@ final class TestServer: @unchecked Sendable {
 
     func stop() {
         listener.cancel()
+        for connection in lock.withLock({ unanswered }) { connection.cancel() }
     }
 
     private func serve(_ connection: NWConnection) {
@@ -120,6 +122,8 @@ final class TestServer: @unchecked Sendable {
         let request = Request(method: parts.first ?? "GET", path: parts.count > 1 ? parts[1] : "/", headers: headers)
         lock.withLock { _requests.append(request) }
         let response = route(request)
+        // `X-Never-Answers`: the request stays open with nothing sent, so its page never begins.
+        if response.headers["X-Never-Answers"] != nil { return lock.withLock { unanswered.append(connection) } }
         var text = "HTTP/1.1 \(response.status) \(response.reason)\r\n"
         var allHeaders = response.headers
         // `X-Omit-Length`: omit Content-Length so URLSession sees unknown length (-1).

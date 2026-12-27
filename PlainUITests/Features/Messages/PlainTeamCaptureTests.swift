@@ -86,7 +86,7 @@ final class PlainTeamCaptureTests: XCTestCase {
         let settings = app.buttons["menu.settings"]
         XCTAssertTrue(settings.waitFor(timeout: 3))
         settings.tap()
-        let entry = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "App Icon")).firstMatch
+        let entry = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", L("App Icon"))).firstMatch
         XCTAssertTrue(entry.waitFor(timeout: 3))
         entry.tap()
         pause(1.2)

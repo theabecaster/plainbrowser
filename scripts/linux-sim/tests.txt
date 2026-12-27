@@ -5,7 +5,7 @@
 #
 # <id> is a class (PlainUITests/Class, PlainTests/Class) or one test (.../Class/test). A mac line
 # wins over a linux line. Anything with no line runs on a Mac. A red result on the box counts only
-# after the same job reruns it on a Mac (docs/testing.md, "The Linux test box").
+# after a Mac has run it too, as its own job (docs/testing.md, "The Linux test box").
 #
 # Add a linux line only after 3 runs on the box gave the Mac's result for every test of the class,
 # compared with scripts/linux-sim/compare.py. Remove it at the first wrong green.
@@ -23,6 +23,8 @@ mac PlainUITests/HapticsTests
 # keyboard; fix-hold-keyboard makes it skip there). Back on the box only after that is in dev.
 mac PlainUITests/MessageHoldTests
 mac PlainUITests/CountdownHoldTests
+# The Appearance menu hangs the app there (reason below). Do not try again without a newer x86sim.
+mac PlainUITests/DarkPagesUITests
 # Speed and cost: never measured on the box.
 mac PlainUITests/PerfTests
 mac PlainUITests/PlainProofUITests
@@ -75,8 +77,10 @@ linux PlainUITests/TabsTests
 # UI classes, 3 of 3 runs on the box (6 phones, 2026-12-16, dev 60977d7b3) with the same result for
 # every test as one test Mac run of the same commit, no retry (scripts/linux-sim/compare.py, lane
 # ci-green-3). SwipeBackTests' content pop is flaky on the Macs too (quarantined, 1 of 5 there) and
-# went red once of 3 on the box: it stays on the Macs. DarkPagesUITests (8 tests red on the box) and
-# HomeScreenTests (red on the box, green on the Mac) stay on the Macs.
+# went red once of 3 on the box: it stays on the Macs. HomeScreenTests (red on the box, green on the
+# Mac) stays on the Macs. So does DarkPagesUITests (8 tests red on the box): opening the Appearance
+# menu in Plain's settings hangs the app's main thread there for over 30 s (seen again in two tests,
+# 2026-12-22). No stack was kept; the thread's last lines are UIKit's menu animation, none of Plain's.
 linux PlainUITests/AutoFillTests
 linux PlainUITests/DownloadsTests
 linux PlainUITests/LaunchTests

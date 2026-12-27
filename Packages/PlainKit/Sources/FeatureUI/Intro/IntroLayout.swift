@@ -69,6 +69,17 @@ enum IntroLayout {
         var isWide: Bool { if case .wide = self { true } else { false } }
     }
 
+    /// The words' column where it is the right one, `column` as the safe area leaves it. Beside a
+    /// fold (the Duo's inner screen on its side) the safe area keeps a whole strip clear for the
+    /// clock, which only fills the top corner: the headline, its line and the buttons take the
+    /// column to the page's margin, as the art does on the other side, and only the top row stays
+    /// clear (`rowInset`). Without a fold, or with nothing kept clear, the column as it is.
+    static func words(_ column: ClosedRange<CGFloat>, bounds: CGRect, hasFold: Bool) -> (span: ClosedRange<CGFloat>, rowInset: CGFloat) {
+        let end = bounds.maxX - CGFloat(FixedChoices.introWideMargin)
+        guard hasFold, end > column.upperBound else { return (column, 0) }
+        return (column.lowerBound...end, end - column.upperBound)
+    }
+
     /// The room under the promise mark's foot in the wide layout: the mark hangs below the tall
     /// window's sill with this much paper under it.
     static let wideFootRoom: CGFloat = 24
@@ -119,7 +130,7 @@ enum IntroLayout {
 
     /// `typing`: a field of the Messages step is open on the phone's layout (the keyboard is up).
     static func isBand(_ step: IntroModel.Step, typing: Bool = false) -> Bool {
-        step == .inside || step == .icon || step == .blocking || step == .browseForMe || step == .packages
+        step == .inside || step == .icon || step == .blocking || step == .browseForMe || step == .packages || step == .frameless
             || (step == .messages && typing)
     }
 
@@ -149,7 +160,7 @@ enum IntroLayout {
         case .messages: clamp(safeHeight * 0.2, 120, 220)
         // Packages: a band, so the chat and the status card keep their room on the Duo's outer
         // screen.
-        case .inside, .icon, .blocking, .browseForMe, .packages: clamp(safeHeight * 0.085, 56, 76)
+        case .inside, .icon, .blocking, .browseForMe, .packages, .frameless: clamp(safeHeight * 0.085, 56, 76)
         }
     }
 
@@ -162,8 +173,8 @@ enum IntroLayout {
         case .blocking: 0.75
         case .browseForMe: 0.88
         case .defaultBrowser: 0.94
-        // An update intro's slide: a sun well up, as on the later steps it sits among.
-        case .packages: 0.94
+        // Update intros' slides: a sun well up, as on the later steps they sit among.
+        case .packages, .frameless: 0.94
         case .messages: 1
         }
     }

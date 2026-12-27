@@ -7,17 +7,19 @@ import TabGalleryUI
 import UIKit
 import WebEngine
 
-/// The later default-browser asks in one window (docs/decisions.md, "Two later asks for the default
-/// browser"). Which ask may show is `DefaultBrowserPrompts.laterAsk()`'s; this holds what this
+/// The later default-browser ask in one window (docs/decisions.md, "The default-browser reminder
+/// really shows"). Whether it may show is `DefaultBrowserPrompts.laterAsk()`'s; this holds what this
 /// window's start screen and open field make of it.
 final class DefaultAskState {
-    /// The ask that may show, as last read; `isRead` false: not read yet.
-    var ask: DefaultBrowserAsk?
+    /// Whether the ask may show; the package tests stand a kept phone in here.
+    var read: () -> Bool = { DefaultBrowserPrompts.laterAsk() == .shows }
+    /// The ask may show, as last read; `isRead` false: not read yet.
+    var mayShow = false
     var isRead = false
-    /// The ask this opening of the field shows as a row. Decided before the sheet's first frame and
+    /// This opening of the field shows the ask as a row. Decided before the sheet's first frame and
     /// only ever taken away after it, so no row arrives under a finger; gone for the opening once
     /// something is typed or said.
-    var opening: DefaultBrowserAsk?
+    var isInField = false
     /// The row's trip to Settings, until the system's answer.
     var trip: DefaultBrowserStatus.Trip?
     /// The trip ended with Plain as the default: the row says so until the field is used or closed.
@@ -29,15 +31,15 @@ final class DefaultAskState {
 extension BrowserViewController {
     // MARK: What may show
 
-    /// The ask that may show now: read when first needed, then again at each opening of the field,
+    /// Whether the ask may show now: read when first needed, then again at each opening of the field,
     /// each return to Plain, a new day, and `DefaultBrowserPrompts.changed`.
-    var laterDefaultAsk: DefaultBrowserAsk? {
-        if !defaultAsk.isRead { readLaterDefaultAsk() }
-        return defaultAsk.ask
+    var mayShowDefaultAsk: Bool {
+        if !defaultAsk.isRead { readDefaultAsk() }
+        return defaultAsk.mayShow
     }
 
-    private func readLaterDefaultAsk() {
-        defaultAsk.ask = DefaultBrowserPrompts.laterAsk()
+    private func readDefaultAsk() {
+        defaultAsk.mayShow = defaultAsk.read()
         defaultAsk.isRead = true
     }
 
@@ -47,9 +49,9 @@ extension BrowserViewController {
     func defaultAskMayHaveChanged(rows: Bool = true) {
         // Not read yet: nothing shows it, and a launch to a page never pays for the read.
         if defaultAsk.isRead {
-            let before = defaultAsk.ask
-            readLaterDefaultAsk()
-            if defaultAsk.ask != before {
+            let before = defaultAsk.mayShow
+            readDefaultAsk()
+            if defaultAsk.mayShow != before {
                 updateStartOffer(animated: true)
                 scheduleStartLookRefresh()
             }
@@ -58,78 +60,79 @@ extension BrowserViewController {
         guard isEditingAddress, rows else { return }
         if isFieldUnderSplash {
             decideDefaultAskOnceMore()
-        } else if defaultAsk.opening != nil, defaultAsk.trip == nil, defaultAsk.opening != defaultAsk.ask {
+        } else if defaultAsk.isInField, defaultAsk.trip == nil, !defaultAsk.mayShow {
             dropDefaultAskRow()
         }
     }
 
-    /// A regular empty tab whose start screen names no profile: nothing is behind the field, and the
-    /// ask is never made in a private tab.
+    /// The empty field of a regular tab, in any profile: over a start screen, or the fresh search
+    /// Plain opens by itself after hours away, where nobody was reading the page behind it. Never the
+    /// field a person opens from a page, and never in a private tab.
     private var isDefaultAskPlace: Bool {
-        guard let tab = currentTab, session.tabs.isEmpty(tab.id), !tab.isPrivate, !showsPrivateMode else { return false }
-        return startScreenMessage(private: false, profile: session.tabs.activeProfile) == EmptyTabView.defaultMessage
+        guard !showsPrivateMode else { return false }
+        // The launch's own search, its tab not in yet: an empty one, or a fresh search over the saved one.
+        guard let tab = currentTab else { return launchOpensSearch }
+        return !tab.isPrivate && (launchUI.isFreshSearch || session.tabs.isEmpty(tab.id))
     }
 
     // MARK: The row in the field
 
     /// The field opens: whether this opening has the row, before its first frame.
+    /// Under the launch splash it waits for the tab (`startSession`), or for the splash to go
+    /// (`releaseLaunchKeyboard`): the row adds no read before the first frame.
     func decideDefaultAskForOpening() {
+        guard currentTab != nil || !isFieldUnderSplash else { return endDefaultAskRow() }
+        decideDefaultAsk()
+    }
+
+    private func decideDefaultAsk() {
         endDefaultAskRow()
+        defer { logDefaultAsk() }
         guard isDefaultAskPlace, (pill.textField.text ?? "").isEmpty else { return }
-        readLaterDefaultAsk()
-        // The last ask is made beside a link to open, and nowhere else.
-        guard let ask = defaultAsk.ask, ask == .first || focusUI.copiedLink.offer(excluding: nil) != nil else { return }
-        defaultAsk.opening = ask
+        readDefaultAsk()
+        defaultAsk.isInField = defaultAsk.mayShow
+    }
+
+    /// Why the ask shows here or not, for a sysdiagnose (`DefaultBrowserPrompts.logLaterAsk`).
+    func logDefaultAsk() {
+        let place: DefaultBrowserPrompts.LaterAskPlace = if defaultAsk.isInField {
+            .row
+        } else if isDefaultAskPlace {
+            isEditingAddress ? .openField : tabsUI.start.offer != nil ? .card : .closedField
+        } else {
+            showsPrivateMode || currentTab?.isPrivate == true ? .private : .page
+        }
+        DefaultBrowserPrompts.logLaterAsk(place: place)
     }
 
     /// Nobody has seen the launch's field yet: the splash, or an intro, is over it.
     private var isFieldUnderSplash: Bool { !launchUI.keyboardHolds.isEmpty }
 
-    /// The saved tabs, the system's answer or a copied link came in while the splash still covers
-    /// the launch's field: its opening is decided again. Later, they wait for the next opening.
+    /// The saved tabs or the system's answer came in while the splash still covers the launch's field,
+    /// or the splash goes before the tabs came: its opening is decided again. Later, they wait for the next opening.
     func decideDefaultAskOnceMore() {
         guard isEditingAddress, isFieldUnderSplash else { return }
-        let before = defaultAsk.opening
-        decideDefaultAskForOpening()
-        if defaultAsk.opening != before { refreshFocusRowsIfShown() }
+        let before = defaultAsk.isInField
+        decideDefaultAsk()
+        if defaultAsk.isInField != before { refreshFocusRowsIfShown() }
     }
 
     /// The row this opening shows, under Open Copied Link.
     var defaultAskItem: SheetItem? {
-        guard isDefaultAskPlace else { return nil }
-        if defaultAsk.isDone { return .defaultBrowser(done: true) }
-        return defaultAsk.opening == nil || hasLostItsLink ? nil : .defaultBrowser(done: false)
-    }
-
-    /// The last ask is made beside a link to open: the link gone (another copy, or too old), so is
-    /// the ask. Not while its trip is out, whose answer it waits for.
-    private var hasLostItsLink: Bool {
-        defaultAsk.opening == .last && defaultAsk.trip == nil && focusUI.copiedLink.offer(excluding: nil) == nil
-    }
-
-    /// The copied link changed, before the open field's rows are built again.
-    func copiedLinkMayHaveLeftDefaultAsk() {
-        if hasLostItsLink { endDefaultAskRow() }
-    }
-
-    /// Another window made a second profile: this start screen now names its own, and the open
-    /// field's ask goes as the card does.
-    func profilesMayHaveEndedDefaultAskRow() {
-        guard isEditingAddress, defaultAsk.opening != nil || defaultAsk.isDone, let tab = currentTab,
-              session.tabs.isEmpty(tab.id), !tab.isPrivate, !isDefaultAskPlace else { return }
-        dropDefaultAskRow()
+        guard isDefaultAskPlace, defaultAsk.isDone || defaultAsk.isInField else { return nil }
+        return .defaultBrowser(done: defaultAsk.isDone)
     }
 
     /// The field closed, or something was typed: no row for the rest of this opening.
     func endDefaultAskRow() {
-        defaultAsk.opening = nil
+        defaultAsk.isInField = false
         defaultAsk.trip = nil
         defaultAsk.isDone = false
     }
 
     /// The row leaves an empty field that stays open, and the rows under it close the gap.
     func dropDefaultAskRow() {
-        guard defaultAsk.opening != nil || defaultAsk.isDone else { return }
+        guard defaultAsk.isInField || defaultAsk.isDone else { return }
         endDefaultAskRow()
         sheet.closesGap()
         refreshFocusRowsIfShown()
@@ -138,11 +141,11 @@ extension BrowserViewController {
     /// The row was tapped: Settings opens, and the sheet stays for the way back. The ask ends only
     /// once Settings opened.
     func openDefaultAskRow() {
-        guard isEditingAddress, let ask = defaultAsk.opening else { return }
+        guard isEditingAddress, defaultAsk.isInField else { return }
         focusUI.dictation.stop()
         let trip = DefaultBrowserPrompts.beginTrip()
         if !trip.isRepeat || defaultAsk.trip == nil { defaultAsk.trip = trip }
-        DefaultBrowserPrompts.openSettings(for: ask, trip: trip) { [weak self] in
+        DefaultBrowserPrompts.openSettings(for: trip) { [weak self] in
             guard let self, defaultAsk.trip == trip else { return }
             defaultAsk.trip = nil
         }
@@ -150,10 +153,10 @@ extension BrowserViewController {
 
     /// The row's close button: this ask is over, in every window. The field and its keyboard stay.
     func closeDefaultAskRow() {
-        guard let ask = defaultAsk.opening else { return }
+        guard defaultAsk.isInField else { return }
         Signposts.signposter.emitEvent(Signposts.defaultBrowserCardClose, "row")
         dropDefaultAskRow()
-        DefaultBrowserPrompts.endAsk(ask)
+        DefaultBrowserPrompts.endAsk()
     }
 
     /// Plain is in front again: a trip gets its answer. Yes: the row says so. No, or no answer: the
@@ -167,7 +170,7 @@ extension BrowserViewController {
             guard answer == .isDefault else { return dropDefaultAskRow() }
             // The ask itself is over: news of that (iOS can say late that Settings opened) leaves
             // the row saying so.
-            defaultAsk.opening = nil
+            defaultAsk.isInField = false
             defaultAsk.trip = nil
             defaultAsk.isDone = true
             refreshFocusRowsIfShown()
@@ -182,24 +185,24 @@ extension BrowserViewController {
     func noteDefaultAskInSight() {
         defaultAsk.seenCheck?.cancel()
         defaultAsk.seenCheck = nil
-        guard defaultAsk.ask != nil else { return }
+        guard defaultAsk.mayShow else { return }
         defaultAsk.seenCheck = Task { [weak self] in
             try? await Task.sleep(for: FixedChoices.defaultBrowserAskInSight)
             guard !Task.isCancelled, let self else { return }
             defaultAsk.seenCheck = nil
-            if let ask = defaultAskInSight { DefaultBrowserPrompts.noteAskSeen(ask) }
+            if isDefaultAskInSight { DefaultBrowserPrompts.noteAskSeen() }
         }
     }
 
-    /// The ask on screen at this moment, if any.
-    var defaultAskInSight: DefaultBrowserAsk? {
+    /// The ask is on screen at this moment.
+    var isDefaultAskInSight: Bool {
         guard view.window?.windowScene?.activationState == .foregroundActive, presentedViewController == nil,
-              !isShowingGallery, !addressBarIsCovered, launchUI.keyboardHolds.isEmpty else { return nil }
+              !isShowingGallery, !addressBarIsCovered, launchUI.keyboardHolds.isEmpty else { return false }
         if isEditingAddress {
-            return defaultAsk.trip == nil && sheet.showsDefaultBrowserAsk ? defaultAsk.opening : nil
+            return defaultAsk.trip == nil && defaultAsk.isInField && sheet.showsDefaultBrowserAsk
         }
         let start = tabsUI.start
-        return start.offer != nil && !start.isHidden && !start.isReceded ? laterDefaultAsk : nil
+        return start.offer != nil && !start.isHidden && !start.isReceded && mayShowDefaultAsk
     }
 
     // MARK: Watching

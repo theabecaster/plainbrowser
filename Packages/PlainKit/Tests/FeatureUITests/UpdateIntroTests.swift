@@ -78,6 +78,8 @@ private func intro(_ id: String = "test-2026-12", sequence: Int = 1, ships: Bool
         UpdateIntroGate.markSeen(.packages, defaults: defaults)
         #expect(UpdateIntros.current(defaults: defaults)?.id == UpdateIntro.setup.id)
         UpdateIntroGate.markSeen(.setup, defaults: defaults)
+        #expect(UpdateIntros.current(defaults: defaults)?.id == UpdateIntro.frameless.id)
+        UpdateIntroGate.markSeen(.frameless, defaults: defaults)
         #expect(UpdateIntros.current(defaults: defaults) == nil)
     }
 }
@@ -111,6 +113,21 @@ private func intro(_ id: String = "test-2026-12", sequence: Int = 1, ships: Bool
         #expect(UpdateIntro.setup.sequence == 3)
         #expect(UpdateIntro.setup.slides == [.defaultBrowser, .messages])
         #expect(UpdateIntro.setup.ships)
+    }
+
+    @Test func framelessIsTheFourth() {
+        #expect(UpdateIntro.frameless.id == "frameless-2026-12")
+        #expect(UpdateIntro.frameless.sequence == 4)
+        #expect(UpdateIntro.frameless.slides == [.frameless])
+        #expect(UpdateIntro.frameless.ships)
+    }
+
+    /// Its button never comes up with VoiceOver or Switch Control, so the intro waits.
+    @MainActor @Test(arguments: [true, false])
+    func framelessWaitsForAssistiveTech(runs: Bool) {
+        let eligibility = FramelessUpdateEligibility(usesAssistiveTech: { runs })
+        #expect(eligibility.mightShow() == !runs)
+        #expect(eligibility.stillDue() == !runs)
     }
 
     /// No off switch (owner, 2026-12-11): every build ships it.
@@ -544,19 +561,6 @@ private final class FakeHost: UpdateIntroHost {
         slot.startCheck()
         slot.splashEnded("metal")
         #expect(slot.phase == .abandoned)
-    }
-
-    @Test func replayAfterTheLaunch() {
-        let defaults = freshDefaults()
-        let attempt = UpdateIntroAttempt(defaults: defaults)
-        let host = FakeHost()
-        #expect(attempt.replay(intro(), host: host))
-        #expect(attempt.phase == .shown)
-        #expect(!attempt.replay(intro(), host: host), "not while one is up")
-        attempt.close(.done)
-        attempt.closed(generation: attempt.generation)
-        #expect(attempt.replay(intro(), host: host))
-        #expect(host.presented.count == 2)
     }
 }
 

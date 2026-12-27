@@ -51,7 +51,7 @@ final class EngineTests: XCTestCase {
 
     /// A typed `http://` address on this machine shows its page at once: no HTTPS try first,
     /// which left a blank page for seconds (ux-audit item 21). Then a closed port says so in
-    /// Plain's words with Try Again (item 22).
+    /// Plain's words with Reload (item 22).
     func testLocalHTTPAddressLoadsAtOnceAndARefusedOneSaysSo() throws {
         let app = try launch()
         app.submit(server.address("/a"))
@@ -75,7 +75,7 @@ final class EngineTests: XCTestCase {
         XCTAssertTrue(field.waitFor(timeout: 2))
         field.typeText("http://127.0.0.1:\(port)/nothing\n")
         XCTAssertTrue(app.staticTexts["The site refused the connection."].waitFor(timeout: 5))
-        XCTAssertTrue(app.buttons["Try Again"].exists)
+        XCTAssertEqual(app.buttons["pageState.button"].label, "Reload")
         let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = "refused"
         attachment.lifetime = .keepAlways

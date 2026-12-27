@@ -441,11 +441,15 @@ public struct MessageItem: Identifiable, Hashable, Sendable {
         /// Taken by itself, a friend nobody on the account verified ("hold only verified
         /// friends"): the quiet notice, "Leo's key changed." with Check Code, never Accept.
         public var isQuiet: Bool
+        /// Which change waits (its list's hash): Accept takes this one and never a later one. Nil
+        /// when none does.
+        public var changeID: String?
 
-        public init(isPending: Bool, isDevicesOnly: Bool = false, isQuiet: Bool = false) {
+        public init(isPending: Bool, isDevicesOnly: Bool = false, isQuiet: Bool = false, changeID: String? = nil) {
             self.isPending = isPending
             self.isDevicesOnly = isDevicesOnly
             self.isQuiet = isQuiet
+            self.changeID = changeID
         }
     }
 
@@ -755,11 +759,11 @@ public enum MessagesError: Error, Hashable, Sendable {
 /// What stands for a hidden message outside its chat: the list's line, a quote, a notification
 /// (docs/decisions.md, "Hidden messages"). The kind at most, never a count or a word of it.
 public enum HiddenLines {
-    public static let message = "Hidden message"
-    public static let photo = "Photo"
-    public static let video = "Video"
-    public static let file = "File"
-    public static let link = "Link"
+    public static let message = String(localized: "Hidden message")
+    public static let photo = String(localized: "Photo")
+    public static let video = String(localized: "Video")
+    public static let file = String(localized: "File")
+    public static let link = String(localized: "Link")
 }
 
 /// A person as People Nearby showed them, reported with no message (report-gaps, 2026-12-20).

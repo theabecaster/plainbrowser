@@ -232,6 +232,16 @@ final class IsolatedApplication: XCUIApplication {
         let extra = (environment["PLAIN_MATRIX_ARGS"] ?? "").split(separator: " ").map(String.init)
         let applied = launchArguments.indices.contains { launchArguments.dropFirst($0).starts(with: extra) }
         if !extra.isEmpty, !applied { launchArguments += extra }
+        // The run's language (`PLAIN_TEST_LANGUAGE`, `L(_:)`): Spanish as a Latin American phone
+        // has it, with any text the catalog misses shown in capitals; or the double-length
+        // pseudolanguage, which finds what clips when text runs long.
+        if !launchArguments.contains("-AppleLanguages") {
+            switch testLanguage {
+            case "es": launchArguments += ["-AppleLanguages", "(es-419)", "-AppleLocale", "es_MX", "-NSShowNonLocalizedStrings", "YES"]
+            case "double": launchArguments += ["-NSDoubleLocalizedStrings", "YES"]
+            default: break
+            }
+        }
         switch environment["PLAIN_MATRIX_ORIENTATION"] {
         case "landscape": XCUIDevice.shared.orientation = .landscapeLeft
         case "portrait": XCUIDevice.shared.orientation = .portrait
@@ -325,6 +335,19 @@ extension XCUIApplication {
         #else
         XCUIDevice.shared.press(.home)
         #endif
+    }
+
+    /// Goes to the Home Screen, as a person does: a swipe up from the bottom edge on the iPhone Duo
+    /// simulator, whose Home press closes no app, not even Settings; the Home press everywhere else.
+    /// Never `XCUIDevice.shared.press(.home)` in a test that runs on the Duo: the app stays in front.
+    static func goHome() {
+        guard isDuoDevice else {
+            XCUIDevice.shared.press(.home)
+            return
+        }
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.999))
+            .press(forDuration: 0.05, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)))
     }
 
     /// Ends the app so its next launch opens to the last tab, as a person's would: it leaves the

@@ -65,7 +65,7 @@ final class PrivacyReportTests: XCTestCase {
         return row
     }
 
-    private var siteSettings: NSPredicate { NSPredicate(format: "label BEGINSWITH 'Site Settings'") }
+    private var siteSettings: NSPredicate { NSPredicate(format: "label BEGINSWITH %@", L("Site Settings")) }
 
     /// Loads `/trackers`, reloading until a tracker is counted: the first launch on a simulator
     /// compiles the rule lists in the background, and a page counts only once every list is
@@ -124,7 +124,7 @@ final class PrivacyReportTests: XCTestCase {
         // Below the totals: off screen at the largest text sizes on a small phone.
         let tracker = app.staticTexts["googletagmanager.com"]
         let site = app.staticTexts[host ?? ""]
-        XCTAssertTrue(app.staticTexts["Trackers Blocked"].waitFor(timeout: 3))
+        XCTAssertTrue(app.staticTexts[L("Trackers Blocked")].waitFor(timeout: 3))
         for _ in 0..<4 where !(tracker.exists && site.exists) { app.swipeUp() }
         XCTAssertTrue(tracker.waitFor(timeout: 2), "the tracker, in the last 30 days")
         XCTAssertTrue(site.exists, "the site it was blocked on")
@@ -133,7 +133,7 @@ final class PrivacyReportTests: XCTestCase {
         shot("p3-last-30-days", app)
         app.buttons["BackButton"].firstMatch.tap()
         XCTAssertTrue(last30.waitFor(timeout: 2))
-        app.buttons["Done"].firstMatch.tap()
+        app.buttons[L("Done")].firstMatch.tap()
 
         // Settings > Privacy Report: the same 30 days.
         openPageMenu(app)
@@ -157,7 +157,7 @@ final class PrivacyReportTests: XCTestCase {
         // The screen settles before the shot.
         pause(0.8)
         shot("p6-private-page-report", app)
-        app.buttons["Done"].firstMatch.tap()
+        app.buttons[L("Done")].firstMatch.tap()
 
         openPageMenu(app)
         app.buttons["menu.settings"].tap()
@@ -179,15 +179,15 @@ final class PrivacyReportTests: XCTestCase {
         // The screen settles before the shot.
         pause(0.8)
         shot("h1-privacy-report", app)
-        app.buttons["Done"].firstMatch.tap()
+        app.buttons[L("Done")].firstMatch.tap()
         for (item, name) in [("menu.history", "h2-history"), ("menu.readingList", "h3-reading-list")] {
             openPageMenu(app)
             app.buttons[item].tap()
-            XCTAssertTrue(app.buttons["Done"].firstMatch.waitFor(timeout: 3))
+            XCTAssertTrue(app.buttons[L("Done")].firstMatch.waitFor(timeout: 3))
             // The screen settles before the shot.
             pause(0.8)
             shot(name, app)
-            app.buttons["Done"].firstMatch.tap()
+            app.buttons[L("Done")].firstMatch.tap()
             // The sheet slides away before the next menu opens; nothing on screen marks the end.
             pause(0.6)
         }
@@ -197,7 +197,7 @@ final class PrivacyReportTests: XCTestCase {
         // The screen settles before the shot.
         pause(0.8)
         shot("h4-settings", app)
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Search Engine'")).firstMatch.tap()
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", L("Search Engine"))).firstMatch.tap()
         XCTAssertTrue(app.buttons["BackButton"].firstMatch.waitFor(timeout: 3))
         // The screen settles before the shot.
         pause(0.8)

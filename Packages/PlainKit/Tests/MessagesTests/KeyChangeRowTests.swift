@@ -74,7 +74,8 @@ import Testing
         try await eventually("the row") { await rows(ben, conversation).count == 1 }
         let items = await ben.engine.messages(conversationID: conversation, limit: 200).items
         let row = try #require(items.first { $0.isKeyChangeRow })
-        #expect(row.keyChange == MessageItem.KeyChange(isPending: true, isDevicesOnly: false))
+        #expect(row.keyChange?.changeID != nil, "Accept must name the change shown")
+        #expect(row.keyChange == MessageItem.KeyChange(isPending: true, isDevicesOnly: false, changeID: row.keyChange?.changeID))
         #expect(row.sender.accountID == anaID && row.sender.handle == "ana")
         #expect(items.firstIndex { $0.isKeyChangeRow } == (items.firstIndex { $0.text == "hello" } ?? -1) + 1)
         try await eventually("the summary names Ana") { await summary(ben, conversation)?.keyChanged.map(\.id) == [anaID] }

@@ -37,7 +37,27 @@ extension FixedChoices {
     /// The privacy policy and the terms of use (docs/privacy.md, docs/terms.md, served by the web
     /// host as `/privacy` and `/terms`): linked from Settings > About and under the sign-in buttons,
     /// where creating an account agrees to the terms (App Store guidelines 1.2 and 5.1.1(i);
-    /// docs/app-store-readiness.md). The build's own web host, as for support.
-    public static func privacyPolicyURL(webHost: String) -> URL { URL(string: "https://\(webHost)/privacy")! }
-    public static func termsURL(webHost: String) -> URL { URL(string: "https://\(webHost)/terms")! }
+    /// docs/app-store-readiness.md). The build's own web host, as for support. In Spanish they
+    /// open the Spanish courtesy translation (`?lang=es`; the English governs, owner 2026-12-10);
+    /// a server without it ignores the query and serves the English.
+    public static func privacyPolicyURL(webHost: String, language: String? = appLanguage) -> URL {
+        legalURL("https://\(webHost)/privacy", language: language)
+    }
+    public static func termsURL(webHost: String, language: String? = appLanguage) -> URL {
+        legalURL("https://\(webHost)/terms", language: language)
+    }
+    /// The page about managing a site's comments, which Send to Someone's text ends with: in Spanish
+    /// from a Spanish app, whose words around it are Spanish too.
+    public static func sitePageURL(language: String? = appLanguage) -> URL {
+        legalURL("https://plainbrowser.com/site", language: language)
+    }
+    /// The language the app runs in ("en", "es"): the first of the user's languages Plain has.
+    public static var appLanguage: String? { Bundle.main.preferredLocalizations.first }
+    /// The languages the legal pages and the site page have a translation in.
+    static let legalTranslations: Set<String> = ["es"]
+    static func legalURL(_ address: String, language: String?) -> URL {
+        let code = language.map { String($0.prefix(2)) }
+        guard let code, legalTranslations.contains(code) else { return URL(string: address)! }
+        return URL(string: address + "?lang=" + code)!
+    }
 }

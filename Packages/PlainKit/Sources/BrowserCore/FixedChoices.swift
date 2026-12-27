@@ -13,10 +13,11 @@ public enum FixedChoices {
     /// It hides with the bar while reading. Left and Right show a rail of site icons instead, in
     /// both orientations (`sidebarRailMinimumPageWidth`).
     public static let defaultTabLayout = TabLayout.above
-    /// A day keeps the list to what you are using today; the rest waits in the Archive for 30
-    /// days and comes back with one tap (owner's choice, 2026-12-09, after a week in 2026-11-27).
-    /// Someone who picked a value in Settings keeps it.
-    public static let defaultArchiveAfter = ArchiveAfter.oneDay
+    /// A week keeps the tabs people still mean to come back to; the rest waits in the Archive for
+    /// 30 days and comes back with one tap (owner's choice, 2026-12-23, after a day since
+    /// 2026-12-09). Every install made before 1.1 is set to it once, whatever it had chosen
+    /// (the migration `v21.archiveOneWeek`); a choice made after that stays.
+    public static let defaultArchiveAfter = ArchiveAfter.oneWeek
     /// Follow iOS: people set light or dark once for every app, often on a schedule, and Safari,
     /// Chrome and Firefox all start there. Light and Dark are for someone who wants the browser
     /// different from the rest of the phone.
@@ -56,6 +57,21 @@ public enum FixedChoices {
     /// log line.
     public static let unsendableHistoryRowSealAttempts = 3
 
+    /// A new tab's start screen is made in front of the person, and the search sheet comes over it
+    /// this long after the tap (owner, 2026-12-22: "so people can appreciate that look and feel"):
+    /// the mark and Search have their color by then. The keyboard does not wait, typing counts from
+    /// the first moment, and any key, paste, dictation or tap brings the sheet at once.
+    public static let newTabSheetDelay: TimeInterval = 0.5
+    /// The start screen into the paper, felt (docs/ui-reference.md, "Haptics", signature motions): the
+    /// soft generator as the shortcuts sink, a dull press under the sheet.
+    public static let imprintHapticSoft = 0.45
+    /// The light generator as the last shape breaks through on the way back: the clearer of the two,
+    /// and still softer than a system toggle, since search closes many times a day.
+    public static let imprintHapticLight = 0.5
+    /// Someone who makes tabs in a row wants the field: within this long of the last one made, a
+    /// new tab opens straight to search.
+    public static let startMakingRest: TimeInterval = 10
+
     // MARK: Haptics (docs/ui-reference.md, "Haptics"; docs/research/haptics.md)
 
     /// Two haptics closer than this are one event: the first, synced to the visual, wins. 60 ms is
@@ -94,6 +110,11 @@ public enum FixedChoices {
     /// the bar shows the load. Until 2026-12-16 the picture simply went at this point, often to a
     /// white page (fix-relaunch-white).
     public static let launchPictureMaxHold: Duration = .seconds(3)
+    /// The longest a picked card's face stays over its page while the page has drawn nothing (a
+    /// tab that was asleep). The launch picture waits on, eased back; a pick is a page the person
+    /// asked for a moment ago, so past the first moments its own state is the answer, blank or
+    /// not. 3 s, as `launchPictureMaxHold`: the same moment a held picture stops passing for the page.
+    public static let cardFaceMaxHold: Duration = .seconds(3)
     /// Content-rule compiles after the priority list (a first install, a format change) wait
     /// until no touch came for this long (`MainThreadQuiet`): WebKit parses each list on the main
     /// thread for 6 to 40 ms (simulator), two to five frames at 120 Hz. One second covers a tap,
@@ -137,6 +158,10 @@ public enum FixedChoices {
     /// for, so at 0.6 it started rising ~0.2 s after the dive had cleared, a beat late (captures,
     /// 2026-12-07). Asked for at 0.45, it comes up as the dive's last edge leaves the screen.
     public static let splashKeyboardAt: TimeInterval = 0.45
+    /// The start screen's pictures (the relief's and the empty tab's card) are made once the launch's
+    /// keyboard is up, or this long after it was asked for where none comes (a hardware keyboard): the splash goes 0.3 s after the asking,
+    /// so a second after the splash. A new tab before that opens with the plain motion.
+    public static let launchReliefDelay: TimeInterval = 1.3
     /// The status bar turns from the icon field's text color to the app's this far into the dive,
     /// as the opening's edge passes the top of the screen (captures, 2026-12-07: the hole covers
     /// the status bar from about two thirds of the dive). Left to the splash window's removal,
@@ -145,6 +170,58 @@ public enum FixedChoices {
     /// The app starts this much larger under the hole and settles to its size as the hole opens,
     /// so the page comes up toward the viewer instead of sitting flat behind a growing circle.
     public static let splashContentZoom: Double = 1.08
+
+    // MARK: Private's ink, felt (docs/ui-reference.md, "Haptics", signature motions)
+
+    /// The ink at the foot of the window, as it starts to rise or runs out: the soft generator, low. The same
+    /// both ways, so the two differ by order and not by strength.
+    public static let inkHapticPour = 0.4
+    /// The ink at the top, as it settles or lets go: the light generator, lighter still, since it is felt
+    /// many times a day.
+    public static let inkHapticSettle = 0.3
+
+    // MARK: Private's ink, seen (docs/decisions.md, "Private pours in as ink")
+
+    /// The whole pour in seconds. The surface crosses the window in about 0.4 s of it, the rest is the ink
+    /// clearing to the page, so it reads as poured and is over before the next thing done.
+    public static let inkPour = 0.66
+    /// Over a page the window fills with ink first; then the ink thins over all of the page at once, this
+    /// long, inside the pour's time. Clearing from the surface down while it still rose, black over a white
+    /// page read as smoke sweeping up.
+    public static let inkThins = 0.18
+    /// The whole drain: a touch quicker, nobody waits to leave.
+    public static let inkDrain = 0.48
+    /// The surface's speed as a pour starts and ends, in whole ways a second: off at once under the finger,
+    /// then a clear ease into the top.
+    public static let inkPourSpeeds = (starts: 3.2, ends: 0.3)
+    /// A drain's: it hangs for a frame or two, falls faster and faster, and runs out.
+    public static let inkDrainSpeeds = (starts: 0.1, ends: 3.0)
+    /// The main wave at its highest, midway up, in points: higher reads as choppy water, lower as a wipe.
+    public static let inkWave = 9.0
+    /// A longer, lower one that is never noticed: only that no two crests are alike.
+    public static let inkSecondWave = 4.0
+    /// The main wave's length in points on a phone, and at most in a wide window: a wide one shows more
+    /// waves, never a pattern and never one stretched swell.
+    public static let inkWaveLength = 320.0 ... 464.0
+    /// How many of its own lengths each wave travels sideways in one change; it slows as the surface does.
+    public static let inkTravel = (main: 0.62, second: 0.35)
+    /// The rock's strength in points at the sides, a phone's and a wide window's. It has settled by a third at
+    /// its first turn: one side then leads by about 26 points on a phone and 36 in a wide window.
+    public static let inkLean = 22.0 ... 31.0
+    /// The rock's period and how fast it settles, in seconds: once through level, then level.
+    public static let inkRock = (period: 0.62, settles: 0.26)
+    /// The ink's part of the GPU is made again this long after a memory warning took it, in seconds: a key or a
+    /// shortcut changes the mode with no press before it to make it on. The shortage is over by then, or a new
+    /// warning takes it again; it is one pipeline.
+    public static let inkReturns: TimeInterval = 10
+    /// The light on the ink, as shares of full: the rim along the crest, the shade on the page over it, the
+    /// highlight under the crest. A still that reads as water, chrome or plastic has too much of them.
+    public static let inkLight = (rim: 0.5, shade: 0.24, highlight: 0.06)
+
+    // MARK: Frameless's fold, felt
+
+    /// Turned back within this share of the way, nothing is felt: nothing was seen to turn.
+    public static let paperHapticsMinimumWay = 0.1
 
     // MARK: Launch splash: the fold first (docs/decisions.md, "Launch splash: the fold first")
 
@@ -155,8 +232,26 @@ public enum FixedChoices {
     public static let splashFolds = true
     /// Every splash is felt: a tap as the corner lands and a build-up through the dive (owner,
     /// 2026-12-07). The haptic music's rules still apply (`HapticCuePlayer`: the music glyph,
-    /// Low Power Mode, a hot phone, another app's audio); Reduce Motion has none.
+    /// Low Power Mode, a hot phone) but one: another app's audio or a call does not silence the
+    /// opening (owner, 2026-12-24, for the opening only). Reduce Motion has none.
     public static let splashHaptics = true
+    /// The opening's haptic engine is replaced this often when it fails: a call can refuse or reset
+    /// it. Once, as in the haptic music (`introHapticsEngineRestarts`): the opening lasts two seconds.
+    public static let splashHapticsEngineRestarts = 1
+    /// The wait before that: long enough for the haptic server to be back from a reset, short enough
+    /// that the burst, 0.55 s after the first frame, is still felt.
+    public static let splashHapticsRestartDelay: TimeInterval = 0.05
+    /// The opening's strengths. Owner, 2026-12-24: "haptics feel weak on that intro". A phone held
+    /// in the hand takes the edge off a short tap, and below about half strength little is left.
+    ///
+    /// The crackle: from clearly there to strong, and always under the burst.
+    public static let splashCrackleHapticIntensity: (from: Double, to: Double) = (0.55, 0.8)
+    /// The burst: the motor's full strength and, because a tap alone is over in an instant, a tail
+    /// that dies away within `body` seconds. Shorter is a click again; longer is heard as a buzz.
+    /// The length of the music's bass notes (`introHapticsBassDuration`). Duller than the grains.
+    public static let splashBurstHaptic: (intensity: Double, sharpness: Double, body: Double) = (1.0, 0.45, 0.06)
+    /// The mark lying down after it: about the crackle's middle, so it is noticed and stays an echo.
+    public static let splashSettleHaptic: (intensity: Double, sharpness: Double) = (0.65, 0.35)
     /// A splash that folds starts turning the corner this long after its first frame, against
     /// `splashHandoff`'s 0.3 s for the dive: iOS's fade from the launch screen to the first frame
     /// took 4 to 5 frames (0.13 to 0.17 s) in the simulator strips, and the turn starts slowly
@@ -169,6 +264,13 @@ public enum FixedChoices {
     /// haptics (owner's Duo, 2026-12-05). The system's launch screen covers the wait; past it
     /// the launch goes on without them, as before.
     public static let splashFirstRunWait: Double = 0.35
+    /// A splash opens with the mark pressed into the icon's paper, and the mark starts to push at it
+    /// (owner, 2026-12-23) this long after the first frame's callback. iOS's fade takes 0.3 s and is
+    /// 0.25 s along by then (Release, iPhone 17 simulator), so the imprint stands whole for about
+    /// 0.15 s; at 0.1 s it did for one frame, and the paper was not seen (design review). The press and the
+    /// burst (`SplashPress`, `SplashRise`, 0.6 s) and today's rest after them (`splashFoldHandoff`) are what
+    /// the dive comes later by: 0.8 s (owner: "the added wait is fine").
+    public static let splashRiseHandoff: TimeInterval = 0.2
     /// The corner's roll over the crease (`SplashFold.curve`): a little quicker than the intro
     /// mark's 0.46 s fold (the splash is the way in, and the intro's mark folds again
     /// soon after). Long enough to read the paper turning over, coral side up.
@@ -177,18 +279,44 @@ public enum FixedChoices {
     /// one event and the dive as the next. The renderer swaps in here (it needs
     /// `splashRendererLead`), so this is never shorter than that. Fold and beat add 0.46 s.
     public static let splashFoldSettle: TimeInterval = 0.1
-    /// The fold lands as one crisp tap: strong and defined, but under the dive's peak, which is
-    /// the moment the app arrives.
-    public static let splashFoldHaptic: (intensity: Double, sharpness: Double) = (0.8, 0.7)
+    /// The fold lands as one crisp tap: nearly the full motor, a touch under the dive's peak, which
+    /// is the moment the app arrives. 0.8 until 2026-12-24 (owner: the opening felt weak).
+    public static let splashFoldHaptic: (intensity: Double, sharpness: Double) = (0.95, 0.7)
     /// The dive is felt as a build-up: this many taps from the camera's first movement to the
     /// opening clearing the screen, closer together each time (their times go as
     /// `(i / (n - 1))^spacing`, so the gaps shrink from about 0.15 s to 0.07 s, never under
     /// `hapticMinimumGap`), rising in strength and sharpness, the last and strongest one as the
-    /// zoom completes. Then nothing: the intro's mark lands with its own tap a second later.
+    /// zoom completes. Then nothing.
+    /// The strength rises in even steps from half: from 0.3 and by the square, the first half of the
+    /// dive was hardly felt (owner, 2026-12-24).
     public static let splashDiveHapticTaps = 7
     public static let splashDiveHapticSpacing: Double = 0.75
-    public static let splashDiveHapticIntensity: (from: Double, to: Double) = (0.3, 1.0)
+    public static let splashDiveHapticIntensity: (from: Double, to: Double) = (0.5, 1.0)
     public static let splashDiveHapticSharpness: (from: Double, to: Double) = (0.3, 0.9)
+
+    // MARK: First run: one logo (docs/decisions.md, "First run: one logo")
+
+    /// On a first run there is no dive: the icon's paper opens outward from under the mark's ring onto the
+    /// intro, in this long. About the dive's 0.66 s, so the way in takes as long as on every other start.
+    public static let introSheetOpening: TimeInterval = 0.62
+    /// The mark starts for its place on the first page, and the dawn out of its window, this long after
+    /// the paper started to open: the ring of new paper round the mark is seen first, and the mark never
+    /// leaves it (at once, on the open Duo, it ran out of the hole to the left).
+    public static let introSheetLead: TimeInterval = 0.16
+    /// The hole comes out from behind the mark and is past the stem's foot this long after: seen for longer,
+    /// its edge seemed to cut the stem.
+    public static let introSheetClearsMark: TimeInterval = 0.08
+    /// The dawn starts as a narrow band all round the ring, and comes in within two frames.
+    public static let introDawnFade: TimeInterval = 2.0 / 60
+    /// The splash's picture of the mark gives way to the intro's own mark, which differs only in its
+    /// softer shadow, in this long: done while the mark moves, so the change is not seen.
+    public static let introMarkChange: TimeInterval = 0.4
+    /// The opening is felt as a build-up like the dive's, in fewer taps for the shorter way, closing
+    /// up by the same rule (`splashDiveHapticSpacing`), the last and strongest as the hole's edge passes
+    /// the screen's farthest edge. Then nothing: no landing follows.
+    public static let introSheetHapticTaps = 6
+    public static let introSheetHapticIntensity: (from: Double, to: Double) = (0.45, 1.0)
+    public static let introSheetHapticSharpness: (from: Double, to: Double) = (0.3, 0.8)
 
     // MARK: First run
 
@@ -270,14 +398,11 @@ public enum FixedChoices {
     /// Moving levels are stepped this often; the mixer smooths between steps (a 0.4 s ramp stays
     /// within -40 dB of the ideal one, SoundtrackGraphTests).
     public static let soundtrackLevelStep: Double = 0.005
-    /// Plain's own audio changes (the music glyph's category, the engines starting or stopping)
-    /// can reach Plain as "other audio" (the silence-secondary-audio hint): for this long after
-    /// one the hint is not believed, and only whether another app plays is asked afterwards
-    /// (owner's Duo, 2026-12-05: one tap on the glyph silenced the run for good).
-    public static let soundtrackOwnChangeQuiet: Double = 1.0
-    /// While the user's own audio keeps the run silent, Plain asks this often whether it still
-    /// plays (one property read), so the music and both glyphs come back when it stops.
-    public static let soundtrackOtherAudioPoll: Double = 2.0
+    /// While an intro is silent for anything but the user's own Off, Plain looks this often whether
+    /// that is over (a few property reads, and a new try of a failed engine), so the music comes
+    /// back when it is. Also how long another app must be reported before the music button shows
+    /// Off: iOS can report an app that has just stopped for about a second (measured, 2026-12-25).
+    public static let soundtrackLook: Double = 2.0
     /// The engine is released this long after a fade has ended, so its last buffer is out.
     public static let soundtrackReleasePadding: Double = 0.03
     /// A slide change's figure is skipped when the last one began under this many beats before:
@@ -400,8 +525,7 @@ public enum FixedChoices {
     /// 2026-12-02): without it Plain could not be chosen as the default, so the prompts would have
     /// pointed at a choice that was not there.
     public static let defaultBrowserPromptsEnabled = true
-    /// How old the system's "is Plain the default?" answer ("not the default", since "is" retires
-    /// the later asks) gets before Plain asks again while one can still show: 30 days. Someone who
+    /// How old the system's "not the default" gets before Plain asks again ("is the default" has its own wait, `defaultBrowserProofLasts`): 30 days. Someone who
     /// picked Plain in Settings on their own, not through an ask, stops seeing them within a month
     /// (sooner when a link from another app opens Plain). The budget below keeps this from
     /// spending the system's answers.
@@ -411,6 +535,19 @@ public enum FixedChoices {
     /// (`UIApplication.isDefault(_:)`), so at least two stay for the return from Settings after
     /// an offer's button (the ask that matters most).
     public static let defaultBrowserScheduledAnswers = 2
+    /// How long "Plain is the default" is believed with no new proof before the system is asked: 5
+    /// days. Every web link from another app is a new proof, so someone whose links open in Plain is
+    /// hardly ever asked about; five days without one is longer than a quiet weekend, and soon
+    /// enough to notice another browser within the week. The system refuses: from then on Plain no
+    /// longer claims to know, and the offers show.
+    public static let defaultBrowserProofLasts: TimeInterval = 5 * 24 * 60 * 60
+    /// The system said "still the default" after such a silence: few links are normal for this
+    /// person, so from then on the silence has to last 30 days.
+    public static let defaultBrowserQuietProofLasts: TimeInterval = 30 * 24 * 60 * 60
+    /// Those later checks run only while fewer than 3 answers came in the last year, so one stays
+    /// for the return from Settings. The first check may use the last answer: a switch nobody
+    /// notices offers nothing, and then there is no return to keep an answer for.
+    public static let defaultBrowserQuietAnswers = 3
     /// The intro's default page asks the system after at most 2 trips to Settings. With the ask
     /// after the splash that is three of the year's four answers, so one is left for later. A third
     /// trip still opens Settings; its return only offers the way on.
@@ -426,12 +563,16 @@ public enum FixedChoices {
     /// later ask's trip past them opens Settings and asks nothing.
     public static let defaultBrowserYearlyAnswers = 4
     /// The first later ask waits for the calendar day after the intro ended: never twice on the
-    /// day someone met Plain, and soon enough that they still remember why it matters.
+    /// day someone met Plain, and soon enough that they still remember why it matters. The same after
+    /// an update intro with the default-browser page.
     public static let defaultBrowserFirstAskDays = 1
-    /// The second and last waits 14 calendar days after the first ended: Chrome spaces its own at
-    /// least that far apart (docs/decisions.md, "Two later asks for the default browser"), and two
-    /// weeks of browsing is a new reason to say yes.
-    public static let defaultBrowserLastAskDays = 14
+    /// The second waits 14 calendar days after the first ended: Chrome spaces its own at least that
+    /// far apart (docs/decisions.md, "Two later asks for the default browser"), and two weeks of
+    /// browsing is a new reason to say yes.
+    public static let defaultBrowserSecondAskDays = 14
+    /// Every later one waits 30 calendar days: it is a reminder, so it never stops while Plain is not
+    /// the default (owner, 2026-12-26), and once a month in an empty field is easy to pass over.
+    public static let defaultBrowserAskEveryDays = 30
     /// An ask nobody answers ends after 3 different days on screen: seen, and passed over.
     public static let defaultBrowserAskDaysSeen = 3
     /// A day counts once the ask has been in sight for a second, so one that flashes by on the way
@@ -502,8 +643,8 @@ public enum FixedChoices {
     /// docs/decisions.md, "Page appearance"). Every converting engine, Safari's included, gets some
     /// pages wrong, and a user who chose Dark or Light forgives a broken page and knows where the
     /// control is. The first page that could use it suggests it once (`DarkPagesSuggestion`: Dark
-    /// on a light page in dark colors, Light on a dark page in light colors); the first pick from
-    /// the page's control becomes the default (`PageAppearanceChoices.choose`).
+    /// on a light page in dark colors, Light on a dark page in light colors); a pick from the
+    /// page's control is for that site only (`PageAppearanceChoices.choose`).
     public static let defaultPageAppearance: PageAppearance? = nil
     /// The light check on a page dark pages doesn't apply to waits this long after the page's
     /// load event (ms), so it never competes with the page's own first work.
@@ -868,9 +1009,6 @@ public enum FixedChoices {
     public static let dictationShortRun = Duration.seconds(1)
     /// How long haptics are let through the open microphone for the nudge's one.
     public static let dictationHapticWindow = Duration.milliseconds(400)
-    /// "Dictation is off. Tap the mic on the keyboard to turn it on." stays this long: two lines to
-    /// read and a key to find.
-    public static let dictationOffToastDuration = Duration.seconds(8)
     /// Dictation that was stopped says when its recogniser and microphone are free; a summary loads
     /// its model then. Without word from the system Plain goes on after this long: the pages are
     /// still being read, so nobody waits for it.
@@ -1206,8 +1344,8 @@ public enum FixedChoices {
     public static let tabStripPlateSolid = true
     /// A flat tab's title in the strip (not on screen, a regular tab): the label's ink at this
     /// opacity, light and dark. One step over the system's secondary ink (0.6), which read faint
-    /// on the band, most in dark on its grey (design review, 2026-11-30). Dark matches Night's
-    /// inactive title (`Palette.privateInactiveTitle`, 0.78), so the two modes scan alike.
+    /// on the band, most in dark on its grey (design review, 2026-11-30). Dark matches Coal's
+    /// inactive title (`Palette.privateInactiveTitle`, 0.8), so the two modes scan alike.
     public static let tabStripFlatTitleInk: (light: CGFloat, dark: CGFloat) = (0.62, 0.78)
     /// The hairlines that tell flat tabs apart in the strip and the sidebar: between two flat
     /// tabs, around a parked split's joined icons, around a parked split's row. Ink at this
@@ -1246,15 +1384,17 @@ public enum FixedChoices {
     /// the bar's background "more translucent in the color it currently shows in each respective
     /// theme", "a better feel than the solid color". High enough that the column keeps the
     /// theme's hue and the system's status items their contrast over any page (a black page
-    /// under Paper, a white one under Deep Lagoon or Night); low enough that a white page
-    /// lightens the paper and a dark one deepens it.
-    public static let verticalBarVeil: (light: Double, dark: Double, night: Double) = (0.86, 0.86, 0.9)
+    /// under Paper, a white one under Deep Lagoon or Coal); low enough that a white page
+    /// lightens the paper and a dark one deepens it. Coal's is the densest: at 0.9 a white page
+    /// would wash the column from (18,18,18) to a grey (42,42,42) beside the private capsule, and
+    /// private has to read as black paper at arm's length.
+    public static let verticalBarVeil: (light: Double, dark: Double, coal: Double) = (0.86, 0.86, 0.96)
     /// Beside the page the ground lets this much more of the page's color through, fading out
     /// over this width, so the page meets a short ramp rather than a hard step. Kept faint and
     /// narrow: at 28 pt and 30% it read as a shadow along the bar, a bevel (design review).
     public static let verticalBarSeam: (width: Double, bleed: Double) = (16, 0.12)
-    /// Beside the private start screen the same ramp starts at the start screen's own Night (all
-    /// of it) and eases into the column's lifted Night over the seam's width: a flat ground with
+    /// Beside the private start screen the same ramp starts at the start screen's own Coal (all
+    /// of it) and eases into the column's lifted Coal over the seam's width: a flat ground with
     /// nothing on it reads as one surface turning into the column, not as a shadow, where the
     /// page's faint bleed left a hard vertical line (start lane design review, 2026-11-30).
     public static let verticalBarStartSeamBleed: Double = 1
@@ -1277,6 +1417,10 @@ public enum FixedChoices {
     /// was cut at the window's edge and the card scrolled. Closer rows keep every item in view at
     /// once (a menu that scrolls hides what it holds); 4 pt still parts the cards.
     public static let pageSheetTightSpacing: (top: Double, bottom: Double, minimumRows: Double) = (16, 12, 4)
+    /// How far the page sheet's host shrinks before its front is cut: "en.wikipedia.org" is a few
+    /// points wider than its room between the header's buttons on a wide screen's popover. Under
+    /// 0.8 it would be smaller than the "Not Secure" line under it reads beside it.
+    public static let pageSheetHostScale: Double = 0.8
     /// The most a content-sized sheet takes of its room on a phone on its side (compact height),
     /// as a share of the most UIKit allows there: the page stays visible above the sheet, so it
     /// reads as a sheet over the page, not a screen of its own, and a tap there closes it (lead,
@@ -1301,6 +1445,26 @@ public enum FixedChoices {
     /// The top bar's address pill at its widest: about Safari's address field there. Wider, an
     /// address reads as a sentence across the screen and the buttons drift from it.
     public static let topBarPillMaxWidth: Double = 560
+    /// Beside a status corner (the Duo's inner screen) the address keeps at least this much before the
+    /// row's air goes. Narrower, a name of ten letters loses Reload. Upright and alone it is 217 pt;
+    /// upright beside the side pane the buttons leave it 119.
+    public static let topBarPillCenteredMinWidth: Double = 200
+    /// Between Forward and Messages, and between Messages and Tabs by the pill, in points. With them the
+    /// pill between its neighbours stands in the middle of the Duo's screen. All 32 before Messages looked
+    /// like a missing button (52 pt between the glyphs, against 35 between Back's and Forward's); 20 and
+    /// 12 make 40 and 28 pt between the glyphs. They stay beside a side pane, so no button there moves.
+    public static let topBarPairLead: Double = 20
+    public static let topBarPairGap: Double = 12
+    /// How small the resting placeholder may draw in that pill before it is cut. Upright, "Search or
+    /// enter address" after the private mark draws at about 0.91. Never under 0.9: smaller, the private
+    /// bar would look like another bar (design lead, 2026-12-23).
+    public static let topBarPlaceholderMinScale: Double = 0.9
+    /// `topBarPillCenteredMinWidth` for the open field: at least this wide before the sheet around
+    /// it and Cancel leaves the middle. Only the narrow page feels it (the Duo upright, where the
+    /// centered sheet is 405 pt, a phone's width, and the field 320); on its side the field has its
+    /// full 560. At 440 the upright field alone goes back to growing off the middle. At the
+    /// accessibility text sizes the field's full width comes first instead (`arrangeTopBar`).
+    public static let topBarFieldCenteredMinWidth: Double = 280
     /// The top bar's address while reading, relative to its resting size: the pill's text
     /// (Body, 17 pt by default) shrinks into the collapsed band's host (13 pt, Footnote's size),
     /// about Safari's host on the Duo's inner screen (12 to 13 pt in the owner's recording). The
@@ -1369,7 +1533,8 @@ public enum FixedChoices {
     /// arrives; both give the same row.
     public static let statusRegionAssumedWidth: Double = 144
     /// The most the page's top may move down to clear an iPad window's controls in the phone's
-    /// layout (`BrowserViewController.updateWindowControlsInset`): the controls are a 44 pt row
+    /// layout (`BrowserViewController.updateWindowControlsInset`), and the tab sidebar's first row
+    /// under them (`placeSidebarRows`): the controls are a 44 pt row
     /// at most, so anything past this is a reading gone wrong, not a corner to clear.
     public static let windowControlsInsetLimit: Double = 60
     /// Between the top bar's end (Tabs, Share and More) and the status items' left edge (the
@@ -1391,6 +1556,10 @@ public enum FixedChoices {
     /// (669 pt) 30% would be 200 pt, so it takes 250 and leaves the page 419, wider than the outer
     /// screen's 382.
     public static let sidePaneMinimumWidth: Double = 250
+    /// A list narrower than this puts a row's time after its address instead of beside its title.
+    /// Under the narrowest phone's 320 pt, so only a side pane does: there the time left the title
+    /// about 12 letters ("Web brows…" in the iPad mini's pane).
+    public static let timedRowOneLineWidth: Double = 320
     /// Find in the side pane lists at most this many matches (the count says how many there are):
     /// past a few hundred a list stops helping, and each match keeps a DOM range in the page.
     public static let findResultLimit = 300
@@ -1479,11 +1648,18 @@ public enum FixedChoices {
     /// read a few words and reach the button, gone before it is in the way. The gallery's Reopen
     /// toast uses it too.
     public static let toastDuration = Duration.seconds(4)
-    /// The switcher's "3 tabs archived · Show" after an archive pass (D5 of
-    /// docs/research/tab-model-2026-11-30.md) stays this long, twice a toast's: it reports
-    /// something that happened while the user was away, shows only once per pass, and is read
-    /// while the eye is still finding its tabs. A scroll keeps it; any other action ends it.
-    public static let archiveNoticeDuration = Duration.seconds(8)
+    /// A toast that says what to do ("Tap the mic on the keyboard to turn it on.") stays twice as
+    /// long: two lines to read and a thing to find. A question has its own time
+    /// (`autoFillSaveOfferDuration`).
+    public static let toastInstructionDuration = Duration.seconds(8)
+    /// "3 tabs archived" stays twice a toast's time too: Plain did it unasked and it took things out
+    /// of view, and this is the only word of it, once per pass. The same for anything like it.
+    public static let toastUnaskedDuration = Duration.seconds(8)
+    /// The widest toast: a line longer than this is slower to read than two shorter ones.
+    public static let toastWidth: Double = 420
+    /// Good news that waited behind a sheet or the switcher longer than this is not said any more:
+    /// what it tells is over, and its place (Downloads, the page) shows it. A failure always is.
+    public static let toastStaleAfter = Duration.seconds(120)
     /// A bar gesture with nothing to do (a sideways swipe with one tab, a swipe up with nothing to
     /// switch to) moves the page at most this far, rubber-banded, then springs back with the
     /// "nothing there" haptic: enough to read as an answer to the finger, never as a page moving.
@@ -1621,7 +1797,7 @@ public enum FixedChoices {
     public static let tabsTipOpens = 2
     /// A private page in the phone bar's narrow pill keeps the word Private only while at least
     /// this many characters of the host fit beside it; with fewer the site would be unreadable
-    /// ("Private …com"), so the word gives its room to the host. The mark and the Night glass
+    /// ("Private …com"), so the word gives its room to the host. The mark and the Coal glass
     /// still say private (docs/research/phone-bar.md, design review round 3). The same floor holds
     /// the Page Appearance glyph in the narrow pill: the host is cut at its head first, and the
     /// glyph yields only when fewer characters than this would be left (2026-11-29: it came and
@@ -1738,7 +1914,7 @@ public enum FixedChoices {
     /// (`SystemAccessNoticeMemory`): a site that asks on every page gets one line, and Plain keeps
     /// no record of which sites asked. Its button reads "Settings", short enough for the
     /// narrowest toast; the error page, which has room, says "Open Settings".
-    public static let switchedOffToastButton = "Settings"
+    public static let switchedOffToastButton = String(localized: "Settings")
     /// Browse for Me reads this many results, as Arc Search does: enough points of view to
     /// cross-check, few enough to read in a few seconds and to fit the model's context.
     public static let browseSources = 5
@@ -1884,8 +2060,8 @@ public enum FixedChoices {
     /// once.
     public static let privateTabsSaveDelay = Duration.seconds(1)
     /// The locked screen asks Face ID (Touch ID, Optic ID) by itself, once per appearance, when
-    /// it comes up in the active window: on the return to a private screen, or as the user moves
-    /// to private. A cancel or a failure never asks again by itself; the button is the retry
+    /// it comes up in the active window: on the return to a private screen, or as the shortcut opens one from
+    /// outside the app. A cancel or a failure never asks again by itself; the button is the retry
     /// (owner, 2026-12-03: "auth screen should auto show the face id or touch id system prompt").
     public static let privateUnlockAsksByItself = true
     /// The locked screen's column at most this wide: the Unlock capsule reads as one wide button
@@ -1895,7 +2071,7 @@ public enum FixedChoices {
     /// upper middle where the eye lands, leaving the lower part to the buttons in thumb reach.
     public static let privateLockMarkHeight: CGFloat = 0.36
     /// While the app is not active (the app switcher, Control Center, a call), a window showing
-    /// private tabs is covered with the private Night and the mark: the system's snapshot of the
+    /// private tabs is covered with the private Coal and the mark: the system's snapshot of the
     /// app shows nothing of them, locked or not.
     public static let privateCoverInSwitcher = true
     /// Search from Shortcuts, Siri and the widget uses the engine chosen in Settings, with no
@@ -2206,6 +2382,17 @@ public enum FixedChoices {
     public static let legacyOtherDeviceLifetime: TimeInterval = 2 * 24 * 3600
     /// Records per batch sent to iCloud: CloudKit takes at most 400 per request.
     public static let syncBatchSize = 300
+
+    // MARK: The lost page (the error page's small game)
+
+    /// After a lost round nothing on the page answers for this long: the last tap was still meant
+    /// for the plane, and must press neither Reload nor Play Again.
+    public static let lostPageRestDelay: TimeInterval = 0.4
+    /// The world comes up behind the sentence this quickly, once its pictures are made: a change of
+    /// light, not something to wait for. The sentence and its buttons never fade with it.
+    public static let lostPageWorldFade: TimeInterval = 0.12
+    /// The hill's part of the ground's speed: far away, so it only just moves.
+    public static let lostPageHillSpeed: CGFloat = 0.1
 
     // MARK: Messages
 

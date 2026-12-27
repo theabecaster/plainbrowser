@@ -361,6 +361,106 @@ final class TabGalleryViewTests: XCTestCase {
         )
     }
 
+    /// A card with no picture hands the zoom the face it shows: its site and title on paper, in the
+    /// card's own proportions at the page's width, under the strip the page keeps for its bar.
+    func testACardWithNoPictureGivesThePageItsFace() throws {
+        let data = SplitPairData()
+        let gallery = show(data)
+        let item = data.tabs[0]
+        let size = CGSize(width: 800, height: 600)
+        XCTAssertNil(gallery.shownPicture(for: item.id))
+        let sheet = try XCTUnwrap(gallery.siteFace(for: item.id, size: size, top: 50))
+        XCTAssertEqual(sheet.bounds.size, size)
+        XCTAssertNotNil(sheet.backgroundColor)
+        let face = try XCTUnwrap(sheet.subviews.first { $0 is SiteFaceView })
+        XCTAssertEqual(face.frame.minX, 0, accuracy: 0.01)
+        XCTAssertEqual(face.frame.minY, 50, accuracy: 0.01)
+        XCTAssertEqual(face.frame.width, size.width, accuracy: 0.01)
+        let preview = try XCTUnwrap(gallery.cards[item.id]).thumbnailContainer.bounds
+        XCTAssertEqual(face.bounds.width, preview.width, accuracy: 0.5)
+        let words = face.subviews.compactMap { ($0 as? UILabel)?.text }
+        XCTAssertEqual(words, ["A", "a.example"])
+        let shown = try XCTUnwrap(gallery.cards[item.id]).thumbnailContainer.subviews.first { $0 is SiteFaceView }
+        XCTAssertEqual(shown?.isHidden, false, "the card shows the same view")
+        // Drawn for the size it is shown at, not a card's letters blown up.
+        window.addSubview(sheet)
+        let label = try XCTUnwrap(face.subviews.first { $0 is UILabel })
+        XCTAssertGreaterThan(label.contentScaleFactor, window.traitCollection.displayScale * 1.01)
+    }
+
+    /// The face leaves its card in the card's own colours: Appearance's choice over the phone's, in
+    /// both directions, wherever the zoom puts it, and a private tab's always dark.
+    func testTheFaceKeepsTheCardsAppearance() throws {
+        defer { window.overrideUserInterfaceStyle = .unspecified }
+        for isPrivate in [false, true] {
+            for style in [UIUserInterfaceStyle.light, .dark] {
+                window.overrideUserInterfaceStyle = style
+                let data = SplitPairData()
+                data.tabs[0] = TabGalleryItem(id: UUID(), title: "A", url: URL(string: "https://a.example"), isPrivate: isPrivate)
+                let gallery = show(data)
+                let id = data.tabs[0].id
+                let card = try XCTUnwrap(gallery.cards[id]).thumbnailContainer
+                let sheet = try XCTUnwrap(gallery.siteFace(for: id, size: CGSize(width: 400, height: 800), top: 0))
+                // The zoom's own view has the other appearance: the face must not take it.
+                let moving = UIView()
+                moving.overrideUserInterfaceStyle = style == .light ? .dark : .light
+                window.addSubview(moving)
+                defer { moving.removeFromSuperview() }
+                moving.addSubview(sheet)
+                window.updateTraitsIfNeeded()
+                sheet.updateTraitsIfNeeded()
+                card.updateTraitsIfNeeded()
+                let expected: UIUserInterfaceStyle = isPrivate ? .dark : style
+                XCTAssertEqual(card.traitCollection.userInterfaceStyle, expected)
+                XCTAssertEqual(sheet.traitCollection.userInterfaceStyle, expected)
+            }
+        }
+    }
+
+    func testATabWithNoPageHasNoFace() {
+        let data = SplitPairData()
+        data.tabs[1].url = nil
+        let gallery = show(data)
+        let size = CGSize(width: 400, height: 800)
+        XCTAssertNotNil(gallery.siteFace(for: data.tabs[0].id, size: size, top: 0))
+        XCTAssertNil(gallery.siteFace(for: data.tabs[1].id, size: size, top: 0))
+    }
+
+    /// The bar is drawn once the page has moved, never in the frame that starts the zoom (it cost a
+    /// frame there); a run that ends early draws it too, and a run from a card never takes it away.
+    func testTheBarIsDrawnOnceThePageMoves() async throws {
+        let data = TabGalleryDemoData(count: 6, selectedIndex: 2)
+        let gallery = show(data)
+        var ended: TabGalleryTransition.End?
+        func run(from start: TabGalleryTransition.End) -> TabGalleryTransition {
+            TabGalleryTransition(
+                tabID: data.tabs[2].id, gallery: gallery, container: gallery.view, snapshot: UIView(frame: gallery.view.bounds),
+                pageFrame: gallery.view.bounds, from: start, crossfades: false
+            ) { ended = $0 }
+        }
+        let opening = run(from: .page)
+        XCTAssertTrue(gallery.bottomBar.isHeld)
+        opening.run()
+        XCTAssertTrue(gallery.bottomBar.isHeld, "the zoom starts without it")
+        // The interval of a bounded poll: the first moved frame has no event to await.
+        for _ in 0..<300 where gallery.bottomBar.isHeld { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertFalse(gallery.bottomBar.isHeld)
+        XCTAssertNil(ended, "drawn while the page still moves")
+        opening.cancel()
+
+        let dropped = run(from: .page)
+        dropped.cancel()
+        XCTAssertFalse(gallery.bottomBar.isHeld)
+
+        gallery.setControlsHeld(true)
+        gallery.prepareToShow()
+        XCTAssertFalse(gallery.bottomBar.isHeld, "a new showing starts with its bar")
+
+        let leaving = run(from: .gallery)
+        XCTAssertFalse(gallery.bottomBar.isHeld)
+        leaving.cancel()
+    }
+
     /// The card's edge has one owner while a page moves over it: the page. The card under it draws
     /// none (drawn by both, the card's edge showed through the page's edge as a sliver that
     /// flickered with every move of the finger); the page's edge depends on the progress alone,

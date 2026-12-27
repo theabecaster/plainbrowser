@@ -95,7 +95,7 @@ struct PackageAddView: View {
             }
         }
         .paperRows()
-        .paperSheet()
+        .paperList()
         .scrollDismissesKeyboard(.interactively)
         .animation(.snappy(duration: 0.2), value: read?.code?.key)
         .sheetTitle(PackagesWording.addPackage, leading: { SheetBack() }, trailing: {

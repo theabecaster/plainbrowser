@@ -28,11 +28,12 @@ extension BrowserViewController {
     /// a held refresh never brings back a menu the bar has since taken away.
     func applyMoreMenu(refresh: Bool) {
         let more = buttonBar.button(.more)
-        let wanted = rules.tabsSlotIsGrabber && rules.tabsSlot == .tabs
+        // With no tabs too: New Tab is the menu's first item (owner, 2026-12-22).
+        let wanted = rules.tabsSlotIsGrabber
         guard refresh || wanted != (more.menu != nil) || barGate.isHeld else { return }
         barGate.apply(.buttonMenu(.more)) { [weak self] in
             guard let self else { return }
-            let wantsMenu = self.rules.tabsSlotIsGrabber && self.rules.tabsSlot == .tabs
+            let wantsMenu = self.rules.tabsSlotIsGrabber
             guard refresh || wantsMenu != (more.menu != nil) else { return }
             more.menu = wantsMenu ? self.tabsMenu() : nil
             more.showsMenuAsPrimaryAction = false

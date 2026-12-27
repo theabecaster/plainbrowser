@@ -20,7 +20,7 @@ import UIKit
 /// offers the other kind).
 ///
 /// Private is a mode (docs/decisions.md, "Private as a clear mode on wide screens"): the list shows
-/// the shown mode's tabs only, and while private the whole column is Night, drawn dark. The mode
+/// the shown mode's tabs only, and while private the whole column is Coal, drawn dark. The mode
 /// changes in the tab switcher (its Private | Tabs) or from a menu; the sidebar has no switch of
 /// its own (owner, 2026-11-28: keep the main interface plain).
 public final class SideTabsViewController: UIViewController, UICollectionViewDelegate, UICollectionViewDelegateFlowLayout,
@@ -45,13 +45,15 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
     /// above Show Titles.
     private let footer = UIStackView()
     private let footerRule = UIView()
-    private let privateButton = SideActionRow(symbolName: "hand.raised", title: String(localized: "Private"), prominent: false)
+    private let privateButton = SideActionRow(symbolName: Glyph.privateBrowsing.rawValue, title: GalleryModeSwitch.privateTitle, prominent: false)
     private let allTabsButton = SideActionRow(symbolName: "square.on.square", title: String(localized: "All Tabs"), prominent: false)
     private let moreButton = SideActionRow(symbolName: "ellipsis", title: String(localized: "More"), prominent: false)
     /// Show Titles (or Hide Titles) was tapped: the host widens the rail or brings it back.
     public var onToggleTitles: (() -> Void)?
     /// The Private switch was tapped: the host shows the other mode (the switcher's other side).
     public var onTogglePrivate: (() -> Void)?
+    /// A finger came down on it.
+    public var onPressPrivate: (() -> Void)?
     /// All Tabs was tapped: the host opens the switcher.
     public var onShowAllTabs: (() -> Void)?
     /// More was tapped: the host opens the page sheet from this row.
@@ -80,6 +82,9 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
     private var otherID: UUID?
     /// The mode the rows shown belong to.
     private(set) var showsPrivate = false
+    /// How many reloads swapped the whole list for the other mode's in a crossfade (tests: a close
+    /// that keeps the window's mode never does).
+    private(set) var modeSwaps = 0
     /// The in-flight `Signposts.tabCloseMotion` interval, with a token per close so a second close
     /// retargets the first and an earlier completion never ends the newer close's interval.
     private struct CloseMotion {
@@ -165,9 +170,11 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
     /// Where the first row (New Tab) is centered, from this view's top, or nil for just under the
     /// safe area. The column runs from the screen's top edge; beside an empty status zone (the
     /// Duo's inner screen, status items in the other corner) its first row sits on the top bar's
-    /// row, so no empty paper stands above it.
-    public func setFirstRowCenter(_ center: CGFloat?) {
+    /// row, so no empty paper stands above it. `controlsInset`: how much lower the tabs start under
+    /// the safe area, past an iPad window's controls over this column (`WindowControls.topInset`).
+    public func setFirstRowCenter(_ center: CGFloat?, controlsInset: CGFloat = 0) {
         loadViewIfNeeded()
+        if contentUnderSafeArea.constant != controlsInset { contentUnderSafeArea.constant = controlsInset }
         if let center {
             let top = center - SideTabMetrics.rowHeight / 2 - Spacing.xs
             if contentFromTop.constant != top { contentFromTop.constant = top }
@@ -248,12 +255,12 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
                 let toPrivate = !showsPrivate
                 completion([UIAction(
                     title: toPrivate ? String(localized: "New Private Tab") : String(localized: "New Tab"),
-                    image: UIImage(systemName: toPrivate ? "hand.raised" : "plus")
+                    image: UIImage(symbol: toPrivate ? Glyph.privateBrowsing.rawValue : "plus")
                 ) { [weak self] _ in self?.dataSource.newTab(private: toPrivate) }])
             },
         ])
         // No Private and Tabs rows (owner, 2026-11-28: keep the main interface plain): the tab
-        // switcher's Private | Tabs is the mode control, and the column's Night says private.
+        // switcher's Private | Tabs is the mode control, and the column's Coal says private.
         titlesButton.accessibilityIdentifier = "sideTabs.titles"
         titlesButton.addAction(UIAction { [weak self] _ in self?.onToggleTitles?() }, for: .primaryActionTriggered)
         titlesButton.translatesAutoresizingMaskIntoConstraints = false
@@ -261,6 +268,7 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
         updateTitlesButton()
         privateButton.accessibilityIdentifier = "sideTabs.private"
         privateButton.addAction(UIAction { [weak self] _ in self?.onTogglePrivate?() }, for: .primaryActionTriggered)
+        privateButton.addAction(UIAction { [weak self] _ in self?.onPressPrivate?() }, for: .touchDown)
         allTabsButton.accessibilityIdentifier = "sideTabs.allTabs"
         allTabsButton.addAction(UIAction { [weak self] _ in self?.onShowAllTabs?() }, for: .primaryActionTriggered)
         moreButton.accessibilityIdentifier = "sideTabs.more"
@@ -390,25 +398,21 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
 
     // MARK: Tabs
 
-    /// The header's New Tab: hidden on an empty tab, which New Tab would only repeat
-    /// (docs/state-rules.md, principle 8). The shell decides from its state rules.
+    /// The header's New Tab: there with any number of tabs, none too, and hidden only while the bar
+    /// has its own (docs/state-rules.md, principle 8). The shell decides from its state rules.
     public func setNewTabShown(_ shown: Bool) {
         loadViewIfNeeded()
         newTabButton.isHidden = !shown
     }
 
-    /// The column's look: Paper, or Night drawn dark while private, as the top bar's glass, so the
+    /// The column's look: Paper, or Coal drawn dark while private, as the top bar's glass, so the
     /// whole screen says which mode it is in. Set inside the chrome's mode change (`Motion.quick`).
     public func setPrivate(_ isPrivate: Bool) {
         loadViewIfNeeded()
         let style: UIUserInterfaceStyle = isPrivate ? .dark : .unspecified
         guard view.overrideUserInterfaceStyle != style else { return }
-        view.overrideUserInterfaceStyle = style
-        if isPrivate {
-            view.backgroundColor = Palette.privateBackground
-        } else {
-            Paper.apply(to: view)
-        }
+        view.setPrivateLook(isPrivate)
+        Paper.apply(to: view, private: isPrivate)
     }
 
     /// Reads the tabs again (a title, a selection, a close elsewhere) and shows what changed. A
@@ -430,7 +434,7 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
         newTabButton.set(
             symbolName: "plus", title: showsPrivate ? String(localized: "New Private Tab") : String(localized: "New Tab")
         )
-        privateButton.setOn(showsPrivate, symbolName: "hand.raised", onSymbolName: "hand.raised.fill")
+        privateButton.setOn(showsPrivate, symbolName: Glyph.privateBrowsing.rawValue, onSymbolName: Glyph.privateMark.rawValue)
 
         let order = shown.map(\.id)
         var snapshot = NSDiffableDataSourceSnapshot<Int, UUID>()
@@ -460,6 +464,7 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
         }
         if modeChanged, view.window != nil {
             // The rows of the mode left go in one quick fade, the new ones come in with it.
+            modeSwaps += 1
             Motion.crossfadeMode(collectionView) {
                 self.diffable.apply(snapshot, animatingDifferences: false, completion: onDone)
             }
@@ -634,14 +639,14 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
             }
             var top: [UIMenuElement] = []
             if dataSource.canOpenInOtherPane, id != focusedTabID || otherID != nil {
-                let other = UIAction(title: "Open in Other Pane", image: UIImage(systemName: "rectangle.split.2x1")) { [weak self] _ in
+                let other = UIAction(title: String(localized: "Open in Other Pane"), image: UIImage(systemName: "rectangle.split.2x1")) { [weak self] _ in
                     self?.dataSource.openInOtherPane(id)
                     self?.reloadTabs()
                 }
                 other.accessibilityIdentifier = "sideTabs.otherPane"
                 top.append(other)
             }
-            let close = UIAction(title: "Close Tab", image: UIImage(systemName: "xmark"), attributes: .destructive) { [weak self] _ in
+            let close = UIAction(title: String(localized: "Close Tab"), image: UIImage(systemName: "xmark"), attributes: .destructive) { [weak self] _ in
                 self?.close(id)
             }
             return UIMenu(children: top + [UIMenu(options: .displayInline, children: [close] + [others].compactMap { $0 })])

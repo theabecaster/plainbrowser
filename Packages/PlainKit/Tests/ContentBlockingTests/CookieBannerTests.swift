@@ -13,7 +13,7 @@ import UIKit
 @Suite struct CookieBannerRulesTests {
     static func rules() throws -> CookieBannerRules {
         let directory = try #require(CookieBanners.bundledDirectory)
-        return try CookieBannerRules(data: Data(contentsOf: directory.appending(path: "rules.json")))
+        return try CookieBannerRules(directory: directory)
     }
 
     @Test func splitsGenericAndSiteRules() throws {
@@ -136,6 +136,7 @@ import UIKit
     @Test func ruleMatchScalesWithTheAddressNotTheRules() throws {
         let directory = try #require(CookieBanners.bundledDirectory)
         let data = try Data(contentsOf: directory.appending(path: "rules.json"))
+        let texts = try Data(contentsOf: directory.appending(path: "rulesets.txt"))
         let file = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
         let specific = try #require(file["specific"] as? [[String: Any]])
         let urls = (0..<40).map { "https://news\($0).example/article/\($0)?ref=home" }
@@ -156,7 +157,7 @@ import UIKit
             }
             var scaled = file
             scaled["specific"] = entries
-            let rules = try CookieBannerRules(data: JSONSerialization.data(withJSONObject: scaled))
+            let rules = try CookieBannerRules(data: JSONSerialization.data(withJSONObject: scaled), texts: texts)
             // Warm: each pattern compiled once by the full check, so both sides time matching only.
             for url in urls { _ = rules.scannedRules(for: url, mainFrame: true) }
             let clock = ContinuousClock()

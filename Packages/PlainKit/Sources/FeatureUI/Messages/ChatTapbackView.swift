@@ -9,7 +9,7 @@ import os
 /// The quick reactions a double tap on a message opens (Messages' tapback): one row of emoji on
 /// a card just above the message (below it when there is no room), the user's own marked. A pick
 /// reacts (again: takes it back) and closes; a tap anywhere else closes. No haptic: the reaction
-/// shows on the message.
+/// shows on the message. The emoji button alone has one, its circle's (`OnCircle`).
 ///
 /// With `anyEmoji`, the row ends in the emoji button (any-emoji-reactions, as Messages' grey face
 /// at the end of its Tapback row): it opens the system's emoji keyboard, the card stays over the
@@ -31,7 +31,7 @@ final class ChatTapbackView: UIView, UITextFieldDelegate {
     /// (the Duo's side pane: the heart was cut at the pane's edge, design review 2026-12-07).
     private var widths: [NSLayoutConstraint] = []
     /// The emoji button, when the row has one.
-    private var moreButton: UIButton?
+    private var moreButton: AnyEmojiButton?
     /// The field the emoji keyboard types into: never seen, it only holds the keyboard.
     private let field = EmojiField()
     /// The message the card stands over, and its side: the history may scroll under the card
@@ -43,8 +43,6 @@ final class ChatTapbackView: UIView, UITextFieldDelegate {
     /// The user's own reaction on the message: typed again on the keyboard, it stays (only the
     /// row's own button takes a reaction back).
     private let selected: String?
-    /// The emoji button's look before it showed picked.
-    private var restingMore: UIButton.Configuration?
     /// The row's emoji that can give way where even 36 pt reactions do not fit, last first:
     /// never the user's own, never the emoji button.
     private var yielding: [UIButton] = []
@@ -90,14 +88,7 @@ final class ChatTapbackView: UIView, UITextFieldDelegate {
             if emoji != selected { yielding.append(button) }
         }
         if anyEmoji {
-            let button = UIButton(type: .system)
-            var configuration = UIButton.Configuration.plain()
-            configuration.image = UIImage(systemName: Self.anyEmojiSymbol)
-            configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 22, weight: .regular)
-            configuration.baseForegroundColor = .secondaryLabel
-            configuration.contentInsets = .zero
-            configuration.cornerStyle = .capsule
-            button.configuration = configuration
+            let button = AnyEmojiButton()
             button.accessibilityLabel = MessagesWording.moreEmoji
             button.accessibilityIdentifier = "chat.tapback.more"
             button.addAction(UIAction { [weak self] _ in self?.pickAny() }, for: .primaryActionTriggered)
@@ -205,12 +196,7 @@ final class ChatTapbackView: UIView, UITextFieldDelegate {
         guard let moreButton, !isPicking, superview != nil else { return }
         isPicking = true
         pickerInterval = Signposts.signposter.beginInterval(Signposts.messagesReactPicker)
-        restingMore = moreButton.configuration
-        var configuration = moreButton.configuration
-        configuration?.background.backgroundColor = Palette.accentOnPaper.withAlphaComponent(0.2)
-        configuration?.baseForegroundColor = Palette.accentOnPaper
-        moreButton.configuration = configuration
-        moreButton.isSelected = true
+        moreButton.setOn(true)
         NotificationCenter.default.addObserver(
             self, selector: #selector(keyboardMoves(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil
         )
@@ -274,10 +260,7 @@ final class ChatTapbackView: UIView, UITextFieldDelegate {
         NotificationCenter.default.removeObserver(self, name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
         endPickerInterval()
         isPicking = false
-        if let moreButton, let restingMore {
-            moreButton.configuration = restingMore
-            moreButton.isSelected = false
-        }
+        moreButton?.setOn(false)
     }
 
     /// An emoji that cannot be a reaction (past the protocol's 32 bytes: a kiss with two skin
@@ -322,6 +305,58 @@ final class ChatTapbackView: UIView, UITextFieldDelegate {
             self.card.alpha = 0
             if !Motion.prefersCrossfade { self.card.transform = CGAffineTransform(scaleX: Motion.popoverEndScale, y: Motion.popoverEndScale) }
         }, completion: { _ in self.removeFromSuperview() })
+    }
+}
+
+/// The face at the row's end: the circle turns it on while the emoji keyboard is up.
+final class AnyEmojiButton: UIButton {
+    let art = OnCircle()
+
+    init() {
+        super.init(frame: .zero)
+        art.symbolConfiguration = UIImage.SymbolConfiguration(pointSize: 22, weight: .regular, scale: .large)
+        art.onScale = 0.8
+        art.setImages(
+            off: UIImage(systemName: ChatTapbackView.anyEmojiSymbol), on: UIImage(systemName: ChatTapbackView.anyEmojiSymbol + ".inverse")
+        )
+        art.offColor = .secondaryLabel
+        art.onColor = Palette.accentOnPaper
+        addSubview(art)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        art.frame = bounds
+        // A narrow pane's row gives it 36 pt.
+        art.discSide = min(OnCircle.side, bounds.width)
+    }
+
+    func setOn(_ on: Bool) {
+        isSelected = on
+        art.setOn(on, animated: true)
+    }
+
+    override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
+        art.pressed(touch)
+        return super.beginTracking(touch, with: event)
+    }
+
+    override func endTracking(_ touch: UITouch?, with event: UIEvent?) {
+        art.pressEnded()
+        super.endTracking(touch, with: event)
+    }
+
+    override func cancelTracking(with event: UIEvent?) {
+        art.pressCancelled()
+        super.cancelTracking(with: event)
+    }
+
+    override func accessibilityActivate() -> Bool {
+        if UIAccessibility.isVoiceOverRunning { art.pressed(at: nil, isFelt: true) }
+        return super.accessibilityActivate()
     }
 }
 

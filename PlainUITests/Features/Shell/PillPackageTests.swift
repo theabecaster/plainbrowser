@@ -19,7 +19,7 @@ final class PillPackageTests: XCTestCase {
         app.go(to: server.address("/carrier/www.ups.com/track?loc=en_US&tracknum=1Z999AA10123456784"), heading: "Carrier Tracking")
         let glyph = app.buttons["pill.package"].firstMatch
         XCTAssertTrue(glyph.waitFor(timeout: 10), "a carrier's tracking page has the package glyph")
-        XCTAssertEqual(glyph.label, "Add Package")
+        XCTAssertEqual(glyph.label, L("Add Package"))
         XCTAssertEqual(glyph.value as? String, "UPS")
         // Right after Site Comments, toward the host, in one row and one size.
         let comments = app.buttons["pill.comments"].firstMatch
@@ -40,7 +40,7 @@ final class PillPackageTests: XCTestCase {
         name.typeText("Speakers")
         app.buttons["packages.add.save"].tap()
         XCTAssertTrue(app.otherElements["packagesSheet"].waitForAbsence(timeout: 5), "saved, the sheet closes onto the page")
-        XCTAssertTrue(waitUntil(timeout: 5) { glyph.label == "Package Saved" }, "the glyph fills: \(glyph.label)")
+        XCTAssertTrue(waitUntil(timeout: 5) { glyph.label == L("Package Saved") }, "the glyph fills: \(glyph.label)")
         XCTAssertEqual(glyph.value as? String, "Speakers")
         // Saved, a tap opens the package.
         glyph.tap()
@@ -88,7 +88,7 @@ final class PillPackageTests: XCTestCase {
         attachEveryScreen("pill-package-sheet")
         name.typeText("Speakers")
         app.buttons["packages.add.save"].tap()
-        XCTAssertTrue(waitUntil(timeout: 5) { glyph.label == "Package Saved" })
+        XCTAssertTrue(waitUntil(timeout: 5) { glyph.label == L("Package Saved") })
         RunLoop.current.run(until: Date().addingTimeInterval(1.5))
         attachEveryScreen("pill-package-saved")
     }

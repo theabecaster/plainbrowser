@@ -25,7 +25,7 @@ extension BrowserViewController {
     func zoomActions(for tab: Tab) -> [UIAction] {
         let zoomOut = UIAction(
             // The magnifier says zoom without a word beside it (clarity audit 21).
-            title: "Zoom Out", image: UIImage(systemName: "minus.magnifyingglass"),
+            title: String(localized: "Zoom Out"), image: UIImage(systemName: "minus.magnifyingglass"),
             attributes: tab.canZoomOut ? [.keepsMenuPresented] : [.disabled, .keepsMenuPresented]
         ) { [weak tab] _ in
             tab?.zoomOut()
@@ -33,17 +33,20 @@ extension BrowserViewController {
         }
         zoomOut.accessibilityIdentifier = "menu.zoomOut"
         // Never dimmed: the percent always reads in ink. At 100% it has nothing to reset.
+        let shown = tab.zoomPercent.formatted(.percent)
         let percent = UIAction(
-            title: "\(tab.zoomPercent)%", image: UIImage(systemName: "textformat.size"), attributes: [.keepsMenuPresented]
+            title: shown, image: UIImage(systemName: "textformat.size"), attributes: [.keepsMenuPresented]
         ) { [weak tab] _ in
             guard let tab, tab.zoomPercent != 100 else { return }
             tab.resetZoom()
             Self.playZoomStep(tab)
         }
         percent.accessibilityIdentifier = "menu.zoomReset"
-        percent.accessibilityLabel = tab.zoomPercent == 100 ? "Zoom, 100%" : "Zoom, \(tab.zoomPercent)%, Actual Size"
+        percent.accessibilityLabel = tab.zoomPercent == 100
+            ? String(localized: "Zoom, \(shown)", comment: "VoiceOver: the page's zoom, a percentage")
+            : String(localized: "Zoom, \(shown), Actual Size", comment: "VoiceOver: the page's zoom, a percentage; a tap goes back to 100%")
         let zoomIn = UIAction(
-            title: "Zoom In", image: UIImage(systemName: "plus.magnifyingglass"),
+            title: String(localized: "Zoom In"), image: UIImage(systemName: "plus.magnifyingglass"),
             attributes: tab.canZoomIn ? [.keepsMenuPresented] : [.disabled, .keepsMenuPresented]
         ) { [weak tab] _ in
             tab?.zoomIn()
@@ -61,7 +64,7 @@ extension BrowserViewController {
     /// Save PDF to Files, only on a PDF page.
     func pdfMenuItems(for tab: Tab) -> [UIMenuElement] {
         guard tab.isPDF else { return [] }
-        let save = UIAction(title: "Save PDF to Files", image: UIImage(systemName: "arrow.down.doc")) { [weak tab] _ in
+        let save = UIAction(title: String(localized: "Save PDF to Files"), image: UIImage(systemName: "arrow.down.doc")) { [weak tab] _ in
             tab?.saveToDownloads()
         }
         save.accessibilityIdentifier = "menu.savePDF"
@@ -80,7 +83,7 @@ extension BrowserViewController {
             return []
         case .showOriginal:
             let subtitle = tab.translation == .translating ? String(localized: "Translating…") : nil
-            let show = UIAction(title: "Show Original", subtitle: subtitle, image: UIImage(systemName: "translate")) { [weak tab] _ in
+            let show = UIAction(title: String(localized: "Show Original"), subtitle: subtitle, image: UIImage(systemName: "translate")) { [weak tab] _ in
                 tab?.showOriginal()
             }
             show.accessibilityIdentifier = "menu.translate"
@@ -91,7 +94,7 @@ extension BrowserViewController {
             // A page Screen Time covers offers nothing to translate (the engine refuses too).
             guard !session.pool.isBlockedByScreenTime(tab) else { return [] }
             let translate = UIAction(
-                title: "Translate Page", subtitle: Self.languagePair(tab), image: UIImage(systemName: "translate")
+                title: String(localized: "Translate Page"), subtitle: Self.languagePair(tab), image: UIImage(systemName: "translate")
             ) { [weak tab] _ in
                 tab?.translate()
             }
@@ -117,7 +120,8 @@ extension BrowserViewController {
 
     static func languageName(_ language: Locale.Language) -> String? {
         guard let code = language.languageCode?.identifier else { return nil }
-        return Locale.current.localizedString(forLanguageCode: code)?.capitalized(with: .current)
+        // As the language writes it: "French" in English, "francés" in Spanish (no forced capital).
+        return Locale.current.localizedString(forLanguageCode: code)
     }
 
     /// The one quiet hint (`FixedChoices.translateHintShownOnce`): the first time ever a page in a
@@ -136,7 +140,7 @@ extension BrowserViewController {
                   tab.translation == .original, !defaults.bool(forKey: key), !self.session.pool.isBlockedByScreenTime(tab)
             else { return }
             defaults.set(true, forKey: key)
-            self.tabsUI.toast.show(String(localized: "This page is in \(language)"), button: "Translate") { [weak tab] in
+            self.tabsUI.toast.show(String(localized: "This page is in \(language)"), button: String(localized: "Translate")) { [weak tab] in
                 tab?.translate()
             }
         }
@@ -207,6 +211,8 @@ extension BrowserViewController {
         }
     }
 
+    private static let pdfToast = "pdf"
+
     /// A paginated PDF of the page in the share sheet (Save to Files, AirDrop, Mail). The file
     /// lives in a temporary folder until the sheet closes.
     func saveAsPDF() {
@@ -223,7 +229,9 @@ extension BrowserViewController {
             }
             let title = tab.title
             let data = await PageExport.pdf(of: webView, title: title) { [weak self] in
-                self?.tabsUI.toast.show(String(localized: "Saving as PDF…"))
+                self?.showToastWhenFree(id: Self.pdfToast) { [weak self] in
+                    self?.tabsUI.toast.show(Toast(String(localized: "Saving as PDF…"), stay: .whileWorking, id: Self.pdfToast))
+                }
             }
             let name = PageExport.fileName(title: title, url: tab.url)
             let file = await Task.detached(priority: .userInitiated) {
@@ -232,15 +240,21 @@ extension BrowserViewController {
             Signposts.signposter.endInterval(Signposts.exportPDF, interval)
             let same = await PageExport.isSameDocument(webView, token: token)
             guard same, self.isStillExporting(tab, webView, document: document) else {
+                self.removeToast(Self.pdfToast)
                 if let file { Task.detached { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) } }
                 return
             }
             guard let file, !data.isEmpty else {
                 // The user waited for it: the warning, with the sentence that says so.
-                return self.tabsUI.toast.show("This page couldn't be saved as a PDF", haptic: .failed)
+                // It takes the place of "Saving as PDF…", on screen, waiting or put aside.
+                return self.showToastWhenFree(id: Self.pdfToast, isFailure: true) { [weak self] in
+                    self?.tabsUI.toast.show(Toast(String(localized: "Couldn't save the PDF"), haptic: .failed, id: Self.pdfToast))
+                }
             }
+            self.removeToast(Self.pdfToast)
             let sheet = UIActivityViewController(activityItems: [file], applicationActivities: nil)
-            sheet.completionWithItemsHandler = { _, _, _, _ in
+            sheet.completionWithItemsHandler = { [weak self] _, _, _, _ in
+                self?.shareSheetDidClose()
                 Task.detached { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
             }
             sheet.popoverPresentationController?.sourceItem = self.pill
@@ -256,7 +270,7 @@ extension BrowserViewController {
         guard currentRules().downloads else { return [] }
         let running = downloads.count { $0.state == .inProgress }
         let subtitle = running == 0 ? nil : String(localized: "\(running) in progress")
-        let item = UIAction(title: "Downloads", subtitle: subtitle, image: UIImage(systemName: "arrow.down.circle")) { [weak self] _ in
+        let item = UIAction(title: String(localized: "Downloads"), subtitle: subtitle, image: UIImage(systemName: "arrow.down.circle")) { [weak self] _ in
             self?.showDownloads()
         }
         item.accessibilityIdentifier = "menu.downloads"
@@ -283,31 +297,27 @@ extension BrowserViewController {
     }
 
     /// A short toast instead of an alert: the file is in Downloads, one tap away. While the
-    /// gallery or a sheet is up the newest one waits, since Show could not open Downloads there.
+    /// gallery or a sheet is up it waits, since Show could not open Downloads there.
     public func downloadDidEnd(_ download: Download) {
+        let name = download.filename
+        let (sentence, isFailure): (String, Bool)
         switch download.state {
+        // A pass Wallet couldn't read: Show leads to the file, all the person has.
         case .finished where download.isUnreadablePass:
-            // A pass Wallet couldn't read: the file is all the person has, so the toast says where.
-            let name = download.filename
-            showToastWhenFree { [weak self] in
-                self?.tabsUI.toast.show(
-                    name: name, outcome: "is in Downloads. Wallet couldn't read it.", button: "Show", haptic: .failed
-                ) { [weak self] in self?.showDownloads() }
-            }
-        case .finished:
-            let name = download.filename
-            // The outcome plays with its toast, not when the file lands: behind a sheet or the
-            // gallery the toast waits, and so does the haptic (docs/ui-reference.md, "Haptics").
-            showToastWhenFree { [weak self] in
-                self?.tabsUI.toast.show(name: name, outcome: "downloaded", button: "Show", haptic: .success) { [weak self] in self?.showDownloads() }
-            }
-        case .failed:
-            let name = download.filename
-            showToastWhenFree { [weak self] in
-                self?.tabsUI.toast.show(name: name, outcome: "didn't download", button: "Show", haptic: .failed) { [weak self] in self?.showDownloads() }
-            }
-        case .inProgress, .cancelled, .inWallet, .handedOff:
-            break
+            (sentence, isFailure) = (String(localized: "Wallet couldn't read \(name)"), true)
+        case .finished: (sentence, isFailure) = (String(localized: "\(name) downloaded"), false)
+        case .failed: (sentence, isFailure) = (String(localized: "\(name) didn't download"), true)
+        case .inProgress, .cancelled, .inWallet, .handedOff: return
+        }
+        // The outcome plays with its toast, not when the file lands: behind a sheet or the
+        // gallery the toast waits, and so does the haptic (docs/ui-reference.md, "Haptics").
+        showToastWhenFree(id: download.id.uuidString, isFailure: isFailure) { [weak self] in
+            guard let self else { return }
+            // The private session ended while it waited: nothing of it is named after.
+            guard !download.isPrivate || session.pool.downloads.downloads.contains(where: { $0 === download }) else { return }
+            tabsUI.toast.show(Toast(
+                sentence, name: name, button: Toast.Button(String(localized: "Show")), haptic: isFailure ? .failed : .success
+            ) { [weak self] in self?.showDownloads() })
         }
     }
 }

@@ -9,8 +9,8 @@ nonisolated struct StemGeometry {
     static let outer = MarkGeometry.outer
     static let inner: CGFloat = 212
     /// The crease: its normal's direction (degrees, y down) and its distance from the centre.
-    static let creaseAngle: CGFloat = -45
-    static let creaseDistance: CGFloat = 222
+    static let creaseAngle = MarkGeometry.creaseAngle
+    static let creaseDistance = MarkGeometry.creaseDistance
     static let stemWidth: CGFloat = 88
     static let stemDrop = MarkGeometry.stemDrop
     static let footRadius: CGFloat = 14
@@ -49,7 +49,6 @@ nonisolated struct StemGeometry {
 
         let circle = Self.circle(c, Self.outer)
         let ringOut = Self.clip(circle, through: creasePoint, normal: normal, keepPositive: false)
-        let removed = Self.clip(circle, through: creasePoint, normal: normal, keepPositive: true)
 
         // The stem hangs from the ring's left tangent, a band's width wide, with a near-square foot.
         let x0 = c.x - Self.outer, x1 = x0 + Self.stemWidth
@@ -75,8 +74,8 @@ nonisolated struct StemGeometry {
         paper.addLines(between: Self.oriented(Self.circle(c, Self.inner), -1))
         paper.closeSubpath()
         self.paper = paper
-        cap = Self.polygon(removed)
-        flap = Self.polygon(Self.reflect(removed, through: creasePoint, direction: axis))
+        cap = Self.polygon(MarkGeometry.cap(center: c))
+        flap = Self.polygon(MarkGeometry.flap(center: c))
         window = CGPath(ellipseIn: CGRect(x: c.x - Self.inner - 10, y: c.y - Self.inner - 10,
                                           width: 2 * (Self.inner + 10), height: 2 * (Self.inner + 10)), transform: nil)
         horizonY = c.y + Self.inner * Self.horizon
@@ -86,31 +85,11 @@ nonisolated struct StemGeometry {
     // MARK: Polygon helpers (the same as the generator's)
 
     static func circle(_ c: CGPoint, _ r: CGFloat, segments: Int = 360) -> [CGPoint] {
-        (0..<segments).map { k in
-            let t = 2 * CGFloat.pi * CGFloat(k) / CGFloat(segments)
-            return CGPoint(x: c.x + r * cos(t), y: c.y + r * sin(t))
-        }
+        MarkGeometry.circle(c, r, segments: segments)
     }
 
     static func clip(_ points: [CGPoint], through p0: CGPoint, normal n: CGPoint, keepPositive: Bool) -> [CGPoint] {
-        func side(_ p: CGPoint) -> CGFloat { (p.x - p0.x) * n.x + (p.y - p0.y) * n.y }
-        var out: [CGPoint] = []
-        for i in points.indices {
-            let a = points[i], b = points[(i + 1) % points.count]
-            let sa = side(a), sb = side(b)
-            let inA = (sa >= 0) == keepPositive, inB = (sb >= 0) == keepPositive
-            if inA { out.append(a) }
-            if inA != inB { out.append(a + (b - a) * (sa / (sa - sb))) }
-        }
-        return out
-    }
-
-    static func reflect(_ points: [CGPoint], through p0: CGPoint, direction d: CGPoint) -> [CGPoint] {
-        points.map { p in
-            let t = (p.x - p0.x) * d.x + (p.y - p0.y) * d.y
-            let foot = p0 + d * t
-            return foot * 2 - p
-        }
+        MarkGeometry.clip(points, through: p0, normal: n, keepPositive: keepPositive)
     }
 
     static func fillet(_ points: [CGPoint], radii: [CGFloat], segments: Int = 20) -> [CGPoint] {
@@ -150,10 +129,7 @@ nonisolated struct StemGeometry {
     }
 
     static func polygon(_ points: [CGPoint]) -> CGPath {
-        let path = CGMutablePath()
-        path.addLines(between: points)
-        path.closeSubpath()
-        return path
+        MarkGeometry.polygon(points)
     }
 }
 

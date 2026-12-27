@@ -38,6 +38,12 @@ import Testing
         #expect(none.icon == nil)
         #expect(none.slow == 1)
         #expect(!none.irisOnly)
+        #expect(!none.diveOnly)
+        #expect(none.stall == 0)
+        let stalled = SplashDebug(arguments: ["-PlainSplashPath", "dive", "-PlainSplashStall", "400", "-PlainSplashStallAt", "after"])
+        #expect(stalled.diveOnly && !stalled.irisOnly)
+        #expect(stalled.stall == 0.4)
+        #expect(stalled.stallAt == .after)
     }
     #endif
 
@@ -191,66 +197,16 @@ import Testing
         #expect(still.shade.w == 1)          // the pictures' own edges
         #expect(still.shade.x == 1)          // the dawn is whole
         #expect(still.shade.z == 0)          // no depth yet
-        #expect(still.curl.w == 0)           // nothing lifted
+        #expect(still.edge.y == 0)           // no cut edge yet
         #expect(still.cam.z == 1)            // no zoom
         let end = timeline.uniforms(at: SplashTimeline.duration)
         #expect(end.shade.w == 0)
         #expect(abs(end.cam.z - Float(layout.zoomEnd)) < 0.001)
-        #expect(end.curl.w == 1)
-        #expect(abs(end.curl.x - (Float(layout.holeRadius) + SplashTimeline.foldReach)) < 0.001)
-        // The rolled rim never reaches past the ring's band.
-        #expect(end.lip.x < Float(StemGeometry.outer * layout.unit))
+        // The cut edge is there, and stays paper-thin on the screen: it never becomes a rim.
+        #expect(end.edge.y == 1)
+        #expect(end.edge.x < SplashTimeline.edgeWidth)
         // Sixteen-byte rows, as the shader's struct lays them out.
-        #expect(MemoryLayout<SplashUniforms>.stride == 15 * 16)
-    }
-
-    /// The counter keeps its shape as its edge turns back (owner, 2026-12-08): the roll is whole
-    /// wherever the window's edge shows clear of the flap, none where the flap lies over the
-    /// edge, and no cell of the mesh lifts any of the flap's paper, inside a cell included (the
-    /// GPU spreads a vertex's roll over the cells on both sides of it).
-    @Test func theRollIsEvenAllRoundAndNeverLiftsTheFlap() {
-        let reach = CGFloat(SplashTimeline.foldReach) / SplashLayout.unit
-        let c = StemGeometry.center, r0 = StemGeometry.inner
-        func at(_ angle: CGFloat, _ rho: CGFloat) -> CGPoint { CGPoint(x: c.x + cos(angle) * rho, y: c.y + sin(angle) * rho) }
-        // The closed form: none where the flap covers the window's edge, all of it a reach clear of it.
-        for i in 0..<720 {
-            let angle = 2 * CGFloat.pi * CGFloat(i) / 720
-            let share = SplashGeometry.rollShare(at: angle, reach: reach)
-            if SplashGeometry.flapContains(at(angle, r0 - 0.5)) { #expect(share == 0) }
-            if !(0...Int(reach + 1)).contains(where: { SplashGeometry.flapContains(at(angle, r0 + CGFloat($0))) }) {
-                #expect(share == 1)
-            }
-        }
-        // The mesh: every cell, sampled across its width, lifts ring paper only.
-        let shares = SplashMesh.shares(), n = SplashMesh.segments
-        #expect(shares.count == n + 1 && shares.first == shares.last)
-        for s in 0..<n {
-            let most = CGFloat(max(shares[s], shares[s + 1]))
-            guard most > 0 else { continue }
-            for j in 0...8 {
-                let angle = 2 * CGFloat.pi * (CGFloat(s) + CGFloat(j) / 8) / CGFloat(n)
-                for k in 0...16 {
-                    #expect(!SplashGeometry.flapContains(at(angle, r0 + 0.01 + (reach * most - 0.02) * CGFloat(k) / 16)))
-                }
-            }
-        }
-        // All of the window's edge rolls evenly but a cell or two by the flap.
-        #expect(shares.filter { $0 == 1 }.count > n * 3 / 4)
-        #expect(shares.filter { $0 > 0 && $0 < 1 }.count <= 4)
-    }
-
-    @Test func theMeshIsWholeAndFixedInSize() {
-        let radii = SplashMesh.radii(window: 53.7, far: 1200)
-        #expect(radii.count == SplashMesh.rings)
-        #expect(zip(radii.dropFirst(), radii).allSatisfy { $0 > $1 })
-        #expect((radii.first ?? 0) < 53.7 * Float(SplashGeometry.flapReach / StemGeometry.inner))   // reaches under the fold
-        #expect(abs((radii.last ?? 0) - 1200) < 1)
-        let vertices = SplashMesh.vertices(window: 53.7, far: 1200)
-        let indices = SplashMesh.indices()
-        #expect(vertices.count == SplashMesh.rings * (SplashMesh.segments + 1))
-        #expect(vertices.count < Int(UInt16.max))
-        #expect(indices.count == (SplashMesh.rings - 1) * SplashMesh.segments * 6)
-        #expect(Int(indices.max() ?? 0) == vertices.count - 1)
+        #expect(MemoryLayout<SplashUniforms>.stride == 11 * 16)
     }
 
     // MARK: Pictures
@@ -391,7 +347,7 @@ import Testing
         #expect(Self.bitmapsMatch(freshFold.base, warmFold.base))
         #expect(Self.bitmapsMatch(freshFold.shadow, warmFold.shadow))
         #expect(Self.bitmapsMatch(freshFold.front, warmFold.front))
-        #expect(Self.bitmapsMatch(freshFold.back, warmFold.back))
+        #expect(Self.bitmapsMatch(freshFold.strips, warmFold.strips))
 
         // Same-size 1-byte pixel corruption (header and file length identical) must fail checksum
         // verification, fall back to Core Graphics, and repair the cached file.

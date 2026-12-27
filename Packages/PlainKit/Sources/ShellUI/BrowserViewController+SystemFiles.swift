@@ -13,7 +13,11 @@ extension BrowserViewController {
     public func download(_ download: Download, show content: SystemFileContent, done: @escaping () -> Void) -> Bool {
         // No window (the scene is going): the file is saved as a download instead.
         guard view.window != nil else { return false }
-        let watcher = SystemSheetWatcher(done: done)
+        let watcher = SystemSheetWatcher { [weak self] in
+            done()
+            // What waited behind it: these sheets tell the browser nothing.
+            self?.showPendingToast()
+        }
         let sheet: UIViewController
         switch content {
         case .calendarEvent(let draft):

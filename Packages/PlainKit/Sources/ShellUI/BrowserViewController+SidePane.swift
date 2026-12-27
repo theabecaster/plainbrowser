@@ -53,6 +53,10 @@ final class SidePaneUIState {
     }
 
     var controller: SidePaneController?
+    /// Holds everything the pane draws (itself, its divider): the switcher puts the pane away by
+    /// moving and hiding this alone (`+SidePaneAway`), and the pane's own state, layout and
+    /// motion never know. Made with the controller.
+    var stage: SidePaneStage?
     /// The user opened it (More, the edge swipe, History, Find on Page, the Messages button). It
     /// shows where the layout allows (`DuoLayout.sidePaneColumn`), and comes back there after a
     /// fold. On Messages, where the pane cannot show, Messages fills the window instead.
@@ -348,6 +352,7 @@ extension BrowserViewController {
         registerForTraitChanges([UITraitLayoutDirection.self]) { (controller: BrowserViewController, _) in
             controller.sidePaneUI.edgePan.edges = controller.sidePaneEdge
         }
+        pan.name = "side pane edge"
         pan.delegate = gestures
         pan.addTarget(gestures, action: #selector(SidePaneGestures.edgePanned(_:)))
         view.addGestureRecognizer(pan)
@@ -381,6 +386,9 @@ extension BrowserViewController {
             return false
         }
         let controller = makeSidePaneIfNeeded()
+        // Asked for from outside the switcher (a message's notice, a link): the switcher leaves
+        // first, so the pane never opens out of sight or beside it.
+        if isShowingGallery { dismissGalleryFading() }
         // A close by the divider still settling turns around where the pane is, on the divider's
         // own spring: the state says open, then the spring heads back to the rest.
         if !sidePaneUI.isRequested, let divider = sidePaneUI.divider, divider.isSettlingToClose {
@@ -467,13 +475,13 @@ extension BrowserViewController {
         case .hidden:
             return []
         case .show:
-            let show = UIAction(title: "Show Side Pane", image: UIImage(systemName: "sidebar.trailing")) { [weak self] _ in
+            let show = UIAction(title: String(localized: "Show Side Pane"), image: UIImage(systemName: "sidebar.trailing")) { [weak self] _ in
                 self?.openSidePane(cause: .user)
             }
             show.accessibilityIdentifier = "menu.sidePane"
             return [show]
         case .hide:
-            let hide = UIAction(title: "Hide Side Pane", image: UIImage(systemName: "sidebar.trailing")) { [weak self] _ in
+            let hide = UIAction(title: String(localized: "Hide Side Pane"), image: UIImage(systemName: "sidebar.trailing")) { [weak self] _ in
                 self?.closeSidePane(animated: true, cause: .user)
             }
             hide.accessibilityIdentifier = "menu.sidePane"
@@ -517,6 +525,7 @@ extension BrowserViewController {
             controller.show(sidePaneUI.section)
         }
         controller.view.isHidden = false
+        updateSidePaneStatusGround()
         if let span = sidePaneUI.divider?.activeSpan, sidePaneUI.dragColumn != nil {
             // The divider is moving: the pane is a card as wide as the pages, laid out once and slid
             // into the column by a transform (`SidePaneDividerController.apply`); its header and
@@ -561,9 +570,9 @@ extension BrowserViewController {
     /// room beside them holds the whole header, else under them. `moving`: the divider is moving,
     /// and a header under the items stays there until the rest.
     func sidePaneHeaderPlacement(
-        column: CGRect, layout: DuoLayout, pane: SidePaneController, moving: Bool = false
+        column: CGRect, layout: DuoLayout, pane: SidePaneController, moving: Bool = false, laneEnd: CGFloat? = nil
     ) -> SidePaneHeaderPlacement {
-        let laneEnd = sidePaneUI.slideLane?.to.upperBound ?? (duo.laneLeading.constant + duo.laneWidth.constant)
+        let laneEnd = laneEnd ?? sidePaneUI.slideLane?.to.upperBound ?? (duo.laneLeading.constant + duo.laneWidth.constant)
         return SidePaneHeaderPlacement.make(
             geometry: makeTopGeometry(stripHeight: 0), shown: sidePaneScreenRect(column),
             barOverColumn: layout.chromeOnTop && laneEnd > column.minX + 1, rightToLeft: sidePaneDirection < 0,
@@ -578,6 +587,15 @@ extension BrowserViewController {
         guard let corner = makeTopGeometry(stripHeight: 0).corner else { return false }
         let shown = sidePaneScreenRect(column)
         return corner.maxX > shown.minX && corner.minX < shown.maxX
+    }
+
+    /// An iPad's status bar runs over the page's end and the pane's, in one color. In private it is light on
+    /// Coal, so Coal runs on across the pane's top (left to the system, which reads each end's ground, the
+    /// clock often turned black on Coal). The Duo's stands whole over one of the two.
+    func updateSidePaneStatusGround() {
+        guard let pane = sidePaneUI.controller else { return }
+        let shows = pill.isPrivateTint && duo.topGeometry != nil && makeTopGeometry(stripHeight: 0).corner == nil
+        pane.setStatusGround(height: view.safeAreaInsets.top, shown: shows)
     }
 
     /// The clock and battery over the pane's paper take the system's style (dark on Paper in light
@@ -598,7 +616,7 @@ extension BrowserViewController {
 
     /// How far the pane travels between its column and out of sight past the trailing edge: its
     /// width, the fold its paper crosses, and a little more for its shadowless edge.
-    private func sidePaneTravel(_ column: CGRect) -> CGFloat {
+    func sidePaneTravel(_ column: CGRect) -> CGFloat {
         column.width + foldBefore(column) + Spacing.s
     }
 
@@ -614,13 +632,22 @@ extension BrowserViewController {
         addChild(controller)
         controller.view.translatesAutoresizingMaskIntoConstraints = false
         // Over the pages, the sidebar and the strip; under the chrome, the toast and the search sheet.
-        view.insertSubview(controller.view, aboveSubview: pageAreaTopView)
-        let leading = controller.view.leadingAnchor.constraint(equalTo: view.leadingAnchor)
+        let stage = SidePaneStage(frame: view.bounds)
+        stage.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.insertSubview(stage, aboveSubview: pageAreaTopView)
+        stage.addSubview(controller.view)
+        sidePaneUI.stage = stage
+        // Made while the switcher shows (an unfold): over it, as a pane it opened beside is, and
+        // out of sight until it leaves.
+        if isSidePanePutAway, let gallery = tabsUI.gallery { view.insertSubview(stage, aboveSubview: gallery.view) }
+        placeSidePane(away: 1)
+        restSidePaneAway()
+        let leading = controller.view.leadingAnchor.constraint(equalTo: stage.leadingAnchor)
         let width = controller.view.widthAnchor.constraint(equalToConstant: 0)
         NSLayoutConstraint.activate([
             leading, width,
-            controller.view.topAnchor.constraint(equalTo: view.topAnchor),
-            controller.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            controller.view.topAnchor.constraint(equalTo: stage.topAnchor),
+            controller.view.bottomAnchor.constraint(equalTo: stage.bottomAnchor),
         ])
         controller.didMove(toParent: self)
         controller.view.isHidden = true
@@ -692,6 +719,8 @@ extension BrowserViewController {
     /// This window's scene left the screen: settle any side-pane slide in flight.
     @objc func sidePaneSceneDidEnterBackground(_ notification: Notification) {
         guard let scene = view.window?.windowScene, (notification.object as? UIScene) === scene else { return }
+        // A stuck gesture takes its cancelled path before the settles put everything at rest.
+        dropStaleTouches()
         // The divider's settle first: while it runs the pane's settle leaves the pane to it.
         sidePaneUI.divider?.settleNow()
         settleSidePane()
@@ -836,7 +865,9 @@ extension BrowserViewController {
         sidePaneUI.slideCompletion = completion
         // Nothing is drawn in the background; a slide started there would come back already over,
         // in one frame.
+        // Nor under the switcher, which has put the pane away.
         let animated = animated && view.window?.windowScene?.activationState != .background
+            && sidePaneUI.stage?.isHidden != true
         // Still on its way out (or in) from an earlier call: it turns around from there.
         let inFlight = sidePaneUI.isAnimating && !controller.view.isHidden
         let wasDragging = sidePaneUI.dragColumn != nil
@@ -859,6 +890,13 @@ extension BrowserViewController {
                         // Bounds and center, not frame: the slide's transform is already set.
                         controller.view.bounds = CGRect(x: 0, y: 0, width: column.width, height: view.bounds.height)
                         controller.view.center = CGPoint(x: column.midX, y: view.bounds.midY)
+                        // Its header, and in private the Coal over it, are in place from the first frame:
+                        // in a pane that was never open they came down from its top edge during the slide.
+                        updateSidePaneStatusGround()
+                        let layout = DuoLayout(layoutInput())
+                        controller.setHeaderPlacement(sidePaneHeaderPlacement(
+                            column: column, layout: layout, pane: controller, laneEnd: layout.chromeLane.upperBound
+                        ))
                         controller.view.layoutIfNeeded()
                     }
                 }
@@ -1117,6 +1155,7 @@ extension BrowserViewController {
     var sidePaneSwipeMayBegin: Bool {
         duo.layout?.sidePaneAvailable == true && !sidePaneUI.isRequested && !isEditingAddress && !isShowingGallery
             && presentedViewController == nil && !sidePaneUI.isAnimating && !edgeSwipeGoesForward && !isMessagesSurfaceOpen
+            && !framelessUI.ownsChrome
     }
 
     /// The pane's section has a screen to go back from (a conversation over Messages' list).
@@ -1233,7 +1272,7 @@ extension BrowserViewController {
         }
     }
 
-    private func finishEdgeSwipeSlideBack(_ controller: SidePaneController) {
+    func finishEdgeSwipeSlideBack(_ controller: SidePaneController) {
         sidePaneUI.isAnimating = false
         sidePaneUI.dragColumn = nil
         // The swipe built the section to show it: it lets go of what it holds.

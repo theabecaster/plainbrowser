@@ -339,6 +339,9 @@ extension ProofConversationViewController: CardZoomSource {
     func endTransitionShadowFade(for id: UUID) {}
     func stopTransitionFades() {}
 
+    /// Its header and composer are on screen already, or cost nothing to draw.
+    func setControlsHeld(_ held: Bool) {}
+
     /// Cards never overlap here.
     var transitionStacksCards: Bool { false }
     var transitionHost: UIView { collectionView }
@@ -492,7 +495,7 @@ nonisolated enum ProofArt {
         [
             Palette.Mark.sky,
             [Palette.Mark.planet[0], Palette.Mark.planet[1], Palette.Mark.atmosphere],
-            Palette.Mark.fold,
+            [Palette.Mark.fold[0], Palette.Mark.fold[2], Palette.Mark.fold[3]],
             [Palette.mint, Palette.accent, Palette.Mark.planet[1]],
         ].map { $0.map(\.cgColor) }
     }

@@ -74,7 +74,13 @@ extension BrowserViewController {
         get { siteCommentsUI.hooks }
         set {
             siteCommentsUI.hooks = newValue
-            if let directory = newValue.dataDirectory { Task { await CommentLikes.shared.use(directory: directory) } }
+            if let directory = newValue.dataDirectory {
+                let claims = newValue.messages.map { SiteClaims.shared(for: $0) }
+                Task {
+                    await CommentLikes.shared.use(directory: directory)
+                    await claims?.use(directory: directory)
+                }
+            }
             eraseSiteCommentLikesOnSignOut()
             // The hearts follow the account (FE-136): fetched after launch, at each sign-in and,
             // at most hourly, when Plain comes to the front. Never when a sheet opens, so the
@@ -106,6 +112,9 @@ extension BrowserViewController {
                 await likes.refresh(account: account) { cursor in try await client.liked(cursor: cursor) }
             }
             self?.siteCommentsUI.likesRefreshing = false
+            // The account's own sites, once per phone: a thread then knows its owner with no
+            // request that would name the site read (`SiteClaims`).
+            await SiteClaims.shared(for: messages).fetchIfUnknown()
         }
     }
 
@@ -119,7 +128,10 @@ extension BrowserViewController {
         } onChange: { [weak self, weak messages] in
             Task { @MainActor in
                 guard let self, let messages, self.siteCommentsUI.hooks.messages === messages else { return }
-                if messages.account == .signedOut { await CommentLikes.shared.erase() }
+                if messages.account == .signedOut {
+                    await CommentLikes.shared.erase()
+                    await SiteClaims.shared(for: messages).erase()
+                }
                 // A sign-in (this account newly ready), not every change while signed in.
                 let ready = messages.account.isReady ? messages.account.account?.id : nil
                 if ready != self.siteCommentsUI.likesAccount {
@@ -308,11 +320,13 @@ extension BrowserViewController {
             }
         }
         model.onSendInMessages = { [weak self, weak hosting] comment in
-            guard let self, let hosting, let send = self.siteCommentsUI.hooks.sendInMessages,
+            guard let self, var over: UIViewController = hosting, let send = self.siteCommentsUI.hooks.sendInMessages,
                   let url = SiteCommentLink.url(host: host, comment: comment.id) else { return }
+            // Over the hidden comments when it was asked for there.
+            while let next = over.presentedViewController, !next.isBeingDismissed { over = next }
             // An ordinary card, built here: the host as its title, the author, the text. A copy:
             // deleting the comment later does not change it.
-            send(MessageCard(url: url, title: host, caption: comment.body, handle: comment.handle), hosting)
+            send(MessageCard(url: url, title: host, caption: comment.body, handle: comment.handle), over)
         }
         // A tap on a commenter (docs/decisions.md, "Site Comments: a tap on a person"): their
         // person card over the sheet, one's own Passport, or the sign-in first. Message @leo (a
@@ -401,17 +415,27 @@ extension BrowserViewController {
         if let fixture = SiteCommentsFixtures.requested {
             let hold = Self.fixtureValue(after: "-PlainTestCommentsTintHold").flatMap(Double.init).map { Duration.seconds($0) }
             let target = Self.fixtureValue(after: "-PlainTestCommentsTarget").flatMap(UUID.init(uuidString:))
-            return SiteCommentsFixtures.model(
+            let model = SiteCommentsFixtures.model(
                 for: fixture, host: host, tintHold: hold ?? FixedChoices.commentSharedTintHold, openAt: openAt, fixedTarget: target
             )
+            let kept = siteCommentsUI.drafts.draft(for: host, as: model.account).text
+            if !kept.isEmpty { model.draft = kept }
+            return model
         }
         #endif
         let account = siteCommentsAccount()
         let kept = siteCommentsUI.drafts.draft(for: host, as: account)
-        return SiteCommentsModel(
+        let model = SiteCommentsModel(
             host: host, account: account, client: siteCommentsClient(), openAt: openAt, startAt: startAt,
             draft: kept.text, draftOwner: kept.owner
         )
+        if let messages = siteCommentsUI.hooks.messages {
+            let claims = SiteClaims.shared(for: messages)
+            model.claims = claims
+            // Asks the server only for a site this account claims.
+            Task { await claims.refresh(ifClaims: host) }
+        }
+        return model
     }
 
     /// The client, made on the first tap: its read session, the liked hearts and the feed.

@@ -18,9 +18,9 @@ struct TabsMenuTip: Tip {
 
     var title: Text { Text(namesNewTab ? "Touch and Hold for New Tab and More" : "Touch and Hold for More") }
     var message: Text? {
-        Text(namesNewTab
-            ? "New tab, new private tab, closed tabs and archived tabs are a long press on Tabs away."
-            : "New private tab, closed tabs and archived tabs are a long press on Tabs away.")
+        namesNewTab
+            ? Text("New tab, new private tab, closed tabs and archived tabs are a long press on Tabs away.")
+            : Text("New private tab, closed tabs and archived tabs are a long press on Tabs away.")
     }
     var image: Image? { Image(systemName: "hand.tap") }
 
@@ -105,6 +105,10 @@ final class TabsTipPresenter {
     func showIfPossible(in browser: BrowserViewController) {
         guard wantsToShow, popover == nil, browser.presentedViewController == nil, !browser.isShowingGallery,
               !browser.isEditingAddress, browser.rules.tabsSlot == .tabs, browser.view.window != nil,
+              // Never at a Tabs that frameless holds off the screen.
+              !browser.framelessUI.ownsChrome,
+              // Never at a Tabs that rests beside Messages.
+              !browser.rules.barRestsForMessages,
               // The phone bar's grabber has no button to point at, and the tip's words would be
               // new ones: there the grabber, the sheet's Show All Tabs and the taught motion teach
               // the way (lead, 2026-12-11).

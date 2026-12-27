@@ -176,9 +176,9 @@ review new reasons by hand against Apple's list.
 
 | Target | Required-reason APIs and reasons |
 |---|---|
-| Plain | UserDefaults `CA92.1`; File timestamp `C617.1` (own and App Group files), `3B52.1` (a file picked for import); System boot time `35F9.1` (the intro music's clock, Nearby's timers); Active keyboards `54BD.1` (the reaction field opens the emoji keyboard, 2026-12-19) |
-| PlainNotifications | UserDefaults `CA92.1`; File timestamp `C617.1` |
-| PlainShare | UserDefaults `CA92.1`; File timestamp `C617.1` |
+| Plain | UserDefaults `CA92.1`; File timestamp `C617.1` (own and App Group files), `3B52.1` (a file picked for import); System boot time `35F9.1` (the intro music's clock, Nearby's timers); Active keyboards `54BD.1` (the reaction field opens the emoji keyboard, 2026-12-19); Disk space `E174.1` (room for an open chat's large videos before they load by themselves, 2026-12-24) |
+| PlainNotifications | UserDefaults `CA92.1`; File timestamp `C617.1`; Disk space `E174.1` (through Messages) |
+| PlainShare | UserDefaults `CA92.1`; File timestamp `C617.1`; Disk space `E174.1` (through Messages) |
 | PlainWidgets | UserDefaults `CA92.1` |
 
 None uses disk space; only the app uses active keyboards. Tracking: no; tracking domains: none.
@@ -268,7 +268,7 @@ not linked). **2026-12-20:** the published label has the same 12. AutoFill (2026
 | 4.2 minimum functionality, 4.3 spam | **Done** | A full browser with its own engine features, sync and Messages |
 | 4.5.4 push | **Done** | Notifications are asked for after sign-up, never required, never marketing; pushes carry only ciphertext |
 | 5.1.2 data use | **Fixed (2026-12-20)** | No sharing for advertising, no data brokers, no analytics. Plain Team's questions go to a third-party AI only after Allow on the AI card (5.1.2(i)), or for an account that wrote to Plain Team before the card came back (owner's rule); see "Audit of 2026-12-20" |
-| Debug-only scenes and dev routes | **Done** | Proofs, design prototypes, the update-intro replay (Plain Dev only) and the test sign-in are Debug or dev-server only. The Release binary names `api.dev.plainbrowser.com` only in `FixedChoices.MessagesServer`, which picks prod for the App Store bundle id |
+| Debug-only scenes and dev routes | **Done** | Proofs, design prototypes and the test sign-in are Debug or dev-server only. The Release binary names `api.dev.plainbrowser.com` only in `FixedChoices.MessagesServer`, which picks prod for the App Store bundle id |
 | dSYMs | **Done** | Release `DEBUG_INFORMATION_FORMAT = dwarf-with-dsym`; the Release build writes a dSYM for the app and each extension |
 | Music licensing | **Done** | `docs/research/intro-sound.md` §9; CC BY 4.0 credits (jRhodes3d, GuitarSet) in Settings > About > Intro Music and on plainbrowser.com |
 | Third-party licenses | **Watch** | EasyList is bundled under its GPL-3.0 option, autoconsent under MPL-2.0 (decisions, "Content blocking", "Cookie banners"). The FSF holds that App Store terms conflict with the GPL; App Review does not check this, but a rights holder could ask for removal. Part of the lawyer's read |

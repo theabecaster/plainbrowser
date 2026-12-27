@@ -1,4 +1,5 @@
 #if os(iOS)
+import DesignSystem
 import SwiftUI
 
 /// Settings > About: the version, the source code link and the license texts.
@@ -14,7 +15,7 @@ public struct AboutView: View {
             // The name on the paper itself, in the intro's New York with its coral fold.
             Section {
                 VStack(spacing: 6) {
-                    DisplayText(lead: "", emphasis: info.name, trail: "")
+                    DisplayText(emphasis: info.name)
                     Text(info.versionLine).font(.subheadline).foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity)
@@ -44,31 +45,32 @@ public struct AboutView: View {
                     .foregroundStyle(.secondary)
             }
             .paperRows()
-
-            // Plain Dev and Debug only: a fresh install is a new user, who never meets the
-            // update intro, so the owner replays it here (docs/decisions.md, "Update intros").
-            if UpdateIntroReplay.isAvailable {
-                Section {
-                    Button("Show Update Intro") { UpdateIntroReplay.request() }
-                        .tint(.primary)
-                        .accessibilityIdentifier("aboutShowUpdateIntro")
-                }
-                .paperRows()
-            }
         }
-        .paperSheet()
-        .sheetTitle("About")
+        .paperList()
+        .sheetTitle(String(localized: "About"))
     }
 
     /// A row that opens a page: its name, and the arrow that says it leaves the sheet.
     private func linkRow(_ title: LocalizedStringKey, _ url: URL, id: String? = nil) -> some View {
         Link(destination: url) {
-            LabeledContent(title) {
-                Image(systemName: "arrow.up.right").foregroundStyle(.secondary)
-            }
+            EdgeSymbolLabel(title: Text(title), symbol: "arrow.up.right")
         }
         .tint(.primary)
         .accessibilityIdentifier(id ?? "")
+    }
+}
+
+/// A row's name with a symbol that says what a tap does, at the row's edge at every text size
+/// (`LabeledContent` puts it under the name at the large ones).
+struct EdgeSymbolLabel: View {
+    let title: Text
+    let symbol: String
+
+    var body: some View {
+        HStack(spacing: Spacing.m) {
+            title.frame(maxWidth: .infinity, alignment: .leading)
+            Image(systemName: symbol).foregroundStyle(.secondary).accessibilityHidden(true)
+        }
     }
 }
 
@@ -103,7 +105,7 @@ struct CreditsView: View {
             }
             .paperRows()
         }
-        .paperSheet()
+        .paperList()
         .sheetTitle(title)
     }
 }

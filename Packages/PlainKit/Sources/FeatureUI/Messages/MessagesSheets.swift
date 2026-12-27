@@ -429,7 +429,7 @@ struct PeoplePickerView: View {
                 )
             }
         }
-        .paperSheet()
+        .paperList()
         .sheetTitle(title) {
             if picking.isGroup {
                 // Back to New Message: one tap on a person opens their conversation again.
@@ -487,11 +487,7 @@ struct PeoplePickerView: View {
     }
 
     private func actionLabel(_ title: String, _ symbol: String) -> some View {
-        Label {
-            Text(title).foregroundStyle(Style.accent)
-        } icon: {
-            Image(systemName: symbol).foregroundStyle(Style.accent)
-        }
+        GlyphRow(glyph: symbol) { Text(title).foregroundStyle(Style.accent) }
     }
 
     private func personRow(_ person: ChatPerson) -> some View {

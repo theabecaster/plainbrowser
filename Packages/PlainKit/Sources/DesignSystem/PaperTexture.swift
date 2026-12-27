@@ -16,9 +16,9 @@ import Foundation
 /// Every layer wraps around the tile's edges (the lattice and the fibres live on a torus), so
 /// tiles meet without a seam. The result is deterministic: the same seed draws the same sheet.
 public nonisolated enum PaperTexture {
-    /// The two sheets: day paper on Paper, night paper on Deep Lagoon.
+    /// The sheets: day paper on Paper, night paper on Deep Lagoon, and Coal, private's.
     public enum Sheet: Sendable, CaseIterable {
-        case day, night
+        case day, night, coal
     }
 
     /// The tile's side in pixels. At 3x that is about 85 pt, wide enough that the eye finds no
@@ -51,13 +51,29 @@ public nonisolated enum PaperTexture {
             base: (10, 33, 51), channel: (0.75, 0.9, 1.0),
             formation: 0.28, tooth: 1.1, fibres: 529, fibreStrength: 1.98 ... 4.25, fibreContrary: 0.25
         )
+        /// `Palette.coal`: neutral, light fibres on black. Stronger than night paper: a step of one level
+        /// is seen less on black, and the grain is what tells this ground from a black page.
+        /// More strands of nearly one strength: a bright one is found again one tile over.
+        static let coal = Recipe(
+            base: (18, 18, 18), channel: (1, 1, 1),
+            formation: 0.2, tooth: 1.7, fibres: 676, fibreStrength: 3.2 ... 5.2, fibreContrary: 0.2
+        )
+
+        static func of(_ sheet: Sheet) -> Recipe {
+            switch sheet {
+            case .day: .day
+            case .night: .night
+            case .coal: .coal
+            }
+        }
     }
 
     /// The tile, opaque RGB (no alpha), `side` × `side` pixels. About 1.5 ms optimized;
     /// call it off the main thread.
-    public static func makeImage(_ sheet: Sheet) -> CGImage? {
-        let bytes = pixels(sheet)
-        guard let provider = CGDataProvider(data: Data(bytes) as CFData) else { return nil }
+    /// `inFile`: its bytes lie in a nameless file (`StartReliefArt.onDisk`), outside Plain's memory.
+    public static func makeImage(_ sheet: Sheet, dyed base: (r: Double, g: Double, b: Double)? = nil, inFile: Bool = false) -> CGImage? {
+        let bytes = pixels(sheet, dyed: base)
+        guard let provider = (inFile ? StartReliefArt.onDisk(bytes) : nil) ?? CGDataProvider(data: Data(bytes) as CFData) else { return nil }
         return CGImage(
             width: side, height: side, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: side * 4,
             space: CGColorSpace(name: CGColorSpace.sRGB)!,
@@ -66,9 +82,12 @@ public nonisolated enum PaperTexture {
         )
     }
 
-    /// The tile's pixels, RGBX, row by row.
-    public static func pixels(_ sheet: Sheet) -> [UInt8] {
-        let recipe: Recipe = sheet == .day ? .day : .night
+    /// The tile's pixels, RGBX, row by row. `dyed`: the same paper on another colour (8-bit levels),
+    /// for the lost page's cut paper.
+    public static func pixels(_ sheet: Sheet, dyed base: (r: Double, g: Double, b: Double)? = nil) -> [UInt8] {
+        var recipe = Recipe.of(sheet)
+        if let base { recipe.base = base }
+        // Coal shares night's seed: the same sheet of paper, dyed black.
         var random = SplitMix(seed: sheet == .day ? 0x5041_5045_5201 : 0x4E49_4748_5401)
         let n = side
         let formation = normalized(valueNoise(cell: 16, &random), weight: 0.6)
@@ -242,11 +261,11 @@ public nonisolated enum PaperTexture {
     private static func channel(_ value: Double) -> UInt8 { UInt8(min(255, max(0, value.rounded()))) }
 
     /// A small, fast, seedable generator (SplitMix64), so the sheet is the same on every launch.
-    struct SplitMix {
+    public struct SplitMix {
         var state: UInt64
-        init(seed: UInt64) { state = seed }
+        public init(seed: UInt64) { state = seed }
 
-        mutating func next() -> UInt64 {
+        public mutating func next() -> UInt64 {
             state &+= 0x9E37_79B9_7F4A_7C15
             var z = state
             z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
@@ -255,6 +274,6 @@ public nonisolated enum PaperTexture {
         }
 
         /// Uniform in [0, 1).
-        mutating func unit() -> Double { Double(next() >> 11) / Double(1 << 53) }
+        public mutating func unit() -> Double { Double(next() >> 11) / Double(1 << 53) }
     }
 }

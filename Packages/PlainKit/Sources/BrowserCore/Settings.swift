@@ -65,8 +65,8 @@ public struct BrowserSettings: Hashable, Sendable, Codable {
     public var archiveAfter: ArchiveAfter
     public var appearance: Appearance
     /// Settings > Page Appearance: how every website looks by default (Off, Dark, Light), set by
-    /// the first pick from the page's control, the suggestion's Turn On, "Use for All Sites" or
-    /// Settings; nil until then (as Off). A site's own choice beats it. Never Plain's own colors.
+    /// the suggestion's Use Dark or Use Light, "Use for All Sites" or Settings; nil until then
+    /// (as Off). A pick on a page is that site's own, which beats it. Never Plain's own colors.
     public var pageAppearance: PageAppearance?
 
     public init(

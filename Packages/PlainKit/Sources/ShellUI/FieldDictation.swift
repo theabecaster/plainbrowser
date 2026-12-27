@@ -17,11 +17,18 @@ import WebEngine
 /// (`onNotice`), except right after a Don't Allow in the system's own question.
 @MainActor
 final class FieldDictation {
-    /// The phone can recognise speech on the device. Checked once, off the main thread.
+    /// The phone can recognise speech on the device. Asked off the main thread, and again while the
+    /// answer is no (`askAgain`): a cold start or a language still downloading says no at first.
     private(set) var isAvailable = false
     private(set) var isListening = false
-    /// `isAvailable` or `isListening` changed.
+    /// `isListening` changed.
     var onChange: () -> Void = {}
+    /// `isAvailable` turned true. It never turns back.
+    var onAvailable: () -> Void = {}
+    /// Whether the phone can recognise speech on the device. Never called on the main thread.
+    var isSupported: @Sendable () -> Bool = { SFSpeechRecognizer()?.supportsOnDeviceRecognition == true }
+    private(set) var isAskingSupport = false
+    private var saidNo = false
     /// Nothing heard for `FixedChoices.dictationNudge`: the microphone says once that it listens.
     /// Haptics are let through the open microphone while this runs.
     var onNudge: () -> Void = {}
@@ -56,6 +63,8 @@ final class FieldDictation {
     /// The clocks, shorter in tests.
     var nudgeAfter = FixedChoices.dictationNudge
     var quietEnd = FixedChoices.dictationQuietEnd
+    /// A recogniser that lasted less than this was a short one (longer in tests).
+    var shortRun = FixedChoices.dictationShortRun
     nonisolated private static let logger = Logger(subsystem: Signposts.subsystem, category: "dictation")
 
     #if DEBUG
@@ -78,15 +87,21 @@ final class FieldDictation {
         var keepsListening = false
         /// How long the recogniser takes to let go once stopped (nil: it never says so).
         var release: Duration? = .zero
+        /// iOS says no at launch and as the field closes, and yes in the middle of the next opening
+        /// (`answerInMotion`).
+        var comesLate = false
+        fileprivate var noes = 0
 
         init(failureCode: Int? = nil) { self.failureCode = failureCode }
 
         /// `-PlainTestDictation`, and with it `-PlainTestDictationFails <code>`,
-        /// `-PlainTestDictationKeepsListening` or `-PlainTestDictationSilent` (it hears nothing).
+        /// `-PlainTestDictationKeepsListening`, `-PlainTestDictationSilent` (it hears nothing) or
+        /// `-PlainTestDictationLate` (`comesLate`).
         init?(_ arguments: [String]) {
             guard arguments.contains("-PlainTestDictation") else { return nil }
             let isSilent = arguments.contains("-PlainTestDictationSilent")
             if isSilent { steps = [] }
+            comesLate = arguments.contains("-PlainTestDictationLate")
             keepsListening = isSilent || arguments.contains("-PlainTestDictationKeepsListening")
             if let index = arguments.firstIndex(of: "-PlainTestDictationFails"), arguments.indices.contains(index + 1) {
                 failureCode = Int(arguments[index + 1])
@@ -97,22 +112,49 @@ final class FieldDictation {
     #endif
 
     /// Finds out whether dictation can run here, away from the main thread and from any tap.
-    func prepare() {
+    @discardableResult
+    func prepare() -> Task<Void, Never>? {
         #if DEBUG
-        if script != nil {
-            isAvailable = true
-            return
+        if let script {
+            if script.comesLate, !isAvailable {
+                self.script?.noes += 1
+                answer(false)
+            } else {
+                isAvailable = true
+            }
+            return nil
         }
         #endif
-        Task.detached(priority: .utility) { [weak self] in
-            let supported = SFSpeechRecognizer()?.supportsOnDeviceRecognition == true
-            await MainActor.run {
-                guard let self, supported != self.isAvailable else { return }
-                self.isAvailable = supported
-                self.onChange()
-            }
+        guard !isAvailable, !isAskingSupport else { return nil }
+        isAskingSupport = true
+        return Task.detached(priority: .utility) { [weak self, isSupported] in
+            let supported = isSupported()
+            await self?.answer(supported)
         }
     }
+
+    /// Asks again where the last answer was no, so a yes is there before the field opens next.
+    @discardableResult
+    func askAgain() -> Task<Void, Never>? {
+        saidNo ? prepare() : nil
+    }
+
+    func answer(_ supported: Bool) {
+        isAskingSupport = false
+        saidNo = !supported
+        guard supported, !isAvailable else { return }
+        isAvailable = true
+        onAvailable()
+    }
+
+    #if DEBUG
+    /// The late yes, given while the field moves; true when this call gave it.
+    func answerInMotion() -> Bool {
+        guard let script, script.comesLate, script.noes >= 2, !isAvailable else { return false }
+        answer(true)
+        return true
+    }
+    #endif
 
     func toggle() {
         isListening ? stop() : start()
@@ -222,7 +264,7 @@ final class FieldDictation {
         else { Self.logger.notice("dictation: recogniser \(self.part) ended with a final result") }
         transcript.recogniserEnded()
         let failure = error.flatMap { DictationFailure(domain: $0.domain, code: $0.code) }
-        shortParts = ContinuousClock.now - partStart < FixedChoices.dictationShortRun ? shortParts + 1 : 0
+        shortParts = ContinuousClock.now - partStart < shortRun ? shortParts + 1 : 0
         guard failure != .dictationOff, shortParts < 2 else {
             guard !hasHeard, let failure else { return finish(run, byItself: true) }
             return fail(run, failure)
@@ -363,6 +405,34 @@ final class FieldDictation {
 
     nonisolated private struct NoInput: Error {}
 
+    /// Dictation's hold on the audio session: how the session was set before, to put it back. Left
+    /// on record, an intro's music stays silent: it takes that for dictation still going
+    /// (`SoundtrackPlayer.isRecording`).
+    nonisolated struct SessionLoan {
+        private let category: AVAudioSession.Category
+        private let mode: AVAudioSession.Mode
+        private let options: AVAudioSession.CategoryOptions
+
+        /// Sets the session to record, other apps' sound ducked.
+        init(taking session: AVAudioSession) throws {
+            (category, mode, options) = (session.category, session.mode, session.categoryOptions)
+            try session.setCategory(.record, mode: .measurement, options: .duckOthers)
+        }
+
+        /// Ends the session, so other apps' sound comes back, then sets it as it was: no other app
+        /// hears of that change. A session that something else has set meanwhile (a video, Listen
+        /// to Page) is left to it.
+        func giveBack(_ session: AVAudioSession) {
+            guard session.category == .record, session.mode == .measurement else { return }
+            try? session.setActive(false, options: .notifyOthersOnDeactivation)
+            do {
+                try session.setCategory(category, mode: mode, options: options)
+            } catch {
+                FieldDictation.logger.error("dictation left the audio session on record: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+    }
+
     /// What iOS says about speech recognition and the microphone. Tests give their own answers.
     struct Permissions {
         var status: (SystemFeature) async -> SystemAccess
@@ -413,6 +483,8 @@ final class FieldDictation {
         private let queue = DispatchQueue(label: "plain.dictation")
         /// Made on the queue, at the first start: building the engine touches the audio hardware.
         private var engine: AVAudioEngine?
+        /// Held from the session's change to the tear down, also when the start fails between them.
+        private var loan: SessionLoan?
         /// Where the microphone's buffers go: the request of the recogniser now listening, or, from
         /// one recogniser's end to the next one's start, `waiting`. Used by the audio tap's thread.
         private struct Feed {
@@ -459,7 +531,7 @@ final class FieldDictation {
                     }
                     do {
                         let session = AVAudioSession.sharedInstance()
-                        try session.setCategory(.record, mode: .measurement, options: .duckOthers)
+                        loan = try SessionLoan(taking: session)
                         try session.setActive(true, options: .notifyOthersOnDeactivation)
                         let engine = AVAudioEngine()
                         self.engine = engine
@@ -578,12 +650,15 @@ final class FieldDictation {
         }
 
         private func tearDown() {
-            guard let engine else { return }
-            self.engine = nil
+            guard let loan else { return }
+            self.loan = nil
             observers.forEach(NotificationCenter.default.removeObserver)
             observers = []
-            if engine.isRunning { engine.stop() }
-            engine.inputNode.removeTap(onBus: 0)
+            if let engine {
+                if engine.isRunning { engine.stop() }
+                engine.inputNode.removeTap(onBus: 0)
+            }
+            engine = nil
             feed.withLockUnchecked { feed in
                 feed.request?.endAudio()
                 feed = Feed()
@@ -594,7 +669,7 @@ final class FieldDictation {
             let session = AVAudioSession.sharedInstance()
             // Where a run ended while the nudge's haptic was let through.
             try? session.setAllowHapticsAndSystemSoundsDuringRecording(false)
-            try? session.setActive(false, options: .notifyOthersOnDeactivation)
+            loan.giveBack(session)
         }
     }
 }

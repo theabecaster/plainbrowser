@@ -176,7 +176,7 @@ struct BannedAppealSection: View {
                 Text(NoticeWording.kept).foregroundStyle(Style.ink).accessibilityIdentifier("notice.answered")
                 if let line = NoticeWording.answer(appeal.answer) { Text(line).foregroundStyle(Style.ink) }
                 if let note = appeal.note, !note.isEmpty {
-                    Text("“\(note)”").foregroundStyle(Style.inkSecondary).accessibilityIdentifier("notice.note")
+                    Text(verbatim: "“\(note)”").foregroundStyle(Style.inkSecondary).accessibilityIdentifier("notice.note")
                 }
                 SupportLink(url: supportURL)
             }

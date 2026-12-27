@@ -69,6 +69,7 @@ extension BrowserViewController {
         }
         updateButtons()
         guard isEditingAddress else { return }
+        updateFieldAccessory()
         // As `queryChanged` sees it: the page's own address, untouched, is not a query.
         let text = pill.textField.text ?? ""
         if updateBrowseForMe(query: text == pageAddress?.absoluteString ? "" : text) {
@@ -79,7 +80,7 @@ extension BrowserViewController {
     /// Summarize Page, in the page menu's row with Find and Reader.
     func summarizeMenuItems(_ rules: ControlRules) -> [UIMenuElement] {
         guard rules.summarizePage else { return [] }
-        let action = UIAction(title: "Summarize Page", image: UIImage(systemName: "text.line.3.summary")) { [weak self] _ in
+        let action = UIAction(title: String(localized: "Summarize Page"), image: UIImage(systemName: "text.line.3.summary")) { [weak self] _ in
             self?.summarizePage()
         }
         action.accessibilityIdentifier = "menu.summarize"

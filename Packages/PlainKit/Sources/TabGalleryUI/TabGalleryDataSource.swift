@@ -77,6 +77,15 @@ public struct TabGalleryItem: Hashable, Sendable, Identifiable {
 import UIKit
 import WebEngine
 
+/// Where the space around the cards leads while the tab on screen has no card in the list.
+public enum GalleryEmptySpaceExit: Equatable {
+    /// Back to the tab on screen, as it is: the list is of its mode (another profile's).
+    case screen
+    /// The list is of the other mode: its own tab, the one seen last.
+    case tab(UUID)
+    case nothing
+}
+
 /// What the gallery needs from the tabs. The shell implements it over `TabStore`; tests and
 /// previews use `TabGalleryDemoData`. The gallery never owns tab state: it reads it from here and
 /// sends every change back here (AGENTS.md, one owner per piece of state).
@@ -132,6 +141,13 @@ public protocol TabGalleryDataSource: AnyObject {
     var isShowingPrivateTabs: Bool { get }
     /// The private toggle. The gallery reads `tabs` again after it.
     func setShowingPrivateTabs(_ isPrivate: Bool)
+    /// The private side is locked: the shell has the system ask, and runs `act` after a yes. False: it is
+    /// open, and nothing was asked.
+    func unlocksFirst(then act: @escaping @MainActor () -> Void) -> Bool
+    /// The switcher turns between the private and a regular list: the shell runs `change`, which puts the
+    /// other list on screen, under its own motion over the whole window. False: it does not and changed
+    /// nothing; the gallery crossfades.
+    func pourList(toPrivate: Bool, _ change: () -> Void) -> Bool
     /// Cards in the regular list (of the shown profile) or the private one, for the switcher's
     /// "Private | Tabs" control. Cheap: called on every reload.
     func cardCount(private isPrivate: Bool) -> Int
@@ -148,9 +164,11 @@ public protocol TabGalleryDataSource: AnyObject {
     /// How many tabs of the shown list the archive passes moved since the switcher last said so,
     /// clearing it (the "3 tabs archived · Show" notice shows once per pass). 0: nothing to say.
     func takeArchiveNotice() -> Int
-    /// The empty space was tapped while the tab on screen is not a card in the list (an empty tab,
-    /// or a tab of the other list): the shell goes back to it as it is.
+    /// Done with no card of the tab on screen in the list (its list has no tabs), or the empty space
+    /// of another profile's list: the shell goes back to that tab as it is.
     func returnToPage()
+    /// Where the empty space leads while the tab on screen has no card in the list.
+    var emptySpaceExit: GalleryEmptySpaceExit { get }
     /// The Reopen toast after a close: brings back exactly that close, if it still can.
     @discardableResult func reopenOfferedTab() -> UUID?
 
@@ -218,6 +236,8 @@ extension TabGalleryDataSource {
     public var supportsPrivateTabs: Bool { false }
     public var isShowingPrivateTabs: Bool { false }
     public func setShowingPrivateTabs(_ isPrivate: Bool) {}
+    public func unlocksFirst(then act: @escaping @MainActor () -> Void) -> Bool { false }
+    public func pourList(toPrivate: Bool, _ change: () -> Void) -> Bool { false }
     public func cardCount(private isPrivate: Bool) -> Int { isPrivate == isShowingPrivateTabs ? tabs.count : 0 }
     public var canShowArchive: Bool { false }
     public func showArchive() {}
@@ -225,6 +245,7 @@ extension TabGalleryDataSource {
     public func searchTabs() {}
     public func takeArchiveNotice() -> Int { 0 }
     public func returnToPage() {}
+    public var emptySpaceExit: GalleryEmptySpaceExit { .screen }
     @discardableResult public func reopenOfferedTab() -> UUID? { reopenClosedTab() }
     public var profileCount: Int { 0 }
     public var profileTitle: String? { nil }

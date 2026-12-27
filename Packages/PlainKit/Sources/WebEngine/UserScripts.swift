@@ -104,7 +104,7 @@ enum UserScripts {
     /// an iframe): the time, and the pressed image's address and enclosing link when the finger is
     /// on one, so the link menu offers Save Image and Copy Image there too. The menu ignores a
     /// main-frame press older than that. Every frame, the main one included, also says once that
-    /// someone typed in it.
+    /// someone typed in it, and when a field in it takes or loses the keys.
     static func subframePressSource(allowsSynthetic: Bool) -> String {
         """
         (() => {
@@ -118,6 +118,39 @@ enum UserScripts {
           };
           addEventListener('input', () => { if (!typed) { typed = true; tell(); } }, { passive: true, capture: true });
           addEventListener('pageshow', (e) => { if (e.persisted && typed) tell(); });
+          // A field took the keys, or lost them, in any frame: the shell shows the site's address
+          // before anything is typed (frameless mode). The keyboard's own notices do not come with a
+          // hardware keyboard.
+          const takesText = (e) => {
+            const el = e.composedPath ? e.composedPath()[0] : e.target;
+            if (!el || el.nodeType !== 1) return false;
+            if (el.isContentEditable || el.tagName === 'TEXTAREA') return true;
+            // A list opens a menu: nothing is typed.
+            // An element that keeps its inside to itself (a closed shadow root) is all that shows of a
+            // field in it: whatever may have one counts as a field, unless it says it is a plain control.
+            // The page's own focus does not (body cannot be told apart, and `tabindex="-1"` is where pages
+            // put it themselves: a skip link's target, a heading, a dialog).
+            const mayHold = el.tagName.includes('-')
+              || /^(ARTICLE|ASIDE|BLOCKQUOTE|DIV|FOOTER|H[1-6]|HEADER|MAIN|NAV|P|SECTION|SPAN)$/.test(el.tagName);
+            const isControl = /^(button|link|checkbox|radio|switch|tab|menuitem(checkbox|radio)?|option|treeitem|slider)$/
+              .test((el.getAttribute('role') || '').trim().toLowerCase());
+            const isPages = !el.tagName.includes('-') && parseInt(el.getAttribute('tabindex'), 10) < 0;
+            if (!el.shadowRoot && mayHold && !isControl && !isPages) return true;
+            return el.tagName === 'INPUT'
+              && !['button', 'submit', 'reset', 'image', 'checkbox', 'radio', 'range', 'color', 'file'].includes(el.type);
+          };
+          const tellFocus = (word) => (e) => {
+            if (!takesText(e)) return;
+            try { webkit.messageHandlers.\(subframePressHandlerName).postMessage(word); } catch (err) {}
+          };
+          addEventListener('focusin', tellFocus('field'), { passive: true, capture: true });
+          addEventListener('focusout', tellFocus('noField'), { passive: true, capture: true });
+          // Whether a field has the keys now; null where it can't be told (they are in a frame).
+          globalThis.plainFieldHasKeys = () => {
+            let el = document.activeElement;
+            while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
+            return el && el.tagName === 'IFRAME' ? null : takesText({ target: el });
+          };
           if (window === window.top) return;
           let last = 0;
           addEventListener('pointerdown', (event) => {

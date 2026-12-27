@@ -29,7 +29,7 @@ final class CountdownHoldTests: XCTestCase {
         XCTAssertTrue(open("Game night", in: app), "Game night opens")
         let capsule = app.descendants(matching: .any)["chat.countdown.answer.in"].firstMatch
         XCTAssertTrue(capsule.waitFor(timeout: 10), "Ana's countdown offers In")
-        let ana = bubble(saying: "Squads in 10", and: "minutes left", in: app)
+        let ana = bubble(saying: "Squads in 10", and: testLanguage == "es" ? "minutos" : "minutes left", in: app)
         XCTAssertTrue(ana.waitFor(timeout: 5) && ana.waitForStableFrame(timeout: 5), "Ana's countdown is at rest")
         let rest = ana.frame
 
@@ -91,7 +91,7 @@ final class CountdownHoldTests: XCTestCase {
         // few seconds before, so the menu is up as the time turns to "Now".
         let built = Date()
         XCTAssertTrue(open("Leo Park", in: app), "Leo's chat opens")
-        let leo = bubble(saying: "On in 1 min", and: "Countdown", in: app)
+        let leo = bubble(saying: "On in 1 min", and: L("Countdown"), in: app)
         XCTAssertTrue(leo.waitFor(timeout: 10))
         let leoCapsules = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'chat.countdown.answer.'"))
         XCTAssertTrue(

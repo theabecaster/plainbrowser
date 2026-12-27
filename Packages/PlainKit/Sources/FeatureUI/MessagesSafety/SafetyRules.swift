@@ -200,7 +200,8 @@ nonisolated public enum MessagesLimit: Sendable {
         }
     }
 
-    /// "in a minute", "in 12 minutes", "in 3 hours": always rounded up, so the promise holds.
+    /// "in a minute", "in 12 minutes", "in 3 hours": always rounded up, so the promise holds. Each
+    /// is a whole phrase ("en un minuto"), so the sentence around it reads in any language.
     static func when(_ seconds: TimeInterval) -> String {
         let minutes = Int((max(seconds, 1) / 60).rounded(.up))
         if minutes <= 1 { return String(localized: "in a minute") }

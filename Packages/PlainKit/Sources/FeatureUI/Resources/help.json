@@ -650,12 +650,12 @@
    "kind": "howto",
    "since": 2612091530,
    "answer": {
-    "en": "That's Settings › Archive Tabs. Tabs you haven't opened for a while move to the archive: After 12 Hours, After 1 Day (the default), After 1 Week, or Never.",
-    "es": "Es Settings › Archive Tabs. Las pestañas que no abres desde hace un tiempo pasan al archivo: After 12 Hours, After 1 Day (por defecto), After 1 Week o Never."
+    "en": "That's Settings › Archive Tabs. Tabs you haven't opened for a while move to the archive: After 12 Hours, After 1 Day, After 1 Week (the default), or Never.",
+    "es": "Es Settings › Archive Tabs. Las pestañas que no abres desde hace un tiempo pasan al archivo: After 12 Hours, After 1 Day, After 1 Week (por defecto) o Never."
    },
    "body": {
-    "en": "That's Settings › Archive Tabs. Tabs you haven't opened for a while move to the archive: After 12 Hours, After 1 Day (the default), After 1 Week, or Never.\n\nArchived tabs are deleted after 30 days. To find one, touch and hold More (Tabs on iPad and the unfolded Duo), then Archived Tabs.",
-    "es": "Es Settings › Archive Tabs. Las pestañas que no abres desde hace un tiempo pasan al archivo: After 12 Hours, After 1 Day (por defecto), After 1 Week o Never.\n\nLas pestañas archivadas se borran a los 30 días. Para encontrar una, mantén pulsado More (Tabs en iPad y en el Duo abierto) y toca Archived Tabs."
+    "en": "That's Settings › Archive Tabs. Tabs you haven't opened for a while move to the archive: After 12 Hours, After 1 Day, After 1 Week (the default), or Never.\n\nArchived tabs are deleted after 30 days. To find one, touch and hold More (Tabs on iPad and the unfolded Duo), then Archived Tabs.",
+    "es": "Es Settings › Archive Tabs. Las pestañas que no abres desde hace un tiempo pasan al archivo: After 12 Hours, After 1 Day, After 1 Week (por defecto) o Never.\n\nLas pestañas archivadas se borran a los 30 días. Para encontrar una, mantén pulsado More (Tabs en iPad y en el Duo abierto) y toca Archived Tabs."
    },
    "changed": []
   },
@@ -727,12 +727,12 @@
    "kind": "howto",
    "since": 2612091530,
    "answer": {
-    "en": "Tabs you haven't opened in a day move to the archive (you can pick a longer time). Touch and hold More (Tabs on iPad and the unfolded Duo), then Archived Tabs, and tap one to open it again.",
-    "es": "Las pestañas que no abres en un día pasan al archivo. Mantén pulsado More (Tabs en iPad y en el Duo abierto) y toca Archived Tabs para recuperarlas. En la pantalla de inicio toca Archive. En el archivo, escribe en Search Archive para buscar; mantén pulsada una fila para Open, Copy Link o Delete."
+    "en": "Tabs you haven't opened in a week move to the archive (you can change that). Touch and hold More (Tabs on iPad and the unfolded Duo), then Archived Tabs, and tap one to open it again.",
+    "es": "Las pestañas que no abres en una semana pasan al archivo. Mantén pulsado More (Tabs en iPad y en el Duo abierto) y toca Archived Tabs para recuperarlas. En la pantalla de inicio toca Archive. En el archivo, escribe en Search Archive para buscar; mantén pulsada una fila para Open, Copy Link o Delete."
    },
    "body": {
-    "en": "Tabs you haven't opened in a day move to the archive (you can pick a longer time). Touch and hold More (Tabs on iPad and the unfolded Duo), then Archived Tabs, and tap one to open it again.\n\nThey're also in the tab switcher's More. Archived tabs are deleted after 30 days. To change when tabs move, or turn it off: Settings › Archive Tabs.\n\nOn a new tab's start screen, tap Archive. After tabs move, the tab switcher says how many, like 3 tabs archived, with Show. In the archive, type in Search Archive; touch and hold a row for Open, Copy Link or Delete, or swipe it left to Delete.",
-    "es": "Las pestañas que no abres en un día pasan al archivo. Mantén pulsado More (Tabs en iPad y en el Duo abierto) y toca Archived Tabs para recuperarlas. En la pantalla de inicio toca Archive. En el archivo, escribe en Search Archive para buscar; mantén pulsada una fila para Open, Copy Link o Delete.\n\nTambién están en el More del selector de pestañas. Las pestañas archivadas se borran a los 30 días. Para cambiar cuándo se archivan, o apagarlo: Settings › Archive Tabs.\n\nEn la pantalla de inicio de una pestaña nueva, toca Archive. Cuando pasan pestañas, el selector dice cuántas, como 3 tabs archived, con Show. En el archivo, escribe en Search Archive; mantén pulsada una fila para Open, Copy Link o Delete, o deslízala a la izquierda para Delete."
+    "en": "Tabs you haven't opened in a week move to the archive (you can change that). Touch and hold More (Tabs on iPad and the unfolded Duo), then Archived Tabs, and tap one to open it again.\n\nThey're also in the tab switcher's More. Archived tabs are deleted after 30 days. To change when tabs move, or turn it off: Settings › Archive Tabs.\n\nOn a new tab's start screen, tap Archive. After tabs move, the tab switcher says how many, like 3 tabs archived, with Show. In the archive, type in Search Archive; touch and hold a row for Open, Copy Link or Delete, or swipe it left to Delete.",
+    "es": "Las pestañas que no abres en una semana pasan al archivo. Mantén pulsado More (Tabs en iPad y en el Duo abierto) y toca Archived Tabs para recuperarlas. En la pantalla de inicio toca Archive. En el archivo, escribe en Search Archive para buscar; mantén pulsada una fila para Open, Copy Link o Delete.\n\nTambién están en el More del selector de pestañas. Las pestañas archivadas se borran a los 30 días. Para cambiar cuándo se archivan, o apagarlo: Settings › Archive Tabs.\n\nEn la pantalla de inicio de una pestaña nueva, toca Archive. Cuando pasan pestañas, el selector dice cuántas, como 3 tabs archived, con Show. En el archivo, escribe en Search Archive; mantén pulsada una fila para Open, Copy Link o Delete, o deslízala a la izquierda para Delete."
    },
    "changed": []
   },
@@ -1809,8 +1809,8 @@
     "es": "En la app Settings de tu iPhone: Apps › Default Apps › Browser App, y elige Plain."
    },
    "body": {
-    "en": "In your iPhone's Settings app: Apps › Default Apps › Browser App, then Plain. Links from other apps then open in Plain, with blocking on.\n\nPlain's own Settings has Set as Default Browser, which opens that list. The start screen and the search field may offer it too, at most twice. Neither shows once Plain is the default.\n\nThe × closes that offer. After the second one, only Plain's Settings has it.",
-    "es": "En la app Settings de tu iPhone: Apps › Default Apps › Browser App, y elige Plain.\n\nEn Settings de Plain, Set as Default Browser abre esa lista. La pantalla de inicio y el campo de búsqueda también pueden ofrecerlo, dos veces como máximo. No sale si Plain ya es el predeterminado.\n\nLa × cierra esa oferta. Después de la segunda, solo queda la fila en Settings."
+    "en": "In your iPhone's Settings app: Apps › Default Apps › Browser App, then Plain. Links from other apps then open in Plain, with blocking on.\n\nPlain's own Settings has Set as Default Browser, which opens that list. While another browser is your default, the search field and the start screen offer it too, now and then. They stop once links from other apps open in Plain.\n\nThe × closes that offer for a few weeks. The row in Plain's Settings stays until Plain is your default.",
+    "es": "En la app Settings de tu iPhone: Apps › Default Apps › Browser App, y elige Plain.\n\nEn Settings de Plain, Set as Default Browser abre esa lista. Mientras uses otro navegador predeterminado, el campo de búsqueda y la pantalla de inicio también lo ofrecen de vez en cuando. Dejan de hacerlo cuando los enlaces de otras apps abren en Plain.\n\nLa × cierra esa oferta por unas semanas. La fila en Settings sigue ahí hasta que Plain sea el predeterminado."
    },
    "changed": []
   },
@@ -2126,11 +2126,11 @@
    "since": 2612091530,
    "answer": {
     "en": "When you type an address Plain can't find, it tries to fix the typo. If one site clearly fits, Plain goes there and a note says Went to that site instead. If none fits, it searches for what you typed and the note says Searched instead.",
-    "es": "Si escribes una dirección que Plain no encuentra, intenta corregir el error. Si un sitio encaja, va ahí y un aviso dice Went to y su nombre. Si no, busca lo que escribiste (Searched instead). Si hay varios posibles, ves Did you mean: toca uno o Try Again."
+    "es": "Si escribes una dirección que Plain no encuentra, intenta corregir el error. Si un sitio encaja, va ahí y un aviso dice Went to y su nombre. Si no, busca lo que escribiste (Searched instead). Si hay varios posibles, ves Did you mean: toca uno o Reload."
    },
    "body": {
-    "en": "When you type an address Plain can't find, it tries to fix the typo. If one site clearly fits, Plain goes there and a note says Went to that site instead. If none fits, it searches for what you typed and the note says Searched instead.\n\nIf a few sites could fit, you get a page called Did you mean. Tap one, tap Search for what you typed, or tap Try Again to load your address once more.\n\nIf Plain picked the wrong site, tap the address bar and type the full address.",
-    "es": "Si escribes una dirección que Plain no encuentra, intenta corregir el error. Si un sitio encaja, va ahí y un aviso dice Went to y su nombre. Si no, busca lo que escribiste (Searched instead). Si hay varios posibles, ves Did you mean: toca uno o Try Again.\n\nEn Did you mean también puedes tocar Search para buscar lo que escribiste; Try Again vuelve a cargar tu dirección. Si Plain eligió el sitio equivocado, toca la barra de direcciones y escribe la dirección completa."
+    "en": "When you type an address Plain can't find, it tries to fix the typo. If one site clearly fits, Plain goes there and a note says Went to that site instead. If none fits, it searches for what you typed and the note says Searched instead.\n\nIf a few sites could fit, you get a page called Did you mean. Tap one, tap Search for what you typed, or tap Reload to load your address once more.\n\nIf Plain picked the wrong site, tap the address bar and type the full address.",
+    "es": "Si escribes una dirección que Plain no encuentra, intenta corregir el error. Si un sitio encaja, va ahí y un aviso dice Went to y su nombre. Si no, busca lo que escribiste (Searched instead). Si hay varios posibles, ves Did you mean: toca uno o Reload.\n\nEn Did you mean también puedes tocar Search para buscar lo que escribiste; Reload vuelve a cargar tu dirección. Si Plain eligió el sitio equivocado, toca la barra de direcciones y escribe la dirección completa."
    },
    "changed": []
   },
@@ -3332,6 +3332,73 @@
    "changed": []
   },
   {
+   "id": "hide-controls",
+   "title": "Show only the page",
+   "titles": {
+    "en": "Show only the page",
+    "es": "Ver solo la página"
+   },
+   "keys": {
+    "en": [
+     "hide controls",
+     "full screen",
+     "fullscreen",
+     "hide the bar",
+     "hide the buttons",
+     "no bars",
+     "only the page",
+     "controls disappeared",
+     "bring the bar back",
+     "show controls",
+     "push the address bar"
+    ],
+    "es": [
+     "ocultar controles",
+     "pantalla completa",
+     "ocultar la barra",
+     "ocultar los botones",
+     "sin barras",
+     "solo la página",
+     "desaparecieron los controles",
+     "recuperar la barra",
+     "mostrar controles",
+     "empujar la barra de direcciones"
+    ]
+   },
+   "context": {
+    "en": "Hide Controls leaves only the page on screen; a tap on the bottom edge brings the controls back.",
+    "es": "Hide Controls deja solo la página en pantalla; un toque en el borde inferior trae de vuelta los controles."
+   },
+   "asks": {
+    "en": [
+     "how do i read in full screen",
+     "hide the address bar completely",
+     "all the buttons are gone",
+     "how do i get the controls back",
+     "the clock disappeared"
+    ],
+    "es": [
+     "como leo en pantalla completa",
+     "quitar la barra por completo",
+     "se fueron todos los botones",
+     "como recupero los controles",
+     "desaparecio la hora"
+    ]
+   },
+   "place": null,
+   "kind": "howto",
+   "since": 2612241116,
+   "answer": {
+    "en": "Push the address bar off the screen: down if it is at the bottom, up if it is at the top. Or open More and tap Hide Controls. Only the page is left. No bar in sight? Scroll up a little first.",
+    "es": "Empuja la barra de direcciones fuera de la pantalla: hacia abajo si está abajo, hacia arriba si está arriba. O abre More y toca Hide Controls. Queda solo la página. ¿No ves la barra? Sube un poco primero."
+   },
+   "body": {
+    "en": "Push the address bar off the screen: down if it is at the bottom, up if it is at the top. Or open More and tap Hide Controls. Only the page is left. No bar in sight? Scroll up a little first.\n\nTo bring everything back, tap the bottom edge of the screen. If you type on a page, the controls come back until you're done.",
+    "es": "Empuja la barra de direcciones fuera de la pantalla: hacia abajo si está abajo, hacia arriba si está arriba. O abre More y toca Hide Controls. Queda solo la página. ¿No ves la barra? Sube un poco primero.\n\nPara que todo vuelva, toca el borde inferior de la pantalla. Si escribes en una página, los controles vuelven hasta que termines."
+   },
+   "changed": []
+  },
+  {
    "id": "hide-distracting",
    "title": "Hide distracting items on a site",
    "titles": {
@@ -3517,12 +3584,12 @@
    "kind": "howto",
    "since": 2612091530,
    "answer": {
-    "en": "Open More and tap History. Type in Search History at the top. Swipe a row to Delete it, or touch and hold it for Open, Copy Link or Delete.",
-    "es": "Abre More y toca History. Busca en Search History y desliza una fila para Delete."
+    "en": "Open More and tap History. Type in Search at the top. Swipe a row to Delete it, or touch and hold it for Open, Copy Link or Delete.",
+    "es": "Abre More y toca History. Busca en Search y desliza una fila para Delete."
    },
    "body": {
-    "en": "Open More and tap History. Type in Search History at the top. Swipe a row to Delete it, or touch and hold it for Open, Copy Link or Delete.\n\nClear… removes the Last Hour, Today or All History.",
-    "es": "Abre More y toca History. Busca en Search History y desliza una fila para Delete.\n\nToca Clear… y elige Last Hour, Today o All History."
+    "en": "Open More and tap History. Type in Search at the top. Swipe a row to Delete it, or touch and hold it for Open, Copy Link or Delete.\n\nClear… removes the Last Hour, Today or All History.",
+    "es": "Abre More y toca History. Busca en Search y desliza una fila para Delete.\n\nToca Clear… y elige Last Hour, Today o All History."
    },
    "changed": []
   },
@@ -3859,8 +3926,8 @@
     "es": "Mientras ves las pantallas de bienvenida, toca el botón de la bocina arriba, junto a Skip. Con una raya, la música está apagada. Tócalo otra vez para encenderla."
    },
    "body": {
-    "en": "While the first-launch screens play, tap the speaker button at the top, next to Skip. A slash on it means the music is off. Tap it again to turn it back on.\n\nThe button shows only where the music can play. Once the screens end, the music ends with them.\n\nWhere the music can't play, the same button turns the screens' vibrations on and off.",
-    "es": "Mientras ves las pantallas de bienvenida, toca el botón de la bocina arriba, junto a Skip. Con una raya, la música está apagada. Tócalo otra vez para encenderla.\n\nEl botón solo sale donde la música puede sonar. Cuando terminan las pantallas, la música termina con ellas.\n\nDonde la música no puede sonar, el mismo botón enciende y apaga las vibraciones de las pantallas."
+    "en": "While the first-launch screens play, tap the speaker button at the top, next to Skip. A slash on it means the music is off. Tap it again to turn it back on.\n\nIf your iPhone reports that another app is playing sound, the button shows a slash. Tap it to play the music and feel its vibrations too.\n\nThe button hides while a call or a page has the sound. Once the screens end, the music ends with them.",
+    "es": "Mientras ves las pantallas de bienvenida, toca el botón de la bocina arriba, junto a Skip. Con una raya, la música está apagada. Tócalo otra vez para encenderla.\n\nSi tu iPhone indica que otra app está reproduciendo sonido, el botón sale con una raya. Tócalo para oír la música y sentir sus vibraciones también.\n\nEl botón se oculta mientras una llamada o una página usa el sonido. Cuando terminan las pantallas, la música termina con ellas."
    },
    "changed": []
   },
@@ -5712,11 +5779,11 @@
    "since": 2612091530,
    "answer": {
     "en": "Tap the moon or sun at the start of the address bar and pick Off to see the site as it was made, or Dark or Light. That's for this site only.",
-    "es": "Toca la luna o el sol al inicio de la barra de direcciones y elige Off, Dark o Light. Es solo para este sitio. La primera vez que eliges Dark o Light, Plain lo usa para todos los sitios; toca This Site Only en el aviso para dejarlo solo en este."
+    "es": "Toca la luna o el sol al inicio de la barra de direcciones y elige Off, Dark o Light. Es solo para este sitio."
    },
    "body": {
-    "en": "Tap the moon or sun at the start of the address bar and pick Off to see the site as it was made, or Dark or Light. That's for this site only.\n\nNo moon there? Open More › Site Settings › Appearance. If the site itself is dark, pick Light. Use for All Sites makes the choice the default; every site is Settings › Page Appearance.\n\nThe first time you pick Dark or Light, Plain makes it the default for every site and says so in a note. Tap This Site Only in that note to keep it for just this site.",
-    "es": "Toca la luna o el sol al inicio de la barra de direcciones y elige Off, Dark o Light. Es solo para este sitio. La primera vez que eliges Dark o Light, Plain lo usa para todos los sitios; toca This Site Only en el aviso para dejarlo solo en este.\n\n¿No está la luna? Abre More › Site Settings › Appearance. Si el sitio ya es oscuro, elige Light. Use for All Sites la usa por defecto en todos los sitios; todos los sitios están en Settings › Page Appearance.\n\nLa primera vez que eliges Dark o Light, Plain lo usa para todos los sitios y lo dice en un aviso. Toca This Site Only en ese aviso para dejarlo solo en este sitio."
+    "en": "Tap the moon or sun at the start of the address bar and pick Off to see the site as it was made, or Dark or Light. That's for this site only.\n\nNo moon there? Open More › Site Settings › Appearance. If the site itself is dark, pick Light. Use for All Sites makes the choice the default; every site is Settings › Page Appearance.",
+    "es": "Toca la luna o el sol al inicio de la barra de direcciones y elige Off, Dark o Light. Es solo para este sitio.\n\n¿No está la luna? Abre More › Site Settings › Appearance. Si el sitio ya es oscuro, elige Light. Use for All Sites la usa por defecto en todos los sitios; todos los sitios están en Settings › Page Appearance."
    },
    "changed": []
   },
@@ -5775,12 +5842,12 @@
    "kind": "problem",
    "since": 2612091530,
    "answer": {
-    "en": "When a page can't open, Plain says in a line why and gives you Try Again. Tap it once your connection is back.",
-    "es": "Cuando una página no abre, Plain te dice en una línea por qué y te da Try Again. Tócalo cuando vuelva la conexión. Offline: tu iPhone no tiene internet. No encuentra el sitio: revisa la dirección. Si dice que Wi-Fi o Cellular data está apagado para Plain, toca Open Settings."
+    "en": "When a page can't open, Plain says in a line why and gives you Reload. Tap it once your connection is back.",
+    "es": "Cuando una página no abre, Plain te dice en una línea por qué y te da Reload. Tócalo cuando vuelva la conexión. Offline: tu iPhone no tiene internet. No encuentra el sitio: revisa la dirección. Si dice que Wi-Fi o Cellular data está apagado para Plain, toca Open Settings."
    },
    "body": {
-    "en": "When a page can't open, Plain says in a line why and gives you Try Again. Tap it once your connection is back.\n\nYou're offline means your iPhone has no internet. Can't find this site usually means the address has a typo. The site isn't answering or took too long usually means the site is down; try later.\n\nIf the page says Wi-Fi or Cellular data is off for Plain, tap Open Settings and turn it on. If it says the connection isn't private, see the warning's own help.",
-    "es": "Cuando una página no abre, Plain te dice en una línea por qué y te da Try Again. Tócalo cuando vuelva la conexión. Offline: tu iPhone no tiene internet. No encuentra el sitio: revisa la dirección. Si dice que Wi-Fi o Cellular data está apagado para Plain, toca Open Settings.\n\nSi el sitio no responde o tarda demasiado, suele estar caído; inténtalo más tarde. Si dice que la conexión no es privada, mira la ayuda de ese aviso."
+    "en": "When a page can't open, Plain says in a line why and gives you Reload. Tap it once your connection is back.\n\nYou're offline means your iPhone has no internet. Can't find this site usually means the address has a typo. The site isn't answering or took too long usually means the site is down; try later. While you wait, tap Play Instead to fly the paper plane; then tap anywhere to lift it.\n\nIf the page says Wi-Fi or Cellular data is off for Plain, tap Open Settings and turn it on. If it says the connection isn't private, see the warning's own help.",
+    "es": "Cuando una página no abre, Plain te dice en una línea por qué y te da Reload. Tócalo cuando vuelva la conexión. Offline: tu iPhone no tiene internet. No encuentra el sitio: revisa la dirección. Si dice que Wi-Fi o Cellular data está apagado para Plain, toca Open Settings.\n\nSi el sitio no responde o tarda demasiado, suele estar caído; inténtalo más tarde. Mientras esperas, toca Play Instead para volar el avión de papel; luego toca donde sea para subirlo. Si dice que la conexión no es privada, mira la ayuda de ese aviso."
    },
    "changed": []
   },
@@ -6283,8 +6350,8 @@
     "es": "En un chat, toca + para Photos, Camera o Files. Hasta 10 fotos y videos por mensaje. Toca una foto para abrirla: ahí están Save, Share y Close. También puedes mantenerla pulsada y tocar Save."
    },
    "body": {
-    "en": "In a chat, tap + for Photos, Camera or Files. Up to 10 photos and videos go in one message, and files up to 100 MB. You can paste a photo too.\n\nA large video or a file shows Tap to load until you open it. Something left too long on the way shows No longer available.\n\nTap a photo or video to open it. Save, Share and Close are on the viewer; Play Video starts a video. You can also touch and hold one photo and tap Save: it goes to your photos.\n\nIn the viewer, swipe sideways for the chat's other photos and videos, pinch or double-tap to zoom, and swipe down to close. Before you send, the × on a picked item takes it out; on one still sending, the × stops it.",
-    "es": "En un chat, toca + para Photos, Camera o Files. Hasta 10 fotos y videos por mensaje. Toca una foto para abrirla: ahí están Save, Share y Close. También puedes mantenerla pulsada y tocar Save.\n\nLos archivos pueden ser de hasta 100 MB, y también puedes pegar una foto. Un video grande o un archivo muestra Tap to load hasta que lo abres. Algo que tardó demasiado en llegar muestra No longer available. Play Video reproduce un video, y Save en una foto la guarda en tus fotos.\n\nEn el visor, desliza a los lados para ver otras fotos y videos del chat, pellizca o toca dos veces para hacer zoom, y desliza hacia abajo para cerrar. Antes de enviar, la × de algo que elegiste lo quita; en algo que se está enviando, la × lo detiene."
+    "en": "In a chat, tap + for Photos, Camera or Files. Up to 10 photos and videos go in one message, and files up to 100 MB. You can paste a photo too.\n\nA large video or a file shows Tap to load until you open it. On Wi-Fi, the newest large videos load by themselves while their chat is open. Something left too long on the way shows No longer available.\n\nTap a photo or video to open it. Save, Share and Close are on the viewer; Play Video starts a video. You can also touch and hold one photo and tap Save: it goes to your photos.\n\nIn the viewer, swipe sideways for the chat's other photos and videos, pinch or double-tap to zoom, and swipe down to close. Before you send, tap a picked photo or video to open it, and the × on it takes it out; on one still sending, the × stops it.",
+    "es": "En un chat, toca + para Photos, Camera o Files. Hasta 10 fotos y videos por mensaje. Toca una foto para abrirla: ahí están Save, Share y Close. También puedes mantenerla pulsada y tocar Save.\n\nLos archivos pueden ser de hasta 100 MB, y también puedes pegar una foto. Un video grande o un archivo muestra Tap to load hasta que lo abres. Con wifi, los videos grandes más recientes se cargan solos mientras su chat está abierto. Algo que tardó demasiado en llegar muestra No longer available. Play Video reproduce un video, y Save en una foto la guarda en tus fotos.\n\nEn el visor, desliza a los lados para ver otras fotos y videos del chat, pellizca o toca dos veces para hacer zoom, y desliza hacia abajo para cerrar. Antes de enviar, toca una foto o un video que elegiste para abrirlo, y su × lo quita; en algo que se está enviando, la × lo detiene."
    },
    "changed": []
   },
@@ -8378,8 +8445,8 @@
     "es": "El panel lateral pone Reader, Find, History y Messages junto a tu página. Toca More › Side Pane para abrirlo; vuelve a tocarlo, o toca la × del panel, para cerrarlo. Para cambiar el ancho, mantén pulsado el divisor: Narrow, Half, Two Thirds o Full Width. Solo en pantallas anchas."
    },
    "body": {
-    "en": "The side pane puts Reader, Find, History and Messages next to your page. Tap More › Side Pane to open it; tap it again, or the × on the pane, to close it. It shows on a wide screen, like an iPad or the iPhone Duo unfolded.\n\nPick the section at the top. Messages is there only if you use Messages.\n\nTo change the width, drag the divider (double-tap it for the first width), or touch and hold it for Narrow, Half, Two Thirds, Full Width or Hide Side Pane. On a narrow screen the first choice is Beside the Page. Show Page brings the page back.\n\nOn a keyboard, Control-Command-S opens and closes it, and Control-Command-] and Control-Command-[ make it wider or narrower.\n\nA swipe in from the pane's side of the screen opens it, and swiping the pane away closes it.",
-    "es": "El panel lateral pone Reader, Find, History y Messages junto a tu página. Toca More › Side Pane para abrirlo; vuelve a tocarlo, o toca la × del panel, para cerrarlo. Para cambiar el ancho, mantén pulsado el divisor: Narrow, Half, Two Thirds o Full Width. Solo en pantallas anchas.\n\nArrastra el divisor para cambiar el ancho; tócalo dos veces para volver al ancho inicial. Hide Side Pane, en su menú, cierra el panel. Sale en una pantalla ancha, como un iPad o el iPhone Duo abierto.\n\nElige la sección arriba. Messages solo está si usas Messages. En una pantalla estrecha la primera opción es Beside the Page, y Show Page te devuelve la página.\n\nCon un teclado, Control-Command-S lo abre y lo cierra, y Control-Command-] y Control-Command-[ lo ensanchan o lo estrechan.\n\nDeslizar desde el lado del panel en la pantalla lo abre, y deslizar el panel hacia fuera lo cierra."
+    "en": "The side pane puts Reader, Find, History and Messages next to your page. Tap More › Side Pane to open it; tap it again, or the × on the pane, to close it. It shows on a wide screen, like an iPad or the iPhone Duo unfolded.\n\nPick the section at the top. Messages is there only if you use Messages.\n\nTo change the width, drag the divider (double-tap it for the first width), or touch and hold it for Narrow, Half, Two Thirds, Full Width or Hide Side Pane. On a narrow screen the first choice is Beside the Page. Show Page brings the page back.\n\nOn a keyboard, Control-Command-S opens and closes it, and Control-Command-] and Control-Command-[ make it wider or narrower.\n\nA swipe in from the pane's side of the screen opens it, and swiping the pane away closes it.\n\nThe pane steps aside while the tab switcher is open, and comes back as it was.",
+    "es": "El panel lateral pone Reader, Find, History y Messages junto a tu página. Toca More › Side Pane para abrirlo; vuelve a tocarlo, o toca la × del panel, para cerrarlo. Para cambiar el ancho, mantén pulsado el divisor: Narrow, Half, Two Thirds o Full Width. Solo en pantallas anchas.\n\nArrastra el divisor para cambiar el ancho; tócalo dos veces para volver al ancho inicial. Hide Side Pane, en su menú, cierra el panel. Sale en una pantalla ancha, como un iPad o el iPhone Duo abierto.\n\nElige la sección arriba. Messages solo está si usas Messages. En una pantalla estrecha la primera opción es Beside the Page, y Show Page te devuelve la página.\n\nCon un teclado, Control-Command-S lo abre y lo cierra, y Control-Command-] y Control-Command-[ lo ensanchan o lo estrechan.\n\nDeslizar desde el lado del panel en la pantalla lo abre, y deslizar el panel hacia fuera lo cierra.\n\nEl panel se aparta mientras el selector de pestañas está abierto, y vuelve como estaba."
    },
    "changed": []
   },

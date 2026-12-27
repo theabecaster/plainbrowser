@@ -281,8 +281,8 @@ public final class PassportNearby {
         let failure = PassportFailure(error, isOnline: PassportReachability.shared.isOnline)
         return switch failure {
         case .offline, .unreachable: failure.line ?? ""
-        case .rateLimited: "Too many tries. Try again in a few minutes."
-        default: "Couldn't add @\(handle)."
+        case .rateLimited: String(localized: "Too many tries. Try again in a few minutes.")
+        default: String(localized: "Couldn't add @\(handle).")
         }
     }
 }

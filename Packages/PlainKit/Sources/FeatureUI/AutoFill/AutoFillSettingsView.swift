@@ -81,7 +81,7 @@ public struct AutoFillSettingsView: View {
             }
             .paperRows()
         }
-        .paperSheet()
+        .paperList()
         .sheetTitle(AutoFillRules.settingsTitle)
         // On the list, not a row: a destination inside a lazy row is dropped when the row is.
         .navigationDestination(item: $openedCard) { card in
@@ -112,12 +112,14 @@ struct AutoFillRow: View {
     let glyph: Glyph
     let title: String
     let detail: String
+    /// Settings' symbol column (`GlyphRow`); it grows with the text.
+    @ScaledMetric(relativeTo: .body) private var glyphColumn: CGFloat = 28
 
     var body: some View {
         HStack(spacing: Spacing.m) {
             Image(systemName: glyph.rawValue)
                 .foregroundStyle(Style.accent)
-                .frame(width: 28)
+                .frame(width: glyphColumn)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: Spacing.xxs) {
                 Text(title).foregroundStyle(.primary)
@@ -154,7 +156,9 @@ private struct AutoFillCardRow: View {
                 } else {
                     Image(systemName: Glyph.disclosure.rawValue)
                         .font(.footnote.weight(.semibold))
-                        .foregroundStyle(.tertiary)
+                        // The system's own chevron color (Add Card, under it): the row's tint
+                        // made it darker.
+                        .foregroundStyle(Color(uiColor: .tertiaryLabel))
                         .accessibilityHidden(true)
                 }
             }
@@ -183,18 +187,18 @@ struct AutoFillAddressEditor: View {
         List {
             Group {
                 Section {
-                    field("First Name", \.givenName, .givenName, content: .givenName)
-                    field("Last Name", \.familyName, .familyName, content: .familyName)
-                    field("Company", \.organization, .organization, content: .organizationName)
+                    field(String(localized: "First Name"), \.givenName, .givenName, content: .givenName)
+                    field(String(localized: "Last Name"), \.familyName, .familyName, content: .familyName)
+                    field(String(localized: "Company"), \.organization, .organization, content: .organizationName)
                 }
                 Section {
-                    field("Street", \.line1, .line1, content: .streetAddressLine1)
-                    field("Apartment, Suite", \.line2, .line2, content: .streetAddressLine2)
-                    field("City", \.city, .city, content: .addressCity)
-                    field("State", \.state, .state, content: .addressState)
-                    field("ZIP", \.postalCode, .postalCode, content: .postalCode, capitals: .characters)
-                    NamedField("Country", isEmpty: country.isEmpty) {
-                        TextField("Country", text: $country, prompt: fieldPrompt("Country"))
+                    field(String(localized: "Street"), \.line1, .line1, content: .streetAddressLine1)
+                    field(String(localized: "Apartment, Suite"), \.line2, .line2, content: .streetAddressLine2)
+                    field(String(localized: "City"), \.city, .city, content: .addressCity)
+                    field(String(localized: "State", comment: "An address field: the state or province"), \.state, .state, content: .addressState)
+                    field(String(localized: "ZIP", comment: "An address field: the postal code"), \.postalCode, .postalCode, content: .postalCode, capitals: .characters)
+                    NamedField(String(localized: "Country"), isEmpty: country.isEmpty) {
+                        TextField("Country", text: $country, prompt: fieldPrompt(String(localized: "Country")))
                             .textContentType(.countryName)
                             .focused($focus, equals: .country)
                             .submitLabel(.next)
@@ -203,8 +207,8 @@ struct AutoFillAddressEditor: View {
                     }
                 }
                 Section {
-                    field("Phone", \.phone, .phone, content: .telephoneNumber, keyboard: .phonePad)
-                    field("Email", \.email, .email, content: .emailAddress, keyboard: .emailAddress, capitals: .never)
+                    field(String(localized: "Phone"), \.phone, .phone, content: .telephoneNumber, keyboard: .phonePad)
+                    field(String(localized: "Email"), \.email, .email, content: .emailAddress, keyboard: .emailAddress, capitals: .never)
                 } footer: {
                     // A save that failed says so here; what was typed stays.
                     if let problem { SettingsFooter(problem) }
@@ -224,9 +228,9 @@ struct AutoFillAddressEditor: View {
             }
             .paperRows()
         }
-        .paperSheet()
+        .paperList()
         .scrollDismissesKeyboard(.interactively)
-        .sheetTitle(isNew ? "Add Address" : "Address", leading: { EditorBack() }, trailing: {
+        .sheetTitle(isNew ? String(localized: "Add Address") : String(localized: "Address"), leading: { EditorBack() }, trailing: {
             Button("Save") { save() }
                 .buttonStyle(SheetHeaderButtonStyle(font: .headline, alignment: .trailing))
                 .disabled(edited.isEmpty)
@@ -332,19 +336,19 @@ struct AutoFillCardEditor: View {
                     }
                 }
                 Section {
-                    NamedField("Card Number", isEmpty: number.isEmpty) {
+                    NamedField(String(localized: "Card Number"), isEmpty: number.isEmpty) {
                         // Wraps: at the accessibility sizes the number's last digits stay in view.
-                        CardTextField(title: "Card Number", kind: .number, text: $number, isFocused: cardFocus == .number) {
+                        CardTextField(title: String(localized: "Card Number"), kind: .number, text: $number, isFocused: cardFocus == .number) {
                             moveCardFocus(.number, took: $0)
                         }
                     }
-                    NamedField("Expires", isEmpty: expiry.isEmpty) {
-                        CardTextField(title: "Expires MM/YY", kind: .expiry, text: $expiry, isFocused: cardFocus == .expiry) {
+                    NamedField(String(localized: "Expires"), isEmpty: expiry.isEmpty) {
+                        CardTextField(title: String(localized: "Expires MM/YY"), kind: .expiry, text: $expiry, isFocused: cardFocus == .expiry) {
                             moveCardFocus(.expiry, took: $0)
                         }
                     }
-                    NamedField("Name on Card", isEmpty: name.isEmpty) {
-                        TextField("Name on Card", text: $name, prompt: fieldPrompt("Name on Card"))
+                    NamedField(String(localized: "Name on Card"), isEmpty: name.isEmpty) {
+                        TextField("Name on Card", text: $name, prompt: fieldPrompt(String(localized: "Name on Card")))
                             .textContentType(.creditCardName)
                             .textInputAutocapitalization(.words)
                             .autocorrectionDisabled()
@@ -373,11 +377,11 @@ struct AutoFillCardEditor: View {
             .paperRows()
         }
         .opacity(isCovered ? 0 : 1)
-        .paperSheet()
+        .paperList()
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in isCovered = true }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in isCovered = false }
         .scrollDismissesKeyboard(.interactively)
-        .sheetTitle(card == nil ? AutoFillRules.addCardTitle : "Card", leading: { EditorBack(isSheetRoot: isSheetRoot) }, trailing: {
+        .sheetTitle(card == nil ? AutoFillRules.addCardTitle : String(localized: "Card"), leading: { EditorBack(isSheetRoot: isSheetRoot) }, trailing: {
             Button("Save") { save() }
                 .buttonStyle(SheetHeaderButtonStyle(font: .headline, alignment: .trailing))
                 .disabled(edited == nil || model.isSaving)
@@ -424,8 +428,8 @@ struct AutoFillCardEditor: View {
     /// is complete enough to judge (never while the user is still typing the number).
     private var problem: String? {
         let digits = number.filter(\.isNumber)
-        if digits.count >= 15, cardFocus != .number, !CardNumber.isValid(digits) { return "Check the card number." }
-        if expiry.count >= 5, CardNumber.expiry(from: expiry) == nil { return "Check the expiry date." }
+        if digits.count >= 15, cardFocus != .number, !CardNumber.isValid(digits) { return String(localized: "Check the card number.") }
+        if expiry.count >= 5, CardNumber.expiry(from: expiry) == nil { return String(localized: "Check the expiry date.") }
         return model.errorMessage
     }
 

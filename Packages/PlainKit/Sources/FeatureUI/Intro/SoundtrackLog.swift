@@ -3,7 +3,7 @@ import BrowserCore
 import Soundtrack
 import UIKit
 
-/// With `-PlainSoundtrack silent` in an isolated run: what the soundtrack did (its audibility,
+/// With `-PlainSoundtrack silent` in an isolated run: what the soundtrack did (heard or not,
 /// each scene and one-shot, each stop), on a tiny accessibility element in every window, for the
 /// UI tests. Nothing otherwise, so the perf gate and the owner's app never make it.
 public enum SoundtrackLog {
@@ -25,17 +25,17 @@ public enum SoundtrackLog {
         views.add(view)
         guard !listening else { return }
         listening = true
-        Soundtrack.shared.onAudibilityChange = { audibility in
-            switch audibility {
-            case .off: record("off")
-            case .playing: record("playing")
-            case let .silent(reason): record("silent:\(reason.rawValue)")
-            }
+        var last = ""
+        Soundtrack.shared.onSoundChange = { sound in
+            let now = sound.sound == .playing ? "playing" : sound.reason.map { "silent:\($0.rawValue)" } ?? "off"
+            guard now != last else { return }
+            last = now
+            record(now)
             // The app's footprint once the music has played a while, and once it is gone.
-            guard audibility == .playing || audibility == .off else { return }
+            guard now == "playing" || now == "off" else { return }
             Task { @MainActor in
-                try? await Task.sleep(for: .seconds(audibility == .playing ? 3 : 1.5))
-                record("\(audibility == .playing ? "memPlaying" : "memOff"):\(footprintMB)")
+                try? await Task.sleep(for: .seconds(now == "playing" ? 3 : 1.5))
+                record("\(now == "playing" ? "memPlaying" : "memOff"):\(footprintMB)")
             }
         }
         // `-PlainIntroHaptics fake`: what the haptic companion handed to its recorder.
@@ -49,15 +49,14 @@ public enum SoundtrackLog {
         Task { @MainActor in
             for await event in events {
                 switch event {
-                case let .started(timeline): record(timeline.hasAudio ? "started:audio" : "started:clock")
+                case .started: record("started:audio")
                 case let .scene(_, scene, _): record("scene:\(scene)")
                 case let .oneShot(_, _, clip, _, _): record("clip:\(clip)")
                 case let .ending(_, ending): record("ending:\(ending)")
                 case let .stopped(_, reason): record("stopped:\(reason.rawValue)")
                 case let .muted(_, muted): record(muted ? "music:muted" : "music:unmuted")
                 case let .firstBuffer(_, ms): record("firstBuffer:\(ms)ms")
-                case let .held(_, held, _): record(held ? "music:held" : "music:rejoined")
-                case .cancelled, .ducked, .latency, .reanchored: break
+                case .sound, .cancelled, .ducked, .latency, .reanchored: break
                 }
             }
         }

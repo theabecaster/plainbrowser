@@ -131,7 +131,7 @@ final class NewPhoneCaptureTests: XCTestCase {
         field.typeText(server.address("/long") + "\n")
         XCTAssertTrue(app.webViews.staticTexts["Long Read"].waitFor(timeout: 30))
         // By its words: the composer's own identifier covers what it holds.
-        let finish = app.buttons.containing(NSPredicate(format: "label CONTAINS 'Finish Setting Up'")).firstMatch
+        let finish = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", L("Finish Setting Up to Comment"))).firstMatch
         XCTAssertTrue(finish.waitFor(timeout: 15), "the composer offers the way to finish setting up")
         pause(1.5)
         shot("np-comments-setting-up")

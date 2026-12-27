@@ -169,11 +169,63 @@ extension MessagesEngine {
 
     /// Every accepted conversation hears the new name and photo (they never reach the server in
     /// the clear, protocol §9 `profile`).
+    /// A write that fails leaves it owed (`profileAnnounceOwed`), and it goes on later.
     func announceProfile(removed: Bool = false) async {
-        guard let store else { return }
-        _ = try? await store.write { db in try db.execute(sql: "UPDATE conversation SET profile_sent = 0") }
-        let conversations = (try? await store.read { db in try String.fetchAll(db, sql: "SELECT server_id FROM conversation WHERE state = 0") }) ?? []
-        for c in conversations.compactMap(ID16.init(uuidString:)) { await sendProfileIfNeeded(c, removed: removed) }
+        guard let s = scope, let store = s.store else { return }
+        s.profileAnnouncing += 1
+        defer { s.profileAnnouncing -= 1 }
+        // A removal still owed goes with this one.
+        let removed = removed || s.stored?.profileAnnounceOwed?.removed == true
+        let debts = s.profileDebts
+        let marked: Void? = await store.attempt("messages.profileResend") { db -> Void in
+            try db.execute(sql: "UPDATE conversation SET profile_sent = 0")
+        }
+        guard s.live else { return }
+        guard marked != nil else { return oweProfileAnnounce(removed: removed, marked: false) }
+        // Not for a newer announcement whose own marks failed meanwhile.
+        if s.stored?.profileAnnounceOwed != nil, s.profileDebts == debts {
+            // Saved before any goes: the next run does not mark, and send, them all again.
+            s.stored?.profileAnnounceOwed?.marked = true
+            saveSession()
+        }
+        await queueProfileAnnounce(removed: removed)
+    }
+
+    /// What an announcement still owes goes on where it stopped (`retryOwedWrites`).
+    func resumeProfileAnnounce() async {
+        guard let s = scope, let owed = s.stored?.profileAnnounceOwed, s.profileAnnouncing == 0 else { return }
+        guard owed.marked else { return await announceProfile(removed: owed.removed) }
+        s.profileAnnouncing += 1
+        defer { s.profileAnnouncing -= 1 }
+        await queueProfileAnnounce(removed: owed.removed)
+    }
+
+    /// The profile goes to every conversation marked as owing it (one that has it is skipped).
+    private func queueProfileAnnounce(removed: Bool) async {
+        guard let s = scope, let store = s.store else { return }
+        let debts = s.profileDebts
+        let conversations = try? await store.read { db in try String.fetchAll(db, sql: "SELECT server_id FROM conversation WHERE state = 0 AND profile_sent = 0") }
+        var queued = conversations != nil
+        for c in (conversations ?? []).compactMap(ID16.init(uuidString:)) where await !sendProfileIfNeeded(c, removed: removed) { queued = false }
+        guard s.live else { return }
+        guard queued else { return oweProfileAnnounce(removed: removed, marked: true) }
+        // One that failed meanwhile (a photo's upload, a newer announcement) still owes. Photos
+        // still going up are not queued yet: the next pass looks again.
+        if s.stored?.profileAnnounceOwed != nil, s.profileDebts == debts, !s.photoUploading, s.photoUploadQueue.isEmpty {
+            s.stored?.profileAnnounceOwed = nil
+            saveSession()
+        }
+    }
+
+    /// Notes what is left of an announcement, beside the session, and asks for a retry. An older
+    /// debt's removal and its missing marks stay owed with it.
+    func oweProfileAnnounce(removed: Bool, marked: Bool) {
+        guard let s = scope, s.stored != nil else { return }
+        let before = s.stored?.profileAnnounceOwed
+        s.profileDebts += 1
+        s.stored?.profileAnnounceOwed = ProfileAnnounceOwed(removed: removed || before?.removed == true, marked: marked && before?.marked != false)
+        saveSession()
+        retryOwedWritesLater()
     }
 
     // MARK: With the server (§9A "Writing")

@@ -24,7 +24,8 @@ import Testing
         #expect(model.isLoaded)
         #expect(model.unread.map(\.title) == ["New", "Old"])
         #expect(model.read.isEmpty)
-        #expect(model.unread.first?.detail == "news.example · 2 min")
+        #expect(model.unread.first?.detail == "news.example · \(ReadingListRow.readingTime(2))")
+        #expect(ReadingListRow.readingTime(2).contains("2"))
         #expect(model.unread.first?.hasCopy == true)
     }
 

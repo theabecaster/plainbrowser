@@ -309,6 +309,19 @@ overlap some cards miss their redraw. Order: either first; the redraw only helps
 wrote the card's record late (countdown-card-closed). A redraw that loses its claim to a slow batch
 (60 s lease) or a database error before its call is not tried again: at most once, by design.
 
+**0051 and 0052 (site claims) during the overlap.** Additive: new tables, and added columns that
+may be NULL and have no default, so no existing table is rewritten or scanned and the time does not
+grow with its rows. 0051 takes an exclusive lock on `settings` (one row; every comments read and
+sign-up reads it) until it commits. 0052 takes a share row exclusive lock on `comments` (the new
+foreign key: reads go on, writes wait) and an exclusive one on `push_jobs`. Each lock wait is capped
+at 3 seconds and retried like 0018. The old build never reads the new tables or columns, and names
+its columns in every insert and select on those tables. A comment it deletes takes its hide with it (`ON DELETE CASCADE`). Its
+Delete Account and its ban know nothing of claims: the hourly `reconcile_site_claims` ends those.
+A claim's push the old build picks up shows a raw `%@` for the site's name; that needs a claim
+proved within the overlap. Order: the server first. The app offers This Is My Site only after the
+server says `site_tools` or answers the claims list.
+There is no switch: `claims revoke` and `claims deny` are the tools.
+
 ### Fix forward
 
 Once a deploy has migrated, the old build cannot start again (`db.ErrSchemaAhead`). So:
@@ -357,9 +370,12 @@ cd ~/plainbrowser && wt remove promote-check; git branch -D promote-check 2>/dev
 #    after the first promotion that brings it, inside the production service where the database is reachable)
 ```
 
+**The day on the policy pages.** The privacy policy and the terms say the day they go live. Run
+`scripts/legal-date.py YYYY-MM-DD` for that day: it writes both languages, the `docs/` copies, the
+hashes, the server's test and the bot's `chatReadPolicy` together. With no day it checks that they agree.
+
 **Plain Team, chat reading:** the owner approved the reading-log policy sentences on 2026-12-11;
-they are in both policy copies, dated December 16, 2026 since the countdown card's sentence (the
-sentences unchanged), and the build's `chatReadPolicy` is `2026-12-16`. Reading has no switch (lead ruling
+they are in both policy copies, and the build's `chatReadPolicy` is the pages' day. Reading has no switch (lead ruling
 2026-12-15): the bot keeps the reading log from its first start, so deploy `plain-team` only after
 this server, whose policy pages carry those sentences, is promoted.
 

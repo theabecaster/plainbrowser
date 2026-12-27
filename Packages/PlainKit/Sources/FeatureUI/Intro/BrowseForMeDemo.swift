@@ -31,12 +31,12 @@ struct BrowseForMeDemo: View {
     @ScaledMetric(relativeTo: .caption2) private var numberSize: CGFloat = 10
     @ScaledMetric(relativeTo: .caption2) private var dotSize: CGFloat = 15
 
-    private static let query = "quiet trails near the coast"
+    private static let query = String(localized: "quiet trails near the coast", comment: "A sample search typed in the intro's demo")
     private static let sources = ["fieldnotes", "coastwalks", "parkguide"]
     private static let points: [(text: String, sources: [Int])] = [
-        ("Go on a weekday; lots fill by nine.", [1]),
-        ("Bluff Loop is flat, shaded and short.", [2, 3]),
-        ("Fog lifts by noon, so bring a layer.", [1]),
+        (String(localized: "Go on a weekday; lots fill by nine.", comment: "A sample answer about coastal trails: parking lots fill by nine"), [1]),
+        (String(localized: "Bluff Loop is flat, shaded and short.", comment: "A sample answer; Bluff Loop is a trail's name"), [2, 3]),
+        (String(localized: "Fog lifts by noon, so bring a layer.", comment: "A sample answer about coastal trails"), [1]),
     ]
 
     var body: some View {

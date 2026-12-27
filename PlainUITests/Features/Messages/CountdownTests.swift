@@ -21,13 +21,13 @@ final class CountdownTests: XCTestCase {
         XCTAssertTrue(open("Game night", in: app), "Game night opens")
         let capsule = app.descendants(matching: .any)["chat.countdown.answer.in"].firstMatch
         XCTAssertTrue(capsule.waitFor(timeout: 10), "Ana's countdown offers In")
-        XCTAssertTrue(bubble(saying: "Squads in 10", and: "minutes left", in: app).exists, "Ana's countdown counts")
+        XCTAssertTrue(bubble(saying: "Squads in 10", and: testLanguage == "es" ? "minutos" : "minutes left", in: app).exists, "Ana's countdown counts")
         XCTAssertTrue(bubble(saying: "I'm on", and: "Ana Reyes: In, Leo Park: In", in: app).exists, "the user's countdown names who is in")
         pause(1)
         shot("countdown-group")
         capsule.tap()
         XCTAssertTrue(capsule.waitForNonExistence(timeout: 5), "the capsules go once answered")
-        XCTAssertTrue(bubble(saying: "Squads in 10", and: "Your answer: I'm in", in: app).waitFor(timeout: 5), "the answer shows")
+        XCTAssertTrue(bubble(saying: "Squads in 10", and: LF("Your answer: %@", L("I'm in")), in: app).waitFor(timeout: 5), "the answer shows")
         pause(1)
         shot("countdown-answered")
     }
@@ -49,7 +49,7 @@ final class CountdownTests: XCTestCase {
         pause(0.5)
         shot("countdown-hold-menu")
         ten.tap()
-        XCTAssertTrue(bubble(saying: "Online now", and: "Countdown", in: app).waitFor(timeout: 5), "the message went with its countdown")
+        XCTAssertTrue(bubble(saying: "Online now", and: L("Countdown"), in: app).waitFor(timeout: 5), "the message went with its countdown")
         pause(1)
         shot("countdown-sent")
     }
@@ -61,7 +61,7 @@ final class CountdownTests: XCTestCase {
         let plus = app.buttons["chat.composer.attach"]
         XCTAssertTrue(plus.waitFor(timeout: 5))
         plus.tap()
-        let countdown = app.buttons["Countdown"].firstMatch
+        let countdown = app.buttons[L("Countdown")].firstMatch
         XCTAssertTrue(countdown.waitFor(timeout: 5), "+ offers Countdown")
         countdown.tap()
         let twenty = app.buttons["chat.countdown.preset.1200"].firstMatch
@@ -71,7 +71,7 @@ final class CountdownTests: XCTestCase {
         pause(0.5)
         shot("countdown-chip")
         app.buttons["chat.composer.send"].tap()
-        XCTAssertTrue(bubble(saying: "On in 20 min", and: "Countdown", in: app).waitFor(timeout: 5), "an empty message says it")
+        XCTAssertTrue(bubble(saying: LF("On in %@", "20 min"), and: L("Countdown"), in: app).waitFor(timeout: 5), "an empty message says it")
     }
 
     /// Owner, 2026-12-15: while someone else's countdown runs in a chat (Ana's in Game night),
@@ -129,7 +129,7 @@ final class CountdownTests: XCTestCase {
     func testSenderAddsFiveThenCancels() throws {
         let app = launch()
         XCTAssertTrue(open("Game night", in: app), "Game night opens")
-        let own = bubble(saying: "I'm on", and: "Countdown", in: app)
+        let own = bubble(saying: "I'm on", and: L("Countdown"), in: app)
         XCTAssertTrue(own.waitFor(timeout: 10))
         own.press(forDuration: 1.0)
         let extend = app.buttons["chat.menu.countdown.extend"].firstMatch
@@ -141,14 +141,14 @@ final class CountdownTests: XCTestCase {
         let cancel = app.buttons["chat.menu.countdown.cancel"].firstMatch
         XCTAssertTrue(cancel.waitFor(timeout: 5))
         cancel.tap()
-        XCTAssertTrue(bubble(saying: "I'm on", and: "Countdown cancelled", in: app).waitFor(timeout: 5), "cancelled")
+        XCTAssertTrue(bubble(saying: "I'm on", and: L("Countdown cancelled"), in: app).waitFor(timeout: 5), "cancelled")
     }
 
     /// Nudge from zero: the mentions of who said Late or nothing go into the composer.
     func testNudgeFillsTheComposer() throws {
         let app = launch()
         XCTAssertTrue(open("Game night", in: app), "Game night opens")
-        let now = bubble(saying: "Round two?", and: "Countdown, now", in: app)
+        let now = bubble(saying: "Round two?", and: L("Countdown, now"), in: app)
         XCTAssertTrue(now.waitFor(timeout: 10), "the countdown says Now")
         now.press(forDuration: 1.0)
         let nudge = app.buttons["chat.menu.countdown.nudge"].firstMatch
@@ -164,9 +164,9 @@ final class CountdownTests: XCTestCase {
     func testZeroFlipsToNow() throws {
         let app = launch()
         XCTAssertTrue(open("Leo Park", in: app), "Leo's chat opens")
-        let leo = bubble(saying: "On in 1 min", and: "Countdown", in: app)
+        let leo = bubble(saying: "On in 1 min", and: L("Countdown"), in: app)
         XCTAssertTrue(leo.waitFor(timeout: 10))
-        XCTAssertTrue(bubble(saying: "On in 1 min", and: "Countdown, now", in: app).waitFor(timeout: 30), "zero says Now")
+        XCTAssertTrue(bubble(saying: "On in 1 min", and: L("Countdown, now"), in: app).waitFor(timeout: 30), "zero says Now")
         pause(1)
         shot("countdown-now")
     }
@@ -186,7 +186,7 @@ final class CountdownTests: XCTestCase {
             cold: true
         )
         XCTAssertTrue(app.descendants(matching: .any)["chat.conversation"].firstMatch.waitFor(timeout: 15), "the chat link opens the conversation")
-        XCTAssertTrue(bubble(saying: "Squads in 10", and: "minutes left", in: app).waitFor(timeout: 10), "the countdown message is visible")
+        XCTAssertTrue(bubble(saying: "Squads in 10", and: testLanguage == "es" ? "minutos" : "minutes left", in: app).waitFor(timeout: 10), "the countdown message is visible")
 
         // While running, another countdown link switches to Leo Park (`id(103)`) at "On in 1 min" (`id(9006)`).
         open(
@@ -196,7 +196,7 @@ final class CountdownTests: XCTestCase {
                 message: "00000000-0000-4000-8000-000000009006"
             )
         )
-        XCTAssertTrue(bubble(saying: "On in 1 min", and: "Countdown", in: app).waitFor(timeout: 10), "the second countdown message is visible")
+        XCTAssertTrue(bubble(saying: "On in 1 min", and: L("Countdown"), in: app).waitFor(timeout: 10), "the second countdown message is visible")
     }
 
     /// The matrix capture of the countdown states: running, ended and Now, the answer menu,
@@ -208,18 +208,18 @@ final class CountdownTests: XCTestCase {
             .first { $0.isHittable } ?? app.descendants(matching: .any)["chat.messages"].firstMatch
         let capsule = app.descendants(matching: .any)["chat.countdown.answer.in"].firstMatch
         XCTAssertTrue(capsule.waitFor(timeout: 10), "Ana's countdown offers In")
-        XCTAssertTrue(bubble(saying: "Squads in 10", and: "minutes left", in: app).waitFor(timeout: 5), "Ana's running countdown is in view")
+        XCTAssertTrue(bubble(saying: "Squads in 10", and: testLanguage == "es" ? "minutos" : "minutes left", in: app).waitFor(timeout: 5), "Ana's running countdown is in view")
         pause(1)
         shot("countdown-1-running")
 
         // Scroll up to the ended record and the Now bubble, then return to the bottom.
-        let ended = bubble(saying: "Rocket League at 9", and: "Countdown ended", in: app)
+        let ended = bubble(saying: "Rocket League at 9", and: L("Countdown ended"), in: app)
         for _ in 0..<6 where !(ended.exists && ended.isHittable) {
             history.swipeDown()
             pause(0.5)
         }
         XCTAssertTrue(ended.waitFor(timeout: 5), "the ended countdown record is in view")
-        XCTAssertTrue(bubble(saying: "Round two?", and: "Countdown, now", in: app).waitFor(timeout: 5), "the Now countdown is in view")
+        XCTAssertTrue(bubble(saying: "Round two?", and: L("Countdown, now"), in: app).waitFor(timeout: 5), "the Now countdown is in view")
         pause(1)
         shot("countdown-2-ended-and-now")
 
@@ -235,7 +235,7 @@ final class CountdownTests: XCTestCase {
         XCTAssertTrue(capsule.waitFor(timeout: 5), "back at the bottom with Ana's countdown")
 
         // Long-press Ana's countdown bubble to show its answer menu, then answer through the menu.
-        let ana = bubble(saying: "Squads in 10", and: "Countdown", in: app)
+        let ana = bubble(saying: "Squads in 10", and: L("Countdown"), in: app)
         XCTAssertTrue(ana.waitFor(timeout: 5), "Ana's countdown bubble is ready")
         ana.press(forDuration: 1.0)
         let answerMenu = app.buttons["chat.menu.countdown.in"].firstMatch
@@ -246,7 +246,7 @@ final class CountdownTests: XCTestCase {
 
         // The answer through the menu dismisses the capsules and adds no reaction.
         XCTAssertTrue(capsule.waitForNonExistence(timeout: 5), "the capsules go once answered")
-        XCTAssertTrue(bubble(saying: "Squads in 10", and: "Your answer: I'm in", in: app).waitFor(timeout: 5), "the user's answer shows")
+        XCTAssertTrue(bubble(saying: "Squads in 10", and: LF("Your answer: %@", L("I'm in")), in: app).waitFor(timeout: 5), "the user's answer shows")
         let reacted = app.descendants(matching: .any).matching(NSPredicate(
             format: "label CONTAINS %@ AND (label CONTAINS %@ OR label CONTAINS %@ OR label CONTAINS %@ OR label CONTAINS %@ OR label CONTAINS %@ OR label CONTAINS %@)",
             "Squads in 10", "❤️", "👍", "👎", "😆", "😮", "😢"
@@ -256,7 +256,7 @@ final class CountdownTests: XCTestCase {
         shot("countdown-4-answered")
 
         // Long-press the user's own running countdown and cancel it.
-        let own = bubble(saying: "I'm on", and: "Countdown", in: app)
+        let own = bubble(saying: "I'm on", and: L("Countdown"), in: app)
         for _ in 0..<4 where !(own.exists && own.isHittable) {
             history.swipeDown()
             pause(0.5)
@@ -266,9 +266,9 @@ final class CountdownTests: XCTestCase {
         let cancel = app.buttons["chat.menu.countdown.cancel"].firstMatch
         XCTAssertTrue(cancel.waitFor(timeout: 5), "Cancel Countdown is in the sender's menu")
         cancel.tap()
-        let confirm = app.alerts.buttons["Cancel Countdown"].firstMatch
+        let confirm = app.alerts.buttons[L("Cancel Countdown")].firstMatch
         if confirm.waitFor(timeout: 1) { confirm.tap() }
-        XCTAssertTrue(bubble(saying: "I'm on", and: "Countdown cancelled", in: app).waitFor(timeout: 5), "the countdown shows Cancelled")
+        XCTAssertTrue(bubble(saying: "I'm on", and: L("Countdown cancelled"), in: app).waitFor(timeout: 5), "the countdown shows Cancelled")
         pause(1)
         shot("countdown-5-cancelled")
 

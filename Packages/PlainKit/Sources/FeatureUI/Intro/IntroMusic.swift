@@ -17,13 +17,12 @@ public enum IntroMusic {
     }
 
     /// Starts a run of music on `cue`. Keep the run and end it from the exit the user takes.
-    /// - Parameter pageAudioPlaying: a page is playing sound: the run stays silent and still.
     @MainActor
-    public static func begin(_ cue: SoundtrackCue, pageAudioPlaying: Bool = false) -> IntroMusicRun {
+    public static func begin(_ cue: SoundtrackCue) -> IntroMusicRun {
         everBegan = true
         // The companion first, so it is listening when the music's clock starts.
         let felt = HapticCompanion.shared.begin()
-        return IntroMusicRun(Soundtrack.shared.begin(cue, pageAudioPlaying: pageAudioPlaying), felt: felt)
+        return IntroMusicRun(Soundtrack.shared.begin(cue), felt: felt)
     }
 
     /// A link, a widget, a shortcut or Handoff asked for something: its page is the change, so

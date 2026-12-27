@@ -6,7 +6,7 @@ import XCTest
 @MainActor
 final class TabSearchTests: XCTestCase {
     private var server: TestServer!
-    /// Eight days: past every archive interval up to a week (the default is a day).
+    /// Eight days: past every archive interval up to a week (the default).
     private static let weekAway = ["-PlainAwayOffset", "691200"]
 
     private func launch(_ arguments: [String] = []) throws -> XCUIApplication {

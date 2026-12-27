@@ -43,5 +43,5 @@ extension FixedChoices {
     /// Private pages show this on the lock screen and in Control Center instead of their title
     /// and site: the lock screen is seen by anyone holding the phone, and a private page leaves
     /// no trace outside the app (docs/ui-reference.md, "Outside the app").
-    public static let listenPrivateTitle = "Private Page"
+    public static let listenPrivateTitle = String(localized: "Private Page")
 }

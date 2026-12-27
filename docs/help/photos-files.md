@@ -11,14 +11,14 @@ changed: {}
 ---
 In a chat, tap + for Photos, Camera or Files. Up to 10 photos and videos go in one message, and files up to 100 MB. You can paste a photo too.
 
-A large video or a file shows Tap to load until you open it. Something left too long on the way shows No longer available.
+A large video or a file shows Tap to load until you open it. On Wi-Fi, the newest large videos load by themselves while their chat is open. Something left too long on the way shows No longer available.
 
 Tap a photo or video to open it. Save, Share and Close are on the viewer; Play Video starts a video. You can also touch and hold one photo and tap Save: it goes to your photos.
 
-In the viewer, swipe sideways for the chat's other photos and videos, pinch or double-tap to zoom, and swipe down to close. Before you send, the × on a picked item takes it out; on one still sending, the × stops it.
+In the viewer, swipe sideways for the chat's other photos and videos, pinch or double-tap to zoom, and swipe down to close. Before you send, tap a picked photo or video to open it, and the × on it takes it out; on one still sending, the × stops it.
 <!-- es -->
 En un chat, toca + para Photos, Camera o Files. Hasta 10 fotos y videos por mensaje. Toca una foto para abrirla: ahí están Save, Share y Close. También puedes mantenerla pulsada y tocar Save.
 
-Los archivos pueden ser de hasta 100 MB, y también puedes pegar una foto. Un video grande o un archivo muestra Tap to load hasta que lo abres. Algo que tardó demasiado en llegar muestra No longer available. Play Video reproduce un video, y Save en una foto la guarda en tus fotos.
+Los archivos pueden ser de hasta 100 MB, y también puedes pegar una foto. Un video grande o un archivo muestra Tap to load hasta que lo abres. Con wifi, los videos grandes más recientes se cargan solos mientras su chat está abierto. Algo que tardó demasiado en llegar muestra No longer available. Play Video reproduce un video, y Save en una foto la guarda en tus fotos.
 
-En el visor, desliza a los lados para ver otras fotos y videos del chat, pellizca o toca dos veces para hacer zoom, y desliza hacia abajo para cerrar. Antes de enviar, la × de algo que elegiste lo quita; en algo que se está enviando, la × lo detiene.
+En el visor, desliza a los lados para ver otras fotos y videos del chat, pellizca o toca dos veces para hacer zoom, y desliza hacia abajo para cerrar. Antes de enviar, toca una foto o un video que elegiste para abrirlo, y su × lo quita; en algo que se está enviando, la × lo detiene.

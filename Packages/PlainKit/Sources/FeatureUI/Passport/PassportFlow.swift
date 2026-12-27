@@ -490,18 +490,30 @@ public final class PassportFlow {
     /// The offer's own line: the session ended, or what Messages is.
     public var offerLine: String {
         switch (service.account, service.sessionEnd) {
-        case (.signInAgain, .replaced?): "Messages were reset on another device."
-        case (.signInAgain, .removed?): "This device was removed from your account. Sign in again to use Messages here."
-        case (.signInAgain, _): "Sign in again to use Messages."
-        case (.signedOut, .accountDeleted?): "Your account was deleted from another device."
+        case (.signInAgain, .replaced?): String(localized: "Messages were reset on another device.")
+        case (.signInAgain, .removed?): String(localized: "This device was removed from your account. Sign in again to use Messages here.")
+        case (.signInAgain, _): String(localized: "Sign in again to use Messages.")
+        case (.signedOut, .accountDeleted?): String(localized: "Your account was deleted from another device.")
         default: PassportWords.accountLine
         }
     }
 
-    /// Only the lines that say why a session ended (shown over the email step too).
+    /// Only the lines that say why a session ended (shown over the email step too). Chosen by
+    /// the session's state, never by comparing the words (they are in the person's language).
     public var endLine: String? {
-        let line = offerLine
-        return line == PassportWords.accountLine || line == "Sign in again to use Messages." ? nil : line
+        switch (service.account, service.sessionEnd) {
+        case (.signInAgain, .replaced?), (.signInAgain, .removed?), (.signedOut, .accountDeleted?): offerLine
+        default: nil
+        }
+    }
+
+    /// The offer's line when it says more than what Messages is (the heading over the form says
+    /// that): a session ended, or Messages asks to sign in again.
+    public var offerNote: String? {
+        switch (service.account, service.sessionEnd) {
+        case (.signInAgain, _), (.signedOut, .accountDeleted?): offerLine
+        default: nil
+        }
     }
 
     /// "Sign in again" found no account for that sign-in, and the person wants a new one: this

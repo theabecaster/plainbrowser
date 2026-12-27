@@ -54,6 +54,25 @@ final class HapticsTests: XCTestCase {
         return pill.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.5))
     }
 
+    // MARK: The search field's options
+
+    /// Each option is felt once per tap, with its circle: a light tap on, a tick off.
+    func testTheFieldsOptionsAreFeltOnceEachWay() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += [
+            XCUIApplication.hapticLogArgument, "-PlainInMemoryStore", "-PlainTestDictation", "-PlainTestDictationSilent", "-PlainTestSummaries",
+        ]
+        app.launch()
+        for id in ["field.browse", "field.mic"] {
+            let option = app.buttons[id].firstMatch
+            XCTAssertTrue(option.waitFor(timeout: 15))
+            pause(1)
+            app.expectHaptics(["tap"]) { option.tap() }
+            app.expectHaptics(["selection"]) { option.tap() }
+        }
+    }
+
     // MARK: Bar swipe
 
     /// A slow swipe arms once at half the width and lands silently; a flick that never armed
@@ -94,7 +113,7 @@ final class HapticsTests: XCTestCase {
         // inner screen and iPad-size windows); Tabs is the way to the switcher there.
         let pill = app.buttons["addressPill"].firstMatch
         XCTAssertTrue(pill.waitFor(timeout: 2))
-        try XCTSkipIf(pill.frame.midY < app.windowFrame.midY, "the bar is on top here, and a top bar has no swipe up (docs/state-rules.md)")
+        try XCTSkipIf(pill.frame.midY < app.windowFrame.midY, "the bar is on top here, and up from a top bar opens no switcher (docs/state-rules.md)")
         let height = app.windowFrame.height
         app.expectHaptics(["threshold"]) {
             drag(from: pillPoint(app), by: CGVector(dx: 0, dy: -height * 0.3), speed: 400, hold: 0.4)
@@ -206,7 +225,7 @@ final class HapticsTests: XCTestCase {
         app.expectHaptics(["selection"]) { desktop.tap() }
     }
 
-    /// A refused page plays nothing when it fails (the page says so); Try Again that fails again
+    /// A refused page plays nothing when it fails (the page says so); Reload that fails again
     /// plays the warning once.
     func testTryAgainThatFailsAgainWarns() throws {
         let app = try launch()
@@ -220,7 +239,7 @@ final class HapticsTests: XCTestCase {
             field.typeText("http://127.0.0.1:\(port)/nothing\n")
             XCTAssertTrue(app.staticTexts["The site refused the connection."].waitFor(timeout: 5))
         }
-        let tryAgain = app.buttons["Try Again"]
+        let tryAgain = app.buttons["pageState.button"]
         XCTAssertTrue(tryAgain.exists)
         app.expectHaptics(["failed"]) { tryAgain.tap() }
         XCTAssertTrue(app.staticTexts["The site refused the connection."].waitFor(timeout: 5))

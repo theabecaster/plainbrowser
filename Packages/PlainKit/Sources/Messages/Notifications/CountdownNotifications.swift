@@ -113,26 +113,26 @@ public enum CountdownNotifications {
 
 /// The words of countdowns in notifications. Plain's wording style: short, no emoji of Plain's.
 public enum CountdownWords {
-    public static let countdown = "Countdown"
-    public static let answerIn = "I'm in"
-    public static let answerLate = "Late"
-    public static let answerOut = "Can't"
-    public static let nudge = "Nudge"
-    public static let now = "Now"
+    public static let countdown = String(localized: "Countdown")
+    public static let answerIn = String(localized: "I'm in")
+    public static let answerLate = String(localized: "Late")
+    public static let answerOut = String(localized: "Can't")
+    public static let nudge = String(localized: "Nudge")
+    public static let now = String(localized: "Now")
     /// Prefix on the sender's own reminder body so it never reads as a message from themselves.
-    public static let you = "You"
+    public static let you = String(localized: "You")
 
     /// "10 min", "1 hr 5 min", "less than a minute".
     public static func left(ms: UInt64) -> String {
         let minutes = Int((ms + 59_999) / 60_000)
-        if ms < 60_000 { return "Less than a minute" }
-        if minutes < 60 { return "\(minutes) min" }
+        if ms < 60_000 { return String(localized: "Less than a minute") }
+        if minutes < 60 { return String(localized: "\(minutes) min") }
         let h = minutes / 60, m = minutes % 60
-        return m == 0 ? "\(h) hr" : "\(h) hr \(m) min"
+        return m == 0 ? String(localized: "\(h) hr") : String(localized: "\(h) hr \(m) min")
     }
 
     /// The sender's reminder: "Now · Ana, Leo in"; nobody: "Now".
     public static func senderNow(names: [String]) -> String {
-        names.isEmpty ? now : now + " · " + names.joined(separator: ", ") + " in"
+        names.isEmpty ? now : String(localized: "Now · \(names.joined(separator: ", ")) in", comment: "The names of the people coming, after the countdown reached zero")
     }
 }

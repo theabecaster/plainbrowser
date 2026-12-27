@@ -14,10 +14,13 @@ import WebEngine
 extension BrowserViewController {
     /// The bar's gestures (swipe between tabs, swipe up to the gallery) apply: the bar is expanded
     /// and nothing covers it.
-    var acceptsBarGestures: Bool {
+    var acceptsBarGestures: Bool { !isChromeCollapsed && isBarFree }
+
+    /// Nothing covers the bar, collapsed or not.
+    var isBarFree: Bool {
         // Not while the search sheet still holds the pill (the last frames of its close).
         !isEditingAddress && !sheetUI.isLaidOutOpen && !isShowingGallery && presentedViewController == nil
-            && !isChromeCollapsed && currentRules().acceptsBarGestures
+            && currentRules().acceptsBarGestures
     }
 
     /// The tabs slot (docs/state-rules.md §3): the gallery whenever it has a card, one page tab
@@ -117,19 +120,20 @@ extension BrowserViewController {
     }
 
     /// The tabs menu, item by item from `ControlRules` (docs/state-rules.md §5).
-    private func tabsMenuElements(recordingOpen: Bool = true) -> [UIMenuElement] {
+    func tabsMenuElements(recordingOpen: Bool = true) -> [UIMenuElement] {
         if recordingOpen { TabsMenuTip.menuOpened() }
         let rules = currentRules()
+        if recordingOpen, rules.menuNewPrivateTab || showsPrivateMode { modeFillUI.haptics.prepare(in: view) }
         var opening: [UIMenuElement] = []
         if rules.menuNewTab {
-            let newTab = UIAction(title: "New Tab", image: UIImage(systemName: "plus")) { [weak self] _ in
+            let newTab = UIAction(title: String(localized: "New Tab"), image: UIImage(systemName: "plus")) { [weak self] _ in
                 self?.openNewTab(private: false)
             }
             newTab.accessibilityIdentifier = "menu.newTab"
             opening.append(newTab)
         }
         if rules.menuNewPrivateTab {
-            let newPrivate = UIAction(title: "New Private Tab", image: UIImage(systemName: "hand.raised")) { [weak self] _ in
+            let newPrivate = UIAction(title: String(localized: "New Private Tab"), image: UIImage(glyph: .privateBrowsing)) { [weak self] _ in
                 self?.openNewTab(private: true)
             }
             newPrivate.accessibilityIdentifier = "menu.newPrivateTab"
@@ -138,7 +142,7 @@ extension BrowserViewController {
         var moves: [UIMenuElement] = []
         if rules.menuPreviousTab.isVisible {
             let previous = UIAction(
-                title: "Previous Tab", subtitle: "Or swipe the bar right", image: UIImage(systemName: "chevron.backward.square"),
+                title: String(localized: "Previous Tab"), subtitle: String(localized: "Or swipe the bar right"), image: UIImage(systemName: "chevron.backward.square"),
                 attributes: rules.menuPreviousTab.isEnabled ? [] : .disabled
             ) { [weak self] _ in
                 Signposts.signposter.emitEvent(Signposts.tabsMenuSwitch, "previous")
@@ -149,7 +153,7 @@ extension BrowserViewController {
         }
         if rules.menuNextTab.isVisible {
             let next = UIAction(
-                title: "Next Tab", subtitle: "Or swipe the bar left", image: UIImage(systemName: "chevron.forward.square"),
+                title: String(localized: "Next Tab"), subtitle: String(localized: "Or swipe the bar left"), image: UIImage(systemName: "chevron.forward.square"),
                 attributes: rules.menuNextTab.isEnabled ? [] : .disabled
             ) { [weak self] _ in
                 Signposts.signposter.emitEvent(Signposts.tabsMenuSwitch, "next")
@@ -160,7 +164,7 @@ extension BrowserViewController {
         }
         if rules.menuShowAllTabs {
             let all = UIAction(
-                title: "Show All Tabs", subtitle: "Or swipe up on the bar", image: UIImage(systemName: "square.grid.2x2")
+                title: String(localized: "Show All Tabs"), subtitle: String(localized: "Or swipe up on the bar"), image: UIImage(systemName: "square.grid.2x2")
             ) { [weak self] _ in self?.presentGallery(source: "menu") }
             all.accessibilityIdentifier = "menu.allTabs"
             moves.append(all)
@@ -177,7 +181,7 @@ extension BrowserViewController {
         sections.append(otherDevicesMenuElement())
         var closes: [UIMenuElement] = []
         if rules.menuCloseTab, let tab = currentTab {
-            let close = UIAction(title: "Close Tab", image: UIImage(systemName: "xmark"), attributes: .destructive) { [weak self] _ in
+            let close = UIAction(title: String(localized: "Close Tab"), image: UIImage(systemName: "xmark"), attributes: .destructive) { [weak self] _ in
                 Motion.afterDebugCloseDelay { [weak self] in self?.closeTab(tab, offer: .toast) }
             }
             close.accessibilityIdentifier = "menu.closeTab"
@@ -197,7 +201,9 @@ extension BrowserViewController {
     /// Tab, Reopen Closed Tab and Archived Tabs live with the tabs they act on: the switcher, the
     /// tabs menu and the start screen (docs/decisions.md, "The page sheet, simplified").
     func leavePrivateAction() -> UIAction {
-        let action = UIAction(title: "Leave Private", image: UIImage(systemName: "hand.raised.slash")) { [weak self] _ in
+        // The sheet with it opens now.
+        modeFillUI.haptics.prepare(in: view)
+        let action = UIAction(title: String(localized: "Leave Private"), image: UIImage(glyph: .leavePrivate)) { [weak self] _ in
             self?.leavePrivate()
         }
         action.accessibilityIdentifier = "more.leavePrivate"
@@ -208,7 +214,7 @@ extension BrowserViewController {
     /// `ControlRules.moreNewTab`): a tab of the kind on screen, as the bar's "+" opens on the Duo.
     func newTabItemForMore(_ rules: ControlRules) -> [UIAction] {
         guard rules.moreNewTab else { return [] }
-        let newTab = UIAction(title: "New Tab", image: UIImage(systemName: "plus")) { [weak self] _ in
+        let newTab = UIAction(title: String(localized: "New Tab"), image: UIImage(systemName: "plus")) { [weak self] _ in
             guard let self else { return }
             Signposts.signposter.emitEvent(Signposts.barNewTab, "sheet")
             self.openNewTab(private: self.showsPrivateMode)
@@ -222,7 +228,7 @@ extension BrowserViewController {
     /// swipe nor the grabber's band (lead, 2026-12-11). The tabs menu's words.
     func showAllTabsItemForMore(_ rules: ControlRules) -> [UIAction] {
         guard rules.moreShowAllTabs else { return [] }
-        let all = UIAction(title: "Show All Tabs", image: UIImage(systemName: "square.grid.2x2")) { [weak self] _ in
+        let all = UIAction(title: String(localized: "Show All Tabs"), image: UIImage(systemName: "square.grid.2x2")) { [weak self] _ in
             self?.presentGallery(source: "sheet")
         }
         all.accessibilityIdentifier = "more.allTabs"
@@ -230,7 +236,7 @@ extension BrowserViewController {
     }
 
     private func reopenClosedTabAction() -> UIAction {
-        let action = UIAction(title: "Reopen Closed Tab", image: UIImage(systemName: "arrow.uturn.backward")) { [weak self] _ in
+        let action = UIAction(title: String(localized: "Reopen Closed Tab"), image: UIImage(systemName: "arrow.uturn.backward")) { [weak self] _ in
             self?.reopenLastClosed(source: "menu")
         }
         action.accessibilityIdentifier = "menu.reopenClosedTab"
@@ -238,7 +244,7 @@ extension BrowserViewController {
     }
 
     private func archivedTabsAction() -> UIAction {
-        let action = UIAction(title: "Archived Tabs", image: UIImage(systemName: "archivebox")) { [weak self] _ in
+        let action = UIAction(title: String(localized: "Archived Tabs"), image: UIImage(systemName: "archivebox")) { [weak self] _ in
             self?.showArchive()
         }
         action.accessibilityIdentifier = "menu.archivedTabs"
@@ -263,6 +269,8 @@ extension BrowserViewController {
     /// principle 7).
     /// `cause`: the door's own (a command from outside comes with its gate's ticket).
     func openNewTab(private isPrivate: Bool, keepingSwipeQueue: Bool = false, cause: PaneCause = .user) {
+        // From outside the app private comes up locked, as on a launch.
+        if isPrivate, cause.isUser, unlocksFirst(then: { [weak self] in self?.openNewTab(private: true) }) { return }
         OpenIntervals.begin(Signposts.newTabReady, until: UIResponder.keyboardDidShowNotification)
         OpenIntervals.begin(Signposts.newTabKeyboardStart, until: UIResponder.keyboardWillShowNotification)
         if isShowingGallery { dismissGalleryFading() }
@@ -276,8 +284,9 @@ extension BrowserViewController {
             guard let fallback else { return }
             // Opening a new tab directly takes over from any running slide and its queued presses.
             if !keepingSwipeQueue { tabsUI.swipe.cancel() }
-            session.tabs.store.endFallback(fallback.id)
-            updateButtons()
+            session.tabs.takeFallback(fallback.id)
+            // The tab and its row come in with the field, in one movement.
+            tabsDidChange()
             givePageItsRoom(for: .requestedTab, cause: cause)
             beginAddressEditing()
         case .addTab(let dropsFallback):
@@ -286,13 +295,13 @@ extension BrowserViewController {
             // fallback, off screen, gets that one as the new tab, so no empty tab is left beside it.
             let tab: Tab
             if let lone = offscreenLoneFallback(private: isPrivate, profile: nil) {
-                session.tabs.store.endFallback(lone.id)
+                session.tabs.takeFallback(lone.id)
                 tab = lone
             } else {
                 tab = session.tabs.newTab(isPrivate: isPrivate)
             }
             showPicked(tab, keepingSwipeQueue: keepingSwipeQueue, keysGoToField: true, cause: cause)
-            beginAddressEditing()
+            openField(on: keepingSwipeQueue ? .swipe : .newTab)
             // The field has the keys now, from the page that left: it goes (`passKeysOn`).
             session.pool.releaseKeyHolders()
             if dropsFallback, let fallback { dropEmptyTab(fallback) }
@@ -311,7 +320,7 @@ extension BrowserViewController {
         if let id = session.tabs.mostRecent(private: false), session.tabs.isFallback(id) {
             if isShowingGallery { dismissGalleryFading() }
             showPicked(session.tabs.tab(id))
-            beginAddressEditing()
+            openField(on: .newTab)
         } else {
             openNewTab(private: false)
         }
@@ -330,8 +339,9 @@ extension BrowserViewController {
         UIMenu(children: [
             UIDeferredMenuElement.uncached { [weak self] completion in
                 let isPrivate = self?.showsPrivateMode ?? false
+                self?.modeFillUI.haptics.prepare(in: self?.view)
                 let other = UIAction(
-                    title: isPrivate ? "New Tab" : "New Private Tab", image: UIImage(systemName: isPrivate ? "plus" : "hand.raised")
+                    title: isPrivate ? String(localized: "New Tab") : String(localized: "New Private Tab"), image: UIImage(symbol: isPrivate ? "plus" : Glyph.privateBrowsing.rawValue)
                 ) { [weak self] _ in
                     Signposts.signposter.emitEvent(Signposts.barNewTab, "menu")
                     self?.openNewTab(private: !isPrivate)
@@ -377,12 +387,14 @@ extension BrowserViewController {
 
     /// A picture of a tab without a web view: the 2x snapshot or thumbnail kept for neighbours,
     /// pinned to the top; the paper where there is none. An empty tab shows its start screen (its
-    /// own picture, else its mode's), on Night when private: a bar swipe onto it lands on what
+    /// own picture, else its mode's), on Coal when private: a bar swipe onto it lands on what
     /// moved in.
     func tabPicture(for id: TabID, size: CGSize) -> UIView {
         let view = UIView(frame: CGRect(origin: .zero, size: size))
         let isPrivate = session.tabs.entry(id)?.isPrivate ?? false
-        if isPrivate { view.backgroundColor = Palette.privateBackground } else { Paper.apply(to: view) }
+        // Private is drawn dark in a light app too, as its start screen is.
+        if isPrivate { view.setPrivateLook(true) }
+        Paper.apply(to: view, private: isPrivate)
         let empty = session.tabs.isEmpty(id)
         let picture = empty ? tabsUI.previews[id] ?? startPicture(for: id)
             : tabsUI.previews[id] ?? session.pool.thumbnails.cachedThumbnail(for: id)
@@ -565,6 +577,7 @@ extension BrowserViewController {
     /// Open in New Tab shows the link at once; Open in Background loads it behind the page and
     /// says so with a toast that can show it.
     public func tab(_ tab: Tab, open url: URL, placement: LinkOpenPlacement) {
+        if placement == .privateTab, unlocksFirst(then: { [weak self] in self?.tab(tab, open: url, placement: placement) }) { return }
         // A page that comes to the front in this window (a link's menu in the post viewer over a
         // chat): Messages over the page gives it back. Open in Background and a new window keep
         // Messages where it is.
@@ -591,7 +604,7 @@ extension BrowserViewController {
         case .backgroundTab:
             let new = session.tabs.newTab(opener: tab, inBackground: true)
             new.load(url)
-            tabsUI.toast.show("Opened in background", button: "Show", haptic: .tap) { [weak self, weak new] in
+            tabsUI.toast.show(String(localized: "Opened in background"), button: String(localized: "Show"), haptic: .tap) { [weak self, weak new] in
                 guard let self, let new, session.tabs.entry(new.id) != nil else { return }
                 givePageItsRoom(for: .outside, cause: .user)
                 show(new)
@@ -603,6 +616,8 @@ extension BrowserViewController {
 
     /// The page's link menu is one of the menus things that start on their own wait for.
     public func tab(_ tab: Tab, linkMenuShown shown: Bool) {
+        // It has Open in Private Tab.
+        if shown, !tab.isPrivate { modeFillUI.haptics.prepare(in: view) }
         if shown { MenuPresence.opened(tab) } else { MenuPresence.ended(tab) }
     }
 

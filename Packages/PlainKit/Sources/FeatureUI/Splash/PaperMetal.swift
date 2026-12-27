@@ -1,42 +1,40 @@
+import DesignSystem
+
 /// What the splash's renderer and the Passport card's turn share (below). The light is plain text,
 /// so the splash's shader source, which uses it, is the same on every platform.
 nonisolated enum PaperMetal {
-    /// The dive's light on paper whose unit normal is `n`: top left, in front; ambient and diffuse
-    /// normalized so flat paper facing the viewer gets exactly 1, so a still frame is its picture.
-    /// Declares `L`, `ka`, `kd` and `lit`. Interpolated into the dive's shader where the dive had
-    /// these four lines, byte for byte.
-    static let lightSource = """
-        float3 L = normalize(float3(-0.35, -0.55, 0.75));     // top left, in front
-        const float ka = 0.55, kd = 0.45;
-        // Normalized so the flat sheet gets exactly 1.
-        float lit = (ka + kd * max(dot(n, L), 0.0)) / (ka + kd * L.z);
-    """
+    /// The dive's light on paper whose unit normal is `n` (`PaperLight`, shared with pictures made
+    /// ahead on the CPU).
+    static let lightSource = PaperLight.source
 }
 
-#if canImport(UIKit)
+#if canImport(Metal)
 import Metal
 import QuartzCore
 
 /// What the splash's renderer and the Passport card's turn (`PaperCardKit`) share: paper lit by the
 /// one light, pipelines set up one way, pictures uploaded one way, multisampled targets that never
-/// leave the GPU's tile memory, and the `vertex_id`-indexed grid the fold's corner is drawn on.
-/// Built here once so the two cannot drift apart; the splash's shaders and calls are unchanged by it
-/// (`PaperMetalTests.theSplashShadersAreUnchanged` pins their sources).
+/// leave the GPU's tile memory, and the `vertex_id`-indexed grid bent paper is drawn on. Built here once so
+/// they cannot drift apart. The splash uses no depth and no grid, and
+/// `PaperMetalTests.theSplashShadersAreUnchanged` pins its shaders.
 nonisolated extension PaperMetal {
 
-    /// A render pipeline as the splash makes them: 4x MSAA, depth, premultiplied blending into
+    /// A render pipeline as the splash makes them: 4x MSAA, depth unless told otherwise, premultiplied blending into
     /// `bgra8Unorm` (gamma space, as Core Animation composes), from the archive when it has it.
     static func pipeline(
-        device: MTLDevice, library: MTLLibrary, vertex: String, fragment: String, archive: (any MTLBinaryArchive)?
+        device: MTLDevice, library: MTLLibrary, vertex: String, fragment: String, archive: (any MTLBinaryArchive)?,
+        blend: MTLBlendOperation = .add, samples: Int = SplashKit.sampleCount, depth: Bool = true
     ) throws -> (MTLRenderPipelineState, MTLRenderPipelineDescriptor, Bool) {
         let d = MTLRenderPipelineDescriptor()
         d.vertexFunction = library.makeFunction(name: vertex)
         d.fragmentFunction = library.makeFunction(name: fragment)
-        d.rasterSampleCount = SplashKit.sampleCount
-        d.depthAttachmentPixelFormat = .depth32Float
+        d.rasterSampleCount = samples
+        if depth { d.depthAttachmentPixelFormat = .depth32Float }
         let c = d.colorAttachments[0]!
         c.pixelFormat = .bgra8Unorm
         c.isBlendingEnabled = true
+        c.rgbBlendOperation = blend
+        c.alphaBlendOperation = blend
         c.sourceRGBBlendFactor = .one
         c.sourceAlphaBlendFactor = .one
         c.destinationRGBBlendFactor = .oneMinusSourceAlpha
@@ -86,10 +84,12 @@ nonisolated extension PaperMetal {
     }
 
     /// Multisampled color or depth the size of `like`, never stored: tile memory only on Apple GPUs.
-    static func multisampleTarget(device: MTLDevice, _ format: MTLPixelFormat, like: MTLTexture) -> MTLTexture? {
+    static func multisampleTarget(device: MTLDevice, _ format: MTLPixelFormat, like: MTLTexture, samples: Int = SplashKit.sampleCount) -> MTLTexture? {
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: like.width, height: like.height, mipmapped: false)
-        d.textureType = .type2DMultisample
-        d.sampleCount = SplashKit.sampleCount
+        if samples > 1 {
+            d.textureType = .type2DMultisample
+            d.sampleCount = samples
+        }
         d.usage = .renderTarget
         #if targetEnvironment(simulator)
         d.storageMode = .private

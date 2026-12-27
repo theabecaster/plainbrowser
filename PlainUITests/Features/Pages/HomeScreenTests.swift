@@ -80,16 +80,35 @@ final class HomeScreenTests: XCTestCase {
         let icons = springboard.icons.matching(identifier: unique)
         XCTAssertTrue(icons.firstMatch.waitFor(timeout: 8), "the icon is on the Home Screen")
         // What the icon opens is the system's (a web app of its own, with the default on): shown,
-        // not asserted. A new icon lands on the last Home Screen page.
+        // not asserted. A new icon lands on the last Home Screen page, and SpringBoard zooms home,
+        // scrolls to that page and bounces the icon in. During that it gives the icon a zero frame,
+        // or one growing half off the screen's edge, and `isHittable` then records "Activation
+        // point invalid" instead of answering (both failures of 2026-12-10). So `isHittable` is
+        // never asked: the icon is waited for on the screen, and the tap itself waits for
+        // SpringBoard to idle (those animations end) and finds the icon again before it touches.
+        // Only when the icon never comes (SpringBoard stayed on an earlier page) does a swipe left
+        // move toward it; a swipe waits for SpringBoard to idle too, so the check after it reads
+        // the page it stopped on. No swipe first: on the last page a swipe left opens the App
+        // Library.
         let icon = icons.firstMatch
-        for _ in 0..<3 where !icon.isHittable { springboard.swipeLeft() }
-        if icon.isHittable {
-            attachMainScreen("icon")
-            icon.tap()
-            // The web app loads the page on its own (a capture's pacing).
-            pause(6)
-            attachMainScreen("after-icon")
+        var onScreen = waitUntil(timeout: 30) { isWholeOnScreen(icon) }
+        for _ in 0..<3 where !onScreen {
+            springboard.swipeLeft()
+            onScreen = waitUntil(timeout: 5) { isWholeOnScreen(icon) }
         }
+        XCTAssertTrue(onScreen, "the icon is on the screen, on its Home Screen page")
+        attachMainScreen("icon")
+        icon.tap()
+        // The web app loads the page on its own (a capture's pacing).
+        pause(6)
+        attachMainScreen("after-icon")
+    }
+
+    /// Whether `icon` is there with a frame that is not empty and lies wholly on the screen.
+    private func isWholeOnScreen(_ icon: XCUIElement) -> Bool {
+        guard icon.exists else { return false }
+        let frame = icon.frame
+        return !frame.isEmpty && springboard.frame.contains(frame)
     }
 
     func testAPrivateTabDoesNotOfferIt() throws {

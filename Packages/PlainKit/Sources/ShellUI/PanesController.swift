@@ -211,7 +211,16 @@ final class PaneSlot: UIViewController {
         }
     }
 
+    /// The ring takes the private accent while the split shows private tabs.
+    func setPrivate(_ isPrivate: Bool) {
+        ringIsPrivate = isPrivate
+        resolveRingColor()
+    }
+
+    private var ringIsPrivate = false
+
     private func resolveRingColor() {
+        if ringIsPrivate { return ring.layer.borderColor = Palette.privateAccent.cgColor }
         ring.layer.borderColor = Palette.accentOnGlass.resolvedColor(with: traitCollection).cgColor
     }
 

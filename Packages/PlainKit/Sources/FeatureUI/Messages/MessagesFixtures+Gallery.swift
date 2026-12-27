@@ -219,6 +219,13 @@ extension MessagesFixtureModel {
         }
     }
 
+    /// Tests: a listed file is this one instead (a video that came as a file).
+    func setGalleryFileForTest(_ id: String, _ file: ChatFile, in conversation: UUID) {
+        guard let at = galleryOnlyPlaces[conversation]?[id] else { return }
+        galleryOnly[conversation]?[at].content = .file(file)
+        galleryRevisions[conversation, default: 0] += 1
+    }
+
     /// One page of a chat's items for a tab, newest first, sliced off the main thread from the
     /// chat's values as they are now, as the store reads and maps each page off it: the main
     /// thread receives only this page (at most `galleryPageSize`) and its next cursor, so the

@@ -79,6 +79,9 @@ public final class AddFriendsModel {
     public private(set) var isSlow = false
     /// Accounts whose Add has waited long enough to show a spinner.
     public private(set) var slowAdds: Set<String> = []
+    /// Accounts whose chat is being made (`openChat`), and those where that failed.
+    @ObservationIgnored private var openingChats: Set<String> = []
+    @ObservationIgnored private var failedChats: Set<String> = []
     private(set) var steps: [String: AddStep] = [:]
     /// Requests answered here, by conversation, kept so their rows stay ("Friends" or "Joined",
     /// Message or Open) until the screen closes.
@@ -297,6 +300,27 @@ public final class AddFriendsModel {
         slowAdds.remove(account)
         Signposts.signposter.endInterval(Signposts.addFriendsAdd, interval)
     }
+
+    /// Message on a person without a chat here yet: makes it. Nil when it failed, and the row says so;
+    /// its Try Again comes back here.
+    public func openChat(_ check: PassportCheck) async -> String? {
+        let account = check.friend.id.lowercased()
+        guard openingChats.insert(account).inserted else { return nil }
+        defer { openingChats.remove(account) }
+        do {
+            let conversation = try await service.add(check, n: nil)
+            if failedChats.remove(account) != nil { steps[account] = nil }
+            return conversation
+        } catch {
+            failedChats.insert(account)
+            steps[account] = .failed(Self.addLine(PassportFailure(error, isOnline: isOnline()), handle: check.friend.handle))
+            Haptic.failed.play()
+            return nil
+        }
+    }
+
+    /// The row's failure is of `openChat`, not of an Add.
+    public func isChatFailed(_ friend: Friend) -> Bool { failedChats.contains(friend.id.lowercased()) }
 
     static func addLine(_ failure: PassportFailure, handle: String) -> String {
         switch failure {

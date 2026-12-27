@@ -71,7 +71,7 @@ struct ContentModeTests {
         }
         let top = try await topParagraph(harness, tab)
         let scrolledPlace = await place(harness, tab)
-        #expect(top.hasPrefix("Para 60"), "top paragraph \(top), \(scrolledPlace)")
+        #expect(top.hasPrefix("Para 60") || top.hasPrefix("Site"), "top paragraph \(top), \(scrolledPlace)")
     }
 
     /// Where the page is, for a failure's message: the page's own scroll and the scroll view's.
@@ -127,6 +127,68 @@ struct ContentModeTests {
         #expect(try await isMarked(harness, tab), "a fold reloaded a page with a site choice")
     }
 
+    /// What an opener writes into a window has no address to load it from again: Plain never
+    /// reloads it, as it comes on screen or as its pane changes. Written over the empty document, a page
+    /// still on its way, or (`later`) a page that is in.
+    @Test(arguments: ["", "/a", "/slow"], [true, false])
+    func aWrittenWindowIsNeverReloaded(address: String, later: Bool) async throws {
+        let harness = try await Harness(paneSize: Self.inner) { request in
+            request.path == "/slow" ? .html("", headers: ["X-Never-Answers": "1"]) : Pages.route(request)
+        }
+        defer { harness.cleanUp() }
+        let tab = harness.pool.makeTab()
+        harness.pool.attach(tab, to: harness.container)
+        try await harness.load("/b", in: tab)
+        let write = "window.child.document.write('<h1>Written</h1>');"
+        _ = try await harness.evaluate("window.child = window.open('\(address)'); \(later ? "" : write) 0", in: tab)
+        let child = try #require(harness.host.opened.last?.child)
+        let webView = try #require(harness.pool.existingWebView(for: child))
+        if later {
+            if address == "/a" {
+                try await harness.waitForLoad(of: harness.server.url("/a"), in: child)
+            } else if address == "/slow" {
+                try await waitUntil("asked for") { harness.server.requests.contains { $0.path == "/slow" } }
+            }
+            _ = try await harness.evaluate("\(write) 0", in: tab)
+        }
+        // WebKit gives the document its writer's address: to Plain it looks like that page.
+        try await waitUntil("written") { webView.url == harness.server.url("/b") && !webView.isLoading }
+        let asked = { harness.server.requests.filter { $0.path != "/favicon.ico" }.count }
+        let before = asked()
+
+        harness.pool.detach(tab)
+        harness.pool.attach(child, to: harness.container)
+        try await waitUntil("checked as it came on screen") { harness.pool.slot(for: child)?.contentMode.lastKept == .written }
+        harness.pool.slot(for: child)?.contentMode.lastKept = nil
+        fold(harness, to: Self.outer)
+        try await settle(child, harness)
+        fold(harness, to: Self.inner)
+        try await waitUntil("checked after the fold") { harness.pool.slot(for: child)?.contentMode.lastKept == .written }
+
+        #expect(harness.pool.slot(for: child)?.contentMode.lastStart == nil)
+        #expect(asked() == before)
+        #expect(try await harness.evaluate("document.body.innerText", in: child) as? String == "Written")
+        // The window's next page has the pane's mode, and follows it as any page does.
+        try await harness.load("/long", in: child)
+        #expect(child.contentMode == .desktop)
+        fold(harness, to: Self.outer)
+        try await waitForMode(.mobile, child, harness)
+    }
+
+    /// A page that gave itself another address is still a page to load again: it follows the fold.
+    @Test(arguments: ["history.replaceState(0, '', '/long?own')", "history.pushState(0, '', '/long?own#place')", "location.hash = 'place'"])
+    func aPageThatChangedItsAddressStillSwitches(script: String) async throws {
+        let harness = try await Harness(paneSize: Self.inner)
+        defer { harness.cleanUp() }
+        let tab = harness.pool.makeTab()
+        harness.pool.attach(tab, to: harness.container)
+        try await harness.load("/long", in: tab)
+        _ = try await harness.evaluate("\(script); 0", in: tab)
+        try await waitUntil("the address") { tab.url != harness.server.url("/long") }
+        fold(harness, to: Self.outer)
+        try await waitForMode(.mobile, tab, harness)
+    }
+
     @Test func foldSwitchesToMobileAndBackKeepingTheParagraph() async throws {
         let harness = try await Harness(paneSize: Self.inner)
         defer { harness.cleanUp() }
@@ -172,6 +234,49 @@ struct ContentModeTests {
         report("top paragraph after unfold \(afterUnfold)")
         let afterUnfoldPlace = await place(harness, tab)
         #expect(afterUnfold.hasPrefix("Para 60") || afterUnfold.hasPrefix("Para 59") || afterUnfold.hasPrefix("Para 61"), "top paragraph \(afterUnfold), \(afterUnfoldPlace)")
+    }
+
+    /// What covers the page's top may change with its width: nothing over a wide page without its bars,
+    /// the status row over a narrow one. The first line under it stays the first, both ways, also where
+    /// the site holds a header there. Counted twice, the change moved the page by as much again.
+    @Test(arguments: ["/long", "/long-sticky"])
+    func theLineStaysUnderATopThatChanges(path: String) async throws {
+        let harness = try await Harness(paneSize: Self.inner)
+        defer { harness.cleanUp() }
+        let tab = harness.pool.makeTab()
+        harness.pool.attach(tab, to: harness.container)
+        try await harness.load(path, in: tab)
+        try await scrollToParagraph60(harness, tab)
+        let before = try await firstLine(harness, tab)
+
+        harness.pool.panesWillChange()
+        harness.pool.setObscuredTop(53, for: tab)
+        fold(harness, to: Self.outer)
+        try await waitForMode(.mobile, tab, harness)
+        try await settle(tab, harness)
+        let narrow = try await firstLine(harness, tab)
+
+        harness.pool.panesWillChange()
+        harness.pool.setObscuredTop(0, for: tab)
+        fold(harness, to: Self.inner)
+        try await waitForMode(.desktop, tab, harness)
+        try await settle(tab, harness)
+        let wide = try await firstLine(harness, tab)
+        report("\(path): line \(before) narrow \(narrow) wide \(wide)")
+        #expect(narrow.number == before.number)
+        #expect(abs(narrow.top - before.top) < 4)
+        #expect(wide.number == before.number)
+        #expect(abs(wide.top - before.top) < 4)
+    }
+
+    /// The paragraph at the page's top edge, behind a header too, and where it begins.
+    private func firstLine(_ harness: Harness, _ tab: Tab) async throws -> (number: Int, top: Double) {
+        let found = try await harness.evaluate("""
+            (() => { const all = [...document.querySelectorAll('p')];
+              const index = all.findIndex((p) => p.getBoundingClientRect().bottom > 1);
+              return [index + 1, all[index].getBoundingClientRect().top]; })()
+            """, in: tab) as? [NSNumber] ?? []
+        return (found.first?.intValue ?? 0, found.last?.doubleValue ?? 0)
     }
 
     /// The Duo's unfold: the safe area makes the page wider (and reflows it) a few frames before

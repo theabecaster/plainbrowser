@@ -120,7 +120,7 @@ extension WebViewPool {
         /// one composer or call, never a script's second one).
         var lastTap: ContinuousClock.Instant?
         var promptGate = ExternalPromptGate()
-        /// "Couldn't open this link." showed for the page on screen (once per tab per page).
+        /// "Couldn't open this link" showed for the page on screen (once per tab per page).
         var toldOpenFailed = false
         var window: AppLinkWindowState?
         var recognizer: RealTapRecognizer?

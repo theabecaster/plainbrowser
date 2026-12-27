@@ -1515,7 +1515,7 @@ import UIKit
         await model.load()
         let automation = try #require(AccessibilityAutomation.on(), "the accessibility runtime's switch")
         defer { automation.restore() }
-        let host = UIHostingController(rootView: SiteCommentRow(comment: comment, model: model))
+        let host = UIHostingController(rootView: SiteCommentRow(comment: comment, model: model, isManaged: false))
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 400))
         window.rootViewController = host
         window.makeKeyAndVisible()
@@ -1804,7 +1804,7 @@ import UIKit
         #expect(model.deleteRefused(own.id))
         await until { model.threads.map(\.id) == [own.id] }
         #expect(model.threads.map(\.id) == [own.id])
-        #expect(model.toast == String(localized: "Couldn't delete."))
+        #expect(model.toast == "Couldn't delete")
         #expect(!model.deleteRefused(own.id), "once")
         model.close()
     }
@@ -2235,7 +2235,7 @@ import UIKit
             let restored = try #require(model.threads.first { $0.id == own.id }?.root)
             #expect(restored.body == "hi @robin")
             #expect(restored.mentions.isEmpty, "refused Delete never restores Robin's blocked name")
-            #expect(model.toast == String(localized: "Couldn't delete."))
+            #expect(model.toast == "Couldn't delete")
         }
 
         // Path 2: pending outcome (`.pending`) after blocking Robin while DELETE is in flight,
@@ -2269,7 +2269,7 @@ import UIKit
             let restored = try #require(model.threads.first { $0.id == own.id }?.root)
             #expect(restored.body == "hi @robin")
             #expect(restored.mentions.isEmpty, "pending Delete refused later never restores Robin's blocked name")
-            #expect(model.toast == String(localized: "Couldn't delete."))
+            #expect(model.toast == "Couldn't delete")
         }
     }
 
@@ -2309,7 +2309,7 @@ import UIKit
         let restored = try #require(model.threads.first { $0.id == own.id }?.root)
         #expect(restored.body == "hi @robin")
         #expect(restored.mentions.isEmpty, "early refusal restored before `.pending` never restores Robin's blocked name")
-        #expect(model.toast == String(localized: "Couldn't delete."))
+        #expect(model.toast == "Couldn't delete")
         #expect(!model.deleteRefused(own.id), "reported once")
     }
 

@@ -43,6 +43,7 @@ final class RotationTests: XCTestCase {
         let external = ProcessInfo.processInfo.environment["PLAIN_TURN_EXTERNAL"] == "1"
         if !external { try skipIfDuoRotation() }
         let app = try launch()
+        if !external { startUpright(app) }
         let field = app.textFields["searchField"]
         XCTAssertTrue(field.waitFor(timeout: 5))
         field.typeText(server.address("/turn") + "\n")
@@ -100,7 +101,7 @@ final class RotationTests: XCTestCase {
         XCTAssertTrue(field.waitFor(timeout: 5))
         field.typeText(server.address("/turn") + "\n")
         XCTAssertTrue(app.webViews.staticTexts["Turn"].waitFor(timeout: 10))
-        defer { XCUIDevice.shared.orientation = .portrait }
+        defer { XCUIDevice.shared.orientation = .ofTheRow }
         for (orientation, name) in [(UIDeviceOrientation.landscapeLeft, "left"), (.landscapeRight, "right")] {
             XCUIDevice.shared.orientation = orientation
             // The turn's animation and the page's relayout; the page reports its rest only after.

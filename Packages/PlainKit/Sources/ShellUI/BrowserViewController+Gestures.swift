@@ -16,6 +16,7 @@ extension BrowserViewController {
     func installGestures() {
         let delegate = PinchToSummarize(browser: self)
         let pinch = UIPinchGestureRecognizer(target: delegate, action: #selector(PinchToSummarize.pinched(_:)))
+        pinch.name = "pinch to summarize"
         pinch.delegate = delegate
         // It only watches: WebKit's own pinch zoom gets every touch, as before.
         pinch.cancelsTouchesInView = false
@@ -113,7 +114,7 @@ extension BrowserViewController {
         let count = rules.state.closableInList
         let action = UIAction(
             title: CloseAllWording.title(count: count, isPrivate: isPrivate),
-            image: UIImage(systemName: isPrivate ? "hand.raised.slash" : "xmark.square"), attributes: .destructive
+            image: UIImage(symbol: isPrivate ? Glyph.leavePrivate.rawValue : "xmark.square"), attributes: .destructive
         ) { [weak self] _ in
             self?.confirmCloseAllTabs(count: count)
         }
@@ -181,7 +182,7 @@ extension BrowserViewController {
             offerReopen(batch, message: String(localized: "Tabs closed"))
         } else {
             // An earlier offer must not read as this close's undo.
-            tabsUI.toast.hide(animated: true)
+            tabsUI.toast.hideOffer()
         }
         updateButtons()
     }
@@ -215,26 +216,27 @@ extension BrowserViewController {
     /// overview, past the last tab for New Tab), with the same rules as the gestures.
     private func updatePillAccessibilityActions() {
         let rules = self.rules
-        var names: [String] = []
+        var actions: [PillAction] = []
         if rules.acceptsBarGestures, rules.barSwipeSwitchesTabs {
-            if rules.menuPreviousTab.isEnabled { names.append("Previous Tab") }
-            if rules.menuNextTab.isEnabled { names.append("Next Tab") }
-            if rules.offersNewTabCard { names.append("New Tab") }
+            if rules.menuPreviousTab.isEnabled { actions.append(.previousTab) }
+            if rules.menuNextTab.isEnabled { actions.append(.nextTab) }
+            if rules.offersNewTabCard { actions.append(.newTab) }
         }
-        if rules.menuShowAllTabs { names.append("Show All Tabs") }
+        if rules.menuShowAllTabs { actions.append(.showAllTabs) }
+        let names = actions.map(\.name)
         guard names != (pill.accessibilityCustomActions ?? []).map(\.name) else { return }
-        pill.accessibilityCustomActions = names.map { name in
-            UIAccessibilityCustomAction(name: name) { [weak self] _ in
+        pill.accessibilityCustomActions = actions.map { action in
+            UIAccessibilityCustomAction(name: action.name) { [weak self] _ in
                 guard let self else { return false }
-                switch name {
-                case "Previous Tab":
+                switch action {
+                case .previousTab:
                     Signposts.signposter.emitEvent(Signposts.pillAccessibilitySwitch, "previous")
                     tabsUI.swipe.switchTab(side: -1)
-                case "Next Tab":
+                case .nextTab:
                     Signposts.signposter.emitEvent(Signposts.pillAccessibilitySwitch, "next")
                     tabsUI.swipe.switchTab(side: 1)
-                case "New Tab": openNewTab(private: showsPrivateMode)
-                default: presentGallery(source: "accessibility")
+                case .newTab: openNewTab(private: showsPrivateMode)
+                case .showAllTabs: presentGallery(source: "accessibility")
                 }
                 return true
             }
@@ -308,3 +310,23 @@ final class PinchToSummarize: NSObject, UIGestureRecognizerDelegate {
     }
 }
 #endif
+
+/// The pill's VoiceOver actions. Their names are looked up once: the list is compared at every
+/// refresh of the bar.
+private enum PillAction {
+    case previousTab, nextTab, newTab, showAllTabs
+
+    var name: String {
+        switch self {
+        case .previousTab: Self.previousName
+        case .nextTab: Self.nextName
+        case .newTab: Self.newName
+        case .showAllTabs: Self.showAllName
+        }
+    }
+
+    private static let previousName = String(localized: "Previous Tab")
+    private static let nextName = String(localized: "Next Tab")
+    private static let newName = String(localized: "New Tab")
+    private static let showAllName = String(localized: "Show All Tabs")
+}

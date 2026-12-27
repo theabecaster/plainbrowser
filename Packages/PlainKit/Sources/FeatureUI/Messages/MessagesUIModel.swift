@@ -244,6 +244,10 @@ nonisolated public struct ChatMedia: Identifiable, Hashable, Sendable {
 
     /// The message's id and the item's place in it: stable for the bubble's life.
     public var id: String
+
+    /// `id` for item `index` of `message`, spelled as the engine spells ids (lowercase).
+    public static func id(of message: UUID, index: Int) -> String { "\(message.uuidString.lowercased())/\(index)" }
+
     public var index: Int
     public var kind: Kind
     /// Width over height, known before the picture (from the message), so the bubble never moves.
@@ -308,11 +312,14 @@ nonisolated public struct ChatAttachmentDraft: Identifiable, Hashable, Sendable 
     public var aspect: Double?
     public var durationSeconds: Double?
     public var byteSize: Int64
+    /// Only its place in the tray so far: `file` is not there yet.
+    public var isReading: Bool
 
     public init(
         id: UUID = UUID(), kind: Kind, file: URL, name: String, typeIdentifier: String? = nil, thumb: Data? = nil, aspect: Double? = nil,
-        durationSeconds: Double? = nil, byteSize: Int64 = 0
+        durationSeconds: Double? = nil, byteSize: Int64 = 0, isReading: Bool = false
     ) {
+        self.isReading = isReading
         self.id = id
         self.kind = kind
         self.file = file
@@ -400,6 +407,9 @@ nonisolated public struct ChatMessage: Identifiable, Hashable, Sendable {
     public var media: [ChatMedia] = []
     /// A document (a `file` message; its text is the caption).
     public var file: ChatFile?
+    /// The user's own: every item is on the server, the message itself is not yet. Its bar stands
+    /// near its end from here, whatever this run saw of the upload (a relaunch, a Retry).
+    public var itemsAreUp = false
     /// Whether the edit and unsend windows are still open (the service's rules, already applied).
     public var canEdit: Bool
     public var canUnsend: Bool
@@ -624,12 +634,15 @@ nonisolated public struct ChatKeyChange: Hashable, Sendable {
     /// The quiet notice's second line in place of the usual reason, with no Check Code: a key
     /// no code can settle (Plain Team's, when it is not the one the app ships).
     public var reason: String?
+    /// Which change waits, for Accept: a later one is another change, and asks again.
+    public var changeID: String?
 
-    public init(isPending: Bool, isDevicesOnly: Bool = false, isQuiet: Bool = false, reason: String? = nil) {
+    public init(isPending: Bool, isDevicesOnly: Bool = false, isQuiet: Bool = false, reason: String? = nil, changeID: String? = nil) {
         self.isPending = isPending
         self.isDevicesOnly = isDevicesOnly
         self.isQuiet = isQuiet
         self.reason = reason
+        self.changeID = changeID
     }
 }
 
@@ -757,8 +770,9 @@ public protocol MessagesUIModel: ChatGalleryModel {
     /// no account (a banned account still removes its name, design §1.4).
     var removalAccount: UUID { get }
 
-    /// A conversation came on screen or left it: while it shows, what arrives is read at once.
-    func setVisible(_ visible: Bool, conversation: UUID)
+    /// A conversation came on screen `screen` or left it: it is read each time it comes, and while
+    /// it shows, what arrives is read at once.
+    func setVisible(_ visible: Bool, conversation: UUID, screen: UUID)
     /// Older messages exist that `messages(in:)` does not hold yet.
     func hasEarlier(in conversation: UUID) -> Bool
     /// Reads one more page of older messages; returns when they are in `messages(in:)`.
@@ -1061,3 +1075,10 @@ public extension MessagesUIModel {
 
     func setDraft(_ text: String, in conversation: UUID) { setDraft(text, mentions: [], in: conversation) }
 }
+
+#if DEBUG
+extension MessagesUIModel {
+    /// Tests with one screen a chat.
+    public func setVisible(_ visible: Bool, conversation: UUID) { setVisible(visible, conversation: conversation, screen: conversation) }
+}
+#endif

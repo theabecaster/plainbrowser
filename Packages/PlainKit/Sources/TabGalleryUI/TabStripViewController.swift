@@ -15,7 +15,7 @@ import UIKit
 /// (docs/research/new-tab.md). Tap a tab to show it, long press for Open in Other Pane and Close
 /// Tab, drag to reorder. It shows one mode's tabs, the regular ones or the private ones, never
 /// both: the tab switcher's Private | Tabs moves between them (docs/research/private-mode-edges.md,
-/// revision 2: no switch on the row), and while private the band behind it is Night. It tucks
+/// revision 2: no switch on the row), and while private the band behind it is Coal. It tucks
 /// under the band with the bar; the host moves it.
 /// Two tabs side by side are one entry, as wide as two tabs (`SplitStripCell`,
 /// docs/research/split-tab-entry.md): it stays while another tab is on screen, a tap brings the
@@ -57,7 +57,10 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
     /// Holds the tabs and fades the edge a scrolled tab leaves under, so a cut-off tab reads as
     /// "more this way" rather than a broken fragment.
     private let fade = UIView()
-    private let fadeMask = CAGradientLayer()
+    /// A view, so a width change that moves (the side pane opening) moves the mask with the row; a
+    /// bare layer's frame was at its end in the first frame and cut the tabs there (2026-12-22).
+    private let fadeMaskView = StripMaskView()
+    private var fadeMask: CAGradientLayer { fadeMaskView.gradient }
     private var fadedEdges: (leading: Bool, trailing: Bool) = (false, false) {
         didSet { showReloadCounts() }
     }
@@ -99,6 +102,9 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
     private(set) var reloadApplies = 0 {
         didSet { showReloadCounts() }
     }
+    /// How many reloads swapped the whole list for the other mode's in a crossfade (tests: a close
+    /// that keeps the window's mode never does).
+    private(set) var modeSwaps = 0
     /// Unit tests only: called after an applied reload finishes.
     var onReloadCompletedForTests: (() -> Void)?
     #if DEBUG
@@ -153,11 +159,11 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
     private var closeMotion: CloseMotion?
     private var nextCloseMotionID: UInt64 = 0
 
-    /// The row's look follows the window's mode: the band behind it is Night while private
+    /// The row's look follows the window's mode: the band behind it is Coal while private
     /// (`TopBand.setPrivate`), and the tabs resolve their dark colors on it.
     public func setPrivate(_ isPrivate: Bool) {
         loadViewIfNeeded()
-        view.overrideUserInterfaceStyle = isPrivate ? .dark : .unspecified
+        view.setPrivateLook(isPrivate)
     }
 
     public init(dataSource: any SideTabsDataSource) {
@@ -238,7 +244,7 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         fadeMask.endPoint = CGPoint(x: 1, y: 0.5)
         // Solid until the first layout says which edges fade: a gradient with no colors hides all.
         fadeMask.colors = [UIColor.black.cgColor, UIColor.black.cgColor]
-        fade.layer.mask = fadeMask
+        fade.mask = fadeMaskView
         view.addSubview(fade)
         fade.addSubview(collectionView)
         for label in [moreLeading, moreTrailing] {
@@ -255,7 +261,8 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
             view.addSubview(label)
         }
         applyCountFont()
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (strip: TabStripViewController, _) in strip.applyCountFont() }
+        // The view's own: private's look is set on it, not on the controller (`setPrivate`).
+        view.registerForTraitChanges([UITraitUserInterfaceStyle.self, PrivateLook.self]) { [weak self] (_: UIView, _) in self?.applyCountFont() }
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (strip: TabStripViewController, previous) in
             strip.applyCountFont()
             // The first text size the strip learns (it joined a window) is no change: the tabs
@@ -332,11 +339,8 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         updateItemWidth()
         collectionView.layoutIfNeeded()
         updateSnapInset()
-        if fadeMask.frame != fade.bounds {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            fadeMask.frame = fade.bounds
-            CATransaction.commit()
+        if fadeMaskView.frame != fade.bounds {
+            fadeMaskView.frame = fade.bounds
             updateFade(force: true)
         } else {
             // The tabs' width may have changed (a tab opened or closed).
@@ -524,7 +528,7 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         let size = StripLook.font(.caption2, compatibleWith: traitCollection).pointSize
         for label in [moreLeading, moreTrailing] {
             label.font = UIFont.monospacedDigitSystemFont(ofSize: size, weight: .semibold)
-            label.layer.borderColor = Palette.tabPlateEdge.resolvedColor(with: traitCollection).cgColor
+            label.layer.borderColor = Palette.tabPlateEdge.resolvedColor(with: view.traitCollection).cgColor
         }
     }
 
@@ -814,6 +818,7 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         }
         if modeChanged, view.window != nil {
             // The tabs of the mode left go in one quick fade, the new ones come in with it.
+            modeSwaps += 1
             Motion.crossfadeMode(fade, changes: apply)
         } else if crossfadeStructural {
             // Reduce Motion: a 0.2 s cross-dissolve with no movement; the diff applies at once
@@ -1004,12 +1009,12 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
             }
             var top: [UIMenuElement] = []
             if dataSource.canOpenInOtherPane, id != focusedTabID || otherID != nil {
-                top.append(UIAction(title: "Open in Other Pane", image: UIImage(systemName: "rectangle.split.2x1")) { [weak self] _ in
+                top.append(UIAction(title: String(localized: "Open in Other Pane"), image: UIImage(systemName: "rectangle.split.2x1")) { [weak self] _ in
                     self?.dataSource.openInOtherPane(id)
                     self?.reloadTabs()
                 })
             }
-            let close = UIAction(title: "Close Tab", image: UIImage(systemName: "xmark"), attributes: .destructive) { [weak self] _ in
+            let close = UIAction(title: String(localized: "Close Tab"), image: UIImage(systemName: "xmark"), attributes: .destructive) { [weak self] _ in
                 self?.close(id)
             }
             return UIMenu(children: top + [UIMenu(options: .displayInline, children: [close] + [others].compactMap { $0 })])
@@ -1128,6 +1133,12 @@ private final class StripView: UIView {
     }
 }
 
+/// The row's mask: solid, clear at an edge the tabs continue past (`updateFade`).
+final class StripMaskView: UIView {
+    override class var layerClass: AnyClass { CAGradientLayer.self }
+    var gradient: CAGradientLayer { layer as! CAGradientLayer }
+}
+
 /// The row's flow layout: a tab opened grows in from no width at its place, and a tab closed
 /// shrinks to `Motion.closeScale` and fades behind its neighbours (`zIndex = -1`) at its frame
 /// while they slide over its place on `Motion.contentSpring` (docs/ui-motion.md §3). Under Reduce
@@ -1243,7 +1254,7 @@ enum StripLook {
     /// The lifted plate's fill: Paper's solid card (`FixedChoices.tabStripPlateSolid`), or the
     /// veil the sidebar's rows use.
     static func plateFill(private isPrivate: Bool) -> UIColor {
-        FixedChoices.tabStripPlateSolid ? Palette.surface : (isPrivate ? Palette.privateTabPlate : Palette.tabPlate)
+        FixedChoices.tabStripPlateSolid ? (isPrivate ? Palette.coalLifted : Palette.surface) : (isPrivate ? Palette.privateTabPlate : Palette.tabPlate)
     }
 
     /// A flat tab's title: one step over the secondary ink (`FixedChoices.tabStripFlatTitleInk`).
@@ -1254,9 +1265,11 @@ enum StripLook {
     }
 
     /// The hairlines that tell flat tabs apart (`FixedChoices.tabListHairlineInk`): the plates'
-    /// edge color (`Palette.tabPlateEdge`: 0A2133 light, FFF6E6 dark) at a stronger opacity.
+    /// edge color (`Palette.tabPlateEdge`: 0A2133 light, FFF6E6 dark, F4F4F4 private) at a
+    /// stronger opacity.
     static let hairline = UIColor { @Sendable traits in
-        traits.userInterfaceStyle == .dark
+        traits[PrivateLook.self] ? UIColor(white: 244 / 255, alpha: FixedChoices.tabListHairlineInk.dark)
+            : traits.userInterfaceStyle == .dark
             ? UIColor(red: 1, green: 246 / 255, blue: 230 / 255, alpha: FixedChoices.tabListHairlineInk.dark)
             : UIColor(red: 10 / 255, green: 33 / 255, blue: 51 / 255, alpha: FixedChoices.tabListHairlineInk.light)
     }
@@ -1361,14 +1374,14 @@ final class TabStripCell: UICollectionViewCell, TabDragHeldCell, StripDividing {
             for: .normal
         )
         closeButton.tintColor = Palette.textSecondary
-        closeButton.accessibilityLabel = "Close Tab"
+        closeButton.accessibilityLabel = TabCellWords.closeTab
         closeButton.addAction(UIAction { [weak self] _ in self?.onClose?() }, for: .primaryActionTriggered)
         Pointer.highlight(closeButton, .circle)
         contentView.addSubview(closeButton)
         Pointer.highlight(self, .rounded(Radius.large))
         isAccessibilityElement = true
         accessibilityIdentifier = "stripTab"
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (cell: TabStripCell, _) in cell.resolveBorder() }
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, PrivateLook.self]) { (cell: TabStripCell, _) in cell.resolveBorder() }
     }
 
     @available(*, unavailable)
@@ -1411,15 +1424,20 @@ final class TabStripCell: UICollectionViewCell, TabDragHeldCell, StripDividing {
             self.applyPlate(focused: isFocused, otherPane: isInOtherPane)
             self.closeButton.alpha = isFocused ? 1 : 0
         }
-        // The card fades from the tab left to the tab chosen; nothing moves.
+        // The card fades from the tab left to the tab chosen; nothing moves. The close button fades
+        // in only: the tab left hides it below, and a hidden layer never ends an animation.
         if sameTab, isFocused != isOnScreen, window != nil {
-            Motion.animate(Motion.quick, changes: changes)
+            Motion.fade([highlight.layer], on: Motion.quickSpring) {
+                Motion.fade([closeButton.layer], on: Motion.quickSpring, animated: isFocused, changes: changes)
+            }
+        } else if !sameTab || isInOtherPane != self.isInOtherPane {
+            Motion.fade([highlight.layer, closeButton.layer], on: Motion.quickSpring, animated: false, changes: changes)
         } else {
             UIView.performWithoutAnimation(changes)
         }
         isOnScreen = isFocused
         self.isInOtherPane = isInOtherPane
-        // On Night a tab not on screen is a step brighter than the secondary ink, so a crowded
+        // On Coal a tab not on screen is a step brighter than the secondary ink, so a crowded
         // private row still scans (design review, round 2).
         titleLabel.textColor = isFocused
             ? Palette.textPrimary : (item.isPrivate ? Palette.privateInactiveTitle : StripLook.flatTitle)
@@ -1427,11 +1445,11 @@ final class TabStripCell: UICollectionViewCell, TabDragHeldCell, StripDividing {
         closeButton.isHidden = !isFocused
         // No hand on each tab: the row lists one mode, the band says which (design review,
         // round 2: the marks cost the titles their room).
-        accessibilityLabel = item.isPrivate ? "Private, \(item.displayTitle)" : item.displayTitle
-        accessibilityValue = isFocused ? "Selected" : (isInOtherPane ? "In other pane" : nil)
+        accessibilityLabel = item.isPrivate ? TabCellWords.privateTab(item.displayTitle) : item.displayTitle
+        accessibilityValue = isFocused ? TabCellWords.selected : (isInOtherPane ? TabCellWords.inOtherPane : nil)
         accessibilityTraits = isFocused ? [.button, .selected] : .button
         accessibilityCustomActions = [
-            UIAccessibilityCustomAction(name: "Close Tab") { [weak self] _ in
+            UIAccessibilityCustomAction(name: TabCellWords.closeTab) { [weak self] _ in
                 self?.onClose?()
                 return true
             },

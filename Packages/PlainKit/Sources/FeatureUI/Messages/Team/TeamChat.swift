@@ -1648,29 +1648,29 @@ nonisolated public struct TeamLatestLine: Hashable, Sendable {
 
 /// The help chat's words (docs/ui-reference.md: every string earns its place).
 nonisolated public enum TeamWording {
-    public static let automaticAnswers = "Automatic answers"
-    public static let answersWithAI = "Answers with AI"
+    public static let automaticAnswers = String(localized: "Automatic answers")
+    public static let answersWithAI = String(localized: "Answers with AI")
     /// Under each run of automatic answers made on the phone.
-    public static let automatic = "Automatic"
+    public static let automatic = String(localized: "Automatic")
     /// Under each run of answers the AI wrote (owner, 2026-12-10).
-    public static let ai = "AI"
-    public static let composerPlaceholder = "Ask about Plain…"
+    public static let ai = String(localized: "AI")
+    public static let composerPlaceholder = String(localized: "Ask about Plain…")
     /// The report card's button and title: the team, never a person's name (owner, 2026-12-17).
-    public static let sendToTeam = "Send to the Team"
-    public static let edit = "Edit"
-    public static let sending = "Sending…"
-    public static let sent = "Sent"
-    public static let open = "Open"
-    public static let reportTitle = "Send to the Team"
+    public static let sendToTeam = String(localized: "Send to the Team")
+    public static let edit = String(localized: "Edit")
+    public static let sending = String(localized: "Sending…")
+    public static let sent = String(localized: "Sent")
+    public static let open = String(localized: "Open")
+    public static let reportTitle = String(localized: "Send to the Team")
 
     // Device details on request (docs/research/team-assistant-next.md §2). The ask lines are in
     // Plain Team's casual voice (owner, 2026-12-10); the card under them shows every detail that
     // would go. Plain Team's server holds the same ask lines (tools/plain-friends/assist/device.go,
     // deviceAskLines); its test reads them here.
-    public static let share = "Share"
-    public static let notNow = "Not Now"
-    public static let shared = "Shared"
-    public static let notShared = "Not shared"
+    public static let share = String(localized: "Share")
+    public static let notNow = String(localized: "Not Now")
+    public static let shared = String(localized: "Shared")
+    public static let notShared = String(localized: "Not shared")
 
     /// The ask's fixed line for its reason, in the question's language (English or Spanish).
     public static func deviceAsk(_ reason: TeamDeviceReason, lang: String) -> String {
@@ -1713,6 +1713,6 @@ nonisolated public enum TeamWording {
 
     /// Plain Team's AI answers' own label while Plain Team's key is not the shipped one: under each
     /// of its messages that would otherwise carry none (and so read as the team's) (lead, 2026-12-16).
-    public static let notVerified = "Not verified"
+    public static let notVerified = String(localized: "Not verified")
 
 }

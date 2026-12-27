@@ -10,6 +10,10 @@ import WebEngine
 @MainActor
 protocol GalleryHost: AnyObject {
     func galleryOpenTab(_ id: TabID)
+    /// Private is locked: the system asks, and `act` runs after a yes (`unlocksFirst`). False: it is open.
+    func unlocksFirst(then act: @escaping @MainActor () -> Void) -> Bool
+    /// Private's ink over the switcher, `change` under it; false where none pours.
+    func galleryPours(toPrivate: Bool, _ change: () -> Void) -> Bool
     func galleryCloseTab(_ id: TabID)
     /// A split card's ×, swipe or Close Split: both tabs as one close.
     func galleryCloseSplit(_ id: UUID)
@@ -22,7 +26,7 @@ protocol GalleryHost: AnyObject {
     func galleryReopen(batch: UUID?) -> TabID?
     var galleryLastClosedBatch: UUID? { get }
     /// An empty tab's card picture: its mode's resting start screen.
-    func startPicture(for id: TabID) -> UIImage?
+    func startPictureOnceDrawn(for id: TabID) async -> UIImage?
     /// The revision of that picture, which moves when the look it shows changes.
     func startPictureRevision(for id: TabID) -> Int
     /// Presents `profile`'s archive (the list the gallery shows).
@@ -133,7 +137,7 @@ final class GalleryTabs: TabGalleryDataSource {
 
     func thumbnail(for id: UUID) async -> UIImage? {
         // An empty tab: its mode's resting start screen, the same one its card grows from.
-        if engineTabs.isEmpty(id) { return host?.startPicture(for: id) }
+        if engineTabs.isEmpty(id) { return await host?.startPictureOnceDrawn(for: id) }
         return await engineTabs.pool.thumbnails.thumbnail(for: id)
     }
 
@@ -235,6 +239,10 @@ final class GalleryTabs: TabGalleryDataSource {
         onListModeChange?()
     }
 
+    func unlocksFirst(then act: @escaping @MainActor () -> Void) -> Bool { host?.unlocksFirst(then: act) ?? false }
+
+    func pourList(toPrivate: Bool, _ change: () -> Void) -> Bool { host?.galleryPours(toPrivate: toPrivate, change) ?? false }
+
     /// The list turned private or regular.
     var onListModeChange: (() -> Void)?
 
@@ -309,6 +317,15 @@ final class GalleryTabs: TabGalleryDataSource {
 
     func returnToPage() {
         host?.galleryReturnToPage()
+    }
+
+    /// The other mode's list goes to its own tab, never to the page of the mode on screen.
+    var emptySpaceExit: GalleryEmptySpaceExit {
+        guard let host, isShowingPrivateTabs != host.showsPrivateMode else { return .screen }
+        let list = engineTabs.entries(private: isShowingPrivateTabs, profile: shownProfile)
+        guard let last = list.max(by: { $0.lastActiveAt < $1.lastActiveAt })?.id else { return .nothing }
+        // A split left the screen as one: it comes back with the half that had the focus.
+        return .tab(engineTabs.split(of: last).map { $0.tabs[$0.focused] } ?? last)
     }
 }
 #endif

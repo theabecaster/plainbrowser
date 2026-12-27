@@ -20,32 +20,30 @@ public final class Soundtrack {
     /// Off, running with no sound (UI tests), or on.
     public enum Mode: Sendable { case off, silent, on }
 
-    /// Whether sound is coming out, and if not, why. (The ringer does not matter: the session is
+    /// What an intro sounds, feels and shows now. (The ringer does not matter: the session is
     /// `.playback`, mixed with others.)
-    public private(set) var audibility = SoundtrackAudibility.off {
-        didSet { if audibility != oldValue { onAudibilityChange?(audibility) } }
+    public private(set) var sound = IntroSound() {
+        didSet { if sound != oldValue { onSoundChange?(sound) } }
     }
-    /// Runs on every change of `audibility` (the UI tests' log).
-    @ObservationIgnored public var onAudibilityChange: ((SoundtrackAudibility) -> Void)?
-    /// The music glyph's choice, for the music and the haptic music together: every glyph
-    /// (onboarding, update intros, Passport) changes it. On at every launch, never saved (owner,
-    /// 2026-12-05).
-    public private(set) var music = SoundtrackMusic.on
+    /// Runs on every change of `sound` (the UI tests' log).
+    @ObservationIgnored public var onSoundChange: ((IntroSound) -> Void)?
+    /// The player's readings, and the user's choice, which is made here.
+    @ObservationIgnored private(set) var readings = IntroSound.Readings()
 
-    /// Whether the music glyph shows: a run is on screen and the glyph can change what is heard.
-    /// Not while the user's own audio or a page's sound has the run (it stays silent whatever
-    /// the glyph says), nor once the sound is gone for the run (a failed engine, headphones
-    /// pulled). Hidden then, never dimmed.
-    public var canChooseMusic: Bool { Self.canChooseMusic(audibility) }
-
-    nonisolated static func canChooseMusic(_ audibility: SoundtrackAudibility) -> Bool {
-        switch audibility {
-        case .off, .silent(.otherAudio), .silent(.pageAudio), .silent(.failed), .silent(.routeLost): false
-        case .playing, .silent(_): true
-        }
+    /// Whether the opening's taps may play, read now: they come before the first run.
+    var openingTaps: Bool {
+        var now = readings
+        now.readDevice()
+        return IntroSound.decide(now).openingTaps
     }
+
+    /// This launch has music: false only in isolated test runs.
+    public var hasMusic: Bool { mode != .off }
 
     @ObservationIgnored private let mode: Mode
+    @ObservationIgnored private let volume: SystemVolume
+    /// Unit tests, before the first run (`SoundtrackPlayer.standIn`).
+    @ObservationIgnored var standIn: SoundtrackPlayer.StandIn?
     @ObservationIgnored private let hub = SoundtrackEventHub()
     @ObservationIgnored private var messages: AsyncStream<SoundtrackPlayer.Message>.Continuation?
     @ObservationIgnored private var nextRun = 0
@@ -54,8 +52,9 @@ public final class Soundtrack {
     /// - Parameter mode: nil reads it from the launch: off when `FixedChoices.soundtrackEnabled`
     ///   is false and in isolated test runs, unless `-PlainSoundtrack silent` asks for the whole
     ///   engine with its output at zero (the test Macs stay quiet).
-    public init(mode: Mode? = nil, defaults: UserDefaults = TestIsolation.defaults) {
+    public init(mode: Mode? = nil, volume: SystemVolume = .shared, defaults: UserDefaults = TestIsolation.defaults) {
         self.mode = mode ?? Self.launchMode(arguments: ProcessInfo.processInfo.arguments)
+        self.volume = volume
         Self.forgetSavedChoices(in: defaults)
     }
 
@@ -67,21 +66,29 @@ public final class Soundtrack {
         for key in retiredKeys where defaults.object(forKey: key) != nil { defaults.removeObject(forKey: key) }
     }
 
-    // MARK: The glyph
+    // MARK: The button
 
-    /// The glyph's tap: On to Off, Off to On.
+    /// The music button's tap: Off to On, and any other face to Off. The button follows at once; a
+    /// run on screen fades its sound and the haptic music out or in with it (or starts from bar 1
+    /// where it had no sound). Held for the app's session only.
     public func toggleMusic() {
-        setMusic(music.toggled)
+        let choice: SoundtrackMusic = IntroSound.decide(readings).button == .off || readings.isOff ? .on : .off
+        readings.choice = choice
+        readings.unplugged = false
+        sound = IntroSound.decide(readings)
+        Signposts.signposter.emitEvent(Signposts.introMusicToggle, "\(choice.rawValue, privacy: .public)")
+        send(.event(.music(choice)))
     }
 
-    /// A run on screen follows at once: Off fades the sound out (and the haptic music with it)
-    /// and On fades it in (or starts it from bar 1 when the run had no sound), the clock running
-    /// on. Held for the app's session only.
-    public func setMusic(_ music: SoundtrackMusic) {
-        guard music != self.music else { return }
-        self.music = music
-        Signposts.signposter.emitEvent(Signposts.introMusicToggle, "\(music.rawValue, privacy: .public)")
-        sendIfRunning(.event(.music(music)))
+    /// The player's news. The choice is this side's: a tap may be on its way to the player.
+    private func received(_ new: IntroSound.Readings) {
+        let choice = readings.choice
+        readings = new
+        if new.choice != choice {
+            readings.choice = choice
+            readings.unplugged = false
+        }
+        sound = IntroSound.decide(readings)
     }
 
     public nonisolated static func launchMode(arguments: [String]) -> Mode {
@@ -107,29 +114,19 @@ public final class Soundtrack {
     }
 
     /// Starts a run of music on `cue`. Keep the run and end it from the exit the user takes.
-    /// - Parameter pageAudioPlaying: a page is playing sound (it owns the audio session): the
-    ///   run stays silent and touches nothing.
-    public func begin(_ cue: SoundtrackCue, pageAudioPlaying: Bool = false) -> SoundtrackRun {
+    public func begin(_ cue: SoundtrackCue) -> SoundtrackRun {
         nextRun += 1
         let run = SoundtrackRun(id: nextRun, messages: mode == .off ? nil : continuation())
         guard mode != .off else { return run }
         sendConditions()
-        // Listen to Page reading aloud owns the session as a playing page does: the run stays
-        // silent and never sets its own category over the voice's.
-        send(.begin(run: run.id, cue: cue, pageAudio: pageAudioPlaying || PageAudio.isSpeaking))
+        send(.begin(run: run.id, cue: cue))
         return run
-    }
-
-    /// A tab in any window started to play sound: the session is the page's now. The run goes
-    /// silent and changes nothing from here on. (The web engine's `PageAudio.began` calls it.)
-    public func pageAudioBegan() {
-        sendIfRunning(.event(.pageAudioBegan))
     }
 
     /// Whatever is sounding goes at once, a ringing end included: a link (or another command)
     /// arrived and its page is the change. Does nothing when no music was ever started.
     public func cut() {
-        sendIfRunning(.event(.cutAll))
+        messages?.yield(.event(.cutAll))
     }
 
     isolated deinit {
@@ -150,28 +147,25 @@ public final class Soundtrack {
         continuation().yield(message)
     }
 
-    /// Only to a player that exists: these never make one.
-    private func sendIfRunning(_ message: SoundtrackPlayer.Message) {
-        messages?.yield(message)
-    }
-
     /// The player and its message stream, made on first use.
     private func continuation() -> AsyncStream<SoundtrackPlayer.Message>.Continuation {
         if let messages { return messages }
         let (stream, continuation) = AsyncStream.makeStream(of: SoundtrackPlayer.Message.self)
         messages = continuation
-        let player = SoundtrackPlayer(silent: mode == .silent, hub: hub, inbox: continuation) { [weak self] audibility in
-            Task { @MainActor in self?.audibility = audibility }
+        let player = SoundtrackPlayer(silent: mode == .silent, standIn: standIn, hub: hub, inbox: continuation) { [weak self] readings in
+            Task { @MainActor in self?.received(readings) }
         }
         Task.detached { await player.run(stream) }
         observeApp()
+        volume.onChange = { [weak self] volume in self?.send(.event(.volume(silent: volume.isSilent))) }
+        if volume.level != nil { continuation.yield(.event(.volume(silent: volume.isSilent))) }
+        volume.start()
         return continuation
     }
 
     // MARK: What the app is doing
 
     private func sendConditions() {
-        send(.event(.music(music)))
         #if canImport(UIKit)
         send(.voiceOver(UIAccessibility.isVoiceOverRunning))
         let state = UIApplication.shared.applicationState
@@ -191,8 +185,7 @@ public final class Soundtrack {
         observe(UIApplication.willResignActiveNotification) { [.event(.active(false))] }
         observe(UIApplication.didEnterBackgroundNotification) { [.event(.foreground(false))] }
         // Their audio may have started or stopped while Plain was away.
-        observe(UIApplication.willEnterForegroundNotification) { [.recheckOtherAudio, .event(.foreground(true))] }
-        observe(PageAudio.began) { [.event(.pageAudioBegan)] }
+        observe(UIApplication.willEnterForegroundNotification) { [.look, .event(.foreground(true))] }
         observe(UIAccessibility.voiceOverStatusDidChangeNotification) { [.voiceOver(UIAccessibility.isVoiceOverRunning)] }
         #endif
     }

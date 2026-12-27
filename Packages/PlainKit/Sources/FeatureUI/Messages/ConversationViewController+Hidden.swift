@@ -86,7 +86,8 @@ extension ConversationViewController {
         let closing = openedHidden.intersection(revoked)
         if !closing.isEmpty {
             if let viewer = presentedViewController as? MediaViewerController {
-                viewer.closeNow()
+                // A picked one over the chat is not of those messages.
+                if !viewer.showsPicked { viewer.closeNow() }
             } else if presentedViewController is QLPreviewController {
                 dismiss(animated: false)
             }
@@ -100,6 +101,8 @@ extension ConversationViewController {
         }
         // The rows themselves cover now, on screen or not, so a cell filled in before the new
         // layout comes (a scroll) shows the cover too; a reply quoting one reads "Hidden message".
+        // No picture of a row on its way out shows what is covered now.
+        dropLeavingRows()
         var changed: [Int] = []
         for index in rows.indices {
             guard case .bubble(_, let bubble) = rows[index].row else { continue }
@@ -529,7 +532,11 @@ extension ConversationViewController {
         sceneObservers = [
             observe(UIScene.willDeactivateNotification) { $0.raiseSwitcherCover() },
             observe(UIScene.didActivateNotification) { $0.lowerSwitcherCover() },
-            observe(UIScene.didEnterBackgroundNotification) { $0.endHiddenVisit("background") },
+            observe(UIScene.didEnterBackgroundNotification) {
+                // Under Hide Media a picked one closes too, as a shown one does.
+                if $0.hidesMedia, $0.viewsPicked { ($0.presentedViewController as? MediaViewerController)?.closeNow() }
+                $0.endHiddenVisit("background")
+            },
         ]
     }
 
@@ -538,7 +545,7 @@ extension ConversationViewController {
     /// switcher's picture.
     func raiseSwitcherCover() {
         guard FixedChoices.messagesHiddenCoverInSwitcher, switcherCover == nil, isShowing,
-              hiddenVisit.mayShow || hiddenVisit.showsAny, let window = view.window else { return }
+              hiddenVisit.mayShow || hiddenVisit.showsAny || (hidesMedia && viewsPicked), let window = view.window else { return }
         // Over the whole window, above anything presented (the viewer, Quick Look, a share sheet,
         // a post): the switcher's picture shows none of it.
         let cover = UIView(frame: window.bounds)

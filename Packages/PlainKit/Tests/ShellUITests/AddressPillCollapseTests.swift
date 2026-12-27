@@ -1,6 +1,6 @@
 #if canImport(UIKit)
 import BrowserCore
-import DesignSystem
+@testable import DesignSystem
 @testable import ShellUI
 import Testing
 import UIKit
@@ -305,6 +305,10 @@ struct AddressPillCollapseTests {
             let reveals = content.subviews.compactMap { $0 as? HostReveal }
             for reveal in reveals { reveal.compositedForTest = true }
             defer { for reveal in reveals { reveal.compositedForTest = false } }
+            // Private's lift and edge line are the glass's, not the text's: their light is no ink.
+            let edges = content.subviews.filter { $0 is GlassEdge && !$0.isHidden }
+            for edge in edges { edge.isHidden = true }
+            defer { for edge in edges { edge.isHidden = false } }
             let format = UIGraphicsImageRendererFormat()
             format.scale = scale
             let image = UIGraphicsImageRenderer(bounds: content.bounds, format: format).image { context in
@@ -1543,10 +1547,10 @@ struct AddressPillCollapseTests {
         let url = try #require(URL(string: "http://localhost/"))
         let font = UIFont.preferredFont(forTextStyle: .body)
         for lead: PillLead in [.notSecure, .reader, .translated] {
-            for onNight in [false, true] {
-                let a = try #require(AddressPill.compactLeadText(for: url, lead: lead, font: font, onNight: onNight))
-                let b = try #require(AddressPill.compactLeadText(for: url, lead: lead, font: font, onNight: onNight))
-                #expect(a.isEqual(to: b), "two \(lead) texts of one host differ (night: \(onNight))")
+            for onCoal in [false, true] {
+                let a = try #require(AddressPill.compactLeadText(for: url, lead: lead, font: font, onCoal: onCoal))
+                let b = try #require(AddressPill.compactLeadText(for: url, lead: lead, font: font, onCoal: onCoal))
+                #expect(a.isEqual(to: b), "two \(lead) texts of one host differ (night: \(onCoal))")
             }
         }
     }

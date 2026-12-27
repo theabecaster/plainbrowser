@@ -609,6 +609,21 @@ public final class PassportHost {
                 )]
             }
         }
+        // Sites, scripted: one site, or four in their different states.
+        if name.hasPrefix("sites") {
+            let one = SiteClaimFixtures.claim(.active, host: "nytimes.com")
+            let claims = SiteClaimFixtures.claims(name == "sites-one" ? [one] : [
+                one, SiteClaimFixtures.claim(.pending, host: "abuela-recipes.example"), SiteClaimFixtures.claim(.missing, host: "theverge.com"),
+                SiteClaimFixtures.claim(.ended, host: "old-recipes.example"),
+            ])
+            entries = {
+                let entry = MessagesSafety.sitesEntry(claims: claims)
+                return [PassportEntry(
+                    id: entry.id, title: entry.title, systemImage: entry.systemImage, value: entry.value, isShown: entry.isShown,
+                    makeViewController: entry.makeViewController
+                )]
+            }
+        }
         // As a Release build shows it: no test sign-in.
         service.allowsDevelopmentSignIn = false
         install(service: service, authorizer: PassportFixtureAuthorizer(), presenter: presenter)

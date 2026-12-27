@@ -28,6 +28,8 @@ final class GestureUIState {
     var pageBeforeUndo: UUID??
     /// A tab switch's key hand-off waits for its turn (`passKeysOn`).
     var keyHandOffPending = false
+    /// A claim of the keys waits for an open menu to go (`claimKeyFocusIfFree`).
+    var keyClaimWaitsForMenu = false
     /// The page that held the keys when that switch took it off screen.
     weak var keyHandOffFrom: UIView?
 }
@@ -140,6 +142,10 @@ extension BrowserViewController {
             default: return false
             }
         }
+        // Escape brings the bars back; without them it is the page's.
+        if shortcut == .dismiss, framelessUI.isOn { return true }
+        // Rarely one to redo: the rules are not read for it.
+        if shortcut == .redoTabChange, !gestureUI.closeUndo.canRedo { return false }
         let rules = currentRules()
         switch shortcut {
         case .undoCloseTab:
@@ -148,6 +154,9 @@ extension BrowserViewController {
             guard rules.allows(shortcut), gestureUI.closeUndo.canUndo else { return false }
             let focused = KeyFocusProbe.current()?.undoManager
             return focused == nil || focused === gestureUI.closeUndo || focused?.canUndo != true
+        case .redoTabChange:
+            guard rules.allows(shortcut) else { return false }
+            return TabUndoOffer.redoes(own: gestureUI.closeUndo, focused: KeyFocusProbe.current()?.undoManager)
         case .findNext, .findPrevious:
             // The find bar's matches, or the side pane's Find list beside the page.
             return rules.allows(shortcut) || (isSidePaneShown && sidePaneUI.controller?.findHasMatches == true)
@@ -170,10 +179,14 @@ extension BrowserViewController {
 
     /// Does what the control the shortcut stands for does, through the same path.
     func perform(_ shortcut: KeyShortcut) {
-        // ⌘Z gives way only if its undo brings a page (`browserUndoDidAct`).
+        if shortcut == .newPrivateTab, unlocksFirst(then: { [weak self] in
+            Haptic.withoutFeedback { self?.perform(shortcut) }
+        }) { return }
+        // ⌘Z and ⇧⌘Z give way only if they bring a page (`browserUndoDidAct`).
         // Show All Tabs opens the switcher over Messages and comes back to it, as Tabs does
         // (design lead, 2026-12-18); under the switcher a tab it opens gives the page its room.
-        if messagesOwnsTheKeys, !isShowingGallery, shortcut.asksForAPage, shortcut != .undoCloseTab, shortcut != .showAllTabs {
+        if messagesOwnsTheKeys, !isShowingGallery, shortcut.asksForAPage, shortcut != .undoCloseTab,
+           shortcut != .redoTabChange, shortcut != .showAllTabs {
             givePageItsRoom(for: .outside, cause: .user)
         }
         switch shortcut {
@@ -189,6 +202,8 @@ extension BrowserViewController {
             }
         case .undoCloseTab:
             gestureUI.closeUndo.undo()
+        case .redoTabChange:
+            gestureUI.closeUndo.redo()
         case .closeTab:
             guard let tab = currentTab else { return }
             closeTab(tab, offer: .toast)
@@ -212,6 +227,7 @@ extension BrowserViewController {
         case .stop:
             currentTab?.stopLoading()
         case .back:
+            framelessKeyPressed()
             goBack()
         case .forward:
             goForward()
@@ -247,7 +263,10 @@ extension BrowserViewController {
         case .showAllTabs:
             if isShowingGallery { tabsButtonTapped() } else { presentGallery(source: "key") }
         case .reader:
-            isShowingReader ? closeReader(animated: true) : openReader()
+            guard isShowingReader else { return openReader() }
+            framelessKeyPressed()
+            readerClosedByHand()
+            closeReader(animated: true)
         case .zoomIn:
             currentTab?.zoomIn()
         case .zoomOut:
@@ -257,6 +276,8 @@ extension BrowserViewController {
         case .history:
             showHistory(cause: .user)
         case .dismiss:
+            // Escape closes what is open first.
+            if framelessUI.isOn { return isFinding ? closeFind() : endFrameless(.escape) }
             // The open search sheet's Escape is its own (`searchKeyCommands`); here the overview.
             if isShowingGallery { tabsButtonTapped() }
             if isHidingItems { endHidingItems(keep: false) }
@@ -279,17 +300,63 @@ extension BrowserViewController {
     /// post); the browser keeps them then.
     func claimKeyFocusIfFree() {
         DispatchQueue.main.async { [weak self] in
+            // The find bar's field is in a window of the system's: its keys look free.
             guard let self, view.window?.isKeyWindow == true, presentedViewController == nil,
-                  !isEditingAddress else { return }
+                  !isEditingAddress, !isFinding else { return }
             let holder = KeyFocusProbe.current()
             guard holder == nil || holder === self else { return }
             if Self.hardwareKeyboardAttached(), pageIsInSight, let tab = currentTab, !session.tabs.isEmpty(tab.id),
                let page = engineUI.reader.webView ?? session.pool.webView(for: tab), page.window != nil,
                page.becomeFirstResponder() {
+                // UI tests read it: a page got the keys by a claim (GestureTests).
+                TestIsolation.note("keysClaimedByPage")
+                #if DEBUG
+                KeyHandoff.lastBrowser = self
+                #endif
                 return
             }
-            becomeFirstResponder()
+            // A menu still up (a sidebar row's, as its tab is dropped to make a split) lets neither
+            // take the keys, and once it goes nothing holds them: asked again then.
+            if !becomeFirstResponder(), MenuPresence.isOpen, !gestureUI.keyClaimWaitsForMenu {
+                gestureUI.keyClaimWaitsForMenu = true
+                Task { [weak self] in
+                    await MenuPresence.untilClosed()
+                    self?.gestureUI.keyClaimWaitsForMenu = false
+                    self?.claimKeyFocusIfFree()
+                }
+            }
         }
+    }
+
+    /// A hardware keyboard connected while a page was already open: the page takes the keys the
+    /// browser held for want of one, by the same claim and its same limits.
+    func claimKeysWhenAKeyboardConnects() {
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(hardwareKeyboardConnected), name: .GCKeyboardDidConnect, object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(hardwareKeyboardDisconnected), name: .GCKeyboardDidDisconnect, object: nil
+        )
+        #if DEBUG
+        KeyboardStandIn.connectsWhenAsked()
+        #endif
+    }
+
+    /// GameController promises no thread for its notification.
+    @objc nonisolated private func hardwareKeyboardConnected() {
+        DispatchQueue.main.async { [weak self] in
+            self?.engineUI.find?.keyboardConnected()
+            self?.claimKeyFocusIfFree()
+            // A field with the focus has somebody typing now.
+            self?.checkFrameless()
+            // UI tests read it: the claim above, on the next turn, has run.
+            DispatchQueue.main.async { TestIsolation.note("keyboardConnected") }
+        }
+    }
+
+    /// A field with the focus and no keyboard at all has nobody typing: the page may be alone again.
+    @objc nonisolated private func hardwareKeyboardDisconnected() {
+        DispatchQueue.main.async { [weak self] in self?.checkFrameless() }
     }
 
     /// A tab switch took off screen the page that held the keys, still holding them, hidden
@@ -350,8 +417,18 @@ extension BrowserViewController {
         return holder.isDescendant(of: page)
     }
 
-    /// A hardware keyboard is attached (GameController's, read only here). Tests stand one in.
-    static var hardwareKeyboardAttached: () -> Bool = { GCKeyboard.coalesced != nil }
+    /// A hardware keyboard is attached (GameController's, read only here). UI tests stand one in.
+    static func hardwareKeyboardAttached() -> Bool {
+        #if DEBUG
+        if let standIn = KeyboardStandIn.isAttached {
+            // The test fails without it (GestureTests), rather than take a missing keyboard for a
+            // wrong hand-off.
+            if standIn { TestIsolation.note("hardwareKeyboard") }
+            return standIn
+        }
+        #endif
+        return GCKeyboard.coalesced != nil
+    }
 
     /// Nothing over the focused page: the one test of whether a key may reach it
     /// (`claimKeyFocusIfFree`). Over it can be the switcher, Messages (its surface, Back's zoom
@@ -413,19 +490,25 @@ extension BrowserViewController {
 
     /// A shake while a web view holds the keys: its own undo manager (empty outside a form) is
     /// the one the system asks, so no "Undo Close Tab" would show. The browser offers it then,
-    /// in the system's words.
+    /// in the system's words; after an undone split change, its redo.
     override public func motionEnded(_ motion: UIEvent.EventSubtype, with event: UIEvent?) {
         super.motionEnded(motion, with: event)
         guard motion == .motionShake, UIApplication.shared.applicationSupportsShakeToEdit,
-              gestureUI.closeUndo.canUndo, presentedViewController == nil, !isEditingAddress,
-              !showsPrivateMode else { return }
-        let focused = KeyFocusProbe.current()?.undoManager
-        // The system's own alert already covers the browser's manager, and a form's typing wins.
-        guard let focused, focused !== gestureUI.closeUndo, !focused.canUndo else { return }
-        let alert = UIAlertController(title: gestureUI.closeUndo.undoMenuItemTitle, message: nil, preferredStyle: .alert)
+              presentedViewController == nil, !isEditingAddress, !showsPrivateMode else { return }
+        let own = gestureUI.closeUndo
+        guard let offer = TabUndoOffer.onShake(own: own, focused: KeyFocusProbe.current()?.undoManager) else { return }
+        let undoes = offer == .undo
+        // A split's redo acts on the pages, out of sight under the switcher, as ⇧⌘Z there.
+        guard undoes || !isShowingGallery else { return }
+        let alert = UIAlertController(
+            title: undoes ? own.undoMenuItemTitle : own.redoMenuItemTitle, message: nil, preferredStyle: .alert
+        )
         alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
-        alert.addAction(UIAlertAction(title: String(localized: "Undo"), style: .default) { [weak self] _ in
-            self?.gestureUI.closeUndo.undo()
+        // The system's own word for Redo, in its language.
+        let action = undoes ? String(localized: "Undo") : TabUndoOffer.redoWord
+        alert.addAction(UIAlertAction(title: action, style: .default) { [weak self] _ in
+            guard let own = self?.gestureUI.closeUndo else { return }
+            if undoes { own.undo() } else { own.redo() }
         })
         present(alert, animated: true)
     }
@@ -454,7 +537,7 @@ extension BrowserViewController {
                 // `Haptic.withoutFeedback` and stays silent.
                 return Haptic.nothingThere.play(in: view)
             }
-            tabsUI.toast.hide(animated: true)
+            tabsUI.toast.hideOffer()
             endAddressEditing()
             showPicked(tab)
         }
@@ -490,8 +573,8 @@ private extension KeyShortcut {
     /// The key brings a page or the tabs to the screen (rather than acting on the page there).
     var asksForAPage: Bool {
         switch self {
-        case .newTab, .newPrivateTab, .reopenClosedTab, .undoCloseTab, .openLocation, .nextTab, .previousTab,
-             .selectTab, .showAllTabs:
+        case .newTab, .newPrivateTab, .reopenClosedTab, .undoCloseTab, .redoTabChange, .openLocation, .nextTab,
+             .previousTab, .selectTab, .showAllTabs:
             true
         case .closeTab, .closeOtherTabs, .reload, .stop, .reloadFromOrigin, .back, .forward, .find, .findNext,
              .findPrevious, .addFavorite, .readLater, .reader, .zoomIn, .zoomOut, .actualSize, .history, .dismiss:
@@ -514,9 +597,9 @@ private extension KeyShortcut {
     private struct WeakBrowser { weak var browser: BrowserViewController? }
 
     #if DEBUG
-    /// The window whose switch last passed a page's keys on: isolated test runs say where each key
-    /// goes from there (`noteKeyHolder`).
-    private static weak var lastBrowser: BrowserViewController?
+    /// The window whose switch last passed a page's keys on, or whose page last claimed them: isolated
+    /// test runs say where each key goes from there (`noteKeyHolder`).
+    fileprivate(set) static weak var lastBrowser: BrowserViewController?
     #endif
 
     static func waiting(_ browser: BrowserViewController) {
@@ -557,4 +640,41 @@ private extension KeyShortcut {
     }
     #endif
 }
+
+#if DEBUG
+/// Isolated test runs only: a hardware keyboard that is attached whatever GameController says.
+/// XCTest's own keyboard comes and goes around each typed text, so the app often sees none at the
+/// moment a test needs one. `-PlainTestHardwareKeyboard` attaches it from launch on;
+/// `-PlainTestKeyboardConnects` when the test posts the Darwin notification `connects`, and until
+/// then none is attached.
+@MainActor enum KeyboardStandIn {
+    private static let waits = has("-PlainTestKeyboardConnects")
+    /// Nil without either argument: the real keyboard counts.
+    private(set) static var isAttached: Bool? = has("-PlainTestHardwareKeyboard") ? true : waits ? false : nil
+    private static let connects = "com.theabecaster.plain.test.keyboardConnects"
+
+    private static func has(_ argument: String) -> Bool {
+        TestIsolation.isActive && ProcessInfo.processInfo.arguments.contains(argument)
+    }
+
+    private static var isListening = false
+
+    static func connectsWhenAsked() {
+        guard waits, !isListening else { return }
+        isListening = true
+        CFNotificationCenterAddObserver(
+            CFNotificationCenterGetDarwinNotifyCenter(), nil,
+            { _, _, _, _, _ in
+                Task { @MainActor in
+                    // The next one takes it away again.
+                    let connects = KeyboardStandIn.isAttached != true
+                    KeyboardStandIn.isAttached = connects
+                    NotificationCenter.default.post(name: connects ? .GCKeyboardDidConnect : .GCKeyboardDidDisconnect, object: nil)
+                }
+            },
+            connects as CFString, nil, .deliverImmediately
+        )
+    }
+}
+#endif
 #endif

@@ -143,10 +143,42 @@
 			</array>
 		</dict>
 	</dict>
-	<key>UILaunchScreen</key>
+	<!-- The splash's mark, pressed into plain paper (SplashLaunchImage). A start from a link or a widget
+	     has no splash, so its launch screen has no mark either. -->
+	<key>UILaunchScreens</key>
 	<dict>
-		<key>UIColorName</key>
-		<string>LaunchBackground</string>
+		<key>UIDefaultLaunchScreen</key>
+		<string>mark</string>
+		<key>UILaunchScreenDefinitions</key>
+		<array>
+			<dict>
+				<key>UILaunchScreenIdentifier</key>
+				<string>mark</string>
+				<key>UIColorName</key>
+				<string>LaunchBackground</string>
+				<key>UIImageName</key>
+				<string>LaunchMark</string>
+				<key>UIImageRespectsSafeAreaInsets</key>
+				<false/>
+			</dict>
+			<dict>
+				<key>UILaunchScreenIdentifier</key>
+				<string>paper</string>
+				<key>UIColorName</key>
+				<string>LaunchBackground</string>
+			</dict>
+		</array>
+		<key>UIURLToLaunchScreenAssociations</key>
+		<dict>
+			<key>http</key>
+			<string>paper</string>
+			<key>https</key>
+			<string>paper</string>
+			<key>plainbrowser</key>
+			<string>paper</string>
+			<key>plainbrowser.dev</key>
+			<string>paper</string>
+		</dict>
 	</dict>
 	<!-- Audio, AirPlay and Picture in Picture, as Safari has them: a page's sound goes on with the
 	     screen locked or in another app, a fullscreen video moves to picture in picture when the

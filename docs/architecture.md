@@ -92,16 +92,18 @@ and compile to nothing on macOS.
    built, `LaunchSplash.init` starts two jobs off the main thread: the splash's three pictures
    drawn with Core Graphics (`SplashArt`: the icon's field, the mark, the dawn in its window;
    they depend only on the icon and the screen's scale) and the GPU kit (`SplashKit`: shaders
-   compiled from source, two pipelines, the pictures as textures, the mesh's index buffer). The
-   first frame takes the pictures only if they are drawn by then (it never waits; a launch that
-   outran them has no splash) and shows them as three layers. The dive starts `splashMinimumTime` after the
+   compiled from source, two pipelines for the sheet and three for its fold, the pictures as textures). The
+   first frame takes the pictures only if they are drawn by then (it never waits, but for a moment on
+   the first run; a launch that outran them has no splash) and shows them as three layers. The dive starts `splashMinimumTime` after the
    process started and at least `splashHandoff` after the first frame. If the kit is ready
    `splashRendererLead` before that, `SplashRenderer` draws its still first frame off the main
    thread (the same pixels as the layers), the main thread swaps it in within one transaction,
-   and a render thread clocked by a `CAMetalDisplayLink` draws the dive: one sheet (a ring mesh
-   around the P's counter) whose cut edge rolls back while the camera goes through. Otherwise
+   and a render thread clocked by a `CAMetalDisplayLink` draws the dive: one sheet
+   with the P's counter for an opening, which the camera goes through. Otherwise
    Core Animation plays a plain iris on the render server (`LaunchSplashView.playIris`). Either
-   way the main thread only schedules; nothing of the dive runs on it.
+   way the main thread only schedules; nothing of the dive runs on it. On a first run there is no
+   dive: once the fold has landed the intro shows the same picture and the splash goes
+   (`LaunchSplash.leads(into:)`, `IntroSheetView`).
 4. After the first frame commits (a display link's first callback), `BrowserSession.start()`
    warms one offscreen `WKWebView`, which starts the WebContent and Networking processes, then,
    off the main thread: the remembered Desktop Site choices, the reader check's source, the rule
@@ -185,7 +187,8 @@ and compile to nothing on macOS.
   2026-11-29): it stays when left, New Tab always adds one, and the gallery lists it as a card. A
   list's last close leaves its fallback tab, which counts as no tab (`TabStore.loneFallback`;
   "No tabs in either list", 2026-12-07).
-- **Toast.** `ShellToast` floats above the pill for a few seconds: Reopen after Close Tab, a
+- **Toast.** `ToastView` (DesignSystem; the page's, the switcher's, the Passport's, Site Comments' and
+  Messages' are the same view) floats above the pill for a few seconds: Reopen after Close Tab, a
   finished or failed download (Show opens Downloads), a link opened in the background (Show).
 
 ### Sheets and settings
@@ -268,6 +271,7 @@ exactly what the app emits.
 |---|---|---|
 | `launch` | interval | `main` → first screen ready: search field first responder, or the last tab's picture and resting bar (message: opening screen) |
 | `launch.pictureDecode` / `launch.pictureWait` | interval | the last tab's picture decoding off main from scene connect / the first frame waiting for it (only when not ready) |
+| `gallery.faceHold` | interval | a picked sleeping tab's card face resting over its page → the page takes over ("painted", "failed", "loaded", "touched", "tooLong", "dropped") |
 | `launch.pictureHandoff` | interval | restored page attached under the picture → picture faded ("loaded", "timedOut", "failed", "dropped") |
 | `launch.pictureSave` | interval | the picture encoded and written off main when the app resigns active |
 | `launch.freshSearch` | event | a fresh search opened over the last tab ("launch" or "return") |
@@ -488,11 +492,10 @@ A shared post of Instagram, TikTok or X opens in its tab as Plain's post frame, 
 
 ## The post viewer
 
-A card's tap in a conversation opens its post in a viewer over the chat
+A post card's tap in a conversation opens its post in a viewer over the chat
 (`docs/research/post-viewing.md`), and "Open as Tab" makes that page a tab without a reload.
 
-- **BrowserCore** (`PostViewer/PostViewerRules.swift`, pure): `PostViewerContent` (the post
-  frame for Instagram, TikTok and X; the page for everything else), `PostViewerPlacement` (over
+- **BrowserCore** (`PostViewer/PostViewerRules.swift`, pure): `PostViewerPlacement` (over
   Messages, or the page area beside the side pane), `PostViewerState` (phases, the post shown,
   the one kept warm and until when), `PostViewerSwipe` (the swipe down).
 - **The page is a detached tab**: `EngineTabs.makeDetachedTab()` asks the pool for a `Tab` that

@@ -1293,7 +1293,7 @@ import UIKit
 private final class StubViewerSource: MediaViewerSource {
     func viewerTile(for item: MediaViewerItem) -> ChatMediaTile? { nil }
     func viewerHide(_ item: MediaViewerItem?) {}
-    func viewerSay(_ text: String) {}
+    func viewerFile(for item: MediaViewerItem) -> URL? { nil }
     func viewerSetChrome(visible: Bool) {}
 }
 

@@ -9,7 +9,10 @@ import UIKit
 
 /// A mention row's tap (docs/research/comment-mentions-design.md §3): the pending route, on a
 /// scripted account, catch-up, store and window. Each test names its §6 edge-case rows.
-@MainActor @Suite(.serialized) struct CommentMentionRouteTests {
+/// The app's background notification goes to the whole process: some tests here post it, which changes
+/// shared state for later suites, and one posted by another suite ends a route under test here. All
+/// take their turn (`OwnMotion`).
+@MainActor @Suite(.serialized, .ownMotion) struct CommentMentionRouteTests {
     static let account = "00000000-0000-7000-8000-00000000000a"
     static let host = "nytimes.com"
     static let comment = UUID(uuidString: "00000000-0000-7000-8000-0000000000cc")!

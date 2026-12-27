@@ -53,7 +53,7 @@ public final class AutoFillSettingsModel {
         isLoaded = true
     }
 
-    static let loadFailedLine = "Couldn't load."
+    static let loadFailedLine = String(localized: "Couldn't load.")
     /// A save is running: a second tap (Save, or Return then Save) waits for it, so one card is
     /// never saved twice.
     public private(set) var isSaving = false
@@ -103,7 +103,7 @@ public final class AutoFillSettingsModel {
             await load()
             return nil
         } catch {
-            errorMessage = "Couldn’t confirm it’s you."
+            errorMessage = String(localized: "Couldn’t confirm it’s you.")
             Haptic.failed.play()
             return nil
         }
@@ -118,11 +118,11 @@ public final class AutoFillSettingsModel {
             onChange()
             return true
         } catch AutoFillStoreError.full {
-            errorMessage = "That’s as many as Plain keeps. Delete one first."
+            errorMessage = String(localized: "That’s as many as Plain keeps. Delete one first.")
         } catch AutoFillStoreError.noPasscode {
             errorMessage = AutoFillRules.noPasscodeLine
         } catch {
-            errorMessage = "Couldn’t save. Try again."
+            errorMessage = String(localized: "Couldn’t save. Try again.")
         }
         await load()
         return false

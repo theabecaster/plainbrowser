@@ -8,7 +8,7 @@ import UIKit
 /// at a cold launch is built before the app's Messages service exists (it comes after the first
 /// frame); the picker read that once and never offered Messages.
 @MainActor
-struct SidePaneMessagesArrivalTests {
+@Suite(.ownMessages) struct SidePaneMessagesArrivalTests {
     /// A pane in a window, on screen, as a cold launch restores it.
     private func pane(_ offered: @escaping @MainActor () -> [SidePaneSection]) -> (SidePaneController, UIWindow) {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 420, height: 800))

@@ -101,7 +101,7 @@ final class PassportCaptureTests: XCTestCase {
             // The other account's question comes once the made-up sign-in has run, later on a
             // slower screen (duo-inner-ax5 caught the code step): the shot waits for it.
             if scene == "switch" {
-                let asked = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'This is a different account'")).firstMatch
+                let asked = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", L("This is a different account"))).firstMatch
                 XCTAssertTrue(asked.waitFor(timeout: 20), "the switch scene never asked")
                 pause(1)
             }
@@ -143,7 +143,7 @@ final class PassportCaptureTests: XCTestCase {
         guard button.isHittable else { return }
         button.tap()
         pause(1)
-        let confirm = email.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@", "Delete Account", "passportDelete")).firstMatch
+        let confirm = email.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@", L("Delete Account"), "passportDelete")).firstMatch
         guard confirm.waitFor(timeout: 3) else { return }
         confirm.tap()
         let alert = email.alerts.firstMatch
@@ -153,7 +153,7 @@ final class PassportCaptureTests: XCTestCase {
         let field = alert.textFields.firstMatch
         field.tap()
         field.typeText("000000")
-        alert.buttons["Delete Account"].tap()
+        alert.buttons[L("Delete Account")].tap()
         // The alert goes, then comes back with why.
         _ = alert.waitForNonExistence(timeout: 3)
         _ = email.alerts.firstMatch.waitFor(timeout: 5)

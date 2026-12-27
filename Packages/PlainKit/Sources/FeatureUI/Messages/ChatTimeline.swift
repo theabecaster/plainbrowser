@@ -40,6 +40,18 @@ nonisolated struct ChatTimeline: Sendable {
         /// Held until the other person accepts the user's request: the clock on every such
         /// message, and under the last of them the line, "Sends when Ana accepts" (`name` is who).
         case waitingForAccept(name: String?, showsLine: Bool)
+        /// Photos, a video or a file on their way up: the bar, in the row "Delivered" takes over.
+        /// On every such message, not only the last.
+        case uploading
+        /// Sent after an upload that still goes, and waiting for it (a chat keeps its order):
+        /// "Waiting to send", under every photo, video or file that waits and the last message.
+        case waitingTurn
+        /// An upload that ended above a newer message while the person moved the history: the bar's
+        /// row stays, empty, until they let go (`ConversationViewController.mayMove`).
+        case keptRow
+        /// Someone's photos or videos not all here: the bar's row stands from the first frame, with
+        /// the bar while they load (`loads`). The row stays, empty, until the chat is next opened.
+        case receiving(loads: Bool)
     }
 
     nonisolated enum Row: Hashable, Sendable {
@@ -75,11 +87,16 @@ nonisolated struct ChatTimeline: Sendable {
     /// - Parameter retrying: messages whose Retry was just tapped; `failedAgain`: those whose
     ///   Retry failed again.
     /// - Parameter acceptName: who a held message waits for (a DM's other person).
+    /// - Parameter uploadAhead: an earlier message than `messages` has is still going up (the
+    ///   tail of a chat measured alone).
+    /// - Parameter keepsRow: messages whose bar's row stays when its upload ends.
+    /// - Parameter waited: messages that said "Waiting to send": they say it until they are sent.
     /// - Parameter takesRetries: false in a chat that refuses every message for good (the chat
     ///   with Plain Team): a failed message there is `.refused`, with no Retry.
     init(
         messages: [ChatMessage], isGroup: Bool, now: Date, calendar: Calendar = .current,
-        retrying: Set<UUID> = [], failedAgain: Set<UUID> = [], acceptName: String? = nil, takesRetries: Bool = true
+        retrying: Set<UUID> = [], failedAgain: Set<UUID> = [], acceptName: String? = nil, takesRetries: Bool = true,
+        uploadAhead: Bool = false, keepsRow: Set<UUID> = [], waited: Set<UUID> = []
     ) {
         guard !messages.isEmpty else { return }
         rows.reserveCapacity(messages.count + messages.count / 8)
@@ -105,6 +122,7 @@ nonisolated struct ChatTimeline: Sendable {
         var dayLabel: String? = nil
         var separated = true
         var previous: ChatMessage?
+        var uploadAhead = uploadAhead
 
         for index in messages.indices {
             let message = messages[index]
@@ -169,7 +187,10 @@ nonisolated struct ChatTimeline: Sendable {
                 let endsRun = nextSeparated || !Self.continues(message, next)
                 var status: Status?
                 if message.isOwn, let delivery = message.delivery {
-                    if !takesRetries, delivery == .failed {
+                    let uploads = Self.uploads(message)
+                    if uploads, !message.isCovered {
+                        status = uploadAhead ? .waitingTurn : .uploading
+                    } else if !takesRetries, delivery == .failed {
                         status = .refused
                     } else if retrying.contains(message.id), delivery == .failed || delivery == .sending {
                         status = .retrying
@@ -179,9 +200,21 @@ nonisolated struct ChatTimeline: Sendable {
                         status = .notDelivered(message.notDeliveredTo)
                     } else if delivery == .waitingForAccept {
                         status = .waitingForAccept(name: acceptName, showsLine: index == lastHeld)
+                    } else if index == lastOwn, delivery == .sending, uploadAhead || waited.contains(message.id), !message.isCovered {
+                        status = .waitingTurn
                     } else if index == lastOwn, !(isGroup && delivery == .read) {
                         // A group says who read it with faces, not a word (group-seen).
                         status = .delivery(delivery)
+                    }
+                    if status == nil, !message.isCovered, keepsRow.contains(message.id) { status = .keptRow }
+                    if uploads { uploadAhead = true }
+                } else if !message.isOwn, !message.isCovered, !message.media.isEmpty {
+                    if message.media.contains(where: { $0.state == .loading }) {
+                        status = .receiving(loads: true)
+                    } else if message.media.contains(where: { $0.state == .remote }) {
+                        status = .receiving(loads: false)
+                    } else if keepsRow.contains(message.id) {
+                        status = .keptRow
                     }
                 }
                 rows.append(.bubble(id, Bubble(
@@ -197,6 +230,19 @@ nonisolated struct ChatTimeline: Sendable {
             dayStartDate = nextDayStartDate
             dayLabel = nextDayLabel
         }
+    }
+
+    /// The user's own photos, video or file, still on their way.
+    static func uploads(_ message: ChatMessage) -> Bool {
+        message.isOwn && message.delivery == .sending && (!message.media.isEmpty || message.file != nil)
+    }
+
+    /// How far someone's photos and videos have come, all of a message's together: those here, and
+    /// `transfer` of the one on its way.
+    static func received(_ message: ChatMessage, transfer: Double?) -> Double {
+        guard !message.media.isEmpty else { return 0 }
+        let here = message.media.count { $0.state == .ready }
+        return min(1, (Double(here) + (transfer ?? 0)) / Double(message.media.count))
     }
 
     /// Whether `next` reads as one run with `message`: the same person, both plain messages,

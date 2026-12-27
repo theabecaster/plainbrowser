@@ -49,7 +49,7 @@ struct OpenPageIntent: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult {
         guard case .url(let page)? = AddressBarInput(url.absoluteString) else {
-            throw $url.needsValueError("Which web page? Plain opens addresses like apple.com.")
+            throw $url.needsValueError(IntentDialog(LocalizedStringResource("Which web page? Plain opens addresses like apple.com.")))
         }
         CommandInbox.shared.send(.open(page))
         return .result()
@@ -182,7 +182,7 @@ nonisolated struct PlainShortcuts: AppShortcutsProvider {
         AppShortcut(
             intent: NewPrivateTabIntent(),
             phrases: ["New private tab in \(.applicationName)", "Open a private tab in \(.applicationName)"],
-            shortTitle: "New Private Tab", systemImageName: "hand.raised"
+            shortTitle: "New Private Tab", systemImageName: "sunglasses"
         )
         AppShortcut(
             intent: OpenFavoriteIntent(),

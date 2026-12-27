@@ -67,12 +67,17 @@ extension MessagesEngine {
         let list: SignedDeviceList?
         let k: String?
         let scanned: Bool
-        let state: PersonCheck.State
+        var state: PersonCheck.State
         let verified: Bool
+        /// This Add found no chat with them: the same check, tried again after a failure, still
+        /// sends what a new chat sends.
+        var isNew: Bool? = nil
         /// What the check matched: the pinned key for a contact, the candidate's head list for an
         /// identity change. Add acts only while it is still that one, so "verified" is the key that
         /// was scanned, never one that arrived after the scan.
         var matched: Bytes32? = nil
+        /// The key the code showed, when `matched` is a list.
+        var key: Bytes32? = nil
     }
 
     func check(handle: String, k: String?, scanned: Bool) async throws -> PersonCheck {
@@ -85,9 +90,9 @@ extension MessagesEngine {
         let found = try await lookUp(handle: handle)
         guard let account = ID16(uuidString: found.id), let own, account != own.account else { throw MessagesError.notFound }
         let token = UUID().uuidString
-        func result(_ state: PersonCheck.State, verified: Bool, list: SignedDeviceList? = nil, matched: Bytes32? = nil) -> PersonCheck {
+        func result(_ state: PersonCheck.State, verified: Bool, list: SignedDeviceList? = nil, matched: Bytes32? = nil, key: Bytes32? = nil) -> PersonCheck {
             staged = [token: StagedCheck(
-                account: account, handle: found.handle, list: list, k: k, scanned: scanned, state: state, verified: verified, matched: matched
+                account: account, handle: found.handle, list: list, k: k, scanned: scanned, state: state, verified: verified, matched: matched, key: key
             )]
             return PersonCheck(friend: found, verified: verified, state: state, token: token)
         }
@@ -122,10 +127,10 @@ extension MessagesEngine {
         let pinFP = SafetyNumber.codeFingerprint(accountKey: t.pinnedKey)
         if t.state == .changed, let candidate = t.candidate {
             let candidateKey = candidate.head.list.accountKey
-            if candidateKey != t.pinnedKey {
-                // Identity changed: only a code that shows the new key settles it.
+            if t.canSettleByKey {
+                // Identity changed: only a code that shows the key it asks about settles it.
                 guard let k, k == SafetyNumber.codeFingerprint(accountKey: candidateKey) else { return result(.mismatch, verified: false) }
-                return result(.identityChanged, verified: scanned, matched: candidate.head.listHash)
+                return result(.identityChanged, verified: scanned, matched: candidate.head.listHash, key: candidateKey)
             }
             // The same key with another device list: the key matches, the list choice stays
             // with the conversation's Accept.
@@ -151,74 +156,71 @@ extension MessagesEngine {
     /// - Parameter nearby: Add from People Nearby: `n` is the person's meet code, sent as `met`
     ///   like a scanned code's number, so their phone shows the add live.
     private func add(_ check: PersonCheck, n: String?, nearby: Bool) async throws -> String {
-        guard let stagedCheck = staged[check.token], let own, let store else { throw MessagesError.notAllowed }
+        guard let stagedCheck = staged[check.token], let own, let s = scope, let store = s.store, s.addsUnderWay.insert(check.token).inserted else {
+            throw MessagesError.notAllowed
+        }
+        defer { _ = s.addsUnderWay.remove(check.token) }
         let account = stagedCheck.account
         let now = nowMs
         // The fence: blocked since the check, or a pin that changed under it, ends the attempt.
         let blocked = (try? await store.read { db in try db.int("SELECT 1 FROM block WHERE account_id = ?", [account.uuidString]) } ?? nil) != nil
         guard !blocked else { throw MessagesError.notAllowed }
+        // The pin, the check's date and the account's choice in one write. One the store refused
+        // changed nothing: the Add says it failed, and the same check can be added again.
+        func decide(_ event: TrustEvent) async throws {
+            let answer = await settleTrust([TrustItem(account: account, event: event)])[0]
+            let decision: TrustDecision
+            do { decision = try answer.get() } catch { throw surfaced(error) }
+            // An Accept with nothing left to accept was settled meanwhile: the screen checks again.
+            var isSettled = false
+            if case .accept = event { isSettled = !decision.tookChange }
+            guard decision.pin != nil, !decision.isStale, !isSettled else {
+                staged[check.token] = nil
+                throw MessagesError.notAllowed
+            }
+            if decision.tookChange { await afterAccept(account) }
+        }
         switch stagedCheck.state {
         case .new:
             guard let list = stagedCheck.list else { throw MessagesError.notAllowed }
-            // A stored pin comes into the cache first; from here to the save nothing awaits, so
-            // no other pin can land in between.
-            _ = await pin(of: account)
-            if var t = trust[account] {
-                // A pin arrived since the check (their message request landed, a list refresh):
-                // Add goes on only while it holds the very key that was checked, as for a contact.
-                guard t.state != .changed, t.pinnedKey == list.list.accountKey else {
-                    staged[check.token] = nil
-                    throw MessagesError.notAllowed
-                }
-                if stagedCheck.verified, t.state == .tofu {
-                    t.markVerified()
-                    await saveTrust(t)
-                }
-            } else {
-                guard let pin = try? ContactTrust(firstContact: list, codeFingerprint: stagedCheck.verified ? stagedCheck.k : nil)
-                else { throw MessagesError.notAllowed }
-                await saveTrust(pin)
-            }
+            // A pin that arrived since the check (their message request landed, a list refresh): Add
+            // goes on only while it holds the very key that was checked, as for a contact.
+            try await decide(
+                stagedCheck.verified
+                    ? .code(key: list.list.accountKey, list: list, shown: nil) : .add(list, evidence: .init())
+            )
         case .contact:
-            // The seal is for the key that was scanned: a key or list that changed since the check
-            // ends the attempt, and the screen checks again.
+            // The seal is for the key that was checked: a key that changed since ends the attempt,
+            // and the screen checks again.
             if stagedCheck.verified {
-                guard var t = await pin(of: account), t.state != .changed, t.pinnedKey == stagedCheck.matched else {
+                guard let key = stagedCheck.matched else { throw MessagesError.notAllowed }
+                if stagedCheck.scanned, stagedCheck.k != nil {
+                    try await decide(.code(key: key, list: nil, shown: nil))
+                } else if await pin(of: account).map({ $0.state == .changed || $0.pinnedKey != key }) ?? true {
+                    // Verified before, and no code was matched now: nothing new to write.
                     staged[check.token] = nil
                     throw MessagesError.notAllowed
-                }
-                if t.state == .tofu {
-                    t.markVerified()
-                    await saveTrust(t)
                 }
             }
         case .identityChanged:
             // Accept takes exactly the candidate the code matched, never a later one.
-            guard let t = await pin(of: account), t.candidate?.head.listHash == stagedCheck.matched else {
-                staged[check.token] = nil
-                throw MessagesError.notAllowed
-            }
-            await acceptCandidate(account, verified: stagedCheck.verified)
+            guard let shown = stagedCheck.matched, let key = stagedCheck.key else { throw MessagesError.notAllowed }
+            try await decide(
+                stagedCheck.verified ? .code(key: key, list: nil, shown: shown) : .accept(shown: shown)
+            )
+            // Accepted: when what follows fails, the same check goes on as one of a contact.
+            staged[check.token]?.state = .contact
+            staged[check.token]?.matched = key
         case .devicesChanged:
             break
         case .mismatch, .notReady, .blocked:
             throw MessagesError.notAllowed
         }
-        if stagedCheck.verified {
-            // Lost, only the date and method of the check are.
-            await store.attempt("messages.verifiedAt") { db -> Void in
-                try db.execute(
-                    sql: "UPDATE contact SET verified_at = ?, verified_method = 1 WHERE account_id = ? AND key_state = 1",
-                    arguments: [Int64(now), account.uuidString]
-                )
-            }
-            // Verified on this device is verified on the account (protocol §9B).
-            await noteTrustChoice(account)
-        }
-        staged[check.token] = nil
-        let isNew = (try? await store.read { db in
+        let hasNone = (try? await store.read { db in
             try db.conversationRowID(Identifiers.dmConversationID(own.account, account))
         } ?? nil) == nil
+        let isNew = stagedCheck.isNew ?? hasNone
+        staged[check.token]?.isNew = isNew
         let conversation = try await createDM(with: account, asksFirst: stagedCheck.state == .new)
         // `met`: a scan sends back the code's number (share-profile §5.4), an Add from People
         // Nearby the person's meet code. Any other Add that made the DM sends one too, with a
@@ -238,6 +240,8 @@ extension MessagesEngine {
             }
             wakeOutbox()
         }
+        // Done: until here a failure leaves the check, so Try Again can go on with it.
+        staged[check.token] = nil
         // Already friends both ways (they had asked, or accepted this account before): the name
         // goes now. A request still unanswered waits for their accept (`sendProfileIfNeeded`).
         await sendProfileIfNeeded(conversation)

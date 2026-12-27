@@ -44,7 +44,7 @@ final class SwipeBackCaptureTests: XCTestCase {
         app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainPassport", "add-pushed"]
         app.launch()
-        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label == 'Back'")).firstMatch.waitFor(timeout: 25), "Add Friends shows")
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label == %@", L("Back"))).firstMatch.waitFor(timeout: 25), "Add Friends shows")
         pause(2)
         // From the sheet's own edge (centered beside the page on a wide screen).
         let window = app.windows.firstMatch.frame

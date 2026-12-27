@@ -131,7 +131,7 @@ public final class CookieBanners {
         Bundle.module.resourceURL?.appending(path: "CookieBanners")
     }
 
-    /// Reads the engine and its rules off the main thread (about 0.7 MB), then installs the scripts
+    /// Reads the engine and the rules' index off the main thread (about 0.2 MB), then installs the scripts
     /// in every controller made meanwhile. Call once after the first frame.
     public func prepare() async {
         if prepareTask == nil {
@@ -142,7 +142,7 @@ public final class CookieBanners {
                     guard let directory, FixedChoices.cookieBannersHandled else { return nil }
                     return try? Resources(
                         engine: String(contentsOf: directory.appending(path: "autoconsent.js"), encoding: .utf8),
-                        rules: CookieBannerRules(data: Data(contentsOf: directory.appending(path: "rules.json")))
+                        rules: CookieBannerRules(directory: directory)
                     )
                 }.value
                 Signposts.signposter.endInterval(Signposts.cookieBannersPrepare, interval)
@@ -436,10 +436,10 @@ public final class CookieBanners {
             guard enabled else { return reply }
             let address = (body["url"] as? String) ?? frame.request.url?.absoluteString ?? ""
             let rules = resources.rules
-            let specific = await Task.detached(priority: .userInitiated) {
-                rules.specificRules(for: address, mainFrame: isMain)
+            let (specific, generic) = await Task.detached(priority: .userInitiated) {
+                (rules.specificRules(for: address, mainFrame: isMain), isMain ? rules.generic : nil)
             }.value
-            if isMain { reply["generic"] = rules.generic }
+            if let generic { reply["generic"] = generic }
             reply["specific"] = specific
             return reply
         case "frame":
@@ -542,6 +542,9 @@ public final class CookieBanners {
 /// self-contained ruleset per site-specific rule with the address pattern that selects it.
 /// Immutable after loading; matching runs off the main thread.
 ///
+/// The rulesets themselves (0.8 MB) stay in their mapped file (`rulesets.txt`), and one is read as a string
+/// only for a frame that gets it: held as strings they took 1.6 MB of every launch.
+///
 /// A frame's address is checked against a host index, not against every pattern: almost every
 /// pattern is `^https?://`, an optional subdomain group, a literal host and `/`
 /// (`HostKeys.keys(for:)`), so only rules keyed by one of the address's host suffixes, plus the
@@ -553,12 +556,13 @@ struct CookieBannerRules: Sendable {
         let pattern: String
         let main: Bool
         let frame: Bool
-        let json: String
+        /// Where its ruleset lies in `texts`.
+        fileprivate let place: Range<Int>
     }
 
     let version: String
-    /// The generic main-frame ruleset as JSON, sent as is.
-    let generic: String
+    /// The generic main-frame ruleset as JSON, sent as is. Read off the main thread: 0.4 MB.
+    var generic: String { text(genericPlace) }
     let specific: [Specific]
     /// Rule indexes by the literal host they need (`deezer.com`): a matching address's host is that
     /// host or ends with `.` and it.
@@ -566,24 +570,42 @@ struct CookieBannerRules: Sendable {
     /// Rules whose pattern the index can't read: checked for every address.
     private let unindexed: [Int]
     private let compiled: CompiledPatterns
+    /// Every ruleset's text, one after the other.
+    private let texts: Data
+    private let genericPlace: Range<Int>
 
-    init(data: Data) throws {
+    init(directory: URL) throws {
+        try self.init(
+            data: Data(contentsOf: directory.appending(path: "rules.json")),
+            texts: Data(contentsOf: directory.appending(path: "rulesets.txt"), options: .alwaysMapped)
+        )
+    }
+
+    init(data: Data, texts: Data) throws {
         struct File: Decodable {
             struct Entry: Decodable {
                 let p: String
                 let m: Bool
                 let f: Bool
-                let r: String
+                /// The start and the length of its text.
+                let r: [Int]
             }
 
             let version: String
-            let generic: String
+            let generic: [Int]
             let specific: [Entry]
         }
         let file = try JSONDecoder().decode(File.self, from: data)
         version = file.version
-        generic = file.generic
-        specific = file.specific.map { Specific(pattern: $0.p, main: $0.m, frame: $0.f, json: $0.r) }
+        func place(_ r: [Int]) throws -> Range<Int> {
+            guard r.count == 2, r[0] >= 0, r[1] >= 0, r[0] <= texts.count, r[1] <= texts.count - r[0] else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            return r[0]..<(r[0] + r[1])
+        }
+        self.texts = texts
+        genericPlace = try place(file.generic)
+        specific = try file.specific.map { Specific(pattern: $0.p, main: $0.m, frame: $0.f, place: try place($0.r)) }
         var byHost: [String: [Int]] = [:]
         var unindexed: [Int] = []
         for (index, rule) in specific.enumerated() {
@@ -596,6 +618,11 @@ struct CookieBannerRules: Sendable {
         self.byHost = byHost
         self.unindexed = unindexed
         compiled = CompiledPatterns(count: specific.count)
+    }
+
+    private func text(_ place: Range<Int>) -> String {
+        let start = texts.startIndex
+        return String(decoding: texts[(start + place.lowerBound)..<(start + place.upperBound)], as: UTF8.self)
     }
 
     /// The rulesets whose pattern matches `url` and that run in this kind of frame, in file order.
@@ -626,7 +653,7 @@ struct CookieBannerRules: Sendable {
                   let regex = compiled.regex(index, pattern: rule.pattern),
                   regex.firstMatch(in: url, range: range) != nil
             else { return nil }
-            return rule.json
+            return text(rule.place)
         }
     }
 

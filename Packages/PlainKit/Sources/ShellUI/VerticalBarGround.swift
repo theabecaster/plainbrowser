@@ -13,7 +13,7 @@ import UIKit
 /// asked you to make the actual sidebar background more translucent in the color it currently
 /// shows in each respective theme. Make it a better feel than the solid color". So the column
 /// itself is the surface now, edge to edge (the screen rounds its own corners), and it is
-/// translucent in the theme's color: Paper by day, Deep Lagoon by night, Night in a private tab,
+/// translucent in the theme's color: Paper by day, Deep Lagoon by night, Coal in a private tab,
 /// each as a veil at partial alpha over the page's own edge color (what WebKit shows past the
 /// page's end), with a little more of the page's color let through beside the page. Over a white
 /// page the paper reads lighter and softer, over a dark page a shade deeper, and the page meets a
@@ -24,7 +24,7 @@ import UIKit
 /// changed only when the page's color, the theme or the column does. Under Increase Contrast or
 /// Reduce Transparency the veil is solid.
 final class VerticalBarGround: UIView {
-    /// The theme's color over the page's: textured Paper (Deep Lagoon by night), or Night.
+    /// The theme's color over the page's: textured Paper (Deep Lagoon by night), or Coal.
     private let veil = UIView()
     /// More of the page's color beside the page, fading into the column.
     private let seam = CAGradientLayer()
@@ -85,7 +85,7 @@ final class VerticalBarGround: UIView {
     var veilAlpha: CGFloat {
         guard !isSolid else { return 1 }
         let veil = FixedChoices.verticalBarVeil
-        if isPrivate { return CGFloat(veil.night) }
+        if isPrivate { return CGFloat(veil.coal) }
         return CGFloat(traitCollection.userInterfaceStyle == .dark ? veil.dark : veil.light)
     }
 
@@ -97,7 +97,7 @@ final class VerticalBarGround: UIView {
         setNeedsLayout()
     }
 
-    /// Paper (Deep Lagoon by night), or Night while a private tab is on screen.
+    /// Paper (Deep Lagoon by night), or Coal while a private tab is on screen.
     func setPrivate(_ isPrivate: Bool) {
         guard isPrivate != self.isPrivate else { return }
         self.isPrivate = isPrivate
@@ -149,7 +149,9 @@ final class VerticalBarGround: UIView {
 
     private func apply() {
         let solid = isSolid
-        let ground = isPrivate ? Palette.privateBarGround : Paper.background
+        // Coal's paper is drawn dark in a light app too.
+        veil.overrideUserInterfaceStyle = isPrivate ? .dark : .unspecified
+        let ground = isPrivate ? Paper.privateBackground : Paper.background
         if veil.backgroundColor !== ground { veil.backgroundColor = ground }
         veil.alpha = veilAlpha
         // Under the veil: the page's color, or the theme's own where no page shows.
@@ -157,7 +159,7 @@ final class VerticalBarGround: UIView {
         let page = solid ? nil : pageColor.map { Self.opaque($0.resolvedColor(with: traitCollection)) }
         backgroundColor = solid ? nil : page ?? (isPrivate ? Palette.privateBarGround : Palette.background)
         seam.isHidden = page == nil
-        // The start screen's own glow, as it draws it (Night's in a private tab).
+        // The start screen's own glow, as it draws it (Coal's in a private tab).
         wash.isHidden = washSpan == nil
         if washSpan != nil { wash.colors = EmptyTabView.glowColors(private: isPrivate, traits: traitCollection) }
         guard let page else { return }

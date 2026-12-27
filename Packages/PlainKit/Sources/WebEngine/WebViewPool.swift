@@ -26,6 +26,9 @@ import WebKit
 public final class WebViewPool {
     /// The shell. Without one, popups are refused, dialogs dismissed and permissions denied.
     public weak var host: (any EngineHost)?
+    /// Whether the private tabs are locked: nothing Plain starts by itself asks a site for one then
+    /// (`WebViewPool+Stop`). The app's lock answers.
+    public var privateTabsAreLocked: () -> Bool = { false }
     /// The child tab being handed to the host, when a link the person tapped opened it.
     private var childByLinkTap: UUID?
 
@@ -139,6 +142,13 @@ public final class WebViewPool {
     let translator: (any PageTranslator)?
     /// A translation failed after it started (the page is back to its own text): the shell says so.
     public var onTranslationFailed: ((Tab) -> Void)?
+    /// A field in one of the tab's frames took the keys (true) or lost them.
+    public var onFieldFocus: ((Tab, Bool) -> Void)?
+    /// The tab is about to have another page: its answer is in, after every redirect, or it commits (true).
+    /// Called before anything of it is drawn.
+    public var onPageArriving: ((Tab, Bool) -> Void)?
+    /// The process that draws the tab's page ended. Called before the pool loads the page again.
+    public var onPageLost: ((Tab) -> Void)?
     /// False without the web-browser entitlement (Plain Dev: Apple granted it to the TestFlight
     /// app's id only, 2026-12-02): pages then get `SignInScripts`' passkey fallback
     /// (`FixedChoices.passkeysEnabled`).
@@ -155,8 +165,9 @@ public final class WebViewPool {
     private let makeDataStore: () -> WKWebsiteDataStore
     /// Where Copy Link and Copy Image write. Tests use a private one: reading the general
     /// pasteboard needs the user's permission. An isolated run gets a private one too
-    /// (`UIPasteboard.plain`).
-    var pasteboard = UIPasteboard.plain
+    /// (`UIPasteboard.plain`). Asked for at the first copy: opening one waits for the system's
+    /// pasteboard service, and the pool is made before the first frame.
+    lazy var pasteboard = UIPasteboard.plain
     let trustExceptions = ServerTrustExceptions()
 
     private var slots: [UUID: Slot] = [:]
@@ -184,7 +195,7 @@ public final class WebViewPool {
     /// Memory warnings received: a rewarm scheduled before the latest one never runs.
     private var memoryWarnings = 0
     /// Between `keyboardWill…` and `keyboardDid…`: the keyboard is rising or falling.
-    private var isKeyboardMoving = false
+    public private(set) var isKeyboardMoving = false
     /// Hidden web views lent out (`makeHiddenWebView`), with their controllers, so their content
     /// rules are released when they are.
     var hiddenWebViews: [ObjectIdentifier: WKUserContentController] = [:]
@@ -378,7 +389,10 @@ public final class WebViewPool {
         lifecycleObservers.forEach { NotificationCenter.default.removeObserver($0) }
         // The pool goes with its window: a redirect hop still waiting for the app check is
         // cancelled now, while its web view is still there (as in `tearDown`).
-        for slot in slots.values { endAppLinkWindow(slot) }
+        for (id, slot) in slots {
+            endAppLinkWindow(slot)
+            PageAudio.setHeard(false, by: id)
+        }
     }
 
     // MARK: - Configuration
@@ -1244,11 +1258,15 @@ public final class WebViewPool {
             tab.set(\.askedURL, url)
         }
         perform(in: tab) { [weak tab] webView in
-            guard let token else { return load(webView) }
+            guard let token else {
+                if let tab { tab.pool?.slot(for: tab)?.stop.newLoadAsked() }
+                return load(webView)
+            }
             guard let tab, tab.askedLoad == token else { return }
             tab.askedLoad = nil
             // WebKit publishes the load's address as it starts (`WKWebView.url`, in `load`): it
             // stands for the tab from here, in the same turn.
+            tab.pool?.slot(for: tab)?.stop.newLoadAsked()
             load(webView)
             tab.set(\.askedURL, nil)
         }
@@ -1302,7 +1320,8 @@ public final class WebViewPool {
         guard tab.pool === self, let slot = slots[tab.id], !slot.isRestoring, !tab.isAwaitingResubmit, !tab.isFormResult else {
             return reload(tab)
         }
-        perform(in: tab) { webView in
+        perform(in: tab) { [weak slot] webView in
+            slot?.stop.newLoadAsked()
             if let url = webView.url, url.fragment == nil, !url.isFileURL {
                 webView.load(URLRequest(url: url, cachePolicy: .reloadRevalidatingCacheData))
             } else {
@@ -1356,6 +1375,11 @@ public final class WebViewPool {
             let granted = held && slot?.settlesHeldPage != true
             if granted { slot?.userFormLoads += 1 }
             if work(webView) {
+                // Only now: a command that starts nothing leaves a Stop to finish its own way.
+                if let slot, slot.stop.isShown {
+                    slot.stop.newLoadAsked()
+                    if let url = webView.url { tab?.set(\.url, url) }
+                }
                 if !held || granted { tab?.set(\.isAwaitingResubmit, false) }
             } else if granted, let slot, slot.userFormLoads > 0 {
                 // Nothing started (a history pick whose entry is gone): its OK is taken back.
@@ -1615,6 +1639,7 @@ public final class WebViewPool {
     private func keepCommittedState(of slot: Slot, interactionState: Data? = nil) {
         // No address: no page (a fresh tab, or its process died). The web view's state stands.
         if interactionState == nil { keptStateReads += 1 }
+        slot.shownURL = slot.webView.url
         slot.committed = slot.webView.url.map { ($0, interactionState ?? slot.webView.interactionState as? Data) }
         slot.committedIsSaved = false
     }
@@ -1625,12 +1650,14 @@ public final class WebViewPool {
     /// whole back-forward list on the main thread). Until then the kept page, address and
     /// history together, is the one before the moves.
     func pageMovedWithinDocument(_ slot: Slot) {
+        slot.shownURL = slot.webView.url
         scheduleSave(slot)
     }
 
     func navigationBecameProvisional(_ slot: Slot, _ navigation: WKNavigation?) {
         slot.isNavigationProvisional = true
         slot.provisionalNavigation = navigation
+        slot.startedNavigationCount = slot.tab?.navigationCount ?? 0
         // The tab's record keeps the page until the commit (`Tab.savedURL`). A tab with no page
         // yet has nothing to keep.
         if let committed = slot.committed, let tab = slot.tab, !tab.showsPostFrame {
@@ -1646,6 +1673,7 @@ public final class WebViewPool {
         if let navigation, let current = slot.provisionalNavigation, current !== navigation { return }
         slot.isNavigationProvisional = false
         slot.provisionalNavigation = nil
+        stoppedLoadEnded(slot, navigation)
         keepCommittedState(of: slot)
         slot.tab?.set(\.uncommittedFrom, nil)
         guard let fetchingSessionStorage = slot.skippedSaveFetchesSessionStorage else { return }
@@ -1670,6 +1698,7 @@ public final class WebViewPool {
         let (webView, controller, warmUp) = takeWebView(isPrivate: tab.isPrivate, profile: tab.profileID)
         let slot = Slot(tab: tab, webView: webView, controller: controller, pool: self)
         slot.warmUpNavigation = warmUp
+        slot.showGround()
         slot.lastUse = tick()
         slots[tab.id] = slot
         tab.set(\.tier, .live)
@@ -2037,6 +2066,7 @@ public final class WebViewPool {
         // WebKit must get its answer before the web view goes.
         endAppLinkWindow(slot)
         slot.pendingSave?.cancel()
+        slot.stop.newLoadAsked()
         cancelSwitch(slot)
         forgetPlace(of: slot)
         slot.invalidate()
@@ -2206,6 +2236,12 @@ public final class WebViewPool {
             id: UUID(), openerID: opener.id, isPrivate: opener.isPrivate, profileID: opener.profileID, pool: self, restoring: nil
         )
         let slot = Slot(tab: child, webView: webView, controller: controller, pool: self)
+        slot.showGround()
+        // A window a script opened is its opener's to write into, with or without an address: the
+        // page may never come, and what is written must show.
+        if !byLinkTap {
+            slot.ground?.watchForWriting { [weak webView] in await Self.isWrittenInto { webView } }
+        }
         slot.popups.openedByItself = gate.byItself || (self.slot(for: opener)?.popups.openedByItself ?? false)
         slot.lastUse = tick()
         slots[child.id] = slot
@@ -2272,7 +2308,7 @@ public final class WebViewPool {
         if let slot = slot(for: tab) { popupsProcessEnded(slot) }
         Signposts.signposter.emitEvent(Signposts.tabCrash)
         guard let slot = slots[tab.id] else { return }
-        slot.clearMediaReports()
+        slot.documentIsGone()
         // A form's result never reloads on its own (that would send the form again), shown or
         // kept hidden (busy): it waits for the user's reload.
         if !tab.showsPostFrame, tab.isFormResult || tab.isAwaitingResubmit || slot.holdsForm {
@@ -2360,7 +2396,19 @@ public final class WebViewPool {
     }
 
     private func reloadPage(of slot: Slot, tab: Tab) {
-        if slot.webView.url != nil {
+        if slot.webView.backForwardList.currentItem == nil, let url = tab.url, NavigationRules.schemeKind(of: url) == .web {
+            // The process died before the tab's first page began: the web view may still name its
+            // address, but its reload has no page to reload and does nothing. A form on its way is
+            // not sent again, and its address alone would replace it: it waits for the user, also
+            // once the tab was discarded or saved meanwhile (`isFormResult`).
+            if slot.pendingNavigationIsFormSubmission {
+                slot.holdsForm = true
+                tab.isFormResult = true
+                tab.set(\.isAwaitingResubmit, true)
+            } else {
+                slot.webView.load(URLRequest(url: url))
+            }
+        } else if slot.webView.url != nil {
             slot.webView.reload()
         } else if let url = tab.url {
             slot.webView.load(URLRequest(url: url))
@@ -2483,6 +2531,20 @@ extension WebViewPool {
             if ended { warmUpNavigation = nil }
             return true
         }
+        /// The tab's own ground, until its first page has painted.
+        private(set) var ground: PageGround?
+        func showGround() {
+            guard let tab else { return }
+            ground = PageGround(over: webView, isPrivate: tab.isPrivate, paints: { [weak tab] in
+                guard let tab, let pool = tab.pool else { return false }
+                return await pool.firstPaint(in: tab, contentfulOnly: true, limitMs: EngineChoices.pageGroundPaintLimitMs)
+            }, givesEdgesBack: { [weak self] in
+                guard let self else { return }
+                webView.underPageBackgroundColor = convertedOverscroll
+            }, lifted: { [weak self] in
+                self?.ground = nil
+            })
+        }
         var isRestoring: Bool { pendingRestore != nil }
         /// A new tab waiting for its store's session cookies (`holdForCookies`): its commands
         /// wait with the restore's.
@@ -2526,6 +2588,8 @@ extension WebViewPool {
         /// Which one. WebKit names some navigations with nil (a page from the back/forward
         /// cache), so the flag above says one is in flight.
         var provisionalNavigation: WKNavigation?
+        /// The person's Stop, until WebKit has ended the load too (`WebViewPool+Stop`).
+        var stop = StoppedLoad()
         /// Set when a save was due while a navigation was provisional: whether that save read
         /// sessionStorage. It runs when the navigation ends.
         var skippedSaveFetchesSessionStorage: Bool?
@@ -2533,6 +2597,16 @@ extension WebViewPool {
         /// is saved in place of the web view's state while a navigation is provisional
         /// (`currentState`). Nil until the tab has a page.
         var committed: (url: URL, interactionState: Data?)?
+        /// The address of the page on screen, its own moves (`pushState`) counted at once: what Stop
+        /// goes back to. `committed` keeps address and history together, so it follows later.
+        var shownURL: URL?
+        /// `Tab.navigationCount` when the last navigation started.
+        var startedNavigationCount = 0
+        /// Whether another main-frame navigation was decided or started after `navigation`.
+        func hasNewerNavigation(than navigation: WKNavigation?) -> Bool {
+            if let navigation, let current = provisionalNavigation, current !== navigation { return true }
+            return tab.map { $0.navigationCount != startedNavigationCount } ?? false
+        }
         /// The tab's file holds `committed`.
         var committedIsSaved = false
         /// `isLoading` too, so a navigation WebKit never reported the end of (a WebContent
@@ -2740,9 +2814,20 @@ extension WebViewPool {
         /// Bumped whenever media state is reset (new document, crash, teardown), so a WebKit
         /// playback answer requested before it is dropped instead of overwriting the reset.
         private var mediaGeneration = 0
+        /// How many reports the page's scripts have made, and which of them WebKit's last answer
+        /// was asked after: an older answer is about the players before the report.
+        private var mediaReports = 0
+        private var mediaAnsweredReport = 0
+        /// How often WebKit was asked: only the newest question's answer counts.
+        private var mediaQuestions = 0
+        /// A player the scripts can't see sounds, as WebKit said while no other played. A muted video that
+        /// starts beside it says nothing about it, nor does a tab leaving the screen: it lasts until WebKit
+        /// says that nothing plays, or a new document.
+        private var hearsUnseenPlayer = false
 
         /// A frame's media script reported (`UserScripts.mediaSource`).
         func receiveMediaReport(frame id: String, playing: Bool, audible: Bool, pictureInPicture: Bool) {
+            mediaReports += 1
             if playing || pictureInPicture {
                 frameMedia[id] = (playing, audible, pictureInPicture)
             } else {
@@ -2837,11 +2922,14 @@ extension WebViewPool {
         /// page's own.
         private var convertedOverscroll: UIColor?
 
-        /// A new main-frame document committed (the old frames are gone) or the process died.
-        func clearMediaReports() {
+        /// A new main-frame document committed (the old frames are gone) or the process died: nothing that the
+        /// old one said counts any more, nor what it was still asked.
+        func documentIsGone() {
             mediaGeneration += 1
             frameMedia = [:]
             media = .idle
+            hearsUnseenPlayer = false
+            contentMode.endFramelessPlace()
             publishMedia()
         }
 
@@ -2850,10 +2938,16 @@ extension WebViewPool {
             let playing = media == .playing || frameMedia.values.contains { $0.playing }
             tab.set(\.isPlayingMedia, playing)
             // WebKit's answer can't tell muted playback from sound: it counts as heard only when
-            // no frame's script reports the playing elements (a player outside the document).
+            // no frame's script reports the playing elements (a player outside the document). Only
+            // a fresh answer can make a quiet page a sounding one: right after a muted video
+            // pauses or ends, the old answer still says "playing", and it told the app that a page
+            // had begun to sound.
             let scriptsSeePlaying = frameMedia.values.contains { $0.playing }
-            let audible = frameMedia.values.contains { $0.audible } || (media == .playing && !scriptsSeePlaying)
-            // The session is the page's from here: the intro's music, if any is still ringing, goes.
+            let maybeUnseen = media == .playing && !scriptsSeePlaying
+            if maybeUnseen, mediaAnsweredReport == mediaReports { hearsUnseenPlayer = true }
+            let audible = frameMedia.values.contains { $0.audible } || hearsUnseenPlayer || (maybeUnseen && tab.isPlayingAudibly)
+            // The session is the page's while it is heard: the intro's music, if any, goes.
+            PageAudio.setHeard(audible, by: tab.id)
             if audible, !tab.isPlayingAudibly { NotificationCenter.default.post(name: PageAudio.began, object: nil) }
             tab.set(\.isPlayingAudibly, audible)
             tab.set(\.isInPictureInPicture, frameMedia.values.contains { $0.pictureInPicture })
@@ -2870,6 +2964,8 @@ extension WebViewPool {
                         guard let self, let tab = self.tab, !tab.showsPostFrame, let url = webView.url else { return }
                         // The warm-up page's own address is not the tab's (`warmUpNavigation`).
                         if self.warmUpNavigation != nil, url.absoluteString == "about:blank" { return }
+                        // The shown page's own address, without its fragment, to end a stopped load.
+                        if self.stop.wayOutURL != nil { return }
                         let previous = tab.url
                         let sameDocument = previous != nil && previous != url && !webView.isLoading
                         tab.set(\.url, url)
@@ -2902,8 +2998,14 @@ extension WebViewPool {
                 webView.observe(\.isLoading, options: .new) { [weak self] webView, _ in
                     MainActor.assumeIsolated {
                         guard self?.tab?.showsPostFrame != true else { return }
+                        // Stopped: only the next load's start shows loading again.
+                        if webView.isLoading, self?.stop.isShown == true { return }
                         self?.tab?.set(\.isLoading, webView.isLoading)
                         if !webView.isLoading {
+                            if self?.stop.wayOutURL == nil { self?.stop.ended() }
+                            // The page may have moved while it loaded.
+                            if let self, !self.isNavigationProvisional, self.warmUpNavigation == nil, self.tab != nil,
+                               webView.url == webView.backForwardList.currentItem?.url { self.shownURL = webView.url }
                             self?.reportVisit()
                             self?.loadDidEnd()
                         }
@@ -3009,12 +3111,30 @@ extension WebViewPool {
         /// A frozen process that never answers counts as not playing.
         func refreshMediaPlayback() async {
             let webView = self.webView
-            let generation = mediaGeneration
-            let state = await withWebKitTimeout(fallback: WKMediaPlaybackState.none) { done in
-                webView.requestMediaPlaybackState(completionHandler: done)
+            let asked = askAboutMedia()
+            let (state, isAnswer) = await withWebKitTimeout(fallback: (WKMediaPlaybackState.none, false)) { done in
+                webView.requestMediaPlaybackState { done(($0, true)) }
             }
-            guard generation == mediaGeneration else { return }
+            receiveMediaAnswer(state, to: asked, isAnswer: isAnswer)
+        }
+
+        typealias MediaQuestion = (generation: Int, report: Int, number: Int)
+
+        /// The newest question to WebKit, and the moment it is about.
+        var mediaQuestion: MediaQuestion { (mediaGeneration, mediaReports, mediaQuestions) }
+
+        func askAboutMedia() -> MediaQuestion {
+            mediaQuestions += 1
+            return mediaQuestion
+        }
+
+        /// WebKit's answer. One that a newer report or question has overtaken is dropped: it was asked again.
+        /// Without an answer in time (`isAnswer`) an unseen player may still sound.
+        func receiveMediaAnswer(_ state: WKMediaPlaybackState, to asked: MediaQuestion, isAnswer: Bool = true) {
+            guard asked == mediaQuestion else { return }
             media = state == .playing ? .playing : .idle
+            if media == .idle, isAnswer { hearsUnseenPlayer = false }
+            mediaAnsweredReport = asked.report
             publishMedia()
         }
 
@@ -3061,7 +3181,12 @@ extension WebViewPool {
                 if let press = message.body as? [String: Any], let time = press["at"] as? Double {
                     slot?.receiveSubframePress(at: time, imageSource: press["src"] as? String, link: press["href"] as? String)
                 }
-                if message.body as? String == "typed" { slot?.contentMode.subframeTyped = true }
+                switch message.body as? String {
+                case "typed": slot?.contentMode.subframeTyped = true
+                case "field": slot?.handler.fieldFocusChanged(true)
+                case "noField": slot?.handler.fieldFocusChanged(false)
+                default: break
+                }
                 return
             }
             if message.name == UserScripts.blockedLoadsHandlerName {

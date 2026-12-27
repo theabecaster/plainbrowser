@@ -40,8 +40,8 @@ struct BlockingDemo: View {
                 .frame(maxWidth: 360, maxHeight: 440)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(model.blockingOn
-                    ? "Sample page with blocking on: just the article."
-                    : "Sample page with blocking off: a banner ad, a sponsored box, a video ad, a cookie wall and \(Self.trackerCount) trackers.")
+                    ? String(localized: "Sample page with blocking on: just the article.")
+                    : String(localized: "Sample page with blocking off: a banner ad, a sponsored box, a video ad, a cookie wall and \(Self.trackerCount) trackers."))
             toggleRow
                 .frame(maxWidth: 360)
                 .padding(.top, -26)
@@ -102,7 +102,7 @@ struct BlockingDemo: View {
     private var addressBar: some View {
         HStack(spacing: 6) {
             Image(systemName: "lock.fill").font(.system(size: 9, weight: .bold))
-            Text("fieldnotes.example").font(.system(size: 12, weight: .medium))
+            Text(verbatim: "fieldnotes.example").font(.system(size: 12, weight: .medium))
             Spacer(minLength: 4)
             HStack(spacing: 4) {
                 Image(systemName: trackersBlocked ? "checkmark.shield.fill" : "eye.fill")

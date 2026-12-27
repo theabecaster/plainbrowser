@@ -1,7 +1,8 @@
 // Package web serves Plain's few web routes on the apex host
 // (docs/research/share-plain.md §4): /get, /get/go, /get.png, /join,
-// /@<handle>, /c (a shared comment, site-comments §9), /support, /privacy,
-// /terms (legal.go), the email's mark and the association file. They are constants served from memory: no database, no disk,
+// /@<handle>, /c (a shared comment, site-comments §9), /support, /site (what
+// a site claim's DNS record does, site-claim-design §4), /privacy, /terms
+// (legal.go), the email's mark and the association file. They are constants served from memory: no database, no disk,
 // no cookie. Only the route name is ever logged.
 package web
 
@@ -131,7 +132,7 @@ const pageScript = `(function(){` +
 func Script() string { return pageScript }
 
 var pageTemplate = template.Must(template.New("page").Parse(`<!doctype html>
-<html lang="en">
+<html lang="{{.Lang}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -149,11 +150,12 @@ var pageTemplate = template.Must(template.New("page").Parse(`<!doctype html>
 {{if .Refresh}}<meta http-equiv="refresh" content="0; url=/get/go">
 {{end}}<style>{{.Style}}</style>
 </head>
-<body><main id="m"{{if .Open}} data-s="{{.Scheme}}"{{if .Handle}} data-h="{{.Handle}}"{{end}}{{if .Comment}} data-c="1"{{end}}{{end}}><h1>{{.Heading}}</h1>{{if .Lead}}<p>{{.Lead}}</p>{{end}}{{if .Unavailable}}<p>Plain isn't available yet.</p>{{else}}{{if .Link}}<a href="/get/go">Get Plain</a>{{end}}{{end}}{{if .Email}}<p>Questions, reports and appeals: {{.Email}}</p>{{end}}{{if .Open}}<p id="t">{{if .Then}}{{.Then}}{{else}}Then come back here and tap Open in Plain.{{end}}</p><a id="o" hidden>Open in Plain</a>{{end}}</main>{{if .Open}}<script>{{.Script}}</script>{{end}}</body>
+<body><main id="m"{{if .Open}} data-s="{{.Scheme}}"{{if .Handle}} data-h="{{.Handle}}"{{end}}{{if .Comment}} data-c="1"{{end}}{{end}}><h1>{{.Heading}}</h1>{{if .Lead}}<p>{{.Lead}}</p>{{end}}{{.Body}}{{if .Unavailable}}{{if ne .Lang "es"}}<p>Plain isn't available yet.</p>{{end}}{{else}}{{if .Link}}<a href="/get/go">{{if eq .Lang "es"}}Obtener Plain{{else}}Get Plain{{end}}</a>{{end}}{{end}}{{if .Email}}<p>{{if eq .Lang "es"}}Preguntas, reportes y apelaciones:{{else}}Questions, reports and appeals:{{end}} {{.Email}}</p>{{if eq .Lang "es"}}<p>¿Tienes un sitio? <a href="/site?lang=es">Administra sus comentarios en Plain</a></p>{{else}}<p>Own a site? <a href="/site">Manage its comments in Plain</a></p>{{end}}{{end}}{{if .Open}}<p id="t">{{if .Then}}{{.Then}}{{else}}Then come back here and tap Open in Plain.{{end}}</p><a id="o" hidden>Open in Plain</a>{{end}}</main>{{if .Open}}<script>{{.Script}}</script>{{end}}</body>
 </html>
 `))
 
 type pageData struct {
+	Lang        string // "" is "en"
 	Description string
 	Host        string
 	Path        string // for og:url; never holds a handle or a code
@@ -166,8 +168,9 @@ type pageData struct {
 	Comment     bool
 	Email       template.HTML // the support link, kept from Cloudflare's email obfuscation (supportLink)
 	Heading     string
-	Lead        string // one line under the heading (a /@handle page: what the link is for)
-	Then        string // the line between the buttons, when the page's own differs
+	Lead        string        // one line under the heading (a /@handle page: what the link is for)
+	Body        template.HTML // /site's own paragraphs (siteText)
+	Then        string        // the line between the buttons, when the page's own differs
 	Style       template.CSS
 	Script      template.JS
 }
@@ -182,6 +185,21 @@ func supportLink(email string) template.HTML {
 	return template.HTML(`<!--email_off--><a href="mailto:` + e + `">` + e + `</a><!--/email_off-->`)
 }
 
+// siteText is /site: for the person who is asked to add a site claim's DNS
+// record (docs/research/site-claim-design.md §4). It looks nothing up, takes
+// no parameter and says nothing about who asked. The words are the owner's
+// (approved 2026-12-22).
+const siteText = `<p>People who use Plain can comment on any website. If the site is yours, you can manage its comments.</p>` +
+	`<p><strong>What the record does.</strong> It is one TXT record at your domain. It tells Plain that the person who sent it to you may manage the site's comments: hide a comment, pin one, slow the thread or turn it off. It changes nothing else about your site or your email.</p>` +
+	`<p><strong>Add it only if you know who sent it.</strong></p>` +
+	`<p><strong>To take it back,</strong> delete the record. Plain checks it every day, and stops the person's control when it is gone.</p>`
+
+// siteTextES is siteText in Spanish, for ?lang=es (owner, 2026-12-24).
+const siteTextES = `<p>Las personas que usan Plain pueden comentar en cualquier sitio web. Si el sitio es tuyo, puedes administrar sus comentarios.</p>` +
+	`<p><strong>Qué hace el registro.</strong> Es un registro TXT en tu dominio. Le dice a Plain que la persona que te lo envió puede administrar los comentarios del sitio: ocultar un comentario, anclar uno, poner la conversación en modo lento o desactivarla. No cambia nada más de tu sitio ni de tu correo.</p>` +
+	`<p><strong>Agrégalo solo si sabes quién lo envió.</strong></p>` +
+	`<p><strong>Para revocarlo,</strong> borra el registro. Plain lo revisa todos los días y le quita el control a esa persona cuando ya no está.</p>`
+
 // Site is the rendered web host.
 type Site struct {
 	cfg       Config
@@ -190,9 +208,14 @@ type Site struct {
 	goPage    []byte // /get/go's answer without a target
 	join      []byte
 	comment   []byte
+	site      []byte
 	support   []byte // nil: no support address is configured
+	siteES    []byte // /site and /support for ?lang=es
+	supportES []byte
 	privacy   []byte
 	terms     []byte
+	privacyES []byte // the Spanish courtesy translations, for ?lang=es (legal.go)
+	termsES   []byte
 	aasa      []byte
 	cspPlain  string
 	cspScript string
@@ -220,8 +243,10 @@ func New(cfg Config) *Site {
 	s.cspPlain = base + tail
 	s.cspScript = base + "; script-src " + hashSource(pageScript) + tail
 	s.cspDoc = "default-src 'none'; img-src 'self'; style-src " + hashSource(docStyle) + tail
-	s.privacy = renderDocPage("Privacy Policy", fillPolicy(privacyText, cfg.TeamProcessor, cfg.TeamRetentionDays))
-	s.terms = renderDocPage("Terms of Use", termsText)
+	s.privacy = renderDocPage("en", "Privacy Policy", "Privacy Policy for Plain.", fillPolicy(privacyText, cfg.TeamProcessor, cfg.TeamRetentionDays))
+	s.terms = renderDocPage("en", "Terms of Use", "Terms of Use for Plain.", termsText)
+	s.privacyES = renderDocPage("es", "Política de privacidad", "Política de privacidad de Plain.", fillPolicyES(privacyTextES, cfg.TeamProcessor, cfg.TeamRetentionDays))
+	s.termsES = renderDocPage("es", "Términos de uso", "Términos de uso de Plain.", termsTextES)
 	if len(cfg.AASAApps) > 0 {
 		// Only webcredentials: no applinks section (auth §3).
 		s.aasa, _ = json.Marshal(map[string]any{"webcredentials": map[string]any{"apps": cfg.AASAApps}})
@@ -232,9 +257,16 @@ func New(cfg Config) *Site {
 	if supportAddress(cfg.SupportEmail) {
 		// The published contact (moderation 11): the App Store support URL
 		// and the address on the ban notice.
-		s.support = s.render(pageData{Description: "Help with Plain.", Path: "/support", Heading: "Plain support",
-			Link: false, Email: supportLink(cfg.SupportEmail)})
+		d := pageData{Description: "Help with Plain.", Path: "/support", Heading: "Plain support",
+			Link: false, Email: supportLink(cfg.SupportEmail)}
+		s.support = s.render(d)
+		d.Lang, d.Heading = "es", "Ayuda de Plain"
+		s.supportES = s.render(d)
 	}
+	s.site = s.render(pageData{Description: "Manage your site's comments in Plain.", Path: "/site", Heading: "Manage your site's comments",
+		Body: siteText, Link: s.target != "", Unavailable: s.target == ""})
+	s.siteES = s.render(pageData{Lang: "es", Description: "Administra los comentarios de tu sitio", Path: "/site?lang=es",
+		Heading: "Administra los comentarios de tu sitio", Body: siteTextES, Link: s.target != "", Unavailable: s.target == ""})
 	// /c: one static page for every shared comment (site-comments §9). It
 	// shows no comment; the host and the id stay in the fragment, which no
 	// server or edge log sees.
@@ -247,6 +279,9 @@ func New(cfg Config) *Site {
 
 func (s *Site) render(d pageData) []byte {
 	d.Host, d.Scheme = s.cfg.Host, s.cfg.Scheme
+	if d.Lang == "" {
+		d.Lang = "en"
+	}
 	d.Style, d.Script = template.CSS(pageStyle), template.JS(pageScript)
 	var buf bytes.Buffer
 	if err := pageTemplate.Execute(&buf, d); err != nil {
@@ -276,6 +311,7 @@ const (
 	routeHandle  = "/@{handle}"
 	routeAASA    = "/.well-known/apple-app-site-association"
 	routeSupport = "/support"
+	routeSite    = "/site"
 	routeOther   = "web"
 )
 
@@ -302,6 +338,8 @@ func (s *Site) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		route = routeAASA
 	case path == routeSupport && s.support != nil:
 		route = routeSupport
+	case path == routeSite:
+		route = routeSite
 	case path == routePrivacy:
 		route = routePrivacy
 	case path == routeTerms:
@@ -354,11 +392,13 @@ func (s *Site) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case routeComment:
 		s.page(w, r, s.comment, s.cspScript, "public, max-age=300")
 	case routeSupport:
-		s.page(w, r, s.support, s.cspPlain, "public, max-age=300")
+		s.page(w, r, pickLanguage(w, r, s.support, s.supportES), s.cspPlain, "public, max-age=300")
+	case routeSite:
+		s.page(w, r, pickLanguage(w, r, s.site, s.siteES), s.cspPlain, "public, max-age=300")
 	case routePrivacy:
-		s.page(w, r, s.privacy, s.cspDoc, "public, max-age=300")
+		s.page(w, r, pickLanguage(w, r, s.privacy, s.privacyES), s.cspDoc, "public, max-age=300")
 	case routeTerms:
-		s.page(w, r, s.terms, s.cspDoc, "public, max-age=300")
+		s.page(w, r, pickLanguage(w, r, s.terms, s.termsES), s.cspDoc, "public, max-age=300")
 	case routeAASA:
 		// Status 200, application/json, no redirect (auth §3).
 		h.Set("Content-Type", "application/json")

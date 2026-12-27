@@ -31,7 +31,7 @@ public final class IntroViewController: UIViewController {
     private let dawn = DawnView()
     private let mark = StemMarkView(shadowed: true)
     private lazy var steps = UIHostingController(rootView: IntroStepsView(model: model))
-    private enum MarkPlace { case splash, promise, gone }
+    private enum MarkPlace { case launch, splash, promise, gone }
     private var markPlace = MarkPlace.splash
     private var splashInterval: OSSignpostIntervalState?
     /// The bounds, safe area and mode the dawn was last laid out for.
@@ -133,7 +133,7 @@ public final class IntroViewController: UIViewController {
 
         mark.accessibilityIdentifier = "introMark"
         // The mark wears the Home Screen icon's colors, as the splash before it did.
-        mark.apply(SplashTheme.theme(for: model.icon))
+        mark.apply(SplashTheme.theme(for: splashIcon ?? model.icon))
         view.addSubview(mark)
 
         if isUpdate {
@@ -233,11 +233,11 @@ public final class IntroViewController: UIViewController {
 
     /// The layout for the window now (`IntroLayout.Mode`): from the size classes, the safe area, the
     /// text size and the fold's region. Never the device, the screen or the orientation.
-    private func mode(safe: CGRect) -> IntroLayout.Mode {
+    private func mode(safe: CGRect) -> (mode: IntroLayout.Mode, rowInset: CGFloat) {
         let traits = traitCollection
         let widthRegular = traits.horizontalSizeClass == .regular
         let heightRegular = traits.verticalSizeClass == .regular
-        guard widthRegular, heightRegular else { return .phone }
+        guard widthRegular, heightRegular else { return (.phone, 0) }
         let division = view.reservedRegions(kind: .division, options: .includeInactive).first
         // A vertical crease only (book pose); a horizontal one (tabletop) needs no layout of its own.
         let fold = division.map(\.frame).flatMap { $0.height > $0.width ? Double($0.minX)...Double($0.maxX) : nil }
@@ -245,7 +245,7 @@ public final class IntroViewController: UIViewController {
             safe: Double(safe.minX)...Double(safe.maxX), widthRegular: widthRegular, heightRegular: heightRegular,
             accessibilityText: traits.preferredContentSizeCategory.isAccessibilityCategory,
             safeHeight: Double(safe.height), fold: fold, foldActive: division?.isActive ?? false
-        ) else { return .regular }
+        ) else { return (.regular, 0) }
         // The spread keeps the phone's side margin from the safe edges (more where it is centered).
         let margin = CGFloat(FixedChoices.introWideMargin)
         let leftLower = CGFloat(columns.words.lowerBound)
@@ -255,7 +255,10 @@ public final class IntroViewController: UIViewController {
         // The art leads, the words and buttons follow (art, headline, line, buttons): the art on
         // the right in a right-to-left language.
         let rightToLeft = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
-        return rightToLeft ? .wide(words: left, picture: right) : .wide(words: right, picture: left)
+        // There the art is under the clock and keeps clear of it whole.
+        guard !rightToLeft else { return (.wide(words: left, picture: right), 0) }
+        let words = IntroLayout.words(right, bounds: view.bounds, hasFold: fold != nil)
+        return (.wide(words: words.span, picture: left), words.rowInset)
     }
 
     override public func viewDidLayoutSubviews() {
@@ -264,7 +267,8 @@ public final class IntroViewController: UIViewController {
         let safe = contentFrame
         if model.safeHeight != safe.height { model.safeHeight = safe.height }
         if model.safeMinX != safe.minX { model.safeMinX = safe.minX }
-        let mode = mode(safe: safe)
+        let (mode, rowInset) = self.mode(safe: safe)
+        if model.wordsRowInset != rowInset { model.wordsRowInset = rowInset }
         let spread = IntroLayout.spread(safe: safe, bounds: view.bounds, mode: mode)
         if model.spreadTop != spread.minY - safe.minY { model.spreadTop = spread.minY - safe.minY }
         if model.spreadHeight != spread.height { model.spreadHeight = spread.height }
@@ -292,6 +296,7 @@ public final class IntroViewController: UIViewController {
             widthRegular: traits.horizontalSizeClass == .regular, heightRegular: traits.verticalSizeClass == .regular
         )
         if model.canUnfold != canUnfold { model.canUnfold = canUnfold }
+        fitSheet()
         layoutMark()
         // A new size (the Duo unfolding, a rotation) moves the dawn with it, at once.
         if laidOut.map({ $0.0 != view.bounds || $0.1 != safe || $0.2 != mode }) ?? true {
@@ -337,16 +342,100 @@ public final class IntroViewController: UIViewController {
     /// The launch splash covers the intro's first frame (docs/state-rules.md, "Launch splash"):
     /// the mark waits to assemble until the dive opens onto it. Set before the view appears.
     public var waitsForLaunchSplash = false
-    private var firstFrameCommitted = false
+    private(set) var firstFrameCommitted = false
 
     /// The launch splash is opening (or gone): the mark assembles now.
     public func launchSplashIsOpening() {
         guard waitsForLaunchSplash else { return }
         waitsForLaunchSplash = false
+        if sheet != nil { return openSheet() }
         if firstFrameCommitted, !isSplashing, mark.isHidden { playSplash() }
     }
 
-    override public var preferredStatusBarStyle: UIStatusBarStyle { .default }
+    /// Debug builds: the icon the splash was asked to wear.
+    private let splashIcon = SplashDebug(arguments: ProcessInfo.processInfo.arguments).icon
+
+    /// The splash's paper, over the intro's, until it has opened.
+    private var sheet: IntroSheetView?
+
+    /// The splash's mark is this one from now on: the same picture at the same place, under the splash.
+    /// False: this window is not the one the splash was laid out for.
+    func takeMark(_ handover: SplashHandover) -> Bool {
+        guard sheet == nil, waitsForLaunchSplash, firstFrameCommitted, !isSplashing, view.bounds.size == handover.layout.size else { return false }
+        let sheet = IntroSheetView(handover)
+        view.insertSubview(sheet, belowSubview: dawn)
+        self.sheet = sheet
+        clockOnSheet = true
+        setNeedsStatusBarAppearanceUpdate()
+        markPlace = .launch
+        mark.showAssembled()
+        mark.wear(handover)
+        mark.isHidden = false
+        layoutMark()
+        return true
+    }
+
+    /// The icon's paper opens from under the ring, and out of the mark the dawn opens while the mark goes
+    /// straight to its place on the first page.
+    private func openSheet() {
+        isSplashing = true
+        splashInterval = Signposts.signposter.beginAnimationInterval(Signposts.introSplash)
+        music = IntroMusic.begin(.splash)
+        if Motion.prefersCrossfade {
+            // Only the paper under the mark changes.
+            clockLeavesSheet()
+            mark.shed(duration: Motion.crossfadeDuration)
+            sheet?.fade { [weak self] in
+                guard let self else { return }
+                dropSheet()
+                // Held: only a tap ends the splash (`holdsSplash`).
+                if !Self.holdsSplash { splashEnded() }
+            }
+            return
+        }
+        after(FixedChoices.introSheetOpening * (sheet?.clearsTop ?? 0)) { $0.clockLeavesSheet() }
+        sheet?.open { [weak self] in self?.dropSheet() }
+        mark.shed(duration: FixedChoices.introMarkChange)
+        after(FixedChoices.introSheetLead) {
+            // Held: only a tap ends the splash (`holdsSplash`).
+            if !Self.holdsSplash { $0.splashEnded() }
+        }
+    }
+
+    private func clockLeavesSheet() {
+        guard clockOnSheet else { return }
+        clockOnSheet = false
+        UIView.animate(withDuration: 0.15) { self.setNeedsStatusBarAppearanceUpdate() }
+    }
+
+    private func dropSheet() {
+        sheet?.removeFromSuperview()
+        sheet = nil
+        clockLeavesSheet()
+    }
+
+    /// The window changed (the Duo folded or turned) while the splash's paper still lay over the intro:
+    /// it was cut for the old one, so it goes at once and the mark takes its place in the new one.
+    private func fitSheet() {
+        guard let sheet, sheet.layout.size != view.bounds.size else { return }
+        dropSheet()
+        mark.shed(duration: 0)
+        guard markPlace == .launch else { return }
+        markPlace = .splash
+        // Not opening yet: the splash ends with the change too, and the mark is written as without one.
+        if waitsForLaunchSplash { mark.isHidden = true }
+    }
+
+    private func after(_ seconds: Double, _ body: @escaping (IntroViewController) -> Void) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in self.map(body) }
+    }
+
+    /// The clock is on the splash's paper until that has opened past it.
+    private var clockOnSheet = false
+    override public var preferredStatusBarStyle: UIStatusBarStyle {
+        guard clockOnSheet, let sheet else { return .default }
+        return sheet.statusBarIsLight ? .lightContent : .darkContent
+    }
 
     // MARK: Splash
 
@@ -376,7 +465,8 @@ public final class IntroViewController: UIViewController {
     /// A tap during the splash lands the mark at once and goes on.
     @objc private func splashTapped() {
         guard isSplashing else { return }
-        mark.showAssembled()
+        // The splash's mark is whole already: only one still being written is finished here.
+        if markPlace == .splash { mark.showAssembled() }
         splashEnded()
     }
 
@@ -437,12 +527,11 @@ public final class IntroViewController: UIViewController {
     }
 
     /// The room the music's glyph and Skip take at the dawn window's right edge, so a band's
-    /// sun rises beside them, not under them. 0 where there is no glyph (the sun was always clear
-    /// of Skip alone) and in a right-to-left layout (they are on the left).
+    /// sun rises beside them, not under them. Kept while the glyph is hidden too: it comes back with
+    /// no new layout. 0 with no music (the sun was always clear of Skip alone) and in a right-to-left layout (they are on the left).
     private var trailingControls: CGFloat {
-        let shown = HapticCompanion.shared.isAvailable || Soundtrack.shared.canChooseMusic
         // On wide screens they are on the paper over the words, not in the window.
-        guard shown, !model.mode.isWide, view.effectiveUserInterfaceLayoutDirection == .leftToRight else { return 0 }
+        guard Soundtrack.shared.hasMusic, !model.mode.isWide, view.effectiveUserInterfaceLayoutDirection == .leftToRight else { return 0 }
         // Skip's inset and width (which grows with the text size), then the glyph's target. An
         // update intro's last slide has no Skip: the inset alone.
         // The words' width at the default size: "Not Now", or "Skip" (`StepView.skipButton`).
@@ -466,7 +555,7 @@ public final class IntroViewController: UIViewController {
             dawn.apply(scene(step), animation: IntroMotion.dawnStep)
         }
         // A pick on the icon step recolors the mark for a return to the promise step.
-        mark.apply(SplashTheme.theme(for: model.icon))
+        mark.apply(SplashTheme.theme(for: splashIcon ?? model.icon))
         switch step {
         case .promise: moveMark(to: .promise)
         default: moveMark(to: .gone)
@@ -490,23 +579,17 @@ public final class IntroViewController: UIViewController {
         }
     }
 
-    /// The signature moment: the dawn opens out of the mark, growing from the ring's own window into
-    /// the page's while the mark settles on its sill.
+    /// The signature moment: the dawn opens out of the mark's window and grows into the page's while the
+    /// mark settles on its sill.
     private func openDawn(on step: IntroModel.Step) {
         let target = scene(step)
-        if Motion.prefersCrossfade {
+        guard !Motion.prefersCrossfade, let from = markRect(at: markPlace), let to = step == .promise ? markRect(at: .promise) : from else {
             dawn.apply(target)
             UIView.animate(withDuration: Motion.crossfadeDuration) { self.dawn.alpha = 1 }
             return
         }
-        var start = target
-        let circle = mark.windowRect(in: view)
-        start.frame = circle
-        start.cornerRadius = circle.width / 2
-        start.rise = 0
-        dawn.apply(start)
-        dawn.alpha = 1
-        dawn.apply(target, animation: IntroMotion.dawn)
+        UIView.animate(withDuration: FixedChoices.introDawnFade) { self.dawn.alpha = 1 }
+        dawn.open(DawnOpening(from: StemMarkView.ring(in: from), to: StemMarkView.ring(in: to), target: target))
     }
 
     private func moveMark(to place: MarkPlace) {
@@ -526,24 +609,46 @@ public final class IntroViewController: UIViewController {
             }
             return
         }
+        if Motion.prefersCrossfade, !mark.isHidden {
+            // One mark at a time: it goes where it was, then comes at its place. A crossfade of the view showed
+            // both. All of it runs in the render server: the page is being built just then.
+            let layer = mark.layer, old = (layer.position, layer.transform)
+            layoutMark()
+            for (key, value) in [("position", NSValue(cgPoint: old.0)), ("transform", NSValue(caTransform3D: old.1))] {
+                let stay = CABasicAnimation(keyPath: key)
+                stay.fromValue = value
+                stay.toValue = value
+                stay.duration = Motion.crossfadeDuration / 2
+                layer.add(stay, forKey: "stay " + key)
+            }
+            let fade = CAKeyframeAnimation(keyPath: "opacity")
+            fade.values = [1, 0, 1]
+            fade.duration = Motion.crossfadeDuration
+            layer.add(fade, forKey: "crossfade")
+            return
+        }
         // Onto the promise step's place, on the same spring as the dawn opening behind it.
         Motion.animate(IntroMotion.dawn, crossfading: view) {
             self.layoutMark()
         }
     }
 
-    private func layoutMark() {
-        guard markPlace != .gone else { return }
-        let safe = stage
-        let target: CGRect
-        switch markPlace {
-        case .splash:
-            target = IntroLayout.splashMark(safe: safe, mode: model.mode)
-        case .promise:
-            target = IntroLayout.promiseMark(safe: safe, mode: model.mode)
-        case .gone:
-            return
+    /// The mark's square at one of its places; nil where it has none.
+    private func markRect(at place: MarkPlace) -> CGRect? {
+        switch place {
+        case .launch:
+            // The icon's paper is gone, and the mark waits where that had it.
+            guard let launch = sheet?.layout else { return mark.frame }
+            let side = StemMarkView.side(unit: launch.unit)
+            return CGRect(x: launch.markRect.midX - side / 2, y: launch.markRect.midY - side / 2, width: side, height: side)
+        case .splash: return IntroLayout.splashMark(safe: stage, mode: model.mode)
+        case .promise: return IntroLayout.promiseMark(safe: stage, mode: model.mode)
+        case .gone: return nil
         }
+    }
+
+    private func layoutMark() {
+        guard let target = markRect(at: markPlace) else { return }
         // Moved by center and scale, so the layers inside never relayout mid-flight.
         let base = CGRect(x: 0, y: 0, width: 220, height: 220)
         if mark.bounds != base { mark.bounds = base }
@@ -569,7 +674,7 @@ public final class IntroViewController: UIViewController {
         // The band is whole on the last page, whichever that is.
         case .messages, .defaultBrowser: model.isLastStep ? .defaultBrowser : .messages
         // Never in onboarding (an update intro's slide, which plays its rung above).
-        case .packages: .update(slide: 0, of: 1)
+        case .packages, .frameless: .update(slide: 0, of: 1)
         }
     }
 

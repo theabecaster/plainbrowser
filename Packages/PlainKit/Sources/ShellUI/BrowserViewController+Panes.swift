@@ -72,8 +72,10 @@ final class DuoUIState {
     var statusCornerSource = "none"
     var lastStatusReading: StatusZoneReading?
     /// Page tabs of the shown mode in the window, kept as tabs change: the strip shows from the
-    /// second.
-    var pageTabCount = 0
+    /// first. 1 until the saved tabs are in, so the row does not arrive after the launch.
+    var pageTabCount = 1
+    /// The saved tabs were in at the last count.
+    var hasCountedTabs = false
     /// The mode `pageTabCount` was counted in: a change of it fades the list in or out in place.
     var pageTabCountIsPrivate = false
     /// The lists (a profile's regular tabs by its id, the private tabs by nil) that have shown in
@@ -158,7 +160,7 @@ extension BrowserViewController {
             width: max(0, bounds.width - safe.left - safe.right), height: max(0, bounds.height - safe.top)
         )
         let division = view.reservedRegions(kind: .division, options: .includeInactive).first
-        var occlusions = view.reservedRegions(kind: .occlusion).map(\.frame)
+        var occlusions = view.occlusions
         #if DEBUG
         // The simulator's resizable window (`devicectl device appResize`, the stand-in for the
         // inner screen while Device Hub can't be driven) reports the outer screen's sensor regions.
@@ -177,7 +179,8 @@ extension BrowserViewController {
             isRegularWidth: regularWidth,
             isRegularHeight: traitCollection.verticalSizeClass == .regular,
             tabLayout: duo.tabLayout,
-            requestedSidebar: duo.sidebarRequest,
+            // Frameless holds the sidebar away without touching what the person chose.
+            requestedSidebar: framelessUI.isOn ? .hidden : duo.sidebarRequest,
             paneCount: session.tabs.panes.count,
             tabCount: duo.listsTabs ? max(2, duo.pageTabCount) : duo.pageTabCount,
             focusedPane: session.tabs.focusedPane,
@@ -282,6 +285,7 @@ extension BrowserViewController {
         }
         guard layout != previous || shown != panes.shown else { return }
         duo.layout = layout
+        updateWhichMessagesShows()
         // Messages moves between its full-screen surface and the side pane with the window's
         // width (a fold, an unfold), after this layout pass.
         if layout.sidePaneAvailable != previous?.sidePaneAvailable {
@@ -336,7 +340,16 @@ extension BrowserViewController {
             updateButtons()
         }
         // The side pane left the screen with the layout (a fold to the outer screen).
-        if previous?.sidePaneColumn != nil, layout.sidePaneColumn == nil { sidePaneUI.controller?.paneWillHide() }
+        if previous?.sidePaneColumn != nil, layout.sidePaneColumn == nil {
+            sidePaneUI.controller?.paneWillHide(underSwitcher: isShowingGallery)
+        }
+        // It is back with the layout (an unfold) on the section it had, which it does not show
+        // anew: that section reads the page that shows now. An opening pane does this at its rest.
+        if let previous, !previous.sidePaneAvailable, layout.sidePaneColumn != nil {
+            sidePaneUI.controller?.pageDidChange()
+        }
+        // A pane or a sidebar that a new size brought beside the page under the switcher at rest.
+        if isShowingGallery, chromeGlass.isHidden { placeSwitcherGround(1) }
     }
 
     /// Puts the chrome's lane at `lane`, touching only the constants that differ.
@@ -352,8 +365,10 @@ extension BrowserViewController {
     func relayOutOnReturn() {
         guard isViewLoaded, view.window != nil else { return }
         if barModeIsStale { updateBarMode() }
+        finishFramelessMotion()
         view.setNeedsLayout()
         view.layoutIfNeeded()
+        readFramelessHint()
     }
 
     private static func slideGeometryChanged(
@@ -397,18 +412,20 @@ extension BrowserViewController {
     /// the pool reads where each reader is from the layout they still see (desktop or mobile
     /// across the fold). Called with the layout about to be applied, and with none when the safe
     /// area changed (`viewSafeAreaInsetsDidChange`): a fold changes the safe area first, which
-    /// alone makes the page wider, and announces the resize a few frames later.
+    /// alone makes the page wider, and announces the resize a few frames later. The top bar can go
+    /// before the resize too, with every pane's size as it was: the insets that follow move the page.
     func notePaneSizes(_ next: DuoLayout? = nil) {
         // A window resize and a divider drag say so themselves, once, when they start.
         guard let previous = duo.layout, view.bounds.width > 0, !duo.isResizing, sidePaneUI.divider?.activeSpan == nil
         else { return }
         let layout = next ?? DuoLayout(layoutInput())
-        guard previous.paneFrames.map(\.size) != layout.paneFrames.map(\.size) else { return }
+        let barMoves = previous.chromeOnTop != layout.chromeOnTop
+        guard barMoves || previous.paneFrames.map(\.size) != layout.paneFrames.map(\.size) else { return }
         let sizes = { (frames: [CGRect]) in frames.map { "\(Int($0.width))x\(Int($0.height))" }.joined(separator: ",") }
         let cause = next == nil ? "safe area" : "layout"
         DuoUIState.logger.notice("""
             panes \(sizes(previous.paneFrames), privacy: .public) to \(sizes(layout.paneFrames), privacy: .public) \
-            (\(cause, privacy: .public))
+            (\(cause, privacy: .public)\(barMoves ? ", top bar \(layout.chromeOnTop ? "comes" : "goes")" : "", privacy: .public))
             """)
         session.pool.panesMayChange()
     }
@@ -521,6 +538,7 @@ extension BrowserViewController {
     /// `id`'s web view is now in pane slot `slot` (and in no other). A tab it displaced there, on
     /// screen nowhere else, leaves the screen (detached, so the pool's tiers can reclaim it).
     func record(_ id: TabID, inSlot slot: Int) {
+        defer { placeCardFaces() }
         if let displaced = duo.slotTabs[slot], displaced != id, displaced != currentTab?.id,
            !isShownInOtherPane(displaced), let tab = session.tabs.existingTab(displaced) {
             session.pool.detach(tab)
@@ -619,8 +637,7 @@ extension BrowserViewController {
         let focused = session.tabs.focusedPane
         Signposts.signposter.emitEvent(Signposts.paneFocus, "\(focused)")
         updatePaneLooks()
-        duo.sidebar?.reloadTabs()
-        duo.strip?.reloadTabs()
+        reloadTabLists()
         view.setNeedsLayout()
         Motion.animate(Motion.even(Motion.urlFocusSpring), changes: { self.view.layoutIfNeeded() })
         expandChrome(animated: true)
@@ -828,18 +845,18 @@ extension BrowserViewController {
     /// Close Pane while one shows.
     func paneMenuItems(for tab: Tab?, rules: ControlRules) -> [UIMenuElement] {
         if rules.paneItems {
-            let swap = UIAction(title: "Swap Panes", image: UIImage(systemName: "arrow.left.arrow.right")) { [weak self] _ in
+            let swap = UIAction(title: String(localized: "Swap Panes"), image: UIImage(systemName: "arrow.left.arrow.right")) { [weak self] _ in
                 self?.swapPanes()
             }
             swap.accessibilityIdentifier = "menu.swapPanes"
-            let close = UIAction(title: "Close Pane", image: UIImage(systemName: "rectangle.portrait.badge.xmark")) { [weak self] _ in
+            let close = UIAction(title: String(localized: "Close Pane"), image: UIImage(systemName: "rectangle.portrait.badge.xmark")) { [weak self] _ in
                 self?.closeFocusedPane()
             }
             close.accessibilityIdentifier = "menu.closePane"
             return [swap, close]
         }
         guard rules.openInOtherPane, let tab else { return [] }
-        let open = UIAction(title: "Open in Other Pane", image: UIImage(systemName: "rectangle.split.2x1")) { [weak self, weak tab] _ in
+        let open = UIAction(title: String(localized: "Open in Other Pane"), image: UIImage(systemName: "rectangle.split.2x1")) { [weak self, weak tab] _ in
             guard let self, let tab else { return }
             openInOtherPane(tab, cause: .user)
         }
@@ -893,6 +910,8 @@ extension BrowserViewController {
         // Window bounds are changing: end the visual slide without dropping queued presses, which
         // resume from `endWindowResize(generation:)` once the resize settles.
         tabsUI.swipe.cancelSlide(resume: false)
+        cancelFramelessPush()
+        endFramelessTip()
         // A drag or settle of the side pane's divider stops: the window's width rides the
         // transition, mapped to the new bounds (`SidePaneDividerGeometry.rest(for:)`).
         sidePaneUI.divider?.cancel()
@@ -913,9 +932,12 @@ extension BrowserViewController {
             Signposts.signposter.endInterval(Signposts.foldTransition, interval)
             duo.resizeInterval = nil
         }
+        noteVerticalBarColumn()
+        framelessWindowResized()
         keepTurnAnchors()
         session.pool.panesDidChange()
         tabsUI.swipe.resumeQueuedSteps()
+        showWaitingMicrophone()
     }
 }
 
@@ -966,6 +988,8 @@ extension BrowserViewController {
             + ",wants=\(Int(wanted.lowerBound.rounded()))+\(Int((wanted.upperBound - wanted.lowerBound).rounded()))"
             + ",pill=\(Int(pill.frame.minX.rounded()))...\(Int(pill.frame.maxX.rounded()))"
             + ",resizing=\(duo.isResizing),slide=\(sidePaneUI.slideLane != nil)"
+            + ",collapse=\(collapseProgress),rest=\(chromeRestProgress),snapping=\(isChromeSnapping)"
+            + ",editing=\(isEditingAddress),mayHide=\(currentRules().chromeMayHide),frameless=\(framelessUI.phase),paper=\(framelessUI.showsMotion)"
         return (shownPanes.map { index -> String in
             let name = "\(index)\(index == focused ? "*" : "")"
             guard panes.indices.contains(index), let id = panes[index], let tab = session.tabs.existingTab(id),
@@ -976,10 +1000,12 @@ extension BrowserViewController {
             return "\(name):top=\(Int(obscured.top.rounded())),bottom=\(Int(obscured.bottom.rounded()))"
                 + ",left=\(Int(obscured.left.rounded())),right=\(Int(obscured.right.rounded()))"
                 + ",start=\(Int(scrollView.adjustedContentInset.top.rounded()))"
+                + ",y=\(Int((scrollView.contentOffset.y * 10).rounded()))"
                 + ",topEdge=\(scrollView.topEdgeEffect.isHidden ? "hidden" : "shown")"
                 + ",bottomEdge=\(scrollView.bottomEdgeEffect.isHidden ? "hidden" : "shown")"
                 + ",x=\(Int(frame.minX.rounded())),width=\(Int(frame.width.rounded()))"
                 + ",contentWidth=\(Int(scrollView.contentSize.width.rounded()))"
+                + ",switching=\(session.pool.isSwitchingContentMode(tab))"
                 + ",page=\(webView.url?.lastPathComponent ?? "none")"
         } + [drops, safe, bar]).joined(separator: ";")
     }

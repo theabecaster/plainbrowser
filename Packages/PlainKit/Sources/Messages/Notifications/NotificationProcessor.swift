@@ -311,6 +311,17 @@ public enum NotificationRows {
         rows.filter { $0.thread == thread && ($0.seq.map { $0 <= through } ?? false) }.map(\.identifier)
     }
 
+    /// Which chats' delivered rows go now, of those whose unread count just went to zero (`read`).
+    /// One read with its chat out of sight and the engine not caught up (a reply from a
+    /// notification, in the background) waits in `owed`: a newer message may have its row there and
+    /// not be in the count yet. Caught up, it goes if nothing in it is unread.
+    static func cleared(read: [String], owed: inout Set<String>, unread: [String: Int], connected: Bool, isVisible: (String) -> Bool) -> [String] {
+        owed.formUnion(read)
+        let now = owed.filter { connected || isVisible($0) }
+        owed.subtract(now)
+        return now.filter { unread[$0] == 0 }
+    }
+
     /// A request row whose asker no longer waits. A row without an asker (the extension could
     /// not open it) goes only once no request waits at all.
     public static func requestAnswered(requester: String?, asking: Set<String>) -> Bool {
@@ -343,13 +354,20 @@ public enum NotificationRows {
     public struct Made: Equatable, Sendable {
         public static let key = "h"
         public var messageID: ID16?
+        /// Who sent that message. Nil on a row from before this build, and on one that shows no
+        /// message of its own (`NotificationPlan.isMessage`).
+        public var sender: ID16?
         public var carriesMedia = false
         public var hidingMedia = false
         public var hidden = false
         public var rebuilt = false
 
-        public init(messageID: ID16? = nil, carriesMedia: Bool = false, hidingMedia: Bool = false, hidden: Bool = false, rebuilt: Bool = false) {
+        public init(
+            messageID: ID16? = nil, sender: ID16? = nil, carriesMedia: Bool = false, hidingMedia: Bool = false, hidden: Bool = false,
+            rebuilt: Bool = false
+        ) {
             self.messageID = messageID
+            self.sender = sender
             self.carriesMedia = carriesMedia
             self.hidingMedia = hidingMedia
             self.hidden = hidden
@@ -358,7 +376,8 @@ public enum NotificationRows {
 
         public init(_ plan: NotificationPlan) {
             self.init(
-                messageID: plan.messageID, carriesMedia: plan.carriesMedia, hidingMedia: plan.madeHidingMedia,
+                messageID: plan.messageID, sender: plan.isMessage ? plan.sender?.accountID : nil, carriesMedia: plan.carriesMedia,
+                hidingMedia: plan.madeHidingMedia,
                 hidden: plan.madeHidden, rebuilt: plan.shownSeq != nil
             )
         }
@@ -367,6 +386,7 @@ public enum NotificationRows {
         public var userInfo: [String: Any] {
             var d: [String: Any] = ["c": carriesMedia, "hm": hidingMedia, "hd": hidden, "rb": rebuilt]
             if let messageID { d["m"] = messageID.uuidString }
+            if let sender { d["s"] = sender.uuidString }
             return d
         }
 
@@ -380,7 +400,10 @@ public enum NotificationRows {
                 guard let s = m as? String, let parsed = ID16(uuidString: s.lowercased()) else { return nil }
                 id = parsed
             }
-            self.init(messageID: id, carriesMedia: c, hidingMedia: hm, hidden: hd, rebuilt: rb)
+            self.init(
+                messageID: id, sender: (d["s"] as? String).flatMap { ID16(uuidString: $0.lowercased()) },
+                carriesMedia: c, hidingMedia: hm, hidden: hd, rebuilt: rb
+            )
         }
     }
 

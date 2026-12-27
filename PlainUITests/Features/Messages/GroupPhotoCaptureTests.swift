@@ -83,7 +83,7 @@ final class GroupPhotoCaptureTests: XCTestCase {
         for i in 0..<16 { shot(String(format: "group-photo-frames-land-%02d", i)) }
         pause(1)
         shot("group-photo-landed-info")
-        let done = app.buttons["Done"].firstMatch
+        let done = app.buttons[L("Done")].firstMatch
         if done.waitFor(timeout: 3), done.isHittable { done.tap() }
         pause(1.2)
         shot("group-photo-landed-conversation")

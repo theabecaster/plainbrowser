@@ -56,7 +56,7 @@ final class PillReloadTests: XCTestCase {
 
         let reload = app.buttons["pill.reload"]
         XCTAssertTrue(reload.waitFor(timeout: 3), "a loaded page has Reload in the pill")
-        XCTAssertEqual(reload.label, "Reload")
+        XCTAssertEqual(reload.label, L("Reload"))
         XCTAssertFalse(app.buttons["pill.stop"].exists)
         reload.tap()
         app.waitForPage("Fresh 2")
@@ -67,7 +67,7 @@ final class PillReloadTests: XCTestCase {
         // The long press: one choice, Reload Without Cache, and not the page sheet.
         XCTAssertTrue(reload.waitFor(timeout: 3))
         reload.press(forDuration: 1.0)
-        let item = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Reload Without Cache'")).firstMatch
+        let item = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", L("Reload Without Cache"))).firstMatch
         XCTAssertTrue(item.waitFor(timeout: 3), "the long press offers Reload Without Cache")
         XCTAssertFalse(app.buttons["menu.copyLink"].exists, "the hold on the glyph is not the pill's page sheet")
         item.tap()
@@ -94,7 +94,7 @@ final class PillReloadTests: XCTestCase {
         app.submit(server.address("/slow"))
         let stop = app.buttons["pill.stop"]
         XCTAssertTrue(stop.waitFor(timeout: 4), "Stop shows while the page loads")
-        XCTAssertEqual(stop.label, "Stop")
+        XCTAssertEqual(stop.label, L("Stop"))
         XCTAssertFalse(app.buttons["pill.reload"].exists, "Reload and Stop share one place")
         stop.tap()
         XCTAssertTrue(stop.waitForNonExistence(timeout: 4), "a stopped load no longer shows Stop")
@@ -103,14 +103,14 @@ final class PillReloadTests: XCTestCase {
 
     func testNoGlyphWhereItsPageButtonOrTheReaderOwnsIt() throws {
         let app = try launch()
-        // An error page: Try Again is the one way to load it again.
+        // An error page: its Reload is the one way to load it again.
         let closed = try TestServer()
         try closed.start()
         let port = closed.port
         closed.stop()
         app.submit("http://127.0.0.1:\(port)/nothing")
-        XCTAssertTrue(app.staticTexts["The site refused the connection."].waitFor(timeout: 8))
-        XCTAssertFalse(app.buttons["pill.reload"].exists, "Try Again owns an error page")
+        XCTAssertTrue(app.staticTexts[L("The site refused the connection.")].waitFor(timeout: 8))
+        XCTAssertFalse(app.buttons["pill.reload"].exists, "the page's own Reload does it")
         XCTAssertFalse(app.buttons["pill.stop"].exists)
 
         // The reader: the article is what the page has.
@@ -177,14 +177,14 @@ final class PillReloadTests: XCTestCase {
         let enabled = NSPredicate(format: "isEnabled == true")
         XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: enabled, object: row)], timeout: 5), .completed)
         row.tap()
-        XCTAssertTrue(app.buttons["Dark"].waitFor(timeout: 2))
-        app.buttons["Dark"].tap()
-        app.buttons["Done"].tap()
+        XCTAssertTrue(app.buttons[L("Dark")].waitFor(timeout: 2))
+        app.buttons[L("Dark")].tap()
+        app.buttons[L("Done")].tap()
         app.submit(server.address("/light-site"))
         app.waitForPage("Light Only")
         // Site Settings > Page Appearance > Dark: the way in on every layout.
         app.buttons["more"].tap()
-        let site = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Site Settings'")).firstMatch
+        let site = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", L("Site Settings"))).firstMatch
         if site.waitFor(timeout: 2) { site.tap() }
         // Captioned "Appearance" there, under the site's name (`menu.pageAppearance`).
         let menu = app.buttons["menu.pageAppearance"].firstMatch
@@ -290,13 +290,13 @@ final class PillReloadCaptureTests: XCTestCase {
         if app.buttons["pill.stop"].exists { app.buttons["pill.stop"].tap() }
         pause(1)
 
-        // An error page: Try Again, no glyph.
+        // An error page: its Reload, no glyph.
         let closed = try TestServer()
         try closed.start()
         let port = closed.port
         closed.stop()
         open(app, "http://127.0.0.1:\(port)/nothing")
-        _ = app.staticTexts["The site refused the connection."].waitFor(timeout: 8)
+        _ = app.staticTexts[L("The site refused the connection.")].waitFor(timeout: 8)
         pause(1)
         shot("7-error")
 
@@ -333,9 +333,9 @@ final class PillReloadCaptureTests: XCTestCase {
                 if row.waitFor(timeout: 3) {
                     pause(2)
                     row.tap()
-                    if app.buttons["Dark"].waitFor(timeout: 2) { app.buttons["Dark"].tap() }
+                    if app.buttons[L("Dark")].waitFor(timeout: 2) { app.buttons[L("Dark")].tap() }
                 }
-                if app.buttons["Done"].waitFor(timeout: 2) { app.buttons["Done"].tap() }
+                if app.buttons[L("Done")].waitFor(timeout: 2) { app.buttons[L("Done")].tap() }
                 pause(1)
             }
         }

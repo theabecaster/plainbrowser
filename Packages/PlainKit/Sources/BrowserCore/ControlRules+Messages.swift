@@ -39,16 +39,21 @@ extension ControlRules {
     /// the button with it.
     public var messagesButton: ControlVisibility { state.offersMessages ? .shown : .hidden }
 
-    /// The search sheet's Messages button (owner, 2026-12-13: the keyboard covers the bar on an
-    /// empty tab, so Messages would be unreachable): sits at the open field's trailing end while
-    /// editing on an empty tab, wherever the app has Messages.
-    public var messagesInSearch: ControlVisibility {
-        state.offersMessages && state.isEditing && state.hasTab && !state.hasPage ? .shown : .hidden
-    }
-
     /// The button's face: selected while Messages is on screen (the side pane's section, or its
     /// full-screen surface beside the Duo's vertical bar). A tap then goes back to the page.
     public var messagesButtonSelected: Bool { state.isMessagesInPane || state.isMessagesSurfaceOpen }
+
+    /// Messages fills the window beside the Duo's vertical bar (the outer screen): the page's
+    /// buttons there have nothing on screen to act on, so they rest, and the Messages button,
+    /// selected, is the way back (owner, 2026-12-22: "they are pointless except the messages
+    /// button of course"). Never under a top bar: a chat at Full Width there keeps its page.
+    public var barRestsForMessages: Bool { state.isMessagesSurfaceOpen && state.usesVerticalBar }
+
+    /// What a page button of the bar shows, given its own rule: at rest, dim in its place. A
+    /// hidden one stays hidden, so the bar keeps its shape.
+    public func resting(_ rule: ControlVisibility) -> ControlVisibility {
+        barRestsForMessages && rule.isVisible ? .dimmed : rule
+    }
 }
 
 /// The Messages glyph in the pill (`ControlRules.pillMessages`).

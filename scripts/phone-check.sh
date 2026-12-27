@@ -19,7 +19,7 @@
 #   --token <t>       the cut's token, first on the verdict's line (a late run never answers another cut)
 # <dir>/verdict is written the moment the checks end, before the reinstall:
 #   <token> pass <evidence>  |  <token> fail <reason>  |  <token> away <reason> (no phone, locked,
-#   not paired, not answering)
+#   not paired, not answering, under 1 GB free)
 # <dir>/restore says whether the normal Plain Dev is back (its build number read back from the phone).
 # Exit: 0 pass, 1 fail, 3 away, 4 pass but the normal Plain Dev did not go back, 2 usage.
 # PLAIN_NO_XCODEGEN=1: never regenerate the project (an archive is building beside it). Every call to
@@ -68,13 +68,21 @@ if dc device info lockState --device "$PLAIN_DEVICE" --timeout 20 --json-output 
   verdict "away the test phone is locked"
   exit 3
 fi
+# Room for the two installs: a full phone says so, never an install error counted as a failure
+# (b145, 2026-12-23). A phone that does not say how much is free is checked as before.
+# PLAIN_PHONE_FREE_CMD stands in for the question (the self-test).
+free=$(bounded 20 "${PLAIN_PHONE_FREE_CMD:-scripts/lib/phone-free.py}" "$PLAIN_DEVICE" 2>/dev/null)
+if [[ $free == <-> ]] && (( free < 1000 )); then
+  verdict "away the test iPhone is full: $free MB free"
+  exit 3
+fi
 
 since=$(date +%s)
 [[ ${PLAIN_NO_XCODEGEN:-} == 1 && -d Plain.xcodeproj ]] || xcodegen generate --quiet
 rm -rf $OUT/phone-check.xcresult
 bounded 480 xcodebuild -project Plain.xcodeproj -scheme Plain -configuration Debug -destination "id=$PLAIN_DEVICE" \
   -derivedDataPath build/phone-check-debug -allowProvisioningUpdates -allowProvisioningDeviceRegistration \
-  PLAIN_BUNDLE_SUFFIX=.dev "PLAIN_DISPLAY_SUFFIX= Dev" \
+  PLAIN_BUNDLE_SUFFIX=.dev "PLAIN_DISPLAY_SUFFIX= Dev" -enableCodeCoverage NO \
   test ${TESTS/#/-only-testing:} -resultBundlePath $OUT/phone-check.xcresult > $OUT/xcodebuild.log 2>&1
 rc=$?
 grep -hE "^PHONECHECK|^PHONEMOTION" $OUT/xcodebuild.log | sort -u > $OUT/evidence.txt

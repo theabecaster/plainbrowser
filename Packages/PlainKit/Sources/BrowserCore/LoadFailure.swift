@@ -2,7 +2,7 @@ import Foundation
 
 /// Why a page couldn't load, in the user's terms, and Plain's one sentence for it
 /// (docs/ui-reference.md, "Wording": Plain writes error messages from known cases, never WebKit's
-/// or the server's text). The error page shows the sentence and one button, Try Again (for
+/// or the server's text). The error page shows the sentence and one button, Reload (for
 /// `blockedByPlain`, Go Back and Open Anyway).
 public enum LoadFailure: Equatable, Sendable {
     /// No network: Wi-Fi and cellular are off, or the connection dropped.
@@ -36,6 +36,16 @@ public enum LoadFailure: Equatable, Sendable {
     case blockedByPlain
     /// Anything else.
     case other
+
+    /// The page could not be reached: only waiting or trying again helps, so its error page has the
+    /// lost page to fly meanwhile. Not where there is a choice to make, a warning to read, or
+    /// something of the page's own to fix.
+    public var isUnreachable: Bool {
+        switch self {
+        case .offline, .notFound, .refused, .notAnswering, .timedOut: true
+        case .notPrivate, .badAddress, .redirectLoop, .badResponse, .blockedPort, .restricted, .blockedByPlain, .other: false
+        }
+    }
 
     /// Classifies an error by its domain and code. CFNetwork's codes are the same numbers as
     /// `NSURLError`'s; `underlying` is the error's `NSUnderlyingErrorKey`, checked when the outer
@@ -119,19 +129,19 @@ public enum LoadFailure: Equatable, Sendable {
     /// One plain sentence, sentence case, no jargon.
     public var message: String {
         switch self {
-        case .offline: "You're offline."
-        case .notFound: "Plain can't find this site."
-        case .refused: "The site refused the connection."
-        case .notAnswering: "The site isn't answering."
-        case .timedOut: "The site took too long to answer."
-        case .notPrivate: "This site's connection isn't private."
-        case .badAddress: "This address doesn't work."
-        case .redirectLoop: "This site keeps redirecting."
-        case .badResponse: "The site sent something Plain can't show."
-        case .blockedPort: "Plain doesn't open pages on this port."
-        case .restricted: "This site is restricted on this device."
-        case .blockedByPlain: "Plain's ad and tracker blocking stopped this page."
-        case .other: "Plain couldn't open this page."
+        case .offline: String(localized: "You're offline.")
+        case .notFound: String(localized: "Plain can't find this site.")
+        case .refused: String(localized: "The site refused the connection.")
+        case .notAnswering: String(localized: "The site isn't answering.")
+        case .timedOut: String(localized: "The site took too long to answer.")
+        case .notPrivate: String(localized: "This site's connection isn't private.")
+        case .badAddress: String(localized: "This address doesn't work.")
+        case .redirectLoop: String(localized: "This site keeps redirecting.")
+        case .badResponse: String(localized: "The site sent something Plain can't show.")
+        case .blockedPort: String(localized: "Plain doesn't open pages on this port.")
+        case .restricted: String(localized: "This site is restricted on this device.")
+        case .blockedByPlain: String(localized: "Plain's ad and tracker blocking stopped this page.")
+        case .other: String(localized: "Plain couldn't open this page.")
         }
     }
 }

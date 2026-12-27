@@ -395,21 +395,25 @@ final class MessagesServiceModel: MessagesUIModel {
     /// The conversations on screen: their threads are never let go here.
     @ObservationIgnored private var visible: Set<UUID> = []
 
-    /// How many screens show each conversation now (two windows may show one): the service hears
-    /// visible on the first and invisible (and stopped typing) only when the last leaves.
-    @ObservationIgnored private(set) var screensShowing: [UUID: Int] = [:]
+    /// Which screens show each conversation now (two windows may show one): the service hears
+    /// invisible (and stopped typing) only when the last leaves. By name, never a number: a screen
+    /// that says something twice counts once.
+    @ObservationIgnored private(set) var screensShowing: [UUID: Set<UUID>] = [:]
 
-    func setVisible(_ visible: Bool, conversation: UUID) {
-        let before = screensShowing[conversation] ?? 0
-        let screens = max(0, before + (visible ? 1 : -1))
-        screensShowing[conversation] = screens == 0 ? nil : screens
-        if screens > 0 { self.visible.insert(conversation) } else { self.visible.remove(conversation) }
-        if visible, before == 0 {
+    func setVisible(_ visible: Bool, conversation: UUID, screen: UUID) {
+        let before = screensShowing[conversation] ?? []
+        let screens = visible ? before.union([screen]) : before.subtracting([screen])
+        screensShowing[conversation] = screens.isEmpty ? nil : screens
+        if !screens.isEmpty { self.visible.insert(conversation) } else { self.visible.remove(conversation) }
+        if visible {
+            // Each time, not only for the first screen: the person opened it, so it is read,
+            // whatever another screen left behind (owner, 2026-12-23: a chat opened many times
+            // stayed unread). Nothing to mark costs one small read off the main thread.
             service.setVisible(true, conversationID: Self.string(conversation))
-            service.markRead(Self.string(conversation))
+            guard before.isEmpty else { return }
             loadMembers(of: conversation)
             refreshCountdownStartState(for: conversation)
-        } else if !visible, before > 0, screens == 0 {
+        } else if !before.isEmpty, screens.isEmpty {
             service.setVisible(false, conversationID: Self.string(conversation))
             // Off screen, nothing is being written here (the engine ends it too).
             service.setTyping(false, conversationID: Self.string(conversation))
@@ -1300,7 +1304,8 @@ final class MessagesServiceModel: MessagesUIModel {
     }
 
     func acceptKeyChange(of person: UUID, change: ChatKeyChange, in conversation: UUID) {
-        service.acceptKeyChange(of: Self.string(person), devicesOnly: change.isDevicesOnly)
+        guard let changeID = change.changeID else { return }
+        run { try await self.service.acceptKeyChange(of: Self.string(person), changeID: changeID) }
     }
 
     /// The engine's own message and person, for safety's sheets (Report, Block).
@@ -1426,12 +1431,14 @@ final class MessagesServiceModel: MessagesUIModel {
         case .media(let items, let text):
             message.text = text ?? ""
             message.media = items.map { media(item.id, $0) }
+            message.itemsAreUp = item.sender.isMe && items.allSatisfy { $0.state == .ready }
         case .file(let file, let text):
             message.text = text ?? ""
             message.file = ChatFile(
                 name: file.name ?? String(localized: "File"), mimeType: file.mimeType, byteSize: file.byteSize, file: file.file,
                 state: state(file.state)
             )
+            message.itemsAreUp = item.sender.isMe && file.state == .ready
         case .unsent:
             message.kind = .notice
             message.text = item.sender.isMe
@@ -1444,7 +1451,9 @@ final class MessagesServiceModel: MessagesUIModel {
         case .notice(.keyChanged(let change)):
             message.kind = .keyChange
             message.delivery = nil
-            message.keyChange = ChatKeyChange(isPending: change.isPending, isDevicesOnly: change.isDevicesOnly, isQuiet: change.isQuiet)
+            message.keyChange = ChatKeyChange(
+                isPending: change.isPending, isDevicesOnly: change.isDevicesOnly, isQuiet: change.isQuiet, changeID: change.changeID
+            )
         case .notice(let notice):
             message.kind = .notice
             message.delivery = nil

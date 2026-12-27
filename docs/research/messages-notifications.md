@@ -127,7 +127,9 @@ notifications".
 
 **Presentation override.** After eligibility and counting, while Plain is active,
 `userNotificationCenter(_:willPresent:)` returns no options: no banner, list row or sound. It
-applies to every case, unconditionally. Pushes are still sent; the app clears as it reads.
+applies to every push. Pushes are still sent; the app clears as it reads. Since 2026-12-22 Plain may
+then show its own card with the push's words (`InAppNoticeRules`, docs/research/in-app-notices.md):
+it only takes away from what the extension decided.
 
 Muted conversations stay bold in the list with their own count. Mute ends at its time; the next
 message is evaluated unmuted.

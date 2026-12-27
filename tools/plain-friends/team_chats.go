@@ -451,9 +451,6 @@ func (t *Team) chatsList(o *cliOut, operator string, who bool) error {
 	// start never uses one of the hour's 30.
 	session := ""
 	if who {
-		if t.cfg.Server == "" {
-			return errors.New("--who needs PLAIN_TEAM_SERVER (the service's own variable)")
-		}
 		st, err := loadStateDB(t.db, teamName)
 		if err != nil {
 			return err

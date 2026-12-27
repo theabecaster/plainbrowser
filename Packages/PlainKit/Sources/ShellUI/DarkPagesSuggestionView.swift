@@ -21,6 +21,8 @@ final class DarkPagesSuggestionView: UIView {
 
     /// Called once per showing, after it starts leaving.
     var onFinish: (Outcome) -> Void = { _ in }
+    /// Called when it has left the screen, after its fade.
+    var onHidden: () -> Void = {}
 
     private let glass = Glass.makeView(shape: .rounded(22), interactive: true, tint: Palette.cardGlassTint)
     private let icon = UIImageView()
@@ -61,6 +63,8 @@ final class DarkPagesSuggestionView: UIView {
         // carries the hierarchy.
         message.textColor = Palette.textPrimary
         message.numberOfLines = 0
+        // The words wrap in the width the card is given; they never ask for a wider one.
+        for label in [title, message] { label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal) }
 
         configure(noThanks, title: String(localized: "No Thanks"), color: Palette.textPrimary, weight: .regular, id: "darkPagesSuggestion.noThanks")
         configure(turnOn, title: "", color: Palette.accentTextOnGlass, weight: .semibold, id: "darkPagesSuggestion.turnOn")
@@ -108,21 +112,23 @@ final class DarkPagesSuggestionView: UIView {
         }
     }
 
-    /// At the accessibility sizes the words take the icon's room (beside it they broke mid-word),
-    /// and the buttons stand one over the other where they don't fit side by side.
+    /// The narrowest it is under a top bar, where the pill can be a third of this (beside a side
+    /// pane on the open Duo, upright): the question in two lines, its answers whole.
+    static let narrowest: CGFloat = 360
+
+    /// At the accessibility sizes the words take the icon's room (beside it they broke mid-word).
     private func fitTextSize() {
         icon.isHidden = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
         for button in [noThanks, turnOn] { button.setNeedsUpdateConfiguration() }
         setNeedsLayout()
     }
 
+    /// The buttons stand one over the other where they don't fit whole side by side, at any size.
     private func stackButtonsIfNeeded() {
-        var stacked = false
-        if traitCollection.preferredContentSizeCategory.isAccessibilityCategory {
-            let open = CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
-            let needed = noThanks.sizeThatFits(open).width + turnOn.sizeThatFits(open).width + buttons.spacing
-            stacked = needed > bounds.width - Spacing.l - Spacing.s
-        }
+        // Two gaps: the spacer before them has one too.
+        let open = CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
+        let needed = noThanks.sizeThatFits(open).width + turnOn.sizeThatFits(open).width + 2 * buttons.spacing
+        let stacked = needed > bounds.width - Spacing.l - Spacing.s
         let axis: NSLayoutConstraint.Axis = stacked ? .vertical : .horizontal
         guard buttons.axis != axis else { return }
         buttons.axis = axis
@@ -169,6 +175,9 @@ final class DarkPagesSuggestionView: UIView {
         configuration.title = title
         configuration.baseForegroundColor = color
         configuration.contentInsets = .init(top: 0, leading: Spacing.s, bottom: 0, trailing: Spacing.s)
+        // One line, always: a title that may wrap kept the width of an earlier, narrower layout and
+        // stayed on two lines where it had room for one. Without room the answers stack.
+        configuration.titleLineBreakMode = .byTruncatingTail
         configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { [weak button] attributes in
             var attributes = attributes
             // The button's own size, which the card caps.
@@ -178,6 +187,8 @@ final class DarkPagesSuggestionView: UIView {
         }
         button.configuration = configuration
         button.accessibilityIdentifier = id
+        // Under every width the card may be given: the answers stack, they never widen it.
+        button.setContentCompressionResistancePriority(.init(650), for: .horizontal)
         button.heightAnchor.constraint(greaterThanOrEqualToConstant: Metrics.tapTarget).isActive = true
     }
 
@@ -229,6 +240,7 @@ final class DarkPagesSuggestionView: UIView {
         }, completion: Motion.ensured(Motion.quickSpring) { [weak self] in
             guard let self, !self.isShowing else { return }
             self.isHidden = true
+            self.onHidden()
         })
         onFinish(outcome)
     }

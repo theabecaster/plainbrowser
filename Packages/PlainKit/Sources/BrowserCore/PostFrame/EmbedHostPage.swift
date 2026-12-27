@@ -33,6 +33,10 @@ public struct EmbedHostPage: Sendable {
     /// measures itself, Facebook's landscape video, whose player letterboxes in black when
     /// stretched).
     public let fillsFrame: Bool
+    /// The embed is white in Plain's light and dark look alike (Instagram's takes no theme): the
+    /// frame carries that white on below the post, so the post ends in no hard edge above the bar.
+    /// The other posts take Plain's look and keep Plain's ground under them.
+    public var isAlwaysWhite: Bool { link.platform == .instagram }
     /// Whether WebKit itself holds the embed's media until a touch in it
     /// (`mediaTypesRequiringUserActionForPlayback`). True for Instagram and YouTube. False for
     /// TikTok: its player starts the video's sound a moment after the tap's event has ended (it

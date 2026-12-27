@@ -473,7 +473,7 @@ func restoreLocked(ctx context.Context, tx pgx.Tx, c, root *row, now time.Time) 
 	if err != nil || !ok {
 		return false, err
 	}
-	mode, err := modeOf(ctx, tx, c.Host)
+	mode, err := modeOf(ctx, tx, c.Host, now)
 	return err == nil && !hidden(mode), err
 }
 

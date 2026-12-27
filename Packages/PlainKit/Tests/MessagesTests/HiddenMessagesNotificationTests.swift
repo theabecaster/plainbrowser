@@ -10,9 +10,9 @@ import Testing
     typealias World = NotificationsTests.World
     typealias Pictures = NotificationPictureTests
 
-    func plan(_ w: World, _ body: Data) async throws -> NotificationPlan {
+    func plan(_ w: World, _ body: Data, notify: Notify = .normal) async throws -> NotificationPlan {
         let json = try #require(String(data: body, encoding: .utf8))
-        guard case .show(let plan) = await w.decide(w.push(try w.seal(json, from: w.ana, in: w.dm), k: "m", conversation: w.dm)) else {
+        guard case .show(let plan) = await w.decide(w.push(try w.seal(json, from: w.ana, in: w.dm, notify: notify), k: "m", conversation: w.dm)) else {
             throw CancellationError()
         }
         return plan
@@ -141,6 +141,20 @@ import Testing
         #expect(try sweep() == ["row0"])
         try w.change(w.dm) { $0.hidesMedia = true }
         #expect(try sweep() == ["row0", "row1"])
+    }
+
+    /// A row says who sent its message only when it shows one: a reply to a reaction's row reads
+    /// nothing, since its id names no message and a later one could be given the same.
+    @Test func onlyAMessagesRowSaysWhatAReplyReads() async throws {
+        let w = try World()
+        let text = NotificationRows.Made(try await plan(w, Data(NotificationsTests.text("hello").utf8)))
+        #expect(text.messageID != nil && text.sender == w.ana.id)
+        let photo = NotificationRows.Made(try await plan(w, BodyEncoder.media([Pictures.ref()], text: nil)))
+        #expect(photo.messageID != nil && photo.sender == w.ana.id)
+        let body = #"{"t":"reaction","target":""# + ID16.random().uuidString + #"","target_author":""# + w.ana.id.uuidString
+            + #"","emoji":"👍","remove":false}"#
+        let reaction = NotificationRows.Made(try await plan(w, Data(body.utf8), notify: .quiet))
+        #expect(reaction.messageID != nil && reaction.sender == nil)
     }
 
     /// Codex code round 10: signed in with no snapshot to read (the app took it away when it

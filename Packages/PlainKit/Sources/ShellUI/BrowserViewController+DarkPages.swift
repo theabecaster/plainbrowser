@@ -18,8 +18,8 @@ final class DarkPagesUIState {
     /// The suggestion's moment, waiting `FixedChoices.darkPagesSuggestionDelay` after its page
     /// said it could be converted.
     var pending: Task<Void, Never>?
-    /// The page whose moment is pending, or held while Messages (a chat, Plain Team) or a side
-    /// pane with the whole width covers it: the card is the page's, so it waits for the page to
+    /// The page whose moment is pending, or held while Messages (a chat, Plain Team), a post
+    /// or a side pane with the whole width covers it: the card is the page's, so it waits for the page to
     /// be in front again (`darkPagesFollowCover`).
     weak var momentTab: Tab?
     var momentDocument: String?
@@ -123,12 +123,10 @@ extension BrowserViewController {
         return UIMenu(title: String(localized: "Appearance"), subtitle: scope, image: UIImage(systemName: current.symbol), children: children)
     }
 
-    /// A pick from the menu (docs/decisions.md, "Page appearance"): the first pick ever becomes
-    /// the default for every site, with a toast to keep it for this site only; after that, a
-    /// pick is for this site. A private tab's picks stay in the private session and never set
-    /// the default. A tick and a crossfade either way. The policy changes at once, in memory
-    /// (`StoragePageAppearanceStore`, one owner), for the site picked on; the default is saved
-    /// behind it like a Settings change.
+    /// A pick from the menu (docs/decisions.md, "Page appearance"): for this site only, never
+    /// the default. A private tab's picks stay in the private session. A tick and a crossfade
+    /// either way. The policy changes at once, in memory (`StoragePageAppearanceStore`, one
+    /// owner), for the site picked on.
     func choosePageAppearance(_ appearance: PageAppearance, for tab: Tab, source: String) {
         guard let site = tab.siteKey else { return }
         Haptic.selection.play(in: view)
@@ -139,53 +137,27 @@ extension BrowserViewController {
             applyPageAppearance(for: tab, site: site, isPrivate: true, own: own, source: source)
             return
         }
+        // A pick by hand answers the suggestion.
         darkPagesUI.suggestions.answer(true)
-        switch choices.choose(appearance, for: site) {
-        case .becameDefault(let previous):
-            applyPageAppearance(for: tab, site: site, isPrivate: false, own: nil, newDefault: .some(appearance), source: source)
-            showToastWhenFree { [weak self] in
-                guard let self else { return }
-                self.tabsUI.toast.show(
-                    String(localized: "\(AddressPill.title(appearance)) is now the default for websites"),
-                    button: String(localized: "This Site Only")
-                ) { [weak self, weak tab] in
-                    guard let self else { return }
-                    self.keepPageAppearanceForThisSite(appearance, tab: tab, site: site, previous: previous)
-                }
-            }
-        case .thisSite:
-            applyPageAppearance(for: tab, site: site, isPrivate: false, own: choices.sites[site], source: source)
-        }
+        choices.choose(appearance, for: site)
+        applyPageAppearance(for: tab, site: site, isPrivate: false, own: choices.sites[site], source: source)
     }
 
     /// Puts a change in effect at once (the site's own choice, and the default when given), then
     /// crossfades the panes showing the site, and saves the default like a Settings change.
     private func applyPageAppearance(
-        for tab: Tab?, site: String, isPrivate: Bool, own: PageAppearance?, newDefault: PageAppearance?? = nil, source: String
+        for tab: Tab, site: String, isPrivate: Bool, own: PageAppearance?, newDefault: PageAppearance? = nil, source: String
     ) {
-        if let newDefault, !isPrivate { session.stores.darkPages.setDefault(newDefault) }
+        if let newDefault { session.stores.darkPages.setDefault(newDefault) }
         let change: () async -> Bool = { [weak self] in
             guard let self else { return false }
             return await self.session.pool.setPageAppearance(own, forSite: site, isPrivate: isPrivate, source: source)
         }
-        if let tab, tab.siteKey == site {
-            crossfadeDarkPages(for: tab, change: change)
-        } else {
-            Task { _ = await change() }
-        }
-        if let newDefault, !isPrivate {
+        crossfadeDarkPages(for: tab, change: change)
+        if let newDefault {
             Task { [weak self] in await self?.sheets.setDefaultPageAppearance(newDefault) }
         }
         updateButtons()
-    }
-
-    /// "This Site Only" on the first pick's toast: the default goes back, the pick stays on the
-    /// site it was made on (wherever the tab went since).
-    private func keepPageAppearanceForThisSite(_ appearance: PageAppearance, tab: Tab?, site: String, previous: PageAppearance?) {
-        Haptic.selection.play(in: view)
-        var choices = session.stores.darkPages.choices
-        choices.keepForThisSiteOnly(appearance, site: site, previous: previous)
-        applyPageAppearance(for: tab, site: site, isPrivate: false, own: choices.sites[site], newDefault: .some(previous), source: "thisSiteOnly")
     }
 
     /// "Use for All Sites": what this site shows becomes the default; other sites keep their own.
@@ -194,12 +166,10 @@ extension BrowserViewController {
         Haptic.selection.play(in: view)
         var choices = tab.pageAppearanceChoices
         choices.useForAllSites(from: site)
-        let appearance = choices.defaultAppearance
-        applyPageAppearance(for: tab, site: site, isPrivate: false, own: nil, newDefault: .some(appearance), source: "useForAll")
-        if let appearance {
-            showToastWhenFree { [weak self] in
-                self?.tabsUI.toast.show(String(localized: "\(AddressPill.title(appearance)) is now the default for websites"))
-            }
+        guard let appearance = choices.defaultAppearance else { return }
+        applyPageAppearance(for: tab, site: site, isPrivate: false, own: nil, newDefault: appearance, source: "useForAll")
+        showToastWhenFree { [weak self] in
+            self?.tabsUI.toast.show(String(localized: "\(AddressPill.title(appearance)) is now the default for websites"))
         }
     }
 
@@ -285,16 +255,18 @@ extension BrowserViewController {
     // MARK: The suggestion
 
     /// The tab's page appearance state or document changed: a suggestion for an earlier page
-    /// goes, and a page that could be converted gets its moment.
+    /// goes, and a page that could be converted gets its moment. A post in Post View is no page of
+    /// the website's: nothing is asked over it, and leaving it counts as another page.
     func darkPagesPageChanged(from old: TabSnapshot?, to new: TabSnapshot) {
         // A reload or any new load counts as another page from its start.
         let samePage = old != nil && old?.url == new.url && old?.darkPagesDocument == new.darkPagesDocument
+            && old?.showsPostFrame == new.showsPostFrame
             && !(new.isLoading && old?.isLoading == false)
         if !samePage || new.darkPages != .available {
             hideDarkPagesSuggestion()
             if !samePage { removeDarkPagesFades() }
         }
-        guard new.darkPages == .available, !samePage || old?.darkPages != .available,
+        guard new.darkPages == .available, !new.showsPostFrame, !samePage || old?.darkPages != .available,
               let tab = currentTab, let document = new.darkPagesDocument else { return }
         scheduleDarkPagesSuggestion(for: tab, document: document)
     }
@@ -318,10 +290,10 @@ extension BrowserViewController {
     /// The suggestion's moment came: it shows when everything still holds (the same page on
     /// screen, still `available`, nothing else up), else not for this page load.
     private func showDarkPagesSuggestion(for tab: Tab, document: String, site: String) {
-        guard tab === currentTab, tab.darkPagesDocument == document, tab.siteKey == site else { return }
-        // Messages or a side pane covers the page: a page's card never shows over a chat. Not
+        guard tab === currentTab, !tab.showsPostFrame, tab.darkPagesDocument == document, tab.siteKey == site else { return }
+        // Messages, a side pane or a post covers the page: a page's card never shows over them. Not
         // counted; the moment is held, and the page gets it whole once it is in front.
-        if isPageCovered { return }
+        if isPageAppearanceHeld { return }
         darkPagesUI.momentTab = nil
         darkPagesUI.momentDocument = nil
         // A menu is open (a sidebar row's, a button's): the card would show behind it. It waits
@@ -338,7 +310,7 @@ extension BrowserViewController {
             page: tab.darkPages.page, isPrivate: tab.isPrivate, settingsLoaded: data.pageAppearance != nil,
             isBarShowing: !isChromeCollapsed && !isEditingAddress && !pill.isHidden && pill.alpha > 0.99,
             isBusy: presentedViewController != nil || isShowingGallery || isShowingReader || isFindOpen
-                || tabsUI.toast.isShowing || tab.isLoading || isKeyboardShowing
+                || tabsUI.toast.isShowing || (duo.top.isPillOnTop && inAppNoticeUI.queue.shown != nil) || tab.isLoading || isKeyboardShowing
                 || view.window?.windowScene?.activationState != .foregroundActive,
             hasDefault: tab.pageAppearanceChoices.defaultAppearance != nil
         )
@@ -381,7 +353,7 @@ extension BrowserViewController {
     func hideDarkPagesSuggestion() {
         darkPagesUI.pending?.cancel()
         darkPagesUI.pending = nil
-        if !isPageCovered {
+        if !isPageAppearanceHeld {
             darkPagesUI.momentTab = nil
             darkPagesUI.momentDocument = nil
         }
@@ -395,12 +367,22 @@ extension BrowserViewController {
             || (sidePaneUI.isRequested && duo.layout?.sidePaneTakesOver == true && !sidePaneUI.revealsPage)
     }
 
-    /// Messages or a side pane came over the page or left it. Over it, a card already up goes (it
+    /// The page's question waits: the page is out of sight, or the post viewer beside the pane shows
+    /// a post over it.
+    private var isPageAppearanceHeld: Bool { isPageCovered || isShowingPostViewer }
+
+    /// Messages, a side pane or a post came over the page or left it. Over it, a card already up goes (it
     /// was seen: still counted) and a pending moment is held (`showDarkPagesSuggestion`); with the
     /// page in front again, the page that waited gets its whole moment, the page read first.
     func darkPagesFollowCover() {
-        if isPageCovered {
+        if isPageAppearanceHeld {
             if darkPagesUI.suggestion?.isShowing == true { darkPagesUI.suggestion?.hide() }
+            // Its wait starts again with the page in front, not under what covers it. (One that
+            // waits for a menu to close has no moment to hold, and runs on.)
+            if darkPagesUI.momentTab != nil {
+                darkPagesUI.pending?.cancel()
+                darkPagesUI.pending = nil
+            }
             return
         }
         guard darkPagesUI.pending == nil, darkPagesUI.suggestion?.isShowing != true,
@@ -409,6 +391,12 @@ extension BrowserViewController {
         darkPagesUI.momentDocument = nil
         guard tab === currentTab, tab.darkPagesDocument == document else { return }
         scheduleDarkPagesSuggestion(for: tab, document: document)
+    }
+
+    /// Where the card ends while it hangs under a top bar, in the window; 0 when nothing hangs there.
+    func darkPagesQuestionBottom(in window: UIWindow) -> CGFloat {
+        guard duo.top.isPillOnTop, let card = darkPagesUI.suggestion, card.isShowing else { return 0 }
+        return card.convert(card.bounds, to: window).maxY
     }
 
     /// The keyboard is up (a page's form): the card never shows over it.
@@ -443,28 +431,37 @@ extension BrowserViewController {
     }
 
     /// By the address bar, on the side away from the screen's edge: above the pill at the bottom,
-    /// under it in the top bar (the Duo's inner screen, iPad). As wide as the pill, capped; at the
-    /// accessibility text sizes as wide as the window less its margins, or its words would break.
-    private func placeDarkPagesSuggestion(_ card: DarkPagesSuggestionView) {
+    /// under it in the top bar (the Duo's inner screen, iPad), there centered on the page
+    /// (`TopBarLayout.overlayCenter`). As wide as the pill, capped, and under a top bar never narrower
+    /// than its question reads well; at the accessibility text sizes
+    /// as wide as the window (the page under a top bar) less its margins, or its words would break.
+    func placeDarkPagesSuggestion(_ card: DarkPagesSuggestionView) {
         NSLayoutConstraint.deactivate(darkPagesUI.placement)
         view.bringSubviewToFront(card)
         let onTop = duo.top.isPillOnTop
         let isLargeText = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
-        let room = view.safeAreaLayoutGuide
+        // Under a top bar, the lane: beside the side pane the window's middle is not the page's.
+        let room = onTop ? duo.chromeLane : view.safeAreaLayoutGuide
         let wide = isLargeText
             ? card.widthAnchor.constraint(equalTo: room.widthAnchor, constant: -2 * Spacing.l)
             : card.widthAnchor.constraint(equalTo: pill.widthAnchor)
-        wide.priority = .defaultHigh
-        let centered = card.centerXAnchor.constraint(equalTo: pill.centerXAnchor)
+        // The card follows the pill, never the pill the card (2026-12-22: at the pill's own priority the
+        // card's cap narrowed the pill on the unfolded Duo).
+        wide.priority = isLargeText ? .defaultHigh : TopBarLayout.followsPill
+        let centered = card.centerXAnchor.constraint(equalTo: duo.top.overlayCenter.centerXAnchor)
         if isLargeText { centered.priority = .defaultLow }
         darkPagesUI.placement = [centered, wide, card.widthAnchor.constraint(lessThanOrEqualToConstant: 420)]
-        darkPagesUI.placement += isLargeText
+        darkPagesUI.placement += isLargeText || onTop
             ? [
                 card.leadingAnchor.constraint(greaterThanOrEqualTo: room.leadingAnchor, constant: Spacing.l),
                 card.trailingAnchor.constraint(lessThanOrEqualTo: room.trailingAnchor, constant: -Spacing.l),
             ]
             : [card.widthAnchor.constraint(lessThanOrEqualTo: pill.widthAnchor)]
         if onTop {
+            // Never as narrow as a pill squeezed by a side pane; the lane's margins come first.
+            let readable = card.widthAnchor.constraint(greaterThanOrEqualToConstant: DarkPagesSuggestionView.narrowest)
+            readable.priority = .defaultHigh - 1
+            darkPagesUI.placement.append(readable)
             // Under the whole top chrome: the row (pill and button capsules), the glass band
             // behind them and the tab strip when they show, as close under the lowest as it can be.
             var above: [NSLayoutYAxisAnchor] = [pill.bottomAnchor]
@@ -483,6 +480,12 @@ extension BrowserViewController {
             darkPagesUI.placement.append(card.bottomAnchor.constraint(equalTo: pill.topAnchor, constant: -Spacing.s))
         }
         card.slideOffset = onTop ? -12 : 12
+        // Off the screen it holds nothing in the layout.
+        card.onHidden = { [weak self] in
+            guard let self else { return }
+            NSLayoutConstraint.deactivate(darkPagesUI.placement)
+            darkPagesUI.placement = []
+        }
         NSLayoutConstraint.activate(darkPagesUI.placement)
         view.layoutIfNeeded()
     }

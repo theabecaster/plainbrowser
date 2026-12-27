@@ -11,7 +11,7 @@ import UIKit
 /// the hidden field then brought the keyboard back over a held message's menu. Now the field never
 /// takes the keyboard while a surface covers the bar, and a covering presentation ends the editing.
 @MainActor
-struct CoveredBarKeyboardTests {
+@Suite(.ownMessages) struct CoveredBarKeyboardTests {
     private static func makeBrowser() throws -> BrowserViewController {
         let database = try AppDatabase.inMemory()
         let stores = AppStores(database: { database }, profileData: ProfileDataLocation(directory: nil))

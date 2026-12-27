@@ -46,7 +46,8 @@ import UIKit
 ///   when its link is tapped; the target shows "Paint <ms> fcp", from that tap to its own first
 ///   contentful paint (Paint Timing), both on the page's clock.
 /// - `/audio`: a looping audio track with Play Audio; its heading says "Audio playing".
-///   `/audio-tail` plays the clip's last four seconds once ("Audio ended").
+///   `/audio-tail` plays until the page leaves the screen, then the clip's last four seconds
+///   ("Audio ended").
 /// - `/video`, `/video-bare`, `/custom-player`, `/autoplay`: media pages (`mediaPage`) with
 ///   `/media-clip.mp4`: a video with controls and `playsinline`; one with neither (iPhone plays
 ///   it in the native player); a site's own player box that asks for fullscreen the way YouTube's
@@ -59,15 +60,23 @@ import UIKit
 /// - `/to-app`, `/hop-app`, `/hop-b`: redirects (302), for links that end in an app: to a
 ///   link the simulator's Shortcuts claims (`TestServer.appLink`), to `/to-app` (a two-hop
 ///   chain), and to `/b` (a tracker that ends on a plain page).
+/// - `/frameless-link?<address>` and its kin (`-focus`, `-short`, `-inner`, `-endless`, `-menu`): pages of FramelessTests
+///   with one link to that address; `/frameless-hop?<address>` gets to the short one, on the other site, by two redirects.
 /// - `/schemes`: links to other apps' schemes (`spotify:`, `shortcuts:`, `mailto:`), and buttons
 ///   whose script clicks one a moment later with no touch (AppLinkTests).
 /// - `/carrier/<carrier host>/<path>`: "Carrier Tracking", a carrier's page at that address for the
 ///   pill's package glyph (`-PlainPackagePagesTestSite`, PillPackageTests).
 /// - `/post-links`, `/post/<host>/<path>`, `/embed/<platform>/<id>`: Post View's stand-ins for
-///   the platforms (`-PlainPostViewTestSite`): a page linking to two posts, a post's own page and
-///   its embed (`ABC123` shows, `GONE99` never measures).
+///   the platforms (`-PlainPostViewTestSite`): a page linking to the posts, a post's own page and
+///   its embed (`ABC123` shows, `GONE99` never measures, `LONG123` runs past the screen,
+///   `SHORT123` ends on it, `WAIT123` and the video `7000000000000000000` wait as `/held` does; an
+///   X post is dark, a TikTok one is a player that fills its frame).
 /// - `/held`: a page whose answer waits until the test calls `releaseHeld()` (at most
 ///   `heldLimit`): it stays loading for as long as the test needs, however slow the steps before.
+/// - `/held-style`: a page that commits at once and can't paint until its style sheet comes, which
+///   waits as `/held` does; `/held-link`: a page with a link to `/held`, and one that opens an
+///   empty window and writes a page into it; `/held-dropped`: no answer at all until
+///   `stopDroppingHeld()`, then `/held`; `/held-later`: answers once, then `/held`.
 /// - `/downloads`: links to every kind of download (`serveDownload`): an attachment, files WebKit
 ///   can't show (zip, dmg, pkg), a PDF shown and one as an attachment, an `<a download>` link, a
 ///   `blob:` and a `data:` link made by the page's script, a large slow file, one that fails half
@@ -78,6 +87,7 @@ import UIKit
 ///   most sign-ins use; a persistent cookie; localStorage; sessionStorage; an IndexedDB record).
 ///   `?set=1` stores all five and replaces itself with `/keep`, which says which are still there:
 ///   "Kept 5 of 5", and a line per kind ("Session cookie kept" or "Session cookie lost").
+/// - `/place/<kind>`: measures the reader's place through a change of size (`PlacePage`, `places`).
 /// - `/big`: a large light-only page (3,000 paragraphs, 4,000 style rules, 300 background
 ///   pictures; the same as WebEngineTests' `DarkPagesTests.bigPage`), for the heavy scroll test.
 final class TestServer: @unchecked Sendable {
@@ -93,9 +103,13 @@ final class TestServer: @unchecked Sendable {
     /// Answers to `/held` requests not sent yet (`releaseHeld`).
     private var held: [Int: @Sendable () -> Void] = [:]
     private var heldCount = 0
+    private var dropsHeld = true
+    private var answersNextHeld = true
     /// The longest a `/held` answer waits, so a test that never releases it leaves no connection open.
     private static let heldLimit: Double = 600
     private var freshPictureLoads = 0
+    /// What `/place/<kind>` pages reported, in order (JSON), read by `places`.
+    private var placeNotes: [String] = []
     /// The last request's `Cache-Control` and `Pragma` values, for `/fresh`.
     private var cacheHeaders = ""
     private(set) var port: UInt16 = 0
@@ -124,6 +138,9 @@ final class TestServer: @unchecked Sendable {
         listener.cancel()
     }
 
+    /// What `/place/<kind>` pages have reported so far (JSON, `PlacePage`).
+    var places: [String] { queue.sync { placeNotes } }
+
     /// The address as typed into the address bar.
     func address(_ path: String) -> String {
         "localhost:\(port)\(path)"
@@ -145,7 +162,10 @@ final class TestServer: @unchecked Sendable {
                 self.serveDownload(connection, path: path)
                 return
             }
-            if let location = Self.redirects[path] {
+            // Another site that sends on to one of its pages, in two hops.
+            let hop = path.hasPrefix("/frameless-hop?") ? "/frameless-hop-on?" + path.dropFirst(15)
+                : path.hasPrefix("/frameless-hop-on?") ? "http://127.0.0.1:\(self.port)/frameless-short?" + path.dropFirst(18) : nil
+            if let location = hop ?? Self.redirects[path] {
                 let header = "HTTP/1.1 302 Found\r\nLocation: \(location)\r\nContent-Length: 0\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
                 connection.send(content: Data(header.utf8), completion: .contentProcessed { _ in connection.cancel() })
                 return
@@ -186,7 +206,14 @@ final class TestServer: @unchecked Sendable {
                     connection.cancel()
                 })
             }
-            if path.hasPrefix("/held") {
+            // The page a style sheet holds back comes at once, and its sheet waits.
+            if path.hasPrefix("/held") && !path.hasPrefix("/held-style") && !path.hasPrefix("/held-link")
+                || path.hasPrefix("/embed/") && (path.contains("WAIT123") || path.contains("7000000000000000000")) {
+                if path.hasPrefix("/held-dropped"), self.dropsHeld { return connection.cancel() }
+                if path.hasPrefix("/held-later"), self.answersNextHeld {
+                    self.answersNextHeld = false
+                    return send()
+                }
                 self.heldCount += 1
                 let id = self.heldCount
                 self.held[id] = send
@@ -260,6 +287,9 @@ final class TestServer: @unchecked Sendable {
         guard tries > 0 else { return }
         queue.asyncAfter(deadline: .now() + 0.05) { [weak self] in self?.sendHeldWhenIn(tries: tries - 1) }
     }
+
+    /// `/held-dropped` waits like `/held` from here on.
+    func stopDroppingHeld() { queue.sync { dropsHeld = false } }
 
     /// Sends every `/held` answer waiting so far.
     func releaseHeld() {
@@ -466,7 +496,8 @@ final class TestServer: @unchecked Sendable {
     /// The media pages: a heading that reports what happened (`mediaScript`), a tall block above
     /// the player so fullscreen starts from a scrolled page, and the player.
     private func mediaPage(
-        _ title: String, video: String, wrapped: Bool = false, autoplay: Bool = false, desktopPlayer: Bool? = nil
+        _ title: String, video: String, wrapped: Bool = false, autoplay: Bool = false, desktopPlayer: Bool? = nil,
+        top: String = ""
     ) -> String {
         let player = wrapped
             ? "<div id=\"player\" style=\"position:relative;background:#000\">\(video)</div>" : video
@@ -476,7 +507,7 @@ final class TestServer: @unchecked Sendable {
                 + (desktop ? "<script>window.desktopPlayer = true;</script>" : "")
         } ?? ""
         return html("Plain \(title)", """
-            <h1 id="state">Video</h1><p id="fe"></p><p id="pp"></p>\(site)
+            <h1 id="state">Video</h1><p id="fe"></p><p id="pp"></p>\(site)\(top)
             <div style="height:520px;background:linear-gradient(#8ab,#fda);border-radius:8px"></div>
             \(player)
             <p><button id="fs" style="\(Self.mediaButton)" onclick="fullscreen()">Go Fullscreen</button>\
@@ -492,6 +523,11 @@ final class TestServer: @unchecked Sendable {
             let query = path.split(separator: "?", maxSplits: 1).dropFirst().first.map(String.init) ?? ""
             return ("200 OK", html("Plain Echo", "<h1>Echo</h1><p id=\"query\">query=\(query)</p>"))
         }
+        if path.hasPrefix("/place-note?") {
+            if let note = String(path.dropFirst(12)).removingPercentEncoding { placeNotes.append(note) }
+            return ("200 OK", "")
+        }
+        let route = path
         // Query strings don't change the page (tests use long tracking addresses).
         let path = path.split(separator: "?", maxSplits: 1).first.map(String.init) ?? path
         // `/tab<n>`: a page in its own strong color with a big number, so frames of the switcher's
@@ -534,6 +570,8 @@ final class TestServer: @unchecked Sendable {
         if path.hasPrefix("/embed/") {
             let parts = path.split(separator: "/").map(String.init)
             let platform = parts.count > 1 ? parts[1] : "", id = parts.last ?? ""
+            if platform == "tiktok" { return ("200 OK", embeddedPlayer(id)) }
+            if id != "ABC123" && id != "GONE99" { return ("200 OK", embeddedPost(id, platform: platform)) }
             let measures = id != "GONE99"
             let script = measures ? """
             <script>addEventListener("load", () => parent.postMessage(JSON.stringify({type: "MEASURE", details: {height: 520}}), "*"));</script>
@@ -544,7 +582,11 @@ final class TestServer: @unchecked Sendable {
         if path == "/post-links" {
             return ("200 OK", html("Post Links", "<h1>Post Links</h1>"
                 + "<p><a href=\"/post/www.instagram.com/p/ABC123/\">Shared post</a></p>"
-                + "<p><a href=\"/post/www.instagram.com/p/GONE99/\">Removed post</a></p>"))
+                + "<p><a href=\"/post/www.instagram.com/p/GONE99/\">Removed post</a></p>"
+                + "<p><a href=\"/post/www.instagram.com/p/LONG123/\">Long post</a></p>"
+                + "<p><a href=\"/post/www.instagram.com/p/SHORT123/\">Short post</a></p>"
+                + "<p><a href=\"/post/x.com/plain/status/20\">Dark post</a></p>"
+                + "<p><a href=\"/post/www.tiktok.com/@plain/video/7255379108241198378\">Video post</a></p>"))
         }
         // `/longtitle<n>`: pages with real sites' long title shapes, for short tab titles
         // (ShortTitleCaptureTests): a store's product line, a Q&A site's tag and name, a headline
@@ -558,6 +600,9 @@ final class TestServer: @unchecked Sendable {
             ]
             let title = titles[(n - 1) % titles.count]
             return ("200 OK", html(title, "<h1>Long title \(n)</h1><p>\(title)</p>"))
+        }
+        if path.hasPrefix("/place/") {
+            return ("200 OK", html("Plain Place", "<h1>Place</h1>" + PlacePage.body(String(path.dropFirst(7))) + PlacePage.script))
         }
         if path == "/keep" || path == "/keep?set=1" {
             return ("200 OK", html("Plain Keep", Self.keepPage))
@@ -586,12 +631,19 @@ final class TestServer: @unchecked Sendable {
                 """))
         case "/a":
             return ("200 OK", html("Plain Test A", "<h1>Page A</h1><p><a href=\"/b\">Go to B</a></p>"))
+        case "/opener-long":
+            return ("200 OK", html("Plain Long Opener", "<h1>Long Opener</h1><p><a href=\"/long\" target=\"_blank\">Open the long page</a></p>"))
         case "/opener":
             // A link that opens a new tab, and an ordinary one (the link menu's preview).
             let paragraphs = (1...30).map { "<p>Line \($0) of the page that opens a new tab.</p>" }
             return ("200 OK", html("Plain Opener", "<h1>Opener Page</h1>"
                 + "<p><a id=\"newtab\" href=\"/b\" target=\"_blank\">Open B in a new tab</a></p>"
                 + "<p><a id=\"plain\" href=\"/long\">Read the long page</a></p>" + paragraphs.joined()))
+        case "/closes-itself-opener":
+            return ("200 OK", html("Plain Closing Opener", "<h1>Closing Opener</h1><p><a href=\"/closes-itself\" target=\"_blank\">Open it</a></p>"))
+        case "/closes-itself":
+            // `window.close()` some time after it shows (`PrivateLockTests`).
+            return ("200 OK", html("Plain Closing Page", "<h1>Closes Itself</h1><script>setTimeout(() => window.close(), 25000)</script>"))
         case "/b":
             return ("200 OK", html("Plain Test B", "<h1>Page B</h1>"))
         case "/key-count", "/tally":
@@ -771,6 +823,69 @@ final class TestServer: @unchecked Sendable {
                 "<p>Paragraph \($0). A browser shows pages, and Plain promises nothing extra: the page gets the screen, and the chrome steps aside while you read.</p>"
             }
             return ("200 OK", html("Plain Long Read", "<h1>Long Read</h1>" + paragraphs.joined()))
+        case "/frameless", "/frameless-greedy", "/frameless-asks-late", "/frameless-fields":
+            // A long page with everything that must end frameless mode in reach (FramelessTests), and a
+            // count of the taps the page got. The greedy one takes every touch once it is scrolled; the late one
+            // asks for another app 12 s after its component took the keys. The one with fields has them in the page
+            // itself, one of them without a keyboard on screen, as with a real one.
+            let paragraphs = (1...80).map {
+                "<p>Paragraph \($0). A browser shows pages, and Plain promises nothing extra: the page gets the screen.</p>"
+            }
+            let css = "nav{position:fixed;top:100px;right:0;width:150px;background:#fff;padding:8px}"
+                + "nav>x-box{height:0;margin:0}nav>:not(x-box){display:block;width:130px;height:40px;font-size:17px;margin:6px 0}nav>span{height:24px!important}iframe{border:0}"
+                // All of it within reach on a phone on its side.
+                + "@media(max-height:500px){nav{top:8px;width:290px;columns:2}}"
+            let greedy = path == "/frameless-greedy"
+                ? "addEventListener('touchstart',(e)=>{if(scrollY>600)e.preventDefault()},{passive:false});" : ""
+            let late = path == "/frameless-asks-late" ? "setTimeout(()=>{location='shortcuts://run-shortcut?name=Plain'},12000)" : ""
+            let fields = path == "/frameless-fields"
+                ? "<input aria-label=\"Page field\"><input aria-label=\"Quiet field\" inputmode=\"none\">"
+                : "<iframe src=\"http://127.0.0.1:\(port)/frameless-field\"></iframe>"
+            return ("200 OK", styled("Frameless", css, """
+                <h1>Frameless Page</h1>
+                <nav><a href="http://127.0.0.1:\(port)/b">Elsewhere</a><button onclick="alert('Asked')">Ask</button>
+                <button onclick="inside.focus();\(late)">Component</button><x-box></x-box>
+                <button onclick="setTimeout(()=>{location='http://127.0.0.1:\(port)/b'},1500)">Leave soon</button>
+                <button onclick="location='shortcuts://run-shortcut?name=Plain'">Other app</button>
+                <span id="taps">Taps 0</span>\(fields)</nav>
+                <script>const root=document.querySelector('x-box').attachShadow({mode:'closed'}),inside=document.createElement('p');inside.tabIndex=0;root.append(inside);let taps=0;document.addEventListener('click',()=>{document.getElementById('taps').textContent='Taps '+(++taps)});\(greedy)</script>
+                """ + paragraphs.joined()))
+        case "/frameless-article", "/frameless-article-leaves", "/frameless-article-asks":
+            // An article to pinch wherever it is scrolled; a while after two fingers touched it the second one
+            // goes to another site by itself, and the third asks for another app, then something in its own name.
+            let paragraphs = (1...40).map {
+                "<p>Paragraph \($0) of the article. Reading on a phone should feel calm: the text sets the pace, the "
+                    + "margins give it room, and nothing moves unless you ask it to.</p>"
+            }
+            let leaves = path.hasSuffix("leaves")
+                ? "<script>let gone=0;addEventListener('touchstart',(e)=>{if(e.touches.length>1&&!gone++)setTimeout(()=>{location='http://127.0.0.1:\(port)/b'},3000)},{passive:true})</script>" : ""
+            let asks = path.hasSuffix("asks")
+                ? "<script>let asked=0;addEventListener('touchstart',(e)=>{if(e.touches.length<2||asked++)return;"
+                    + "setTimeout(()=>{location='shortcuts://run-shortcut?name=Plain'},3000);setTimeout(()=>{alert('Still here')},5000)},{passive:true})</script>" : ""
+            return ("200 OK", html("Frameless Article", "<article><h1>Frameless Article</h1><p class=\"byline\">By Plain Tester</p>"
+                + paragraphs.joined() + "</article>" + leaves + asks))
+        case "/frameless-link", "/frameless-focus", "/frameless-short", "/frameless-inner", "/frameless-endless", "/frameless-menu":
+            // Pages to go to and from while frameless. One link leads where `?` says ("+" before it: in a new
+            // tab), and one button goes back. One page takes the keys for a search field by itself, one is shorter
+            // than the screen, one scrolls inside an element, and one never ends its load. One has a menu in an
+            // element that takes the focus and is gone once the menu is closed.
+            let query = path == route ? "" : String(route.dropFirst(path.count + 1))
+            let isNewTab = query.hasPrefix("+")
+            let link = query.isEmpty ? "" : "<a href=\"\((isNewTab ? String(query.dropFirst()) : query).removingPercentEncoding ?? "")\"\(isNewTab ? " target=\"_blank\"" : "")>Onward</a>"
+            let css = "nav{position:fixed;top:110px;right:0;z-index:1;background:#fff;padding:14px}"
+                + "nav>*{display:block;font-size:20px;margin:10px 0}#menu{padding:20px;border:1px solid}"
+            let paragraphs = (1...(path == "/frameless-short" ? 1 : 60)).map { "<p>Paragraph \($0). The page gets the screen, on this site and on the next one.</p>" }.joined()
+            let body = switch path {
+            case "/frameless-focus": "<input id=\"q\" aria-label=\"Search field\" autofocus><button style=\"font-size:20px\" onclick=\"q.blur();setTimeout(()=>q.focus(),1500)\">Focus soon</button>" + paragraphs + "<script>document.getElementById('q').focus()</script>"
+            case "/frameless-inner": "<div style=\"position:fixed;inset:0;overflow:auto\">" + paragraphs + "</div>"
+            case "/frameless-endless": paragraphs + "<img src=\"/held\">"
+            case "/frameless-menu": "<button style=\"font-size:20px\" onclick=\"openMenu()\">Open menu</button>" + paragraphs
+                + "<script>function openMenu(){const m=document.createElement('div');m.id='menu';m.tabIndex=0;m.innerHTML='<button style=\"font-size:20px\" onclick=\"menu.remove()\">Close menu</button>';document.querySelector('nav').append(m);m.focus()}</script>"
+            default: paragraphs
+            }
+            return ("200 OK", styled("Frameless Way", css, "<h1>\(path.dropFirst("/frameless-".count).capitalized) Page</h1><nav>\(link)<button onclick=\"history.length > 1 ? history.back() : window.close()\">Return</button></nav>" + body))
+        case "/frameless-field":
+            return ("200 OK", html("Field", "<input aria-label=\"Framed field\" style=\"width:100px;height:30px;font-size:17px\">"))
         case "/ground-dark", "/ground-grey", "/ground-busy":
             // Grounds under the phone bar's grabber (GrabberCaptureTests): a page of its own dark
             // design, a mid-grey one (the grabber's own tone), and a busy, photo-like one.
@@ -786,7 +901,7 @@ final class TestServer: @unchecked Sendable {
                     + "repeating-linear-gradient(45deg,#2f7d4a 0 14px,#d9d2c3 14px 22px,#8a3b2e 22px 40px),"
                     + "linear-gradient(#5aa0e0,#1c2a3a);background-attachment:fixed}"
             }
-            return ("200 OK", styled("Plain Ground", css, "<h1>Ground</h1>" + paragraphs.joined(),
+            return ("200 OK", styled("Plain Ground", css, "<h1>Ground</h1><p><a style=\"color:inherit\" href=\"\(path)\">The same ground</a></p>" + paragraphs.joined(),
                                      head: path == "/ground-dark" ? "<meta name=\"color-scheme\" content=\"dark\">" : ""))
         case "/long-viewport":
             // The layout viewport as the page sees it: a bar that moves without relaying out the
@@ -1059,12 +1174,15 @@ final class TestServer: @unchecked Sendable {
                 + "<p><a id=\"back\" href=\"/paint-start\" style=\"display:block;font-size:32px;padding:48px 0\">Back to Paint Start</a></p>"
             return ("200 OK", html("Plain Paint Target", body + script))
         case "/audio-tail":
-            // The clip's last four seconds, once: it ends by itself, so it stops while the app is away.
+            // The clip, looping until the page leaves the screen, then its last four seconds: it ends
+            // while the app is away, however long the app took to leave.
             let script = "<script>const a = document.getElementById('a');"
                 + "a.onplaying = () => document.getElementById('state').textContent = 'Audio playing';"
-                + "a.onended = () => document.getElementById('state').textContent = 'Audio ended';</script>"
-            let body = "<h1 id=\"state\">Audio ready</h1><audio id=\"a\" src=\"/media-clip.mp4\" preload=\"auto\"></audio>"
-                + "<p><button style=\"font-size:20px;padding:10px 16px\" onclick=\"a.currentTime = 56; a.play()\">Play Audio</button></p>"
+                + "a.onended = () => document.getElementById('state').textContent = 'Audio ended';"
+                + "document.addEventListener('visibilitychange', () => {"
+                + " if (document.hidden) { a.loop = false; a.currentTime = 56; } });</script>"
+            let body = "<h1 id=\"state\">Audio ready</h1><audio id=\"a\" src=\"/media-clip.mp4\" loop preload=\"auto\"></audio>"
+                + "<p><button style=\"font-size:20px;padding:10px 16px\" onclick=\"a.play()\">Play Audio</button></p>"
             return ("200 OK", html("Plain Audio Tail", body + script))
         case "/audio":
             // A looping tone (the clip's sound) that keeps playing after the app leaves (Plain has
@@ -1094,12 +1212,21 @@ final class TestServer: @unchecked Sendable {
                 """, wrapped: true, desktopPlayer: !userAgent.contains("Mobile")))
         case "/autoplay":
             return ("200 OK", mediaPage("Autoplay", video: """
-                <video id="v" src="/media-clip.mp4" muted autoplay loop playsinline style="width:100%;display:block"></video>
-                """, autoplay: true))
+                <video id="v" src="/media-clip.mp4" muted autoplay loop playsinline style="width:100%;display:block"
+                onpause="document.getElementById('paused').textContent = 'Paused once'"></video>
+                """, autoplay: true, top: "<p id=\"paused\">Never paused</p>"))
         case "/big":
             return ("200 OK", Self.bigPage)
-        case "/slow", "/held":
+        case "/slow", "/held", "/held-dropped", "/held-later":
             return ("200 OK", html("Plain Slow", "<h1>Slow Page</h1>"))
+        case "/held-style":
+            return ("200 OK", html("Plain Styled", "<link rel=\"stylesheet\" href=\"/held-sheet.css\"><h1>Styled Page</h1>"))
+        case "/held-link":
+            return ("200 OK", html("Plain Held Link", """
+                <h1>Held Link</h1><p><a href="/held">Go to the slow page</a></p>
+                <p><a href="#" onclick="window.open('').document.write('<title>Written</title><h1>Written Page</h1>'); return false">Write a page</a></p>
+                <p><a href="#" onclick="window.open('/held'); return false">Open a slow window</a></p>
+                """))
         case "/camera":
             return ("200 OK", html("Plain Camera", """
                 <h1 id="state">Calling</h1>
@@ -1220,6 +1347,33 @@ final class TestServer: @unchecked Sendable {
             \(rules)</style></head><body>\(body)</body></html>
             """
     }()
+
+    /// A post's embed that says its own height, as the platform's does: a picture, a caption and a
+    /// last line that links to the post. `SHORT...` ends mid-screen, the others run past it. X's
+    /// (`Dark post`) is dark; the others are white, as Instagram's is in both looks.
+    private func embeddedPost(_ id: String, platform: String) -> String {
+        let isShort = id.hasPrefix("SHORT"), isX = platform == "x"
+        let ground = isX ? "#000;color:#fff" : "#fff;color:#000"
+        let caption = (1...(isShort ? 1 : 14)).map { "<p>Line \($0) of the caption of post \(id), long enough to wrap on a phone.</p>" }.joined()
+        let post = isX ? "/post/x.com/plain/status/\(id)" : "/post/www.\(platform).com/p/\(id)/"
+        let message = isX ? "{'twttr.embed': {method: 'twttr.private.resize', params: [{height: h}]}}" : "{type: 'MEASURE', details: {height: h}}"
+        return styled(
+            "Embed \(id)",
+            "html,body{margin:0;background:\(ground)}#picture{height:\(isShort ? 120 : 420)px;background:#d63}p,a{display:block;margin:0;padding:10px 16px}a{color:#46f}",
+            "<div id=\"picture\"></div>\(caption)<a href=\"\(post)\" target=\"_top\">Last line of \(id)</a>"
+                + "<script>addEventListener('load', () => { const h = document.body.offsetHeight; parent.postMessage(JSON.stringify(\(message)), '*'); });</script>"
+        )
+    }
+
+    /// A video's embed: a player that fills its frame, edged in yellow, its controls on the last row.
+    private func embeddedPlayer(_ id: String) -> String {
+        styled(
+            "Player \(id)",
+            "html,body{margin:0;background:#000;color:#fff}#player{box-sizing:border-box;height:100vh;border:3px solid #fc0;background:#143;display:flex;align-items:flex-end}"
+                + "button{font:17px -apple-system;width:100%;height:44px;background:#000;color:#fff;border:0}",
+            "<div id=\"player\"><button>Player controls</button></div>"
+        )
+    }
 
     private func styled(_ title: String, _ css: String, _ body: String, head: String = "") -> String {
         """

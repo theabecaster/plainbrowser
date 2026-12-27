@@ -68,7 +68,7 @@ blob (ChaChaPoly, random nonce, aad with its own label), padded to a multiple of
 | `unread_marks` | conversation ids | per op: add or remove |
 | `cleared` | conversation id → `through_seq` | the larger `through_seq` wins |
 | `cleared_by` | conversation id → the id of its latest delete (the `sync` message's `delete_id`) | last writer |
-| `trust` | account id → `{"key": fingerprint of the accepted account key, "verified": bool, "auto": bool}` | last writer per account, except that a key taken by itself (`auto`, "hold only verified friends", protocol §6) never replaces an entry someone verified |
+| `trust` | account id → `{"key": fingerprint of the accepted account key, "verified": bool, "auto": bool}` | last writer per account, except that a key taken by itself (`auto`, "hold only verified friends", protocol §6) never replaces an entry someone verified, and a person's choice replaces a verified entry only when it was made against that one |
 | `reaction_uses` | emoji → seconds of its newest uses (at most 8), for the 24 emoji used last: what the quick reactions learn (2026-12-19, any-emoji-reactions; decisions.md) | not an op: a phone's uses not yet written wait in `settings.reaction_unsent` and each write puts them on as a union of times, then the same cut; the phone then reads the record's value with its unsent on top |
 
 **Writes are operations, not snapshots.** A device keeps its pending operations (pin, unpin, mark,
@@ -249,7 +249,7 @@ reads `GET /v1/history/records?after=<cursor>` page by page to the head. For eac
    - a key: check the signature as above;
    - the sender's new list or key waits for Accept: the record is **parked** in `history_wait`
      (seen, so the log is not read for it again) and tried again as soon as that sender's pin
-     changes: a list arrives, or the person taps Accept (`saveTrust` marks it ready);
+     changes: a list arrives, or the person taps Accept (`writePin` marks it ready);
    - final: the server refuses (404: an account deleted more than 90 days ago, whose keys the
      server removed), or no list of the chain has the device. The record is skipped and the
      loop reads on. One exception: a receipt from an account gone with its keys still applies

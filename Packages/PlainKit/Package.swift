@@ -72,8 +72,13 @@ let package = Package(
         // BrowserCore (Foundation only too): TestIsolation, so an isolated run never uses the
         // owner's App Group.
         .target(name: "PlainShared", dependencies: ["BrowserCore"]),
-        // PerfSignposts: the paper tile's generation shows up in Instruments.
-        .target(name: "DesignSystem", dependencies: ["PerfSignposts"], swiftSettings: mainActorByDefault),
+        // PerfSignposts: the paper tile's generation shows up in Instruments. BrowserCore: how long
+        // and how wide a toast is (`FixedChoices`).
+        // Resources: Plain's own symbols, the private mark (Brand/tools/gen_private_symbol.swift).
+        .target(
+            name: "DesignSystem", dependencies: ["BrowserCore", "PerfSignposts"],
+            resources: [.process("Resources/Symbols.xcassets")], swiftSettings: mainActorByDefault
+        ),
 
         // The intro's music (docs/research/intro-sound.md): AVFAudio only, off the main thread. A
         // leaf the UI calls. Resources: the rendered clips, their manifest and notes (score.json)
@@ -92,7 +97,8 @@ let package = Package(
         // Layer 2: the web engine and what plugs into it.
         .target(
             name: "WebEngine",
-            dependencies: ["Storage", "BrowserCore", "PerfSignposts"],
+            // DesignSystem: the link menu's private symbol is Plain's own.
+            dependencies: ["Storage", "BrowserCore", "PerfSignposts", "DesignSystem"],
             swiftSettings: mainActorByDefault
         ),
         .target(
@@ -188,7 +194,8 @@ let package = Package(
             // Read only when the intro or Settings > App Icon shows them.
             // help.json: Plain Team's help, compiled from docs/help by scripts/help-build.sh
             // (docs/research/team-friend-design.md §18). Read off the main thread when the chat opens.
-            resources: [.copy("Resources/AppIcons"), .copy("Resources/help.json")],
+            // SplashImprint: the mark's relief for the opening, made by scripts/make-splash-imprint.sh.
+            resources: [.copy("Resources/AppIcons"), .copy("Resources/help.json"), .copy("Resources/SplashImprint")],
             swiftSettings: mainActorByDefault
         ),
 

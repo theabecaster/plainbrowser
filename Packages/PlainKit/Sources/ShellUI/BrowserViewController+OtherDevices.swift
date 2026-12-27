@@ -82,7 +82,7 @@ extension BrowserViewController {
                 return action
             }
             let menu = UIMenu(
-                title: device.name, subtitle: tabs.count == 1 ? String(localized: "1 tab") : String(localized: "\(tabs.count) tabs"),
+                title: device.name, subtitle: String(localized: "\(tabs.count) tabs"),
                 image: UIImage(systemName: Self.symbol(for: device.kind)), children: actions)
             menu.accessibilityIdentifier = "otherDevice.\(index)"
             return menu
@@ -111,8 +111,11 @@ extension BrowserViewController {
     /// iCloud is full, so Plain can't sync: said once per launch, the one sync state that needs
     /// the user (docs/state-rules.md, "iCloud sync").
     public func showICloudFull() {
-        showToastWhenFree { [weak self] in
-            self?.tabsUI.toast.show(String(localized: "iCloud is full, so Plain can't sync. Free up space in Settings."), haptic: .failed)
+        showToastWhenFree(isFailure: true) { [weak self] in
+            self?.tabsUI.toast.show(
+                String(localized: "iCloud is full, so Plain can't sync. Free up space in Settings."), haptic: .failed,
+                duration: FixedChoices.toastInstructionDuration
+            )
         }
     }
 

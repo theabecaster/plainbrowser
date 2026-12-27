@@ -13,6 +13,8 @@ public struct HistoryView: View {
     private let onDone: (() -> Void)?
     private let isInPane: Bool
     @State private var pendingClear: HistoryClearRange?
+    /// The list is a side pane's width: a row's time goes under its title.
+    @State private var isNarrow = false
 
     public init(model: HistoryModel, onOpen: @escaping (URL) -> Void, onDone: (() -> Void)? = nil, isInPane: Bool = false) {
         self.model = model
@@ -43,7 +45,7 @@ public struct HistoryView: View {
     private var sheetBody: some View {
         NavigationStack {
             list(searchRow: true)
-                .sheetTitle("History", onDone: onDone) {
+                .sheetTitle(String(localized: "History"), onDone: onDone) {
                     // An empty history has nothing to search or clear: the empty state alone.
                     if !isEmptyHistory { clearMenu.menuStyle(.button).buttonStyle(SheetHeaderButtonStyle(alignment: .leading)) }
                 }
@@ -72,7 +74,7 @@ public struct HistoryView: View {
         HStack(spacing: 8) {
             HStack(spacing: CGFloat(FixedChoices.sidePaneFieldSymbolGap)) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("Search History", text: $model.query)
+                TextField("Search", text: $model.query)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .submitLabel(.search)
@@ -110,7 +112,7 @@ public struct HistoryView: View {
 
     private func list(searchRow: Bool) -> some View {
         List {
-            if searchRow, !isEmptyHistory { SheetSearchRow(prompt: "Search History", text: $model.query) }
+            if searchRow, !isEmptyHistory { SheetSearchRow(prompt: String(localized: "Search"), text: $model.query) }
             ForEach(model.days) { day in
                 Section(day.title) {
                     ForEach(day.rows) { row in
@@ -136,14 +138,16 @@ public struct HistoryView: View {
                 }
             }
         }
-        .paperSheet()
+        .paperList()
+        .environment(\.listIsNarrow, isNarrow)
+        .onGeometryChange(for: Bool.self) { $0.size.width < CGFloat(FixedChoices.timedRowOneLineWidth) } action: { isNarrow = $0 }
         .overlay {
             if model.loadFailed {
                 ReadFailedView(message: Wording.historyReadFailed, systemImage: "clock") { await model.load() }
             } else if model.isLoaded, model.isEmpty {
                 // No history at all says so even mid-search (Clear All during a search).
                 if model.query.isEmpty || !model.hasHistory {
-                    PaperEmptyState(message: "Pages you visit show up here.", systemImage: "clock")
+                    PaperEmptyState(message: String(localized: "Pages you visit show up here."), systemImage: "clock")
                 } else {
                     ContentUnavailableView.search(text: model.query)
                 }
@@ -158,17 +162,17 @@ public struct HistoryView: View {
 
     static func confirmTitle(_ range: HistoryClearRange) -> String {
         switch range {
-        case .lastHour: "Clear the last hour of history?"
-        case .today: "Clear today's history?"
-        case .all: "Clear all history?"
+        case .lastHour: String(localized: "Clear the last hour of history?")
+        case .today: String(localized: "Clear today's history?")
+        case .all: String(localized: "Clear all history?")
         }
     }
 
     static func confirmButton(_ range: HistoryClearRange) -> String {
         switch range {
-        case .lastHour: "Clear Last Hour"
-        case .today: "Clear Today"
-        case .all: "Clear All History"
+        case .lastHour: String(localized: "Clear Last Hour")
+        case .today: String(localized: "Clear Today")
+        case .all: String(localized: "Clear All History")
         }
     }
 }

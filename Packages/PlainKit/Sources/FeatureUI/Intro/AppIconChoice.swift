@@ -13,7 +13,14 @@ public nonisolated enum AppIconChoice: String, CaseIterable, Sendable, Identifia
     public var id: String { rawValue }
 
     /// The label under the icon.
-    public var title: String { rawValue }
+    public var title: String {
+        switch self {
+        case .dawn: String(localized: "Dawn", comment: "An app icon's name")
+        case .night: String(localized: "Night", comment: "An app icon's name")
+        case .coral: String(localized: "Coral", comment: "An app icon's name")
+        case .paper: String(localized: "Paper", comment: "An app icon's name")
+        }
+    }
 
     /// The name `UIApplication.setAlternateIconName` takes; nil is the app icon itself.
     public var alternateIconName: String? {
@@ -33,10 +40,10 @@ public nonisolated enum AppIconChoice: String, CaseIterable, Sendable, Identifia
     /// Words for VoiceOver: what the colorway looks like.
     public var accessibilityDescription: String {
         switch self {
-        case .dawn: "Dawn: paper ring on a blue lagoon, the default"
-        case .night: "Night: paper ring on deep blue, with a moonrise"
-        case .coral: "Coral: paper ring on coral, with a blue fold"
-        case .paper: "Paper: ink ring on cream paper"
+        case .dawn: String(localized: "Dawn: paper ring on a blue lagoon, the default")
+        case .night: String(localized: "Night: paper ring on deep blue, with a moonrise")
+        case .coral: String(localized: "Coral: paper ring on coral, with a blue fold")
+        case .paper: String(localized: "Paper: ink ring on cream paper")
         }
     }
 }
@@ -116,6 +123,10 @@ public enum AppIcons {
         defer { Signposts.signposter.endInterval(Signposts.appIconChange, interval) }
         do {
             try await UIApplication.shared.setAlternateIconName(choice.alternateIconName)
+            let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            // The system's word on the new icon may still lie over the app.
+            let scene = scenes.first { $0.activationState == .foregroundActive } ?? scenes.first { $0.activationState == .foregroundInactive }
+            LaunchSplash.prepare(for: choice, layout: scene.map { SplashLayout(size: $0.effectiveGeometry.coordinateSpace.bounds.size, scale: $0.traitCollection.displayScale) })
             NotificationCenter.default.post(name: didChange, object: nil)
             return true
         } catch {
@@ -142,7 +153,7 @@ public enum AppIcons {
     }
 
     @concurrent private static func load(_ choice: AppIconChoice) async -> UIImage? {
-        guard let url = choice.previewURL, let data = try? Data(contentsOf: url),
+        guard let url = choice.previewURL, let data = try? Data(contentsOf: url, options: .mappedIfSafe),
               let image = UIImage(data: data) else { return nil }
         return await image.byPreparingForDisplay()
     }

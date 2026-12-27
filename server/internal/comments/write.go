@@ -200,7 +200,7 @@ func (s *Service) HandlePost(w http.ResponseWriter, r *http.Request) error {
 			return httpx.ErrMalformed
 		}
 		// The switches, read without a lock.
-		mode, err := modeOf(ctx, tx, req.Host)
+		mode, err := modeOf(ctx, tx, req.Host, now)
 		if err != nil {
 			return err
 		}
@@ -479,7 +479,7 @@ func (s *Service) HandleLike(w http.ResponseWriter, r *http.Request) error {
 		if c == nil {
 			return httpx.ErrNotFound
 		}
-		mode, err := modeOf(ctx, tx, c.Host)
+		mode, err := modeOf(ctx, tx, c.Host, now)
 		if err != nil {
 			return err
 		}

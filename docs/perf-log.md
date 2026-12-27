@@ -744,3 +744,512 @@ Unevenness: how far a step is from the mean of its neighbours.
 "Even" ships. One still frame (8 ms) after a release remains, as before. The Core Animation version
 starts a frame or two sooner, but in 2 of 3 Release runs XCUITest then waited 60 s for the app to go
 idle at every later step, and the plain and even ones never did.
+| 2026-12-22 00:52 | ba3dfd42 | sim-ab | 653.8 | 355.1 | n/a | 299.7 | 297.5 | — | 468 | — | — | — | — | — | 486.8 | 53.3 | n/a | n/a | n/a | n/a | n/a | n/a | iOS 27.2 (24B91016s) | A/B base for ca1909e8 (scripts/perf-ab.sh, 8 rounds on one test Mac, load 3.05-7.25) |
+| 2026-12-22 00:52 | ca1909e8 | sim-ab | 643.5 | 362 | n/a | 299.6 | 295.4 | — | 484.5 | — | — | — | — | — | 506.2 | 56.8 | n/a | n/a | n/a | n/a | n/a | n/a | iOS 27.2 (24B91016s) | FAIL (A/B against the row above, 8 rounds on one test Mac, load 3.05-7.25; worse: newTabMs, memoryMB; inconclusive: launchMs, searchFieldMs) |
+
+## The address bar's opening: standstill, jumps and the keyboard (2026-12-23, lane `field-focus-motion`)
+
+Read from screen recordings on the open iPhone Duo simulator, one test Mac, in the order new, dev, dev,
+new: 24 openings per version and screen (upright dev 23, one could not be read). Median (worst):
+
+| | Flat, dev | Flat, new | Upright, dev | Upright, new |
+|---|---|---|---|---|
+| Longest standstill during the rise, ms | 68 (117) | 0 (17) | 62 (192) | 0 (10) |
+| Biggest jump in one frame, % of the way | 33 (52) | 17 (45) | 35 (53) | 18 (26) |
+| Keyboard first seen after the field starts, ms* | 110 (163) | 95 (217) | 100 (248) | 47 (68) |
+
+*Openings paired by the Mac's idle CPU, within 15 points: 22 pairs flat, 19 upright.
+
+The rule set beforehand, per screen, was a worst keyboard at most 34 ms above dev's worst. One flat
+opening misses it (217 against 163 ms; the keyboard slides in, it does not pop). The lead accepted it
+on these numbers: dev's own worst over both screens is 248 ms, and the 34 ms was set on too few
+openings. Not measured yet: the test iPhone, 20 openings per version. A late keyboard there is a hotfix.
+Main thread held for 300 ms after the tap (iPhone 17 simulator, 6 openings each): the keyboard is
+announced 60 ms after the field starts on dev (46 to 75), 65 ms with the change (46 to 82).
+
+## The sticker ages and falls (2026-12-23, lane `notice-leaving`)
+
+Test iPhone (14 Pro, 120 Hz, optimized build), three stickers with fixed seeds. GPU per frame, ms.
+"Falls" is counted from its glue failing until it is off the screen.
+
+| | Middle | 95th | Worst |
+|---|---|---|---|
+| Pressed on (as on dev) | 1.6 to 1.8 | 1.9 to 2.0 | 2.5 to 3.4 |
+| Ages | 1.0 | 1.0 | 1.0 |
+| Falls, full scale, one sample a pixel | 3.6 | 3.7 to 3.8 | 3.8 |
+| Falls, full scale, four samples (chosen, full height all the way) | 4.3 | 4.4 to 4.5 | 4.5 to 4.6 |
+| Falls, two pixels a point from just before the last corner lets go | 1.0 | 1.9 to 2.0 | 3.1 to 3.6 |
+
+- Chosen by the lead: full scale throughout. With fewer pixels a point the words went soft in one
+  frame, seen in enlarged frames. The target was 1.8 ms; 3.6 ms fits a frame of 8.3 ms and is needed
+  for about 0.6 s.
+- Four samples in the fall, as in the film the owner approved: with one, the line where the sheet
+  folds over itself had steps. It ages at one. The frame that changes from one to four came 8.3 ms
+  after the last in all three.
+- 0 hitches (XCTest's metric) in 5 scrolls while it leaves, and in 5 each with and without a
+  sticker. That metric does not see the late frames below.
+- CPU per frame 0.1 to 0.2 ms. Its whole leaving is solved once, off the main thread, in 70 ms.
+- The cost follows the pixels of the drawn area, not the sheet's: about 1 ms for each million.
+
+**Open for the final speed pass: late frames as the drawn area grows to full height.** Dev has them too.
+
+| | Growth in the fall | Growth 0.2 s before the glue fails (chosen) |
+|---|---|---|
+| The sticker's frames, the app's own timing (`presentedTime`) | one hold of 33 ms, then 12.5 and 16.7 ms | the same kind, 25 to 33 ms, while the sheet hardly moves; none late in the fall, 3 of 3 |
+| The last 0.2 s of drying, GPU per frame, the app's own timing | 1.0 ms | about 3.6 ms |
+| The whole screen, with a dot that moves every frame, Instruments | dev: 3 of 4 growths, 3 or 4 frames of 12.5 to 16.7 ms, 50 to 90 ms after | the same, in the one growth it kept |
+
+- Full height from the start (Instruments): no growth, but the same late frames at 2 of 3 starts of
+  drying and 1 of 2 arrivals. At rest it holds 39 MB of Metal memory, against 23 MB (the app's own
+  count). What a large resting layer costs over a page that scrolls is not measured.
+- Not known: the cause. A jump in the GPU's work from about 1 to 4 ms a frame would fit.
+- Metal memory a second after it left: 1.8 MB, its renderer freed.
+
+## The sticker falls off the bottom (2026-12-23, lane `notice-fall`)
+
+GPU time of one frame of the fall, drawn by the app's shader on test Mac 1 (M6), two rounds, middle
+of five passes. The drawn area now reaches the window's bottom edge; before, it ended 190 pt under
+the sticker.
+
+| Screen | Before: middle / worst | Now: middle / worst |
+|---|---|---|
+| iPhone 17 (402 × 874 at 3×) | 0.24 / 0.60 ms | 0.51 / 0.78 ms |
+| Open Duo (600 × 669 at 3×) | 0.28 / 0.59 ms | 0.54 / 0.85 ms |
+| iPad (600 × 1376 at 2×) | 0.14 / 0.35 ms | 0.45 / 0.76 ms |
+
+About twice the time, on a Mac's GPU. A frame at 120 a second has 8.3 ms. Not measured on a phone yet.
+
+## Private folds, profiles turn (2026-12-23, lane `mode-motion`)
+
+From the tap to the end of its first commit, in ms on the main thread, fold or turn against the
+crossfade it replaces, taken in turn in one run. Middle / worst of 10 each, simulators.
+
+| | iPhone 17 light | iPhone 17 dark | Open Duo |
+|---|---|---|---|
+| Into private: fold | 19.6 / 37.1 | 13.3 / 21.0 | 28.5 / 48.3 |
+| Into private: crossfade | 37.1 / 58.2 | 27.0 / 38.8 | 41.9 / 49.7 |
+| Out: fold | 19.4 / 27.4 | 13.0 / 27.0 | 32.7 / 41.0 |
+| Out: crossfade | 36.9 / 48.1 | 27.2 / 40.2 | 43.2 / 53.0 |
+| Another profile: turn | 6.7 / 16.2 | 18.1 / 33.8 | 14.5 / 17.2 |
+| Another profile: crossfade | 11.4 / 18.4 | 16.6 / 19.1 | 14.4 / 31.0 |
+
+- The 33.8 is the first tap of its series, and 27 of it is the new list being laid out, which both
+  motions do. The turn's own part (its picture and its layers) was 1.4 at most.
+- One tap into private after 12 s of rest took 53.0 on the dark run, 24 of it the page's picture. The
+  crossfade's slowest on that run was 494.7, and a change between two regular tabs took up to 910.
+
+## The opening pressed into paper: the keyboard after it (2026-12-24, lane `launch-relief`)
+
+Cold starts of Release builds on the test iPhone (iPhone 14 Pro), launched and ended from the command
+line, in the order A B C A B C, 8 in a block, each block's first left out: 14 each. Median (range), in ms
+from the dive's start.
+
+| | A: dev `63e8a215e` | B: with the press | C: the press's wait, no press |
+|---|---|---|---|
+| The field asks for the keyboard | 525 (468-556) | 469 (452-497) | 482 (456-503) |
+| Keyboard will show | 606 (569-635) | 578 (561-607) | 593 (567-614) |
+| Keyboard did show | 1000 (960-1028) | 971 (952-1005) | 985 (963-1012) |
+| The main thread's longest stretch before that | 138 (104-182) | 91 (87-96) | 91 (88-95) |
+
+- **Simulator only: the keyboard is about 12 frames late there.** On the iPhone 17 simulator, on a busy
+  Mac, its first visible frame came at 282 ms after the splash on dev and 476 ms with the press. On the
+  phone it is no later than on dev. Do not chase the simulator's number.
+- On dev the start screen's picture was drawn just before or while the keyboard was asked for. It now
+  waits for the splash to end, so the asking comes sooner; the picture is drawn while the keyboard
+  rises, which iOS animates in another process.
+- The dive itself comes 0.8 s later than before, by design (docs/decisions.md): the press, its burst
+  and its settling. The times above count from the dive, so they leave that out.
+
+The launch comparison, `scripts/perf-ab.sh`, iPhone 17 simulator on test Mac 1, dev `e9eaa22d0` against
+`708f88083`, load 1.6-7.8:
+
+| | dev | new | Difference | 95% interval | Verdict |
+|---|---|---|---|---|---|
+| First frame (ms) | 441.2 | 447.2 | -3.8 (-0.9%) | -34.4 to +26.9 | inconclusive |
+| Search field ready (ms) | 260.3 | 260.8 | -0.3 (-0.1%) | -9.7 to +9.1 | same |
+| New Tab to keyboard at rest (ms) | 470.1 | 472.5 | +1.8 (+0.4%) | -7.3 to +10.9 | same |
+| Memory with 10 tabs (MB) | 56.3 | 62.2 | +4.7 (+8.3%) | -0.2 to +9.5 | inconclusive |
+
+- **Memory was really up, by about 6 MB: closed below.** The tool calls it inconclusive for one round of
+  dev at 71 MB; in the other seven the new build is 5 to 11 MB higher every time.
+- **A new tab's sheet comes 0.5 s later by design** (`FixedChoices.newTabSheetDelay`: the start screen is
+  seen being made first). `newTabReady` moves by that much and is no regression. The keyboard, which takes
+  typing from the first moment, is where it was (the third row).
+
+### The relief's pictures out of Plain's memory (2026-12-24, lane `relief-memory`)
+
+The start screen's relief pictures, about 2.6 MB a mode at 3x, were all of it: with 4 tabs dev held
+59-60 MB, 54 with no pictures, 56-57 with only the shown mode's. They now lie in nameless files read
+through a mapping (docs/decisions.md). `scripts/perf-ab.sh`, simulator on test Mac 2, dev `1e0b4d552`
+against `d32766bfb`, load 2.0-7.4:
+
+| | dev | new | Difference | 95% interval | Rounds | Verdict |
+|---|---|---|---|---|---|---|
+| Memory with 10 tabs (MB) | 61.1 | 55.8 | -5.3 (-8.7%) | -5.5 to -5.2 | 8 | better |
+| New Tab to keyboard at rest (ms) | 492.4 | 488.5 | -2.9 (-0.6%) | -5.9 to +0.1 | 8 | same |
+| First frame (ms) | 719.3 | 726.3 | +6.6 (+0.9%) | -24.3 to +37.6 | 10 | inconclusive |
+
+- The first frame's margin is 36 ms, so its interval reaches just past it. The pictures are made at idle,
+  after that frame.
+- **Handing the pictures to Core Animation on the main thread, test iPhone (iPhone 14 Pro).** With the
+  pages in memory 0.1-0.5 ms, from ordinary memory 0.3-0.8 ms. After iOS had dropped most pages, with
+  2.4 GB filled: 7.9 ms. That is one sample, of about half a mode's pictures; a whole mode may take longer.
+
+## Return, and the start screen's card (2026-12-24, lane `perf-submit`)
+
+Release builds on the test iPhone (iPhone 14 Pro), timed in the app: every turn of the main thread, named
+spans, and a stack every millisecond. Dev `ce52ba0a7` against the lane. Medians (range), in ms.
+
+| | dev | new |
+|---|---|---|
+| Return, the address differs from what was typed: its turn (6 each) | 78.2 (74.7-78.7) | 65.1 (61.2-69.6) |
+| The same: the sheet's motion on its way after | 70.8 | 56.8 |
+| Return on a whole address, the text the same: its turn (6 each) | 68.8 (62.8-80.1) | 67.5 (59.5-75.1) |
+| The card's picture at launch, main thread | 83.1, while the keyboard rises | 7.9, once it is up |
+| The card's picture for a new look, main thread | 86.7 (64.3-104.6), 5 draws | 7.5 (3.8-12.4), 5 draws |
+
+`scripts/perf-ab.sh`, simulator on test Mac 1, dev's code (`6e075c1c6`) against `16c07f7e4`, load 1.7-7.8:
+
+| | dev | new | Difference | 95% interval | Rounds | Verdict |
+|---|---|---|---|---|---|---|
+| Return to a free main thread (ms, not budgeted) | 39.5 | 32.9 | -6.5 (-16.5%) | -8.0 to -5.0 | 8 | better |
+| First frame (ms) | 449.1 | 448.1 | -13.1 (-2.9%) | -39.0 to +12.9 | 12 | inconclusive |
+| Search field ready (ms) | 261.4 | 261.9 | +1.7 (+0.7%) | -1.3 to +4.8 | 8 | same |
+| Address bar tap to keyboard at rest (ms) | 466.9 | 466.7 | -0.1 (-0.0%) | -2.8 to +2.6 | 8 | same |
+| New Tab to keyboard at rest (ms) | 469.8 | 470.0 | +0.6 (+0.1%) | -1.6 to +2.8 | 8 | same |
+| Memory with 10 tabs (MB) | 60.7 | 62.3 | +1.3 (+2.2%) | -0.4 to +3.0 | 10 | same |
+
+- The first frame's interval ends at +12.9, inside its margin of 22.5: not slower. It is wide the other way.
+- **The 0.3 s after Return was not seen.** One turn held the thread for 63 to 80 ms, all of it 89 to 114 ms
+  in the first half second. The simulator on a busy Mac came up to 196.
+- **Where Return's turn went on dev:** the keyboard working over the field's new text 33 (only when it
+  changes), the keyboard letting go 22, the sheet's close 15 (its two layouts 6, its motion 8), the
+  buttons 3, the load 2. The text now waits for the keyboard; 13 of its 33 are gone, the rest is work the
+  keyboard does as it leaves.
+- **Where the card's 83 went:** 73 were pixels (the paper's pattern, the glow, the mark's shadows), 9 the
+  copy's layout, 2 noting it down. The pixels are made off the main thread now.
+- **Left:** the keyboard letting go (the system's), and the kept gallery's build, 48 ms a second after the
+  first page, which already waits for a quiet moment.
+
+## Launch: what the first frame doesn't need (2026-12-24, lane `perf-launch`)
+
+The first frame had grown since `perf-baseline`. What Plain did before it and nobody saw now waits
+(docs/decisions.md, same title).
+
+Test iPhone (iPhone 14 Pro), Release, launches started by the system and timed in the app from `main()` to
+the first frame. 3 rounds with the arms rotated, 8 launches each, ms (the rounds' medians in brackets):
+
+| | perf-baseline | dev (`8e37cc11c`) | new (`ba759133a`) |
+|---|---|---|---|
+| First frame, no tab | 174.5 (171.3, 174.5, 176.9) | 198.2 (197.5, 198.2, 199.0) | 176.9 (176.9, 175.8, 180.7) |
+| First frame with the last tab | 115.6 (115.1, 118.0, 115.6) | 142.9 (143.5, 142.0, 142.9) | 119.7 (119.7, 119.9, 119.7) |
+
+The same phone under `xcodebuild`, medians of 5 per round. Baseline and new ran in one session, 1.0 and dev in
+a later one:
+
+| | perf-baseline | 1.0 | dev | new |
+|---|---|---|---|---|
+| First frame | 318, 320, 312 | 323, 326 | 366, 357 | 343, 344, 343 |
+| First frame with the last tab | 235, 233, 222 | 231, 233 | 273, 265 | 241, 237, 242 |
+| Search field ready | 242, 251, 246 | 251, 256 | 266, 272 | 256, 272, 262 |
+| Address bar tap to keyboard at rest | 534, 534, 534 | 533, 534 | 550, 549 | 550, 546, 552 |
+| New Tab to keyboard at rest | 530, 532, 532 | | | 542, 541, 539 |
+
+`scripts/perf-ab.sh`, simulator on test Mac 1, `perf-baseline` against `ba759133a`:
+
+| | perf-baseline | new | Difference | 95% interval | Rounds | Verdict |
+|---|---|---|---|---|---|---|
+| First frame (ms) | 442.9 | 453.4 | -0.2 (-0.0%) | -28.1 to +27.7 | 12 | inconclusive |
+| First frame with the last tab (ms) | 357.9 | 363.6 | +8.0 (+2.2%) | -1.2 to +17.3 | 10 | same |
+
+The same host, dev (`8e37cc11c`) against `ba759133a`, load 1.98-8.17:
+
+| | dev | new | Difference | 95% interval | Rounds | Verdict |
+|---|---|---|---|---|---|---|
+| First frame (ms) | 456.2 | 447.9 | -0.5 (-0.1%) | -37.1 to +36.2 | 8 | inconclusive |
+| Search field ready (ms) | 269.7 | 261.3 | -7.6 (-2.8%) | -12.9 to -2.4 | 7 | same |
+| First frame with the last tab (ms) | 386.3 | 364.4 | -35.4 (-9.2%) | -54.4 to -16.4 | 5 | better |
+| Address bar tap to keyboard at rest (ms) | 466.7 | 468.1 | +0.7 (+0.1%) | -3.0 to +4.3 | 5 | same |
+| New Tab to keyboard at rest (ms) | 471.7 | 470.2 | -1.6 (-0.3%) | -10.1 to +7.0 | 5 | same |
+
+- **Under `xcodebuild` the loader waits for the test runner** at every framework that loads, and other work waits
+  for its lock. Samples put about all of the 27 ms the first frame seemed to be behind the baseline there;
+  started by the system it is 2 behind.
+- **The keyboard's 3 to 4% on the simulator** is mostly the page holding the keys: a simulator always reports the
+  Mac's keyboard. Told there is none, New Tab was level (+1.9) and the search field +3.3.
+- **Left:** 2 to 4 ms to the baseline on the phone, and its address bar tap to keyboard, 15 ms over the baseline
+  on dev and here alike (measured under `xcodebuild` only).
+
+## Address bar tap and New Tab to keyboard, on the phone (2026-12-24, lane `perf-keyboard`)
+
+Test iPhone (iPhone 14 Pro), Release, without `xcodebuild`: the app called what the address bar's tap and the
+New Tab button call, and timed the keyboard's own notices. 4 rounds with the arms rotated, 10 of each a round
+after one that is not counted, ms (the rounds' medians in brackets):
+
+| Keyboard at rest | perf-baseline | 1.0 | dev (`20ded050d`) |
+|---|---|---|---|
+| Address bar tap | 515.0 (520.5, 514.1, 509.8, 516.0) | 517.5 (517.0, 505.2, 518.3, 518.1) | 532.3 (530.4, 534.1, 524.8, 537.0) |
+| New Tab | 501.7 (503.1, 497.1, 502.8, 500.7) | 499.4 (496.8, 496.8, 502.1, 503.2) | 504.0 (505.4, 505.0, 502.8, 503.0) |
+
+- **The keyboard starts at the same time in all three**, 105 to 111 ms after either.
+- **New Tab's 10 ms under `xcodebuild` are 2 without it.**
+- **The tap's 17 ms are the notice, not the keyboard.** Once the search sheet has settled the page's address is
+  selected, and the system's select-all holds the main thread for 20 to 25 ms, on the baseline too. The notice that
+  the keyboard rests waits behind it. The sheet starts with the keyboard since 23 December, so it settles, and
+  selects, about 14 ms later than it did. In the two sampled taps of ten that show no selection before it, the
+  notice came at 500 and 507 ms, as New Tab's does, which selects nothing.
+- **After the keyboard starts, dev does less on the main thread than the baseline:** 38 ms against 56.
+- **Left as it is.** The time inside the selection is the system's. Selecting earlier would show the highlight on a
+  moving field; selecting after the notice would only move the number.
+
+## Private pours in as ink (2026-12-26, lane `private-fill`)
+
+Test iPhone (iPhone 14 Pro), Release, without `xcodebuild`: the app made each change itself, 12 times in and
+12 times out per place. Medians in ms from the tap; "first" is the first frame of the motion on the screen,
+"commit" the end of the main thread's work, "late" the changes with one frame late. The fold is `36f363cc8`.
+
+| | Ink: first in / out | Fold: first in / out | Ink: commit in / out | Fold: commit in / out | Ink: late in / out |
+|---|---|---|---|---|---|
+| Start screen | 66 / 110 | 110 / 106 | 71 / 73 | 68 / 64 | 0 / 0 |
+| Page | 69 / 118 | 87 / 115 | 54 / 80 | 44 / 72 | 2 / 0 |
+| With search | 95 / 127 | 134 / 145 | 116 / 112 | 101 / 108 | 0 / 0 |
+| Page with a video | 57 / 129 | 84 / 121 | 56 / 87 | 44 / 78 | 0 / 0 |
+| Switcher | 82 / 85 | 102 / 99 | 37 / 35 | 40 / 41 | 2 / 1 |
+
+- Way out, "first" is the surface; the picture darkens before it.
+- **Memory:** 20 to 26 MB more at its most during a change, the fold 15 to 21. After all of them the app stood at
+  83.6 MB, with the fold at 79.2.
+- **GPU:** at most 4 ms a frame.
+- **After this run** a drain's surface was made to wait until its picture is whole ink (not in the table). Run again
+  on the same phone, 12 times in and 12 out over a white page and in the switcher: no late frame in 48 changes. The
+  surface of a drain now starts 144 ms after the tap over a page (118 before) and 174 ms in the switcher (85), and
+  is out of the window at 554 and 582 ms; the picture darkens from the commit on, at 80 and 39 ms. Pours start as
+  before, at 68 and 85 ms.
+- **How long Leave Private holds the main thread** (simulators on test Mac 1, full speed, no recorder, load 5 to 38;
+  six times from the private start screen on each; the first hold after the tap, ms, median and range), the ink with
+  the dimming drain (`4ab3dbaa0`) against the last build before the ink (`22c753a0f`):
+
+  | | Before the ink | Ink |
+  |---|---|---|
+  | iPhone 17 | 107 (102-116) | 116 (88-118) |
+  | iPhone Duo, closed | 105 (103-111) | 124 (105-141) |
+
+  A second hold of 41 to 62 follows on both, in both builds. The surface starts 153 ms after the tap on both devices
+  (medians; 122 to 203); before the drain dimmed (`f72c67fb0`) 178 and 173. **For the final speed pass:** the closed Duo's 19 ms more. A film of the closed Duo on the
+  same Mac at load 26 to 47 once showed some 2 s before the surface; not seen again, its cause not found.
+- **At 60 Hz, by the motion's own arithmetic, not filmed:** 25 to 27 frames with the surface in the window, the
+  largest step 7.3% of its height (62 points on an iPhone 17), and no step more than 4.2 points longer than the one before.
+
+## The launch splash's fold and dive, on the phone (2026-12-26, lane `logo-fold`)
+
+Test iPhone (iPhone 14 Pro), Release, under `xcodebuild`, dev `649763b54` against the lane, in blocks of old, new,
+old, new, then old, new, new, old. Medians; the splash is on in every start.
+
+| | dev | lane |
+|---|---|---|
+| `launch.firstFrame` (20 starts each) | 346 ms | 348 ms |
+| `launch`, the search field ready (20 each) | 266 ms | 265 ms |
+| Ordinary start: skipped refreshes, whole splash (20 each) | 26 | 28 |
+| Ordinary start: the fold alone (10 each, mean) | 7.7 | 8.8 |
+| First run: the fold alone (10 each, mean) | 4.4 | 4.9 |
+| GPU frames done after they were due | 0 | 0 |
+| Main thread, setting up Core Animation's fold (fresh install only, 6 each) | 1.9 ms | 6.1 ms |
+
+- **How a skip is counted.** The renderer keeps each drawn frame's target time from its `CAMetalDisplayLink`; a gap
+  of 16.7 or 25 ms between two of them is a refresh that got no new frame. An ordinary start draws about 97 frames.
+  The rest between the landed fold and the dive (one gap of 92 to 100 ms) is by design and not counted. The fold's
+  own numbers and the first run's came from copies of both builds that also reported at the landing.
+- **Open, on dev as here: about a quarter of the splash's refreshes get no new frame.** It is not a display at 80:
+  the gaps settle into 8.3, 8.3, 16.7 ms, which is 90 frames a second, often after 15 to 20 frames at a clean 120.
+- **Best guess, not proved: the GPU's time.** A refresh is 8.3 ms. Folds whose slowest frame took the GPU 10 ms or
+  more skipped 10 to 14 times (once 6); those under 8 ms skipped 0 to 8 times. No frame is late against its own due
+  time, because the display link hands out later ones. To try first: the whole screen is drawn with 4x
+  multisampling although only the mark moves. For the final speed pass.
+- **Not measured:** the frames of Core Animation's fold, which the system draws, and the memory given back.
+
+## Frameless's push with the paper made ahead, on the phone (2026-12-26, lane `frameless-paper`)
+
+Test iPhone (iPhone 14 Pro, 120 Hz), Release, isolated runs, no `xcodebuild`. The app called what the finger's
+push and the tap on the edge call: a quick push is 44 pt in 50 ms, a slow one 110 pt in 500 ms; ten of each, in
+and back, regular and private, so 40 ways in and 40 back for each build. Medians, regular / private:
+
+| | dev | paper made ahead |
+|---|---|---|
+| Paper there before the push | 0 of 40 | 40 of 40 |
+| Paper drawn, in and back | 80 of 80 | 80 of 80 |
+| Quick push to the bar's first moved frame, ms | 32.2 / 31.7 | 31.7 / 31.9 |
+| Quick push let go to the paper's first frame, ms | 44.0 / 39.9 | 44.2 / 43.2 |
+| Main thread in the turn it lets go, quick / slow, regular, ms | 3.5 / 8.9 | 3.9 / 8.8 |
+| Late frames of the paper, in / back | 0 / 40 | 0 / 40 |
+
+- **No difference where the shader was compiled before.** The paper is made in 20 to 50 ms, within a quick push.
+  The first push after a new install, where it takes 379 ms, was not measured here. The first making after
+  installing over an older copy took 47 to 52 ms: the compiled shader was still there.
+- **The one late frame of every way back (25 ms) is on dev too.**
+- **Making it at rest:** 0.04 ms of the main thread, no late frame, 5 to 6 MB kept the first time and up to about
+  0.3 MB for a new look.
+- A simulator A/B of launch, link tap and memory with ten tabs (3 rounds) had level medians and was inconclusive.
+- Measured with the paper made at a low priority. It is made at the push's own priority since, off the main thread
+  still; not measured again.
+
+## The lost page: the error text and one frame of a run (2026-12-26, lane `lost-page`)
+
+Package tests on an iPhone 17 simulator, test Mac 2, one run for each build, right after each other, on a Mac
+other lanes use too. A throwaway probe, not kept. The error text is a new error page made, laid out and
+committed, 100 times. A frame is one 1/120 s step of a run and its commit, 3,000 times.
+
+| | dev's error page | with the game |
+|---|---|---|
+| Error text, main thread, median / p90, ms | 1.26 / 3.64 | 2.36 / 5.14 |
+| One frame of a run, median / p99 / worst, ms | none | 0.033 / 0.15 / 1.39 |
+
+- **The error text costs about 1.1 ms more of the main thread (open, for the end-of-work perf pass).** That is less
+  than one frame at 120 Hz (8.3 ms). The play line and the game's view are made in the same turn as the text;
+  the view could be made in the turn after it. Not tried.
+- Of 3,000 frames, 3 took over 1 ms. None came near 8.3 ms.
+- Not measured on a phone.
+
+### From the press to the plane in the air (2026-12-26, lane `lost-page-2`)
+
+A Release build on the test iPhone, 10 presses each, by signposts (a throwaway UI test, not kept). The press is
+the button's action; the end is the step whose frame has the plane off the ground.
+
+| | median, ms | worst, ms |
+|---|---|---|
+| Play Instead, pressed as soon as a new error page has its button (`page.lostPageTakeOff`) | 7.8 | 8.2 |
+| Play Again | 7.9 | 8.2 |
+| The resting world drawn, off the main thread (`page.lostPageMake`) | 30 | 30 |
+| Then what only a run needs, off the main thread (`page.lostPageMakeRun`) | 54 | 56 |
+
+- That is one frame at 120 Hz.
+- Before, a run waited for the strips to be drawn: at most those 54 ms on this phone, but 2 s in an unoptimised
+  build on a simulator, as a film showed. Now the plane leaves at once, and the run waits only if a strip that is not drawn
+  yet comes near (over a second into a run).
+
+## Speed pass, part one: memory with ten tabs, and 120 Hz in search (2026-12-27, lane `speed-pass`)
+
+### Memory
+
+iPhone Duo simulator, test Mac 1 alone, Release, `testMemoryWithTenTabs`, 5 rounds of each build in turn. Read
+once a round, after the fourth closing of the switcher. MB.
+
+| | perf-baseline | dev `932bf24ab` | with the four fixes |
+|---|---|---|---|
+| Live allocations, each round | 31.7, 31.3, 31.5, 31.3, 31.2 | 34.5, 34.4, 34.4, 34.3, 34.4 | 32.2 in all five |
+| Footprint, each round | 67.2, 56.1, 51.9, 59.9, 56.4 | 69.8, 61.8, 60.3, 60.3, 54.9 | 59.5, 53.6, 56.8, 59.9, 54.0 |
+| The test's own number, median | 63.0 | 64.9 | 61.5 |
+
+- **Read the steady numbers beside the footprint.** One build's footprint moved by 15 MB between rounds (52 to 67 on
+  the baseline) while its live allocations moved by 0.5. The steadiest reading is all dirty and swapped memory, the
+  TOTAL row of the regions in `vmmap -summary <pid>`: medians 65.9 on the baseline (once 67.8), 71.5 on dev, 69.5 with
+  the fixes, and the rounds of dev and of the fixes lie within 0.3. So dev had really grown by 5.6 MB, not only by the
+  3.0 of live allocations, and the audit's +7.2 (interval +0.1 to +14.3) was mostly true. Why the footprint moves is
+  not proved. Live allocations are the malloc zones' TOTAL there, the column of bytes allocated.
+- **The four fixes give back 2.2 of the 3.0 MB:** the cookie banner rules' texts read from a mapped file, one
+  AutoFill and one reader script for all tabs, paper tiles but the first in a mapped file, Plain Team's picture
+  and the icon previews mapped.
+- **What is left: 3.6 MB dirty.** Malloc's pages 1.6 (0.8 of it live, among it the field's options), `__DATA_CONST` 0.9 from
+  the bigger binary, which may not count on a phone (not measured), CoreAnimation 0.3, memory of other owners 0.3,
+  `__DATA` 0.2, a JPEG encoder 0.1. The kits of the private ink and the frameless paper stay: made later, their
+  first use could wait.
+- Not counted here: memory the GPU holds. The simulator does not show it.
+
+### The display's rate, on the phone
+
+Test iPhone (iPhone 14 Pro), Release, no `xcodebuild`, a throwaway probe: 11 openings of search and 4 starts a
+round, 3 rounds. "Every spring" asked for 120 Hz only in all of the app's springs and the splash; what is kept asks for
+it in the search sheet, its field's border and the splash. "Before" and "every spring" took turns; "kept" ran
+later, alone.
+
+| | before | every spring | kept |
+|---|---|---|---|
+| Openings with frames of 12.5 ms | 33 of 33 | 25 of 33 | 26 of 33 |
+| Such frames in an opening, median | 7 | 1 | 1 |
+| Tap to keyboard at rest, ms, median | 496 | 492 | 491 |
+| Refreshes the splash skipped, median of 12 starts | 40.5 | 30 | 34.5 |
+
+- **Nothing asks for the rate at rest.** In 33 openings and 33 closings, 1 s after each no animation in any window
+  asked for 80 Hz or more, and the sheet's own link was off.
+- **Low Power Mode and Reduce Motion** decide where they did: that code is unchanged. Reduce Motion has its test
+  (`underReduceMotionNothingMoves`). Low Power Mode was not tried on the phone.
+- **The splash still skips refreshes.** Once a frame takes the GPU more than about 6 ms, every second refresh gets
+  none. The kept arm's starts overlap with those before (27 to 46 against 31 to 49), so its gain is likely, not proved.
+
+### Tap to keyboard: where the 9 to 12 ms are
+
+- The simulator's address tap and New Tab start the keyboard 9 and 12 ms later than perf-baseline. Sampled
+  twice for each build, the added time is inside the field's `becomeFirstResponder`: the web page gives up the
+  keys, then the system lays out the keyboard's keys again. The baseline does neither.
+- The page holds the keys only while a hardware keyboard is attached, and a simulator always reports one (decisions,
+  "Safari's gestures and keys"). That a phone without one pays nothing fits the phone's numbers of 24 December
+  (above), and part two confirms it on this code.
+
+## Speed pass, part two: launch, and the comparison with perf-baseline (2026-12-27, lane `speed-pass`)
+
+### Tap to keyboard without a hardware keyboard
+
+iPhone Duo simulator, test Mac 1 alone, 15 taps of each kind a build, median ms. The last column is the same build
+told that no hardware keyboard is there (a throwaway argument):
+
+| | perf-baseline | dev with part one | told there is none |
+|---|---|---|---|
+| Address tap, keyboard starts | 53.5 | 63.2 | 55.5 |
+| New Tab, keyboard starts | 63.6 | 77.0 | 67.7 |
+| Address tap, keyboard at rest | 452.9 | 470.0 | 468.6 |
+| New Tab, keyboard at rest | 456.7 | 469.7 | 459.9 |
+
+- **Most of the later start is the page handing the keys over**, which only an attached keyboard asks for. Left as it is.
+- The address tap's 16 ms to rest stay without one: the notice waits behind the system's select-all (24 December, above).
+
+### Launch
+
+- **The address field's layout log took 3.8 ms of the main thread in a launch**, in samples from `main` on (24 starts a
+  build): each time the field takes the focus it looks for the text's views by class name, and `String(describing:)`
+  searches for protocols first. It reads the names with `NSStringFromClass` now; the log's text is the same.
+- **Started by the system**, as a person starts it (`simctl launch`, a tab store on disk without tabs, 36 starts a
+  build, four at a time in rotation, test Mac 1 alone), median ms:
+
+| | perf-baseline | dev `932bf24ab` | that with the memory fixes | dev `0063efbd8` | with the log fix |
+|---|---|---|---|---|---|
+| `launch`: `main` to the search field's focus | 153.0 | 158.7 | 158.7 | 158.4 | 156.3 |
+| `launch.firstFrame` | 216.8 | 207.5 | 205.1 | 193.2 | 208.3 |
+
+- The first frame lands on one of two refreshes, near 192 or near 220 ms, so its median jumps with the share. No build
+  is behind the baseline there.
+- The 3 ms that stay to the focus have no name: in the samples, the rest of the way there is shorter than the baseline's.
+- **Started by the UI test, launch is slower than the baseline, and why is not known.** The gate's `testLaunch` on three
+  builds in turn, 35 starts each, ms:
+
+| | perf-baseline | dev `932bf24ab` | dev `0063efbd8` |
+|---|---|---|---|
+| Fast starts, median (count) | 415 (22) | 452 (24) | 443 (17) |
+| Slow starts, over 485, median (count) | 525 (13) | 554 (11) | 554 (18) |
+
+- About 30 ms, in both groups and on both days' builds, and absent when the system starts the app. The two groups make
+  the gate's verdict "inconclusive": read it beside starts by the system.
+
+### The comparison with perf-baseline
+
+`scripts/perf-ab.sh perf-baseline 0063efbd8` in parts on test Mac 1, iPhone Duo simulator, both builds in turn inside
+each part. It holds the speed pass's part one, not the log fix. Medians:
+
+| Metric | perf-baseline | dev | Difference (95% interval) | Margin | Rounds | Verdict |
+|---|---|---|---|---|---|---|
+| Launch to first frame, ms | 441.7 | 464.9 | +34.8 (-18.3 to +87.8) | 22.1 | 8 | inconclusive |
+| Launch to search field, ms | 252.9 | 257.8 | +4.9 (-1.3 to +11.2) | 12.6 | 4 | same |
+| Launch with a last tab, ms | 357.5 | 359.8 | +4.8 (-12.2 to +21.7) | 17.9 | 6 | inconclusive |
+| Link tap to first paint, ms | 66.0 | 67.0 | +0.3 (-6.8 to +7.5) | 8.3 | 3 | same |
+| Address tap to keyboard at rest, ms | 452.5 | 468.9 | +16.2 (+11.6 to +20.9) | 22.6 | 4 | same, a known cost |
+| New Tab to keyboard at rest, ms | 456.4 | 469.6 | +13.3 (+5.1 to +21.4) | 22.8 | 3 | same, a known cost |
+| Switcher opens, ms | 300.0 | 300.0 | 0.0 (-0.4 to +0.5) | 15.0 | 3 | same |
+| Bar swipe settles, ms | 297.0 | 300.0 | +4.0 (-9.6 to +17.7) | 14.8 | 4 | inconclusive |
+| Keystroke to suggestions, ms | 1.4 | 1.4 | -0.1 (-0.1 to 0.0) | 8.3 | 3 | same |
+| Switcher card tap to page, ms | 303.3 | 288.8 | -8.9 (-17.5 to -0.3) | 15.2 | 6 | inconclusive: same or faster |
+| Memory, ten tabs, MB | 59.8 | 63.8 | +3.9 (+1.7 to +6.1) | 3.0 | 3 | worse |
+| Tab close; switcher card close | none | | | | 0 | not compared: the baseline fails both tests |
+
+- **Address tap and New Tab are slower**, inside the margin: both intervals lie above zero. The causes are above.
+- **Memory** was +7.2 MB before the pass. +3.9 is inside the +4.2 MB the owner accepted, but the interval, up to +6.1,
+  does not prove it.
+- **Inconclusive is not "same".** The card tap's interval lies below zero: it is not slower. Last tab and swipe were stopped at 6 and 4 rounds to keep the jobs short. They and
+  launch run again with a fixed number of rounds on the release branch.

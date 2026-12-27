@@ -39,7 +39,7 @@ struct LinkHandoffDemo: View {
                 .font(.system(size: 15))
             HStack(spacing: 5) {
                 Image(systemName: "link").font(.system(size: 11, weight: .semibold))
-                Text("fieldnotes.example/trails").font(.system(size: 13, weight: .medium)).underline()
+                Text(verbatim: "fieldnotes.example/trails").font(.system(size: 13, weight: .medium)).underline()
             }
             .foregroundStyle(Color(uiColor: Palette.accentOnPaper))
         }
@@ -54,10 +54,11 @@ struct LinkHandoffDemo: View {
     private var pill: some View {
         HStack(spacing: 8) {
             Image(systemName: "lock.fill").font(.system(size: 10, weight: .bold)).opacity(0.55)
-            Text("fieldnotes.example").font(.system(size: 14, weight: .semibold))
+            Text(verbatim: "fieldnotes.example").font(.system(size: 14, weight: .semibold))
             HStack(spacing: 3) {
                 Image(systemName: "checkmark.shield.fill")
-                Text("9 blocked")
+                // The count in the blocking demo's plural key.
+                Text("\(9) blocked")
             }
             .font(.system(size: 11, weight: .bold))
             .foregroundStyle(Color(uiColor: BrandArt.ink))

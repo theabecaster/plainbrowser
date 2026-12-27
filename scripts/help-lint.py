@@ -154,7 +154,7 @@ UI_BANNED = set("{}[]=<>|\\$*;`_")
 # (`case .about: "About"`) or a raw value (`case dawn = "Dawn"`). In a *Wording*.swift file,
 # a `static let` or a `return` too. Everything else (keys, identifiers, config) is not.
 UI_CALL = re.compile(
-    r"(String\(localized:\s*|LocalizedString(Key|Resource)\(\s*|\b(Text|Label|Button|Toggle|Section|Menu|Link|"
+    r"(String\(localized:\s*|defaultValue:\s*|LocalizedString(Key|Resource)\(\s*|\b(Text|Label|Button|Toggle|Section|Menu|Link|"
     r"NavigationLink|TextField|SecureField|Picker|ValueLabel|LabeledContent|ContentUnavailableView|UIAction|UIMenu|"
     r"UIAlertAction|UIAlertController)\(\s*|\.(navigationTitle|sheetTitle|accessibilityLabel|accessibilityHint|"
     r"accessibilityValue|accessibilityAction|alert|confirmationDialog|help)\(\s*(named:\s*)?|\b(title|subtitle|label|"

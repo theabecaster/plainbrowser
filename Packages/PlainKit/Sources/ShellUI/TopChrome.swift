@@ -280,7 +280,9 @@ struct TopChromeGeometry: Equatable {
     /// constraints place them (`makeTopBarConstraints`): the button bar from the lane's margin to
     /// the status corner's clearance, its two capsules (`leadingCapsule` and `trailingCapsule`
     /// wide) at its ends; the address pill as wide as the room between them allows, up to
-    /// `FixedChoices.topBarPillMaxWidth`, then as near the lane's center as that leaves it. For
+    /// `FixedChoices.topBarPillMaxWidth`, then as near the lane's center as that leaves it (beside a
+    /// status corner the center comes first, `arrangeTopBar`; its leading capsule there is Back,
+    /// Forward and the pair). For
     /// tests: the device's numbers in both orientations.
     func rowFrames(
         lane: ClosedRange<CGFloat>, leadingCapsule: CGFloat, trailingCapsule: CGFloat
@@ -292,8 +294,15 @@ struct TopChromeGeometry: Equatable {
         let barEnd = min(lane.upperBound - margin, width - clearance.trailing)
         let pillStart = max(barStart, barStart + leadingCapsule + gap)
         let pillEnd = min(barEnd, barEnd - trailingCapsule - gap)
-        let pillWidth = max(0, min(CGFloat(FixedChoices.topBarPillMaxWidth), pillEnd - pillStart))
-        let centered = (lane.lowerBound + lane.upperBound) / 2 - pillWidth / 2
+        let middle = (lane.lowerBound + lane.upperBound) / 2
+        var room = pillEnd - pillStart
+        // Beside a status corner the middle comes first, down to the least width.
+        if corner != nil {
+            let even = 2 * min(middle - pillStart, pillEnd - middle)
+            room = max(even, min(room, CGFloat(FixedChoices.topBarPillCenteredMinWidth)))
+        }
+        let pillWidth = max(0, min(CGFloat(FixedChoices.topBarPillMaxWidth), room))
+        let centered = middle - pillWidth / 2
         let pillX = min(max(centered, pillStart), pillEnd - pillWidth)
         let height = Self.rowHeight
         return (
@@ -512,13 +521,9 @@ struct TopChromeGeometry: Equatable {
         min(max((progress - handoffEnd) / (1 - handoffEnd), 0), 1)
     }
 
-    /// The host's scale at `progress`, relative to its own (collapsed) size: the pill's text
-    /// size at that moment, so the host grows out of it on the way back. `textRatio`: the pill's
-    /// font size over the host's (`1 / compactScale` when the host's size is the pill's times
-    /// that exactly; the host's font is rounded to a whole point, so the views pass their own).
-    static func hostScale(progress: CGFloat, textRatio: CGFloat = 1 / compactScale) -> CGFloat {
-        let p = min(max(progress, 0), 1)
-        return (1 - (1 - compactScale) * p) * textRatio
+    /// The band's host text's scale at `progress`: the pill's (`pillTransform`), whose drawing it is.
+    static func hostScale(progress: CGFloat) -> CGFloat {
+        1 - (1 - compactScale) * min(max(progress, 0), 1)
     }
 
     private static func smoothstep(_ from: CGFloat, _ to: CGFloat, _ value: CGFloat) -> CGFloat {
@@ -628,7 +633,7 @@ struct TopChromeGeometry: Equatable {
     }
 }
 
-/// What the collapsed top band says (`TopBand`): the page's site, nothing else.
+/// The page's host as VoiceOver reads it on the collapsed top band (`TopBand.describe`).
 enum TopBandHost {
     /// `host` as Safari shows it while reading: without "www." and a trailing dot, no scheme,
     /// path or query ("www.apple.com" reads "apple.com", as in the owner's recording). Never cut

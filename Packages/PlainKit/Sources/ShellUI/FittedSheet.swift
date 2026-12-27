@@ -1,5 +1,6 @@
 #if canImport(UIKit)
 import BrowserCore
+import DesignSystem
 import UIKit
 
 /// A bottom sheet sized to its content: one detent at the content's height (never past the
@@ -44,7 +45,7 @@ extension UISheetPresentationController {
         guard let window else { return nil }
         return roomBelowSystemItems(
             windowHeight: window.bounds.height, safeBottom: window.safeAreaInsets.bottom,
-            regions: window.reservedRegions(kind: .occlusion).map(\.frame)
+            regions: window.occlusions
         )
     }
 

@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import BrowserCore
 import DesignSystem
 import Foundation
 import PerfSignposts
@@ -18,12 +19,12 @@ extension BrowserViewController {
         guard !isShowingGallery, root.presentedViewController == nil,
               tab === currentTab || isShownInOtherPane(tab.id) else { return false }
         // The soft refusal bump, with the toast: the sign-in the user just tried did not happen.
-        tabsUI.toast.show(Self.passkeysUnavailableMessage, haptic: .nothingThere)
+        tabsUI.toast.show(Self.passkeysUnavailableMessage, haptic: .nothingThere, duration: FixedChoices.toastInstructionDuration)
         return true
     }
 
     /// Only in a build without the entitlement (Plain Dev, `WebBrowserEntitlement`): with it,
     /// WebKit handles passkeys for every site and this toast never shows.
-    static let passkeysUnavailableMessage = "Passkeys aren't available in Plain yet. Use your password."
+    static let passkeysUnavailableMessage = String(localized: "Passkeys aren't available in Plain yet. Use your password.")
 }
 #endif

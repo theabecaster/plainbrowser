@@ -4,8 +4,8 @@ import os
 import PerfSignposts
 import UIKit
 
-/// The later asks' words and their trip to Settings. The first ask is a row in the empty search
-/// field, and the start screen's card when the field is closed: one sentence and one button in
+/// The later ask's words and its trip to Settings. It is a row in the empty search field, and the
+/// start screen's card when the field is closed: one sentence and one button in
 /// place of the start screen's own (`EmptyTabView.Offer`), with a close button. The shell places
 /// both when `laterAsk()` says so.
 extension DefaultBrowserPrompts {
@@ -29,19 +29,17 @@ extension DefaultBrowserPrompts {
         }
     }
 
-    /// A later ask's button, before `openSettings(for:trip:)`: the trip whose answer
+    /// A later ask's button, before `openSettings(for:)`: the trip whose answer
     /// (`answer(to:)`) the asking place waits for.
     @MainActor
     public static func beginTrip() -> DefaultBrowserStatus.Trip { DefaultBrowserStatus.beginAskTrip() }
 
-    /// Opens Settings for `ask`, which ends once it opened. Not opened: the ask stays, and nothing
-    /// is asked of the system.
+    /// Opens Settings for a later ask, which ends once it opened. Not opened: the ask stays, and
+    /// nothing is asked of the system.
     @MainActor
-    public static func openSettings(
-        for ask: DefaultBrowserAsk, trip: DefaultBrowserStatus.Trip, notOpened: @escaping @MainActor () -> Void = {}
-    ) {
+    public static func openSettings(for trip: DefaultBrowserStatus.Trip, notOpened: @escaping @MainActor () -> Void = {}) {
         openDefaultApps { opened in
-            guard !opened else { return endAsk(ask) }
+            guard !opened else { return endAsk() }
             // A second tap's failure takes nothing from the trip the first one made.
             if !trip.isRepeat, let asked = trip.asked { DefaultBrowserStatus.cancelAskOnReturn(asked) }
             notOpened()
@@ -74,11 +72,17 @@ extension DefaultBrowserPrompts {
         return await DefaultBrowserStatus.answer(to: trip, asking: asksSystem()) { DefaultBrowserStatus.systemReading(app) }
     }
 
-    /// Asks the system whether Plain is the default when an answer is due and an offer can still
-    /// show. Called after the launch and on every return to the foreground; cheap when nothing is
+    /// Asks the system whether Plain is the default when an answer is due. Called after the launch and on every return to the foreground; cheap when nothing is
     /// due (a few defaults reads).
     @MainActor
     public static func refreshStatusIfDue() async {
+        #if DEBUG
+        if DefaultBrowserScript.isOn, asksSystem() {
+            let reading = DefaultBrowserScript.readings.first ?? .unavailable
+            await DefaultBrowserStatus.refreshIfDue(asking: true) { reading }
+            return
+        }
+        #endif
         // `shared` is main-actor; `isDefault(_:)` is nonisolated, so the call itself runs off it.
         let app = UIApplication.shared
         await DefaultBrowserStatus.refreshIfDue(asking: asksSystem()) { DefaultBrowserStatus.systemReading(app) }
@@ -88,9 +92,10 @@ extension DefaultBrowserPrompts {
 #if DEBUG
 /// `-PlainDefaultBrowserAnswer not,default` (Debug, isolated runs only): what the system says after
 /// each trip to Settings from the intro or a later ask (`default`, `not` or `limited`; the last one stays), with
-/// Settings never opened. With `-PlainForceDefaultBrowserPrompts`.
+/// Settings never opened. With `-PlainForceDefaultBrowserPrompts`, or with `-PlainDefaultBrowserKept`,
+/// where it answers the check after the launch too (`limited` when not given).
 enum DefaultBrowserScript {
-    private static var readings: [DefaultBrowserStatus.Reading] = parse(ProcessInfo.processInfo.arguments)
+    fileprivate static var readings: [DefaultBrowserStatus.Reading] = parse(ProcessInfo.processInfo.arguments)
 
     static var isOn: Bool { !readings.isEmpty }
 
@@ -100,7 +105,7 @@ enum DefaultBrowserScript {
 
     static func parse(_ arguments: [String]) -> [DefaultBrowserStatus.Reading] {
         guard TestIsolation.mode(for: arguments) != .off, let index = arguments.firstIndex(of: "-PlainDefaultBrowserAnswer"),
-              index + 1 < arguments.count else { return [] }
+              index + 1 < arguments.count else { return DefaultBrowserKept.from(arguments) == nil ? [] : [.rateLimited(retry: nil)] }
         return arguments[index + 1].split(separator: ",").map {
             switch $0 {
             case "default": .isDefault

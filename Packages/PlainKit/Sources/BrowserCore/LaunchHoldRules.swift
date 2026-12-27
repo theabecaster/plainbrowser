@@ -77,6 +77,8 @@ public enum LaunchHoldRules {
         case loaded
         /// The person touched the picture: the page is theirs now, as it is.
         case touched
+        /// The hold has a limit of its own (`FixedChoices.cardFaceMaxHold`) and it passed.
+        case tooLong
     }
 
     public static func step(_ s: State) -> Step {

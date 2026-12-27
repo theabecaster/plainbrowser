@@ -13,7 +13,7 @@ import UIKit
 /// locked screen (`PrivateShield`) from `isLocked` and hears `didChange`.
 @MainActor
 public final class PrivateLock {
-    /// Posted (object: the lock) when `isLocked` changes.
+    /// Posted (object: the lock) when `isLocked` changes, and when an ask ends with the lock still closed.
     public static let didChange = Notification.Name("plain.privateLock.didChange")
 
     public enum Outcome: Sendable { case unlocked, cancelled, failed }
@@ -40,7 +40,7 @@ public final class PrivateLock {
 
     /// The ask, shared with hidden messages (`DeviceOwner`; its Debug flags are the private
     /// lock's `-PlainPrivateLock` and `-PlainPrivateLockAnswer`).
-    private let owner: DeviceOwner
+    var owner: DeviceOwner
 
     init(owner: DeviceOwner = .shared) {
         self.owner = owner
@@ -82,6 +82,25 @@ public final class PrivateLock {
                 if showing.isEmpty { lock(reason: "left private") }
             }
         }
+    }
+
+    /// A window is about to show private: whether it is locked. A lock media held closes now if nothing
+    /// plays any more, before anything private shows.
+    func isLockedOnEntering() -> Bool {
+        if showing.isEmpty { retryHeldLock() }
+        return isLocked
+    }
+
+    /// Whether the lock is on for this person, as the last window has just left private: the device
+    /// can ask, and nothing private plays. True too when no private page is left to lock.
+    var closesOnLeaving: Bool { closes(leaving: nil) }
+
+    /// The same, asked while `window` still shows private and is about to leave it.
+    func closes(leaving window: AnyObject?) -> Bool {
+        guard showing.subtracting(window.map { [ObjectIdentifier($0)] } ?? []).isEmpty else { return false }
+        if FixedChoices.privateLockWaitsForMedia, privateMediaPlays() { return false }
+        // One question to the system, at the tap; which biometry there is does not matter here.
+        return !owner.lacksPasscode()
     }
 
     /// A check that the window really left private waits for the end of this turn.
@@ -130,11 +149,16 @@ public final class PrivateLock {
     }
 
     /// Asks Face ID, Touch ID or Optic ID, falling back to the passcode
-    /// (`.deviceOwnerAuthentication`). Unlocks every window.
-    public func unlock() async -> Outcome {
+    /// (`.deviceOwnerAuthentication`). Unlocks every window. `isWanted`: asked once the answer is yes, and
+    /// may wait; private stays locked until it says so, and on a no.
+    public func unlock(ifStill isWanted: () async -> Bool = { true }) async -> Outcome {
         guard locked, !isUnlocking else { return locked ? .cancelled : .unlocked }
         isUnlocking = true
-        defer { isUnlocking = false }
+        defer {
+            isUnlocking = false
+            // Another window's locked screen may have turned its button off for this ask.
+            if locked { NotificationCenter.default.post(name: Self.didChange, object: self) }
+        }
         let asked = generation
         let outcome: Outcome = switch await owner.ask(reason: PrivateLockRules.unlockReason) {
         case .confirmed: .unlocked
@@ -148,8 +172,10 @@ public final class PrivateLock {
         }
         // The app left, or the last window left private, while the sheet was up: that lock stands.
         guard asked == generation else { return .cancelled }
-        if outcome == .unlocked { setLocked(false) }
-        return outcome
+        guard outcome == .unlocked else { return outcome }
+        guard await isWanted(), asked == generation, isLocked else { return .cancelled }
+        setLocked(false)
+        return .unlocked
     }
 
     private func setLocked(_ value: Bool) {

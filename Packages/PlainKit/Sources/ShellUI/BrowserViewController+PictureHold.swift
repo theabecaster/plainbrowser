@@ -6,8 +6,8 @@ import UIKit
 import WebEngine
 
 /// A remembered page's picture held over its live page (the last tab after a launch, a post opened
-/// from Messages or from a proof) until the live page can take over without a blank screen between
-/// them (fix-relaunch-white; the rules: `LaunchHoldRules`). One driver for the three.
+/// from Messages or from a proof, a sleeping tab's card: `CardFaceHold`) until the live page can take over without a blank screen between
+/// them (fix-relaunch-white; the rules: `LaunchHoldRules`). One driver for them all.
 ///
 /// While it holds, the picture takes every touch and does nothing with it: under it is a page that
 /// has not painted, where a tap could follow a link nobody sees, and a drag would move nothing the
@@ -24,6 +24,9 @@ final class PictureHold {
     private weak var tab: Tab?
     private let pool: WebViewPool
     private let shownAt: ContinuousClock.Instant
+    /// A hold with an end of its own: it lets go this long after the picture went up, in the same
+    /// turn as the page's paint is known, and never starts a load.
+    private let limit: Duration?
     /// When the tab under the picture became the one on screen (a launch: when the saved session
     /// came back); nil until then.
     var arrivedAt: ContinuousClock.Instant?
@@ -43,7 +46,11 @@ final class PictureHold {
     private var ended = false
     private var onEnd: End?
 
-    init(cover: UIView, tab: Tab?, pool: WebViewPool, shownAt: ContinuousClock.Instant, arrivedAt: ContinuousClock.Instant?) {
+    init(
+        cover: UIView, tab: Tab?, pool: WebViewPool, shownAt: ContinuousClock.Instant, arrivedAt: ContinuousClock.Instant?,
+        limit: Duration? = nil
+    ) {
+        self.limit = limit
         self.cover = cover
         self.tab = tab
         self.pool = pool
@@ -97,6 +104,7 @@ final class PictureHold {
                 guard self.cover.superview != nil else { return self.finish(nil, end) }
                 if let tab = self.tab, !isCurrent(tab) { return self.finish(nil, end) }
                 if let reason = self.beat() { return self.finish(reason, end) }
+                if let limit = self.limit, ContinuousClock.now - self.shownAt >= limit { return self.finish(.tooLong, end) }
             }
         }
     }
@@ -142,6 +150,7 @@ final class PictureHold {
         case .hold:
             return nil
         case .startLoad:
+            guard limit == nil else { return nil }
             askedAt = now
             Signposts.signposter.emitEvent(Signposts.launchPictureHandoff, "startLoad")
             tab.reload()
@@ -168,6 +177,8 @@ final class PictureHold {
             guard let self, !self.ended, tab.navigationCount == navigation else { return }
             if painted {
                 self.paintedNavigation = navigation
+                // The page is there: not a touch more goes to the picture over it.
+                if self.limit != nil, let onEnd = self.onEnd, let reason = self.beat() { self.finish(reason, onEnd) }
             } else if self.probing == navigation {
                 // The document went (a commit of the next one): ask again at the next beat.
                 self.probing = nil
@@ -206,7 +217,8 @@ final class PictureHold {
 
     /// The picture at full strength, or eased back over the page's paper.
     private func ease(_ eased: Bool) {
-        guard eased != isEased, cover.superview != nil else { return }
+        // A hold with a limit ends instead of easing: the paper made here would outlive it.
+        guard limit == nil, eased != isEased, cover.superview != nil else { return }
         isEased = eased
         if eased { _ = makeBacking(alpha: 0) }
         let paper = backing

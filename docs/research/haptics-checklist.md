@@ -49,9 +49,9 @@ two-hit pattern. A *bump* is a faint soft impact, at most one a second.
 - [ ] `[run 1]` Long-press and reorder across three slots: the system's lift, three ticks, a drop on letting go. Drop it back where it started: no drop.
 - [ ] `[run 1]` Gallery scrolling and snapping: silent.
 - [ ] `[run 2]` Close All: the confirmation is silent, then one soft close. Reopen (menu or toast): a light tap as the card comes back.
-- [ ] `[private]` Private | Tabs in the switcher: a tick per side change; tapping the shown side: silent. (The strip and the sidebar have no switch any more.)
+- [ ] `[private]` Private | Tabs in the switcher: the ink's two taps per side change (one tick with Reduce Motion); tapping the shown side: silent. (The strip and the sidebar have no switch any more.)
 - [ ] `[private]` Close All Private Tabs (switcher More, or the tabs menu on a private page): one soft close, no tick with it.
-- [ ] `[private]` New Private Tab (hold "+", the tabs menu, More, the start screen's Private Tab, a link's Open in Private Tab), Leave Private, closing the new private tab's search untouched: no haptic of Plain's (the menus' own only); the screen turns Night or back.
+- [ ] `[private]` New Private Tab (hold "+", the tabs menu, More, the start screen's Private Tab, a link's Open in Private Tab), Leave Private, closing the new private tab's search untouched: the ink's two taps, soft then light on the way in, light then soft on the way out.
 - [ ] `[run 2]` New profile: success only (no tick glued to it). Delete profile: a soft close only.
 
 ## Inner screen (unfolded)
@@ -65,7 +65,8 @@ two-hit pattern. A *bump* is a faint soft impact, at most one a second.
 ## Search
 
 - [ ] `[run 1]` Return in an empty field: a bump; pressing it again at once stays silent.
-- [ ] `[run 2]` Microphone: a light tap. Browse for Me arm: a tick. Swipe the search sheet down: silent.
+- [ ] Microphone, Browse for Me, Messages in the bar, the face in a chat's quick reactions: one light tap on, a tick off (the face has no off), with the circle and not after it. Dictate's own on tap is felt although the microphone opens.
+- [ ] `[run 2]` Swipe the search sheet down: silent.
 
 ## Outcomes
 
@@ -109,3 +110,13 @@ two-hit pattern. A *bump* is a faint soft impact, at most one a second.
 - [ ] Open a photo, page the carousel, swipe it down: no haptic at any point.
 
 - [ ] Dictate and say nothing: one light tap at 8 s as the microphone swells, one soft tap at 30 s as it fades. Say something and pause: nothing until the soft tap 30 s after the last word.
+
+## In-app notices (in-app-notices lane, 2026-12-22)
+
+- [ ] A message arrives while you read a page: a soft tap as the sticker touches and a light, crisp one as its last corner sticks. Three more from the same chat: nothing.
+- [ ] Push the sticker up slowly: one firm tap at the point, a tick if you come back, silence when it leaves. A quick flick: one soft tap.
+- [ ] Hold the sticker: one firm tap as the chat opens, nothing more when you let go.
+
+## The lost page (lost-page lane, 2026-12-26)
+
+- [ ] Offline, open a site and tap Play Instead: nothing per tap, one tick for each gap passed, one soft tap as the round is lost.

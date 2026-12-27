@@ -1,7 +1,7 @@
 import XCTest
 
-/// Page appearance (docs/decisions.md, "Page appearance"): Dark, Light or Off per site, learned as
-/// the default from the first pick, separate from Plain's own Appearance; the one suggestion by
+/// Page appearance (docs/decisions.md, "Page appearance"): Dark, Light or Off, a pick on a page
+/// for that site alone, the default set on purpose, separate from Plain's own Appearance; the one suggestion by
 /// the address bar (Dark on a light page in dark colors, Light on a dark page in light colors);
 /// the control in the pill and its menu; Site Settings; the Settings row. The conversion itself,
 /// both ways, is tested in WebEngineTests (DarkPagesTests).
@@ -176,7 +176,7 @@ final class DarkPagesUITests: XCTestCase {
 
     /// The Duo's inner screen (TestFlight lane capture, 2026-11-28: the card never showed there,
     /// as its light check let a full-width picture outvote the page): with two tabs the card shows
-    /// once, under the top bar and the tab strip, centered on the pill, in the upper half.
+    /// once, under the top bar and the tab strip, centered on the page, in the upper half.
     /// Elsewhere (an iPhone, the outer screen) it skips.
     func testInnerScreenSuggestionShowsOnceUnderTheTopBarAndStrip() throws {
         try skipUnlessAWideWindowIsPossible()
@@ -200,7 +200,7 @@ final class DarkPagesUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(card.minY, pill.maxY, "under the top bar's row: \(card) vs pill \(pill)")
         XCTAssertGreaterThanOrEqual(card.minY, strip.frame.maxY, "not over the strip: \(card) vs strip \(strip.frame)")
         XCTAssertLessThan(card.maxY, window.midY, "by the bar, high on the screen")
-        XCTAssertEqual(card.midX, pill.midX, accuracy: 24, "centered on the pill")
+        XCTAssertEqual(card.midX, window.midX, accuracy: 1, "centered on the page")
         XCTAssertTrue(window.contains(card))
         attachEveryScreen("dp-inner-suggestion")
         // Left alone it goes, and not again in this session.
@@ -294,12 +294,14 @@ final class DarkPagesUITests: XCTestCase {
         XCTAssertTrue(row.label.contains("Dark"), "Use Dark is the default in Settings: \(row.label)")
     }
 
-    /// Plain in dark colors at the third accessibility text size, whatever the simulator is on.
+    /// Plain in dark colors at the third accessibility text size, whatever the simulator is on. Dark
+    /// is Plain's own choice, made at the normal size and kept for the second launch: the simulator
+    /// does not always follow `XCUIDevice.appearance`, and in light colors no card is due (2026-12-22).
     private func launchDarkWithLargeText() throws -> XCUIApplication {
-        let before = XCUIDevice.shared.appearance
-        addTeardownBlock { @MainActor in XCUIDevice.shared.appearance = before }
-        XCUIDevice.shared.appearance = .dark
-        return try launch(["-PlainInMemoryStore", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"])
+        let first = try launch(["-PlainTestStore", "-PlainResetStore"])
+        chooseAppearance(first, "Dark")
+        first.terminate()
+        return try launch(["-PlainTestStore", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"])
     }
 
     func testLightColorsSuggestNothing() throws {
@@ -330,7 +332,8 @@ final class DarkPagesUITests: XCTestCase {
         let window = app.windows.firstMatch.frame
         let card = suggestionFrame(app), pill = app.buttons["addressPill"].frame
         XCTAssertTrue(window.contains(card), "inside the window: \(card) in \(window)")
-        XCTAssertEqual(card.midX, pill.midX, accuracy: 24, "centered on the pill")
+        let middle = app.chromeOnTop ? window.midX : pill.midX
+        XCTAssertEqual(card.midX, middle, accuracy: 24, "centered on the page under a top bar, else on the pill")
         XCTAssertTrue(card.maxY <= pill.minY + 1 || card.minY >= pill.maxY - 1, "beside the pill, never over it: \(card) vs \(pill)")
         attachEveryScreen("pt-light-suggestion")
         suggestion(app).tap()
@@ -367,7 +370,7 @@ final class DarkPagesUITests: XCTestCase {
         XCTAssertFalse(control(app).exists)
         app.go(to: otherSite("/dark-only-site"), heading: "Dark Only", timeout: 15)
         pickFromSiteSettings(app, "light")
-        XCTAssertTrue(waitForValue(shown(app), "Light, all sites"), "the first pick is the default")
+        XCTAssertTrue(waitForValue(shown(app), "Light, this site"), "the first pick is this site's")
         control(app).tap()
         for (item, line) in [("dark", "Light sites turn dark"), ("light", "Dark sites turn light"), ("off", "As the site made it")] {
             let button = app.buttons["pageAppearance.\(item)"]
@@ -379,7 +382,58 @@ final class DarkPagesUITests: XCTestCase {
         pause(0.6)
         attachEveryScreen("pt-light-menu")
         app.buttons["pageAppearance.light"].tap()
-        XCTAssertTrue(waitForValue(shown(app), "Light, all sites"))
+        XCTAssertTrue(waitForValue(shown(app), "Light, this site"))
+    }
+
+    /// A pick on a page is that site's alone, the first one too (owner, 2026-12-26): another site
+    /// shows as made, Settings keeps Original, and Use for All Sites is the menu's way to all.
+    func testTheFirstPickStaysOnItsSite() throws {
+        let app = try launch()
+        // Plain light over a light page: no card.
+        chooseAppearance(app, "Light")
+        app.go(to: server.address("/light-site"), heading: "Light Only", timeout: 15)
+        pickFromSiteSettings(app, "dark")
+        XCTAssertTrue(waitForValue(shown(app), "Dark, this site"))
+        XCTAssertFalse(app.buttons["This Site Only"].waitFor(timeout: 2), "no first-pick toast")
+        control(app).tap()
+        XCTAssertTrue(app.buttons["pageAppearance.useForAll"].waitFor(timeout: 3), "Use for All Sites is offered")
+        // Settle before the shot.
+        pause(0.8)
+        attachEveryScreen("site-look-menu")
+        app.buttons["pageAppearance.dark"].tap()
+        app.go(to: otherSite("/light-site"), heading: "Light Only", timeout: 15)
+        XCTAssertFalse(control(app).waitFor(timeout: 3), "the other site is as it was made")
+        openSettings(app)
+        XCTAssertTrue(pageAppearanceRow(app).waitFor(timeout: 3))
+        XCTAssertTrue(pageAppearanceRow(app).label.contains("Original"), "no default was set: \(pageAppearanceRow(app).label)")
+        app.buttons["Done"].tap()
+    }
+
+    /// The question beside a chat in the side pane, where the pill is narrowest: whole words, in
+    /// English and Spanish, at the normal and the largest text. Dark rows only.
+    /// Captures: scripts/matrix.sh --rows duo-inner-portrait-dark -only-testing:PlainUITests/DarkPagesUITests/testCaptureQuestionBesidePane
+    func testCaptureQuestionBesidePane() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        continueAfterFailure = true
+        executionTimeAllowance = 600
+        server = try startTestServer()
+        let languages = [("en", ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]), ("es", ["-AppleLanguages", "(es-419)", "-AppleLocale", "es_MX"])]
+        let sizes = [("large", "UICTContentSizeCategoryL"), ("largest", "UICTContentSizeCategoryAccessibilityXXXL")]
+        for (language, languageArguments) in languages {
+            for (size, category) in sizes {
+                let app = XCUIApplication.introSeen()
+                app.launchArguments += [
+                    "-PlainTestStore", "-PlainResetStore", "-PlainNoLaunchSearch", "-PlainMessagesDesign", "standard",
+                    "-PlainMessagesOpen", "conversation:1", "-PlainOpen", "http://" + server.address("/light-site"),
+                    "-UIPreferredContentSizeCategoryName", category,
+                ] + languageArguments
+                app.launch()
+                XCTAssertTrue(suggestion(app).waitFor(timeout: 15), "the question came, \(language) \(size)")
+                suggestion(app).waitForStableFrame()
+                attachMainScreen("question-\(language)-\(size)")
+                app.terminate()
+            }
+        }
     }
 
     /// Screenshots for review, before and after, in a light and a dark app: a dark-only site as
@@ -401,8 +455,6 @@ final class DarkPagesUITests: XCTestCase {
         pause(0.6)
         attachEveryScreen("pt-app-light-0-suggestion")
         app.buttons["darkPagesSuggestion.noThanks"].tap()
-        // A default of Off chosen by hand, so each pick below is for its site only.
-        for choice in ["Dark", "Original"] { choosePageDefault(app, choice) }
         for (appearance, tag) in [("Light", "app-light"), ("Dark", "app-dark")] {
             if appearance == "Dark" { chooseAppearance(app, "Dark") }
             let pages = [(server.address("/dark-only-site"), "Dark Only", "dark-site"), (otherSite("/light-site"), "Light Only", "light-site")]

@@ -1,5 +1,6 @@
 import BrowserCore
 import Foundation
+import PlainSQLite
 @testable import Storage
 import Testing
 
@@ -132,5 +133,50 @@ import Testing
         #expect(payload.fingerprint == SyncPayload.package(synced()).fingerprint)
         #expect(payload.fingerprint != SyncPayload.package(synced(name: "Boots")).fingerprint)
         #expect(payload.fingerprint != SyncPayload.package(synced(receivedAt: Date(timeIntervalSince1970: 5))).fingerprint)
+    }
+
+    // MARK: v20.requeuePackages
+
+    /// A store the build before left, with two packages; `seed` adds what sync kept.
+    private func marked(_ seed: [String]) async throws -> [String] {
+        // Not `SteppedMigration`: the package triggers call `plain_sync_tracking()`.
+        let writer = try HarnessBackend.inMemory()
+        try AppDatabase.migrator.migrate(writer, upTo: "v19.downloadFileNumber")
+        try await writer.write { db in
+            for key in ["AAA", "BBB"] {
+                try db.execute(
+                    sql: "INSERT INTO package (key, code, carrier, name, savedAt) VALUES (?, ?, 'ups', 'Shoes', '2026-12-19 10:00:00.000')",
+                    arguments: [key, key])
+            }
+            for sql in seed { try db.execute(sql: sql) }
+        }
+        try AppDatabase.migrator.migrate(writer)
+        try AppDatabase.migrator.migrate(writer)
+        return try await writer.read { db in
+            try String.fetchAll(db, sql: "SELECT kind || ' ' || key || ' ' || changedAt FROM syncOutbox ORDER BY revision")
+        }
+    }
+
+    private let tracking = "INSERT INTO syncState (key, value) VALUES ('tracking', x'01')"
+
+    @Test func theUpdateMarksPackagesICloudNeverTook() async throws {
+        // AAA was refused (a name, no system fields); BBB has no record at all.
+        let refused = "INSERT INTO syncRecord (kind, key, recordName) VALUES ('package', 'AAA', 'r1')"
+        // Each is dated by its own latest date.
+        let received = "UPDATE package SET receivedAt = '2026-12-21 09:00:00.000' WHERE key = 'BBB'"
+        #expect(try await marked([tracking, refused, received]) == ["package AAA 2026-12-19 10:00:00.000", "package BBB 2026-12-21 09:00:00.000"])
+    }
+
+    @Test func theUpdateLeavesPackagesICloudHasExcludedOnesAndWaitingChanges() async throws {
+        let saved = "INSERT INTO syncRecord (kind, key, recordName, systemFields) VALUES ('package', 'AAA', 'r1', x'00')"
+        let excluded = "INSERT INTO syncExcluded (kind, key) VALUES ('package', 'BBB')"
+        #expect(try await marked([tracking, saved, excluded]).isEmpty)
+        let waiting = "INSERT INTO syncOutbox (kind, key, changedAt) VALUES ('package', 'BBB', '2026-12-20 10:00:00.000')"
+        #expect(try await marked([tracking, saved, waiting]) == ["package BBB 2026-12-20 10:00:00.000"])
+    }
+
+    @Test func theUpdateDoesNothingSignedOutOrWithNoPackages() async throws {
+        #expect(try await marked([]).isEmpty)
+        #expect(try await marked([tracking, "DELETE FROM package"]).isEmpty)
     }
 }

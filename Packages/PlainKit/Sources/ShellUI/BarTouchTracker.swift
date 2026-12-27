@@ -7,7 +7,7 @@ import UIKit.UIGestureRecognizerSubclass
 /// and nothing may change width under a touch (docs/research/phone-bar.md). It only watches: it
 /// never recognizes, never takes a touch from a button, a menu or the bar's swipes, and no other
 /// recognizer can end it early.
-final class BarTouchTracker: UIGestureRecognizer, UIGestureRecognizerDelegate {
+final class BarTouchTracker: UIGestureRecognizer, UIGestureRecognizerDelegate, TouchWatching {
     /// The views whose touches count.
     var tracked: [UIView] = []
     /// The last finger lifted (or its touch was cancelled: a menu took it).
@@ -48,7 +48,7 @@ final class BarTouchTracker: UIGestureRecognizer, UIGestureRecognizerDelegate {
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
         // One finger only: the swipe up is a one-finger gesture.
-        guard self.touches.count == 1, let touch = touches.first else { return }
+        guard self.touches.count == 1, let touch = touches.first(where: self.touches.contains) else { return }
         onMove?(touch)
     }
 
@@ -56,11 +56,13 @@ final class BarTouchTracker: UIGestureRecognizer, UIGestureRecognizerDelegate {
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { lift(touches) }
 
     private func lift(_ ended: Set<UITouch>) {
+        let wasDown = isDown
         touches.subtract(ended)
         guard touches.isEmpty else { return }
         // Nothing to recognize: back to possible for the next touch.
         state = .failed
-        onLift?()
+        // A finger it had let go of (`letGo`) lifts unheard: that lift was told already.
+        if wasDown { onLift?() }
     }
 
     override func reset() {

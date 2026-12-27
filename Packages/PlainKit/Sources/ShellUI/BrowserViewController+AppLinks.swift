@@ -102,12 +102,7 @@ extension BrowserViewController {
     /// The tab arriving content lands in, on screen, without changing side-pane state. Before the
     /// saved tabs are in, the tab joins them and stays on screen (`EngineTabs.restoreSession`).
     func arrivalTabContent() -> Tab {
-        // Sheets (Settings, History...) and the previous page's questions close so the new page
-        // is what shows. A question closed unanswered gets its safe answer (cancel, deny): its
-        // alert is released, and `PromptAnswer` answers with the fallback.
-        let root = navigationController ?? self
-        if root.presentedViewController != nil { root.dismiss(animated: true) }
-        if isShowingGallery { dismissGalleryFading() }
+        closeWhatCoversAnArrivingPage()
         // A private window stays private: the link opens in a new private tab (owner D11 = B,
         // 2026-11-30; until then the window switched to regular for it). Private before the load,
         // so nothing of it reaches history. The window's fallback takes it when it is on screen
@@ -118,6 +113,20 @@ extension BrowserViewController {
         let tab = tabForArrivingContent(private: isPrivate)
         AppLinkCenter.shared.notePrevious(previous, for: tab)
         return tab
+    }
+
+    /// Sheets (Settings, History...) and the previous page's questions close so the new page is
+    /// what shows, and the switcher with them. A question closed unanswered gets its safe answer
+    /// (cancel, deny): its alert is released, and `PromptAnswer` answers with the fallback.
+    private func closeWhatCoversAnArrivingPage() {
+        let root = navigationController ?? self
+        // Under the private shield at once: a sheet over the private list never outlives the shield.
+        if isUnderPrivateShield {
+            closeSheetAtOnce()
+        } else if root.presentedViewController != nil {
+            root.dismiss(animated: true)
+        }
+        if isShowingGallery { dismissGalleryFading() }
     }
 
     /// An app took the link `tab` was made for before it showed a page: the tab closes with no
@@ -182,23 +191,24 @@ extension BrowserViewController {
     /// Opens a link the user tapped outside a page: in a Messages chat, a Site Comments comment,
     /// a post card's Open in App, or leaving a post frame. The app that claims the link gets it
     /// first; otherwise:
-    /// - `.chat`: a new tab after the one on screen, shown. The caller makes the conversation
-    ///   its Back target (the ids in the source).
-    /// - `.comments`: a new tab after the one on screen, shown, of the window's mode and profile.
+    /// - `.chat`, `.comments`: a new tab after the one on screen, shown, of the window's mode and profile.
     /// - `.card` (Open in App only; a card's tap opens the post frame, owner 2026-12-04): the
-    ///   toast "No app opened this link." and nothing else.
+    ///   toast "Couldn't open this link" and nothing else.
     /// - `.frameExit`: the full site in the frame's own tab.
     /// - `.otherApp`, `.system`: as `open(externalURL:source:)`.
     /// A custom scheme from a chat or a comment asks as a tapped page link does; from a post
     /// frame or a card it is refused.
+    /// - Parameter isWanted: asked once iOS has answered; false opens nothing.
     @discardableResult
-    public func openLink(_ url: URL, from source: LinkSource, cause: PaneCause) async -> OpenedLink {
+    public func openLink(
+        _ url: URL, from source: LinkSource, cause: PaneCause, isWanted: @escaping () -> Bool = { true }
+    ) async -> OpenedLink {
         switch AppLinkRules.tappedLink(url) {
         case .web:
-            return await openWebLink(url, from: source, cause: cause)
+            return await openWebLink(url, from: source, cause: cause, isWanted: isWanted)
         case .fallback(let page):
             guard source.allowsOtherSchemes else { return .nothing }
-            return await openWebLink(page, from: source, cause: cause)
+            return await openWebLink(page, from: source, cause: cause, isWanted: isWanted)
         case .open:
             return await openOtherScheme(url, from: source, asking: false)
         case .ask:
@@ -222,7 +232,9 @@ extension BrowserViewController {
         return result == .opened ? .app : .nothing
     }
 
-    private func openWebLink(_ url: URL, from source: LinkSource, cause: PaneCause) async -> OpenedLink {
+    private func openWebLink(
+        _ url: URL, from source: LinkSource, cause: PaneCause, isWanted isStillWanted: @escaping () -> Bool
+    ) async -> OpenedLink {
         if source == .otherApp || source == .system {
             open(externalURL: url, source: source, cause: cause)
             return .nothing
@@ -235,7 +247,7 @@ extension BrowserViewController {
         let navigations = frameTab?.navigationCount
         // Asked again just before iOS is: a frame that navigated meanwhile opens no app either.
         let isWanted = { [weak frameTab] in
-            frameTab?.navigationCount == navigations
+            frameTab?.navigationCount == navigations && isStillWanted()
         }
         if AppLinkRules.shouldCheck(source: source, url: url, searchEngine: data.searchEngine) {
             #if DEBUG
@@ -247,9 +259,10 @@ extension BrowserViewController {
             #endif
             if opened { return .app }
         }
+        guard isStillWanted() else { return .nothing }
         switch source {
         case .card:
-            tabsUI.toast.show(Self.noAppOpenedLinkMessage, haptic: .nothingThere)
+            tabsUI.toast.show(Self.couldNotOpenLinkMessage, haptic: .nothingThere)
             return .nothing
         case .frameExit(let id):
             guard session.tabs.entry(id) != nil, let tab = frameTab, tab.navigationCount == navigations else { return .nothing }
@@ -260,25 +273,29 @@ extension BrowserViewController {
             // newer pane choice arrived while iOS answered (M1).
             var openedTab: Tab!
             sidePaneUI.finish(LateWork(ticket: ticket), door: door, content: {
-                if self.isShowingGallery { self.dismissGalleryFading() }
+                self.closeWhatCoversAnArrivingPage()
                 self.endAddressEditing()
                 let previous = self.currentTab
-                // After the tab on screen, in its mode and profile; with none (the start screen), a
-                // tab of the window's mode.
-                let tab = previous.map { self.session.tabs.newTab(opener: $0) } ?? self.session.tabs.newTab(isPrivate: self.showsPrivateMode)
+                // After the tab on screen, in its mode and profile; where the window has no tab of
+                // the user's, its fallback is filled, as any arriving link fills it.
+                let tab = if let previous, !self.session.tabs.isFallback(previous.id) {
+                    self.session.tabs.newTab(opener: previous)
+                } else {
+                    self.tabForArrivingContent(private: self.showsPrivateMode)
+                }
                 AppLinkCenter.shared.notePrevious(previous?.id, for: tab)
                 tab.loadFromOutside(url, closesTabOnHandoff: true)
                 self.show(tab)
                 openedTab = tab
             }, pane: {
-                self.givePageItsRoom(for: .outside, cause: .late(ticket, door: door))
+                let isFromMessages = source == .chat || source == .packages
+                self.givePageItsRoom(for: isFromMessages ? .chat : .outside, cause: .late(ticket, door: door))
             })
             return .tab(openedTab)
         }
     }
 
-    static let couldNotOpenLinkMessage = "Couldn't open this link."
-    static let noAppOpenedLinkMessage = "No app opened this link."
+    static let couldNotOpenLinkMessage = String(localized: "Couldn't open this link")
 }
 
 private extension LinkSource {

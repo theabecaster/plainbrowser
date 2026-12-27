@@ -912,6 +912,49 @@ import UIKit
         }
     }
 
+    /// A video that came as a file plays in the viewer from Files too, and a cover takes it away
+    /// as any other (Codex review: Info's pictures knew listed media only, so it stayed blank).
+    @MainActor @Test func aVideoSentAsAFilePlaysFromFilesUntilCovered() async throws {
+        let model = MessagesFixtureModel(.gallery)
+        let chat = MessagesFixtureModel.GalleryConversation.crew
+        let host = StubHost()
+        host.hidesMedia = false
+        try await withOpenInfo(model, chat, host: host) { controller, _ in
+            controller.pickForTest(.files)
+            let layout = {
+                controller.view.layoutIfNeeded()
+                controller.collectionView.layoutIfNeeded()
+            }
+            try await until(controller, "the files are listed", each: layout) {
+                controller.selectedTab == .files && !controller.readingForTest && controller.listedForTest.contains { $0.file?.file != nil }
+            }
+            let item = try #require(controller.listedForTest.first { $0.file?.file != nil })
+            let video = try #require(await FixtureMedia.video())
+            model.setGalleryFileForTest(item.id, ChatFile(name: "film.mp4", mimeType: "video/mp4", byteSize: 1, file: video, state: .ready), in: chat)
+            try await until(controller, "it is a video now", each: layout) {
+                controller.listedForTest.contains { $0.id == item.id && $0.file?.file == video }
+            }
+            controller.tapForTest(item.id)
+            try await untilEachTurn("the viewer opens") { controller.presentedViewController != nil }
+            let viewer = try #require(controller.presentedViewController as? MediaViewerController)
+            // A presented screen is laid out by the display, which a package test does not wait on.
+            let shown = { () -> MediaViewerPage? in
+                viewer.view.layoutIfNeeded()
+                return viewer.pagesView.cellForItem(at: IndexPath(item: 0, section: 0)) as? MediaViewerPage
+            }
+            try await untilEachTurn("its picture shows (\(viewer.view.window == nil ? "closed" : "open"), page \(shown() == nil ? "missing" : "there"))", seconds: 30) {
+                shown()?.image != nil
+            }
+            let page = try #require(shown())
+            page.playForTest()
+            #expect(page.isPlaying)
+            page.stop()
+            host.covered = [item.message]
+            page.playForTest()
+            #expect(!page.isPlaying, "covered: Play plays nothing")
+        }
+    }
+
     /// A link's tap hands the chat a check that the item is still there, asked once Info has
     /// closed: an edit that takes the address out meanwhile opens nothing (independent review 9).
     @MainActor @Test func aLinkEditedOutWhileInfoClosesDoesNotOpen() async throws {

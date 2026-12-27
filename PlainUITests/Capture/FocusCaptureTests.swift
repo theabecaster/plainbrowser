@@ -116,7 +116,7 @@ final class FocusCaptureTests: XCTestCase {
         func checkPaste(_ app: XCUIApplication, _ name: String) {
             let row = app.descendants(matching: .any)["focus.copiedLink.row"]
             XCTAssertTrue(row.waitFor(timeout: 3), "\(name): Open Copied Link with Paste")
-            let paste = row.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Paste")).firstMatch
+            let paste = row.descendants(matching: .any).matching(NSPredicate(format: "label == %@ OR label == %@", "Paste", "Pegar")).firstMatch
             guard row.exists, paste.exists else { return XCTFail("\(name): no Paste button in the row") }
             // The rows end at the keyboard and scroll under it. On a small phone on its side
             // (iPhone mini) favorites and the field leave the row half under the keyboard, where
@@ -402,7 +402,7 @@ final class FocusCaptureTests: XCTestCase {
         }
         go("/a", "Page A")
         app.openTabsMenu()
-        tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "New Tab")).firstMatch, app)
+        tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", L("New Tab"))).firstMatch, app)
         go("/b", "Page B")
         pageMenu("menu.otherPane")
         focusShot("split")

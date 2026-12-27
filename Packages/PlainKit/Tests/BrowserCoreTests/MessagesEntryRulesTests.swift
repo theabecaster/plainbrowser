@@ -57,40 +57,7 @@ import Testing
         #expect(ControlRules(state).messagesButton == .hidden)
     }
 
-    /// The search sheet's Messages button (owner, 2026-12-13): shown only on an empty tab while
-    /// editing when the app offers Messages (the keyboard covers the bar there).
-    @Test func messagesInSearchOnlyOnEmptyTabWhileEditing() {
-        var emptyEditing = Self.start()
-        emptyEditing.isEditing = true
-        #expect(ControlRules(emptyEditing).messagesInSearch == .shown)
-
-        var privateEmptyEditing = Self.start(private: true)
-        privateEmptyEditing.isEditing = true
-        #expect(ControlRules(privateEmptyEditing).messagesInSearch == .shown, "a place, not a page: private empty tab too")
-
-        var topBarEmpty = emptyEditing
-        topBarEmpty.usesTopBar = true
-        #expect(ControlRules(topBarEmpty).messagesInSearch == .shown)
-
-        var pageEditing = Self.page()
-        pageEditing.isEditing = true
-        #expect(ControlRules(pageEditing).messagesInSearch == .hidden, "hidden when the tab has a page")
-
-        #expect(ControlRules(Self.start()).messagesInSearch == .hidden, "hidden when not editing")
-
-        var noTab = ChromeState()
-        noTab.offersMessages = true
-        noTab.isEditing = true
-        #expect(ControlRules(noTab).messagesInSearch == .hidden, "hidden without a tab")
-
-        var notOffered = emptyEditing
-        notOffered.offersMessages = false
-        #expect(ControlRules(notOffered).messagesInSearch == .hidden, "hidden when Messages is not offered")
-    }
-
     /// Selected while Messages is on screen: the side pane's section, or its full-screen surface.
-    /// The page's buttons never rest meanwhile: they bring the page forward, then act (design
-    /// lead, 2026-12-18): no rule of theirs reads Messages.
     @Test func theButtonIsSelectedWhileMessagesIsOnScreen() {
         var pane = Self.page()
         pane.usesTopBar = true
@@ -103,6 +70,45 @@ import Testing
         surface.isMessagesSurfaceOpen = true
         #expect(ControlRules(surface).messagesButtonSelected)
         #expect(!ControlRules(Self.page()).messagesButtonSelected)
+    }
+
+    /// Messages filling the window beside the Duo's vertical bar rests the page's buttons: one that
+    /// works is dim in its place, a dim one stays dim, a hidden one hidden. Messages stays on.
+    @Test func thePagesButtonsRestBesideMessages() {
+        var state = Self.page()
+        state.usesVerticalBar = true
+        state.canGoBack = true
+        let page = ControlRules(state)
+        #expect(!page.barRestsForMessages)
+        #expect(page.resting(page.back) == .shown)
+        #expect(page.resting(page.forward) == .dimmed)
+
+        state.isMessagesSurfaceOpen = true
+        let rules = ControlRules(state)
+        #expect(rules.barRestsForMessages)
+        for rule in [rules.back, rules.tabsButton, rules.newTab, rules.more] {
+            #expect(rule == .shown, "its own rule is as on the page")
+            #expect(rules.resting(rule) == .dimmed)
+        }
+        #expect(rules.resting(rules.forward) == .dimmed)
+        #expect(rules.resting(.hidden) == .hidden, "nothing comes in: the bar keeps its shape")
+        #expect(rules.messagesButton == .shown)
+        #expect(rules.messagesButtonSelected)
+    }
+
+    /// Unfolded, Messages is the side pane's, at Full Width too: the top bar's buttons work. On a
+    /// phone the surface hides the bar, so nothing rests there either.
+    @Test func onlyTheVerticalBarRestsForMessages() {
+        var open = Self.page()
+        open.usesTopBar = true
+        open.canShowSidePane = true
+        open.isSidePaneOpen = true
+        open.isMessagesInPane = true
+        #expect(!ControlRules(open).barRestsForMessages)
+        #expect(ControlRules(open).resting(.shown) == .shown)
+        var phone = Self.page()
+        phone.isMessagesSurfaceOpen = true
+        #expect(!ControlRules(phone).barRestsForMessages)
     }
 
     /// The start screen's shortcuts, without Messages: the bar's button is there.

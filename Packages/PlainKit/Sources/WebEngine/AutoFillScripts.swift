@@ -43,12 +43,21 @@ enum AutoFillScripts {
     ///   - captures: whether a sent form is reported (never in a private tab).
     ///   - allowsSynthetic: whether typing a page dispatched itself counts as the user's
     ///     (`UserScripts.allowsSyntheticPresses`: the package tests type with `dispatchEvent`).
-    static func script(captures: Bool, allowsSynthetic: Bool) -> WKUserScript {
-        WKUserScript(
+    ///
+    /// Made once per kind: every tab has the same one, and each copy holds its 28 KB of source.
+    @MainActor static func script(captures: Bool, allowsSynthetic: Bool) -> WKUserScript {
+        let kind = Kind(captures: captures, allowsSynthetic: allowsSynthetic)
+        if let made = scripts[kind] { return made }
+        let script = WKUserScript(
             source: source(captures: captures, allowsSynthetic: allowsSynthetic), injectionTime: .atDocumentStart,
             forMainFrameOnly: false, in: world
         )
+        scripts[kind] = script
+        return script
     }
+
+    private struct Kind: Hashable { var captures: Bool; var allowsSynthetic: Bool }
+    @MainActor private static var scripts: [Kind: WKUserScript] = [:]
 
     /// The smallest side, in CSS pixels, of a field a person could see and tap. Smaller is a
     /// field made to be filled unseen.

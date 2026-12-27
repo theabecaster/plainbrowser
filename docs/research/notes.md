@@ -118,7 +118,10 @@ These are the key facts from seven research reports, kept for builders. The plan
   - `UIViewController.preferredVerticalBarBehavior` (`.automatic/.disabled`).
   - `UIBarButtonItem.axisBehavior` (`.verticalPreferred`) and `visibilityPriority`.
   - `UIView.LayoutRegion.bar(onEdge:extent:)` with `view.layoutGuide(for:)`.
-  - An item with only a custom view never goes vertical.
+  - An item with only a custom view goes vertical when its `axisBehavior` is `.verticalPreferred`, and shares the capsule with the system's items (seen on iOS 27.2, 2026-12-23); by default it does not. Its slot is the view's height plus 10 pt: 38 pt, a system button's own side, keeps the capsule as it was. The bar draws its own symbols larger up to Extra Extra Large text; a custom view has to do so itself. Glass brightens the view's colors a little, as it does the system's.
+  - The bar takes its light or dark style from the navigation controller, not from the toolbar: `overrideUserInterfaceStyle` on `navigationController.toolbar` and on all of its `UIToolbarAppearance`s changes nothing. Set on the bar's own container (above an item's custom view, beside the page's view) or on the navigation controller, it does (seen on iOS 27.2, 2026-12-23).
+  - A `CATransaction.begin()`/`commit()` with no transaction open around it goes to the screen at once, not at the end of the run loop: end values set in one and animations added after it are two commits, and the end shows for a frame or two between them (recorded on iOS 27.2, 2026-12-23). Put both in one transaction (`OnCircle`).
+  - In the Duo's vertical bar, a scale animated on an image view that has a scale of its own was drawn as the two multiplied, by `transform.scale` and by `transform` alike (recorded on iOS 27.2, 2026-12-23); animate a plain view around it.
 - **`UIHingeInteraction`:** for hinge-as-input only, never for layout.
 - **Size classes:** outer screen is compact/regular. Inner full-width is regular/regular. Inner in Split View is compact width. Pro Max in landscape is regular width with compact height.
 - **No device check:** there is no "is Duo" API and no posture value. Never use `UIScreen.main`, idiom or orientation for layout. Use `windowScene.displayLink(target:selector:)` (iOS 27).

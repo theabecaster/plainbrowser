@@ -13,12 +13,16 @@ enum MessagesPushWiring {
     ///   - openCommentMention: a mention row's tap (comment mentions): the pending route.
     ///   - openNotices: shows Notices (a tap on the account update).
     ///   - accountUpdated: the account update arrived while Plain is in front.
+    ///   - openSite: shows a site's comments (a tap on a site claim's push).
+    ///   - siteUpdated: a site claim's push arrived while Plain is in front.
     static func install(
         service: MessagesService, open: @escaping @MainActor (_ conversationID: String) -> Void,
         openRequests: @escaping @MainActor () -> Void,
         openCommentMention: @escaping @MainActor (CommentMentionTap, String?) -> Void,
         openNotices: @escaping @MainActor () -> Void,
         accountUpdated: @escaping @MainActor () -> Void,
+        openSite: @escaping @MainActor (_ host: String) -> Void,
+        siteUpdated: @escaping @MainActor () -> Void,
         prepareOpen: (@MainActor () -> (@MainActor (_ conversationID: String) -> Void))? = nil,
         prepareOpenRequests: (@MainActor () -> (@MainActor () -> Void))? = nil,
         effectsRunner: CountdownEffectsRunner? = nil,
@@ -43,6 +47,8 @@ enum MessagesPushWiring {
             openCommentMention: openCommentMention,
             openNotices: openNotices,
             accountUpdated: accountUpdated,
+            openSite: openSite,
+            siteUpdated: siteUpdated,
             prepareOpen: prepareOpen,
             prepareOpenRequests: prepareOpenRequests,
             effectsRunner: effectsRunner

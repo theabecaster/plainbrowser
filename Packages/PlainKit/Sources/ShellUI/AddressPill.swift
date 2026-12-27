@@ -6,14 +6,25 @@ import os
 import PerfSignposts
 import UIKit
 
+/// The pill's fixed words, looked up once: the pill lays itself out and updates while a page loads
+/// and scrolls. A change of language relaunches the app.
+private enum PillWords {
+    static let placeholder = String(localized: "Search or enter address")
+    static let askBrowseForMe = String(localized: "Ask Browse for Me")
+    static let newTab = String(localized: "New Tab")
+    static let address = String(localized: "Address")
+    static let addressHint = String(localized: "Search or enter an address. Long press for page actions.")
+    static let privateAddress = String(localized: "Private Address")
+}
+
 /// The URL pill: a paper-tinted glass capsule at the bottom (Brand/identity.md, URL bar).
 ///
 /// Resting, it shows the page's host and the load progress; a tap opens the search and a long
 /// press the page sheet. Editing, it is the search field, with the mint-to-blue focus rim.
 /// The same view does both, so focusing is the bar growing, not a second view appearing.
 ///
-/// Collapsed (`isCompact`), it takes taps only: it sits in the home-indicator zone, where swipes
-/// and holds belong to the system. Every other gesture attaches to the expanded pill.
+/// Collapsed (`isCompact`), it takes taps and the push off its edge (`TabSwipe`) only: it sits in the
+/// home-indicator zone, where the other swipes and holds belong to the system.
 ///
 /// At its leading edge, while Dark Pages is applied to the page (or the user turned it off on
 /// this site), a small indicator toggles it for the site (docs/state-rules.md, section 3).
@@ -24,15 +35,18 @@ final class AddressPill: UIView {
         get { (textField as? AddressField)?.onEscape ?? {} }
         set { (textField as? AddressField)?.onEscape = newValue }
     }
-    let progressBar = ProgressBar()
+    let progressBar = ProgressBar.pageLoad()
     private let glass = Glass.makeView(shape: .capsule, interactive: true)
     /// The soft paper glow under the glass, so the host reads over any page.
     private let scrim = ChromeScrim(
         feather: FixedChoices.chromeGlowFeather, inset: FixedChoices.chromeGlowInset, opacity: FixedChoices.chromeGlowOpacity
     )
     private let hostLabel = HostLabel()
-    private let rim = GradientView()
-    private let rimMask = CAShapeLayer()
+    /// On the glass while it takes the new mode's tint (`coverWithMode`).
+    private weak var fieldCover: UIView?
+    private let rim = FocusRim()
+    /// Where the last tap landed, as a share of the width, until the field it opens takes it.
+    private var touched: CGFloat?
 
     /// A tap on the resting pill.
     var onTap: () -> Void = {}
@@ -40,65 +54,52 @@ final class AddressPill: UIView {
     var onLongPress: () -> Void = {}
     /// Copy inside the field, while it shows the page's own address untouched.
     var onCopy: () -> Void = {}
-    private lazy var copyButton: UIButton = {
-        var configuration = UIButton.Configuration.plain()
-        configuration.image = UIImage(systemName: "link")
-        configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .body)
-        configuration.baseForegroundColor = Palette.accentOnGlass
-        configuration.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: Spacing.s, bottom: 0, trailing: Spacing.s)
-        let button = UIButton(configuration: configuration)
-        button.frame = CGRect(x: 0, y: 0, width: Metrics.tapTarget, height: Metrics.tapTarget)
-        button.accessibilityLabel = String(localized: "Copy Link")
-        button.accessibilityIdentifier = "field.copy"
-        // Inside its 44 pt target at the accessibility sizes too, and large on a long press there.
-        button.maximumContentSizeCategory = .extraExtraExtraLarge
-        LargeContent.show(button, title: String(localized: "Copy Link"), image: UIImage(systemName: "link"))
-        button.addAction(UIAction { [weak self] _ in self?.copyTapped() }, for: .touchUpInside)
-        return button
-    }()
     private var copyToken = 0
 
     /// What sits at the field's trailing end (docs/research/arc-address-expand.md): Arc Search's
     /// field shows a microphone and a second option while empty, and a clear button once typed in.
     enum Accessory: Equatable {
-        /// Nothing of Plain's: the system's clear button shows while there is text.
         case none
         /// Copy, while the field shows the page's own address untouched.
         case copy
-        /// The empty field's options: dictation, and Browse for Me (armed: Return browses).
-        case options(mic: Bool, browse: Bool, armed: Bool)
-        /// Dictation is listening: the microphone, filled; a tap stops it.
-        case dictating
+        /// Dictation, and Browse for Me (armed: Return browses). Both keep their places while
+        /// dictation listens: the microphone turns to its listening look, and a tap stops it.
+        case options(mic: Microphone?, browse: Bool, armed: Bool)
+        /// Clear, while there is typed text.
+        case clear
     }
 
+    enum Microphone { case resting, listening }
+
     private(set) var accessory = Accessory.none
-    /// Counts the changes, so a delayed one knows it is out of date.
-    private var accessoryToken = 0
     /// The microphone in the field: start dictation, or stop it.
     var onMic: () -> Void = {}
     /// Browse for Me in the empty field: arm it, or disarm it.
     var onBrowse: () -> Void = {}
-    private lazy var micButton = makeOption(symbol: "mic", identifier: "field.mic", label: String(localized: "Dictate")) { [weak self] in
-        self?.onMic()
-    }
-    private lazy var browseButton = makeOption(
-        symbol: "binoculars", identifier: "field.browse", label: String(localized: "Browse for Me")
-    ) { [weak self] in
-        self?.onBrowse()
-    }
-    private lazy var optionsView = UIView()
-    /// Behind the binoculars while Browse for Me is armed: the state stays plain while typing, when
-    /// the placeholder that names it is gone.
-    private lazy var armedBacking: UIView = {
-        let side: CGFloat = 28
-        let backing = UIView(frame: CGRect(x: 0, y: 0, width: side, height: side))
-        backing.backgroundColor = Palette.accentOnGlass.withAlphaComponent(0.2)
-        backing.layer.cornerRadius = side / 2
-        backing.isUserInteractionEnabled = false
-        backing.isHidden = true
-        backing.autoresizingMask = [.flexibleLeftMargin, .flexibleRightMargin, .flexibleTopMargin, .flexibleBottomMargin]
-        return backing
+    /// The field's one trailing view (`FieldOptions`), there from the start.
+    private(set) lazy var fieldOptions: FieldOptions = {
+        FieldOptions { [weak self] option, button in
+            guard let self else { return }
+            switch option {
+            case .copy: name(button, "field.copy", String(localized: "Copy Link")) { [weak self] in self?.copyTapped() }
+            case .mic: name(button, "field.mic", String(localized: "Dictate")) { [weak self] in self?.onMic() }
+            case .browse: name(button, "field.browse", String(localized: "Browse for Me")) { [weak self] in self?.onBrowse() }
+            case .clear: name(button, "field.clear", String(localized: "Clear text")) { [weak self] in self?.clearTapped() }
+            }
+        }
     }()
+
+    private func name(_ button: FieldOptionButton, _ identifier: String, _ label: String, action: @escaping () -> Void) {
+        button.accessibilityIdentifier = identifier
+        button.addAction(UIAction { _ in action() }, for: .touchUpInside)
+        LargeContent.show(button, title: label, image: UIImage(systemName: button.face.symbol))
+        relabel(button, label)
+    }
+
+    private func relabel(_ button: FieldOptionButton, _ label: String) {
+        button.accessibilityLabel = label
+        LargeContent.set(button, title: label, image: UIImage(systemName: button.face.symbol))
+    }
 
     /// The page appearance control: the glyph of what the page shows (a moon for Dark, a sun for
     /// Light, a slashed circle for Off), in the accent while Plain changes the page and in the ink
@@ -140,6 +141,9 @@ final class AddressPill: UIView {
     var onReloadFromOrigin: () -> Void = {}
     private(set) var reloadFace = PillReloadFace.hidden
     private var reloadButton: UIButton?
+    /// The glyph is new as the field closes, or came while the sheet still scales the pill: it fades
+    /// in once that ends.
+    private var reloadWaits = false
     /// The bar's collapse fades the glyph (`setCollapse`): 1 at rest, 0 once it is gone.
     private var reloadFade: CGFloat = 1
     /// The host's ends: 16 pt in, and at the trailing end Reload's room while it shows.
@@ -147,6 +151,8 @@ final class AddressPill: UIView {
     private var hostTrailing: NSLayoutConstraint!
 
     private(set) var isEditing = false
+    /// Laid out open but not drawn there yet: a new tab's start screen is made first.
+    var isStillToOpen: () -> Bool = { false }
     /// The bar is collapsed, or on its way there: only the tap works (and the indicator hides).
     var isCompact = false {
         didSet {
@@ -208,8 +214,9 @@ final class AddressPill: UIView {
     private var shortestWhole: NSAttributedString?
     /// The pill sits between the phone bar's capsules (`BrowserViewController.usesSingleRow`),
     /// where a long host may not fit: the Page Appearance glyph gives the host its room
-    /// (`appearanceYields`) and a private page keeps its site in sight (`fitPrivateHost`). Off
-    /// for the Duo's pills, which keep their own rules.
+    /// (`appearanceYields`) and a private page keeps its site in sight (`fitPrivateHost`). So does
+    /// the pill between the pairs of the Duo's inner screen (`arrangeTopBar`). Off for the others,
+    /// which keep their own rules.
     var fitsNarrowRow = false {
         didSet {
             guard fitsNarrowRow != oldValue else { return }
@@ -217,6 +224,21 @@ final class AddressPill: UIView {
                 // Back to the whole text, cut in the middle as a private pill's always was.
                 hostLabel.attributedText = text
             }
+            setNeedsLayout()
+        }
+    }
+    /// Between the pairs of the Duo's inner screen the placeholder draws a little smaller where the
+    /// private mark or a longer language leaves it short of room: it read "Search or enter add…"
+    /// upright. Whole at its own size it is as it was.
+    var shrinksPlaceholder = false {
+        didSet { if shrinksPlaceholder != oldValue { setNeedsLayout() } }
+    }
+    /// In a top bar a private page keeps its Not Secure symbol however narrow the pill: the small
+    /// capsule draws the pill's text (`hostDrawing`), and a scroll never hides the warning.
+    var keepsWarning = false {
+        didSet {
+            guard keepsWarning != oldValue else { return }
+            privateFit = nil
             setNeedsLayout()
         }
     }
@@ -291,7 +313,7 @@ final class AddressPill: UIView {
     /// How many times the two lines were compared to find what they share.
     private(set) var hostShareComparisonsForTest = 0
     #endif
-    var rimViewForTest: UIView { rim }
+    var rimViewForTest: FocusRim { rim }
     /// The width of the glass's content, where the host's drawings are placed.
     var glassContentWidthForTest: CGFloat { glass.contentView.bounds.width }
     #endif
@@ -307,14 +329,20 @@ final class AddressPill: UIView {
         Pointer.highlight(self)
         // The resting capsule keeps its height, so its host stops growing at the largest
         // non-accessibility size, as Safari's address field does: past it the text overflowed the
-        // capsule and the head truncation left "…Secure — host". The field being typed in is not
-        // capped: what the user types keeps their text size, and the field scrolls sideways.
+        // capsule and the head truncation left "…Secure — host". The field being typed in grows
+        // further, to the largest size whose line its 44 pt hold (33 pt text, 39 pt lines); past it the
+        // letters were cut at the bottom. It scrolls sideways.
         hostLabel.maximumContentSizeCategory = .extraExtraExtraLarge
 
         hostLabel.font = .preferredFont(forTextStyle: .body)
         hostLabel.adjustsFontForContentSizeCategory = true
         hostLabel.textAlignment = .center
         hostLabel.onDrawingChange = { [weak self] in self?.hostDrawingChanged() }
+        hostLabel.onLayout = { [weak self] in
+            // The phone bar's widening glass moves the label every frame; there is no top band then.
+            guard let self, collapseOutset == 0 else { return }
+            onHostLayout()
+        }
         // Drawn at its size, never stretched to a frame on its way somewhere: a pill that
         // narrows inside a spring (the side pane opening) moved a label whose text was already
         // drawn for the new width, and the default `.redraw` scaled that drawing with the frame.
@@ -326,12 +354,13 @@ final class AddressPill: UIView {
         glass.contentView.clipsToBounds = true
 
         textField.accessibilityIdentifier = "searchField"
-        textField.placeholder = "Search or enter address"
+        textField.placeholder = PillWords.placeholder
         // Darker than the system placeholder, which washes out on paper glass.
         textField.attributedPlaceholder = NSAttributedString(
-            string: "Search or enter address", attributes: [.foregroundColor: Palette.placeholderInk]
+            string: PillWords.placeholder, attributes: [.foregroundColor: Palette.placeholderInk]
         )
-        textField.font = .preferredFont(forTextStyle: .body)
+        textField.maximumContentSizeCategory = .accessibilityLarge
+        textField.font = .preferredFont(forTextStyle: .body, compatibleWith: textField.traitCollection)
         textField.adjustsFontForContentSizeCategory = true
         textField.textColor = Palette.textPrimary
         textField.keyboardType = .webSearch
@@ -341,7 +370,9 @@ final class AddressPill: UIView {
         textField.spellCheckingType = .no
         textField.smartInsertDeleteType = .no
         if Self.leanFieldExperiment { applyPredictionTraits(lean: true) }
-        textField.clearButtonMode = .whileEditing
+        textField.clearButtonMode = .never
+        textField.rightView = fieldOptions
+        textField.rightViewMode = .always
         textField.enablesReturnKeyAutomatically = false
         // The field takes its frame in the same pass as the glass (`placeGlass`), not by
         // constraints: a field bound to a hand-framed glass by constraints lags a pass behind it,
@@ -362,17 +393,9 @@ final class AddressPill: UIView {
         grabber.autoresizingMask = [.flexibleLeftMargin, .flexibleRightMargin]
         glass.contentView.addSubview(grabber)
 
-        rim.isUserInteractionEnabled = false
-        rim.gradient.startPoint = CGPoint(x: 0, y: 0.5)
-        rim.gradient.endPoint = CGPoint(x: 1, y: 0.5)
-        rimMask.fillColor = nil
-        rimMask.strokeColor = UIColor.black.cgColor
-        rimMask.lineWidth = 2
-        rim.layer.mask = rimMask
-        rim.alpha = 0
         addSubview(rim)
         resolveColors()
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (pill: AddressPill, _) in pill.resolveColors() }
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, PrivateLook.self]) { (pill: AddressPill, _) in pill.resolveColors() }
         registerForTraitChanges([UITraitDisplayScale.self]) { (pill: AddressPill, _) in pill.displayScaleChanged() }
 
         let radius = ChromeGeometry.pillHeight / 2
@@ -407,13 +430,13 @@ final class AddressPill: UIView {
         ])
         hostClearsGlyphs = hostLabel.leadingAnchor.constraint(greaterThanOrEqualTo: glass.contentView.leadingAnchor, constant: Spacing.xxs)
 
-        addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped)))
+        addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped(_:))))
         addGestureRecognizer(UILongPressGestureRecognizer(target: self, action: #selector(pressed(_:))))
 
         accessibilityIdentifier = Self.identifier
-        accessibilityLabel = "Address"
+        accessibilityLabel = PillWords.address
         accessibilityTraits = .button
-        accessibilityHint = "Search or enter an address. Long press for page actions."
+        accessibilityHint = PillWords.addressHint
         setEditing(false)
         display(url: nil)
     }
@@ -442,7 +465,8 @@ final class AddressPill: UIView {
         // The collapse moves the glass alone, every frame, and UIKit then lays the pill out
         // again: the glyphs' room and the host's fit do not change with it, so while the bar is
         // collapsed they wait for a new size or a change that asked for them.
-        if collapseOutset > 0, !contentLayoutPending, bounds.size == contentLaidOutSize { return }
+        // The search sheet's morph the same: its steps are placed by hand (`setMorphScale`).
+        if collapseOutset > 0 || isPlacingMorph, !contentLayoutPending, bounds.size == contentLaidOutSize { return }
         contentLayoutPending = false
         contentLaidOutSize = bounds.size
         #if DEBUG
@@ -471,15 +495,24 @@ final class AddressPill: UIView {
     private func placeGlass() {
         let drawn = drawnBounds.insetBy(dx: 0, dy: drawnInset)
         if glass.frame != drawn { glass.frame = drawn }
+        if let fieldCover, fieldCover.frame.size != drawn.size { fieldCover.frame = CGRect(origin: .zero, size: drawn.size) }
         // Framed in the same pass as the glass: a field bound to a hand-framed glass by
         // constraints lags a pass behind it, and a layout forced in between (the keyboard's) once
         // left its text off-centre for good.
-        let contentBounds = CGRect(origin: .zero, size: drawn.size)
+        // The search sheet's morph changes the glass, not the field: it keeps the open size, held at
+        // its leading end, and the glass clips it.
+        let contentBounds = CGRect(
+            origin: .zero, size: morphShare == nil ? drawn.size : CGSize(width: bounds.width, height: max(0, bounds.height - 2 * drawnInset))
+        )
         let leading = Spacing.l + Spacing.xs
-        let trailing = Spacing.s
+        // The options' last target is centred on the glass's round end, so a disc in it is
+        // concentric with the pill.
+        let trailing = max(0, (contentBounds.height - Metrics.tapTarget) / 2)
+        fieldOptions.fieldHeight = contentBounds.height
         let x = effectiveUserInterfaceLayoutDirection == .rightToLeft ? trailing : leading
+        let isRightToLeft = effectiveUserInterfaceLayoutDirection == .rightToLeft
         let fieldFrame = CGRect(
-            x: x, y: 0,
+            x: x + (isRightToLeft ? drawn.width - contentBounds.width : 0), y: (drawn.height - contentBounds.height) / 2,
             width: max(0, contentBounds.width - leading - trailing),
             height: max(0, contentBounds.height)
         )
@@ -491,9 +524,12 @@ final class AddressPill: UIView {
             if textField.bounds != fieldBounds { textField.bounds = fieldBounds }
             if textField.center != fieldCenter { textField.center = fieldCenter }
         }
-        if rim.frame != drawn { rim.frame = drawn }
-        updateRimShape()
-        scrim.shapes = [drawnBounds]
+        // Never in the glass's animation (`playMorph`): they have steps of their own.
+        UIView.performWithoutAnimation {
+            if rim.frame != drawn { rim.frame = drawn }
+            rim.drawStroke()
+            scrim.shapes = [drawnBounds]
+        }
         addressElement.accessibilityFrameInContainerSpace = drawnBounds
     }
 
@@ -511,19 +547,6 @@ final class AddressPill: UIView {
         accessibilityValue = value.isEmpty ? nil : value
     }
 
-    /// The rim's stroke follows the glass's size; drawn only while it shows (the focus), so the
-    /// collapse, which never shows it, never draws it.
-    private func updateRimShape() {
-        guard rim.alpha > 0, rimMask.frame != rim.bounds else { return }
-        let inset = rimMask.lineWidth / 2
-        let shape = rim.bounds.insetBy(dx: inset, dy: inset)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        rimMask.frame = rim.bounds
-        rimMask.path = UIBezierPath(roundedRect: shape, cornerRadius: shape.height / 2).cgPath
-        CATransaction.commit()
-    }
-
     // MARK: The phone bar's collapse
 
     /// How far the glass reaches past the pill's frame on each side.
@@ -533,7 +556,14 @@ final class AddressPill: UIView {
     private lazy var hostCollapseRoom: NSLayoutConstraint = hostLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 0)
 
     /// The pill's frame widened by the collapse's outset: what is drawn, and what takes a tap.
-    private var drawnBounds: CGRect { bounds.insetBy(dx: -collapseOutset, dy: 0) }
+    private var drawnBounds: CGRect {
+        morphShare.map(drawnBounds) ?? bounds.insetBy(dx: -collapseOutset, dy: 0)
+    }
+    private func drawnBounds(_ share: CGSize) -> CGRect {
+        // From the pill's corner, which `SearchSheetGeometry.transform` moves: in an animation UIKit's
+        // glass draws from its own left edge, so one that shrank about its middle stood to the left.
+        CGRect(x: bounds.minX, y: bounds.minY, width: share.width * bounds.width, height: share.height * bounds.height)
+    }
 
     /// The phone bar's collapse widens the glass past the pill's frame, the same on both sides
     /// (`ChromeGeometry.phoneBarPill`), frame by frame with the bar's transform. The frame stays
@@ -1138,7 +1168,11 @@ final class AddressPill: UIView {
 
     /// The widened glass takes taps too: the collapsed pill is a tap anywhere on it.
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        collapseOutset > 0 ? drawnBounds.contains(point) : super.point(inside: point, with: event)
+        if collapseOutset > 0 { return drawnBounds.contains(point) }
+        guard morphShare != nil else { return super.point(inside: point, with: event) }
+        // Laid out open, drawn narrower on its way: past the glass's end is the page.
+        let drawn = (playsMorph ? glass.layer.presentation()?.frame : nil) ?? drawnBounds
+        return point.x >= drawn.minX && point.x < drawn.maxX && super.point(inside: point, with: event)
     }
 
     /// VoiceOver's frame for the collapsed pill is the glass it sees, not the narrower frame.
@@ -1177,6 +1211,12 @@ final class AddressPill: UIView {
     /// becomes its symbol and the host stays whole.
     private func fitHostText() {
         chooseHostForm()
+        let shrinks = shrinksPlaceholder && url == nil
+        if hostLabel.adjustsFontSizeToFitWidth != shrinks {
+            hostLabel.adjustsFontSizeToFitWidth = shrinks
+            hostLabel.minimumScaleFactor = shrinks ? CGFloat(FixedChoices.topBarPlaceholderMinScale) : 0
+            hostLabel.baselineAdjustment = shrinks ? .alignCenters : .alignBaselines
+        }
         // A private page with a known site takes the same fit on every pill, not only the phone
         // bar's: the word Private gives way before the site's name does.
         if fitsNarrowRow || hostParts?.isRegistrable == true, let plain = privateUnmarked, yieldWidth > 0 {
@@ -1277,7 +1317,7 @@ final class AddressPill: UIView {
         let keep = compact.map { Self.warningPrefixLength($0) } ?? 0
         // With the word, the host cut at its head; when that leaves fewer than ten of its
         // characters, or when even the shortest cut does not fit beside it, the word gives its
-        // room to the host (the mark and the Night glass still say private; design review, round 3).
+        // room to the host (the mark and the Coal glass still say private; design review, round 3).
         func fitted(_ plain: NSAttributedString, keep: Int, word: Bool) -> (text: NSAttributedString, kept: Int, fits: Bool) {
             let hostLength = plain.length - keep
             let characters = plain.string as NSString
@@ -1328,7 +1368,8 @@ final class AddressPill: UIView {
         // symbol gives its room to the host, which says where the user is. Not Secure stays in
         // the page sheet's address row; a pill that is not private
         // never drops it (docs/decisions.md, "The SE's phone bar"; the lead's call, 2026-12-07).
-        if result.kept < floor, keep > 0, privateLeadIsNotSecure, let host = privateHostOnly {
+        // Nor does one in a top bar (`keepsWarning`).
+        if !keepsWarning, result.kept < floor, keep > 0, privateLeadIsNotSecure, let host = privateHostOnly {
             let bare = fitted(host, keep: 0, word: false)
             if bare.kept > result.kept { result = bare }
         }
@@ -1527,8 +1568,8 @@ final class AddressPill: UIView {
     /// Page Appearance shows for VoiceOver: placed, and whole (a tap reaches it only then).
     private var darkPagesShown: Bool { showsDarkPages && reloadFade == 1 }
 
-    /// Bubbles in the ink (Night: the private glyph's light), as Reload; selected, filled in the
-    /// accent (Horizon on Night), as the side pane's chosen segment is the section on screen.
+    /// Bubbles in the ink (Coal: the private glyph's light), as Reload; selected, filled in the
+    /// accent (Coal's ink), as the side pane's chosen segment is the section on screen.
     private func applyMessagesLook(_ button: UIButton) {
         let selected = messagesFace == .selected
         let color: UIColor = selected ? (isPrivateTint ? Palette.privateAccent : Palette.accentOnGlass) : reloadTint
@@ -1593,7 +1634,7 @@ final class AddressPill: UIView {
         applyCommentsTint(button)
     }
 
-    /// The ink, as Reload; on Night, fixed in every state.
+    /// The ink, as Reload; on Coal, fixed in every state.
     private func applyCommentsTint(_ button: UIButton) {
         let color = reloadTint
         button.configuration?.baseForegroundColor = color
@@ -1619,7 +1660,7 @@ final class AddressPill: UIView {
     }
 
     /// Outline in the ink while the code is not saved (an action, as Site Comments); filled in the
-    /// accent once saved (Horizon on Night), the state the save left, as Messages' selected glyph
+    /// accent once saved (Coal's ink), the state the save left, as Messages' selected glyph
     /// and the chat strip's saved glyph are. VoiceOver names the action or the state.
     private func applyPackageLook(_ button: UIButton) {
         // Leaving, it keeps the face it had (a saved box fades as a saved box).
@@ -1642,7 +1683,7 @@ final class AddressPill: UIView {
     // MARK: Listen to Page
 
     /// The Listen glyph (`ControlRules.pillListen`): `headphones`, the page sheet's row's symbol,
-    /// in the accent while the voice reads (Horizon on Night) and in the ink while it is paused. A
+    /// in the accent while the voice reads (Coal's ink) and in the ink while it is paused. A
     /// tap opens the controls (the shell's menu: Previous Paragraph, Pause or Play, Next Paragraph, Speed, Stop
     /// Listening). After Messages, before the page's own glyphs: it is about what the app is doing
     /// now, and it never yields its room (the voice must always be in reach).
@@ -1688,7 +1729,7 @@ final class AddressPill: UIView {
         applyListenTint(button)
     }
 
-    /// Accent while it reads (Horizon on Night: the private chrome's one warm light), the ink
+    /// Accent while it reads (Coal's ink: the private chrome's one light), the ink
     /// while paused, as Page Appearance's glyph is in the accent while Plain changes the page.
     private func applyListenTint(_ button: UIButton) {
         // Leaving, it keeps the face it had (a playing disc fades as a disc, not as paused).
@@ -1722,8 +1763,10 @@ final class AddressPill: UIView {
             darkPagesButton.configuration?.image = UIImage(systemName: symbol)
             LargeContent.set(darkPagesButton, title: String(localized: "Page Appearance"), image: UIImage(systemName: symbol))
             applyPageAppearanceTint(appearance)
-            let scope = isOwn ? String(localized: "this site") : String(localized: "all sites")
-            darkPagesButton.accessibilityValue = "\(Self.title(appearance)), \(scope)"
+            let shown = Self.title(appearance)
+            darkPagesButton.accessibilityValue = isOwn
+                ? String(localized: "\(shown), this site", comment: "VoiceOver: the page appearance (Dark, Light or Off), chosen for this site")
+                : String(localized: "\(shown), all sites", comment: "VoiceOver: the page appearance (Dark, Light or Off), the choice for all sites")
             darkPagesButton.accessibilityHint = String(localized: "Shows Dark, Light and Off for this site.")
         }
         guard indicator != darkPagesIndicator else { return }
@@ -1732,7 +1775,7 @@ final class AddressPill: UIView {
     }
 
     /// The glyph's colour: the ink for Off; while Plain changes the page, Lagoon on Paper glass
-    /// and Horizon on Night (a private tab), the private chrome's one warm light, never Lagoon's
+    /// and Coal's ink (a private tab), the private chrome's one light, never Lagoon's
     /// blue on it.
     private func applyPageAppearanceTint(_ appearance: PageAppearance) {
         darkPagesButton.configuration?.baseForegroundColor = appearance == .off
@@ -1879,7 +1922,8 @@ final class AddressPill: UIView {
             moves = true
         }
         let clearance = anyGlyph ? edge : Spacing.xxs
-        if hostClearsGlyphs.isActive != anyGlyph || hostClearsGlyphs.constant != clearance {
+        // The name on its way out stays where it stood (`willOpen`).
+        if leavingHostRoom == nil, hostClearsGlyphs.isActive != anyGlyph || hostClearsGlyphs.constant != clearance {
             hostClearsGlyphs.constant = clearance
             hostClearsGlyphs.isActive = anyGlyph
             moves = true
@@ -1962,10 +2006,10 @@ final class AddressPill: UIView {
     }
 
     private func resolveColors() {
-        // Private: one quiet Horizon rim, not the mint-to-Lagoon gradient (design review: the
+        // Private: one quiet rim of Coal's ink, not the mint-to-Lagoon gradient (design review: the
         // gradient was the one thing on the private chrome closest to a generic look).
         let colors = isPrivateTint ? Palette.privateFocusRim : Palette.focusRim
-        rim.gradient.colors = colors.map { $0.resolvedColor(with: traitCollection).cgColor }
+        rim.colors = colors.map { $0.resolvedColor(with: traitCollection).cgColor }
     }
 
     /// Shows `url`'s host while resting, or the placeholder when there is no page. A page that is
@@ -2068,7 +2112,7 @@ final class AddressPill: UIView {
         return privateMarked(text, onPage: url != nil, style: style)
     }
 
-    /// `text` after the private mark (and the word Private on a page), in the night's colors, at
+    /// `text` after the private mark (and the word Private on a page), in the dark style's colors, at
     /// the host's text style (`hostStyle`): the compact pill's subheadline, else the body.
     private static func privateMarked(_ text: NSAttributedString, onPage: Bool, style: UIFont.TextStyle) -> NSAttributedString {
         let marked = NSMutableAttributedString(attachment: privateMark(style: style))
@@ -2083,12 +2127,11 @@ final class AddressPill: UIView {
             ))
             marked.append(NSAttributedString(string: "  ", attributes: [.foregroundColor: Palette.privateAccent]))
         }
-        // The night's text colors, fixed: the private glass is always dark, whatever the glass
+        // The dark style's text colors, fixed: the private glass is always dark, whatever the glass
         // decides from the page behind it.
-        let dark = UITraitCollection(userInterfaceStyle: .dark)
         let light = NSMutableAttributedString(attributedString: text)
         light.enumerateAttribute(.foregroundColor, in: NSRange(location: 0, length: light.length)) { value, range, _ in
-            if let color = value as? UIColor { light.addAttribute(.foregroundColor, value: color.resolvedColor(with: dark), range: range) }
+            if let color = value as? UIColor { light.addAttribute(.foregroundColor, value: color.resolvedColor(with: PrivateLook.traits), range: range) }
         }
         marked.append(light)
         return marked
@@ -2111,9 +2154,9 @@ final class AddressPill: UIView {
     /// The private mark at the pill's text size, in the private accent, centered on the capitals.
     private static func privateMark(style: UIFont.TextStyle) -> NSTextAttachment {
         let font = UIFont.preferredFont(forTextStyle: style, compatibleWith: cappedTraits)
-        return sharedAttachment("hand.raised.fill \(font.fontName) \(font.pointSize)") {
+        return sharedAttachment("\(Glyph.privateMark.rawValue) \(font.fontName) \(font.pointSize)") {
             let configuration = UIImage.SymbolConfiguration(font: font, scale: .small)
-            guard let symbol = UIImage(systemName: "hand.raised.fill", withConfiguration: configuration)?
+            guard let symbol = UIImage(symbol: Glyph.privateMark.rawValue, withConfiguration: configuration)?
                 .withTintColor(Palette.privateAccent, renderingMode: .alwaysOriginal) else { return NSTextAttachment() }
             let attachment = NSTextAttachment(image: symbol)
             attachment.bounds = CGRect(
@@ -2196,12 +2239,12 @@ final class AddressPill: UIView {
     }
 
     private func hostTexts(url: URL?, query: String?, siteAlone: Bool) -> HostTexts {
-        let placeholder = "Search or enter address"
+        let placeholder = PillWords.placeholder
         var texts = HostTexts()
         texts.resting = Self.hostText(
             for: url, query: query, lead: lead, placeholder: placeholder, isPrivate: isPrivateTint, style: hostStyle, siteAlone: siteAlone
         )
-        let compact = Self.compactLeadText(for: url, lead: lead, font: hostLabel.font, onNight: isPrivateTint, siteAlone: siteAlone)
+        let compact = Self.compactLeadText(for: url, lead: lead, font: hostLabel.font, onCoal: isPrivateTint, siteAlone: siteAlone)
         if isPrivateTint, url != nil {
             texts.privateUnmarked = Self.hostText(for: url, query: query, lead: lead, placeholder: placeholder, siteAlone: siteAlone)
             texts.privateCompactUnmarked = compact
@@ -2218,11 +2261,11 @@ final class AddressPill: UIView {
     /// words: the lead's symbol, then the host, so the mode stays said and the host whole (the
     /// head cut read "…ader — longwalk.example" beside the Messages glyph: store screenshots,
     /// 2026-12-07). The symbol is the lead's own (`Glyph.reader`, `.translate`, `.insecure`), as
-    /// its menu item shows it. Nil without a lead word. `onNight`: the symbol in the night's
+    /// its menu item shows it. Nil without a lead word. `onCoal`: the symbol in the dark
     /// secondary colour, as `privateMarked` gives the text (an image keeps the colour it was
     /// drawn in, so the light one read dark on the private glass).
     static func compactLeadText(
-        for url: URL?, lead: PillLead?, font: UIFont, onNight: Bool = false, siteAlone: Bool = false
+        for url: URL?, lead: PillLead?, font: UIFont, onCoal: Bool = false, siteAlone: Bool = false
     ) -> NSAttributedString? {
         let glyph: Glyph
         switch lead {
@@ -2237,12 +2280,12 @@ final class AddressPill: UIView {
         let symbol = UIImage(
             systemName: glyph.rawValue, withConfiguration: UIImage.SymbolConfiguration(font: font, scale: .small)
         )?.withTintColor(
-            onNight ? Palette.textSecondary.resolvedColor(with: UITraitCollection(userInterfaceStyle: .dark)) : Palette.textSecondary,
+            onCoal ? Palette.textSecondary.resolvedColor(with: PrivateLook.traits) : Palette.textSecondary,
             renderingMode: .alwaysOriginal
         )
         let text = NSMutableAttributedString()
         if let symbol {
-            let attachment = sharedAttachment("\(glyph.rawValue) \(font.fontName) \(font.pointSize) \(onNight)") { NSTextAttachment(image: symbol) }
+            let attachment = sharedAttachment("\(glyph.rawValue) \(font.fontName) \(font.pointSize) \(onCoal)") { NSTextAttachment(image: symbol) }
             text.append(NSAttributedString(attachment: attachment))
         }
         text.append(NSAttributedString(string: " ", attributes: [.foregroundColor: Palette.textPrimary]))
@@ -2256,20 +2299,22 @@ final class AddressPill: UIView {
         if scrim.isHidden == shown { scrim.isHidden = !shown }
     }
 
-    /// Paper glass, or the private look while a private tab is on screen: Night glass drawn
+    /// Paper glass, or the private look while a private tab is on screen: Coal glass drawn
     /// dark (light text), the private mark before the host and in the field, and a dark keyboard
     /// that predicts and rewrites nothing (docs/decisions.md, "Private mode you can't miss").
     func setPrivate(_ isPrivate: Bool) {
+        fieldCover?.removeFromSuperview()
         let effect = UIGlassEffect(style: .regular)
         effect.tintColor = isPrivate ? Palette.privateGlassTint : Palette.glassTint
         effect.isInteractive = true
         glass.effect = effect
+        Glass.setPrivateEdge(isPrivate, on: glass)
         scrim.isPrivate = isPrivate
-        overrideUserInterfaceStyle = isPrivate ? .dark : .unspecified
+        setPrivateLook(isPrivate)
         // On the effect view too: glass picks light or dark content from what is behind it, and
-        // over a white page it drew dark text on Night. Set there, it stays dark.
+        // over a white page it drew dark text on Coal. Set there, it stays dark.
         glass.overrideUserInterfaceStyle = overrideUserInterfaceStyle
-        accessibilityLabel = isPrivate ? "Private Address" : "Address"
+        accessibilityLabel = isPrivate ? PillWords.privateAddress : PillWords.address
         resolveColors()
         if case .shown(let appearance) = darkPagesIndicator { applyPageAppearanceTint(appearance) }
         // The field says it too, for VoiceOver while editing (the pill is no element then).
@@ -2278,7 +2323,7 @@ final class AddressPill: UIView {
         hostLabel.lineBreakMode = isPrivate ? .byTruncatingMiddle : .byTruncatingHead
         display(url: url, notSecure: notSecure)
         // The field itself too: on the search sheet it sits over the paper card, so its own
-        // controls (Dictate, Browse for Me) would take the card's light style on Night.
+        // controls (Dictate, Browse for Me) would take the card's light style on Coal.
         textField.overrideUserInterfaceStyle = isPrivate ? .dark : .unspecified
         // The field's text too, fixed light on the always-dark private glass.
         textField.textColor = isPrivate ? .white : Palette.textPrimary
@@ -2300,6 +2345,29 @@ final class AddressPill: UIView {
         textField.keyboardAppearance = isPrivate ? .dark : .default
         applyPredictionTraits(lean: isPrivate || Self.leanFieldExperiment)
         if textField.isFirstResponder { textField.reloadInputViews() }
+    }
+
+    /// The field that opens with a change of mode has the new mode's color from its first frame: the
+    /// glass eases to its new tint on the way up, and until it had, the light app's pale field stood on
+    /// Coal, and the private one on paper. The color lies on the glass until the glass has it. Call after
+    /// `setPrivate`.
+    func coverWithMode() {
+        fieldCover?.removeFromSuperview()
+        let cover = UIView()
+        cover.backgroundColor = isPrivateTint ? Palette.coalRaised : Palette.fieldOnSheet
+        cover.cornerConfiguration = .capsule()
+        cover.isUserInteractionEnabled = false
+        fieldCover = cover
+        UIView.performWithoutAnimation {
+            glass.contentView.insertSubview(cover, at: 0)
+            placeGlass()
+        }
+        UIView.animate(withDuration: Motion.stepFadeOut, delay: Motion.modeCoverHold, options: .allowUserInteraction) {
+            cover.alpha = 0
+        } completion: { _ in
+            // cosmetic completion: it is clear by now.
+            cover.removeFromSuperview()
+        }
     }
 
     /// `-PlainPerfLeanField`, isolated test runs only: the field predicts, rewrites and
@@ -2324,9 +2392,9 @@ final class AddressPill: UIView {
 
     /// The private mark at the field's leading edge while it edits in a private tab.
     private func makeFieldMark() -> UIView {
-        let mark = UIImageView(image: UIImage(systemName: "hand.raised.fill"))
+        // Its own colour, not a tint: UIKit's Increase Contrast copy of the tint can come out blue.
+        let mark = UIImageView(image: UIImage(glyph: .privateMark)?.withTintColor(Palette.privateAccent, renderingMode: .alwaysOriginal))
         mark.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: hostStyle, scale: .small)
-        mark.tintColor = Palette.privateAccent
         mark.contentMode = .center
         mark.isAccessibilityElement = false
         // In a wrapper: the field sizes an image view to its image, which ran the mark into the
@@ -2364,7 +2432,7 @@ final class AddressPill: UIView {
         let query = url.flatMap(searchQuery).map(Self.oneLine)
         func text(siteAlone: Bool) -> NSAttributedString {
             Self.hostText(
-                for: url, query: query, lead: nil, placeholder: "New Tab", isPrivate: isPrivateTint, style: hostStyle, siteAlone: siteAlone
+                for: url, query: query, lead: nil, placeholder: PillWords.newTab, isPrivate: isPrivateTint, style: hostStyle, siteAlone: siteAlone
             )
         }
         label.attributedText = text(siteAlone: false)
@@ -2448,17 +2516,37 @@ final class AddressPill: UIView {
         }
     }
 
+    /// The field is about to open: before the bar's rules for it hide Reload and the glyphs, the
+    /// name's room and place, and Reload beside it, are kept for the way out (`setFocusProgress`).
+    func willOpen() {
+        guard !isEditing, leavingHostRoom == nil, yieldWidth > 0 else { return }
+        leavingHostRoom = hostRoom
+        reloadLeaves = (reloadButton?.alpha ?? 0) > 0
+    }
+
     /// Switches between the resting pill and the search field. Animatable: call it inside an
     /// animation block to cross over with the move.
     func setEditing(_ editing: Bool) {
+        if editing { willOpen() }
+        leavingReload = 0
         isEditing = editing
-        // The host and the full address swap at once: crossfading them reads as doubled text.
+        if editing {
+            // Opened without a finger (a key, a new tab): from the middle.
+            rim.origin = touched ?? 0.5
+            touched = nil
+        }
+        // At once here; as the search sheet opens, `setFocusProgress` has them take turns.
         UIView.performWithoutAnimation {
             hostLabel.alpha = editing ? 0 : 1
             textField.alpha = editing ? 1 : 0
         }
         textField.isUserInteractionEnabled = editing
         progressBar.isHidden = editing
+        if !editing, leavingHostRoom != nil {
+            leavingHostRoom = nil
+            reloadLeaves = false
+            applyReloadRoom()
+        }
         applyReloadShown()
         applyGlyphFades()
         // At once, with the host: the field takes the pill's whole width.
@@ -2482,7 +2570,7 @@ final class AddressPill: UIView {
         drawnInset = inset
         setNeedsLayout()
         hostLabel.font = .preferredFont(forTextStyle: hostStyle)
-        textField.font = .preferredFont(forTextStyle: hostStyle)
+        textField.font = .preferredFont(forTextStyle: hostStyle, compatibleWith: textField.traitCollection)
         let end = compact ? CGFloat(FixedChoices.compactPillEndInset) : Spacing.l
         if hostLeading.constant != end { hostLeading.constant = end }
         applyReloadRoom()
@@ -2509,6 +2597,8 @@ final class AddressPill: UIView {
     /// Reload keeps its 44 pt target on the skinny bar, where the glass it sits in is 36 pt tall:
     /// a touch in the frame's margin above or below it still reaches it.
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        // The sheet under it takes the touch (`SearchSheet.isStillToCome`).
+        if isStillToOpen() { return nil }
         if isSkinny, let reloadButton, reloadButton.isUserInteractionEnabled, reloadButton.alpha > 0.01,
            reloadButton.bounds.contains(reloadButton.convert(point, from: self)),
            !glass.frame.contains(point) {
@@ -2596,6 +2686,8 @@ final class AddressPill: UIView {
     /// when it changed.
     @discardableResult
     private func applyReloadRoom() -> Bool {
+        // The name on its way out stays where it stood (`willOpen`).
+        guard leavingHostRoom == nil else { return false }
         let end = isSkinny ? CGFloat(FixedChoices.compactPillEndInset) : Spacing.l
         let constant = reloadFace == .hidden || reloadYields ? -end : -Self.reloadReserve
         guard hostTrailing.constant != constant else { return false }
@@ -2609,6 +2701,7 @@ final class AddressPill: UIView {
         guard face != reloadFace else { return }
         let wasHidden = reloadFace == .hidden
         reloadFace = face
+        let isNew = reloadButton == nil
         if face != .hidden {
             let button = reloadButton ?? makeReloadButton()
             let reload = face == .reload
@@ -2627,17 +2720,39 @@ final class AddressPill: UIView {
         }
         // The host's room changes only between a page and none; Reload and Stop share the slot.
         if wasHidden != (face == .hidden), applyReloadRoom() { fitHostText() }
-        applyReloadShown()
+        reloadWaits = face != .hidden && (reloadWaits || (wasHidden && (morphRestWidth != nil || (isNew && isEditing))))
+        if wasHidden, face != .hidden, !reloadWaits { fadeReloadIn() } else { applyReloadShown() }
         updateAccessibilityElements()
     }
 
+    /// The address as the resting label draws it: the top band draws the same, so the two never
+    /// say or fit it differently (`TopBand.show`).
+    struct HostDrawing: Equatable {
+        let text: NSAttributedString
+        let hostLength: Int?
+        let font: UIFont?
+        let color: UIColor?
+        let lineBreakMode: NSLineBreakMode
+        let size: CGSize
+    }
+    /// Nil without a page: the placeholder is no address.
+    var hostDrawing: HostDrawing? {
+        guard url != nil, let text = hostLabel.attributedText else { return nil }
+        return HostDrawing(
+            text: text, hostLength: hostLabel.hostLength, font: hostLabel.font, color: hostLabel.textColor,
+            lineBreakMode: hostLabel.lineBreakMode, size: hostLabel.bounds.size
+        )
+    }
+    /// The resting label laid out or moved: its place, its text, its host or its room may be new (`hostDrawing`). Never
+    /// called by the collapse's own frames, which move the pill by transform.
+    var onHostLayout: () -> Void = {}
+
     /// The host text's center from the pill's center, untransformed (it shifts off center when
-    /// Page Appearance or Reload takes room), and its font size: the top band's host matches both
-    /// at the handoff (`TopBand.apply`).
-    var hostTextPlacement: (offset: CGPoint, fontSize: CGFloat) {
+    /// Page Appearance or Reload takes room): the top band's host starts from it (`TopBand.apply`).
+    var hostTextOffset: CGPoint {
         // In the pill's own coordinates: the glass is inset from it on the skinny bar.
         let center = hostLabel.superview.map { convert(hostLabel.center, from: $0) } ?? hostLabel.center
-        return (CGPoint(x: center.x - bounds.midX, y: center.y - bounds.midY), hostLabel.font?.pointSize ?? 0)
+        return CGPoint(x: center.x - bounds.midX, y: center.y - bounds.midY)
     }
 
     /// The bar's collapse (0 at rest, 1 the compact pill): the glyph fades out over the first
@@ -2656,9 +2771,15 @@ final class AddressPill: UIView {
         }
     }
 
+    /// The host's room as the field opened (`willOpen`), kept while it is open: Reload and the glyphs leave at
+    /// once, and the name fading out reworded itself into their room ("⚠ host" became "Not Secure
+    /// — host" on the phone's bar).
+    private var leavingHostRoom: CGFloat?
+
     /// The width the host may take: the capsule less its ends (the leading glyphs' room at the
     /// leading one, Reload's at the trailing one).
     private var hostRoom: CGFloat {
+        if let leavingHostRoom { return leavingHostRoom }
         let glyphs = (showsDarkPages ? Metrics.tapTarget : 0) + leadingReserve
         let leading = glyphs > 0 ? Spacing.xxs + glyphs : hostLeading.constant
         return yieldWidth - leading + hostTrailing.constant
@@ -2673,16 +2794,31 @@ final class AddressPill: UIView {
     /// in from the capsule's end, and a 4 pt gap.
     private static let reloadReserve: CGFloat = Metrics.tapTarget + Spacing.xxs + Spacing.xs
 
+    /// Where it stands, whatever is animating around it: it never travels over the name.
+    private func fadeReloadIn() {
+        guard window != nil, UIView.areAnimationsEnabled else { return applyReloadShown() }
+        UIView.animate(withDuration: Motion.suggestionFade, delay: 0, options: [.allowUserInteraction, .curveLinear]) {
+            self.applyReloadShown()
+        }
+    }
+
+    /// How much of Reload still shows as the field opens (`setFocusProgress`).
+    private var leavingReload: CGFloat = 0
+    /// Reload stood beside the name as the field opened, whatever the rules say of it since.
+    private var reloadLeaves = false
+
     private func applyReloadShown() {
         guard let reloadButton else { return }
-        let alpha = reloadFace == .hidden || reloadYields || isEditing ? 0 : reloadFade
+        let alpha = isEditing
+            ? (reloadLeaves ? reloadFade * leavingReload : 0)
+            : reloadFace == .hidden || reloadYields || reloadWaits ? 0 : reloadFade
         if reloadButton.alpha != alpha { reloadButton.alpha = alpha }
         // Only at rest: a tap on a collapsing pill brings the bar back, never reloads.
-        let interactive = alpha == 1
+        let interactive = alpha == 1 && !isEditing
         if reloadButton.isUserInteractionEnabled != interactive { reloadButton.isUserInteractionEnabled = interactive }
     }
 
-    /// `reloadTint` as the glyph's colour; on Night, fixed in every state (`makeReloadButton`).
+    /// `reloadTint` as the glyph's colour; on Coal, fixed in every state (`makeReloadButton`).
     private func applyReloadTint(_ button: UIButton) {
         let color = reloadTint
         button.configuration?.baseForegroundColor = color
@@ -2692,7 +2828,7 @@ final class AddressPill: UIView {
     private func makeReloadButton() -> UIButton {
         var configuration = UIButton.Configuration.plain()
         // Semibold at the text size: the bar's glyphs are medium at 19 pt, and a medium stroke at
-        // the body size read thinner, so dimmer, than theirs beside it, most on Night (design
+        // the body size read thinner, so dimmer, than theirs beside it, most on Coal (design
         // review 2026-12-01). One stroke weight across the row.
         configuration.preferredSymbolConfigurationForImage = Self.reloadSymbol(compact: isSkinny)
         configuration.baseForegroundColor = reloadTint
@@ -2715,6 +2851,10 @@ final class AddressPill: UIView {
             button.centerYAnchor.constraint(equalTo: glass.contentView.centerYAnchor),
             button.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor, constant: -Spacing.xxs),
         ])
+        // Its place now, not in the next layout: an animated one brought it in from the corner.
+        button.alpha = 0
+        // Nothing moves before the pill is in a window, and at launch it would lay the whole bar out twice.
+        if window != nil { UIView.performWithoutAnimation { glass.contentView.layoutIfNeeded() } }
         reloadButton = button
         return button
     }
@@ -2744,11 +2884,44 @@ final class AddressPill: UIView {
         onReloadFromOrigin()
     }
 
-    /// The focus rim follows the sheet's progress (0 resting, 1 open): alpha only.
-    func setFocusProgress(_ progress: CGFloat) {
-        rim.alpha = min(max(progress, 0), 1)
-        // Drawn for the glass's size as it starts to show.
-        updateRimShape()
+    /// The search sheet starts to open, or to close from `progress`: the border's part (`FocusRim`).
+    func borderComes() { rim.comes() }
+    /// `held`: a finger has it, and may take it to either end and back.
+    func borderLeaves(from progress: CGFloat, held: Bool = false) { rim.leaves(from: progress, held: held) }
+    /// The opening is on its way from `start`, in media time.
+    /// Its glass has not begun yet: then it begins with the glass. `withGlass` false: the glass's
+    /// start is not known before the coming commit; asked again after it, the border takes it.
+    func growBorder(at start: CFTimeInterval, withGlass: Bool = true) {
+        let drawn = withGlass ? glassStart : nil
+        rim.grow(at: drawn.flatMap { $0 == 0 ? nil : $0 } ?? start, atCommit: drawn == 0)
+    }
+
+    /// What the search sheet's progress moves and fades of the pill, for the render server
+    /// (`RenderedMotion`).
+    /// The glass's size is not among them (`playMorph`).
+    /// Nor is the color over it, which has the glass's (`coverWithMode`).
+    var movingLayers: [CALayer] {
+        [layer, scrim.layer] + borderLayers + glass.contentView.subviews.filter { $0 !== fieldCover }.map(\.layer)
+    }
+    /// Those whose place and size follow the glass's (`RenderedMotion.play`).
+    var borderLayers: [CALayer] { rim.movingLayers }
+
+    /// The focus rim and the words follow the sheet's progress (0 resting, 1 open).
+    /// Opening, the site's name goes, then the address comes, never both: over each other they read
+    /// as doubled text. Closing, the name is back at once with the page's glyphs (`setEditing`): the
+    /// address would run under them.
+    func setFocusProgress(_ progress: CGFloat, moving: Bool = false) {
+        rim.openWidth = bounds.width
+        rim.setProgress(progress, moving: moving)
+        guard isEditing else { return }
+        let words = SearchSheetGeometry.words(progress: progress)
+        if hostLabel.alpha != words.host { hostLabel.alpha = words.host }
+        if textField.alpha != words.field { textField.alpha = words.field }
+        // Reload leaves with the name, in its place beside it.
+        if leavingReload != words.host {
+            leavingReload = words.host
+            applyReloadShown()
+        }
     }
 
     // MARK: The search sheet's morph
@@ -2768,27 +2941,45 @@ final class AddressPill: UIView {
     private(set) var isSheetMorphing = false
     #endif
 
+    /// The glass's size as a share of the pill's while the search sheet's morph draws it between the
+    /// open field and the resting pill (`setMorphScale`).
+    private var morphShare: CGSize?
+    private var morphAnimator: UIViewPropertyAnimator?
+    /// The name UIKit gave that animation of the glass's size: "bounds.size", or a numbered one while
+    /// the glass still moves for something else (the bar's new shape).
+    private var morphKey: String?
+    private var glassStandsAway = false
+    /// The glass is on its way (`playMorph`).
+    var playsMorph: Bool { morphAnimator?.state == .active }
+    /// A step of the morph is being placed: a layout pass has nothing of the content to fit again.
+    private var isPlacingMorph = false
+
     private lazy var hostMorphRoom: NSLayoutConstraint = hostLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 0)
 
-    /// The search sheet's morph scales the whole pill between the open field and the resting pill
-    /// (`SearchSheetGeometry.transform`, transform only). Scaled with it, the host's text, the
-    /// field's text and the glyphs stretched (the inner screen upright: the field is much wider
-    /// than the resting pill; owner, 2026-12-07: "looks stretched weird for a slight second").
-    /// Each is drawn back at its own size here, by the inverse scale, and kept at the edge it is
-    /// pinned to (the field and the leading glyphs at the leading end, Reload at the trailing
-    /// end, the host at the middle), so only the glass changes size. While the scale is not 1 the
-    /// content is clipped to the glass, so a long address never draws outside it. `restWidth`:
-    /// the resting pill's width, for the host's room. Transform only: no layout per frame.
-    /// `landing`: the pill is on its way to rest (the field closed), from its first frame, when
-    /// the scale is still 1: the host is laid out as it will rest from then on.
-    func setMorphScale(x sx: CGFloat, y sy: CGFloat, restWidth: CGFloat?, landing: Bool = false) {
+    /// The search sheet's morph takes the pill between the open field and the resting pill. The pill
+    /// is laid out open and only moves (`SearchSheetGeometry.transform`); its glass, border and ground
+    /// are drawn at their real size for each step, `sx` and `sy` of the open one from its corner.
+    /// Scaled instead, the round ends were squeezed into ovals and jumped round as the pill landed
+    /// (owner, 2026-12-23: "then it settles and boom it gets rounded"). The render server
+    /// draws them all (`playMorph`, `RenderedMotion`).
+    ///
+    /// The field keeps its open size; the glyphs follow the ends they are pinned to; the host stands
+    /// where it will rest. While the pill is between the two the content is clipped to the glass, so
+    /// a long address never draws outside it. `restWidth`: the resting pill's width, for the host's
+    /// room. `landing`: the pill is on its way to rest (the field closed), from its first frame, when
+    /// the size is still the open one: the host is laid out as it will rest from then on.
+    /// `animated`: inside the animation that plays it (`playMorph`).
+    func setMorphScale(x sx: CGFloat, y sy: CGFloat, restWidth: CGFloat?, landing: Bool = false, animated: Bool = false) {
         let morphing = abs(sx - 1) > 0.001 || abs(sy - 1) > 0.001 || (landing && restWidth != nil)
         #if DEBUG
         isSheetMorphing = morphing
         #endif
         let content = glass.contentView
         if content.clipsToBounds != morphing { content.clipsToBounds = morphing }
-        // The completion sits over the glass, outside the content's counter-scale and clip: it
+        // The clip has the glass's round ends: what leaves at an end never shows past them.
+        let radius = morphing ? sy * (bounds.height - 2 * drawnInset) / 2 : 0
+        if content.layer.cornerRadius != radius { content.layer.cornerRadius = radius }
+        // The completion sits over the glass, outside the content's clip: it
         // steps out while the sheet morphs the pill and is back at rest (the field keeps it).
         if addressField.completionPaused != morphing { addressField.completionPaused = morphing }
         // The glyphs yield as they will at rest, from the morph's first frame (a quick fade).
@@ -2820,175 +3011,197 @@ final class AddressPill: UIView {
             hostMorphRoom.isActive = false
             setNeedsLayout()
         }
-        let bounds = content.bounds
-        // Physical sides: the leading end is the right one in right-to-left.
-        let rightToLeft = effectiveUserInterfaceLayoutDirection == .rightToLeft
-        for view in content.subviews where view !== progressBar {
-            guard morphing, sx > 0, sy > 0 else {
-                if view.transform != .identity { view.transform = .identity }
-                continue
+        let share = morphing && sx > 0 && sy > 0 ? CGSize(width: sx, height: sy) : nil
+        if share != morphShare || glassStandsAway {
+            morphShare = share
+            glassStandsAway = false
+            isPlacingMorph = true
+            let place = {
+                self.placeGlass()
+                self.placeGrabber()
+                self.glass.layoutIfNeeded()
             }
-            let x = view.center.x
-            let shift: CGFloat
-            if view === hostLabel, let restWidth {
-                // Where the host will rest from the pill's middle: centered, unless the glyphs or
-                // Reload push it (`hostLeading`, `hostTrailing`), so it lands without a shift.
-                let w = view.bounds.width
-                let glyphs = (showsDarkPages ? Metrics.tapTarget : 0) + leadingReserve
-                let lead = glyphs > 0 ? Spacing.xxs + glyphs : hostLeading.constant
-                let rest = min(max(restWidth / 2, lead + w / 2), restWidth + hostTrailing.constant - w / 2)
-                let offset = (rest - restWidth / 2) * (rightToLeft ? -1 : 1)
-                shift = (offset - (x - bounds.midX) * sx) / sx
-            } else {
-                // Pinned to its edge: the leading or trailing end it sits at.
-                let edge = view === textField ? (rightToLeft ? bounds.maxX : bounds.minX) : x < bounds.midX ? bounds.minX : bounds.maxX
-                shift = (x - edge) * (1 - sx) / sx
-            }
-            view.transform = CGAffineTransform(translationX: shift, y: 0).scaledBy(x: 1 / sx, y: 1 / sy)
+            if animated { place() } else { UIView.performWithoutAnimation(place) }
+            isPlacingMorph = false
         }
+        let label = hostLabel
+        guard morphing, let restWidth else {
+            if label.transform != .identity { label.transform = .identity }
+            if !morphing, reloadWaits {
+                reloadWaits = false
+                fadeReloadIn()
+            }
+            return
+        }
+        // Where the host will rest from the pill's middle: centered, unless the glyphs or Reload push
+        // it (`hostLeading`, `hostTrailing`), so it lands without a shift.
+        let w = label.bounds.width
+        let glyphs = (showsDarkPages ? Metrics.tapTarget : 0) + leadingReserve
+        let lead = leavingHostRoom != nil && hostClearsGlyphs.isActive ? hostClearsGlyphs.constant
+            : glyphs > 0 ? Spacing.xxs + glyphs : hostLeading.constant
+        let rest = min(max(restWidth / 2, lead + w / 2), restWidth + hostTrailing.constant - w / 2)
+        let offset = (rest - restWidth / 2) * (effectiveUserInterfaceLayoutDirection == .rightToLeft ? -1 : 1)
+        label.transform = CGAffineTransform(translationX: content.bounds.midX + offset - label.center.x, y: 0)
+    }
+
+    /// Plays the glass from `from` to `to` (`setMorphScale`'s sizes) on `spring`, `delay` from now.
+    /// UIKit's own animation: the glass is private layers that match one another's size, and one of
+    /// them takes no keyframes. The render server draws it, from one layout.
+    func playMorph(from: CGSize, to: CGSize, restWidth: CGFloat, spring: UISpringTimingParameters, after delay: TimeInterval) {
+        endMorph()
+        UIView.performWithoutAnimation { setMorphScale(x: from.width, y: from.height, restWidth: restWidth, landing: true) }
+        let animator = UIViewPropertyAnimator(duration: 0, timingParameters: spring)
+        animator.addAnimations { self.setMorphScale(x: to.width, y: to.height, restWidth: restWidth, landing: true, animated: true) }
+        let others = Set(glass.layer.animationKeys() ?? [])
+        animator.startAnimation(afterDelay: delay)
+        morphAnimator = animator
+        morphKey = glass.layer.animationKeys()?.first { $0.hasPrefix("bounds.size") && !others.contains($0) }
+    }
+
+    /// The glass's animation as UIKit made it (`playMorph`), and its layer: when it starts.
+    var glassMotion: (CAAnimation, CALayer)? {
+        guard playsMorph, let morphKey, let motion = glass.layer.animation(forKey: morphKey) else { return nil }
+        return (motion, glass.layer)
+    }
+    /// When that animation began, in media time: 0 until it is committed, nil without one.
+    var glassStart: CFTimeInterval? {
+        glassMotion.map { motion, layer in motion.beginTime == 0 ? 0 : layer.convertTime(motion.beginTime, to: nil) }
+    }
+
+    /// Takes the glass's animation off, wherever it is; the next `setMorphScale` places it.
+    func endMorph() {
+        guard let animator = morphAnimator else { return }
+        morphAnimator = nil
+        morphKey = nil
+        guard animator.state == .active else { return }
+        animator.stopAnimation(true)
+        // It stands where it was seen: the next size is set even where it is the one asked for last.
+        glassStandsAway = true
+    }
+
+    /// The soft ground under the glass alone, for a step of the morph: its shape is a path, which has
+    /// no size to draw between.
+    func setMorphGround(_ share: CGSize) {
+        scrim.shapes = [drawnBounds(share)]
     }
 
     /// Shows `accessory` at the field's trailing end. No layout outside the field: its text area
-    /// is the field's own business within the pill.
+    /// is the field's own business within the pill. While the field is in use the change moves
+    /// (`FieldOptions.show`); before it opens and as it closes it is simply so.
     func setAccessory(_ next: Accessory) {
+        // Typing goes on: room held back from a long text is given with the edit.
+        addressField.takeHeldRoomAfterEdit()
         guard next != accessory else { return }
-        let stopsDictating = accessory == .dictating && textField.isFirstResponder && window != nil
         accessory = next
-        accessoryToken += 1
-        optionsView.isUserInteractionEnabled = true
-        if stopsDictating { fadeMicrophoneToRest() }
+        // Seen, and not only in use: as the field closes they change on the way out too.
+        let animated = textField.alpha > 0 && window != nil
+        let options = fieldOptions
+        let leaves = options.shown
+        var shown: [FieldOptions.Option] = []
         switch next {
-        case .none where stopsDictating:
-            // The microphone is seen to stop before the clear button takes its place.
-            optionsView.isUserInteractionEnabled = false
-            DispatchQueue.main.asyncAfter(deadline: .now() + Motion.crossfadeDuration) { [weak self, accessoryToken] in
-                guard let self, self.accessoryToken == accessoryToken, textField.rightView === optionsView else { return }
-                Motion.crossfade(textField, changes: { self.showClearButton() })
-            }
-        case .none:
-            showClearButton()
+        case .none: break
+        case .clear: shown = [.clear]
         case .copy:
             copyToken += 1
-            setCopyGlyph(copied: false)
-            show(rightView: copyButton)
+            setCopyGlyph(copied: false, animated: false)
+            shown = [.copy]
         case .options(let mic, let browse, let armed):
-            setGlyph(micButton, "mic", tint: Palette.textSecondary)
-            micButton.accessibilityLabel = String(localized: "Dictate")
-            LargeContent.set(micButton, title: micButton.accessibilityLabel, image: micButton.configuration?.image)
-            setGlyph(browseButton, "binoculars", tint: armed ? Palette.accentOnGlass : Palette.textSecondary)
-            browseButton.accessibilityValue = armed ? String(localized: "On") : nil
-            layOutOptions([mic ? micButton : nil, browse ? browseButton : nil].compactMap { $0 })
-            if armedBacking.superview == nil { browseButton.insertSubview(armedBacking, at: 0) }
-            armedBacking.center = CGPoint(x: Metrics.tapTarget / 2, y: Metrics.tapTarget / 2)
-            armedBacking.isHidden = !armed
-            show(rightView: optionsView)
-        case .dictating:
-            setGlyph(micButton, "mic.fill", tint: Palette.accentOnGlass)
-            micButton.accessibilityLabel = String(localized: "Stop Dictation")
-            LargeContent.set(micButton, title: micButton.accessibilityLabel, image: micButton.configuration?.image)
-            layOutOptions([micButton])
-            show(rightView: optionsView)
+            if browse { shown.append(.browse) }
+            if let mic {
+                shown.append(.mic)
+                let listens = mic == .listening
+                options.mic.setFace(.init(symbol: "mic", isOn: listens), animated: animated)
+                relabel(options.mic, listens ? String(localized: "Stop Dictation") : String(localized: "Dictate"))
+            }
+            if browse {
+                options.browse.setFace(.init(symbol: "binoculars", isOn: armed), animated: animated)
+                options.browse.accessibilityValue = armed ? String(localized: "On") : nil
+            }
         }
+        // An option that is on is seen to turn off before Clear takes its place; its own fade out
+        // ends with the circle.
+        var stops: TimeInterval = 0
+        for option in [FieldOptions.Option.mic, .browse] {
+            guard !shown.contains(option), let button = options.madeButton(option), button.face.isOn else { continue }
+            button.setFace(.init(symbol: button.face.symbol), animated: animated)
+            if animated { stops = Motion.prefersCrossfade ? Motion.crossfadeDuration : Motion.optionTurn.duration - Motion.stepFadeOut }
+        }
+        if !shown.contains(.mic), let mic = options.madeButton(.mic) { relabel(mic, String(localized: "Dictate")) }
+        if !shown.contains(.browse) { options.madeButton(.browse)?.accessibilityValue = nil }
+        options.show(shown, animated: animated, after: stops)
+        addressField.setTrailingRoom(
+            options.room, after: animated && leaves.contains { !shown.contains($0) } ? stops + Motion.stepFadeOut : 0
+        )
         // The placeholder says what Return will do.
         let armed = if case .options(_, _, true) = next { true } else { false }
-        let placeholder = armed ? String(localized: "Ask Browse for Me") : "Search or enter address"
+        let placeholder = armed ? PillWords.askBrowseForMe : PillWords.placeholder
         if textField.placeholder != placeholder {
+            if animated, (textField.text ?? "").isEmpty { turnPlaceholder(textField.placeholder) }
             textField.attributedPlaceholder = NSAttributedString(
                 string: placeholder, attributes: [.foregroundColor: Palette.placeholderInk]
             )
         }
     }
 
-    private func showClearButton() {
-        textField.rightView = nil
-        textField.rightViewMode = .never
-        textField.clearButtonMode = .whileEditing
+    /// The placeholder's words change while the circle grows: the old ones fade out, then the new
+    /// ones in, never over each other. The words' own label, not the field: a fade of the field
+    /// would show the options twice.
+    private func turnPlaceholder(_ old: String?) {
+        guard let words = textField.subviews.lazy.compactMap({ $0 as? UILabel }).first(where: { $0.text == old }) else { return }
+        if let leaving = words.snapshotView(afterScreenUpdates: false) {
+            leaving.frame = words.frame
+            leaving.alpha = CGFloat(words.layer.presentation()?.opacity ?? 1)
+            leaving.isUserInteractionEnabled = false
+            textField.insertSubview(leaving, belowSubview: words)
+            UIView.animate(withDuration: Motion.stepFadeOut, delay: 0, options: .curveLinear) {
+                leaving.alpha = 0
+            } completion: { _ in leaving.removeFromSuperview() }
+        }
+        let arrive = CABasicAnimation(keyPath: "opacity")
+        arrive.fromValue = 0
+        arrive.toValue = 1
+        arrive.duration = Motion.suggestionFade
+        arrive.beginTime = words.layer.convertTime(CACurrentMediaTime(), from: nil) + Motion.stepFadeOut
+        arrive.fillMode = .backwards
+        words.layer.add(arrive, forKey: "placeholder")
     }
 
-    /// The filled microphone fades to its resting look.
-    private func fadeMicrophoneToRest() {
-        Motion.crossfade(micButton, changes: {
-            self.setGlyph(self.micButton, "mic", tint: Palette.textSecondary)
-            self.micButton.updateConfiguration()
-        })
-    }
-
-    /// The listening microphone swells once: it still listens. Reduce Motion: it dims and comes back.
+    /// The listening microphone swells once: it still listens.
     func nudgeMicrophone() {
-        guard accessory == .dictating else { return }
-        let reduced = Motion.prefersCrossfade
-        let button = micButton
-        UIView.animateKeyframes(
-            withDuration: Motion.micNudgeDuration, delay: 0, options: [.allowUserInteraction, .calculationModeCubic]
-        ) {
-            UIView.addKeyframe(withRelativeStartTime: 0, relativeDuration: 0.4) {
-                if reduced { button.alpha = 0.35 } else { button.transform = CGAffineTransform(scaleX: 1.45, y: 1.45) }
-            }
-            UIView.addKeyframe(withRelativeStartTime: 0.4, relativeDuration: 0.6) {
-                button.alpha = 1
-                button.transform = .identity
-            }
-        }
+        guard case .options(.listening?, _, _) = accessory else { return }
+        fieldOptions.mic.nudge()
     }
 
-    private func show(rightView view: UIView) {
-        if textField.rightView !== view { textField.rightView = view }
-        textField.rightViewMode = .always
-        textField.clearButtonMode = .never
-    }
-
-    private func layOutOptions(_ buttons: [UIButton]) {
-        let size = Metrics.tapTarget
-        for view in optionsView.subviews where !buttons.contains(where: { $0 === view }) { view.removeFromSuperview() }
-        for (index, button) in buttons.enumerated() {
-            button.frame = CGRect(x: CGFloat(index) * size, y: 0, width: size, height: size)
-            if button.superview !== optionsView { optionsView.addSubview(button) }
-        }
-        let frame = CGRect(x: 0, y: 0, width: CGFloat(buttons.count) * size, height: size)
-        if optionsView.frame != frame {
-            optionsView.frame = frame
-            // A right view that changed size is measured again.
-            if textField.rightView === optionsView { textField.rightView = nil }
-        }
-    }
-
-    private func makeOption(symbol: String, identifier: String, label: String, action: @escaping () -> Void) -> UIButton {
-        var configuration = UIButton.Configuration.plain()
-        configuration.image = UIImage(systemName: symbol)
-        configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .body)
-        configuration.baseForegroundColor = Palette.textSecondary
-        configuration.contentInsets = .zero
-        let button = UIButton(configuration: configuration)
-        button.accessibilityLabel = label
-        button.accessibilityIdentifier = identifier
-        button.maximumContentSizeCategory = .extraExtraExtraLarge
-        LargeContent.show(button, title: label, image: configuration.image)
-        button.addAction(UIAction { _ in action() }, for: .touchUpInside)
-        return button
-    }
-
-    private func setGlyph(_ button: UIButton, _ symbol: String, tint: UIColor) {
-        button.configuration?.image = UIImage(systemName: symbol)
-        button.configuration?.baseForegroundColor = tint
+    /// Clear, as the system's own clear button: the delegate is asked, and the field says it changed.
+    private func clearTapped() {
+        guard textField.delegate?.textFieldShouldClear?(textField) ?? true else { return }
+        textField.unmarkText()
+        guard let all = textField.textRange(from: textField.beginningOfDocument, to: textField.endOfDocument) else { return }
+        // As an edit, so undo brings the text back; the field may or may not tell of it itself.
+        var told = false
+        let listener = UIAction { _ in told = true }
+        textField.addAction(listener, for: .editingChanged)
+        textField.replace(all, withText: "")
+        textField.removeAction(listener, for: .editingChanged)
+        if !told { textField.sendActions(for: .editingChanged) }
     }
 
     private func copyTapped() {
         onCopy()
         copyToken += 1
         let token = copyToken
-        setCopyGlyph(copied: true)
+        setCopyGlyph(copied: true, animated: true)
         UIAccessibility.post(notification: .announcement, argument: String(localized: "Copied"))
         DispatchQueue.main.asyncAfter(deadline: .now() + FixedChoices.copiedConfirmation) { [weak self] in
             guard let self, self.copyToken == token else { return }
-            self.setCopyGlyph(copied: false)
+            self.setCopyGlyph(copied: false, animated: true)
         }
     }
 
     /// The copy glyph, or a check mark for a moment after a copy: same size, so nothing moves.
-    private func setCopyGlyph(copied: Bool) {
-        copyButton.configuration?.image = UIImage(systemName: copied ? "checkmark" : "link")
-        copyButton.accessibilityLabel = copied ? String(localized: "Copied") : String(localized: "Copy Link")
-        LargeContent.set(copyButton, title: copyButton.accessibilityLabel, image: copyButton.configuration?.image)
+    private func setCopyGlyph(copied: Bool, animated: Bool) {
+        fieldOptions.copyLink.setFace(.init(symbol: copied ? "checkmark" : "link", isAccent: true), animated: animated)
+        relabel(fieldOptions.copyLink, copied ? String(localized: "Copied") : String(localized: "Copy Link"))
     }
 
     /// Hides the field's caret while the sheet grows (`true`), and shows it once it is at rest
@@ -3041,8 +3254,8 @@ final class AddressPill: UIView {
         return textField.becomeFirstResponder()
     }
 
-    /// Collapsed, only the tap begins: no hold, no swipe (the context menu's and any later
-    /// gesture's recognizers are turned away here, in one place).
+    /// Collapsed, only the tap and the bar's swipe begin, of which `TabSwipe` lets the push alone through: no
+    /// hold (the context menu's and any later gesture's recognizers are turned away here, in one place).
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         // A tap or hold on Reload is the glyph's own (its action, its menu), never the pill's
         // search or page sheet. A swipe that starts there is still the bar's.
@@ -3061,12 +3274,16 @@ final class AddressPill: UIView {
             }
         }
         guard isCompact, !isEditing else { return super.gestureRecognizerShouldBegin(gestureRecognizer) }
-        return gestureRecognizer is UITapGestureRecognizer && gestureRecognizer.view === self
+        return gestureRecognizer.view === self && (gestureRecognizer is UITapGestureRecognizer || gestureRecognizer.name == TabSwipe.panName)
     }
 
-    @objc private func tapped() {
+    @objc private func tapped(_ tap: UITapGestureRecognizer) {
         guard !isEditing else { return }
+        let drawn = drawnBounds
+        if drawn.width > 0 { touched = min(max((tap.location(in: self).x - drawn.minX) / drawn.width, 0), 1) }
         onTap()
+        // A tap that only brought the bar back opened no field.
+        touched = nil
     }
 
     @objc private func pressed(_ press: UILongPressGestureRecognizer) {
@@ -3088,6 +3305,13 @@ final class HostLabel: UILabel {
     /// Called when what the label draws changes (its text, font or host): the pill's small-pill
     /// drawing follows it (`AddressPill.hostDrawingChanged`).
     var onDrawingChange: (() -> Void)?
+    /// Called at each layout of the label (a new text, host or width all ask for one), and when it moves.
+    var onLayout: (() -> Void)?
+
+    override var center: CGPoint {
+        didSet { if center != oldValue { onLayout?() } }
+    }
+
     /// Called when a trait changed the line's pixels: a label never shown itself (the small
     /// pill's shared line, copied into `HostReveal`) has its copy made again through it.
     var onTraitRedraw: (() -> Void)?
@@ -3114,6 +3338,7 @@ final class HostLabel: UILabel {
         let traits: [UITrait] = [
             UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self, UITraitLegibilityWeight.self,
             UITraitPreferredContentSizeCategory.self, UITraitDisplayScale.self, UITraitDisplayGamut.self, UITraitUserInterfaceLevel.self,
+            PrivateLook.self,
         ]
         registerForTraitChanges(traits) { (label: HostLabel, _) in
             label.syncDisplayScale(forceRedraw: true)
@@ -3515,6 +3740,7 @@ final class HostLabel: UILabel {
             laidOutSize = bounds.size
             if hostLength != nil { setNeedsDisplay() }
         }
+        onLayout?()
     }
 
     #if DEBUG
@@ -3890,6 +4116,8 @@ private final class AddressField: UITextField, InlineCompletionField {
         didSet { applyCaret() }
     }
     private var completion: String?
+    /// The drawn completion's identifier in an isolated test run.
+    static let completionIdentifier = "addressCompletion"
     /// Where the completion is drawn, over the glass the field sits in (the pill); the field
     /// itself without one.
     weak var completionHost: UIView?
@@ -3905,7 +4133,11 @@ private final class AddressField: UITextField, InlineCompletionField {
     }
     private lazy var completionLabel: UILabel = {
         let label = UILabel()
-        label.isAccessibilityElement = false
+        // VoiceOver hears a new completion announced whole (`InlineCompletionController`), never
+        // this fragment. An isolated test run sees it as drawn, so a UI test waits for it instead
+        // of guessing when the keystroke's rows arrive (InlineCompletionTests).
+        label.isAccessibilityElement = TestIsolation.isActive
+        if TestIsolation.isActive { label.accessibilityIdentifier = Self.completionIdentifier }
         // Cut short with an ellipsis, never silently: an address cut off looks finished.
         label.lineBreakMode = .byTruncatingTail
         label.isUserInteractionEnabled = false
@@ -3975,6 +4207,69 @@ private final class AddressField: UITextField, InlineCompletionField {
         super.pasteAndSearch(sender)
     }
 
+    // MARK: The trailing options
+
+    /// What the options take of the field's width (`FieldOptions.room`).
+    private var trailingRoom: CGFloat = 0
+    /// Room for the text that waits: a text longer than the field stands scrolled to its caret,
+    /// and more room would move it all in one frame.
+    private var heldRoom: CGFloat?
+    private var heldText: String?
+    /// Until then a button that leaves is still seen in the held room.
+    private var heldUntil: CFTimeInterval = 0
+    private var heldWidth: CGFloat = 0
+
+    /// `leaving`: how long what gives its room away still shows there.
+    func setTrailingRoom(_ room: CGFloat, after leaving: TimeInterval) {
+        heldRoom = nil
+        guard room != trailingRoom else { return }
+        guard room < trailingRoom, isFirstResponder, !(text ?? "").isEmpty else {
+            trailingRoom = room
+            return setNeedsLayout()
+        }
+        heldRoom = room
+        heldText = text
+        heldUntil = CACurrentMediaTime() + leaving
+        heldWidth = bounds.width
+        guard leaving > 0 else { return takeRoomUnlessScrolled() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + leaving) { [weak self] in self?.takeRoomUnlessScrolled() }
+    }
+
+    private func takeRoomUnlessScrolled() {
+        guard attributedText?.size().width ?? 0 <= textRect(forBounds: bounds).width else { return }
+        takeHeldRoom()
+    }
+
+    /// The text changed: what was held back shows with it.
+    func takeHeldRoomAfterEdit() {
+        if text != heldText { takeHeldRoom() }
+    }
+
+    func takeHeldRoom() {
+        guard let heldRoom, CACurrentMediaTime() >= heldUntil else { return }
+        self.heldRoom = nil
+        trailingRoom = heldRoom
+        setNeedsLayout()
+    }
+
+    override func rightViewRect(forBounds bounds: CGRect) -> CGRect {
+        let size = FieldOptions.size
+        let isRTL = effectiveUserInterfaceLayoutDirection == .rightToLeft
+        return CGRect(x: isRTL ? bounds.minX : bounds.maxX - size.width, y: bounds.midY - size.height / 2, width: size.width, height: size.height)
+    }
+
+    /// The system's own rect up to the options that show, not up to the whole trailing view: its
+    /// leading edge keeps clear of the private tab's hand.
+    private func besideOptions(_ own: CGRect, _ bounds: CGRect) -> CGRect {
+        let isRTL = effectiveUserInterfaceLayoutDirection == .rightToLeft
+        let minX = isRTL ? bounds.minX + trailingRoom : own.minX
+        let maxX = isRTL ? own.maxX : bounds.maxX - trailingRoom
+        return CGRect(x: minX, y: own.minY, width: max(0, maxX - minX), height: own.height)
+    }
+
+    override func textRect(forBounds bounds: CGRect) -> CGRect { besideOptions(super.textRect(forBounds: bounds), bounds) }
+    override func editingRect(forBounds bounds: CGRect) -> CGRect { besideOptions(super.editingRect(forBounds: bounds), bounds) }
+
     // MARK: InlineCompletionField
 
     var hasMarkedText: Bool { markedTextRange != nil }
@@ -4016,9 +4311,14 @@ private final class AddressField: UITextField, InlineCompletionField {
     /// reads as selected, as a completion does in Safari.
     private func applyCaret() {
         let hidden = holdsCaret || completion != nil
-        if hidden, tintColor != .clear { tintColor = .clear }
-        if !hidden, tintColor == .clear { tintColor = nil }
+        guard hidden != isCaretHidden else { return }
+        isCaretHidden = hidden
+        tintColor = hidden ? .clear : nil
     }
+
+    /// Kept, not read from `tintColor`: under Increase Contrast that gives back an adjusted copy, never
+    /// equal to `.clear`, so the caret stayed hidden and a selection was drawn in black.
+    private var isCaretHidden = false
 
     private struct LayoutLog: Equatable {
         let bounds: CGRect
@@ -4056,6 +4356,8 @@ private final class AddressField: UITextField, InlineCompletionField {
     }
 
     override func layoutSubviews() {
+        // Another width lays the text out again anyway.
+        if heldRoom != nil, bounds.width != heldWidth { takeHeldRoom() }
         super.layoutSubviews()
         if isFirstResponder { logLayoutIfChanged() }
         guard completion != nil else { return }
@@ -4170,7 +4472,9 @@ private final class AddressField: UITextField, InlineCompletionField {
         while index < queue.count, editor == nil || fragment == nil {
             let (view, depth) = queue[index]
             index += 1
-            let name = String(describing: type(of: view))
+            // Not `String(describing:)`: it looks for protocols first, 1.2 ms of the main thread a search
+            // (docs/perf-log.md, "Speed pass, part two"), and the field takes the focus in every launch.
+            let name = NSStringFromClass(type(of: view))
             if editor == nil, name.contains("FieldEditor") {
                 editor = (view, name)
             }

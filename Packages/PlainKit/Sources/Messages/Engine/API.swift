@@ -10,6 +10,9 @@ enum APIError: Error, Sendable {
     /// server refusal and never treated as `session_invalid` by session-end or revocation logic.
     case noLocalToken
     case http(status: Int, code: String, body: Data, retryAfter: TimeInterval?)
+    /// The server answered, and this device's store did not take what it said (a full disk). To a
+    /// caller it is a fetch that failed: it waits or tries again, and nothing is final.
+    case notStored
 
     var code: String? { if case .http(_, let code, _, _) = self { code } else { nil } }
     var status: Int? { if case .http(let status, _, _, _) = self { status } else { nil } }
@@ -25,15 +28,20 @@ enum APIError: Error, Sendable {
         switch self {
         case .transport: true
         case .noLocalToken: false
+        case .notStored: true
         case .http(let status, _, _, _): status >= 500
         }
     }
+
+    /// Says nothing about the thing asked for: whatever needs it waits and asks again.
+    var mustWait: Bool { isUnknownOutcome || status == 401 || status == 429 }
 
     /// What the UI is told.
     var public_: MessagesError {
         switch self {
         case .transport: return .offline
         case .noLocalToken: return .notSignedIn
+        case .notStored: return .server(code: "internal")
         case .http(let status, let code, _, let retryAfter):
             switch code {
             case "session_invalid": return .notSignedIn

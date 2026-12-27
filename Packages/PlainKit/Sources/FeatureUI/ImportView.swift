@@ -110,7 +110,7 @@ public struct ImportView: View {
         // The whole list, cards and all, fades between steps; the paper under it and the header
         // stay (`paperSheet` and `sheetTitle` come after), so no empty card shows in the swap.
         .opacity(rowsOpacity)
-        .paperSheet()
+        .paperList()
         .animation(change, value: model.showsProgress)
         .onChange(of: model.phase) { _, phase in follow(phase: phase, failure: model.failure) }
         .onChange(of: model.failure) { _, failure in follow(phase: model.phase, failure: failure) }

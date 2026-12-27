@@ -2240,10 +2240,7 @@ public final class WebViewPool {
         // A window a script opened is its opener's to write into, with or without an address: the
         // page may never come, and what is written must show.
         if !byLinkTap {
-            slot.ground?.watchForWriting { [weak webView] in
-                guard let webView else { return false }
-                return await Self.isWrittenInto(webView)
-            }
+            slot.ground?.watchForWriting { [weak webView] in await Self.isWrittenInto { webView } }
         }
         slot.popups.openedByItself = gate.byItself || (self.slot(for: opener)?.popups.openedByItself ?? false)
         slot.lastUse = tick()
@@ -2539,8 +2536,8 @@ extension WebViewPool {
         func showGround() {
             guard let tab else { return }
             ground = PageGround(over: webView, isPrivate: tab.isPrivate, paints: { [weak tab] in
-                guard let tab, let pool = tab.pool else { return }
-                _ = await pool.firstPaint(in: tab, contentfulOnly: true, limitMs: EngineChoices.pageGroundPaintLimitMs)
+                guard let tab, let pool = tab.pool else { return false }
+                return await pool.firstPaint(in: tab, contentfulOnly: true, limitMs: EngineChoices.pageGroundPaintLimitMs)
             }, givesEdgesBack: { [weak self] in
                 guard let self else { return }
                 webView.underPageBackgroundColor = convertedOverscroll

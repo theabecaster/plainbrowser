@@ -65,6 +65,43 @@ struct PageGroundTests {
         #expect(try await harness.evaluate("document.body.innerText", in: child) as? String == "Written")
     }
 
+    /// The page's tree says nothing of a shadow root, and a title alone is nothing to see.
+    @Test func onlyWhatCanBeSeenCountsAsWritten() async throws {
+        let harness = try await Harness()
+        defer { harness.cleanUp() }
+        let tab = harness.pool.makeTab(isPrivate: true)
+        harness.pool.attach(tab, to: harness.container)
+        try await harness.load("/a", in: tab)
+        _ = try await harness.evaluate("window.child = window.open(''); window.child.document.title = 'T'; 0", in: tab)
+        let child = try #require(harness.host.opened.last?.child)
+        harness.pool.attach(child, to: harness.container)
+        try await Task.sleep(for: .seconds(1))
+        #expect(harness.pool.slot(for: child)?.ground != nil)
+        _ = try await harness.evaluate("""
+            window.child.document.body.attachShadow({ mode: 'closed' }).innerHTML = '<h1>Shadow</h1>'; 0
+            """, in: tab)
+        try await waitUntil("the ground is gone") { harness.pool.slot(for: child)?.ground == nil }
+    }
+
+    /// The wait for an opener to write ends with its window, and does not hold the web view.
+    @Test func aClosedWindowIsLetGo() async throws {
+        let harness = try await Harness()
+        defer { harness.cleanUp() }
+        let tab = harness.pool.makeTab(isPrivate: true)
+        harness.pool.attach(tab, to: harness.container)
+        try await harness.load("/a", in: tab)
+        _ = try await harness.evaluate("window.child = window.open(''); 0", in: tab)
+        weak var ground: PageGround?
+        do {
+            let child = try #require(harness.host.opened.last?.child)
+            ground = harness.pool.slot(for: child)?.ground
+            #expect(ground != nil)
+            try await Task.sleep(for: .milliseconds(500))
+            harness.pool.close(child)
+        }
+        try await waitUntil("the ground is let go") { ground == nil }
+    }
+
     private static func rgb(_ color: UIColor?) -> [Int] {
         var red = CGFloat(0), green = CGFloat(0), blue = CGFloat(0), alpha = CGFloat(0)
         color?.getRed(&red, green: &green, blue: &blue, alpha: &alpha)

@@ -22305,8 +22305,10 @@ moment, between Plain's paper and the page, and in a dark Plain too.
 - **Once per web view.** A later page replaces a page, and WebKit keeps that one up by itself.
 - **A window a script opens** (`window.open`) has it too, or a slow sign-in window was white for its whole
   wait. Its opener can also write into the empty document itself, and then no page comes: that document
-  is asked, once, to say when anything is in it (`isWrittenInto`), and the ground goes then. Only these
-  windows are asked. One that can't answer for 2 s shows whatever it has; one left empty stays paper.
+  is asked, once, to say when there is something to see in it (`isWrittenInto`: an observer in a script
+  world of Plain's, no timer), and the ground goes then. Only these windows are asked. An ask that fails
+  is made again, 20 times at most, then the window shows whatever it has. A page too busy to answer keeps
+  the ground: its window shares its process and could draw nothing either. One left empty stays paper.
 - **At most 5 s in the one case that is asked about** (`EngineChoices.pageGroundPaintLimitMs`): past it the
   page shows whatever it has, white perhaps. A page that draws nothing WebKit counts as content must not
   stay hidden.

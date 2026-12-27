@@ -28,17 +28,19 @@ final class PageGround {
     private var endWait: Task<Void, Never>?
     /// Asks the empty document of a window a script opened whether its opener has written into it.
     private var writeWatch: Task<Void, Never>?
-    private let paints: @MainActor () async -> Void
+    /// The wait for what one document said of its paint: another document's commit ends it.
+    private var paintWait: Task<Void, Never>?
+    private let paints: @MainActor () async -> Bool
     private let givesEdgesBack: @MainActor () -> Void
     private let lifted: @MainActor () -> Void
 
     /// - Parameters:
-    ///   - paints: returns once the committed page has painted, or after a while. Asked for only when
+    ///   - paints: true once the committed page has painted, false when it can't say. Asked only when
     ///     the empty document was never drawn, so nothing tells its root view from the page's.
     ///   - givesEdgesBack: the area past the page's edges is the page's own again.
     ///   - lifted: the ground is gone.
     init(
-        over webView: WKWebView, isPrivate: Bool, paints: @escaping @MainActor () async -> Void,
+        over webView: WKWebView, isPrivate: Bool, paints: @escaping @MainActor () async -> Bool,
         givesEdgesBack: @escaping @MainActor () -> Void, lifted: @escaping @MainActor () -> Void
     ) {
         self.webView = webView
@@ -58,6 +60,13 @@ final class PageGround {
         webView.underPageBackgroundColor = isPrivate ? Palette.coal : Palette.background.resolvedColor(with: webView.traitCollection)
     }
 
+    deinit {
+        // The tab closed under it.
+        writeWatch?.cancel()
+        paintWait?.cancel()
+        endWait?.cancel()
+    }
+
     /// A window a script opened: its opener can write into the empty document itself, and then no
     /// page comes to take the ground away. `written` returns true once something is in it, false when
     /// the document could not be asked.
@@ -74,7 +83,7 @@ final class PageGround {
             guard let self else { return }
             hasPainted = true
             givesEdgesBack()
-            lift(after: EngineChoices.pageGroundPaintWait)
+            paintWait = lift(after: EngineChoices.pageGroundPaintWait)
         }
     }
 
@@ -84,6 +93,13 @@ final class PageGround {
         if isBlank, writeWatch != nil { return }
         writeWatch?.cancel()
         writeWatch = nil
+        // What the document before it said of its paint is not this one's.
+        if let paintWait {
+            paintWait.cancel()
+            self.paintWait = nil
+            hasPainted = false
+            emptyRoot = documentRoot
+        }
         guard !hasCommitted, let webView else { return }
         hasCommitted = true
         // Now, under the cover, not with it: WebKit applies this color a turn later, and the page's
@@ -117,11 +133,15 @@ final class PageGround {
         guard let emptyRoot else {
             // The first drawing of all came after the commit: it can still be the empty document's.
             self.emptyRoot = root
-            Task { [weak self, paints] in
-                await paints()
-                guard let self else { return }
+            paintWait = Task { [weak self, paints] in
+                let limit = ContinuousClock.now + .milliseconds(EngineChoices.pageGroundPaintLimitMs)
+                // An early "no" is no answer (the page's address is still changing): ask again.
+                while await !paints(), !Task.isCancelled, ContinuousClock.now < limit {
+                    try? await Task.sleep(for: EngineChoices.pageGroundWriteAskWait)
+                }
+                guard !Task.isCancelled, let self else { return }
                 hasPainted = true
-                lift(after: EngineChoices.pageGroundPaintWait)
+                paintWait = lift(after: EngineChoices.pageGroundPaintWait)
             }
             return
         }
@@ -142,6 +162,7 @@ final class PageGround {
         watch = nil
         endWait?.cancel()
         writeWatch?.cancel()
+        paintWait?.cancel()
         emptyRoot = nil
         cover.removeFromSuperview()
         lifted()

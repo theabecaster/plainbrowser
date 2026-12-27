@@ -70,8 +70,8 @@ public nonisolated enum PaperTexture {
 
     /// The tile, opaque RGB (no alpha), `side` × `side` pixels. About 1.5 ms optimized;
     /// call it off the main thread.
-    public static func makeImage(_ sheet: Sheet) -> CGImage? {
-        let bytes = pixels(sheet)
+    public static func makeImage(_ sheet: Sheet, dyed base: (r: Double, g: Double, b: Double)? = nil) -> CGImage? {
+        let bytes = pixels(sheet, dyed: base)
         guard let provider = CGDataProvider(data: Data(bytes) as CFData) else { return nil }
         return CGImage(
             width: side, height: side, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: side * 4,
@@ -81,9 +81,11 @@ public nonisolated enum PaperTexture {
         )
     }
 
-    /// The tile's pixels, RGBX, row by row.
-    public static func pixels(_ sheet: Sheet) -> [UInt8] {
-        let recipe = Recipe.of(sheet)
+    /// The tile's pixels, RGBX, row by row. `dyed`: the same paper on another colour (8-bit levels),
+    /// for the lost page's cut paper.
+    public static func pixels(_ sheet: Sheet, dyed base: (r: Double, g: Double, b: Double)? = nil) -> [UInt8] {
+        var recipe = Recipe.of(sheet)
+        if let base { recipe.base = base }
         // Coal shares night's seed: the same sheet of paper, dyed black.
         var random = SplitMix(seed: sheet == .day ? 0x5041_5045_5201 : 0x4E49_4748_5401)
         let n = side

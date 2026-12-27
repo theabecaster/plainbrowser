@@ -175,9 +175,6 @@ final class PageGroundTests: XCTestCase {
 
     /// A window a page opened to write into has no page on its way: what is written shows.
     func testAWindowItsOpenerWritesInto() throws {
-        // On iPad the switch to the desktop site reloads the written window, and what was written is
-        // lost (seen in a recording, with and without the ground).
-        try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "a written window is reloaded empty on iPad")
         let app = try launch(private: true)
         submit("/held-link", in: app)
         app.waitForPage("Held Link")

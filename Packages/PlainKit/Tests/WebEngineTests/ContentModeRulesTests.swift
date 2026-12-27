@@ -50,6 +50,7 @@ import Testing
         #expect(kept { $0.isWebPage = false } == .keep(.notWebPage))
         #expect(kept { $0.isPDF = true } == .keep(.pdf))
         #expect(kept { $0.isFormResult = true } == .keep(.formResult))
+        #expect(kept { $0.isWritten = true } == .keep(.written))
         #expect(kept { $0.isLoading = true } == .keep(.loading))
         #expect(kept { $0.isPlayingMedia = true } == .keep(.media))
         #expect(kept { $0.isInPictureInPicture = true } == .keep(.pictureInPicture))

@@ -4357,6 +4357,12 @@ Research and sources: `docs/research/content-mode.md`.
   any of its frames: each frame reports its first `input` event once (added to the iframe-press
   script, so no new script), which covers what the probe can't read (cross-origin frames, closed
   shadow roots, an editable area left after typing).
+  Also not on a document another page's script wrote (`window.open('').document.write(...)`,
+  2026-12-27): on an iPad the window opened in the mobile mode, was reloaded for the desktop one, and
+  its text was gone. WebKit gives such a document its writer's address, so it looked like a web page;
+  what tells it is that the window's history does not hold that address (nothing, or the page before).
+  Two rare ones are not told: a window whose page had its writer's own address, and one that calls
+  `replaceState` or `pushState` after it was written.
   A loading page is checked again when its load ends. A kept page switches on its next
   navigation. No prompt: the owner asked for no surprises, and a question at every fold is one.
 - **The switch is a reload in place under the page's picture.** The pool (which owns the web

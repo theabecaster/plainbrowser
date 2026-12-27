@@ -132,14 +132,15 @@ final class IconCaptureTests: XCTestCase {
 
     /// Finds Plain on the Home Screen's pages and keeps the icon and the whole page.
     private func homeIcon(_ choice: String, tag: String) {
-        let icon = springboard.icons["Plain"]
         var swipes = 0
-        while !(icon.exists && icon.isHittable) && swipes < 4 {
+        var found = iconOnThisPage()
+        while found == nil && swipes < 4 {
             springboard.swipeLeft()
             pause(0.8)
             swipes += 1
+            found = iconOnThisPage()
         }
-        guard icon.exists, icon.isHittable else {
+        guard let icon = found else {
             XCTFail("Plain is not on the Home Screen")
             return
         }
@@ -147,6 +148,16 @@ final class IconCaptureTests: XCTestCase {
         shot("\(choice)-\(tag)-2-home", springboard.screenshot())
         shot("\(choice)-\(tag)-2-home-icon", icon.screenshot())
         for _ in 0..<swipes { springboard.swipeRight() }
+    }
+
+    /// Plain's icon on the Home Screen page that shows. An iPad's Dock has a second one, among the apps
+    /// used last: with two of a name, XCUITest calls neither hittable.
+    private func iconOnThisPage() -> XCUIElement? {
+        let dock = springboard.otherElements["Multitasking Dock"].firstMatch
+        let dockFrame = dock.exists ? dock.frame : .null
+        return springboard.icons.matching(identifier: "Plain").allElementsBoundByIndex.first {
+            $0.isHittable && !dockFrame.intersects($0.frame)
+        }
     }
 
     private func shot(_ name: String, _ screenshot: XCUIScreenshot) {

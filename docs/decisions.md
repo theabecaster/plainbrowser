@@ -21151,7 +21151,8 @@ came out." Supersedes "Private folds"; there is no switch between the two.
   question (`unlocksFirst`): where private is locked the system asks over the regular screen, and only a yes, with
   the window active again, opens private and does what was asked. Private stays locked until that moment, so
   nothing private is made or drawn before it, and a yes that comes too late opens nothing. The waiting is the
-  lock's (`PrivateLock.unlock(ifStill:)`), not each door's. New Private Tab from outside the app keeps the locked
+  lock's (`PrivateLock.unlock(ifStill:)`), not each door's. A lock that sound had held open is tried again at
+  the same question. The film of it (`testCaptureTheAskThenTheInk`) answers the system's own prompt in the simulator. New Private Tab from outside the app keeps the locked
   screen: there is no screen the person was on.
 - **Privacy** is as it was under "Private folds": where leaving locks private, no picture of it is made
   part of the ink, and only bare ink drains.

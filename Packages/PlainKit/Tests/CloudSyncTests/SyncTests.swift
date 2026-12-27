@@ -416,6 +416,29 @@ import Testing
         #expect(clearedPages == [url("page").absoluteString])
     }
 
+    /// Back on an earlier account: a page visited under it reaches it when deleted, also when its
+    /// record is past the sync window; one visited under another account, or signed out, stays.
+    @Test func deletesAfterAReturnGoToTheAccountThePageWasVisitedUnder() async throws {
+        let a = try FakeDevice("A", server: server)
+        let old = Date().addingTimeInterval(-40 * 86_400)
+        func visit(_ path: String) async throws {
+            try await a.database.apply([.visit(HistoryVisit(url: url(path), title: path, visitedAt: old))])
+        }
+        try await visit("before")
+        await a.start(account: "first")
+        try await visit("first")
+        await a.coordinator.stop()
+        try await visit("signed-out")
+        await a.start(account: "second")
+        try await visit("second")
+        await a.coordinator.stop()
+        await a.start(account: "first")
+        for path in ["before", "first", "signed-out", "second"] { try await a.database.deleteHistory(for: url(path)) }
+        await a.send(to: server)
+        #expect(Set(clearedPages) == [url("before").absoluteString, url("first").absoluteString])
+        #expect(try await a.database.recentVisits(limit: 10).isEmpty)
+    }
+
     /// Deleting other kept things sends nothing to an account that never held them.
     @Test func deletingOtherKeptThingsSendsNothing() async throws {
         let a = try FakeDevice("A", server: server)

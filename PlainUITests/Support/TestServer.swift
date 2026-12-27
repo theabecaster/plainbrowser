@@ -447,7 +447,7 @@ final class TestServer: @unchecked Sendable {
         const exitAfter = Number(new URLSearchParams(location.search).get('exit') || 0);
         // `?slack=<pt>`: how far the page may move and still count as kept (a turn reflows it).
         const slack = Number(new URLSearchParams(location.search).get('slack') || 1);
-        let scrollAtEntry = 0, hiddenAt = 0, timeAtHide = 0;
+        let scrollAtEntry = 0;
         document.getElementById('fe').textContent = 'Element fullscreen ' + (document.fullscreenEnabled ? 'on' : 'off');
         // The simulator has no picture in picture (Safari's own `document.pictureInPictureEnabled` is false there).
         document.getElementById('pp').textContent = 'Picture in picture ' + (document.pictureInPictureEnabled ? 'on' : 'off');
@@ -456,7 +456,10 @@ final class TestServer: @unchecked Sendable {
           log('Native player');
           if (exitAfter) setTimeout(() => v.webkitExitFullscreen(), exitAfter * 1000);
         });
-        v.addEventListener('webkitendfullscreen', () => setTimeout(() => log('Left native player, ' + scrollNote()), 600));
+        // Not when it went on into picture in picture: that has its own words, which these came over.
+        v.addEventListener('webkitendfullscreen', () => setTimeout(() => {
+          if (v.webkitPresentationMode !== 'picture-in-picture') log('Left native player, ' + scrollNote());
+        }, 600));
         // The app turned while the player was up (the page under it turns with it).
         addEventListener('resize', () => {
           if (v.webkitDisplayingFullscreen && innerWidth > innerHeight) document.getElementById('fe').textContent += ', turned';
@@ -469,13 +472,12 @@ final class TestServer: @unchecked Sendable {
         });
         v.addEventListener('enterpictureinpicture', () => log('In picture in picture'));
         v.addEventListener('leavepictureinpicture', () => log('Left picture in picture'));
-        v.addEventListener('playing', () => { if (!v.webkitDisplayingFullscreen && state.textContent === 'Video') log('Playing inline'); });
-        document.addEventListener('visibilitychange', () => {
-          if (document.hidden) { hiddenAt = Date.now(); timeAtHide = v.currentTime; return; }
-          if (!hiddenAt || v.webkitPresentationMode !== 'picture-in-picture') return;
-          const away = (Date.now() - hiddenAt) / 1000, played = v.currentTime - timeAtHide;
-          log(played > away * 0.6 ? 'Kept playing in picture in picture' : 'Stalled in picture in picture ' + played.toFixed(1) + ' of ' + away.toFixed(1));
+        // Where the small window's video is. WebKit counts a page with one as visible, in another tab and with the
+        // app away, so nothing here says that the page was left: the test reads the clock before and after.
+        v.addEventListener('timeupdate', () => {
+          if (v.webkitPresentationMode === 'picture-in-picture') document.getElementById('pp').textContent = 'Picture in picture at ' + Math.floor(v.currentTime) + ' s';
         });
+        v.addEventListener('playing', () => { if (!v.webkitDisplayingFullscreen && state.textContent === 'Video') log('Playing inline'); });
         const fullscreen = () => {
           scrollAtEntry = scrollY;
           const player = document.getElementById('player');

@@ -22326,3 +22326,17 @@ moment, between Plain's paper and the page, and in a dark Plain too.
   transparent); a ground colored by a page of Plain's own (one more load per private tab); asking every
   first page by script (its answer came up to 20 ms before WebKit showed the drawing, so white
   showed for a frame).
+
+## A post over a chat ends at the closed Duo's column (owner's screen, 2026-12-27, viewer-beside-column)
+
+The viewer took the whole window, so on the closed Duo "Show Website" lay half under the clock and the
+ends of a post's lines under the side buttons. Post View in a tab ended at the column.
+
+- **Chosen: the page's own sides.** The viewer's frame over a chat takes its sides from the page area
+  (`postViewerFrame`, the same frame `DuoLayout` gives a tab's page), so there is one rule for both, on
+  either side and turned. Everywhere else that is the full width, as before.
+- **The chat's paper stays under the bar.** The column looks the same with and without a post. The zoom
+  grows the chat with the post, and a bubble ran into the column until the landing: while it runs, the
+  column shows a picture of the chat at rest.
+- **Rejected:** insets inside a viewer as wide as the window. Its picture would carry an empty strip into
+  the card on the way back.

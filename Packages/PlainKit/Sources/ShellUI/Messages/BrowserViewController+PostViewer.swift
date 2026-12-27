@@ -54,6 +54,8 @@ final class PostViewerShellState: Observable {
     var readyInterval: OSSignpostIntervalState?
     /// The closing zoom while a swipe down drives it.
     var closing: TabGalleryTransition?
+    /// The closed Duo's column as the chat at rest shows it, over the chat while a zoom runs.
+    var columnPicture: UIView?
     /// Side-pane ticket captured when the current viewer finished opening (after any room change),
     /// so a pop-up replay from an earlier warm lifecycle cannot predate a newer automatic close.
     var openedTicket: IntentGate.Ticket?
@@ -246,6 +248,7 @@ extension BrowserViewController {
             )
             state.zoomGeneration += 1
             let zoomGeneration = state.zoomGeneration
+            holdColumnBesidePost(over: controller.view)
             let source = MessagesZoomSource(controller)
             state.zoomSource = source
             let transition = TabGalleryTransition(
@@ -269,12 +272,14 @@ extension BrowserViewController {
         guard zoomGeneration == state.zoomGeneration else { return }
         state.zoom = nil
         state.zoomSource = nil
+        releaseColumnBesidePost()
         guard generation == viewer.generation, let viewerView = viewer.view else { return }
         switch end {
         case .page:
             viewer.rules.openEnded(landed: true)
             viewerView.isHidden = false
-            view.bringSubviewToFront(viewerView)
+            // In front again, and where the page is now: the screen may have turned under the zoom.
+            placePostViewer(viewerView, viewer.placement)
             dropPostViewerCoverIfReady()
             // The window changed sides while the zoom ran: Messages, and the post with it,
             // follows the layout first, so VoiceOver lands on the viewer where it now is.
@@ -313,13 +318,42 @@ extension BrowserViewController {
         return viewerView
     }
 
-    /// Where the viewer sits in the window: all of it over Messages' surface, or the page area
-    /// when Messages is beside the page, the whole of it, as a page fills it.
-    private func postViewerFrame(_ placement: PostViewerPlacement) -> CGRect {
+    /// Where the viewer sits in the window: the page area, as a page fills it. Over Messages'
+    /// surface it is the window's whole height, between the page's own sides: on the closed Duo it
+    /// ends where the vertical bar's column starts, and the chat's paper stays under the bar.
+    func postViewerFrame(_ placement: PostViewerPlacement) -> CGRect {
+        let page = pageClip.convert(pageClip.bounds, to: view)
         switch placement {
-        case .overMessages: view.bounds
-        case .pageArea: pageClip.convert(pageClip.bounds, to: view)
+        case .overMessages: return CGRect(x: page.minX, y: 0, width: page.width, height: view.bounds.height)
+        case .pageArea: return page
         }
+    }
+
+    /// The part of the window beside a post over the chat: the closed Duo's column, nil elsewhere.
+    private var columnBesidePost: CGRect? {
+        let page = postViewerFrame(.overMessages)
+        let whole = view.bounds
+        if page.minX > 0 { return CGRect(x: 0, y: 0, width: page.minX, height: whole.height) }
+        return page.maxX < whole.width ? CGRect(x: page.maxX, y: 0, width: whole.width - page.maxX, height: whole.height) : nil
+    }
+
+    /// The chat grows with the post and would run into the column, then be gone as the zoom lands:
+    /// while it runs, the column keeps the picture of the chat at rest, under the moving post.
+    private func holdColumnBesidePost(over chat: UIView) {
+        releaseColumnBesidePost()
+        guard chat.superview === view, let column = columnBesidePost,
+              let picture = chat.resizableSnapshotView(from: chat.convert(column, from: view), afterScreenUpdates: false, withCapInsets: .zero)
+        else { return }
+        picture.frame = column
+        picture.isUserInteractionEnabled = false
+        picture.accessibilityElementsHidden = true
+        view.insertSubview(picture, aboveSubview: chat)
+        viewerUI.columnPicture = picture
+    }
+
+    private func releaseColumnBesidePost() {
+        viewerUI.columnPicture?.removeFromSuperview()
+        viewerUI.columnPicture = nil
     }
 
     /// Places the viewer: its frame, its header's start and its place among the window's views.
@@ -436,6 +470,8 @@ extension BrowserViewController {
     func layoutPostViewer() {
         updatePostViewerAccessibility()
         let viewer = viewerUI
+        // Turned or folded under the zoom: the column is somewhere else now.
+        if let picture = viewer.columnPicture, picture.frame != columnBesidePost { releaseColumnBesidePost() }
         guard let viewerView = viewer.view, viewerView.superview === view, messagesUI.zoom == nil else { return }
         if viewer.placement == .pageArea, viewer.leavesWithMessages, !isMessagesInPane {
             guard isMessagesSurfaceOpen else {
@@ -548,6 +584,7 @@ extension BrowserViewController {
         viewer.isClosingAutomatically = false
         viewer.automaticCloseTicket = nil
         viewer.closing = nil
+        releaseColumnBesidePost()
         viewer.view?.setCover(nil)
         viewer.view?.removeFromSuperview()
         // The page it covered is VoiceOver's again, and gets its keys back (next turn, once the
@@ -600,6 +637,7 @@ extension BrowserViewController {
         let fades = !known || surface.postFrame(for: post.message, in: view) == nil
         state.zoomGeneration += 1
         let zoomGeneration = state.zoomGeneration
+        holdColumnBesidePost(over: surface.view)
         let source = MessagesZoomSource(surface)
         state.zoomSource = source
         let transition = TabGalleryTransition(
@@ -623,6 +661,7 @@ extension BrowserViewController {
         guard zoomGeneration == state.zoomGeneration else { return }
         state.zoom = nil
         state.zoomSource = nil
+        releaseColumnBesidePost()
         viewer.closing = nil
         guard generation == viewer.generation else { return }
         switch end {
@@ -633,7 +672,10 @@ extension BrowserViewController {
             viewer.isClosingAutomatically = false
             viewer.automaticCloseTicket = nil
             viewer.rules.closeEnded(closed: false, now: Date())
-            viewer.view?.isHidden = false
+            if let viewerView = viewer.view {
+                viewerView.isHidden = false
+                placePostViewer(viewerView, viewer.placement)
+            }
             dropPostViewerCoverIfReady()
         }
         // The window changed sides while the zoom ran: Messages follows the layout now.

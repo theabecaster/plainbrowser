@@ -1,3 +1,4 @@
+import LocalAuthentication
 import notify
 import XCTest
 
@@ -645,8 +646,12 @@ final class PrivateLockTests: XCTestCase {
                 attachEveryScreen("ask-\(name)-allowed")
             }
             XCTAssertFalse(app.otherElements["privateShield"].exists, "no locked screen under the prompt")
-            Self.answerBiometrics()
-            pause(6)
+            // Until the prompt has started to look, an answer is lost.
+            for _ in 1...6 {
+                Self.answerBiometrics()
+                pause(1)
+            }
+            pause(3)
         }
         openLink()
         pause(4)
@@ -679,8 +684,9 @@ final class PrivateLockTests: XCTestCase {
     }
 
     private static func answerBiometrics() {
-        notify_post("com.apple.BiometricKit_Sim.pearl.match")
-        notify_post("com.apple.BiometricKit_Sim.fingerTouch.match")
+        let context = LAContext()
+        _ = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
+        notify_post("com.apple.BiometricKit_Sim.\(context.biometryType == .touchID ? "fingerTouch" : "pearl").match")
     }
 
     /// The two ways private leaves the locked screen without an unlock, for a frame strip

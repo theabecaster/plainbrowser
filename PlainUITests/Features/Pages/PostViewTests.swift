@@ -346,17 +346,21 @@ final class PostViewTests: XCTestCase {
     }
 
     /// The Page Appearance question is the website's: over a light-only page in Plain's dark colors
-    /// it is due, and a post opened there keeps it away until Show Website. Runs on request.
+    /// it is due, and a post keeps it away until Show Website. Runs on request.
     func testCaptureAppearanceQuestionWaits() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let app = try launch()
+        // The question comes once a session, on any light-only page (the links page is one): Dark is
+        // chosen over a page with its own dark design, and the post opened from there.
+        go(app, to: "/dark-site")
+        XCTAssertTrue(app.webViews.staticTexts["Own Dark Design"].waitFor(timeout: 10), "the dark page shows")
         for step in ["more", "menu.settings", "settings.appearance", "Dark", "Done"] {
             let button = app.buttons[step].firstMatch
             XCTAssertTrue(waitUntil(timeout: 5) { button.exists && button.isEnabled && button.isHittable }, step)
             button.tap()
         }
-        XCTAssertTrue(waitUntil(timeout: 5) { app.webViews.links["Shared post"].isHittable }, "Settings closed")
-        app.webViews.links["Shared post"].tap()
+        XCTAssertTrue(waitUntil(timeout: 5) { app.buttons["addressPill"].isHittable }, "Settings closed")
+        go(app, to: "/post/www.instagram.com/p/ABC123/")
         XCTAssertTrue(postView(app).waitFor(timeout: 10), "Post View shows")
         let question = app.buttons["darkPagesSuggestion.turnOn"]
         pause(4)

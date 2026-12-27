@@ -248,6 +248,13 @@ final class PostViewerView: UIView, UIGestureRecognizerDelegate {
         progressBar.frame = CGRect(x: 0, y: header.bounds.height - 2.5, width: bounds.width, height: 2.5)
     }
 
+    /// Over the chat it takes the touches beside it too (the closed Duo's column): the chat under it
+    /// is out of reach there, for a swipe back from the edge as well.
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        if accessibilityViewIsModal, let superview { return superview.bounds.contains(convert(point, to: superview)) }
+        return super.point(inside: point, with: event)
+    }
+
     // MARK: UIGestureRecognizerDelegate
 
     /// Only a downward drag closes: a sideways one is not the viewer's.

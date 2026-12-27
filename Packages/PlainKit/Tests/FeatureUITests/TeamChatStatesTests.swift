@@ -115,10 +115,10 @@ struct TeamChatStatesTests {
         chat.ask("why does a site look different in reader view than on my laptop")
         // While the trust is read: the typing dots, no answer of any kind yet.
         await until("the dots while it waits") { chat.isWriting }
-        #expect(!chat.entries.contains { $0.role == .assistant })
+        #expect(!chat.said.contains { $0.role == .assistant })
         transport.release()
         await until("the question to the AI, as the normal way goes") { transport.kinds().contains("team_q") }
-        #expect(!chat.entries.contains { $0.role == .assistant }, "never the phone's line instead")
+        #expect(!chat.said.contains { $0.role == .assistant }, "never the phone's line instead")
     }
 
     // MARK: No network, a failing cloud
@@ -128,7 +128,7 @@ struct TeamChatStatesTests {
         transport.offline = true
         let chat = chat(transport, consent: yes())
         chat.ask("can I save my card")
-        await until("the phone's answer") { chat.entries.last?.role == .assistant }
+        await until("the phone's answer") { chat.said.last?.role == .assistant }
         #expect(chat.entries.last?.text == HelpLine.unavailable.fallback && chat.entries.last?.report != nil)
         #expect(!transport.kinds().contains("team_q"), "no question queued for later")
         #expect(!chat.isWriting, "no dots")
@@ -142,8 +142,8 @@ struct TeamChatStatesTests {
         let transport = Stored()
         let chat = chat(transport, consent: yes(), health: health)
         chat.ask("can I save my card")
-        await until("the phone's answer") { chat.entries.last?.role == .assistant }
-        #expect(chat.entries.filter { $0.role == .assistant }.count == 1, "the phone's answer, at once, alone")
+        await until("the phone's answer") { chat.said.last?.role == .assistant }
+        #expect(chat.said.filter { $0.role == .assistant }.count == 1, "the phone's answer, at once, alone")
         #expect(!chat.isWriting, "no dots")
         health.noteSuccess()
         #expect(!health.isFailing())
@@ -169,13 +169,13 @@ struct TeamChatStatesTests {
         let transport = Stored()
         let chat = chat(transport, consent: yes(), health: health)
         chat.ask("can I save my card")
-        await until("the phone's answer") { chat.entries.last?.role == .assistant }
+        await until("the phone's answer") { chat.said.last?.role == .assistant }
         await until("one quiet question goes") { transport.kinds().contains("team_q") }
-        let answers = chat.entries.filter { $0.role == .assistant }.count
+        let answers = chat.said.filter { $0.role == .assistant }.count
         let quiet = transport.sent.first { $0["t"] as? String == "team_q" }?["id"] as? String ?? ""
         transport.onAnswer?(TeamAnswer(inReplyTo: quiet, kind: "answer", text: "late", place: nil, ai: true))
         #expect(!health.isFailing(), "the cloud works again")
-        #expect(chat.entries.filter { $0.role == .assistant }.count == answers, "its answer never shows")
+        #expect(chat.said.filter { $0.role == .assistant }.count == answers, "its answer never shows")
     }
 
     @Test func oneFailureOrOldFailuresDoNotSkipTheCloud() {

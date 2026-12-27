@@ -322,7 +322,7 @@ final class PlainTeamTests: XCTestCase {
         shot("team-ai-card")
     }
 
-    /// Allow: the card folds to its line, plain text, and the question goes to Plain's AI.
+    /// Allow: the card folds to its line and the question goes to Plain's AI.
     func testAllowSendsTheQuestionToPlainsAI() throws {
         let app = launch("team-ai")
         XCTAssertTrue(open(app), "Plain Team opens")
@@ -334,7 +334,6 @@ final class PlainTeamTests: XCTestCase {
         let line = element("team.ai.state", in: app)
         XCTAssertTrue(reveal(line, in: app), "the folded line")
         XCTAssertEqual(line.label, "Answers from Plain's AI")
-        XCTAssertNotEqual(line.elementType, .button, "a yes is for good: its line is no button")
         XCTAssertFalse(app.buttons["team.ai.allow"].firstMatch.exists, "the card folded")
         // The card is not shown again.
         ask("and where is my history", in: app)
@@ -359,6 +358,31 @@ final class PlainTeamTests: XCTestCase {
         XCTAssertTrue(bylines.matching(NSPredicate(format: "label == 'Automatic'")).firstMatch.waitFor(timeout: 5), "an automatic answer")
         XCTAssertFalse(answer(app).exists, "nothing from Plain's AI")
         shot("team-ai-not-now")
+    }
+
+    /// Allowed, then turned off (owner, 2026-12-27): a tap on "Answers from Plain's AI" opens the
+    /// same card; Not Now there, and the next question gets an automatic answer.
+    func testTheAllowedLineTurnsItOff() throws {
+        let app = launch("team-ai")
+        XCTAssertTrue(open(app), "Plain Team opens")
+        ask("where do I keep my cards", in: app)
+        let allow = app.buttons["team.ai.allow"].firstMatch
+        XCTAssertTrue(allow.waitFor(timeout: 8), "the card")
+        tapOnceStill(allow, in: app)
+        XCTAssertTrue(reveal(answer(app), in: app, timeout: 8), "the AI's answer")
+        let line = app.buttons["team.ai.state"].firstMatch
+        XCTAssertTrue(reveal(line, in: app), "the folded line, a button")
+        tapOnceStill(line, in: app)
+        let notNow = app.buttons["team.ai.notNow"].firstMatch
+        XCTAssertTrue(reveal(notNow, in: app, timeout: 8), "the card again")
+        shot("team-ai-on-reopened")
+        tapOnceStill(notNow, in: app)
+        XCTAssertTrue(reveal(line, in: app), "the folded line")
+        XCTAssertEqual(line.label, "Automatic answers")
+        ask("and where is my history", in: app)
+        let bylines = app.descendants(matching: .any).matching(identifier: "team.byline")
+        XCTAssertTrue(bylines.matching(NSPredicate(format: "label == 'Automatic'")).firstMatch.waitFor(timeout: 8), "an automatic answer")
+        shot("team-ai-turned-off")
     }
 
     /// Declined, then allow later (owner, 2026-12-20): a tap on "Automatic answers" opens the same

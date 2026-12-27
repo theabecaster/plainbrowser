@@ -40,9 +40,9 @@ import Testing
     func answers(_ chat: TeamChat, _ questions: [String]) async -> [String] {
         var out: [String] = []
         for q in questions {
-            let before = chat.entries.count
+            let before = chat.said.count
             chat.ask(q)
-            await tests.until("the answer to \(q)") { chat.entries.count == before + 2 && chat.entries.last?.role == .assistant }
+            await tests.until("the answer to \(q)") { chat.said.count == before + 2 && chat.said.last?.role == .assistant }
             out.append(chat.entries.last?.text ?? "")
         }
         return out

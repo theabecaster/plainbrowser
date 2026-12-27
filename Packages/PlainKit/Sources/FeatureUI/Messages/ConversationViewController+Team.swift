@@ -67,7 +67,7 @@ extension ConversationViewController {
     }
 
     /// The AI card asks before anything is answered, so it needs to be read whole: when it opens
-    /// (a first question, or "Automatic answers" tapped) taller than what the keyboard leaves of
+    /// (a first question, or its folded line tapped) taller than what the keyboard leaves of
     /// the chat (landscape, the Duo's side pane), the keyboard goes down. Elsewhere the keyboard
     /// stays for the next question.
     func teamAICardMayNeedTheRoom(_ id: UUID) {
@@ -125,7 +125,7 @@ extension ConversationViewController {
             Signposts.signposter.emitEvent(Signposts.teamPrivacyOpen)
             host?.conversation(self, openLink: PassportEnvironment.current().privacyPolicyURL)
         case .aiReopen:
-            // "Automatic answers" opens the card again where it is (owner, 2026-12-20).
+            // The folded line opens the card again where it is (owner, 2026-12-27).
             animateNextLayout = true
             teamFolds = true
             team.reopenAICard(entry: message.id)

@@ -161,7 +161,7 @@ final class PlainTeamCaptureTests: XCTestCase {
             // heading, no empty line (design lead, 2026-12-15).
             XCTAssertFalse(app.segmentedControls["chat.gallery.tabs"].firstMatch.exists, "no switcher")
             XCTAssertFalse(app.descendants(matching: .any)["chat.gallery.heading"].firstMatch.exists, "no heading")
-            XCTAssertFalse(app.descendants(matching: .any)["chat.info.aiAnswers"].firstMatch.exists, "no AI switch: a yes is for good")
+            XCTAssertFalse(app.descendants(matching: .any)["chat.info.aiAnswers"].firstMatch.exists, "no AI switch: the line in the chat is the way")
             shot("team-info")
         }
         app.terminate()

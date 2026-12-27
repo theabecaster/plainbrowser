@@ -19671,7 +19671,8 @@ question" (2026-12-17).
   respuestas de hoy.").
 - **Not Now gives automatic answers** (owner, #35): the help on the phone answers, as before
   12-17, and the chat is never a dead end.
-- **The owner's rule: allow later, and a yes is for good.** "just give them a way to allow if they
+- **The owner's rule: allow later, and a yes is for good** (the second half changed on 2026-12-27:
+  "Plain's AI can be turned off again", below). "just give them a way to allow if they
   declined. if they allowed then it stays at that and can't be turned off". After Not Now, a tap on
   "Automatic answers" opens the card again with Allow. After Allow, the line is plain text. There is
   no switch in Info. The bot ignores a no after a yes, and the app takes a yes over its own no.
@@ -22351,3 +22352,20 @@ ends of a post's lines under the side buttons. Post View in a tab ended at the c
   column shows a picture of the chat at rest.
 - **Rejected:** insets inside a viewer as wide as the window. Its picture would carry an empty strip into
   the card on the way back.
+
+## Plain's AI can be turned off again (owner, 2026-12-27, review-fixes)
+
+The owner's answer to "may people turn it off after Allow": "Yes, let them". A tap on "Answers from
+Plain's AI" opens the same card, as "Automatic answers" does, and Not Now turns it off for the account on
+every device. No switch, no new words in the card.
+
+- **The bot decides.** A no always counts and removes the questions that wait. It is kept as
+  `off` (`assist_consent.state`, no migration), and then only a yes that knew of that no counts: a choice
+  carries `after`, the epoch of the newest no its phone had heard of. Clocks play no part.
+- **Version 1.0** sends its yes again by itself when it hears a no, with no `after`, so it cannot turn the
+  AI back on. Its questions get the "Update Plain" line with Send to the Team. A Not Now made on 1.0 is
+  kept as a plain `no`, so Allow there still works.
+- **On the phone** the newer choice stands. One that could not be sent goes again when the bot tells
+  another; until then nothing from that phone goes to the AI.
+- **Rejected:** a switch in Info (a second place for one choice); the newest epoch wins (1.0 always sends
+  a newer one).

@@ -16,7 +16,8 @@ public protocol PostFrameSurface: UIView {
     /// A tap in the embed went to the post already on screen: the way to the website draws the
     /// eye (Post View stays; the platform's wall does not take over).
     func drawAttentionToWebsite()
-    /// The size the embed's web view shows at (the stage under the header).
+    /// The size the embed's web view shows at: the stage under the header, for a player the part
+    /// of it clear of the bars.
     var embedSize: CGSize { get }
 }
 

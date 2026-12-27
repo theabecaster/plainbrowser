@@ -632,8 +632,9 @@ final class PrivateLockTests: XCTestCase {
             // Back on the page the links are on.
             app.openSwitcher()
             pause(2)
-            app.scrollViews["tabGallery"].descendants(matching: .any).matching(identifier: "tabCard").firstMatch.tap()
-            pause(3)
+            app.descendants(matching: .any).matching(NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "tabCard", "Opener")).firstMatch.tap()
+            app.waitForPage("Opener Page")
+            pause(2)
         }
         func answer(_ name: String) {
             pause(2)

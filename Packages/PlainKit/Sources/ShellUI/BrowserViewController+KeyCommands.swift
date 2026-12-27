@@ -179,6 +179,9 @@ extension BrowserViewController {
 
     /// Does what the control the shortcut stands for does, through the same path.
     func perform(_ shortcut: KeyShortcut) {
+        if shortcut == .newPrivateTab, unlocksFirst(then: { [weak self] in
+            Haptic.withoutFeedback { self?.perform(shortcut) }
+        }) { return }
         // ⌘Z and ⇧⌘Z give way only if they bring a page (`browserUndoDidAct`).
         // Show All Tabs opens the switcher over Messages and comes back to it, as Tabs does
         // (design lead, 2026-12-18); under the switcher a tab it opens gives the page its room.

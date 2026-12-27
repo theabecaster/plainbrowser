@@ -353,7 +353,7 @@ struct ModeFillTests {
             try await Self.wait { browser.isShowingGallery && browser.tabsUI.galleryTransition == nil }
             Motion.debugPlaysPaper = false
             gallery.showPrivate(true)
-            try #require(tabs.isShowingPrivateTabs)
+            try await Self.wait { tabs.isShowingPrivateTabs }
             // The way in may fade; it is not this change's.
             await Self.rest(browser)
             gallery.view.layer.removeTransitions()
@@ -709,7 +709,7 @@ struct ModeFillTests {
     // MARK: Host
 
     /// What a browser's changes play, from here on.
-    @MainActor private final class Felt {
+    @MainActor final class Felt {
         private(set) var figures: [HapticFigure] = []
         private(set) var cancelled = 0
         private(set) var ticks: [Haptic] = []
@@ -726,7 +726,7 @@ struct ModeFillTests {
         }
     }
 
-    private static func inks(in browser: BrowserViewController) -> Int {
+    static func inks(in browser: BrowserViewController) -> Int {
         browser.view.window?.subviews.count { $0 is InkFillView } ?? 0
     }
 
@@ -767,7 +767,7 @@ struct ModeFillTests {
         browser.privateLockUI.shield = shield
     }
 
-    private static func wait(until condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async throws {
+    static func wait(until condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async throws {
         for _ in 0..<500 where !condition() {
             // The interval of a bounded poll: the render server reports neither where it is nor
             // the end of a motion taken off.
@@ -777,7 +777,7 @@ struct ModeFillTests {
     }
 
     /// Lets the tabs-changed pass (the next main-actor turn) and the layout after it run.
-    private static func settle(_ browser: BrowserViewController) async {
+    static func settle(_ browser: BrowserViewController) async {
         for _ in 0..<3 {
             await Task.yield()
             await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
@@ -788,7 +788,7 @@ struct ModeFillTests {
     }
 
     /// Settled, with nothing left of the change before.
-    private static func rest(_ browser: BrowserViewController) async {
+    static func rest(_ browser: BrowserViewController) async {
         await settle(browser)
         browser.dropModeCrossfades()
         browser.view.layer.removeTransitions()
@@ -840,7 +840,7 @@ struct ModeFillTests {
     }
 
     /// A window of the Duo's inner size past its launch, with one page of each mode.
-    private static func withHost(
+    static func withHost(
         layout: TabLayout = .above, locks: Bool = false, _ body: (BrowserViewController, _ regular: Tab, _ hidden: Tab) async throws -> Void
     ) async throws {
         Motion.debugPlaysPaper = true

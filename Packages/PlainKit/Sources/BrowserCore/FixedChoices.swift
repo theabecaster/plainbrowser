@@ -2060,8 +2060,8 @@ public enum FixedChoices {
     /// once.
     public static let privateTabsSaveDelay = Duration.seconds(1)
     /// The locked screen asks Face ID (Touch ID, Optic ID) by itself, once per appearance, when
-    /// it comes up in the active window: on the return to a private screen, or as the user moves
-    /// to private. A cancel or a failure never asks again by itself; the button is the retry
+    /// it comes up in the active window: on the return to a private screen, or as the shortcut opens one from
+    /// outside the app. A cancel or a failure never asks again by itself; the button is the retry
     /// (owner, 2026-12-03: "auth screen should auto show the face id or touch id system prompt").
     public static let privateUnlockAsksByItself = true
     /// The locked screen's column at most this wide: the Unlock capsule reads as one wide button

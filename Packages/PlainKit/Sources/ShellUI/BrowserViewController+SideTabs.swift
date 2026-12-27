@@ -337,6 +337,7 @@ extension BrowserViewController {
     /// in the mode left changes; an empty tab there stays.
     func sidebarTogglePrivate() {
         let toPrivate = !showsPrivateMode
+        if toPrivate, unlocksFirst(then: { [weak self] in self?.sidebarTogglePrivate() }) { return }
         if toPrivate {
             Signposts.signposter.emitEvent(Signposts.privateMode, "sidebar in")
         } else {

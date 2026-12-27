@@ -269,6 +269,8 @@ extension BrowserViewController {
     /// principle 7).
     /// `cause`: the door's own (a command from outside comes with its gate's ticket).
     func openNewTab(private isPrivate: Bool, keepingSwipeQueue: Bool = false, cause: PaneCause = .user) {
+        // From outside the app private comes up locked, as on a launch.
+        if isPrivate, cause.isUser, unlocksFirst(then: { [weak self] in self?.openNewTab(private: true) }) { return }
         OpenIntervals.begin(Signposts.newTabReady, until: UIResponder.keyboardDidShowNotification)
         OpenIntervals.begin(Signposts.newTabKeyboardStart, until: UIResponder.keyboardWillShowNotification)
         if isShowingGallery { dismissGalleryFading() }
@@ -575,6 +577,7 @@ extension BrowserViewController {
     /// Open in New Tab shows the link at once; Open in Background loads it behind the page and
     /// says so with a toast that can show it.
     public func tab(_ tab: Tab, open url: URL, placement: LinkOpenPlacement) {
+        if placement == .privateTab, unlocksFirst(then: { [weak self] in self?.tab(tab, open: url, placement: placement) }) { return }
         // A page that comes to the front in this window (a link's menu in the post viewer over a
         // chat): Messages over the page gives it back. Open in Background and a new window keep
         // Messages where it is.

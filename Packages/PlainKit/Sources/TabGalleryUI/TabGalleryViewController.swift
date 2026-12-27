@@ -983,6 +983,7 @@ public final class TabGalleryViewController: UIViewController {
     /// nothing.
     func showPrivate(_ isPrivate: Bool) {
         guard isPrivate != dataSource.isShowingPrivateTabs else { return }
+        if isPrivate, dataSource.unlocksFirst(then: { [weak self] in self?.showPrivate(true) }) { return }
         Signposts.signposter.emitEvent(Signposts.privateMode, "\(isPrivate ? "on" : "off")")
         toast.hide(animated: true)
         dataSource.setShowingPrivateTabs(isPrivate)

@@ -411,6 +411,24 @@ func TestServiceReleasesFromDirSource(t *testing.T) {
 	}
 }
 
+// Only the whole frame, an arrival in the person's version, is taken off a question.
+func TestWithoutArrival(t *testing.T) {
+	for q, want := range map[string]string{
+		"¿Cuándo llegará traducir a mi versión?":      "cuando traducir",
+		"ya llegó dictar a esta versión":              "ya dictar",
+		"cuándo llega el SMS a [phone] en mi versión": "cuando el sms a",
+	} {
+		if got := strings.Join(strings.Fields(withoutArrival(q)), " "); got != want {
+			t.Fatalf("%q: %q, want %q", q, got, want)
+		}
+	}
+	for _, q := range []string{"qué hay de nuevo en mi versión", "cuándo me llega el aviso", "cuándo llega el SMS a [phone]", "cuándo llega a mi versión", "when will translate come to my version"} {
+		if got := withoutArrival(q); got != q {
+			t.Fatalf("%q became %q", q, got)
+		}
+	}
+}
+
 // REL-034: a newer feature has no article in the person's build, so the note
 // is matched with the question itself through the newest help, and marked so
 // in the block; a note that only shares a common word with the question stays
@@ -438,6 +456,26 @@ func TestReleaseNoteMatchesTheQuestionItself(t *testing.T) {
 		}
 		if !strings.Contains(releasesBlock(r), "Matches the question. Newer, in Plain 0.9: New (dictate)") {
 			t.Fatalf("%q: the block does not mark it:\n%s", q, releasesBlock(r))
+		}
+	}
+	// "llega" is a word of the sign-in flow ("no me llega el código"): asked when a feature
+	// arrives, it must not take the match from the feature (REL-009-es, 2026-12-27).
+	for q, want := range map[string]string{
+		"cuándo llega traducir a mi versión":         "translate",
+		"cuándo llega traducir páginas a mi versión": "translate",
+		"cuándo llega dictar a mi versión":           "dictate",
+		"no me llega dictar en mi versión":           "dictate",
+		"cuándo llega el ícono a mi versión":         "app-icon",
+		"when will translate come to my version?":    "translate",
+	} {
+		if got := asked(q); len(got) != 1 || got[0] != want {
+			t.Fatalf("%q: marked %v, want %s", q, got, want)
+		}
+	}
+	// A question that is the flow's own, or has only the frame, marks nothing.
+	for _, q := range []string{"no me llega el código para entrar", "cuándo llega el código a mi correo", "i can't sign in", "cuándo llega a mi versión"} {
+		if got := asked(q); len(got) != 0 {
+			t.Fatalf("%q matched %v", q, got)
 		}
 	}
 	// "search" alone is in the dictate note too: the search engine question matches no note.

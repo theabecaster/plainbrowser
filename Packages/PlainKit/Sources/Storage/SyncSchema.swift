@@ -66,7 +66,7 @@ enum SyncSchema {
     static let serverTimeKey = "serverTime"
     /// With an account other than the last: history visits and tabs from before this date stay.
     static let eligibleSinceKey = "eligibleSince"
-    /// What was here then but dated after it (`AppDatabase.DatedAhead`): stays too.
+    /// The newest visit then, and what was here but dated after it (`AppDatabase.DatedAhead`): stays too.
     static let datedAheadKey = "datedAhead"
     /// The favorites' order last fetched or sent, kept to place favorites that arrive after it.
     static let favoritesOrderKey = "favoritesOrder"

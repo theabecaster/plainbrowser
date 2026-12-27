@@ -289,14 +289,13 @@ func TestChatRetentionAndDeletion(t *testing.T) {
 		t.Fatal("the audit outlived 30 days")
 	}
 
-	// An older build's AI off after a yes: a yes is for good (owner, 2026-12-20), so the
-	// AI thread stays, and so does the reading log.
+	// AI off after a yes (owner, 2026-12-27): the AI thread goes; the reading log stays.
 	withAssistant(t, fx, false, nil, &evalAnswerer{reply: assist.Reply{Kind: "answer", Text: "They're in Favorites."}})
 	fx.deliver(p, consentYes)
 	fx.team.db.Exec(`INSERT INTO assist_turns (account, epoch, role, text, at) VALUES (?, 3, 'user', 'x', ?)`, p.id.String(), time.Now().Unix())
 	fx.deliver(p, `{"t":"team_consent","v":1,"provider":"openai","card_v":1,"state":"off","epoch":4}`)
-	if fx.count(`SELECT count(*) FROM assist_turns WHERE account = ?`, p.id.String()) == 0 {
-		t.Fatal("an off after a yes took the AI thread")
+	if fx.count(`SELECT count(*) FROM assist_turns WHERE account = ?`, p.id.String()) != 0 {
+		t.Fatal("an off after a yes left the AI thread")
 	}
 	if len(chatTurns(t, fx, p)) != 2 {
 		t.Fatal("AI off deleted the reading log")

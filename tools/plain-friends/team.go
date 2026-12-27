@@ -114,6 +114,12 @@ const autoProvider = "auto"
 // lineUpdateForAI.
 const ConsentCardCapability = "consent"
 
+// ConsentOffCapability is what a team_q's "can" says when the build can turn
+// Plain's AI off after a yes (2026-12-27): told "no", it gives its automatic
+// answers. An older build with a yes would send that yes again instead, so
+// it gets lineUpdateForAI.
+const ConsentOffCapability = "consent-off"
+
 // consentKind is the team_a kind that carries the account's AI choice
 // ("yes", "no" or "none" as its text, the record's epoch in "epoch"): the
 // answer to a team_consent "ask" or to a question with no yes, and, sent to
@@ -154,8 +160,8 @@ type Assistant interface {
 // AssistImplied is optional: a question with provider "auto" is asked with
 // the assistant's own provider under the account's current yes. It returns
 // that provider and the consent epoch, or errNoConsent without a yes. It never
-// records a yes. ConsentState is the account's choice for the phone ("yes",
-// "no", "none") and its epoch.
+// records a yes. ConsentState is the account's choice ("yes", "no", "off": a
+// no from a build that can turn it off, "none") and its epoch; the phone hears "off" as "no".
 type AssistImplied interface {
 	ImplyConsent(ctx context.Context, account string) (provider string, epoch int64, err error)
 	ConsentState(ctx context.Context, account string) (state string, epoch int64, err error)
@@ -618,6 +624,9 @@ type teamConsentBody struct {
 	CardV    *int64 `json:"card_v"`
 	State    string `json:"state"`
 	Epoch    *int64 `json:"epoch"`
+	// After is the epoch of the newest no this phone knew of when the person
+	// chose. A build that cannot turn Plain's AI off after a yes (1.0) has none.
+	After *int64 `json:"after"`
 }
 
 // scalars counts Unicode scalars after the display cleaning (protocol §9).
@@ -749,11 +758,11 @@ func (t *Team) onQuestion(ctx context.Context, f *Friend, in *Incoming) error {
 			// build with the card hears the account's state and asks; an
 			// older one gets the update line with Send to the Team.
 			deadline := questionDeadline(time.Unix(*q.Expires, 0), in.Row.At, t.now())
-			if slices.Contains(q.Can, ConsentCardCapability) {
-				state, at, err := implied.ConsentState(ctx, account)
-				if err != nil {
-					return later(fmt.Errorf("team_q: %w", err))
-				}
+			state, at, err := implied.ConsentState(ctx, account)
+			if err != nil {
+				return later(fmt.Errorf("team_q: %w", err))
+			}
+			if slices.Contains(q.Can, ConsentCardCapability) && (state != "off" || slices.Contains(q.Can, ConsentOffCapability)) {
 				if err := t.sendConsentState(t.db, "answer-"+q.ID, q.ID, account, device, state, at, deadline); err != nil {
 					return t.fail(f, "team_q", err)
 				}
@@ -952,17 +961,34 @@ func (t *Team) onConsent(ctx context.Context, f *Friend, in *Incoming) error {
 		if err != nil {
 			return later(fmt.Errorf("team_consent: %w", err))
 		}
-		// A yes is for good (owner, 2026-12-20: "if they allowed then it
-		// stays at that and can't be turned off"): a no or an off after a
-		// yes, from any build (two devices answering at once, a phone that
-		// had not heard, an older build's switch), changes nothing; every
-		// device hears the yes.
-		if c.State != "yes" && state == "yes" {
-			return t.sendConsentNews(account, in.Header.ClientID.String(), implied, ctx)
+		switch {
+		case c.State != "yes":
+			// A no always counts, after a yes too (owner, 2026-12-27). From a
+			// build that can turn it off it is kept as "off": an older phone
+			// sends its yes again by itself when it hears a no, and that must
+			// not turn it back on. An older build's own no stays "no", so its
+			// Allow still works.
+			if c.State == "off" || state == "off" || c.After != nil {
+				c.State = "off"
+			}
+			// Chosen now: the early writers' yes never comes over it.
+			if _, err := t.db.Exec(`DELETE FROM allow_backfill WHERE account = ?`, account); err != nil {
+				return t.fail(f, "team_consent", err)
+			}
+		case state == "off" && c.After == nil:
+			return nil // told, it would only send its yes once more
+		case state == "off" && *c.After < at:
+			// Its phone had not heard of the no: it hears it now.
+			return t.tellConsent(ctx, "consent-news-"+in.Header.ClientID.String(), account, device, implied)
 		}
-		// And a yes wins over a no whatever the phones' clocks say: one
-		// that comes after a newer no is recorded just above it (Codex r1).
-		if c.State == "yes" && state == "no" && epoch <= at {
+		if c.State == "off" && state == "off" && epoch <= at {
+			// The same no once more: the record stays, so an Allow that knew
+			// of it still counts.
+			return t.tellConsent(ctx, "consent-news-"+in.Header.ClientID.String(), account, device, implied)
+		}
+		// The newest record is always above the one before, whatever the
+		// phones' clocks say (Codex r1). A yes over a yes keeps its own epoch.
+		if epoch <= at && (c.State != "yes" || state != "yes") {
 			epoch = at + 1
 		}
 	}
@@ -978,20 +1004,19 @@ func (t *Team) onConsent(ctx context.Context, f *Friend, in *Incoming) error {
 		}
 	}
 	if implied != nil && c.Provider == autoProvider {
-		return t.sendConsentNews(account, in.Header.ClientID.String(), implied, ctx)
+		return t.tellConsent(ctx, "consent-news-"+in.Header.ClientID.String(), account, "", implied)
 	}
 	return nil
 }
 
-// sendConsentNews tells every device of the account its AI choice as it now
-// stands, so a card open on another device folds (an older yes than the
-// record, or a no after a yes, changes nothing, and says so).
-func (t *Team) sendConsentNews(account, client string, implied AssistImplied, ctx context.Context) error {
+// tellConsent tells one device, or every device of the account when device is
+// "", its AI choice as it now stands, so a card open on another device folds.
+func (t *Team) tellConsent(ctx context.Context, key, account, device string, implied AssistImplied) error {
 	state, at, err := implied.ConsentState(ctx, account)
 	if err != nil {
 		return later(fmt.Errorf("team_consent: %w", err))
 	}
-	if err := t.sendConsentState(t.db, "consent-news-"+client, "consent", account, "", state, at, t.now().Add(consentStateTTL)); err != nil {
+	if err := t.sendConsentState(t.db, key, "consent", account, device, state, at, t.now().Add(consentStateTTL)); err != nil {
 		return later(fmt.Errorf("team_consent: %w", err))
 	}
 	return nil

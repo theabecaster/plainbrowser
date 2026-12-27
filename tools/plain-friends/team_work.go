@@ -461,6 +461,9 @@ func (t *Team) sendFixed(db execer, id, account, device, line, offer string, dea
 // device, or for every device of the account when device is "". It answers
 // question inReplyTo, or names "consent" when it answers no question.
 func (t *Team) sendConsentState(db execer, key, inReplyTo, account, device, state string, epoch int64, expires time.Time) error {
+	if state == "off" {
+		state = "no"
+	}
 	a := map[string]any{"t": "team_a", "v": 1, "in_reply_to": inReplyTo, "kind": consentKind, "text": state, "epoch": epoch}
 	_, err := db.Exec(`INSERT INTO outbox (key, client_id, account, device, kind, lane, body, state, created, expires, wall)
 		VALUES (?, ?, ?, ?, 'answer', ?, ?, 'pending', ?, ?, ?) ON CONFLICT (key) DO NOTHING`,

@@ -185,4 +185,53 @@ import Testing
         #expect(try await sent(reading, database) != nil)
         #expect(try await sent(favorite, database) == .favorite(url: page, title: "Edited"))
     }
+
+    /// Edited here to just what the account holds, before its copy is fetched: both are the same.
+    @Test func anItemEditedToWhatTheAccountHoldsSyncsItsEdits() async throws {
+        let database = try AppDatabase.inMemory()
+        let saved = try await database.addFavorite(url: page, title: "Kept")
+        try await change(database)
+        try await database.renameFavorite(id: saved.id!, title: "Theirs")
+        try await database.applySyncRecord(
+            recordName: "r1", payload: .favorite(url: page, title: "Theirs"), modifiedAt: Date().addingTimeInterval(-3600),
+            systemFields: nil)
+        try await database.renameFavorite(id: saved.id!, title: "Edited")
+        #expect(try await sent(favorite, database) == .favorite(url: page, title: "Edited"))
+    }
+
+    /// The account deletes its copy of a page whose note is kept here: the one here stays.
+    @Test func aKeptItemOutlivesTheAccountsCopy() async throws {
+        let database = try AppDatabase.inMemory()
+        try await database.saveForLater(SavedPage(url: page, title: "Kept", excerpt: "Kept note"))
+        try await change(database)
+        try await database.applySyncRecord(
+            recordName: "r1",
+            payload: .readingItem(SyncedReadingItem(
+                url: page, title: "Theirs", siteName: nil, excerpt: nil, addedAt: Date(), readAt: nil)),
+            modifiedAt: Date(), systemFields: nil)
+        try await database.applySyncDeletion(recordName: "r1")
+        #expect(try await database.readingListItem(for: page)?.excerpt == "Kept note")
+    }
+
+    /// A page whose only visits are kept ones is left alone in iCloud: neither sent nor deleted.
+    @Test func aPageWithOnlyKeptVisitsIsNotDeletedFromTheAccount() async throws {
+        let database = try AppDatabase.inMemory()
+        let now = Date()
+        let ahead = now.addingTimeInterval(3600)
+        try await database.apply([.visit(HistoryVisit(url: page, title: "Kept", visitedAt: ahead))])
+        try await change(database, at: now)
+        try await database.applySyncRecord(
+            recordName: "r1", payload: .historyPage(url: page, title: nil, visits: [SyncedVisit(date: ahead, kind: .link)]),
+            modifiedAt: now, systemFields: nil)
+        #expect(try await isExcluded(historyPage, database))
+        let change = SyncChange(entity: historyPage, changedAt: now, revision: 1)
+        let batched = try #require(try await database.syncOutboxSnapshots(for: [change]).first)
+        guard case .excluded = batched.value else { Issue.record("left alone"); return }
+        // Cleared here, the page is gone and its record goes too.
+        try await database.deleteHistory(for: page)
+        guard case .gone = try await database.syncSnapshot(for: historyPage, recordName: "r1").value else {
+            Issue.record("a page deleted here is deleted there")
+            return
+        }
+    }
 }

@@ -4,11 +4,14 @@ import DesignSystem
 import PerfSignposts
 import UIKit
 import WebEngine
+import WebKit
 
 /// Post View, what a post frame shows in its tab (docs/research/post-viewing.md, "Post View";
 /// docs/research/messages.md §4): Plain's header (the platform, who posted, Show Website) over
-/// the platform's embed, on black for a video and on Plain's ground for a post. The embed is the
-/// platform's, untouched: this view sits around it, never on it. When the platform will not show
+/// the platform's embed, on black for a video and on Plain's ground for a post. The stage runs to
+/// the bottom edge behind the bar, as a page does: a post scrolls under the bar and ends above it,
+/// a player stands clear of it. The embed is the platform's, untouched: this view sits around it,
+/// never on it. When the platform will not show
 /// the post, its real page takes this view's place (`PostFrame`); "Tap to reload" when the
 /// embed's web view went.
 ///
@@ -19,7 +22,7 @@ final class PostFrameView: UIView, PostFrameSurface {
     private weak var postFrame: PostFrame?
     private let post: FramedPost
     private var obscured = UIEdgeInsets.zero
-    private weak var placedWebView: UIView?
+    private weak var placedWebView: WKWebView?
 
     private let header = UIView()
     private let mark = UIImageView()
@@ -37,16 +40,16 @@ final class PostFrameView: UIView, PostFrameSurface {
     private var platform: String { post.link.platform.displayName }
     /// The embed plays on black; a post, the fallback and the wait sit on Plain's ground.
     /// A player that fills the frame stands on black; an embed that keeps its own size (Facebook's
-    /// landscape video) on Plain's ground, as a post does.
+    /// landscape video) on Plain's ground, as a post does, and so does Spotify's, which is no video.
     private var showsBlackStage: Bool {
-        post.isVideo && (postFrame?.page.fillsFrame ?? EmbedHostPage(post.link).fillsFrame) && postFrame?.phase != .unavailable
+        (post.isVideo || post.link.platform == .youtube) && (postFrame?.page.fillsFrame ?? EmbedHostPage(post.link).fillsFrame) && postFrame?.phase != .unavailable
     }
 
     convenience init(_ postFrame: PostFrame) {
         self.init(post: postFrame.post, postFrame: postFrame)
     }
 
-    /// `postFrame` nil: a stand-in (`standIn(for:picture:size:top:)`), never live.
+    /// `postFrame` nil: a stand-in (`standIn(for:picture:size:top:bottom:)`), never live.
     private init(post: FramedPost, postFrame: PostFrame?) {
         self.postFrame = postFrame
         self.post = post
@@ -174,7 +177,7 @@ final class PostFrameView: UIView, PostFrameSurface {
 
     var embedSize: CGSize {
         layoutIfNeeded()
-        return stage.bounds.size
+        return embedFrame.size
     }
 
     func setObscured(_ insets: UIEdgeInsets) {
@@ -195,6 +198,8 @@ final class PostFrameView: UIView, PostFrameSurface {
             if let webView {
                 // Unseen until the post is in: no half-drawn embed, no flash of its white page.
                 webView.alpha = phase == .shown ? 1 : 0
+                // The post runs under the bar's glass with no band over it, as a page.
+                webView.scrollView.hideChromeEdgeEffects()
                 stage.insertSubview(webView, at: 0)
                 setNeedsLayout()
             }
@@ -225,16 +230,17 @@ final class PostFrameView: UIView, PostFrameSurface {
     /// The frame as it will show, for the card-to-tab zoom to land on and to hold until the embed
     /// is in: the same header and ground, and the card's picture where the post will be (at the
     /// top of a post's stage; centered on a video's black). The zoom then lands on the frame's own
-    /// layout and colors, not on a page that changes as the frame replaces it.
-    static func standIn(for post: FramedPost, picture: UIImage?, size: CGSize, top: CGFloat) -> UIView {
+    /// layout and colors, not on a page that changes as the frame replaces it. `bottom`: what the
+    /// live frame will keep clear there (a stand-in is laid out before it is in a window).
+    static func standIn(for post: FramedPost, picture: UIImage?, size: CGSize, top: CGFloat, bottom: CGFloat) -> UIView {
         let view = PostFrameView(post: post, postFrame: nil)
         view.frame = CGRect(origin: .zero, size: size)
         view.isUserInteractionEnabled = false
         view.accessibilityElementsHidden = true
-        view.obscured = UIEdgeInsets(top: top, left: 0, bottom: 0, right: 0)
+        view.obscured = UIEdgeInsets(top: top, left: 0, bottom: bottom, right: 0)
         view.layoutIfNeeded()
         if let picture, picture.size.width > 0, picture.size.height > 0 {
-            let stage = view.stage.bounds
+            let stage = view.clearStage
             let height = stage.width * picture.size.height / picture.size.width
             let imageView = UIImageView(image: picture)
             imageView.contentMode = .scaleAspectFill
@@ -247,6 +253,37 @@ final class PostFrameView: UIView, PostFrameSurface {
     }
 
     // MARK: Layout
+
+    /// What rests over the bottom of the frame: the bar, else the home indicator (in the post
+    /// viewer no bar tells of itself).
+    private var coveredBottom: CGFloat { max(obscured.bottom, safeAreaInsets.bottom) }
+
+    /// The part of the stage clear of the bar, in the stage's coordinates.
+    private var clearStage: CGRect {
+        CGRect(x: 0, y: 0, width: stage.bounds.width, height: max(0, stage.bounds.height - coveredBottom))
+    }
+
+    /// A post that scrolls takes the whole stage and runs behind the bar; a player, which does not
+    /// scroll, keeps its picture and its controls clear of it.
+    private var embedScrolls: Bool { postFrame?.page.measuresItself ?? false }
+    private var embedFrame: CGRect { embedScrolls ? stage.bounds : clearStage }
+
+    /// Places the embed. A post's scroll range ends above the bar the way a page's does
+    /// (`WebViewPool.setInsets`, `followObscuredBottom`).
+    private func placeEmbed() {
+        guard let webView = placedWebView else { return }
+        webView.frame = embedFrame
+        guard embedScrolls else { return }
+        let insets = UIEdgeInsets(top: 0, left: 0, bottom: coveredBottom, right: 0)
+        guard webView.obscuredContentInsets != insets else { return }
+        webView.obscuredContentInsets = insets
+        webView.scrollView.followObscuredBottom(coveredBottom)
+    }
+
+    override func safeAreaInsetsDidChange() {
+        super.safeAreaInsetsDidChange()
+        setNeedsLayout()
+    }
 
     override func layoutSubviews() {
         super.layoutSubviews()
@@ -289,18 +326,20 @@ final class PostFrameView: UIView, PostFrameSurface {
         let stageTop = header.frame.maxY
         stage.frame = CGRect(
             x: obscured.left, y: stageTop, width: max(0, bounds.width - obscured.left - obscured.right),
-            height: max(0, bounds.height - obscured.bottom - stageTop)
+            height: max(0, bounds.height - stageTop)
         )
-        placedWebView?.frame = stage.bounds
-        spinner.center = CGPoint(x: stage.bounds.midX, y: stage.bounds.midY)
-        reloadButton.frame = stage.bounds
-        let fallbackWidth = max(0, min(stage.bounds.width - Spacing.xl * 2, 420))
+        placeEmbed()
+        // What Plain shows in the embed's place centers in the part clear of the bar.
+        let clear = clearStage
+        spinner.center = CGPoint(x: clear.midX, y: clear.midY)
+        reloadButton.frame = clear
+        let fallbackWidth = max(0, min(clear.width - Spacing.xl * 2, 420))
         let fallbackSize = fallback.systemLayoutSizeFitting(
             CGSize(width: fallbackWidth, height: UIView.layoutFittingCompressedSize.height),
             withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel
         )
         fallback.frame = CGRect(
-            x: (stage.bounds.width - fallbackWidth) / 2, y: max(Spacing.l, (stage.bounds.height - fallbackSize.height) / 2 - Spacing.xl),
+            x: (clear.width - fallbackWidth) / 2, y: max(Spacing.l, (clear.height - fallbackSize.height) / 2 - Spacing.xl),
             width: fallbackWidth, height: fallbackSize.height
         )
     }

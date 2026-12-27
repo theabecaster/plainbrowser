@@ -199,7 +199,11 @@ Every text field lays out on every screen Plain supports with the keyboard up
   platform's official embed under Plain's header (who posted, where) with **Show Website**, a
   tinted capsule, always on screen. The pill leads with "Post View", as with "Reader". It shows
   by itself when a post's link stays in Plain, never in place of the platform's app; Show
-  Website, Back or the platform's refusal leave it for the real page in one crossfade.
+  Website, Back or the platform's refusal leave it for the real page in one crossfade. It runs to
+  the bottom edge of the screen, as a page does: a post scrolls behind the address bar and its last
+  line rests above it; a video that fills the frame keeps its picture and controls clear of the bar,
+  and its black goes on behind it. Below a post's end shows the post's own white where the embed is
+  always white (Instagram), else Plain's ground: no block of another color behind the bar.
 - **A message's actions are where Messages has them**: the long press (reactions on top, then
   Reply, Copy, Save, Edit, Undo Send), a swipe toward the trailing edge to reply, a double tap on
   its text for the reactions alone. Undo Send for 2 minutes and Edit for 15 (5 times), as in

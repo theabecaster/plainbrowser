@@ -147,7 +147,8 @@ extension WebViewPool {
         webView.allowsBackForwardNavigationGestures = false
         webView.allowsLinkPreview = false
         webView.isOpaque = false
-        webView.backgroundColor = .clear
+        // Under the page, never on it: what shows below a post's end, and it fades in with the post.
+        webView.backgroundColor = framed && page.isAlwaysWhite ? .white : .clear
         webView.scrollView.contentInsetAdjustmentBehavior = .never
         // A framed player fills its page: nothing to scroll, and no rubber band under a video.
         if framed, !page.measuresItself { webView.scrollView.isScrollEnabled = false }

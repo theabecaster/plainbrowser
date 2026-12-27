@@ -16503,6 +16503,18 @@
      "text": "The paper plane has weight: each tap kicks it up, and it drops for real."
     }
    ]
+  },
+  {
+   "build": 2612270051,
+   "order": 2612270051,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "post-view",
+     "text": "A post in Post View now runs behind the address bar, and its last line rests above it."
+    }
+   ]
   }
  ]
 }

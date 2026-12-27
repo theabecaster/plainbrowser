@@ -22,6 +22,8 @@ final class PageGround {
     /// The root view of the empty document, once the tab's page has committed.
     private var emptyRoot: UIView?
     private var hasCommitted = false
+    /// A PDF is drawn in a view of its own: what WebKit draws of a document before it is white.
+    private var isPDF = false
     /// The page said that it painted: WebKit's next drawing shows it.
     private var hasPainted = false
     /// The wait after the load's end, until another load begins.
@@ -89,8 +91,9 @@ final class PageGround {
 
     /// The tab's page is in, not drawn yet. `isBlank`: an `about:` page, which in a window a script
     /// opened is only the empty document its opener may still write into.
-    func pageCommitted(isBlank: Bool) {
+    func pageCommitted(isBlank: Bool, isPDF: Bool) {
         if isBlank, writeWatch != nil { return }
+        self.isPDF = isPDF
         writeWatch?.cancel()
         writeWatch = nil
         // What the document before it said of its paint is not this one's.
@@ -112,13 +115,11 @@ final class PageGround {
         }
     }
 
-    /// The load is over. A page always draws within moments of it; a PDF, in a view of its own that
-    /// is no document's, has drawn.
-    func loadEnded(isPDF: Bool) {
+    /// The load is over. A page always draws within moments of it; a PDF's own view is up.
+    func loadEnded() {
         guard hasCommitted else { return }
-        if isPDF { return lift() }
         endWait?.cancel()
-        endWait = lift(after: EngineChoices.pageGroundLoadEndWait)
+        endWait = lift(after: isPDF ? EngineChoices.pageGroundPaintWait : EngineChoices.pageGroundLoadEndWait)
     }
 
     /// Another load began before anything was drawn: the last one's end says nothing about it.
@@ -128,7 +129,7 @@ final class PageGround {
     }
 
     private func didDraw() {
-        guard let root = documentRoot else { return }
+        guard !isPDF, let root = documentRoot else { return }
         if hasPainted { return lift() }
         guard let emptyRoot else {
             // The first drawing of all came after the commit: it can still be the empty document's.

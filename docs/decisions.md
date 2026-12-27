@@ -22301,7 +22301,7 @@ moment, between Plain's paper and the page, and in a dark Plain too.
   none of ground over a painted page. If the empty document was never drawn (a link that opens a tab
   and answers at once), nothing tells its root from the page's: the page is asked once whether it has
   painted (`firstPaint`, as the launch picture does). A second after the load's end the ground goes in any
-  case, and a PDF's at its end.
+  case. A PDF's goes only at its load's end: WebKit draws white before the PDF's own view is up.
 - **Once per web view.** A later page replaces a page, and WebKit keeps that one up by itself.
 - **A window a script opens** (`window.open`) has it too, or a slow sign-in window was white for its whole
   wait. Its opener can also write into the empty document itself, and then no page comes: that document

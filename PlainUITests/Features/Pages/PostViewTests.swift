@@ -266,6 +266,45 @@ final class PostViewTests: XCTestCase {
         try capture("Video post", "video")
     }
 
+    /// The same in the post viewer over a chat, where no bar rests at the bottom: the post ends, and
+    /// the player stands, above the home indicator. The card's zoom is kept as frames, slowed ten
+    /// times, to see that nothing jumps where it lands. Runs on request.
+    func testCaptureUnderBarInViewer() throws {
+        executionTimeAllowance = 300
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        continueAfterFailure = false
+        server = try startTestServer()
+        let origin = "http://" + server.address("")
+        for (name, path, end) in [
+            ("long", "/post/www.instagram.com/p/LONG123/", "Last line of LONG123"),
+            ("video", "/post/www.tiktok.com/@plain/video/7255379108241198378", nil),
+        ] as [(String, String, String?)] {
+            let app = XCUIApplication.isolated()
+            app.launchArguments += [
+                "-PlainInMemoryStore", "-PlainPostViewTestSite", origin, "-PlainMessagesDesign", "standard",
+                "-PlainMessagesOpen", "conversation:3", "-PlainFixturePost", origin + path, "-PlainAnimationSpeed", "0.1",
+            ]
+            app.launch()
+            let card = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Ivy Tran")).firstMatch
+            XCTAssertTrue(card.waitFor(timeout: 30), "the card is on screen")
+            pause(4)
+            app.tapMiddle(of: card)
+            for index in 1...8 {
+                shot("viewer-\(name)-zoom-\(index)")
+                pause(0.3)
+            }
+            XCTAssertTrue(postView(app).waitFor(timeout: 15), "the post shows in the viewer")
+            pause(5)
+            shot("viewer-\(name)")
+            if let end {
+                scrollToEnd(of: app.webViews.links[end], in: app)
+                pause(1)
+                shot("viewer-\(name)-end")
+            }
+            app.terminate()
+        }
+    }
+
     /// The motion, slowed ten times (`-PlainAnimationSpeed 0.1`), as a strip of frames: the
     /// link's page crossfading to Post View, Show Website holding Post View's picture until the
     /// page has drawn and crossfading to it, and Back. Runs on request (`PLAIN_CAPTURE=1`).

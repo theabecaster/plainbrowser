@@ -1,0 +1,110 @@
+#if canImport(UIKit)
+import DesignSystem
+import UIKit
+import WebKit
+
+/// What a tab's web view shows until its first page has painted: the tab's own ground, private's
+/// black paper or Plain's paper, in the place of the white WebKit draws for its empty document
+/// (docs/decisions.md, "A tab shows its own ground until its page paints").
+///
+/// A plain view over the web view, once in its life: the page under it is never changed, and
+/// WebKit's own drawing says when it goes. WebKit keeps the empty document on screen until the
+/// first page has something to draw, then puts that page's root view in the empty one's place
+/// and sets the scroll view's content size, in one transaction: the ground leaves in the same one,
+/// so no frame shows white between the two and none shows the ground over a painted page.
+@MainActor
+final class PageGround {
+    private let cover = UIView()
+    private weak var webView: WKWebView?
+    /// WebKit's content view: the scroll view's first subview while nothing else is in it.
+    private weak var content: UIView?
+    private var watch: NSKeyValueObservation?
+    /// The root view of the empty document, once the tab's page has committed.
+    private var emptyRoot: UIView?
+    private var hasCommitted = false
+    /// The page said that it painted: WebKit's next drawing shows it.
+    private var hasPainted = false
+    private let paints: @MainActor () async -> Void
+    private let lifted: @MainActor () -> Void
+
+    /// - Parameters:
+    ///   - paints: returns once the committed page has painted, or after a while. Asked for only when
+    ///     the empty document was never drawn, so nothing tells its root view from the page's.
+    ///   - lifted: the ground is gone, and the web view's edges are the page's again.
+    init(over webView: WKWebView, isPrivate: Bool, paints: @escaping @MainActor () async -> Void, lifted: @escaping @MainActor () -> Void) {
+        self.webView = webView
+        self.paints = paints
+        self.lifted = lifted
+        content = webView.scrollView.subviews.first
+        cover.frame = webView.bounds
+        cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        cover.isUserInteractionEnabled = false
+        cover.accessibilityElementsHidden = true
+        // A private tab is black in a light Plain too.
+        if isPrivate { cover.overrideUserInterfaceStyle = .dark }
+        Paper.apply(to: cover, private: isPrivate)
+        webView.addSubview(cover)
+        // What the shell draws beside the page (a split's gutter, the side bar's veil) reads this.
+        webView.underPageBackgroundColor = isPrivate ? Palette.coal : Palette.background.resolvedColor(with: webView.traitCollection)
+    }
+
+    /// The tab's page is in, not drawn yet.
+    func pageCommitted() {
+        guard !hasCommitted, let webView else { return }
+        hasCommitted = true
+        emptyRoot = documentRoot
+        // WebKit sets the content size at every drawing it applies, changed or not.
+        watch = webView.scrollView.observe(\.contentSize) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.didDraw() }
+        }
+    }
+
+    /// The load is over. A page always draws within moments of it; a PDF, in a view of its own that
+    /// is no document's, has drawn.
+    func loadEnded(isPDF: Bool) {
+        guard hasCommitted else { return }
+        if isPDF { return lift() }
+        lift(after: EngineChoices.pageGroundLoadEndWait)
+    }
+
+    private func didDraw() {
+        guard let root = documentRoot else { return }
+        if hasPainted { return lift() }
+        guard let emptyRoot else {
+            // The first drawing of all came after the commit: it can still be the empty document's.
+            self.emptyRoot = root
+            Task { [weak self, paints] in
+                await paints()
+                guard let self else { return }
+                hasPainted = true
+                lift(after: EngineChoices.pageGroundPaintWait)
+            }
+            return
+        }
+        if root !== emptyRoot { lift() }
+    }
+
+    private func lift(after wait: Duration) {
+        Task { [weak self] in
+            try? await Task.sleep(for: wait)
+            self?.lift()
+        }
+    }
+
+    private func lift() {
+        guard cover.superview != nil else { return }
+        watch?.invalidate()
+        watch = nil
+        emptyRoot = nil
+        cover.removeFromSuperview()
+        lifted()
+    }
+
+    /// The root view of the document WebKit has drawn, under the content view's two containers and
+    /// the page's own; nil before any. WebKit makes another for each document. Were it ever built
+    /// another way, the end of the load takes the ground away.
+    private var documentRoot: UIView? {
+        content?.subviews.first?.subviews.first?.subviews.first?.subviews.first
+    }
+}
+#endif

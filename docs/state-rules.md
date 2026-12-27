@@ -1269,6 +1269,8 @@ apply only to what it leaves open.
    Blocked by Plain's pages list (WebKit 104): "Plain's ad and tracker blocking stopped
    this page." with Go Back (to the page the load left, or as Back) and Open Anyway under it, or Open
    Anyway alone; no Try Again. Open Anyway remembers the site and loads the page.
+   Loading, before the tab's first page has painted: the tab's own ground, private's black or Plain's
+   paper, never white (`PageGround`). Later pages: the page before stays until the next one paints.
    **Stop** ends a load without an error page. Stopped before the new page committed: the tab
    stays on the page it was showing, with that page's address and controls; a tab that had no
    page goes back to Start. Stopped after commit: the partly loaded page counts as loaded, with

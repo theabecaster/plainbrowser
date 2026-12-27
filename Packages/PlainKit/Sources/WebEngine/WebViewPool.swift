@@ -1698,6 +1698,7 @@ public final class WebViewPool {
         let (webView, controller, warmUp) = takeWebView(isPrivate: tab.isPrivate, profile: tab.profileID)
         let slot = Slot(tab: tab, webView: webView, controller: controller, pool: self)
         slot.warmUpNavigation = warmUp
+        slot.showGround()
         slot.lastUse = tick()
         slots[tab.id] = slot
         tab.set(\.tier, .live)
@@ -2223,7 +2224,11 @@ public final class WebViewPool {
     /// the configuration WebKit passes in, or `window.opener` breaks. It gets its own controller.
     /// - Parameter byLinkTap: a link the person tapped asked for the new window (`target=_blank`),
     ///   not a script's `window.open` (`openedByLinkTap`).
-    func openChild(configuration: WKWebViewConfiguration, from opener: Tab, byLinkTap: Bool = false) -> WKWebView? {
+    /// - Parameter loadsPage: the window opens on an address. One that doesn't is its opener's to
+    ///   write into, with no page of its own to wait for, so it shows no ground (`PageGround`).
+    func openChild(
+        configuration: WKWebViewConfiguration, from opener: Tab, byLinkTap: Bool = false, loadsPage: Bool = false
+    ) -> WKWebView? {
         // Plain's own open of a held-back pop-up passes the page's rate limit (one child, by its gate).
         let gate = mayOpenChild(from: opener)
         guard let host, gate.allowed, gate.replaying || popupLimiter.allow(opener.id, at: popupClock()) else { return nil }
@@ -2235,6 +2240,7 @@ public final class WebViewPool {
             id: UUID(), openerID: opener.id, isPrivate: opener.isPrivate, profileID: opener.profileID, pool: self, restoring: nil
         )
         let slot = Slot(tab: child, webView: webView, controller: controller, pool: self)
+        if loadsPage { slot.showGround() }
         slot.popups.openedByItself = gate.byItself || (self.slot(for: opener)?.popups.openedByItself ?? false)
         slot.lastUse = tick()
         slots[child.id] = slot
@@ -2523,6 +2529,19 @@ extension WebViewPool {
             guard let warmUp = warmUpNavigation, let navigation, navigation === warmUp else { return false }
             if ended { warmUpNavigation = nil }
             return true
+        }
+        /// The tab's own ground, until its first page has painted.
+        private(set) var ground: PageGround?
+        func showGround() {
+            guard let tab else { return }
+            ground = PageGround(over: webView, isPrivate: tab.isPrivate, paints: { [weak tab] in
+                guard let tab, let pool = tab.pool else { return }
+                _ = await pool.firstPaint(in: tab, contentfulOnly: true, limitMs: EngineChoices.pageGroundPaintLimitMs)
+            }, lifted: { [weak self] in
+                guard let self else { return }
+                ground = nil
+                webView.underPageBackgroundColor = convertedOverscroll
+            })
         }
         var isRestoring: Bool { pendingRestore != nil }
         /// A new tab waiting for its store's session cookies (`holdForCookies`): its commands

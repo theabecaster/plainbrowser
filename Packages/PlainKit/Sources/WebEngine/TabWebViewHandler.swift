@@ -257,6 +257,7 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
                 slot.warmUpNavigation = nil
                 if !tab.showsPostFrame, let url = webView.url { tab.set(\.url, url) }
             }
+            slot.ground?.pageCommitted()
             pool.navigationLeftProvisional(slot, navigation)
             pool.savedStateNavigationCommitted(slot)
             slot.postView.pending = nil
@@ -294,6 +295,7 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
         updateSecurity(of: webView)
         endRestore()
         if let tab, let pool, let slot = pool.slot(for: tab) {
+            slot.ground?.loadEnded(isPDF: tab.isPDF)
             pool.scheduleSave(slot)
             pool.contentModeDidFinish(slot, navigation: navigation)
         }
@@ -307,6 +309,7 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
         signposter.webView(webView, didFail: navigation, withError: error)
         endRestore()
         if let tab, let pool, let slot = pool.slot(for: tab) {
+            slot.ground?.loadEnded(isPDF: tab.isPDF)
             pool.appLinkNavigationEnded(navigation, in: slot, committed: false)
             pool.contentModeDidFail(slot, navigation: navigation)
         }
@@ -446,7 +449,8 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
     ) -> WKWebView? {
         guard let tab, let pool else { return nil }
         return pool.openChild(
-            configuration: configuration, from: tab, byLinkTap: navigationAction.navigationType == .linkActivated
+            configuration: configuration, from: tab, byLinkTap: navigationAction.navigationType == .linkActivated,
+            loadsPage: ["http", "https"].contains(navigationAction.request.url?.scheme?.lowercased())
         )
     }
 

@@ -22245,3 +22245,35 @@ closed, needs to be reviewed and fixed properly."
   (`loadFromOutside(_:closesTabOnHandoff:)`), as links from other apps and comments already did.
 - **A kept post is the post.** The viewer's page is shown again only while it is still on its post. If the
   person had gone on from it, the post loads again.
+
+## A tab shows its own ground until its page paints (2026-12-26, private-ground)
+
+A new private tab was white from the moment an address was sent until the page, or the error page,
+showed: a white flash on black paper, as long as the network took. A regular tab was white in the same
+moment, between Plain's paper and the page, and in a dark Plain too.
+
+- **Cause.** Every new web view holds an empty document, and WebKit paints it white. It keeps that
+  picture up until the first page has something to draw: through the wait for the server, and after the
+  commit for as long as a style sheet holds the page back. `underPageBackgroundColor` colors only what lies
+  past the document's edges, so it could not help (measured: colored edges round a white middle).
+- **Chosen: a cover of the tab's own ground** (`PageGround`) over the web view, from its making to its
+  first paint: private's black paper, in a light Plain too, or Plain's paper. The page under it is not
+  touched: not transparent, no style, no script. WebKit's edge color is the same ground meanwhile, for
+  what the shell draws beside the page (a split's gutter, the side bar's veil).
+- **One rule for both modes.** The start screen, the search sheet and the error page are paper, so white
+  between them was a flash as well, and in a dark Plain a bright one. A white page now comes once, from
+  paper to page, where it was paper, white, page.
+- **When it goes.** WebKit swaps the empty document's root view for the page's in the same transaction
+  that shows the page's first drawing, and sets the scroll view's content size in it. Plain watches that
+  size and compares the root view, both plain UIKit, and takes the cover away there: no frame of white, and
+  none of ground over a painted page. If the empty document was never drawn (a link that opens a tab
+  and answers at once), nothing tells its root from the page's: the page is asked once whether it has
+  painted (`firstPaint`, as the launch picture does). A second after the load's end the ground goes in any
+  case, and a PDF's at its end.
+- **Once per web view.** A later page replaces a page, and WebKit keeps that one up by itself.
+- **No ground** in a window a page opens with no address (`window.open('')`): its opener writes into the
+  empty document itself, and no page is on its way.
+- **Rejected:** a web view that is not opaque until the commit (the page could draw its first frame
+  transparent); a ground colored by a page of Plain's own (one more load per private tab); asking every
+  first page by script (its answer came up to 20 ms before WebKit showed the drawing, so white
+  showed for a frame).

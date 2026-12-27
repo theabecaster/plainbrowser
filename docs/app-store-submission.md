@@ -60,6 +60,7 @@ Checked in App Store Connect on 2026-12-08: items 3 (App Privacy, published with
      | User Content | Photos or Videos | Only a link card's picture inside a reported message |
      | User Content | Other User Content | Site Comments (public), likes, a report's note |
      | Contacts | Contacts | Who is in which conversation, and blocks (a social graph inside Plain; Plain never reads the address book) |
+     | Contact Info | Name | A friend's name in a mention in a Site Comment, and in a report on a person nearby (since 1.1.0, 2026-12-27: add it in App Store Connect with that version) |
      | Usage Data | Product Interaction | Likes on comments, each chat's last read message, posting-limit counters |
 
    - Recommended, conservative: also tick **Diagnostics > Other Diagnostic Data**, App
@@ -67,7 +68,7 @@ Checked in App Store Connect on 2026-12-08: items 3 (App Privacy, published with
      route, status, duration and an error code per request (`server/internal/httpx/middleware.go`),
      with no account, device or IP address. Leaving it unticked is defensible for logs with no
      identifier; ticking it costs nothing and can't be wrong.
-   - Leave unticked: Name, Phone, Physical Address, Other Contact Info, Health, Fitness, Financial,
+   - Leave unticked: Phone, Physical Address, Other Contact Info, Health, Fitness, Financial,
      Location, Sensitive Info, Browsing History, Search History, Purchases, Audio Data, Gameplay,
      Customer Support, Advertising Data, Other Usage Data, Crash Data, Performance Data, Other Data.
    - Press **Publish**. The table matches `Plain/PrivacyInfo.xcprivacy` and `docs/app-store-readiness.md`.

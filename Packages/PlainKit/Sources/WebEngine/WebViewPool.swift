@@ -817,6 +817,9 @@ public final class WebViewPool {
         slots[tab.id]?.webView
     }
 
+    /// The web views tabs have now, under the same rule as `webView(for:)`. None is made or woken.
+    public var liveWebViews: [WKWebView] { slots.values.map(\.webView) }
+
     // MARK: - Tabs
 
     /// A new tab, without a web view until it is attached or loads something. Pass `restoring` to

@@ -70,6 +70,9 @@ import WebKit
         let source = check + """
 
             ;(() => {
+              // Once per document, whoever asked first (`checkLoadedPage`).
+              if (globalThis.__plainReaderChecked) return;
+              globalThis.__plainReaderChecked = true;
               let available = false;
               try { available = !!document.body && isProbablyReaderable(document); } catch (e) {}
               window.webkit.messageHandlers.\(Self.messageName).postMessage(available);
@@ -86,9 +89,21 @@ import WebKit
     @discardableResult
     public func installPrepared(in controller: WKUserContentController) -> Bool {
         guard let checkScript else { return false }
-        controller.addUserScript(checkScript)
+        // The handler first: a page that ends its load between the two has someone to report to.
         controller.add(WeakMessageHandler(self), contentWorld: world, name: Self.messageName)
+        controller.addUserScript(checkScript)
         return true
+    }
+
+    /// Asks a page that loaded before its controller had the check: it reports as any page does.
+    /// Nothing for a page that has reported. One still being parsed reports at its end by itself,
+    /// and so does the page a load on its way will bring: `url` is that one's already, so the
+    /// document still there is left alone.
+    public func checkLoadedPage(in webView: WKWebView) {
+        guard let checkScript, let url = webView.url, isAvailable(in: webView) == nil else { return }
+        webView.callAsyncJavaScript(
+            "if (document.readyState === 'loading' || document.URL !== url) return;\n" + checkScript.source,
+            arguments: ["url": url.absoluteString], in: nil, in: world)
     }
 
     /// The last readerable report for the page `webView` shows now, or `nil` before it reports.

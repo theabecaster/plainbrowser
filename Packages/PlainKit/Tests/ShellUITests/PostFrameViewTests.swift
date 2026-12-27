@@ -199,7 +199,6 @@ struct PostFrameViewTests {
         // The post viewer over the page area: the moment is held, then starts again.
         let key = PostViewerKey(message: UUID(), url: post.url!)
         _ = browser.messagesUI.viewer.rules.open(key, now: Date())
-        browser.hideDarkPagesSuggestion()
         #expect(ui.pending == nil && ui.momentTab === tab)
         browser.messagesUI.viewer.rules.dropShown()
         #expect(ui.pending != nil, "the page is in front again")

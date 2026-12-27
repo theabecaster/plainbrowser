@@ -187,19 +187,17 @@ extension BrowserViewController {
         updatePostViewerAccessibility()
         viewerView.layoutIfNeeded()
         let picture = controller.postPicture(for: post.message)
+        // Kept warm and done loading: closed while it still loaded, it waits as a new one does.
+        let isReady = reused && tab.postFrame.map { $0.phase != .loading && $0.phase != .idle } == true
         let pageSize = viewerView.pageContainer.bounds.size
         func makeCover() -> PostFrameView {
-            PostFrameView.standIn(for: content, picture: picture, size: pageSize, top: 0, bottom: view.safeAreaInsets.bottom, waits: !reused)
+            PostFrameView.standIn(for: content, picture: picture, size: pageSize, top: 0, bottom: view.safeAreaInsets.bottom, waits: !isReady)
         }
-        if !reused {
-            session.pool.framePost(content, in: tab)
-            viewerView.setCover(makeCover())
-        } else {
-            viewerView.setCover(nil)
-        }
+        if !reused { session.pool.framePost(content, in: tab) }
+        viewerView.setCover(isReady ? nil : makeCover())
         session.pool.attach(tab, to: viewerView.pageContainer)
         viewerView.keepCoverOnTop()
-        watchPostViewerPage(tab, reused: reused)
+        watchPostViewerPage(tab, isReady: isReady)
 
         switch placement {
         case .pageArea:
@@ -238,9 +236,9 @@ extension BrowserViewController {
                 viewer.rules.openEnded(landed: true)
                 return true
             }
-            // The live viewer loads under the moving picture of it. A page kept warm is ready: the
-            // zoom still lands on the card's picture, which then fades off the post.
-            if reused { viewerView.setCover(makeCover()) }
+            // The live viewer loads under the moving picture of it. A page that is ready
+            // has it too: the zoom lands on the card's picture, which then fades off the post.
+            if isReady { viewerView.setCover(makeCover()) }
             viewerView.isHidden = true
             let standIn = PostViewerView.standIn(
                 url: content.url, cover: makeCover(), size: viewerView.bounds.size,
@@ -464,7 +462,7 @@ extension BrowserViewController {
     }
 
     /// The header follows the page, and the cover leaves once the page has something to show.
-    private func watchPostViewerPage(_ tab: Tab, reused: Bool) {
+    private func watchPostViewerPage(_ tab: Tab, isReady: Bool) {
         let viewer = viewerUI
         viewer.observation?.cancel()
         tab.onProgress = { [weak self, weak tab] progress in
@@ -479,8 +477,8 @@ extension BrowserViewController {
             viewerView.setCanGoBack(new.canGoBack || tab.returnsToPostFrame)
         }
         viewer.readyWatch?.cancel()
-        viewer.isPageReady = reused
-        if reused {
+        viewer.isPageReady = isReady
+        if isReady {
             endPostViewerReady("warm")
             return
         }

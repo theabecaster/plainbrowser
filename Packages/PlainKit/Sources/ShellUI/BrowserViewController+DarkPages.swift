@@ -377,6 +377,12 @@ extension BrowserViewController {
     func darkPagesFollowCover() {
         if isPageAppearanceHeld {
             if darkPagesUI.suggestion?.isShowing == true { darkPagesUI.suggestion?.hide() }
+            // Its wait starts again with the page in front, not under what covers it. (One that
+            // waits for a menu to close has no moment to hold, and runs on.)
+            if darkPagesUI.momentTab != nil {
+                darkPagesUI.pending?.cancel()
+                darkPagesUI.pending = nil
+            }
             return
         }
         guard darkPagesUI.pending == nil, darkPagesUI.suggestion?.isShowing != true,

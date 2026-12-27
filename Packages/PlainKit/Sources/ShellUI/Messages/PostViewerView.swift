@@ -184,7 +184,7 @@ final class PostViewerView: UIView, UIGestureRecognizerDelegate {
     func dropCover() {
         guard let cover else { return }
         self.cover = nil
-        Motion.animate(Motion.quick, changes: { cover.alpha = 0 }, completion: Motion.ensured(Motion.quickSpring) { cover.removeFromSuperview() })
+        Motion.animate(Motion.quick, crossfading: pageContainer, changes: { cover.alpha = 0 }, completion: Motion.ensured(Motion.quickSpring) { cover.removeFromSuperview() })
     }
 
     /// A picture of the viewer as it opens, for the zoom from the card: the header and the

@@ -16429,11 +16429,6 @@
    "version": "1.1.0",
    "lines": [
     {
-     "kind": "New",
-     "article": "page-errors",
-     "text": "When a page cannot be reached, tap beside Try Again to fly a paper plane while you wait."
-    },
-    {
      "kind": "Changed",
      "article": "private-tabs",
      "text": "Private now pours in like black ink and drains away when you leave."
@@ -16455,6 +16450,11 @@
    "order": 0,
    "version": "1.1.0",
    "lines": [
+    {
+     "kind": "New",
+     "article": "page-errors",
+     "text": "When a page cannot be reached, tap beside Try Again to fly a paper plane while you wait."
+    },
     {
      "kind": "Fixed",
      "article": "link-preview",

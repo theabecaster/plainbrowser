@@ -22,7 +22,7 @@ final class PostFrameView: UIView, PostFrameSurface {
     private weak var postFrame: PostFrame?
     private let post: FramedPost
     private var obscured = UIEdgeInsets.zero
-    private weak var placedWebView: UIView?
+    private weak var placedWebView: WKWebView?
 
     private let header = UIView()
     private let mark = UIImageView()
@@ -199,7 +199,7 @@ final class PostFrameView: UIView, PostFrameSurface {
                 // Unseen until the post is in: no half-drawn embed, no flash of its white page.
                 webView.alpha = phase == .shown ? 1 : 0
                 // The post runs under the bar's glass with no band over it, as a page.
-                (webView as? WKWebView)?.scrollView.hideChromeEdgeEffects()
+                webView.scrollView.hideChromeEdgeEffects()
                 stage.insertSubview(webView, at: 0)
                 setNeedsLayout()
             }
@@ -271,7 +271,7 @@ final class PostFrameView: UIView, PostFrameSurface {
     /// Places the embed. A post's scroll range ends above the bar the way a page's does
     /// (`WebViewPool.setInsets`, `followObscuredBottom`).
     private func placeEmbed() {
-        guard let webView = placedWebView as? WKWebView else { return }
+        guard let webView = placedWebView else { return }
         webView.frame = embedFrame
         guard embedScrolls else { return }
         let insets = UIEdgeInsets(top: 0, left: 0, bottom: coveredBottom, right: 0)

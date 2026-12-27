@@ -1,35 +1,10 @@
 import Foundation
 
-/// The post viewer's rules (docs/research/post-viewing.md; owner, 2026-12-07): a card's tap opens
-/// its post in a viewer over the chat, not in a new tab. The viewer's page becomes a tab only
+/// The post viewer's rules (docs/research/post-viewing.md; owner, 2026-12-07): a post card's
+/// tap opens its post (`FramedPost`) in a viewer over the chat, not in a new tab; any other link is
+/// an ordinary link and opens a tab (owner, 2026-12-26). The viewer's page becomes a tab only
 /// when the user asks ("Open as Tab"), and then without a reload. Pure, so the rules are tested
 /// without a web view.
-
-/// What a card's tap shows in the viewer.
-public enum PostViewerContent: Hashable, Sendable {
-    /// The platform's official embed in Plain's post frame (`FixedChoices.postFramePlatforms`).
-    case frame(FramedPost)
-    /// The page at the card's address (YouTube's mobile page, an article, any other link).
-    case page(URL)
-
-    /// Nil for an address the viewer never loads: only web pages open in it.
-    public init?(_ card: PostCard) {
-        if let post = FramedPost(card) {
-            self = .frame(post)
-            return
-        }
-        guard let scheme = card.url.scheme?.lowercased(), scheme == "https" || scheme == "http", card.url.host() != nil else { return nil }
-        self = .page(card.url)
-    }
-
-    /// The post's address: what Copy Link and Share give.
-    public var url: URL {
-        switch self {
-        case .frame(let post): post.url
-        case .page(let url): url
-        }
-    }
-}
 
 /// Where the viewer sits (docs/state-rules.md, "The post viewer").
 public enum PostViewerPlacement: String, Sendable, Equatable {

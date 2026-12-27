@@ -11188,6 +11188,8 @@ look (docs/state-rules.md, the share sheet and Send in Plain rows):
 
 ## A link from a thread makes way for the page (2026-12-07)
 
+- **Superseded for links 2026-12-26** by "A chat's link opens one new tab" (end of this file): the
+  pane closes. What follows still holds for a post and for Plain Team's places.
 - **Asked:** "on the duo when I click a link on the thread it opens the page but if I'm full
   screen chat I don't even realize it went. have the chat side lane collapse a bit so it's
   obvious it navigated".
@@ -14810,8 +14812,8 @@ stays on the Messages sheet; it should dismiss then and just show me the link I 
   stays and the page loads beside it; a pane that has the whole width gives the page back
   beside it.
 - **The doors, and what each does now.**
-  - A link or a link card tapped in a chat (`messagesOpenLink`): as before, closes over the
-    page, stays beside it and makes way.
+  - A link or a link card tapped in a chat (`messagesOpenLink`): closes over the page, and since
+    2026-12-26 beside it too ("A chat's link opens one new tab", end of this file).
   - A link from another app, a notification that targets a page, a widget, Siri, Shortcuts,
     Spotlight, Handoff, a dropped link, a new window's page (`arrivalTab` under `showArrival`,
     `openInThisWindow`): gives the page back. An app that takes the link first opens no tab,
@@ -19196,8 +19198,9 @@ my messages aren't exposed."
 - **Who counts as outside.** A page link that brings Plain forward: the scene's links and
   activities (`SceneDelegate`: another app's link to the default browser, a universal link, the
   share extension's Open in Plain, a widget's or Shortcuts' page, Spotlight, Handoff). They ask
-  `PageAsk.linkFromOutside`; links tapped inside Plain (a chat, a post card, Plain Team, a
-  Passport) keep `.outside` and today's rule (beside the page the pane stays).
+  `PageAsk.linkFromOutside`; links tapped inside Plain (a post card, Plain Team's places, a
+  Passport) keep today's rule (beside the page the pane stays). A chat's link closes the pane
+  since 2026-12-26 (`PageAsk.chat`).
 - **What it does.** What `.outside` does (the full-screen chat goes down as the page comes in, a
   post viewer goes), and a side pane on Messages closes too, at any width, in the same
   `givePageItsRoom` pass (one door, as the page controls' "bring the page forward" uses). The
@@ -22173,3 +22176,29 @@ had these faults:
   intro and the start screen all read.
 - **Unchanged:** the times (0.62 s, 0.16 s, 0.85 s), the order, the sound and the taps' rule. Nothing new runs
   before the first frame.
+
+## A chat's link opens one new tab (owner, 2026-12-26, chat-links)
+
+Owner, on TestFlight: "when I open regular non social links from messages should open a new tab with
+that link and dismiss messages. rn it's doing something weird and opening a tab I had previously
+closed, needs to be reviewed and fixed properly."
+
+- **Cause.** Most links in a chat show as a card, and since "The post viewer" (2026-12-07) a tap on any
+  card opened the viewer, a post or not. So an ordinary link made no tab and Messages stayed. The viewer
+  keeps the page closed last for a minute, so the same card tapped again brought that page back, even when
+  the person had gone on from the link to another page. A link in a message's text was never affected.
+- **Chosen: the viewer shows posts only.** What Post View can show (`FramedPost`, the one place that
+  decides it) opens in the viewer. Every other card is an ordinary link: an article, a profile page, a
+  Facebook post with no video. `PostViewerContent` and the old card-to-tab zoom are gone.
+- **One way out of a chat** (`messagesOpenLink`): a link in text, its card, the chat's gallery and a held
+  notice's chat. The app that claims the link gets it first, and then Plain stays as it was, Messages too.
+  (A held
+  notice's chat is a look at one message: it closes at the tap either way.) Else `openLink(_:from:)` makes one new tab after the tab on screen, in its mode and profile, and shows it.
+  With only the window's empty tab, that tab is filled. A second tap while iOS is asked does nothing.
+- **Messages goes away beside the page too.** This replaces the choice of 2026-12-07 to keep the pane and
+  narrow it for a link. The pane closes with the page's arrival, as for a link from another app, and keeps
+  its chat, scroll place and draft. A tracking number does the same. A post still opens beside the chat.
+- **No empty tab after a handover.** A link whose site passes it on to an app closes the tab made for it
+  (`loadFromOutside(_:closesTabOnHandoff:)`), as links from other apps and comments already did.
+- **A kept post is the post.** The viewer's page is shown again only while it is still on its post. If the
+  person had gone on from it, the post loads again.

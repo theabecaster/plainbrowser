@@ -313,7 +313,7 @@ chats that sent it.
     package, UPS" / "Saved, Shoes".
   - The same saved state shows on every bubble with that code, in every chat (the key decides).
 - **A tap on the underlined code**: opens tracking in a new tab, as links do (`openLink`), with
-  Plain's link cleaning; the chat closes where it covers the page, as for any chat link.
+  Plain's link cleaning; the chat closes, over the page and beside it, as for any chat link.
 - **Long press on the message**: the menu gains, after Open/Copy Link: **Track Package**, **Save
   Package…** (or **Show Package** once saved), **Copy Tracking Number**. With two codes, each item names its
   carrier ("Track UPS Package").

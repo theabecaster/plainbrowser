@@ -150,7 +150,7 @@ extension BrowserViewController: HelpPlaceOpening {
             clearSheetsForPlace(generation) { [weak self] in
                 guard let self, self.helpPlacesUI.generation == generation else { return }
                 let narrows = self.isMessagesInPane && self.sidePaneUI.takesOver && Self.isOnThePage(place)
-                if narrows { self.givePageItsRoom(for: .chat, cause: .user) }
+                if narrows { self.givePageItsRoom(for: .place, cause: .user) }
                 self.hideMessagesSurface(animated: true, cause: .user) { [weak self] in
                     guard let self, self.helpPlacesUI.generation == generation else { return }
                     // Messages could not leave (a post's zoom holds it): nothing opens behind it.

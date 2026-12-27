@@ -16454,6 +16454,11 @@
      "kind": "Fixed",
      "article": "default-browser",
      "text": "While another browser is your default, the search field now reminds you, in every profile."
+    },
+    {
+     "kind": "Fixed",
+     "article": "link-preview",
+     "text": "A link in a chat always opens in a new tab, never a page you closed."
     }
    ]
   }

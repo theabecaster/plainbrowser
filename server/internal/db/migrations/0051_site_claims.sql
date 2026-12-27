@@ -1,5 +1,9 @@
 -- Site claims, phase 1 (docs/research/site-claim-design.md §5.1, §9).
 
+-- Every comments read and sign-up reads settings: a wait for its lock is
+-- capped, and the migration tried again (migrate.go).
+SET LOCAL lock_timeout = '3s';
+
 -- The "New site claim" push to Plain's owner: 1 an hour (L20).
 ALTER TABLE settings ADD COLUMN claims_push_at timestamptz;
 

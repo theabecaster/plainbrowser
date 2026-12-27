@@ -23,6 +23,8 @@ final class PostFrameView: UIView, PostFrameSurface {
     private let post: FramedPost
     private var obscured = UIEdgeInsets.zero
     private weak var placedWebView: WKWebView?
+    /// A stand-in's picture of the post, where the post will be.
+    private var picture: UIImageView?
 
     private let header = UIView()
     private let mark = UIImageView()
@@ -189,7 +191,7 @@ final class PostFrameView: UIView, PostFrameSurface {
     // MARK: State
 
     private func update(animated: Bool) {
-        // A stand-in is the frame before its embed: no wait, no way to reload.
+        // A stand-in is the frame before its embed: it waits, with no way to reload.
         let phase = postFrame?.phase ?? .loading
         let webView = postFrame?.webView
         if placedWebView !== webView {
@@ -216,7 +218,7 @@ final class PostFrameView: UIView, PostFrameSurface {
         stage.backgroundColor = showsBlackStage ? .black : .clear
         let onBlack: UIColor = showsBlackStage ? .white : Palette.ink
         spinner.color = showsBlackStage ? .white : Palette.inkSecondary
-        if phase == .loading, postFrame != nil { spinner.startAnimating() } else { spinner.stopAnimating() }
+        if phase == .loading { spinner.startAnimating() } else { spinner.stopAnimating() }
         reloadButton.tintColor = onBlack
         reloadButton.isHidden = phase != .stopped
         fallback.isHidden = phase != .unavailable
@@ -232,24 +234,31 @@ final class PostFrameView: UIView, PostFrameSurface {
     /// top of a post's stage; centered on a video's black). The zoom then lands on the frame's own
     /// layout and colors, not on a page that changes as the frame replaces it. `bottom`: what the
     /// live frame will keep clear there (a stand-in is laid out before it is in a window).
-    static func standIn(for post: FramedPost, picture: UIImage?, size: CGSize, top: CGFloat, bottom: CGFloat) -> UIView {
+    static func standIn(for post: FramedPost, picture: UIImage?, size: CGSize, top: CGFloat, bottom: CGFloat) -> PostFrameView {
         let view = PostFrameView(post: post, postFrame: nil)
         view.frame = CGRect(origin: .zero, size: size)
         view.isUserInteractionEnabled = false
         view.accessibilityElementsHidden = true
         view.obscured = UIEdgeInsets(top: top, left: 0, bottom: bottom, right: 0)
-        view.layoutIfNeeded()
         if let picture, picture.size.width > 0, picture.size.height > 0 {
-            let stage = view.clearStage
-            let height = stage.width * picture.size.height / picture.size.width
             let imageView = UIImageView(image: picture)
             imageView.contentMode = .scaleAspectFill
             imageView.clipsToBounds = true
-            let y = view.showsBlackStage ? max(0, (stage.height - height) / 2) : 0
-            imageView.frame = CGRect(x: 0, y: y, width: stage.width, height: min(height, stage.height))
-            view.stage.addSubview(imageView)
+            // Under the spinner: the picture is not the post yet.
+            view.stage.insertSubview(imageView, at: 0)
+            view.picture = imageView
         }
+        view.layoutIfNeeded()
         return view
+    }
+
+    /// Placed at every layout: the screen can turn or fold while the post loads.
+    private func placePicture() {
+        guard let picture, let size = picture.image?.size else { return }
+        let stage = clearStage
+        let height = stage.width * size.height / size.width
+        let y = showsBlackStage ? max(0, (stage.height - height) / 2) : 0
+        picture.frame = CGRect(x: 0, y: y, width: stage.width, height: min(height, stage.height))
     }
 
     // MARK: Layout
@@ -329,6 +338,7 @@ final class PostFrameView: UIView, PostFrameSurface {
             height: max(0, bounds.height - stageTop)
         )
         placeEmbed()
+        placePicture()
         // What Plain shows in the embed's place centers in the part clear of the bar.
         let clear = clearStage
         spinner.center = CGPoint(x: clear.midX, y: clear.midY)

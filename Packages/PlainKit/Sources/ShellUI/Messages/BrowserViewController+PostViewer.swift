@@ -186,7 +186,7 @@ extension BrowserViewController {
         viewerView.layoutIfNeeded()
         let picture = controller.postPicture(for: post.message)
         let pageSize = viewerView.pageContainer.bounds.size
-        func makeCover() -> UIView {
+        func makeCover() -> PostFrameView {
             PostFrameView.standIn(for: content, picture: picture, size: pageSize, top: 0, bottom: view.safeAreaInsets.bottom)
         }
         if !reused {

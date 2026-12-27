@@ -267,8 +267,9 @@ final class PostViewTests: XCTestCase {
     }
 
     /// The same in the post viewer over a chat, where no bar rests at the bottom: the post ends, and
-    /// the player stands, above the home indicator. The card's zoom is kept as frames, slowed ten
-    /// times, to see that nothing jumps where it lands. Runs on request.
+    /// the player stands, above the home indicator. The card's zoom and the way back run at a tenth
+    /// of their speed for the row's recording (`scripts/matrix.sh --record`): a tap returns only once
+    /// the motion has ended, so no shot here shows it. Runs on request.
     func testCaptureUnderBarInViewer() throws {
         executionTimeAllowance = 300
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
@@ -289,13 +290,16 @@ final class PostViewTests: XCTestCase {
             XCTAssertTrue(card.waitFor(timeout: 30), "the card is on screen")
             pause(4)
             app.tapMiddle(of: card)
-            for index in 1...8 {
-                shot("viewer-\(name)-zoom-\(index)")
-                pause(0.3)
-            }
             XCTAssertTrue(postView(app).waitFor(timeout: 15), "the post shows in the viewer")
             pause(5)
             shot("viewer-\(name)")
+            app.buttons["postViewer.close"].firstMatch.tap()
+            XCTAssertTrue(waitUntil(timeout: 15) { !self.postView(app).exists && card.isHittable }, "back at the card")
+            pause(2)
+            shot("viewer-\(name)-back")
+            app.tapMiddle(of: card)
+            XCTAssertTrue(postView(app).waitFor(timeout: 15), "the post shows again")
+            pause(2)
             if let end {
                 scrollToEnd(of: app.webViews.links[end], in: app)
                 pause(1)
@@ -303,6 +307,61 @@ final class PostViewTests: XCTestCase {
             }
             app.terminate()
         }
+    }
+
+    /// The viewer while its post loads, then turned on its side and back: the card's picture and the
+    /// spinner follow the screen. Runs on request.
+    func testCaptureViewerWaiting() throws {
+        executionTimeAllowance = 300
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        continueAfterFailure = false
+        server = try startTestServer()
+        let origin = "http://" + server.address("")
+        let orientation = XCUIDevice.shared.orientation
+        addTeardownBlock { XCUIDevice.shared.orientation = orientation.isValidInterfaceOrientation ? orientation : .portrait }
+        for (name, path) in [
+            ("post", "/post/www.instagram.com/p/WAIT123/"), ("video", "/post/www.tiktok.com/@plain/video/7000000000000000000"),
+        ] {
+            let app = XCUIApplication.isolated()
+            app.launchArguments += [
+                "-PlainInMemoryStore", "-PlainPostViewTestSite", origin, "-PlainMessagesDesign", "standard",
+                "-PlainMessagesOpen", "conversation:3", "-PlainFixturePost", origin + path,
+            ]
+            app.launch()
+            let card = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Ivy Tran")).firstMatch
+            XCTAssertTrue(card.waitFor(timeout: 30), "the card is on screen")
+            pause(2)
+            app.tapMiddle(of: card)
+            XCTAssertTrue(app.buttons["postViewer.close"].firstMatch.waitFor(timeout: 15), "the viewer shows")
+            pause(1)
+            shot("waiting-\(name)")
+            XCUIDevice.shared.orientation = .landscapeLeft
+            pause(2)
+            shot("waiting-\(name)-turned")
+            XCUIDevice.shared.orientation = .portrait
+            pause(2)
+            shot("waiting-\(name)-turned-back")
+            app.terminate()
+        }
+    }
+
+    /// The Page Appearance question is the website's: over a light-only page in Plain's dark colors
+    /// it is due, and a post opened there keeps it away until Show Website. Runs on request.
+    func testCaptureAppearanceQuestionWaits() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        let look = XCUIDevice.shared.appearance
+        addTeardownBlock { XCUIDevice.shared.appearance = look }
+        XCUIDevice.shared.appearance = .dark
+        let app = try launch()
+        app.webViews.links["Shared post"].tap()
+        XCTAssertTrue(postView(app).waitFor(timeout: 10), "Post View shows")
+        let question = app.buttons["darkPagesSuggestion.turnOn"]
+        pause(4)
+        shot("question-over-post")
+        XCTAssertFalse(question.exists, "nothing is asked over a post")
+        app.buttons["postFrame.open"].firstMatch.tap()
+        XCTAssertTrue(question.waitFor(timeout: 15), "the website gets the question")
+        shot("question-over-website")
     }
 
     /// The motion, slowed ten times (`-PlainAnimationSpeed 0.1`), as a strip of frames: the

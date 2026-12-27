@@ -345,7 +345,8 @@ extension WebViewPool {
 
     /// Whether another page's script wrote the document that shows. WebKit gives such a document its
     /// writer's address, while the window's history still has the page before it, or nothing; a
-    /// reload loads that instead. A page on its way differs too: that is `isLoading`.
+    /// reload loads that instead. A page on its way differs too: that is `isLoading`. Not told: a window
+    /// whose page had its writer's own address, or that gave itself a new one after it was written.
     private func showsWrittenDocument(_ webView: WKWebView) -> Bool {
         !webView.isLoading && webView.url != webView.backForwardList.currentItem?.url
     }

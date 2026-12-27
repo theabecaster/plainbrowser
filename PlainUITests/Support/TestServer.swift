@@ -69,7 +69,8 @@ import UIKit
 /// - `/post-links`, `/post/<host>/<path>`, `/embed/<platform>/<id>`: Post View's stand-ins for
 ///   the platforms (`-PlainPostViewTestSite`): a page linking to the posts, a post's own page and
 ///   its embed (`ABC123` shows, `GONE99` never measures, `LONG123` runs past the screen,
-///   `SHORT123` ends on it; an X post is dark, a TikTok one is a player that fills its frame).
+///   `SHORT123` ends on it, `WAIT123` and the video `7000000000000000000` wait as `/held` does; an
+///   X post is dark, a TikTok one is a player that fills its frame).
 /// - `/held`: a page whose answer waits until the test calls `releaseHeld()` (at most
 ///   `heldLimit`): it stays loading for as long as the test needs, however slow the steps before.
 /// - `/held-style`: a page that commits at once and can't paint until its style sheet comes, which
@@ -206,7 +207,8 @@ final class TestServer: @unchecked Sendable {
                 })
             }
             // The page a style sheet holds back comes at once, and its sheet waits.
-            if path.hasPrefix("/held"), !path.hasPrefix("/held-style"), !path.hasPrefix("/held-link") {
+            if path.hasPrefix("/held") && !path.hasPrefix("/held-style") && !path.hasPrefix("/held-link")
+                || path.hasPrefix("/embed/") && (path.contains("WAIT123") || path.contains("7000000000000000000")) {
                 if path.hasPrefix("/held-dropped"), self.dropsHeld { return connection.cancel() }
                 if path.hasPrefix("/held-later"), self.answersNextHeld {
                     self.answersNextHeld = false

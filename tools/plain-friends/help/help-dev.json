@@ -16529,14 +16529,29 @@
    ]
   },
   {
-   "build": 0,
-   "order": 0,
+   "build": 2612270449,
+   "order": 2612270449,
    "version": "1.1.0",
    "lines": [
     {
      "kind": "Fixed",
      "article": "popups",
      "text": "On iPad, a window that a page opens and writes into keeps its text."
+    },
+    {
+     "kind": "Fixed",
+     "article": "post-view",
+     "text": "Plain no longer asks about Page Appearance over a post; it asks on the website."
+    },
+    {
+     "kind": "Fixed",
+     "article": "post-view",
+     "text": "A post still loading in a chat keeps its picture in place when you turn or fold the phone."
+    },
+    {
+     "kind": "Fixed",
+     "article": "post-view",
+     "text": "Opening a post again from a chat no longer flickers."
     }
    ]
   }

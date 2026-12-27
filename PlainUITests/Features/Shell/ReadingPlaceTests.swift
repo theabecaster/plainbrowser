@@ -179,21 +179,26 @@ final class ReadingPlaceTests: XCTestCase {
 
     // MARK: A turn
 
-    func testATurnKeepsTheLine() throws {
+    // One test for each page: a page's four turns take half a minute, and all five are more than a test's time.
+    func testATurnKeepsTheLine() throws { try turn("text", .middle) }
+    func testATurnKeepsTheLineAmongImages() throws { try turn("images", .middle) }
+    func testATurnKeepsTheLineInColumns() throws { try turn("columns", .middle) }
+    func testATurnKeepsTheLineNearTheTop() throws { try turn("text", .nearTop) }
+    func testATurnKeepsTheLineNearTheEndOfAShortPage() throws { try turn("short", .nearEnd) }
+
+    private func turn(_ kind: String, _ place: Place) throws {
         try skipIfDuoRotation()
-        for (kind, place) in [("text", Place.middle), ("images", .middle), ("columns", .middle), ("text", .nearTop), ("short", .nearEnd)] {
-            let app = XCUIApplication.introSeen()
-            app.launchArguments += ["-PlainPaneProbe"]
-            app.launch()
-            startUpright(app)
-            app.go(to: server.address("/place/\(kind)"), heading: "Place")
-            pause(1)
-            let upright = try read(app, place)
-            for (orientation, name) in [(UIDeviceOrientation.landscapeLeft, "side"), (.portrait, "back"), (.landscapeLeft, "side again"), (.portrait, "back again")] {
-                let count = notes().count
-                XCUIDevice.shared.orientation = orientation
-                report(app, "\(kind) \(place) \(name)", try note(after: count, "resize"), from: upright)
-            }
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainPaneProbe"]
+        app.launch()
+        startUpright(app)
+        app.go(to: server.address("/place/\(kind)"), heading: "Place")
+        pause(1)
+        let upright = try read(app, place)
+        for (orientation, name) in [(UIDeviceOrientation.landscapeLeft, "side"), (.portrait, "back"), (.landscapeLeft, "side again"), (.portrait, "back again")] {
+            let count = notes().count
+            XCUIDevice.shared.orientation = orientation
+            report(app, "\(kind) \(place) \(name)", try note(after: count, "resize"), from: upright)
         }
     }
 }

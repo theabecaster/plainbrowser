@@ -130,7 +130,7 @@ final class DefaultAskTests: XCTestCase {
         for kept in ["believed", "closed"] {
             let app = try launchKept(kept)
             XCTAssertTrue(ask(app).waitFor(timeout: 5), "\(kept): the first empty field after the update")
-            app.makeWorkProfile()
+            app.makeWorkProfile(from: server.address("/a"))
             XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 5))
             XCTAssertTrue(ask(app).waitFor(timeout: 3), "\(kept): in Work")
             app.closeSearchSheet()
@@ -160,6 +160,7 @@ final class DefaultAskTests: XCTestCase {
 
     private func launchKept(_ kept: String) throws -> XCUIApplication {
         continueAfterFailure = false
+        if server == nil { server = try startTestServer() }
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainDefaultBrowserKept", kept]
         app.launch()
@@ -176,10 +177,10 @@ final class DefaultAskTests: XCTestCase {
 
 @MainActor
 private extension XCUIApplication {
-    /// New Profile from the switcher, named Work, and its New Tab.
-    func makeWorkProfile() {
-        // On a wide screen the first tap outside an open field only closes it.
-        closeSearchSheet()
+    /// New Profile from the switcher, named Work, and its New Tab. From a page: a lone empty tab has
+    /// no switcher.
+    func makeWorkProfile(from address: String) {
+        go(to: address, heading: "Page A", timeout: 15)
         openSwitcher()
         XCTAssertTrue(buttons["galleryMenu"].waitFor(timeout: 5))
         buttons["galleryMenu"].tap()
@@ -265,7 +266,8 @@ final class DefaultAskCaptureTests: XCTestCase {
         app.launchArguments += ["-PlainDefaultBrowserKept", "believed", "-PlainSeedHistory"]
         app.launch()
         XCTAssertTrue(app.descendants(matching: .any)[row].waitFor(timeout: 10))
-        app.makeWorkProfile()
+        let server = try startTestServer()
+        app.makeWorkProfile(from: server.address("/a"))
         XCTAssertTrue(app.descendants(matching: .any)[row].waitFor(timeout: 5))
         pause(1.2)
         attachEveryScreen("stuck-1-field-in-work")
@@ -273,7 +275,6 @@ final class DefaultAskCaptureTests: XCTestCase {
         pause(1.2)
         attachEveryScreen("stuck-2-start-in-work")
         app.terminate()
-        let server = try startTestServer()
         let fresh = XCUIApplication.freshSearch(over: server.address("/a"), heading: "Page A", kept: "closed")
         XCTAssertTrue(fresh.descendants(matching: .any)[row].waitFor(timeout: 5))
         pause(1.2)

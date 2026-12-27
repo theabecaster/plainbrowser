@@ -11532,11 +11532,11 @@ a typed address whose name doesn't resolve (`NSURLErrorCannotFindHost`, `DNSLook
   paper, "Plain can't find “developer.apple.co”." in the ink's secondary step, "Did you mean" in New
   York (title 2, semibold, as the sheets' titles), up to three sites as large rows on a paper card
   (the host semibold, the characters Plain changed in the accent, the disclosure chevron), then a
-  second card with Search for "developer.apple.co" (`Glyph.search`) and Try Again
+  second card with Search for "developer.apple.co" (`Glyph.search`) and Reload
   (`Glyph.retry`), their glyphs in the accent and titles in the ink, as a sheet's rows, so the
   site offered stays the first thing seen. It crossfades in (`Motion.crossfadeDuration`); rows press with `Palette.pressed`
   on `Motion.quick`. A 440 pt column, centered a little above the middle, scrolling at large text.
-  Try Again keeps the address typed, so the page comes back if it still can't be found.
+  Reload keeps the address typed, so the page comes back if it still can't be found.
 - **Nothing likely: search at once, not a page with a Search button.** What was typed goes to the
   person's engine, as Safari does and as the owner saw there, with a toast: "Can't find
   plaintest.com. Searched instead." Why not a page: with no good guess, the next step is always
@@ -22084,18 +22084,31 @@ Owner: a small game while a page can't be reached, played by "a paper plane from
 whole error page as its world and the sentence as its start screen. "should be a simple game. Nothing to
 save on it, every run is a new run."
 
-- **An error page first.** The sentence, "You can still play." and Try Again stand as they always did, at the
-  same time as before. The world comes up behind them once its pictures are made off the main thread.
+- **An error page first.** The sentence, Reload and Play Instead stand at the same time as before. The world comes up behind them once its pictures are made off the main thread.
 - **Where.** Only where the page could not be reached and waiting is all there is to do
   (`LoadFailure.isUnreachable`): offline, not found, refused, not answering, timed out. Never where there is a
   warning to read, a choice to make or a switch to turn on, nor on a crashed page.
-- **One rule.** A tap lifts the plane, it glides down by itself, and torn strips of paper have a gap to pass.
-  The first four gaps are wide and slow. A simulated unsure player passes at least one in nine runs of ten
-  (`LostPageFlightTests`). Nothing is stored: no best score, no setting.
+- **One rule.** A tap kicks the plane up, it falls faster and faster by itself, and torn strips of paper have a
+  gap to pass. The first four gaps are the widest. Nothing is stored: no best score, no setting.
 - **The plane is one folded sheet seen from the side.** Its outline, crease and coral corner are calculated from
   the folds of a real dart (`LostPageArt.Fold`); a pose turns or bends that sheet and never redraws it.
-- **Only a clean tap beside the buttons starts.** A swipe, a scroll or a long press does not. The buttons reach
-  12 pt past their edges, and for 0.4 s after a lost round nothing answers: the last tap was meant for the plane.
+- **The buttons say what they do** (owner, 2026-12-26, after playing it: "the try again is confusing I thought It
+  meant the game. it should say reload and then add a play instead button as secondary stye that is the way to
+  start the game"). Reload is the main button of every page that did not load, with a game or without, and the
+  row that loads the address again on "Did you mean". Play
+  Instead under it is the only way to start; after a lost round it says Play Again. A tap elsewhere on the resting
+  page does nothing. "You can still play." is gone: the button says it. For 0.4 s after a lost round nothing
+  answers: the last tap was meant for the plane.
+- **The flight has weight** (owner, the same day: "the game physics aren't right"). It floated: a slow, low climb,
+  then an even glide. Now a tap is a kick at one speed however fast the fall (its top after 0.29 s, 8.5 % of the
+  world's height), the fall speeds up to a real top speed, the nose snaps up, holds, then follows the speed into a
+  dive. A hit is a small knock and a straight drop while the world stands still. The numbers, why each was chosen and
+  the simulated players: docs/research/lost-page-flight.md.
+- **The same feel on every screen.** The world is as many units high everywhere, so a kick is the same share of
+  what is seen; plane, strips and gaps are drawn larger on a large page. Only a phone on its side has a lower
+  world, with smaller kicks. This replaces one size of plane everywhere.
+- **The touch is the paper's.** The outline lies 1 to 4 units inside the drawn plane at every pose and turns with
+  it. The first one stood out above the back of the plane, so a round could end in clear air.
 - **The sentence is part of the world:** it goes by with the ground, and is back the moment the round is lost.
 - **Back online in a run** the page does not load by itself: a quiet line says so, and the button is Open Page
   once the round is over. With nobody flying it still loads at once.
@@ -22109,7 +22122,7 @@ save on it, every run is a new run."
   pictures (about 8 MB on a phone, gone with the error page); one display link lives only while the plane is in
   the air, so the resting page draws nothing.
 - **A run waits** under a menu, a sheet, the switcher, the reader, the address field, a fold, or another app; the
-  next tap goes on. Another tab ends it: back on this tab the sentence and Try Again are what is needed.
+  next tap goes on. Another tab ends it: back on this tab the sentence and its buttons are what is needed.
 
 ## The top bar's small address is the pill's own drawing (2026-12-26, pill-text)
 

@@ -103,14 +103,14 @@ final class PillReloadTests: XCTestCase {
 
     func testNoGlyphWhereItsPageButtonOrTheReaderOwnsIt() throws {
         let app = try launch()
-        // An error page: Try Again is the one way to load it again.
+        // An error page: its Reload is the one way to load it again.
         let closed = try TestServer()
         try closed.start()
         let port = closed.port
         closed.stop()
         app.submit("http://127.0.0.1:\(port)/nothing")
         XCTAssertTrue(app.staticTexts[L("The site refused the connection.")].waitFor(timeout: 8))
-        XCTAssertFalse(app.buttons["pill.reload"].exists, "Try Again owns an error page")
+        XCTAssertFalse(app.buttons["pill.reload"].exists, "the page's own Reload does it")
         XCTAssertFalse(app.buttons["pill.stop"].exists)
 
         // The reader: the article is what the page has.
@@ -290,7 +290,7 @@ final class PillReloadCaptureTests: XCTestCase {
         if app.buttons["pill.stop"].exists { app.buttons["pill.stop"].tap() }
         pause(1)
 
-        // An error page: Try Again, no glyph.
+        // An error page: its Reload, no glyph.
         let closed = try TestServer()
         try closed.start()
         let port = closed.port

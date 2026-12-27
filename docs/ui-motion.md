@@ -394,9 +394,11 @@ on screen (lead, 2026-12-11: a bare gap teaches nothing). It stays well short of
 ### 4.7 The lost page (the error page's game)
 
 The one place a display link drives motion for as long as someone plays: 120 Hz is asked for only while the
-plane is in the air, and at rest nothing is drawn. The sentence leaves with the ground (gone after 170 pt) and
-comes back in 0.2 s. Under Reduce Motion the sentence fades instead of moving, the plane is in its place at
-once, and nothing moves until a tap; the hill stands still.
+plane is in the air, and at rest nothing is drawn. The sentence leaves with the ground (gone after 120 pt) and
+fades back in over 0.2 s, there as the 0.4 s rest after a loss ends (a button blends its old title into the new
+one by itself: that is over before it shows). Nothing lies between the flight's rule and the picture: a
+kick shows in the next frame, and the plane takes off by the same rule from where it lies. Under Reduce Motion the
+sentence fades instead of moving, nothing moves until Play Instead, and the hill stands still.
 
 ## 5. Performance
 

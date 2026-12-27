@@ -273,6 +273,10 @@ public enum Signposts {
     public static let lostPage: StaticString = "page.lostPage"
     /// Interval: the lost page's still world, from the error page's first layout until it shows.
     public static let lostPageMake: StaticString = "page.lostPageMake"
+    /// Interval: what only a run needs (the strips, the plane's poses), drawn right after the still world.
+    public static let lostPageMakeRun: StaticString = "page.lostPageMakeRun"
+    /// Interval: Play Instead or Play Again pressed, until the frame with the plane off the ground.
+    public static let lostPageTakeOff: StaticString = "page.lostPageTakeOff"
     /// Event: Show Reader or Hide Reader from the page menu (or Back closing the reader).
     public static let readerToggle: StaticString = "page.reader"
     /// Event: the leading edge swipe in Reader began, or was let go short ("began", "cancelled");

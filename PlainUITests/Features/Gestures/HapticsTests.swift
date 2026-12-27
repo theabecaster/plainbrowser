@@ -225,7 +225,7 @@ final class HapticsTests: XCTestCase {
         app.expectHaptics(["selection"]) { desktop.tap() }
     }
 
-    /// A refused page plays nothing when it fails (the page says so); Try Again that fails again
+    /// A refused page plays nothing when it fails (the page says so); Reload that fails again
     /// plays the warning once.
     func testTryAgainThatFailsAgainWarns() throws {
         let app = try launch()
@@ -239,7 +239,7 @@ final class HapticsTests: XCTestCase {
             field.typeText("http://127.0.0.1:\(port)/nothing\n")
             XCTAssertTrue(app.staticTexts["The site refused the connection."].waitFor(timeout: 5))
         }
-        let tryAgain = app.buttons["Try Again"]
+        let tryAgain = app.buttons["pageState.button"]
         XCTAssertTrue(tryAgain.exists)
         app.expectHaptics(["failed"]) { tryAgain.tap() }
         XCTAssertTrue(app.staticTexts["The site refused the connection."].waitFor(timeout: 5))

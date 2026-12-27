@@ -2386,14 +2386,8 @@ public enum FixedChoices {
     // MARK: The lost page (the error page's small game)
 
     /// After a lost round nothing on the page answers for this long: the last tap was still meant
-    /// for the plane, and must neither start a new run nor press Try Again.
+    /// for the plane, and must press neither Reload nor Play Again.
     public static let lostPageRestDelay: TimeInterval = 0.4
-    /// A run starts with a clean tap only: longer or farther than this is a press or a swipe.
-    public static let lostPageTapDuration: TimeInterval = 0.35
-    public static let lostPageTapSlop: CGFloat = 10
-    /// How far round Try Again a touch still belongs to it, so a tap a little beside it never starts
-    /// a run instead.
-    public static let lostPageButtonReach: CGFloat = 12
     /// The world comes up behind the sentence this quickly, once its pictures are made: a change of
     /// light, not something to wait for. The sentence and its buttons never fade with it.
     public static let lostPageWorldFade: TimeInterval = 0.12

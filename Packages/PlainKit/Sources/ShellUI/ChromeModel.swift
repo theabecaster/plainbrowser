@@ -468,7 +468,7 @@ struct PullToRefreshTracker: Equatable {
     }
 }
 
-/// Try Again on an error page, watched until its load ends: one that fails again gets the warning
+/// Reload on an error page, watched until its load ends: one that fails again gets the warning
 /// haptic (haptics plan, §4.7), since the same sentence coming back is no answer by itself. The
 /// watch is for one tab and one address: another tab on screen, a load that ends without failing,
 /// or a failure of another address (a new one typed meanwhile) ends it silently.
@@ -478,7 +478,7 @@ struct RetryWatch: Equatable {
     private var failures = 0
     private var started = false
 
-    /// Try Again was tapped on `tab`'s error page, loading `address` again; `failures` is the
+    /// Reload was tapped on `tab`'s error page, loading `address` again; `failures` is the
     /// tab's failed-load count then.
     mutating func begin(_ tab: UUID, address: URL?, failures: Int) {
         self.tab = tab

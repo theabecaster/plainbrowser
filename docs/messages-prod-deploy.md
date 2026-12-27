@@ -316,8 +316,10 @@ sign-up reads it) until it commits. 0052 takes a share row exclusive lock on `co
 foreign key: reads go on, writes wait) and an exclusive one on `push_jobs`. Each lock wait is capped
 at 3 seconds and retried like 0018. The old build never reads the new tables or columns, and names
 its columns in every insert and select on those tables. A comment it deletes takes its hide with it (`ON DELETE CASCADE`). Its
-Delete Account and its ban know nothing of claims: `reconcile_site_claims` ends those within an hour.
-Order: the server first. The app offers This Is My Site only after the server says `site_tools`.
+Delete Account and its ban know nothing of claims: the hourly `reconcile_site_claims` ends those.
+A claim's push the old build picks up shows a raw `%@` for the site's name; that needs a claim
+proved within the overlap. Order: the server first. The app offers This Is My Site only after the
+server says `site_tools` or answers the claims list.
 There is no switch: `claims revoke` and `claims deny` are the tools.
 
 ### Fix forward
@@ -373,8 +375,7 @@ cd ~/plainbrowser && wt remove promote-check; git branch -D promote-check 2>/dev
 hashes, the server's test and the bot's `chatReadPolicy` together. With no day it checks that they agree.
 
 **Plain Team, chat reading:** the owner approved the reading-log policy sentences on 2026-12-11;
-they are in both policy copies, dated December 16, 2026 since the countdown card's sentence (the
-sentences unchanged), and the build's `chatReadPolicy` is `2026-12-16`. Reading has no switch (lead ruling
+they are in both policy copies, and the build's `chatReadPolicy` is the pages' day. Reading has no switch (lead ruling
 2026-12-15): the bot keeps the reading log from its first start, so deploy `plain-team` only after
 this server, whose policy pages carry those sentences, is promoted.
 

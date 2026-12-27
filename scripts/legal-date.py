@@ -8,6 +8,7 @@ The day is the one the pages go live (docs/messages-prod-deploy.md, section 9). 
 languages of both pages, their docs/ copies, the server's test, and chatReadPolicy in the Plain
 Team bot. legal-es.sha256 records the pages' hashes. This changes the day and those hashes only:
 it refuses when a page's words differ from the recorded hash, so new words still need approval.
+Stopped half-way, it refuses the next run too: `git checkout` the files it names, then run it again.
 """
 import datetime
 import hashlib
@@ -66,8 +67,10 @@ def main(args):
         sys.exit(__doc__)
     try:
         new = datetime.date.fromisoformat(args[0]) if args else None
+        if new and new.year < 2026:
+            raise ValueError
     except ValueError:
-        sys.exit(f"legal-date: {args[0]!r} is not a day as YYYY-MM-DD")
+        sys.exit(f"legal-date: {args[0]!r} is not a day since 2026 as YYYY-MM-DD")
 
     texts, days, problems = {}, {}, []
     for rel, pattern, count in PLACES:
@@ -81,7 +84,8 @@ def main(args):
     with open(os.path.join(ROOT, HASHES), encoding="utf-8", newline="") as f:
         hashes = f.read()
     for name in PAGES:
-        if f"{sha(texts[WEB + name])}  {name}\n" not in hashes:
+        rows = [l for l in hashes.splitlines() if l.split()[1:] == [name]]
+        if rows != [f"{sha(texts[WEB + name])}  {name}"]:
             problems.append(f"{WEB}{name}: not the text {HASHES} records")
     for name in ("privacy.md", "terms.md"):
         if texts["docs/" + name] != texts[WEB + name]:

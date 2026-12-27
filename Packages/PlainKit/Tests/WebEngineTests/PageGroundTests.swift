@@ -105,11 +105,21 @@ struct PageGroundTests {
         try await waitUntil("the ground is let go") { ground == nil }
     }
 
-    /// The window has drawn 30 frames: many times what the ground needs to go once it is told to.
+    /// The window has had time for 30 frames: many times what the ground needs to go once it is told
+    /// to. A window whose first load is on its way may get no frames: a short timer stands in.
     private static func drawFrames(in tab: Tab, _ harness: Harness) async throws {
         let webView = try #require(harness.pool.existingWebView(for: tab))
         _ = try await webView.callAsyncJavaScript(
-            "for (let i = 0; i < 30; i++) await new Promise((next) => requestAnimationFrame(next)); return 0",
+            """
+            let frames = 0;
+            for (let i = 0; i < 30; i++) {
+              await new Promise((next) => {
+                requestAnimationFrame(() => { frames += 1; next(); });
+                setTimeout(next, 50);
+              });
+            }
+            return frames;
+            """,
             contentWorld: .page
         )
     }

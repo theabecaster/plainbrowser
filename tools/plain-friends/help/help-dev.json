@@ -16583,6 +16583,38 @@
      "text": "The card of an empty private tab always shows its paper."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "tab-switcher",
+     "text": "A tab left before its page showed no longer has a blank card."
+    },
+    {
+     "kind": "Fixed",
+     "article": "new-tab",
+     "text": "Swiping past the last tab to a new one is felt once."
+    },
+    {
+     "kind": "Fixed",
+     "article": "reopen-tab",
+     "text": "On the closed Duo, Plain Team's Reopen Closed Tab card opens the menu with it marked."
+    },
+    {
+     "kind": "Fixed",
+     "article": "reader",
+     "text": "Reader no longer keeps looking for an article on a page that loaded very fast."
+    },
+    {
+     "kind": "Fixed",
+     "article": "group-members",
+     "text": "In Spanish, a line about who was added or removed no longer repeats a word."
+    }
+   ]
   }
  ]
 }

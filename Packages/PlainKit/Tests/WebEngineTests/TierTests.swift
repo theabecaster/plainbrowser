@@ -189,7 +189,11 @@ struct TierTests {
         let tab = harness.pool.makeTab()
         for round in 0..<10 {
             harness.pool.attach(tab, to: harness.container)
-            if round == 0 { try await harness.load("/tall", in: tab) }
+            if round == 0 {
+                try await harness.load("/tall", in: tab)
+                // No picture is taken before the page has painted.
+                try await waitUntil("the ground is gone") { harness.pool.slot(for: tab)?.ground == nil }
+            }
             try await Task.sleep(for: .milliseconds(50))
             harness.pool.detach(tab)
             try await waitUntil("thumbnail \(round)") { timings.count == round + 1 }

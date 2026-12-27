@@ -19,8 +19,9 @@ extension BrowserViewController {
         makeStartScreen(door)
         let opens = !isEditingAddress
         beginAddressEditing()
-        // The ink is felt by itself, and is the only thing that is.
-        if opens, modeFillUI.ink != nil { tabsUI.start.sinksUnfelt() }
+        // The ink is felt by itself, and is the only thing that is. The swipe was felt as its card armed: its
+        // release is silent.
+        if opens, modeFillUI.ink != nil || door == .swipe { tabsUI.start.sinksUnfelt() }
         // The field did not open (a surface covers the bar): the start screen is made all the same.
         if !isEditingAddress { makeStartScreenNow() }
     }

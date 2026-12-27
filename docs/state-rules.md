@@ -931,7 +931,7 @@ Availability is `HelpPlace.availability(in:)`, read when the card shows and agai
 | `page.appearance` | Messages goes, then the pill's Appearance menu; else Site Settings › Appearance | the same beside the pane | the current choice, or the Appearance item |
 | `tabs.switcher`, `tabs.private` | Messages goes, then the switcher (its Private side). With no tab of the user's the switcher has no card: "Open a page first." | the same | Private: the side |
 | `tabs.archived` | Messages goes, then Archived Tabs | the same | none |
-| `tabs.menu` | Messages goes, then the tabs menu: the Tabs button's, or on the phone bar More's (its long press) | the same | Reopen Closed Tab; with nothing closed, the button pulses and the menu stays shut |
+| `tabs.menu` | Messages goes, then the tabs menu: the Tabs button's, or on the phone bar More's (its long press); on the closed Duo, whose bar is the system's, the switcher's More | the same | Reopen Closed Tab; with nothing closed, the button pulses and the menu stays shut |
 | `history`, `readingList`, `favorites`, `downloads` | Messages goes, then the sheet | the sheet; History as a sheet, so the pane keeps Messages | none |
 | `messages`, `messages.new`, `messages.addFriends` | the chat's own screen, back to its list | the pane, back to its list | New Message, Add Friends in the header |
 | `passport`, `passport.*` | the Passport over Messages | the Passport over both | the row (Delete Account: its words) |

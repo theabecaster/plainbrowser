@@ -148,7 +148,7 @@ final class SessionContentRules: UserContentRules {
 
 /// Adds Reader's readerable check to every tab's controller. The check's source is read off the
 /// main thread after launch; controllers made before that (the warm web view) get it when it is
-/// ready, from their next page on.
+/// ready, from their next page on; the session asks the pages that already loaded.
 final class ReaderPageScripts: PageScripts {
     let extractor: ReaderExtractor
     private let waiting = NSHashTable<WKUserContentController>.weakObjects()
@@ -161,8 +161,16 @@ final class ReaderPageScripts: PageScripts {
         if !extractor.installPrepared(in: controller) { waiting.add(controller) }
     }
 
+    #if DEBUG
+    /// Holds the check back until it returns: a page that loads before the check is ready.
+    static var debugHold: (@MainActor () async -> Void)?
+    #endif
+
     /// Reads the check, then installs it in every controller made while it was being read.
     func prepare() async {
+        #if DEBUG
+        await Self.debugHold?()
+        #endif
         guard (try? await extractor.prepare()) != nil else { return }
         for controller in waiting.allObjects { extractor.installPrepared(in: controller) }
         waiting.removeAllObjects()

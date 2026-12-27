@@ -594,8 +594,14 @@ fi
 # --- UI tests ---
 if (( ui )); then
   scripts/build.sh
+  wide=${TEST_RUNNER_PLAIN_WIDE-}
   for d in $devices; do
     sim_for $d || exit 1
+    # The Duo is closed here and nothing in this run opens it, but it has two screens: the tests can't
+    # tell. The Wide tests skip before their launch. A value given from outside stands.
+    if [[ $d == duo ]]; then export TEST_RUNNER_PLAIN_WIDE=${wide:-0}
+    elif [[ -n $wide ]]; then export TEST_RUNNER_PLAIN_WIDE=$wide
+    else unset TEST_RUNNER_PLAIN_WIDE; fi
     run_tests "UI $plan on $simname${only:+ (${#only} ids)}" \
       build/test/$plan-$d.xcresult build/test/$plan-$d.log \
       xcodebuild -project Plain.xcodeproj -scheme Plain -testPlan $plan -destination "id=$udid" \

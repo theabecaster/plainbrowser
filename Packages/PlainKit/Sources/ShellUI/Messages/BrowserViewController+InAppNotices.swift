@@ -354,6 +354,7 @@ extension BrowserViewController {
         ui.left = Self.readingTime(notice)
         ui.shownFor = 0
         card.onArrive = { [weak self, weak card] press, began in
+            TestIsolation.note("noticeArrives")
             if let card { self?.speakInAppNotice(card, notice: notice, press: press, began: began) }
         }
         card.arrive()

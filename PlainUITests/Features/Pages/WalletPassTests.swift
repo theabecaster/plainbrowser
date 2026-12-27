@@ -73,20 +73,22 @@ final class WalletPassTests: XCTestCase {
         attachMainScreen("wallet-after-new-tab")
     }
 
-    /// A pass Wallet can't read is saved as a download, and the toast says where and why.
+    /// A pass Wallet can't read is saved as a download, and the toast says why.
     func testAPassWalletCannotReadIsSavedWithAClearToast() throws {
         let app = try launch()
         tapLink(app, "Broken pass")
         let toast = self.toast(app)
         // As DownloadsTests reads a toast: its label, or a text inside it.
-        let message = "broken.pkpass is in Downloads. Wallet couldn"
+        let message = "Wallet couldn't read broken.pkpass"
         let said = NSPredicate { _, _ in
             toast.exists && (toast.label.contains(message)
                 || toast.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", message)).count > 0)
         }
         XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: said, object: nil)], timeout: 20), .completed,
-                       "the toast says the pass is in Downloads")
+                       "the toast says Wallet couldn't read the pass")
         attachMainScreen("wallet-unreadable-toast")
         XCTAssertFalse(app.staticTexts["wallet.standIn.title"].exists, "no sheet for a pass Wallet can't read")
+        app.buttons["more"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["menu.downloads"].waitFor(timeout: 5), "the pass is in Downloads")
     }
 }

@@ -1139,17 +1139,19 @@ once a round, after the fourth closing of the switcher. MB.
 | Footprint, each round | 67.2, 56.1, 51.9, 59.9, 56.4 | 69.8, 61.8, 60.3, 60.3, 54.9 | 59.5, 53.6, 56.8, 59.9, 54.0 |
 | The test's own number, median | 63.0 | 64.9 | 61.5 |
 
-- **Read the live allocations beside the footprint.** One build's footprint moved by 15 MB between rounds (52 to 67 on
-  the baseline) while its live allocations moved by 0.5. So a footprint difference of a few MB over a few rounds
-  can be the reading: the audit before this pass said +7.2 MB (interval +0.1 to +14.3), and the live allocations had
-  grown by 3.0. Why the footprint moves is not proved; the best guess is when macOS counts freed pages.
-  To read them: `vmmap -summary <pid>`, the malloc zones' TOTAL, the column of bytes allocated.
+- **Read the steady numbers beside the footprint.** One build's footprint moved by 15 MB between rounds (52 to 67 on
+  the baseline) while its live allocations moved by 0.5. The steadiest reading is all dirty and swapped memory, the
+  TOTAL row of the regions in `vmmap -summary <pid>`: medians 65.9 on the baseline (once 67.8), 71.5 on dev, 69.5 with
+  the fixes, and the rounds of dev and of the fixes lie within 0.3. So dev had really grown by 5.6 MB, not only by the
+  3.0 of live allocations, and the audit's +7.2 (interval +0.1 to +14.3) was mostly true. Why the footprint moves is
+  not proved. Live allocations are the malloc zones' TOTAL there, the column of bytes allocated.
 - **The four fixes give back 2.2 of the 3.0 MB:** the cookie banner rules' texts read from a mapped file, one
   AutoFill and one reader script for all tabs, paper tiles but the first in a mapped file, Plain Team's picture
   and the icon previews mapped.
-- **What is left:** 0.8 MB of live allocations, among them the field's options, and about 0.9 MB of `__DATA_CONST` from
-  the bigger binary, which may not count on a phone (not measured). The kits of the private ink and the
-  frameless paper stay: made later, their first use could wait.
+- **What is left: 3.6 MB dirty.** Malloc's pages 1.6 (0.8 of it live, among it the field's options), `__DATA_CONST` 0.9 from
+  the bigger binary, which may not count on a phone (not measured), CoreAnimation 0.3, memory of other owners 0.3,
+  `__DATA` 0.2, a JPEG encoder 0.1. The kits of the private ink and the frameless paper stay: made later, their
+  first use could wait.
 - Not counted here: memory the GPU holds. The simulator does not show it.
 
 ### The display's rate, on the phone

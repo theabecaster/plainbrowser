@@ -22259,6 +22259,23 @@ closed, needs to be reviewed and fixed properly."
 - **A kept post is the post.** The viewer's page is shown again only while it is still on its post. If the
   person had gone on from it, the post loads again.
 
+## Post View runs behind the address bar (owner, 2026-12-27, post-under-bar)
+
+Owner, with a picture of an Instagram video on the closed Duo: "it has an ugly background that looks bad
+behind the address bar, i should see the page of the post".
+
+- **Cause.** `PostFrameView` ended its stage above whatever the bar covered, so the embed was cut in a hard
+  line there and the frame's flat ground filled the rest.
+- **A post is a page.** Its web view reaches the bottom edge and gets the page's own two insets
+  (`obscuredContentInsets`, `followObscuredBottom`), so its last line rests above the bar.
+- **A player is not.** It does not scroll, so its web view ends above the bar and the stage's black goes on.
+- **What shows below a post's end.** Instagram's embed takes no theme and is white in dark mode too. With
+  Plain's ground under it, the end of the scroll showed the same hard edge again, so the web view's own
+  background is white there (`EmbedHostPage.isAlwaysWhite`). Nothing is painted on the embed. The other
+  posts take Plain's look from their address and keep Plain's ground.
+- **Rejected:** reading the embed's color (its page is another site's, and Plain runs no script in it), and a
+  taller embed (one that measures itself by its frame would grow with every message).
+
 ## A tab shows its own ground until its page paints (2026-12-26, private-ground)
 
 A new private tab was white from the moment an address was sent until the page, or the error page,

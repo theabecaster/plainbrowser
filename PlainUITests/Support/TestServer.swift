@@ -67,8 +67,9 @@ import UIKit
 /// - `/carrier/<carrier host>/<path>`: "Carrier Tracking", a carrier's page at that address for the
 ///   pill's package glyph (`-PlainPackagePagesTestSite`, PillPackageTests).
 /// - `/post-links`, `/post/<host>/<path>`, `/embed/<platform>/<id>`: Post View's stand-ins for
-///   the platforms (`-PlainPostViewTestSite`): a page linking to two posts, a post's own page and
-///   its embed (`ABC123` shows, `GONE99` never measures).
+///   the platforms (`-PlainPostViewTestSite`): a page linking to the posts, a post's own page and
+///   its embed (`ABC123` shows, `GONE99` never measures, `LONG123` runs past the screen,
+///   `SHORT123` ends on it; an X post is dark, a TikTok one is a player that fills its frame).
 /// - `/held`: a page whose answer waits until the test calls `releaseHeld()` (at most
 ///   `heldLimit`): it stays loading for as long as the test needs, however slow the steps before.
 /// - `/held-style`: a page that commits at once and can't paint until its style sheet comes, which
@@ -567,6 +568,8 @@ final class TestServer: @unchecked Sendable {
         if path.hasPrefix("/embed/") {
             let parts = path.split(separator: "/").map(String.init)
             let platform = parts.count > 1 ? parts[1] : "", id = parts.last ?? ""
+            if platform == "tiktok" { return ("200 OK", embeddedPlayer(id)) }
+            if id != "ABC123" && id != "GONE99" { return ("200 OK", embeddedPost(id, platform: platform)) }
             let measures = id != "GONE99"
             let script = measures ? """
             <script>addEventListener("load", () => parent.postMessage(JSON.stringify({type: "MEASURE", details: {height: 520}}), "*"));</script>
@@ -577,7 +580,11 @@ final class TestServer: @unchecked Sendable {
         if path == "/post-links" {
             return ("200 OK", html("Post Links", "<h1>Post Links</h1>"
                 + "<p><a href=\"/post/www.instagram.com/p/ABC123/\">Shared post</a></p>"
-                + "<p><a href=\"/post/www.instagram.com/p/GONE99/\">Removed post</a></p>"))
+                + "<p><a href=\"/post/www.instagram.com/p/GONE99/\">Removed post</a></p>"
+                + "<p><a href=\"/post/www.instagram.com/p/LONG123/\">Long post</a></p>"
+                + "<p><a href=\"/post/www.instagram.com/p/SHORT123/\">Short post</a></p>"
+                + "<p><a href=\"/post/x.com/plain/status/20\">Dark post</a></p>"
+                + "<p><a href=\"/post/www.tiktok.com/@plain/video/7255379108241198378\">Video post</a></p>"))
         }
         // `/longtitle<n>`: pages with real sites' long title shapes, for short tab titles
         // (ShortTitleCaptureTests): a store's product line, a Q&A site's tag and name, a headline
@@ -1338,6 +1345,33 @@ final class TestServer: @unchecked Sendable {
             \(rules)</style></head><body>\(body)</body></html>
             """
     }()
+
+    /// A post's embed that says its own height, as the platform's does: a picture, a caption and a
+    /// last line that links to the post. `SHORT...` ends mid-screen, the others run past it. X's
+    /// (`Dark post`) is dark; the others are white, as Instagram's is in both looks.
+    private func embeddedPost(_ id: String, platform: String) -> String {
+        let isShort = id.hasPrefix("SHORT"), isX = platform == "x"
+        let ground = isX ? "#000;color:#fff" : "#fff;color:#000"
+        let caption = (1...(isShort ? 1 : 14)).map { "<p>Line \($0) of the caption of post \(id), long enough to wrap on a phone.</p>" }.joined()
+        let post = isX ? "/post/x.com/plain/status/\(id)" : "/post/www.\(platform).com/p/\(id)/"
+        let message = isX ? "{'twttr.embed': {method: 'twttr.private.resize', params: [{height: h}]}}" : "{type: 'MEASURE', details: {height: h}}"
+        return styled(
+            "Embed \(id)",
+            "html,body{margin:0;background:\(ground)}#picture{height:\(isShort ? 120 : 420)px;background:#d63}p,a{display:block;margin:0;padding:10px 16px}a{color:#46f}",
+            "<div id=\"picture\"></div>\(caption)<a href=\"\(post)\" target=\"_top\">Last line of \(id)</a>"
+                + "<script>addEventListener('load', () => { const h = document.body.offsetHeight; parent.postMessage(JSON.stringify(\(message)), '*'); });</script>"
+        )
+    }
+
+    /// A video's embed: a player that fills its frame, edged in yellow, its controls on the last row.
+    private func embeddedPlayer(_ id: String) -> String {
+        styled(
+            "Player \(id)",
+            "html,body{margin:0;background:#000;color:#fff}#player{box-sizing:border-box;height:100vh;border:3px solid #fc0;background:#143;display:flex;align-items:flex-end}"
+                + "button{font:17px -apple-system;width:100%;height:44px;background:#000;color:#fff;border:0}",
+            "<div id=\"player\"><button>Player controls</button></div>"
+        )
+    }
 
     private func styled(_ title: String, _ css: String, _ body: String, head: String = "") -> String {
         """

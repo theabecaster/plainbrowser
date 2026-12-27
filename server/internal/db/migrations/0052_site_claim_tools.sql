@@ -1,6 +1,10 @@
 -- Site claims, the owner's tools (docs/research/site-claim-design.md §3, §5.2):
 -- Hide, Off and Slow, Pin, and the site's name in a claim's push.
 
+-- comments and push_jobs are busy: a wait for a lock is capped, and the
+-- migration tried again (migrate.go).
+SET LOCAL lock_timeout = '3s';
+
 -- What the holder set. It applies only while the claim holds the host and
 -- its settings' clock runs, so a claim that ends undoes it with no write.
 -- pinned_at is the pinned comment's created_at: an id its author deletes and

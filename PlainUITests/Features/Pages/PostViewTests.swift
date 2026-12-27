@@ -3,7 +3,7 @@ import XCTest
 /// Post View in a tab (docs/research/post-viewing.md, "Post View"; owner, 2026-12-08): a post's
 /// link that stays in Plain shows the platform's embed under Plain's header, with Show Website
 /// always on screen. The local test server stands in for the platforms
-/// (`-PlainPostViewTestSite`): `/post-links` links to two posts, `/embed/...` are their embeds.
+/// (`-PlainPostViewTestSite`): `/post-links` links to the posts, `/embed/...` are their embeds.
 @MainActor
 final class PostViewTests: XCTestCase {
     private var server: TestServer!
@@ -204,6 +204,66 @@ final class PostViewTests: XCTestCase {
         XCTAssertTrue(app.webViews.staticTexts["Post Website GONE99"].waitFor(timeout: 5), "the real page took its place")
         XCTAssertFalse(postView(app).exists, "never a broken frame")
         XCTAssertFalse(app.descendants(matching: .any)["postFrame.fallback"].firstMatch.exists)
+    }
+
+    /// The embed of the post named `link` on the links page, on screen.
+    private func openPost(_ link: String, in app: XCUIApplication) throws {
+        try after(app, "postFrameLoaded", "the embed of \(link) loaded") { app.webViews.links[link].tap() }
+        XCTAssertTrue(postView(app).waitFor(timeout: 5), "Post View shows")
+    }
+
+    /// Scrolls the post up until it moves no more: its end.
+    private func scrollToEnd(of line: XCUIElement, in app: XCUIApplication) {
+        var last = CGFloat.infinity
+        for _ in 0..<12 {
+            postView(app).swipeUp(velocity: .fast)
+            pause(0.6)
+            let now = line.exists ? line.frame.minY : .infinity
+            if now.isFinite, abs(now - last) < 1 { return }
+            last = now
+        }
+    }
+
+    /// A long post runs behind the address bar, as a page does, and at the end of its scroll its
+    /// last line rests above the bar and answers a tap (owner, 2026-12-27).
+    func testLongPostEndsAboveTheBar() throws {
+        let app = try launch()
+        try openPost("Long post", in: app)
+        let line = app.webViews.links["Last line of LONG123"]
+        XCTAssertTrue(line.waitFor(timeout: 5), "the post is in")
+        scrollToEnd(of: line, in: app)
+        let pill = app.buttons["addressPill"]
+        XCTAssertTrue(line.isHittable, "the last line is on screen")
+        if pill.frame.minY > postView(app).frame.midY {
+            XCTAssertLessThanOrEqual(line.frame.maxY, pill.frame.minY, "the last line rests above the bar")
+        }
+        shot("long-end")
+        try after(app, "postFrameSamePost", "the last line answers a tap") { line.tap() }
+    }
+
+    /// Where a post ends against the bar, for the device matrix: a long post at its top and end, a
+    /// dark one, one shorter than the screen, and a video that fills its frame. Runs on request.
+    func testCaptureUnderBar() throws {
+        executionTimeAllowance = 300
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        let app = try launch()
+        func capture(_ link: String, _ name: String, end: String? = nil) throws {
+            try openPost(link, in: app)
+            pause(1.5)
+            shot("under-bar-\(name)")
+            if let end {
+                scrollToEnd(of: app.webViews.links[end], in: app)
+                pause(1)
+                shot("under-bar-\(name)-end")
+            }
+            app.buttons["back"].firstMatch.tap()
+            XCTAssertTrue(app.webViews.links[link].waitFor(timeout: 10))
+            pause(0.5)
+        }
+        try capture("Long post", "long", end: "Last line of LONG123")
+        try capture("Dark post", "dark", end: "Last line of 20")
+        try capture("Short post", "short")
+        try capture("Video post", "video")
     }
 
     /// The motion, slowed ten times (`-PlainAnimationSpeed 0.1`), as a strip of frames: the

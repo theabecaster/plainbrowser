@@ -119,12 +119,12 @@ extension BrowserViewController {
     }
 
     /// The ink is on the screen before the tap's work, which takes some 60 ms: a pour rises, a drain's picture
-    /// darkens. Nothing under it is seen until `showUnderInk`. False: ink is on its way, and turns round with
-    /// the new screen.
+    /// dims. Nothing under it is seen until `showUnderInk`. False: ink is on its way, and turns round with
+    /// the new screen; or leaving locks private, and there is no picture to dim: only ink, which would stand
+    /// black until the new screen is there.
     private func startInk(_ picture: UIView, toPrivate: Bool) -> Bool {
-        guard modeFillUI.ink?.superview == nil else { return false }
-        let locks = !toPrivate && privateLock.closes(leaving: self)
-        pour(picture: locks ? nil : picture, toPrivate: toPrivate, holds: true)
+        guard modeFillUI.ink?.superview == nil, toPrivate || !privateLock.closes(leaving: self) else { return false }
+        pour(picture: picture, toPrivate: toPrivate, holds: true)
         CATransaction.flush()
         return true
     }

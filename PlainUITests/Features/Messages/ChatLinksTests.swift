@@ -95,7 +95,9 @@ final class ChatLinksTests: XCTestCase {
         let card = card(app)
         XCTAssertTrue(card.waitFor(timeout: 10), "the link's card")
         let middle = app.point(in: card)
+        shot(app, "quick-taps-0-before")
         middle.doubleTap()
+        for index in 1...4 { shot(app, "quick-taps-\(index)") }
         app.waitForPage("Page A")
         pause(1)
         assertInATab(app, tabs: before + 1)

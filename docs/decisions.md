@@ -22258,8 +22258,10 @@ moment, between Plain's paper and the page, and in a dark Plain too.
   past the document's edges, so it could not help (measured: colored edges round a white middle).
 - **Chosen: a cover of the tab's own ground** (`PageGround`) over the web view, from its making to its
   first paint: private's black paper, in a light Plain too, or Plain's paper. The page under it is not
-  touched: not transparent, no style, no script. WebKit's edge color is the same ground meanwhile, for
-  what the shell draws beside the page (a split's gutter, the side bar's veil).
+  touched: not transparent, no style, no script. WebKit's edge color is the same ground until the page
+  commits, for what the shell draws beside the page (a split's gutter, the side bar's veil). It goes back
+  at the commit and not with the cover: WebKit applies it a turn later, and the page's first frame had
+  black strips above and below it (seen in a recording, frame by frame).
 - **One rule for both modes.** The start screen, the search sheet and the error page are paper, so white
   between them was a flash as well, and in a dark Plain a bright one. A white page now comes once, from
   paper to page, where it was paper, white, page.

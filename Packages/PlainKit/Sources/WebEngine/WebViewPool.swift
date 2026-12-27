@@ -2535,10 +2535,11 @@ extension WebViewPool {
             ground = PageGround(over: webView, isPrivate: tab.isPrivate, paints: { [weak tab] in
                 guard let tab, let pool = tab.pool else { return }
                 _ = await pool.firstPaint(in: tab, contentfulOnly: true, limitMs: EngineChoices.pageGroundPaintLimitMs)
-            }, lifted: { [weak self] in
+            }, givesEdgesBack: { [weak self] in
                 guard let self else { return }
-                ground = nil
                 webView.underPageBackgroundColor = convertedOverscroll
+            }, lifted: { [weak self] in
+                self?.ground = nil
             })
         }
         var isRestoring: Bool { pendingRestore != nil }

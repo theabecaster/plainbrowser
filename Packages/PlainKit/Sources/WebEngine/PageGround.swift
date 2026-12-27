@@ -27,15 +27,21 @@ final class PageGround {
     /// The wait after the load's end, until another load begins.
     private var endWait: Task<Void, Never>?
     private let paints: @MainActor () async -> Void
+    private let givesEdgesBack: @MainActor () -> Void
     private let lifted: @MainActor () -> Void
 
     /// - Parameters:
     ///   - paints: returns once the committed page has painted, or after a while. Asked for only when
     ///     the empty document was never drawn, so nothing tells its root view from the page's.
-    ///   - lifted: the ground is gone, and the web view's edges are the page's again.
-    init(over webView: WKWebView, isPrivate: Bool, paints: @escaping @MainActor () async -> Void, lifted: @escaping @MainActor () -> Void) {
+    ///   - givesEdgesBack: the area past the page's edges is the page's own again.
+    ///   - lifted: the ground is gone.
+    init(
+        over webView: WKWebView, isPrivate: Bool, paints: @escaping @MainActor () async -> Void,
+        givesEdgesBack: @escaping @MainActor () -> Void, lifted: @escaping @MainActor () -> Void
+    ) {
         self.webView = webView
         self.paints = paints
+        self.givesEdgesBack = givesEdgesBack
         self.lifted = lifted
         content = webView.scrollView.subviews.first
         cover.frame = webView.bounds
@@ -54,6 +60,9 @@ final class PageGround {
     func pageCommitted() {
         guard !hasCommitted, let webView else { return }
         hasCommitted = true
+        // Now, under the cover, not with it: WebKit applies this color a turn later, and the page's
+        // first frame had the ground's strips above and below it.
+        givesEdgesBack()
         emptyRoot = documentRoot
         // WebKit sets the content size at every drawing it applies, changed or not.
         watch = webView.scrollView.observe(\.contentSize) { [weak self] _, _ in

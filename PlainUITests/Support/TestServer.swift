@@ -100,6 +100,7 @@ final class TestServer: @unchecked Sendable {
     /// relaunch over a slow network, fix-relaunch-white).
     private var slowLaunches = 0
     private var freshLoads = 0
+    private var heavyLoads: [Int: Int] = [:]
     /// Answers to `/held` requests not sent yet (`releaseHeld`).
     private var held: [Int: @Sendable () -> Void] = [:]
     private var heldCount = 0
@@ -539,6 +540,25 @@ final class TestServer: @unchecked Sendable {
                 + "i{display:block;height:36px;margin:20px 0;background:rgba(0,0,0,.28)}"
             let stripes = String(repeating: "<i></i>", count: 14)
             return ("200 OK", styled("Tab \(n)", css, "<h1>\(n)</h1><p>Tab \(n)</p>" + stripes))
+        }
+        // `/heavy-tab<n>-<m>`: a page that holds m MB it has written, and says how often it was loaded (device pass).
+        if path.hasPrefix("/heavy-tab"), let n = Int(path.dropFirst(10).prefix { $0.isNumber }) {
+            heavyLoads[n, default: 0] += 1
+            let mb = path.components(separatedBy: "-").last.flatMap { Int($0) } ?? 100
+            return ("200 OK", html("Plain Heavy \(n)", """
+                <h1>Heavy \(n)</h1><h2>Load \(heavyLoads[n]!)</h2><p id="held">Filling</p><script>
+                window.keep = [];
+                function fill() {
+                  if (window.keep.length >= \(mb) / 10) { document.getElementById('held').textContent = 'Holding \(mb) MB'; return; }
+                  const a = new Uint32Array(2621440);
+                  let x = 88172645 + window.keep.length;
+                  for (let i = 0; i < a.length; i++) { x ^= x << 13; x ^= x >>> 17; x ^= x << 5; a[i] = x; }
+                  window.keep.push(a);
+                  setTimeout(fill, 0);
+                }
+                fill();
+                </script>
+                """))
         }
         // `/upright`: two bands of color at the page's top, magenta then green, each named for
         // accessibility: a screenshot is the right way up when each is found in its own frame

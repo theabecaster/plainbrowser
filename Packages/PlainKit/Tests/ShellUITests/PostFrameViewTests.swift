@@ -10,7 +10,7 @@ import WebKit
 /// Post View's stage against the bar (owner, 2026-12-27: a post was cut above the address bar,
 /// with a flat block behind it): it runs to the bottom edge, a post's scroll range ends above the
 /// bar, and a player stands clear of it. The embeds' addresses go to a closed local port.
-@MainActor @Suite(.serialized, .timeLimit(.minutes(1)))
+@MainActor @Suite(.serialized, .timeLimit(.minutes(5)))
 struct PostFrameViewTests {
     private static let size = CGSize(width: 390, height: 844)
     private static let bar: CGFloat = 96

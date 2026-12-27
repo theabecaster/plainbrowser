@@ -1091,3 +1091,20 @@ and back, regular and private, so 40 ways in and 40 back for each build. Medians
 - A simulator A/B of launch, link tap and memory with ten tabs (3 rounds) had level medians and was inconclusive.
 - Measured with the paper made at a low priority. It is made at the push's own priority since, off the main thread
   still; not measured again.
+
+## The lost page: the error text and one frame of a run (2026-12-26, lane `lost-page`)
+
+Package tests on an iPhone 17 simulator, test Mac 2, one run for each build, right after each other, on a Mac
+other lanes use too. A throwaway probe, not kept. The error text is a new error page made, laid out and
+committed, 100 times. A frame is one 1/120 s step of a run and its commit, 3,000 times.
+
+| | dev's error page | with the game |
+|---|---|---|
+| Error text, main thread, median / p90, ms | 1.26 / 3.64 | 2.36 / 5.14 |
+| One frame of a run, median / p99 / worst, ms | none | 0.033 / 0.15 / 1.39 |
+
+- **The error text costs about 1.1 ms more of the main thread (open, for the end-of-work perf pass).** That is less
+  than one frame at 120 Hz (8.3 ms). The play line and the game's view are made in the same turn as the text;
+  the view could be made in the turn after it. Not tried.
+- Of 3,000 frames, 3 took over 1 ms. None came near 8.3 ms.
+- Not measured on a phone.

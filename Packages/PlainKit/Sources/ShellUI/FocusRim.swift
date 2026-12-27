@@ -121,7 +121,7 @@ final class FocusRim: UIView {
         growth.timingFunction = timing
         growth.beginTime = begin
         growth.fillMode = .backwards
-        growth.preferredFrameRateRange = SpringDriver.frameRateRange
+        growth.preferredFrameRateRange = SpringDriver.fullFrameRateRange
         CATransaction.begin()
         CATransaction.setCompletionBlock { [weak self] in
             guard let self, !self.isGrowing else { return }

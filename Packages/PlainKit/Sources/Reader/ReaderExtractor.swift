@@ -59,15 +59,15 @@ import WebKit
         installPrepared(in: controller)
     }
 
-    /// The check's source, once `prepare()` has read it.
-    private var checkSource: String?
+    /// The check, once `prepare()` has read it: one script for every tab.
+    private var checkScript: WKUserScript?
 
     /// Reads the readerable check off the main thread, once, so `installPrepared(in:)` can add it
     /// synchronously while a web view is being made.
     public func prepare() async throws {
-        guard checkSource == nil else { return }
+        guard checkScript == nil else { return }
         let check = try await ReaderResources.readerableScript()
-        checkSource = check + """
+        let source = check + """
 
             ;(() => {
               let available = false;
@@ -75,18 +75,18 @@ import WebKit
               window.webkit.messageHandlers.\(Self.messageName).postMessage(available);
             })();
             """
+        checkScript = WKUserScript(source: source, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: world)
     }
 
     /// True once `prepare()` has read the check.
-    public var isPrepared: Bool { checkSource != nil }
+    public var isPrepared: Bool { checkScript != nil }
 
     /// `install(in:)` without the wait: adds the check if `prepare()` has finished and returns
     /// whether it did. A script added to a web view that already exists runs from its next page on.
     @discardableResult
     public func installPrepared(in controller: WKUserContentController) -> Bool {
-        guard let checkSource else { return false }
-        controller.addUserScript(WKUserScript(
-            source: checkSource, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: world))
+        guard let checkScript else { return false }
+        controller.addUserScript(checkScript)
         controller.add(WeakMessageHandler(self), contentWorld: world, name: Self.messageName)
         return true
     }

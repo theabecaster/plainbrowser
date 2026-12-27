@@ -79,7 +79,7 @@ public final class PlainTeamPicture {
 
     /// The icon's preview file (`AppIconChoice.previewURL`), read off the main thread.
     @concurrent nonisolated static func png(_ icon: AppIconChoice) async -> Data? {
-        icon.previewURL.flatMap { try? Data(contentsOf: $0) }
+        icon.previewURL.flatMap { try? Data(contentsOf: $0, options: .mappedIfSafe) }
     }
 
     public func isTeam(_ id: UUID?) -> Bool {

@@ -576,7 +576,7 @@ final class LaunchSplashView: UIView {
         CATransaction.commit()
     }
 
-    static let frameRate = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
+    static let frameRate = SpringDriver.fullFrameRateRange
 
     private func basic(_ key: String, from: CGFloat, to: CGFloat, at start: CFTimeInterval, duration: CFTimeInterval,
                        _ timing: CAMediaTimingFunctionName) -> CABasicAnimation {

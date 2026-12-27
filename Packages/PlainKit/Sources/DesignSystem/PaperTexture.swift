@@ -70,9 +70,10 @@ public nonisolated enum PaperTexture {
 
     /// The tile, opaque RGB (no alpha), `side` × `side` pixels. About 1.5 ms optimized;
     /// call it off the main thread.
-    public static func makeImage(_ sheet: Sheet, dyed base: (r: Double, g: Double, b: Double)? = nil) -> CGImage? {
+    /// `inFile`: its bytes lie in a nameless file (`StartReliefArt.onDisk`), outside Plain's memory.
+    public static func makeImage(_ sheet: Sheet, dyed base: (r: Double, g: Double, b: Double)? = nil, inFile: Bool = false) -> CGImage? {
         let bytes = pixels(sheet, dyed: base)
-        guard let provider = CGDataProvider(data: Data(bytes) as CFData) else { return nil }
+        guard let provider = (inFile ? StartReliefArt.onDisk(bytes) : nil) ?? CGDataProvider(data: Data(bytes) as CFData) else { return nil }
         return CGImage(
             width: side, height: side, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: side * 4,
             space: CGColorSpace(name: CGColorSpace.sRGB)!,

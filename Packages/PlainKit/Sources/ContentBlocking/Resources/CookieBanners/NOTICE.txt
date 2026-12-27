@@ -1,4 +1,4 @@
-autoconsent.js and rules.json contain DuckDuckGo autoconsent 19.4.0, unmodified,
+autoconsent.js, rules.json and rulesets.txt contain DuckDuckGo autoconsent 19.4.0, unmodified,
 Copyright (c) DuckDuckGo, Inc., licensed under the Mozilla Public License 2.0 (MPL-2.0.txt).
 Source code of this exact version: https://github.com/duckduckgo/autoconsent/tree/v19.4.0
 and the npm package @duckduckgo/autoconsent@19.4.0.

@@ -115,7 +115,7 @@ public final class RenderedMotion {
                 animation.duration = length
                 animation.beginTime = begin
                 animation.fillMode = .both
-                animation.preferredFrameRateRange = SpringDriver.frameRateRange
+                animation.preferredFrameRateRange = SpringDriver.fullFrameRateRange
                 layer.add(animation, forKey: Self.key(path))
             }
             if own.contains(where: { !CATransform3DEqualToTransform($0.transform, first.transform) }) {

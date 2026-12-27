@@ -18,7 +18,11 @@ final class SearchSheetUIState: NSObject, UIGestureRecognizerDelegate {
 
     /// 0 closed (the resting pill), 1 open. What is on screen; while `rendered` plays, as of the
     /// last main-thread frame (`SpringDriver.catchUp` brings it to now).
-    let driver = SpringDriver(spring: Motion.searchSheet, restDistance: 0.001)
+    let driver: SpringDriver = {
+        let driver = SpringDriver(spring: Motion.searchSheet, restDistance: 0.001)
+        driver.frameRates = SpringDriver.fullFrameRateRange
+        return driver
+    }()
     /// The open and the close as the render server plays them, on `driver`'s clock: the keyboard
     /// starts in the middle of the open and holds the main thread for frames on end.
     let rendered = RenderedMotion()

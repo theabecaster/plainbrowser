@@ -7,7 +7,9 @@
 // - rules.json: autoconsent's compact rules, split so the app never sends a frame rules it can't use:
 //   `generic` (every main frame gets these) and `specific` (one self-contained ruleset per rule with an
 //   address pattern, with flags for main frame and subframe), as autoconsent's own
-//   `filterCompactRules` would pick them.
+//   `filterCompactRules` would pick them. Each is `[start, length]` in bytes of rulesets.txt.
+// - rulesets.txt: those rulesets as JSON texts, one after the other. The app maps the file and reads a
+//   text only when a frame needs it, so the rules take no memory of its own.
 // - MPL-2.0.txt and NOTICE.txt: the license and where the source of this exact version is.
 import { build } from 'esbuild';
 import { readFileSync, writeFileSync, mkdirSync, copyFileSync } from 'node:fs';
@@ -76,23 +78,36 @@ function selfContained(rule) {
 const runsInMain = (code) => code !== 1;
 const runsInFrame = (code) => ![20, 22, 10, 12].includes(code);
 
+const rulesets = [];
+let written = 0;
+/** Puts a ruleset in rulesets.txt and says where it lies. */
+function place(ruleset) {
+    const text = Buffer.from(JSON.stringify(ruleset) + '\n', 'utf8');
+    const place = [written, text.length - 1];
+    rulesets.push(text);
+    written += text.length;
+    return place;
+}
+
 const generic = { v, s: s.slice(0, index.genericStringEnd), r: r.slice(...index.genericRuleRange) };
+const genericPlace = place(generic);
 const specific = r.slice(...index.specificRuleRange).map((rule) => ({
     p: rule[3],
     m: runsInMain(rule[4]),
     f: runsInFrame(rule[4]),
-    r: JSON.stringify(selfContained(rule)),
+    r: place(selfContained(rule)),
 }));
 if (specific.some((entry) => !entry.p)) throw new Error('a specific rule has no address pattern');
 
 writeFileSync(
     join(out, 'rules.json'),
-    JSON.stringify({ version, generic: JSON.stringify(generic), specific }) + '\n',
+    JSON.stringify({ version, generic: genericPlace, specific }) + '\n',
 );
+writeFileSync(join(out, 'rulesets.txt'), Buffer.concat(rulesets));
 copyFileSync(join(packageDir, 'LICENSE'), join(out, 'MPL-2.0.txt'));
 writeFileSync(
     join(out, 'NOTICE.txt'),
-    `autoconsent.js and rules.json contain DuckDuckGo autoconsent ${version}, unmodified,
+    `autoconsent.js, rules.json and rulesets.txt contain DuckDuckGo autoconsent ${version}, unmodified,
 Copyright (c) DuckDuckGo, Inc., licensed under the Mozilla Public License 2.0 (MPL-2.0.txt).
 Source code of this exact version: https://github.com/duckduckgo/autoconsent/tree/v${version}
 and the npm package @duckduckgo/autoconsent@${version}.

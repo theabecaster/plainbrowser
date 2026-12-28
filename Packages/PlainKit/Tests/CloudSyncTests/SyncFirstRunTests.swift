@@ -310,4 +310,74 @@ import Testing
         #expect(server.records(ofType: SyncRecordType.favorite).compactMap { $0.encryptedValues["url"] as? String }
             == [url("work").absoluteString])
     }
+
+    // MARK: Order
+
+    @Test(arguments: [false, true]) func aStartThatEmptiesTheDeviceListFetchesAgain(rowStored: Bool) async throws {
+        let a = try FakeDevice("A", server: server)
+        try await a.database.setSyncState(CloudKitSync.engineStateKey, Data([1]))
+        if rowStored {
+            try await a.database.saveOtherDevice(OtherDevice(
+                id: UUID().uuidString.lowercased(), name: "Earlier", kind: .phone, updatedAt: Date(),
+                tabs: [DeviceTab(url: url("earlier"), title: "Earlier", profileID: Profile.defaultID, lastActiveAt: Date())]))
+        }
+        await a.start(account: "first")
+        #expect(await a.coordinator.isRunning)
+        #expect(await a.coordinator.savesEngineState == !rowStored)
+        #expect((try await a.database.syncState(CloudKitSync.engineStateKey) == nil) == rowStored)
+        // The next launch is a normal one.
+        let next = try FakeDevice("A", server: server, database: a.database)
+        await next.start(account: "first")
+        #expect(await next.coordinator.savesEngineState)
+    }
+
+    @Test func aDeviceDeletedWhileItsSaveIsOnItsWayIsNotKept() async throws {
+        let a = try FakeDevice("A", server: server)
+        let coordinator = a.coordinator
+        let record = try deviceRecord("early")
+        let id = record.recordID
+        await coordinator.fetched(modifications: [record], deletions: [])
+        await coordinator.setBeforeEarlySave {
+            await coordinator.setBeforeEarlySave {}
+            await coordinator.fetched(modifications: [], deletions: [(id, SyncRecordType.device)])
+        }
+        await a.start()
+        #expect(try await count("syncDevice", in: a.database) == 0)
+        #expect(await coordinator.savesEngineState)
+    }
+
+    @Test func anAccountLookupFromBeforeAStopStartsNothing() async throws {
+        let a = try FakeDevice("A", server: server)
+        let coordinator = a.coordinator, transport = a.transport
+        await coordinator.attach(transport)
+        await coordinator.start(lookup: {
+            await coordinator.stop()
+            await coordinator.start(account: "second")
+            return "first"
+        })
+        #expect(await coordinator.isRunning)
+        #expect(try await a.database.syncState(AppDatabase.syncAccountKey) == Data("second".utf8))
+    }
+
+    @Test func aStartDuringAStopRunsAfterIt() async throws {
+        let a = try FakeDevice("A", server: server)
+        await a.start(account: "first")
+        let coordinator = a.coordinator
+        let (starts, start) = AsyncStream.makeStream(of: Task<Void, Never>.self)
+        a.host.onNextProfileIDs {
+            start.yield(Task { await coordinator.start(account: "second") })
+            // Time for the start to run now, were it not to wait its turn.
+            for _ in 0..<20_000 where await !coordinator.isRunning { await Task.yield() }
+        }
+        await coordinator.stop()
+        for await task in starts {
+            await task.value
+            break
+        }
+        #expect(await coordinator.isRunning)
+        #expect(a.database.isSyncTracking)
+        try await a.database.addFavorite(url: url("after"), title: "After")
+        await a.send(to: server)
+        #expect(server.records(ofType: SyncRecordType.favorite).count == 1)
+    }
 }

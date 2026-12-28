@@ -114,8 +114,9 @@ public final class CloudKitSync: Sendable {
 
     /// Starts the coordinator for the account signed in now.
     private func startCoordinator() async {
-        guard let account = try? await container.userRecordID() else { return }
-        await coordinator.start(account: Self.fingerprint(ofAccount: account.recordName))
+        await coordinator.start(lookup: { [container] in
+            (try? await container.userRecordID()).map { Self.fingerprint(ofAccount: $0.recordName) }
+        })
     }
 
     /// A fingerprint, not the id itself: only "same account or not" is ever asked. Every database

@@ -2181,6 +2181,13 @@ extension AppDatabase {
         }
     }
 
+    /// Whether any other device's row is stored, shown or not.
+    public func holdsOtherDevices() async throws -> Bool {
+        try await writer.read { db in
+            try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM \(Schema.syncDevice))") ?? false
+        }
+    }
+
     /// Removes every cached `syncDevice` row in one write (an iCloud account change).
     public func forgetOtherDevices() async throws {
         try await writer.write { db in

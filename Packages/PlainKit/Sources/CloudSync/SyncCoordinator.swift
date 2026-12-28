@@ -78,8 +78,8 @@ public actor SyncCoordinator {
     public private(set) var mustRefetch = false
     /// Other devices fetched before the main database was started for the account, by record name:
     /// `initialize` stores them right after the account. In memory only, so a row on disk always
-    /// has its account beside it.
-    private var earlyDevices: [String: OtherDevice] = [:]
+    /// has its account beside it. Nil: deleted since, so a save on its way is undone.
+    private var earlyDevices: [String: OtherDevice?] = [:]
     /// Whether the engine's state may be saved now: everything fetched so far is on disk.
     public var savesEngineState: Bool { !mustRefetch && earlyDevices.isEmpty }
     /// Profile zones iCloud said were missing: after the next fetch, a profile still here gets its
@@ -110,8 +110,9 @@ public actor SyncCoordinator {
     /// The starts under way (`initialize`): a second caller waits for the first, so a database
     /// never starts twice and forgets what came in between.
     private var initializing: [ProfileID: (account: String, task: Task<Int?, Never>)] = [:]
-    /// Serializes `start(account:)` calls so two starts never race on the Keychain and database.
-    private var startChain: Task<Void, Never>?
+    /// Starts and stops, one after another: two starts never race on the Keychain and database, and
+    /// a stop never reaches a database a later start has started.
+    private var chain: Task<Void, Never>?
     /// Bumped by `stop()`; a start whose generation is stale after an await returns without
     /// changing state.
     private var stopGeneration: UInt64 = 0
@@ -123,8 +124,15 @@ public actor SyncCoordinator {
     /// Wait between `applyRetrying` attempts; overridden in tests for deterministic timing.
     private var retryWait: @Sendable () async -> Void = { try? await Task.sleep(for: .milliseconds(200)) }
 
+    /// Runs between reading `earlyDevices` and saving them; set in tests.
+    private var beforeEarlySave: @Sendable () async -> Void = {}
+
     func setRetryWait(_ wait: @escaping @Sendable () async -> Void) {
         retryWait = wait
+    }
+
+    func setBeforeEarlySave(_ run: @escaping @Sendable () async -> Void) {
+        beforeEarlySave = run
     }
 
     public init(
@@ -149,16 +157,29 @@ public actor SyncCoordinator {
     /// iCloud; for a different account, only changes from now on go (this device's data is never
     /// copied into someone else's account).
     public func start(account: String) async {
-        if startChain == nil, isRunning, self.account == account { return }
-        let previous = startChain
+        if chain == nil, isRunning, self.account == account { return }
         let generation = stopGeneration
+        await inTurn { await self.runStart(account: account, generation: generation) }
+    }
+
+    /// Starts for the account `lookup` finds; nil: none could be told. An answer that comes after a
+    /// stop is dropped: whatever stopped sync asks again.
+    public func start(lookup: @Sendable () async -> String?) async {
+        let generation = stopGeneration
+        guard let account = await lookup(), generation == stopGeneration else { return }
+        await start(account: account)
+    }
+
+    /// Runs `work` once every start and stop before it is done.
+    private func inTurn(_ work: @escaping @Sendable () async -> Void) async {
+        let previous = chain
         let task = Task {
-            if let previous { await previous.value }
-            await self.runStart(account: account, generation: generation)
+            await previous?.value
+            await work()
         }
-        startChain = task
+        chain = task
         await task.value
-        if startChain == task { startChain = nil }
+        if chain == task { chain = nil }
     }
 
     private func runStart(account: String, generation: UInt64) async {
@@ -192,11 +213,15 @@ public actor SyncCoordinator {
             // The main database starts first and stores its account then: with none stored, nothing
             // here synced with any account, also when an earlier start noted one and ended there.
             if last == nil, !main.isSyncTracking { seen = [] }
-            if last != account {
-                // Rows of earlier launches only: this launch's wait in `earlyDevices`.
-                try await main.forgetOtherDevices()
+            // Rows of earlier launches only: this launch's wait in `earlyDevices`. The engine's
+            // saved state may cover them, so it goes too and the next launch fetches again.
+            if last != account, try await main.holdsOtherDevices() {
                 guard generation == stopGeneration else { return }
+                mustRefetch = true
+                try await main.setSyncState(CloudKitSync.engineStateKey, nil)
+                try await main.forgetOtherDevices()
             }
+            guard generation == stopGeneration else { return }
             storedServerTime = try await main.syncServerTime()
             guard generation == stopGeneration else { return }
             try await main.setSyncState(
@@ -344,7 +369,9 @@ public actor SyncCoordinator {
             // Read again at each try: one deleted since the last is not written back.
             let saved = await applyRetryingResult(generation: generation) {
                 let devices = await self.earlyDevices
-                try await self.main.saveOtherDevices(Array(devices.values), account: account)
+                await self.beforeEarlySave()
+                try await self.main.saveOtherDevices(devices.values.compactMap { $0 }, account: account)
+                for (name, device) in devices where device == nil { try await self.main.removeOtherDevice(id: name) }
                 return devices
             }
             guard isSameRun(generation: generation) else { return stored }
@@ -352,8 +379,8 @@ public actor SyncCoordinator {
                 earlyDevices = [:]
                 return stored
             }
-            // One fetched again meanwhile goes in the next round.
-            for (name, device) in saved where earlyDevices[name] == device { earlyDevices[name] = nil }
+            // One fetched again or deleted meanwhile goes in the next round.
+            for (name, device) in saved where earlyDevices[name] == .some(device) { earlyDevices.removeValue(forKey: name) }
             stored = true
         }
         return stored
@@ -381,6 +408,10 @@ public actor SyncCoordinator {
         retiredDeviceIDs = []
         earlyDeviceDeletions = []
         earlyDevices = [:]
+        await inTurn { await self.runStop() }
+    }
+
+    private func runStop() async {
         for (_, database) in await databases() {
             do { try await database.stopSyncTracking() } catch { WriteFailures.note("sync.stopTracking", error) }
         }
@@ -1034,7 +1065,7 @@ public actor SyncCoordinator {
                 }
             case SyncRecordType.device:
                 if deviceID == nil { earlyDeviceDeletions.insert(id.recordName) }
-                earlyDevices[id.recordName] = nil
+                if earlyDevices[id.recordName] != nil { earlyDevices.updateValue(nil, forKey: id.recordName) }
                 let recordName = id.recordName
                 if let own = await applyRetryingResult(generation: fetchGeneration, {
                     try await self.main.removeFetchedDevice(id: recordName, at: self.now())

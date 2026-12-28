@@ -681,6 +681,7 @@ final class PrivateModeTests: XCTestCase {
     /// private start again, also after a look at the Tabs side. It stands for Escape too (the same
     /// `tabsButtonTapped`; the simulator's typed Escape reaches no key command).
     func testShowAllTabsKeyStaysPrivate() throws {
+        executionTimeAllowance = 240
         let app = try launch()
         // Not on the Duo's inner screen (`testShiftCommandNStaysPrivate`).
         try XCTSkipIf(isWide(app), "the simulator loses keys on the Duo's inner screen")
@@ -689,17 +690,27 @@ final class PrivateModeTests: XCTestCase {
         tabsMenu(app, pick: L("New Private Tab"))
         close(app, .grabber)
         expectPrivateStart(app, "before the switcher")
+        let key = { try app.typeKeyReachingPlain("\\", modifierFlags: [.command, .shift]) }
+        let opened = openGallery(app)
+        expectPrivateNewTabCard(app, opened, "the button, then the key")
+        try key()
+        expectBackInPrivate(app, opened, "the button, then the key")
+
         let gallery = app.scrollViews["tabGallery"]
-        for looksAtRegular in [false, true] {
-            let name = looksAtRegular ? "Tabs side, then Show All Tabs" : "Show All Tabs again"
-            try app.typeKeyReachingPlain("\\", modifierFlags: [.command, .shift])
+        let ways: [(String, () throws -> Void)] = [
+            ("the key twice", key),
+            ("the key, the Tabs side, the key", {
+                app.buttons["galleryRegular"].tap()
+                XCTAssertTrue(self.waitForSelected(app.buttons["galleryRegular"]))
+                try key()
+            }),
+            ("the key, then the empty space", { self.tapUnderTheCard(app, gallery) }),
+        ]
+        for (name, leave) in ways {
+            try key()
             XCTAssertTrue(gallery.waitFor(timeout: 3), "\(name): the switcher")
             expectPrivateNewTabCard(app, gallery, name)
-            if looksAtRegular {
-                app.buttons["galleryRegular"].tap()
-                XCTAssertTrue(waitForSelected(app.buttons["galleryRegular"]))
-            }
-            try app.typeKeyReachingPlain("\\", modifierFlags: [.command, .shift])
+            try leave()
             expectBackInPrivate(app, gallery, name)
         }
     }

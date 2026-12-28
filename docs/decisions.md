@@ -22455,14 +22455,16 @@ On the unfolded Duo, with the side pane open, the site's name once stood 95 pt r
   the animation stays on the inner one. When the bar moves then (the pane slides in), the close is played
   again, and the stop wrote the half-way place into the inner layer. No layout sets that one again.
   Measured layer by layer: 4 of 40 openings were wrong, and each stop after such a change left the name off.
-- **Chosen:** the stop (`endMorph`) gives the label's layer back the place it had, and moves the label by as
-  much as the stop had moved that layer. The label then stands where it was seen, whichever way UIKit has
-  built the layers, and its next layout places it exactly.
+- **Chosen:** the stop (`endMorph`) gives the label's layer back the place it had, whichever way UIKit has
+  built the layers, and the next step lays out everything on the glass for the size it is seen at, also
+  where the glass has that size already. A close turned around then goes on from where it is.
+  Only the label needs its place back: a button's own layer stays as it is when its glyph changes color.
 - **Not new:** the field of 30f49d98c, before its layout log went, fails the same test.
 - **Proof:** `AddressPillMorphTests`: words and buttons that change during a close, in a private tab too, end
   exactly where they stand without one; a close turned around in the middle does not jump.
-- **Rejected:** giving places back without moving the views. The glass often has the next step's size
-  already, so nothing is laid out: Reload jumped 170 pt as a close was turned around, and the host 1 to 3 pt
-  down where the bar's height changes too. Asking for a layout there uses the end's size, and jumps as well.
+- **Rejected:** giving the place back alone. The glass often has the next step's size already, nothing is
+  laid out then, and the host jumped 1 to 3 pt where the bar's height changes too. Asking the glass's
+  content for a layout uses the end's size, and Reload jumped 170 pt. Moving the label by what the stop had
+  written mixes two layers' coordinates from the second stop on.
 - **Rejected:** asking UIKit's layer tree whether the label is wrapped (private); holding a new name back
   until the close is over (the address would come late).

@@ -187,32 +187,37 @@ struct AddressPillMorphTests {
         }
     }
 
-    /// A tap on the closing field opens it again from where it is seen: neither the glass nor what
-    /// stands on it jumps, also with a name that came on the way.
+    /// A close stopped on its way goes on from where it is seen: neither the glass nor what stands on it
+    /// jumps, also with a name that came on the way, and at the second stop as at the first.
     @Test(arguments: [false, true], [1, 0.75])
     func aCloseTurnedAroundGoesOnFromWhereItIs(renamed: Bool, height: CGFloat) async throws {
-        try await closing(renamed ? nil : "https://longwalk.example/", to: CGSize(width: 0.4, height: height)) { pill in
+        let rest = CGSize(width: 0.4, height: height)
+        try await closing(renamed ? nil : "https://longwalk.example/", to: rest) { pill in
             if renamed {
                 pill.display(url: URL(string: "https://longwalk.example/"))
                 pill.layoutIfNeeded()
-                // Drawn once: until then what is seen of it is not known.
-                CATransaction.flush()
-                try await Task.sleep(for: .milliseconds(50))
             }
             let label = pill.hostLabelView, glass = pill.glassView
             let reload = try #require(onGlass(pill).first { $0.accessibilityIdentifier == "pill.reload" })
-            let shown = try #require(pill.layer.presentation())
-            func seen(_ view: UIView) throws -> CGRect {
-                let layer = try #require(view.layer.presentation())
-                return layer.convert(layer.bounds, to: shown)
-            }
-            let before = try [glass, label, reload].map(seen)
-            pill.endMorph()
-            let share = CGSize(width: before[0].width / 560, height: before[0].height / ChromeGeometry.pillHeight)
-            pill.setMorphScale(x: share.width, y: share.height, restWidth: 224, landing: true)
-            let after = [glass, label, reload].map { $0.layer.convert($0.layer.bounds, to: pill.layer) }
-            for (name, (a, b)) in zip(["glass", "name", "Reload"], zip(before, after)) {
-                #expect(abs(a.midX - b.midX) < 1 && abs(a.midY - b.midY) < 0.5, "\(name) seen at \(a), goes on from \(b)")
+            for stop in 1...2 {
+                // Drawn once: until then what is seen of it is not known.
+                CATransaction.flush()
+                try await Task.sleep(for: .milliseconds(50))
+                try #require(pill.playsMorph)
+                let shown = try #require(pill.layer.presentation())
+                let before = try [glass, label, reload].map { view in
+                    let layer = try #require(view.layer.presentation())
+                    return layer.convert(layer.bounds, to: shown)
+                }
+                let share = CGSize(width: before[0].width / 560, height: before[0].height / ChromeGeometry.pillHeight)
+                pill.endMorph()
+                pill.setMorphScale(x: share.width, y: share.height, restWidth: 224, landing: true)
+                let after = [glass, label, reload].map { $0.layer.convert($0.layer.bounds, to: pill.layer) }
+                for (name, (a, b)) in zip(["glass", "name", "Reload"], zip(before, after)) {
+                    #expect(abs(a.midX - b.midX) < 1 && abs(a.midY - b.midY) < 0.5, "\(name) seen at \(a), goes on from \(b)")
+                    #expect(abs(b.midY - after[0].midY) < 0.5, "\(name) at \(b), the glass at \(after[0])")
+                }
+                pill.playMorph(from: share, to: rest, restWidth: 224, spring: Self.spring, after: 0)
             }
         }
     }

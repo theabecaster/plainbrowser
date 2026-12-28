@@ -25,6 +25,26 @@ New items go under "Open" or "New".
 
 ## New
 
+### A tap outside the page menu on the iPad (2026-12-27, for after 1.1)
+
+- **Open, cause not proven.** On the sideways iPad Pro 13-inch simulator a tap outside the open page
+  menu sometimes left it open, and sometimes also followed the link under the finger: 2 of 15 rounds
+  with Site Settings and a zoom step first, then 2 of 14 with the menu alone. Not seen on a device,
+  and not tried on one.
+- **What was different in the two bad rounds of the menu alone:** the finger reached the app 0.36 s
+  and 0.67 s late (0.07 s or less in 11 of the 12 good ones; one good round was 0.91 s late). The
+  screen update around it took 350 and 672 ms for the same amount of work that good rounds did in 14
+  to 67 ms. No Plain signpost and no hang line in the 10 s before. iOS's system gesture recognizer
+  then succeeded and its recognizer that closes a popover failed. The test Mac's load was about 56 on
+  12 cores just after the run.
+- **What did not fail, and why it settles nothing:** the menu on 1.0 (0 of 14) and a bare UIKit
+  popover over a web view (0 of 14) had no late tap. With the main thread held for 0.7 s around the
+  tap, the menu (0 of 56) and the bare popover (0 of 42) had one late tap each; both closed. The bare
+  popover never failed, so this is not shown to be an iOS fault; nor is it shown to be Plain's.
+- **To go on:** compare the menu and the bare popover on a Mac under real load, and count only rounds
+  whose tap came late. A main thread held in the app does not bring them reliably: XCUITest waits for
+  the app before it taps, and the finger lands about 0.1 s later.
+
 ### Motion (2026-12-21, motion-audit)
 
 - **One still frame after a release:** a page let go in a swipe stands still for one frame (8 ms at

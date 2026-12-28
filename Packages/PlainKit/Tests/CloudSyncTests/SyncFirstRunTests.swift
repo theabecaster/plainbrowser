@@ -337,8 +337,8 @@ import Testing
         let record = try deviceRecord("early")
         let id = record.recordID
         await coordinator.fetched(modifications: [record], deletions: [])
-        await coordinator.setBeforeEarlySave {
-            await coordinator.setBeforeEarlySave {}
+        await coordinator.setBeforeWrite {
+            await coordinator.setBeforeWrite {}
             await coordinator.fetched(modifications: [], deletions: [(id, SyncRecordType.device)])
         }
         await a.start()
@@ -379,5 +379,40 @@ import Testing
         try await a.database.addFavorite(url: url("after"), title: "After")
         await a.send(to: server)
         #expect(server.records(ofType: SyncRecordType.favorite).count == 1)
+    }
+
+    /// The start empties the device list while an earlier state is on its way to disk.
+    @Test func anEngineStateFromBeforeTheListWasEmptiedIsNotKept() async throws {
+        let a = try FakeDevice("A", server: server)
+        let coordinator = a.coordinator
+        try await a.database.saveOtherDevice(OtherDevice(
+            id: UUID().uuidString.lowercased(), name: "Earlier", kind: .phone, updatedAt: Date(),
+            tabs: [DeviceTab(url: url("earlier"), title: "Earlier", profileID: Profile.defaultID, lastActiveAt: Date())]))
+        await coordinator.setBeforeWrite {
+            await coordinator.setBeforeWrite {}
+            await coordinator.start(account: "first")
+        }
+        await coordinator.saveEngineState(Data([1]), from: a.transport)
+        #expect(await coordinator.isRunning)
+        #expect(try await a.database.syncState(CloudKitSync.engineStateKey) == nil)
+    }
+
+    @Test func aPushReadBeforeASwitchSendsNothingAfterIt() async throws {
+        let a = try FakeDevice("A", server: server)
+        let coordinator = a.coordinator
+        try await a.database.addFavorite(url: url("one"), title: "One")
+        await a.start(account: "first")
+        await a.send(to: server)
+        let sent = Set(server.records(ofType: SyncRecordType.favorite).map(\.recordID))
+        #expect(sent.count == 1)
+        try await a.database.removeFavorite(url: url("one"))
+        await coordinator.setBeforeWrite {
+            await coordinator.setBeforeWrite {}
+            await coordinator.stop()
+            await coordinator.start(account: "second")
+        }
+        await coordinator.pushOutbox()
+        #expect(await coordinator.isRunning)
+        #expect(sent.isDisjoint(with: a.transport.pendingDeletes))
     }
 }

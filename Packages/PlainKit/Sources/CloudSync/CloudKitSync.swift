@@ -226,10 +226,9 @@ final class Engine: CKSyncEngineDelegate, SyncTransport, Sendable {
             // and each is awaited), so a crash refetches rather than skips. Not at all once a
             // fetched change failed to write, nor while one waits for the account to be stored:
             // the next launch fetches it again.
-            guard await coordinator.savesEngineState, !hasEnded else { return }
+            guard await coordinator.savesEngineState else { return }
             if let data = try? JSONEncoder().encode(update.stateSerialization) {
-                // Lost, the next launch starts from the older state and fetches again.
-                do { try await main.setSyncState(CloudKitSync.engineStateKey, data) } catch { WriteFailures.note("sync.engineState", error) }
+                await coordinator.saveEngineState(data, from: self)
             }
         case .accountChange(let change):
             switch change.changeType {

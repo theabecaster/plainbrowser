@@ -124,15 +124,15 @@ public actor SyncCoordinator {
     /// Wait between `applyRetrying` attempts; overridden in tests for deterministic timing.
     private var retryWait: @Sendable () async -> Void = { try? await Task.sleep(for: .milliseconds(200)) }
 
-    /// Runs between reading `earlyDevices` and saving them; set in tests.
-    private var beforeEarlySave: @Sendable () async -> Void = {}
+    /// Runs between what a write is decided by and the write; set in tests.
+    private var beforeWrite: @Sendable () async -> Void = {}
 
     func setRetryWait(_ wait: @escaping @Sendable () async -> Void) {
         retryWait = wait
     }
 
-    func setBeforeEarlySave(_ run: @escaping @Sendable () async -> Void) {
-        beforeEarlySave = run
+    func setBeforeWrite(_ run: @escaping @Sendable () async -> Void) {
+        beforeWrite = run
     }
 
     public init(
@@ -160,6 +160,18 @@ public actor SyncCoordinator {
         if chain == nil, isRunning, self.account == account { return }
         let generation = stopGeneration
         await inTurn { await self.runStart(account: account, generation: generation) }
+    }
+
+    /// Saves the engine's state, unless something fetched is not on disk (`savesEngineState`). A
+    /// start or a stop that forgets the state meanwhile is not undone.
+    func saveEngineState(_ data: Data, from source: any SyncTransport) async {
+        guard savesEngineState, !source.hasEnded else { return }
+        let generation = stopGeneration
+        await beforeWrite()
+        // Lost, the next launch starts from the older state and fetches again.
+        do { try await main.setSyncState(CloudKitSync.engineStateKey, data) } catch { WriteFailures.note("sync.engineState", error) }
+        guard !savesEngineState || generation != stopGeneration else { return }
+        do { try await main.setSyncState(CloudKitSync.engineStateKey, nil) } catch { WriteFailures.note("sync.engineState", error) }
     }
 
     /// Starts for the account `lookup` finds; nil: none could be told. An answer that comes after a
@@ -369,7 +381,7 @@ public actor SyncCoordinator {
             // Read again at each try: one deleted since the last is not written back.
             let saved = await applyRetryingResult(generation: generation) {
                 let devices = await self.earlyDevices
-                await self.beforeEarlySave()
+                await self.beforeWrite()
                 try await self.main.saveOtherDevices(devices.values.compactMap { $0 }, account: account)
                 for (name, device) in devices where device == nil { try await self.main.removeOtherDevice(id: name) }
                 return devices
@@ -467,6 +479,7 @@ public actor SyncCoordinator {
     /// `FixedChoices.deviceTabsPublishInterval` unless `deviceNow`.
     public func pushOutbox(deviceNow: Bool = false) async {
         guard isRunning, let transport else { return }
+        let generation = stopGeneration
         for (profile, database) in await databases() {
             // Only a database started for this account sends.
             guard await initialize(database, profile: profile) != nil else { continue }
@@ -557,6 +570,9 @@ public actor SyncCoordinator {
                         toCreate.append((entity, proposed, zone))
                     }
                 }
+                await beforeWrite()
+                // Read for an account that is gone: nothing of it goes to the next one.
+                guard generation == stopGeneration else { return }
                 if !toMarkSent.isEmpty || !toCreate.isEmpty || !loserWinners.isEmpty {
                     do {
                         let (createdNames, losersByWinner) = try await database.commitSyncPush(
@@ -579,6 +595,7 @@ public actor SyncCoordinator {
                     }
                 }
             }
+            guard generation == stopGeneration else { return }
             transport.addPending(saves: saves, deletes: deletes)
             if !zoneDeletes.isEmpty { transport.addPending(zoneSaves: [], zoneDeletes: zoneDeletes) }
         }

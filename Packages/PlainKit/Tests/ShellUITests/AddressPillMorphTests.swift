@@ -102,7 +102,7 @@ struct AddressPillMorphTests {
     /// A pill on its way from the open field (560 pt) to its rest (224 pt). `during` runs about half-way,
     /// on a pill in a window, so UIKit's animation is a real one.
     private func closing(
-        _ url: String? = nil, isPrivate: Bool = false, during: (AddressPill) throws -> Void
+        _ url: String? = nil, isPrivate: Bool = false, to rest: CGSize = rest, during: (AddressPill) async throws -> Void
     ) async throws {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 640, height: 200))
         window.isHidden = false
@@ -115,21 +115,21 @@ struct AddressPillMorphTests {
         pill.setEditing(true)
         pill.layoutIfNeeded()
         pill.setEditing(false)
-        pill.playMorph(from: CGSize(width: 1, height: 1), to: Self.rest, restWidth: 224, spring: Self.spring, after: 0)
+        pill.playMorph(from: CGSize(width: 1, height: 1), to: rest, restWidth: 224, spring: Self.spring, after: 0)
         CATransaction.flush()
         let limit = ContinuousClock.now + .seconds(30)
-        while (pill.glassView.layer.presentation()?.bounds.width ?? 560) > 400, ContinuousClock.now < limit {
+        while (pill.glassView.layer.presentation()?.bounds.width ?? 560) > 400, pill.playsMorph, ContinuousClock.now < limit {
             try await Task.sleep(for: .milliseconds(4))
         }
         let seen = try #require(pill.glassView.layer.presentation()?.bounds.width)
         try #require(pill.playsMorph && seen > 224.5 && seen <= 400, "on its way: \(seen)")
-        try during(pill)
+        try await during(pill)
     }
     /// From and to: nil, the placeholder.
     private nonisolated static let changes: [(from: String?, to: String?, isPrivate: Bool)] = [
         (nil, "https://longwalk.example/", false), ("https://longwalk.example/", nil, false),
         (nil, "https://longwalk.example/", true), ("https://longwalk.example/", nil, true),
-        ("https://longwalk.example/", "https://www.longwalk.example/", false),
+        ("https://longwalk.example/", "https://notes.longwalk.example/", false),
     ]
     private static let rest = CGSize(width: 0.4, height: 1)
     /// Slow: half-way after about a second and on its way for three more, so a busy Mac does not miss it.
@@ -170,7 +170,9 @@ struct AddressPillMorphTests {
             played = end(pill)
         }
         // The same with no close under it.
-        let (pill, _) = pill(width: 560)
+        let (pill, window) = pill(width: 560)
+        window.isHidden = false
+        defer { window.isHidden = true }
         if isPrivate { pill.setPrivate(true) }
         pill.display(url: from.flatMap(URL.init(string:)))
         pill.layoutIfNeeded()
@@ -187,12 +189,15 @@ struct AddressPillMorphTests {
 
     /// A tap on the closing field opens it again from where it is seen: neither the glass nor what
     /// stands on it jumps, also with a name that came on the way.
-    @Test(arguments: [false, true])
-    func aCloseTurnedAroundGoesOnFromWhereItIs(renamed: Bool) async throws {
-        try await closing(renamed ? nil : "https://longwalk.example/") { pill in
+    @Test(arguments: [false, true], [1, 0.75])
+    func aCloseTurnedAroundGoesOnFromWhereItIs(renamed: Bool, height: CGFloat) async throws {
+        try await closing(renamed ? nil : "https://longwalk.example/", to: CGSize(width: 0.4, height: height)) { pill in
             if renamed {
                 pill.display(url: URL(string: "https://longwalk.example/"))
                 pill.layoutIfNeeded()
+                // Drawn once: until then what is seen of it is not known.
+                CATransaction.flush()
+                try await Task.sleep(for: .milliseconds(50))
             }
             let label = pill.hostLabelView, glass = pill.glassView
             let reload = try #require(onGlass(pill).first { $0.accessibilityIdentifier == "pill.reload" })
@@ -203,11 +208,29 @@ struct AddressPillMorphTests {
             }
             let before = try [glass, label, reload].map(seen)
             pill.endMorph()
-            pill.setMorphScale(x: before[0].width / 560, y: 1, restWidth: 224, landing: true)
+            let share = CGSize(width: before[0].width / 560, height: before[0].height / ChromeGeometry.pillHeight)
+            pill.setMorphScale(x: share.width, y: share.height, restWidth: 224, landing: true)
             let after = [glass, label, reload].map { $0.layer.convert($0.layer.bounds, to: pill.layer) }
             for (name, (a, b)) in zip(["glass", "name", "Reload"], zip(before, after)) {
                 #expect(abs(a.midX - b.midX) < 1 && abs(a.midY - b.midY) < 0.5, "\(name) seen at \(a), goes on from \(b)")
             }
+        }
+    }
+
+    /// A close taken back before it began: the glass is as wide as the open field already.
+    @Test func aCloseTakenBackAtOnceLeavesTheHostInTheMiddle() throws {
+        let (pill, window) = pill(width: 560)
+        window.isHidden = false
+        defer { window.isHidden = true }
+        pill.display(url: URL(string: "https://longwalk.example/"))
+        pill.layoutIfNeeded()
+        let before = places(pill)
+        pill.playMorph(from: CGSize(width: 1, height: 1), to: Self.rest, restWidth: 224, spring: Self.spring, after: 0.5)
+        try #require(pill.playsMorph)
+        pill.endMorph()
+        pill.setMorphScale(x: 1, y: 1, restWidth: nil)
+        for (a, b) in zip(places(pill), before) {
+            #expect(abs(a.frame.minX - b.frame.minX) < 0.01 && abs(a.frame.minY - b.frame.minY) < 0.01, "\(a), not \(b)")
         }
     }
 

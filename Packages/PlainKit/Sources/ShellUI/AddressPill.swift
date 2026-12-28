@@ -3078,18 +3078,21 @@ final class AddressPill: UIView {
         morphAnimator = nil
         morphKey = nil
         guard animator.state == .active else { return }
-        // The host's layer keeps its own place through the stop, which writes the half-way one into it.
-        // UIKit may have put that layer inside another since (new text of another color): the outer one
-        // then has the label's place, nothing sets the inner one again, and the host stood beside the
-        // pill for good. The next step finds the host from its center (`setMorphScale`), so nothing jumps
+        // The stop writes the half-way place into the host's layer. UIKit may have put that layer inside
+        // another since (new text of another color): the outer one then has the label's place, nothing
+        // sets the inner one again, and the host stood beside the pill for good. So the layer keeps the
+        // place it had, and the label moves by as much: it stands where it was seen either way
         // (docs/decisions.md, "A replayed close leaves the host in its place").
         let host = hostLabel.layer
         let (position, bounds, transform) = (host.position, host.bounds, host.transform)
         animator.stopAnimation(true)
         UIView.performWithoutAnimation {
+            let seen = host.position
             host.position = position
             host.bounds = bounds
             host.transform = transform
+            hostLabel.center.x += seen.x - position.x
+            hostLabel.center.y += seen.y - position.y
         }
         // It stands where it was seen: the next size is set even where it is the one asked for last.
         glassStandsAway = true

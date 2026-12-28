@@ -43,6 +43,44 @@ struct PageSheetModel {
     var rows: [Row] = []
 }
 
+/// The page sheet's space above, between and under its rows: the regular one, or closed up as far
+/// as the rows need to show in a room too short for them. One rule for the popover and the bottom
+/// sheet; the rows themselves never change.
+struct PageSheetSpacing: Equatable {
+    var top = Spacing.xl
+    var gap = Spacing.m
+    var bottom = Spacing.l
+
+    static let regular = PageSheetSpacing()
+
+    func height(rows: CGFloat, gaps: Int) -> CGFloat { top + rows + CGFloat(gaps) * gap + bottom }
+
+    /// The popover's spacing for rows `rows` high in all, with `gaps` gaps between them, in `room`:
+    /// the regular one wherever it fits, else closed up. Past the narrowest gap the rows scroll.
+    static func popover(rows: CGFloat, gaps: Int, room: CGFloat) -> PageSheetSpacing {
+        guard regular.height(rows: rows, gaps: gaps) > room + 0.5 else { return .regular }
+        return closed(rows: rows, gaps: gaps, room: room, bottom: FixedChoices.pageSheetTightSpacing.bottom)
+    }
+
+    /// The bottom sheet's, `height` high down to its edge: closed up, the last row ends as far above
+    /// the edge as the rows are from the sides (the home indicator lies nearer the edge). Where the
+    /// last row would be cut even so, the sheet scrolls anyway and keeps the regular spacing (a
+    /// phone on its side).
+    static func sheet(rows: CGFloat, gaps: Int, height: CGFloat) -> PageSheetSpacing {
+        guard regular.height(rows: rows, gaps: gaps) > height + 0.5 else { return .regular }
+        let spacing = closed(rows: rows, gaps: gaps, room: height, bottom: Spacing.l)
+        return spacing.height(rows: rows, gaps: gaps) > height ? .regular : spacing
+    }
+
+    /// The tight top (`FixedChoices.pageSheetTightSpacing`) and the widest gap that fits, the same
+    /// between all rows, never under its minimum.
+    private static func closed(rows: CGFloat, gaps: Int, room: CGFloat, bottom: CGFloat) -> PageSheetSpacing {
+        let tight = FixedChoices.pageSheetTightSpacing
+        let gap = floor((room - rows - tight.top - bottom) / CGFloat(max(1, gaps)))
+        return PageSheetSpacing(top: tight.top, gap: min(regular.gap, max(tight.minimumRows, gap)), bottom: bottom)
+    }
+}
+
 /// The page sheet: the page's address and what can be done with it, over the page (Arc's page
 /// sheet, in Plain's paper). A bottom sheet sized to its content on narrow screens, a popover
 /// under More on the Duo's inner screen.
@@ -74,9 +112,16 @@ final class PageSheetController: UIViewController {
     private let stack = UIStackView()
     private var stackTop: NSLayoutConstraint?
     private var stackBottom: NSLayoutConstraint?
-    /// The rows close up (`FixedChoices.pageSheetTightSpacing`): the popover had less height
-    /// than the regular spacing needs. Set once per sheet, before its first frame.
-    private var isTight = false
+    /// The space around the rows: closed up where the sheet has less height than the regular one
+    /// needs. Set before the sheet's first frame.
+    private var spacing = PageSheetSpacing.regular {
+        didSet {
+            guard spacing != oldValue else { return }
+            stack.spacing = spacing.gap
+            stackTop?.constant = spacing.top
+            stackBottom?.constant = -spacing.bottom
+        }
+    }
     /// The popover size `fitPopover` last measured against: a layout at the same size measures
     /// nothing again.
     private var checkedSize: CGSize?
@@ -293,12 +338,12 @@ final class PageSheetController: UIViewController {
         scroll.alwaysBounceVertical = false
         view.addSubview(scroll)
         stack.axis = .vertical
-        stack.spacing = Spacing.m
+        stack.spacing = spacing.gap
         stack.translatesAutoresizingMaskIntoConstraints = false
         scroll.addSubview(stack)
         let guide = scroll.contentLayoutGuide
-        let top = stack.topAnchor.constraint(equalTo: guide.topAnchor, constant: Spacing.xl)
-        let bottom = stack.bottomAnchor.constraint(equalTo: guide.bottomAnchor, constant: -Spacing.l)
+        let top = stack.topAnchor.constraint(equalTo: guide.topAnchor, constant: spacing.top)
+        let bottom = stack.bottomAnchor.constraint(equalTo: guide.bottomAnchor, constant: -spacing.bottom)
         stackTop = top
         stackBottom = bottom
         NSLayoutConstraint.activate([
@@ -330,12 +375,14 @@ final class PageSheetController: UIViewController {
             CGSize(width: width - 2 * Spacing.l, height: UIView.layoutFittingCompressedSize.height),
             withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel
         )
-        return ceil(size.height + insets.top + insets.bottom)
+        return ceil(size.height + spacing.top + spacing.bottom)
     }
 
-    /// The space above the first row and under the last.
-    private var insets: (top: CGFloat, bottom: CGFloat) {
-        isTight ? (FixedChoices.pageSheetTightSpacing.top, FixedChoices.pageSheetTightSpacing.bottom) : (Spacing.xl, Spacing.l)
+    /// Takes the spacing `rule` gives these rows.
+    private func space(width: CGFloat, _ rule: (_ rows: CGFloat, _ gaps: Int) -> PageSheetSpacing) {
+        let gaps = max(0, stack.arrangedSubviews.count - 1)
+        let rows = fittingHeight(width: width) - spacing.height(rows: 0, gaps: gaps)
+        spacing = rule(rows, gaps)
     }
 
     /// Presented as the popover under More (a wide screen). Read from the presentation, not the
@@ -346,24 +393,14 @@ final class PageSheetController: UIViewController {
     }
 
     /// A popover shorter than its rows (UIKit keeps it inside the window, under its button)
-    /// closes them up so every item shows without scrolling: the tight insets, and the widest gap
-    /// between rows that fits, at least `FixedChoices.pageSheetTightSpacing.minimumRows`. Runs
-    /// before the first frame and the popover's growth, so the sheet never shows at the regular
-    /// spacing first; the regular spacing stays wherever it fits.
+    /// closes them up so every item shows without scrolling (`PageSheetSpacing`). Runs before the
+    /// first frame and the popover's growth, so the sheet never shows at the regular spacing first.
     private func fitPopover() {
-        guard isPresentedAsPopover, !isTight, view.bounds.height > 0, view.bounds.size != checkedSize else { return }
+        guard isPresentedAsPopover, spacing == .regular, view.bounds.height > 0, view.bounds.size != checkedSize else { return }
         checkedSize = view.bounds.size
         let width = view.bounds.width
-        let available = view.bounds.height
-        let needed = fittingHeight(width: width)
-        guard needed > available + 0.5 else { return }
-        let gaps = CGFloat(max(1, stack.arrangedSubviews.count - 1))
-        let rows = needed - Spacing.xl - Spacing.l - gaps * stack.spacing
-        isTight = true
-        let room = available - rows - insets.top - insets.bottom
-        stack.spacing = min(Spacing.m, max(FixedChoices.pageSheetTightSpacing.minimumRows, floor(room / gaps)))
-        stackTop?.constant = insets.top
-        stackBottom?.constant = -insets.bottom
+        space(width: width) { .popover(rows: $0, gaps: $1, room: view.bounds.height) }
+        guard spacing != .regular else { return }
         preferredContentSize = CGSize(width: 360, height: fittingHeight(width: width))
         view.layoutIfNeeded()
     }
@@ -372,12 +409,10 @@ final class PageSheetController: UIViewController {
     /// measured again as a popover.
     private func loosen() {
         checkedSize = nil
-        guard isTight else { return }
-        isTight = false
-        stack.spacing = Spacing.m
-        stackTop?.constant = insets.top
-        stackBottom?.constant = -insets.bottom
-        // The height it asks for as a popover again: not the closed-up one.
+        spacing = .regular
+        scroll.contentInsetAdjustmentBehavior = .automatic
+        guard isViewLoaded else { return }
+        // The height it asks for as a popover again: not a closed-up one, kept from the sheet too.
         preferredContentSize = CGSize(width: 360, height: fittingHeight(width: 360))
     }
 
@@ -827,11 +862,20 @@ extension PageSheetController: UIPopoverPresentationControllerDelegate {
     }
 
     /// The bottom sheet's form: sized to its content, on the bottom edge on a phone on its side
-    /// too (`fitContent`).
+    /// too (`fitContent`), its rows closed up where that makes them all show.
     func fit(_ sheet: UISheetPresentationController) {
         fittedSheet = sheet
         sheet.preferredCornerRadius = Radius.large * 2
-        sheet.fitContent { [weak self] in self.map { $0.fittingHeight(width: $0.view.bounds.width) } }
+        sheet.fitContent { [weak self, weak sheet] room in
+            guard let self else { return nil }
+            loadViewIfNeeded()
+            // UIKit adds the bottom safe area to the room.
+            let strip = sheet?.containerView?.window?.safeAreaInsets.bottom ?? 0
+            space(width: view.bounds.width) { .sheet(rows: $0, gaps: $1, height: room + strip) }
+            // Closed up, the rows reach into that strip and all show: nothing is left to scroll.
+            scroll.contentInsetAdjustmentBehavior = spacing == .regular ? .automatic : .never
+            return fittingHeight(width: view.bounds.width)
+        }
     }
 
     func adaptivePresentationStyle(for controller: UIPresentationController, traitCollection: UITraitCollection) -> UIModalPresentationStyle {

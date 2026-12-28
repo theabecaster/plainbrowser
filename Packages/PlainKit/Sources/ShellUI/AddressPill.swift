@@ -511,10 +511,15 @@ final class AddressPill: UIView {
         fieldOptions.fieldHeight = contentBounds.height
         let x = effectiveUserInterfaceLayoutDirection == .rightToLeft ? trailing : leading
         let isRightToLeft = effectiveUserInterfaceLayoutDirection == .rightToLeft
+        // One height on every bar, centred in the glass. A field that got shorter with its editor in it
+        // (the Duo unfolds: a 48 pt pill, then a 44 pt one under the status bar) had its text scrolled
+        // off its middle by UIKit for good (docs/decisions.md, "The address field keeps one height").
+        let fieldHeight = Metrics.tapTarget
+        addressField.touchHeight = contentBounds.height
         let fieldFrame = CGRect(
-            x: x + (isRightToLeft ? drawn.width - contentBounds.width : 0), y: (drawn.height - contentBounds.height) / 2,
+            x: x + (isRightToLeft ? drawn.width - contentBounds.width : 0), y: (drawn.height - fieldHeight) / 2,
             width: max(0, contentBounds.width - leading - trailing),
-            height: max(0, contentBounds.height)
+            height: fieldHeight
         )
         if textField.transform.isIdentity {
             if textField.frame != fieldFrame { textField.frame = fieldFrame }
@@ -4111,6 +4116,8 @@ private final class AddressField: UITextField, InlineCompletionField {
     var onCompletionKey: (InlineCompletionKey) -> Bool = { _ in false }
     var onCompletionUndrawable: () -> Void = {}
     private(set) var isPasting = false
+    /// The glass's height: where it is taller than the field, touches above and below still are the field's.
+    var touchHeight: CGFloat = 0
     /// The pill hides the caret while the sheet grows (`holdSelectionHighlight`).
     var holdsCaret = false {
         didSet { applyCaret() }
@@ -4145,6 +4152,11 @@ private final class AddressField: UITextField, InlineCompletionField {
         (completionHost ?? self).addSubview(label)
         return label
     }()
+
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        super.point(inside: point, with: event)
+            || bounds.insetBy(dx: 0, dy: min(0, (bounds.height - touchHeight) / 2)).contains(point)
+    }
 
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
         // Marked text (an input method composing): every key is the input method's.

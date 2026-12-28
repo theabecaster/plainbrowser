@@ -70,6 +70,7 @@
       "classes": [
         "DidYouMeanCaptureTests",
         "AddressFocusTests",
+        "AddressFieldFoldTests",
         "TypeInPlaceTests",
         "SuggestionTests",
         "InlineCompletionTests",

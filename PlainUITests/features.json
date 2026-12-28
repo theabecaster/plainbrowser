@@ -821,6 +821,7 @@
         "CommentMentionsTests",
         "CommentMentionTapTests",
         "CommentNamesTests",
+        "SiteCommentsComposerTests",
         "SiteClaimTests"
       ]
     },

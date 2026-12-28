@@ -73,6 +73,12 @@ public actor SyncCoordinator {
     /// A fetched change could not be written here: the engine's state is not saved for the rest
     /// of this launch, so the next launch fetches those changes again.
     public private(set) var mustRefetch = false
+    /// Other devices fetched before the main database was started for the account, by record name:
+    /// `initialize` stores them right after the account. In memory only, so a row on disk always
+    /// has its account beside it.
+    private var earlyDevices: [String: OtherDevice] = [:]
+    /// Whether the engine's state may be saved now: everything fetched so far is on disk.
+    public var savesEngineState: Bool { !mustRefetch && earlyDevices.isEmpty }
     /// Profile zones iCloud said were missing: after the next fetch, a profile still here gets its
     /// zone back; one deleted on another device (its record's deletion came in that fetch) does not.
     private var missingZones: Set<CKRecordZone.ID> = []
@@ -177,7 +183,11 @@ public actor SyncCoordinator {
             guard generation == stopGeneration else { return }
             if let last { seen.insert(last) }
             resetting = last != account && (last != nil || main.isSyncTracking)
-            if last != nil && last != account {
+            // The main database starts first and stores its account then: with none stored, nothing
+            // here synced with any account, also when an earlier start noted one and ended there.
+            if last == nil, !main.isSyncTracking { seen = [] }
+            if last != account {
+                // Rows of earlier launches only: this launch's wait in `earlyDevices`.
                 try await main.forgetOtherDevices()
                 guard generation == stopGeneration else { return }
             }
@@ -288,6 +298,10 @@ public actor SyncCoordinator {
             guard generation == stopGeneration, self.account == account else { return nil }
             transport?.addPending(zoneSaves: [SyncZone.profile(profile)], zoneDeletes: [])
         }
+        if profile == Profile.defaultID {
+            await storeEarlyDevices()
+            guard generation == stopGeneration, self.account == account else { return nil }
+        }
         initialized.insert(profile)
         if observers[profile] == nil {
             observers[profile] = Task { [weak self] in
@@ -297,6 +311,22 @@ public actor SyncCoordinator {
             }
         }
         return marked
+    }
+
+    /// Stores the devices fetched before the main database was started. Not stored, they are
+    /// fetched again next launch (`mustRefetch`).
+    private func storeEarlyDevices() async {
+        let generation = stopGeneration
+        var stored = false
+        while !earlyDevices.isEmpty {
+            let devices = earlyDevices
+            let saved = await applyRetrying(generation: generation) { try await self.main.saveOtherDevices(Array(devices.values)) }
+            guard isSameRun(generation: generation) else { return }
+            // One fetched again meanwhile goes in the next round.
+            for (name, device) in devices where earlyDevices[name] == device { earlyDevices[name] = nil }
+            if saved { stored = true }
+        }
+        if stored { await host?.otherDevicesChanged() }
     }
 
     /// The account signed out or changed: sync stops, and everything it kept goes (record names,
@@ -319,6 +349,7 @@ public actor SyncCoordinator {
         plainZoneFetched = false
         retiredDeviceIDs = []
         earlyDeviceDeletions = []
+        earlyDevices = [:]
         for (_, database) in await databases() {
             do { try await database.stopSyncTracking() } catch { WriteFailures.note("sync.stopTracking", error) }
         }
@@ -922,7 +953,9 @@ public actor SyncCoordinator {
         if !retiredDeletes.isEmpty {
             transport?.addPending(saves: [], deletes: retiredDeletes)
         }
-        if !otherDevices.isEmpty {
+        if !initialized.contains(Profile.defaultID) {
+            for device in otherDevices { earlyDevices[device.id] = device }
+        } else if !otherDevices.isEmpty {
             let devices = otherDevices
             if await applyRetrying(generation: fetchGeneration, { try await self.main.saveOtherDevices(devices) }) {
                 devicesChanged = true
@@ -966,6 +999,7 @@ public actor SyncCoordinator {
                 }
             case SyncRecordType.device:
                 if deviceID == nil { earlyDeviceDeletions.insert(id.recordName) }
+                earlyDevices[id.recordName] = nil
                 let recordName = id.recordName
                 if let own = await applyRetryingResult(generation: fetchGeneration, {
                     try await self.main.removeFetchedDevice(id: recordName, at: self.now())
@@ -1167,6 +1201,7 @@ public actor SyncCoordinator {
         let generation = stopGeneration
         devicePurged = true
         deviceRefreshDue = false
+        earlyDevices = [:]
         if let deviceID {
             transport?.removePending(saves: [CKRecord.ID(recordName: deviceID, zoneID: SyncZone.plain)])
         }

@@ -489,7 +489,8 @@ extension BrowserViewController {
     /// The window became active (back from the background, Control Center or another window):
     /// a notice held while it was not is offered now.
     public func sceneDidBecomeActive() {
-        relayOutOnReturn()
+        // A start is no return: its own layout has just run, and it is checked after the first frame.
+        if isPastFirstFrame { relayOutOnReturn() } else { relaysOutAfterFirstFrame = true }
         noteActiveForAppLinks()
         offerArchiveNotice()
         // Packages other devices saved meanwhile (iCloud) reach More's row and the chat strips.

@@ -2,7 +2,7 @@ import XCTest
 
 /// Unfolding the Duo with the address field open: the typed text stays in the middle of the field. It
 /// stood 11 pt low until the app was closed (owner's screen, 2026-12-27; docs/decisions.md, "The
-/// address field keeps one height"). Only a real fold shows it: a package test cannot.
+/// address field keeps one height"). `AddressFieldHeightTests` has the same without a fold.
 ///
 /// The Duo turns and folds only with Device Hub: with `TEST_RUNNER_PLAIN_DUO_STEPS=1` the test
 /// prints `DUOSTEP <n> <steps>` (R: Rotate Right, O: Open, C: Closed) and waits while the job

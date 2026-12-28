@@ -9,8 +9,8 @@ import UIKit
 @testable import WebEngine
 
 /// The address field has one height in every pill, 44 pt, and its text and caret stand in the middle of
-/// the glass (docs/decisions.md, "The address field keeps one height"). That the text stays there when
-/// the Duo unfolds is not proven here, a resized window never showed the fault: `AddressFieldFoldTests`.
+/// the glass (docs/decisions.md, "The address field keeps one height"), also when the Duo unfolds with it
+/// open (owner's screen, 2026-12-27). `AddressFieldFoldTests` shows the same on a real fold.
 @MainActor
 @Suite(.serialized)
 struct AddressFieldHeightTests {
@@ -71,6 +71,47 @@ struct AddressFieldHeightTests {
             #expect(abs(drawn.midY - glass.midY) <= 1, "\(name) \(drawn) in \(glass), \(when)")
             #expect(drawn.minY >= glass.minY && drawn.maxY <= glass.maxY, "\(name) inside the glass, \(when)")
         }
+    }
+
+    /// The unfold as the field meets it: in one layout pass the pill gets shorter (48 to 44 pt) and comes to
+    /// lie in the top safe area. UIKit then scrolled the text of a field that got shorter with it 11 pt
+    /// down for good. In two passes, or without the safe area, it never did.
+    @Test(arguments: ["", "dnj", "https://example.com/a-long-address/that-does-not-fit/in-the-field/of-the-closed-duo"])
+    func theTextStaysInTheMiddleThroughAnUnfold(text: String) async throws {
+        let (pill, window) = Self.makePill(height: 48)
+        defer { Self.end(pill, window) }
+        let host = try #require(window.rootViewController)
+        let inset = host.additionalSafeAreaInsets.top
+        func place(open: Bool) {
+            host.additionalSafeAreaInsets.top = open ? inset : inset - Self.innerSafeTop
+            pill.frame.origin.y = open ? Self.innerPillTop : 145
+            pill.frame.size.height = open ? 44 : 48
+            window.layoutIfNeeded()
+        }
+        let field = pill.textField
+        field.text = text
+        place(open: false)
+        #expect(pill.beginEditing())
+        window.layoutIfNeeded()
+        #expect(field.safeAreaInsets.top == 0, "closed: clear of the safe area")
+        try await Self.expectCentred(pill, "closed")
+        let sideways = try Self.editor(pill).contentOffset.x
+        for round in 1...2 {
+            place(open: true)
+            #expect(field.safeAreaInsets.top > 0, "open: in the safe area")
+            try await Self.expectCentred(pill, "open, \(round)")
+            #expect(try abs(Self.editor(pill).contentOffset.x - sideways) <= 1, "its place sideways, open, \(round)")
+            place(open: false)
+            try await Self.expectCentred(pill, "closed again, \(round)")
+            #expect(try abs(Self.editor(pill).contentOffset.x - sideways) <= 1, "its place sideways, closed, \(round)")
+        }
+        place(open: true)
+        field.insertText("x")
+        try await Self.expectCentred(pill, "typed on")
+        pill.textField.resignFirstResponder()
+        #expect(pill.beginEditing())
+        window.layoutIfNeeded()
+        try await Self.expectCentred(pill, "opened again")
     }
 
     /// The 48 pt pill is taller than its field: a touch at its very edge is still the field's.

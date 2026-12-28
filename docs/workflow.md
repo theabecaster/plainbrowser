@@ -34,7 +34,7 @@ Run both from the feature's worktree, with output to files under `build/reviews/
 3. **Verify.** The lead reads the lane's targeted test results and captures screenshots and a short screen recording of each new interaction on a simulator (frames extracted with `ffmpeg`), kept in `build/<branch>-proof/`. The perf A/B waits for the end of the work (see "Perf and devices"). The lead reads the matrix's contact sheets (`<out>/sheets/`): a screen that is wrong on any row is a failure. Any failure goes straight back to the implementer, without a review round.
 4. **Review.** The two Codex reviews run in parallel. Each finding is tagged **blocking** (wrong behavior, a budget miss, a rule break, or something that visibly looks or feels off) or **polish**.
 5. **Iterate.** The implementer fixes all blocking findings, plus polish items that are cheap. Then go back to step 3. Fixes to blocking or security findings get another review round, of only what changed. After 3 rounds that do not converge, stop patching: simplify the design or split the change.
-6. **Land.** Merge into `dev` and push. CI runs tier 2 again on the push to `dev`. `scripts/check.sh --all` and `scripts/matrix.sh --full` run once per release, on the release branch (`AGENTS.md`, "Git"); the lead reads the sheets. The perf scripts add their rows to `docs/perf-log.md` themselves. Ship to TestFlight with `scripts/testflight.sh` (one or two lines of notes on what changed) when the tests pass; the perf A/B never holds a release. Cookie banner rules get fixes almost daily: `scripts/testflight.sh` runs `tools/autoconsent/check.sh` first and warns when the bundled autoconsent is behind npm's; then bump the pin in `tools/autoconsent/package.json`, run `npm ci && npm run build` there, run CookieBannerTests, and land that before the release. Remove the worktree, the branch, and any simulators and captures the loop created.
+6. **Land.** Merge into `dev` and push. CI runs tier 2 again on the push to `dev`. `scripts/check.sh --all` and `scripts/matrix.sh --full` run once per release, on the release branch (`AGENTS.md`, "Git"); the lead reads the sheets. The perf scripts add their rows to `docs/perf-log.md` themselves. Before the push, `scripts/tf.sh before` says whether it makes a TestFlight build and whether the server must be promoted first; read the help's changes (`scripts/help-build.sh --diff`), because the merge approves them. The push makes the build by itself (`docs/development.md`, "TestFlight"), and its text for testers comes from `docs/help/releases/next.md`. Then `scripts/tf.sh status`, `scripts/tf.sh phone`, and pull `dev`: the pipeline commits the build's note there. The perf A/B never holds a release. Cookie banner rules get fixes almost daily: run `tools/autoconsent/check.sh` before a release; it warns when the bundled autoconsent is behind npm's; then bump the pin in `tools/autoconsent/package.json`, run `npm ci && npm run build` there, run CookieBannerTests, and land that before the release. Remove the worktree, the branch, and any simulators and captures the loop created.
 
 ## Perf and devices
 
@@ -55,12 +55,13 @@ Run both from the feature's worktree, with output to files under `build/reviews/
 
 ## TestFlight hotfixes
 
-A bug that TestFlight testers hit gets a small lane of its own: the fix, `dev`, and a
-TestFlight build from `dev`, quickly. It skips the queue of bigger work; the perf A/B follows it as usual.
+A bug that TestFlight testers hit gets a small lane of its own: the fix, then `dev`, whose push
+makes the TestFlight build. It skips the queue of bigger work; the perf A/B follows it as usual.
 
 ## Branches
 
-The release process is in `AGENTS.md`, "Git". Where things stand (owner, 2026-12-23):
+The release process is in `AGENTS.md`, "Git" (its new form, owner, 2026-12-28, from the version after 1.1.0).
+Where things stand (owner, 2026-12-23):
 
 | Branch | Holds |
 |---|---|

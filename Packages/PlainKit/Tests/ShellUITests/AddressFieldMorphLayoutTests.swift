@@ -326,7 +326,7 @@ struct AddressFieldMorphLayoutTests {
         findSubview(in: field) { $0 == "UIFieldEditor" || $0.contains("FieldEditor") }
     }
 
-    /// Finds `_UITextLayoutFragmentView` under `UIFieldEditor`, matching `AddressPill.findTextSubviews`.
+    /// Finds `_UITextLayoutFragmentView` under `UIFieldEditor`.
     private static func findLayoutFragment(in field: UITextField) -> (editor: UIView, fragment: UIView)? {
         guard let editor = findFieldEditor(in: field) else { return nil }
         guard let fragment = findSubview(in: editor, matching: {

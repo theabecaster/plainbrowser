@@ -22372,3 +22372,24 @@ every device. No switch, no new words in the card.
   another; until then nothing from that phone goes to the AI.
 - **Rejected:** a switch in Info (a second place for one choice); the newest epoch wins (1.0 always sends
   a newer one).
+
+## A page menu taller than its room closes its gaps (owner's lead, 2026-12-27, release-page-menu)
+
+Hide Controls gave the page menu one row more (60 pt). On the closed Duo the menu starts under the clock
+and battery ring, so it has 497 pt, and an article in another language needs 534: the words under
+History, Reading List, Packages, Favorites and Settings were cut. In the smallest iPad window only the
+tops of those icons showed.
+
+- **Chosen: the popover's rule for the bottom sheet too.** The ends and the gaps close up as far as
+  needed, the same for every gap, 4 pt at least (`PageSheetSpacing`, one rule for both forms). Text,
+  icons and targets keep their size, and a menu that fits is as it was. It is settled with the sheet's
+  height, before the first frame.
+- **The last row ends 16 pt above the sheet's edge**, as far as from its sides, and the gaps take the
+  rest (7 pt there). The home indicator lies in the 5 pt by the edge, clear of the row. A sheet's room
+  leaves that strip out (34 pt); kept empty, it left the rows squeezed over a loose end. While
+  the sheet is closed up its scroll view adds no room for the indicator, so it has nothing to scroll.
+- **The sheet closes up only when its last row then shows whole.** Where it scrolls anyway (a phone on
+  its side) the gaps stay 12: closer rows would cost their look and still hide the last one. The popover
+  closes up as before.
+- **Rejected:** Hide Controls as a chip (it stays a row), and a sheet that starts higher (the ring would
+  cover Reload again).

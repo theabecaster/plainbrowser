@@ -36,6 +36,7 @@
 1 Packages/PlainKit/Tests/FeatureUITests/SettingsModelTests.swift
 1 Packages/PlainKit/Tests/FeatureUITests/SiteClaimModelTests.swift
 2 Packages/PlainKit/Tests/FeatureUITests/SiteCommentMentionFieldTests.swift
+1 Packages/PlainKit/Tests/FeatureUITests/SiteCommentsFieldPlaceTests.swift
 6 Packages/PlainKit/Tests/FeatureUITests/SiteCommentsModelTests.swift
 1 Packages/PlainKit/Tests/FeatureUITests/TeamChatStatesTests.swift
 3 Packages/PlainKit/Tests/FeatureUITests/TeamChatTests.swift

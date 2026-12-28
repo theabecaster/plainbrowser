@@ -255,6 +255,13 @@ class RulesTests(unittest.TestCase):
         self.assertEqual(self.plan(sha)["action"], "ship")
         self.stops("Held", self.r.change("again", "server/internal/app/app.go", self.CLIENT))
 
+    def test_a_release_behind_production_goes(self):
+        self.r.git("checkout", "-q", "-b", "release")
+        sha = self.r.change("fix", "Plain/App.swift")
+        self.r.git("checkout", "-q", "-b", "later", self.r.base)
+        self.gh.prod = self.r.change("both", "server/internal/app/app.go", self.CLIENT)
+        self.assertEqual(self.plan(sha)["action"], "ship")
+
     def test_a_promotion_still_deploying_does_not_count(self):
         sha = self.r.change("both", "server/internal/app/app.go", self.CLIENT)
         self.gh.prod, self.gh.states = sha, ["in_progress"]
@@ -312,6 +319,18 @@ class RulesTests(unittest.TestCase):
         record.record(2612010001, sha, self.r.dir)
         self.r.git("fetch", "-q", "origin")
         self.assertEqual(self.r.git("rev-parse", "origin/dev"), after)
+
+    def test_a_release_build_knows_nothing_of_devs_later_builds(self):
+        self.r.git("checkout", "-q", "-b", "release")
+        sha = self.r.change("fix", "Plain/App.swift")
+        self.r.git("checkout", "-q", "-b", "later", self.r.base)
+        self.r.notes("New chats: Something for 1.3.")
+        later = self.r.change("dev", "Plain/App.swift")
+        self.r.push()
+        record.record(2612010001, later, self.r.dir)
+        record.record(2612010002, sha, self.r.dir)
+        self.r.git("fetch", "-q", "--tags", "origin")
+        self.assertEqual([e["build"] for e in json.loads(self.r.show("tools/plain-friends/help/help-2612010002.json"))["releases"]], [2612010002])
 
     def test_the_records_own_commit_ships_nothing(self):
         record.record(2612010001, self.r.base, self.r.dir)

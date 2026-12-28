@@ -37,10 +37,10 @@ press Revoke on that same page: it stops working at once.
 
 print -n "Drag the downloaded AuthKey_….p8 file into this window and press Return: "
 read -r FILE || die "no file given."
-FILE=${(Q)${FILE%% #}}   # the Terminal adds a space and escapes what it must
+FILE=${(Q)${FILE% }}   # the Terminal adds a space and escapes what it must
 FILE=${FILE/#\~\//$HOME/}
 [[ -f $FILE ]] || die "there is no file there."
-[[ $(head -1 $FILE) == "-----BEGIN PRIVATE KEY-----"* ]] || die "that file is not an App Store Connect key."
+[[ $(head -1 < $FILE) == "-----BEGIN PRIVATE KEY-----"* ]] || die "that file is not an App Store Connect key."
 
 # Apple's file name holds the key id.
 KEY_ID=""

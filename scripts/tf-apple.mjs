@@ -178,10 +178,10 @@ function openVersion(versions, version) {
 
 export async function free(apple, number) {
   const taken = await apple.numbers(await apple.app());
-  if (taken.includes(number)) throw new Stop(`build number ${number} was taken while this build was made. Nothing was uploaded: re-run`);
+  if (taken.includes(number)) throw new Stop(`build number ${number} was taken while this build was made. Nothing was uploaded: re-run all jobs`);
   const top = Math.max(...taken, 0);
   if (top < number) return;
-  throw new Stop(`build ${top} was uploaded while ${number} was made, so ${number} would not be the newest. Nothing was uploaded: re-run`);
+  throw new Stop(`build ${top} was uploaded while ${number} was made, so ${number} would not be the newest. Nothing was uploaded: re-run all jobs`);
 }
 
 export async function attach(apple, number, version) {
@@ -252,13 +252,17 @@ export async function testers(apple, number, notes, reviewMinutes = 60) {
 
 // Apple can take minutes to accept an approved build here, and one side may answer 404 for long.
 async function add(apple, group, id, number) {
+  let last = '';
   for (let i = 0; i < 14; i++) {
     for (const [path, type, other] of [[`/v1/builds/${id}/relationships/betaGroups`, 'betaGroups', group], [`/v1/betaGroups/${group}/relationships/builds`, 'builds', id]]) {
-      try { await apple.ask('POST', path, { data: [{ type, id: other }] }); return; } catch (e) { if (e.status === 401) throw e; }
+      try { await apple.ask('POST', path, { data: [{ type, id: other }] }); return; } catch (e) {
+        if (e.status === 401 || e.status === 403) throw e;
+        last = e.message;
+      }
     }
     await apple.sleep(30);
   }
-  throw new Stop(`Apple did not take build ${number} into a group. ${goOn(number)}`);
+  throw new Stop(`Apple did not take build ${number} into a group (${last}). ${goOn(number)}`);
 }
 
 
@@ -282,7 +286,7 @@ async function main([what, number]) {
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   main(process.argv.slice(2)).catch(e => {
-    console.log(`::error::${(e instanceof Stop ? e.message : `tf-apple.mjs: ${e.message}`).replaceAll('\n', ' ')}`);
+    console.log(`::error::${(e instanceof Stop ? e.message : `tf-apple.mjs: ${e.message}`).replaceAll('%', '%25').replaceAll(/[\r\n]+/g, ' ')}`);
     process.exit(1);
   });
 }

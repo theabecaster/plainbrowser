@@ -22485,7 +22485,7 @@ what a leak would allow: `docs/development.md`, "TestFlight".
 - **Chosen: a push without a change in the app makes no build.** Testers would get the same app and Apple
   another review. The test looks at everything since the last build's tag, so a skipped run loses nothing.
 - **Chosen: the newest waiting push wins** (GitHub's own rule for a queue of one). **Rejected:** a build for
-  every push: a run takes most of an hour, and testers want the newest.
+  every push: lint and archive alone take 23 minutes, and testers want the newest.
 - **Chosen: the number is the time, or one above the highest Apple has.** **Rejected:** a counter in the
   repository (a second place that can be wrong) and the run's number (below every number used so far).
 - **Chosen: a build waits when both the server and an app part that talks to it changed since production's

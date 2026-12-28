@@ -32,7 +32,6 @@ env:
 jobs:
   # Ship, nothing to ship, not set up, or stop with the reason. Holds no secret.
   plan:
-    if: github.ref == 'refs/heads/dev' || startsWith(github.ref, 'refs/heads/release/')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -45,6 +44,7 @@ jobs:
       store: ${{ steps.plan.outputs.store }}
       version: ${{ steps.plan.outputs.version }}
       whats_new: ${{ steps.plan.outputs.whats_new }}
+      attempt: ${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -67,8 +67,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      # Plain Team's retrieval gate needs Go; the Mac's image has it, off the PATH.
       - name: Lint
-        run: scripts/check.sh --lint
+        run: |
+          PATH="${GOROOT_1_27_ARM64:?this Mac image has no Go 1.27}/bin:$PATH" scripts/check.sh --lint
 
   # The only job that names an environment on release/*, so the owner approves once a build.
   ship:
@@ -90,6 +92,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      # "Re-run failed jobs" keeps the old plan: newer code may be out by now, or the server behind.
+      - name: The plan is of this attempt
+        env:
+          PLANNED: ${{ needs.plan.outputs.attempt }}
+        run: |
+          [ "$PLANNED" = "$GITHUB_RUN_ATTEMPT" ] || { echo "::error::Use Re-run all jobs: this build needs a new plan"; exit 1; }
       # An approval can come days later: the branch must still be where the run started.
       - name: The branch is still here
         if: needs.plan.outputs.store == 'true'
@@ -116,6 +124,8 @@ jobs:
       - name: Sign
         env: *key
         run: scripts/tf-key.sh scripts/tf-ship.sh sign "$BUILD"
+      - name: Check what Apple signed
+        run: scripts/tf-ship.sh signed "$BUILD"
       - name: Upload
         id: upload
         env: *key

@@ -6,6 +6,7 @@
 #                                       keeps the entitlements in it, and Apple signs it at the export.
 #                                       Needs TEAM (the entitlements name it)
 #   scripts/tf-ship.sh sign <build>     Apple's cloud signing makes the .ipa. Needs the key (scripts/tf-key.sh)
+#   scripts/tf-ship.sh signed <build>   checks the app in the .ipa. No key
 #   scripts/tf-ship.sh upload <build>   sends it, with its symbols. Needs the key
 #
 # The log is public: xcodebuild's own output stays in files that go with the runner, and only its error
@@ -13,7 +14,7 @@
 set -euo pipefail
 cd "${0:A:h:h}"
 die() { print -r -- "::error::$*"; exit 1; }
-[[ $# == 2 && $2 == <-> && ${#2} == 10 ]] || { print -u2 "usage: scripts/tf-ship.sh archive|sign|upload <build>"; exit 2; }
+[[ $# == 2 && $2 == <-> && ${#2} == 10 ]] || { print -u2 "usage: scripts/tf-ship.sh archive|sign|signed|upload <build>"; exit 2; }
 BUILD=$2 OUT=${RUNNER_TEMP:?}/ship
 mkdir -p $OUT
 errors() { grep -E 'error:|\*\* [A-Z ]+FAILED' $1 | sort -u | head -20 || true; }
@@ -49,7 +50,8 @@ EOF
         -exportPath $OUT/export -allowProvisioningUpdates -authenticationKeyPath $ASC_KEY \
         -authenticationKeyID $ASC_KEY_ID -authenticationKeyIssuerID $ASC_ISS > $OUT/sign.log 2>&1 \
       || { errors $OUT/sign.log; die "Apple's signing failed. Nothing was uploaded"; }
-    [[ -f $OUT/export/Plain.ipa ]] || die "the export made no Plain.ipa. Nothing was uploaded"
+    [[ -f $OUT/export/Plain.ipa ]] || die "the export made no Plain.ipa. Nothing was uploaded" ;;
+  signed)
     # What Apple signed is what people get: checked again, now with the production rights.
     mkdir -p $OUT/ipa
     ditto -xk $OUT/export/Plain.ipa $OUT/ipa
@@ -57,7 +59,7 @@ EOF
   upload)
     xcrun altool --upload-package $OUT/export/Plain.ipa --api-key $ASC_KEY_ID --api-issuer $ASC_ISS \
         --p8-file-path $ASC_KEY > $OUT/upload.log 2>&1 \
-      || { grep -iE 'error' $OUT/upload.log | sort -u | head -20; die "the upload failed"; }
+      || { grep -iE 'error' $OUT/upload.log | sort -u | head -20 || true; die "the upload failed"; }
     print "uploaded build $BUILD" ;;
   *) die "unknown step $1" ;;
 esac

@@ -74,8 +74,10 @@ def commit_on_dev(build, sha, cwd):
         git("worktree", "add", "-q", "--detach", built, sha, cwd=cwd)
         git("worktree", "add", "-q", "--detach", dev, "origin/dev", cwd=cwd)
         own = note(version, lines, build)
-        # The bot's copy for this build: the articles of the build's own commit, with every note so far.
-        for name in rules.tree_notes("origin/dev", cwd):
+        # The bot's copy for this build: the articles of the build's own commit, with the notes of the builds in its history.
+        # A release branch does not know the builds dev made after it, nor their articles.
+        known = {f"{n}.md" for n in rules.tf_tags(cwd, merged=sha) if n < build}
+        for name in known & set(rules.tree_notes("origin/dev", cwd)):
             shutil.copyfile(os.path.join(dev, RELEASES, name), os.path.join(built, RELEASES, name))
         for tree in (built, dev):
             hb.write(os.path.join(tree, RELEASES, f"{build}.md"), own)

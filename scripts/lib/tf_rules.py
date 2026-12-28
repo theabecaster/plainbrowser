@@ -132,6 +132,8 @@ def server_hold(prod, rev, cwd=None):
         if sha and CLEARED.search(body):
             base = sha
             break
+    # Only what rev has and production has not: a release branch can be behind production's commit.
+    base = (git("merge-base", base, rev, cwd=cwd, check=False) or base).strip()
     files = changed(base, rev, cwd)
     server = [p for p in files if SERVER_SIDE.match(p)]
     if not server:
@@ -147,7 +149,7 @@ def hold_words(hold, prod):
         return ", ".join(files[:6]) + (f" and {len(files) - 6} more" if len(files) > 6 else "")
     return (f"Held: production's server runs {prod[:9]}, and both the server and app code that talks to it changed "
             f"since. Server: {some(server)}. App: {some(app)}. Promote server-prod "
-            "(docs/messages-prod-deploy.md, section 9), wait for the deploy, then re-run this run. If the app works "
+            "(docs/messages-prod-deploy.md, section 9), wait for the deploy, then re-run all jobs of this run. If the app works "
             "with today's server, push a commit with the trailer `Server: not needed` instead.")
 
 

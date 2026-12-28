@@ -80,6 +80,7 @@ flow=$root/.github/workflows/testflight.yml
 code=$(sed 's/#.*//' $flow)
 check "no pull request, workflow_run or cache in the workflow" '! grep -qE "pull_request|workflow_run:|actions/cache|repository_dispatch" <<<$code'
 check "every action is pinned to a full commit" '[[ -z $(grep -E "^ *(- )?uses:" $flow | grep -vE "uses: actions/checkout@[0-9a-f]{40} # v") ]]'
+check "every build gets a plan of its own attempt" 'grep -q "PLANNED\" = \"\$GITHUB_RUN_ATTEMPT" $flow'
 check "no input reaches a script" '! grep -qE "inputs\.|github\.event\." <<<$code'
 check "the job that can write has no secret, and the jobs with secrets cannot write" 'awk "/^  [a-z]+:\$/ { job = \$1 } /contents: write/ { w[job] = 1 } /secrets\\./ { s[job] = 1 } END { for (j in w) if (j in s) exit 1; exit !(length(w) == 1) }" $flow'
 check "no other workflow names a secret or these environments" '! grep -lE "secrets\.|environment:" $root/.github/workflows/*.yml(N) | grep -qv "/testflight.yml\$"'

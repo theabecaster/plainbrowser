@@ -83,6 +83,7 @@ final class AppServices {
     /// thread: finding the App Group's folder waits for a system service (2 ms of every start).
     private nonisolated static let shareSaves = ShareSaveImport.live
     private var watchingShareSaves = false
+    private var didStartUpkeep = false
 
     /// The database once it is open; every window waits for the same opening. The daily upkeep and
     /// the system sync start once. Nil when it could not open.
@@ -91,15 +92,35 @@ final class AppServices {
         let databaseTask = database
         let task = Task(priority: .userInitiated) { [weak self] () -> AppDatabase? in
             guard let database = await databaseTask.value else { return nil }
-            // Pruning and SQLite upkeep, at most daily, at background priority after launch settles.
-            database.scheduleDailyMaintenance()
-            self?.startSystemSync(database)
-            self?.startCloudSync(database)
-            self?.startShareSaves()
+            self?.startUpkeepAfterFirstFrame(database)
             return database
         }
         opening = task
         return await task.value
+    }
+
+    /// The upkeep's own set-up (iCloud's, the widgets', the shared saves') takes about 3 ms of the
+    /// main thread, in the very moment a start's first frame waits for (docs/perf-log.md,
+    /// 2026-12-28): it comes in a turn of its own after that frame. A window that connects in the
+    /// background may never have one: then after `FixedChoices.upkeepWait`.
+    private func startUpkeepAfterFirstFrame(_ database: AppDatabase) {
+        LaunchFirstFrame.afterFirstFrame { [weak self] in
+            Task { self?.startUpkeep(database) }
+        }
+        Task { [weak self] in
+            try? await Task.sleep(for: FixedChoices.upkeepWait)
+            self?.startUpkeep(database)
+        }
+    }
+
+    private func startUpkeep(_ database: AppDatabase) {
+        guard !didStartUpkeep else { return }
+        didStartUpkeep = true
+        // Pruning and SQLite upkeep, at most daily, at background priority after launch settles.
+        database.scheduleDailyMaintenance()
+        startSystemSync(database)
+        startCloudSync(database)
+        startShareSaves()
     }
 
     /// A window's address bar data, to keep its settings in step with the others'.

@@ -2347,6 +2347,11 @@ public enum FixedChoices {
 
     // MARK: iCloud sync (docs/decisions.md, "iCloud sync")
 
+    /// The upkeep behind a launch (widgets, iCloud, shared saves) is set up after the first frame, or
+    /// this long after the database opened when no frame comes (a window connected in the background):
+    /// longer than any start takes to its first frame, shorter than what the upkeep itself waits.
+    public static let upkeepWait = Duration.seconds(2)
+
     /// Sync starts this long after the database opens, at background priority: never on launch's
     /// critical path, after the system sync (5 s) so the two never start in the same moment.
     public static let cloudSyncLaunchDelay = Duration.seconds(8)

@@ -444,6 +444,13 @@ extension BrowserViewController: HelpPlaceOpening {
             }
         }
         guard state.stays, let gallery = shown.gallery else { return finishPlace(.missing, generation: generation, detail: "arriveInGallery #1") }
+        if place == .tabsMenu {
+            guard let more = Self.findView("galleryMenu", in: gallery.view) as? UIButton, Self.isOnScreen(more) else {
+                return finishPlace(.missing, generation: generation, detail: "arriveInGallery #4")
+            }
+            guard currentRules().menuReopenClosedTab else { return mark(more, place: place, generation: generation) }
+            return openMenu(of: more, marking: "gallery.reopenClosedTab", place: place, generation: generation)
+        }
         guard place == .tabsPrivate else {
             PlaceMark.noteShown(in: gallery.view, place: place.id)
             UIAccessibility.post(notification: .screenChanged, argument: gallery.view)
@@ -567,14 +574,17 @@ extension BrowserViewController: HelpPlaceOpening {
     }
 
     /// The switcher, its Private side (the side pulsing once it shows), Archived Tabs, or the
-    /// tabs menu with Reopen Closed Tab marked (the Tabs button's, or More's on the phone bar).
+    /// tabs menu with Reopen Closed Tab marked (the Tabs button's, More's on the phone bar, or the
+    /// switcher's More beside the system's vertical bar).
     private func openTabsPlace(_ place: HelpPlace, generation: Int) {
         switch place {
         case .tabsArchived:
             showArchive()
             let destination = presentedViewController
             afterPlaceSettles(generation) { [weak self] in self?.noteShown(place, on: destination, generation: generation) }
-        case .tabsMenu:
+        // The closed Duo's bar is the system's, outside Plain's views: its Tabs button can't be opened
+        // or marked from here. The switcher's More has Reopen Closed Tab too.
+        case .tabsMenu where !usesVerticalBar:
             // The phone bar has no Tabs button: More's hold is the tabs menu there (the grabber
             // stands for Tabs; docs/decisions.md, "The phone bar's grabber").
             let holder: UIButton? = rules.tabsSlotIsGrabber && usesSingleRow
@@ -593,6 +603,8 @@ extension BrowserViewController: HelpPlaceOpening {
             // tab): whether the switcher shows is what counts.
             if !isShowingGallery { _ = presentGallery(source: "help") }
             guard isShowingGallery else {
+                // No tab for the switcher to show: the start screen has Reopen Tab itself.
+                if place == .tabsMenu { return mark("start.reopenClosedTab", in: view, place: place, generation: generation) }
                 Haptic.nothingThere.play(in: view)
                 return finishPlace(.missing, generation: generation, detail: "openTabsPlace #2")
             }

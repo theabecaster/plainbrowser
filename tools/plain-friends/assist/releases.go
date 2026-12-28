@@ -157,6 +157,30 @@ func QuestionParts(q string) []string {
 	return append(out, strings.TrimSpace(q))
 }
 
+// "Cuándo llega X a mi versión" asks for X: its arrival in the person's version
+// is the frame. "Llega" is a word of the sign-in flow ("no me llega el código"),
+// and it won the match from Translate, whose line then lost its mark
+// (REL-009-es, 2026-12-27). On the question's folded words (Words).
+var (
+	reMyVersion = regexp.MustCompile(`\b(a|en|para) (mi|esta) version\b`)
+	reArrives   = regexp.MustCompile(`\blleg(a|an|ara|aran|o|aron)\b`)
+)
+
+// withoutArrival is a question's part without that frame, for the match with
+// the release lines only. A part with only half of it ("qué hay de nuevo en mi
+// versión", "cuándo me llega el aviso") or with nothing else stays as it is.
+func withoutArrival(part string) string {
+	words := strings.Join(Words(unmasked(part)), " ")
+	if !reMyVersion.MatchString(words) || !reArrives.MatchString(words) {
+		return part
+	}
+	rest := reArrives.ReplaceAllString(reMyVersion.ReplaceAllString(words, " "), " ")
+	if len(Tokens(rest)) == 0 {
+		return part
+	}
+	return rest
+}
+
 // askedArticles is the newest help's best article for each part of the
 // question (QuestionParts), once each.
 func askedArticles(newest *Help, question string) []string {
@@ -165,7 +189,7 @@ func askedArticles(newest *Help, question string) []string {
 		return nil
 	}
 	for _, part := range QuestionParts(question) {
-		if best := newest.Search(part, 1); len(best) == 1 && !contains(asked, best[0].ID) {
+		if best := newest.Search(withoutArrival(part), 1); len(best) == 1 && !contains(asked, best[0].ID) {
 			asked = append(asked, best[0].ID)
 		}
 	}

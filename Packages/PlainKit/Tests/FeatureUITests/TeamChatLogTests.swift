@@ -25,9 +25,9 @@ import Testing
 
     /// Asks and waits for the answer on screen.
     func ask(_ chat: TeamChat, _ text: String) async {
-        let before = chat.entries.count
+        let before = chat.said.count
         chat.ask(text)
-        await until("the answer to \(text)") { chat.entries.count >= before + 2 && chat.entries.last?.role == .assistant }
+        await until("the answer to \(text)") { chat.said.count >= before + 2 && chat.said.last?.role == .assistant }
     }
 
     /// Lets anything queued after an answer reach the transport: a send starts in a task on the
@@ -289,7 +289,7 @@ import Testing
         let shown = chat.merged([], me: me, plainTeam: team)
         #expect(shown.last?.text == "Abe here.")
         #expect(shown.last?.team?.byline == .ai)
-        for message in shown where !message.isOwn {
+        for message in shown where !message.isOwn && chat.said.contains(where: { $0.id == message.id }) {
             #expect(message.team?.byline == .ai || message.team?.byline == .automatic)
         }
     }

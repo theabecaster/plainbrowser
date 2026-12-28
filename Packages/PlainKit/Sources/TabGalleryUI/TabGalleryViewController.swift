@@ -1358,9 +1358,11 @@ public final class TabGalleryViewController: UIViewController {
             elements.append(search)
         }
         if rules.reopenClosedTab {
-            elements.append(UIAction(title: String(localized: "Reopen Closed Tab"), image: UIImage(systemName: "arrow.uturn.backward")) { [weak self] _ in
+            let reopen = UIAction(title: String(localized: "Reopen Closed Tab"), image: UIImage(systemName: "arrow.uturn.backward")) { [weak self] _ in
                 self?.reopenClosedTab()
-            })
+            }
+            reopen.accessibilityIdentifier = "gallery.reopenClosedTab"
+            elements.append(reopen)
         }
         if rules.archivedTabs {
             let archive = UIAction(title: String(localized: "Archived Tabs"), image: UIImage(systemName: "archivebox")) { [weak self] _ in

@@ -135,6 +135,12 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// A Plain Team card folds in the next layout (a device card's choice): its cell's own
     /// frames move with the rows, on the same spring.
     var teamFolds = false
+    /// The AI card its folded line was asked to open: the layout it opens in shows it (`settle`),
+    /// unless the person took the history since (`intents`).
+    private var teamOpens: (card: UUID, intents: Int)?
+    /// The AI card last opened that way while the view followed: taller than the view, it stands at its top, where it
+    /// says what it asks (`followOffset`).
+    private var teamOpened: UUID?
     /// Moves the visible countdowns' times once a second while one counts (`updateCountdownTicker`).
     var countdownTicker: Timer?
     /// Countdowns from the last history loaded on screen, so `updateCountdownTicker` never
@@ -2001,6 +2007,16 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         // it is: the view reads on from there, and Jump to Latest counts it. The user's own
         // message is followed.
         if pinned != nil, hold == nil, followsNewest, freshNewest != nil, freshOwn == nil { place = .reading }
+        // The AI card its folded line opens in this change.
+        var opened: UUID?
+        /// Where the first anchored row still there was, as an offset now.
+        func anchoredOffset() -> CGFloat? {
+            for anchor in anchors {
+                guard let index = indexByMessage[anchor.message], let frame = layout.frame(at: index) else { continue }
+                return frame.minY + anchor.offset
+            }
+            return nil
+        }
         /// Puts the message the user just showed or hid where the eye saw it; otherwise the first
         /// anchored row still there back where it was. Under the finger the offset is kept as it
         /// is, past an end too (a rubber band): only what changed above moves it.
@@ -2013,18 +2029,30 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 ))
                 return
             }
-            for anchor in anchors {
-                guard let index = indexByMessage[anchor.message], let frame = layout.frame(at: index) else { continue }
-                let kept = frame.minY + anchor.offset
-                setOffset(userScrolls ? kept : min(limit, max(0, kept)))
-                return
-            }
+            if let kept = anchoredOffset() { setOffset(userScrolls ? kept : min(limit, max(0, kept))) }
+        }
+        /// The AI card its folded line opened shows whole, or from its top when it is taller than
+        /// the view: the nearest place to where the view would stand. Nil when it shows there anyway.
+        func openedOffset() -> CGFloat? {
+            guard let opened, mayMove, pinned == nil, let index = indexByMessage[opened], let frame = layout.frame(at: index) else { return nil }
+            let height = collectionView.bounds.height, limit = max(0, layout.contentHeight - height)
+            let stands = followsNewest ? followOffset() : min(limit, max(0, anchoredOffset() ?? collectionView.contentOffset.y))
+            guard frame.minY < stands || frame.maxY > stands + height else { return nil }
+            return min(limit, max(0, frame.height > height || frame.minY < stands ? frame.minY : frame.maxY - height))
         }
         /// The view where `place` and `mover` say: following and free, at the newest message;
         /// otherwise the row under the eye stays put. A message the user just showed or hid stays
         /// where the eye saw it, at the end too; still near the end, the view settles to the newest
         /// message so it stays following; left above the end, the view reads on from there.
         func settle() {
+            if let opened, let y = openedOffset() {
+                // Following, the view stands by the card through what changes the room (the
+                // keyboard leaving) until something newer comes in.
+                guard followsNewest else { return setOffset(y) }
+                teamOpened = opened
+                place = .newest(shown: opened)
+                return setOffset(followOffset())
+            }
             if mayMove, followsNewest, pinned == nil { return setOffset(followOffset()) }
             restoreAnchor()
             if pinned != nil, mayMove, followsNewest {
@@ -2081,6 +2109,12 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             sendSawDrop = true
         }
         #endif
+        if let asked = teamOpens, let index = indexByMessage[asked.card], case .bubble(_, let bubble) = rows[index].row,
+           let card = bubble.message.team?.aiCard, card.answer == nil {
+            teamOpens = nil
+            if asked.intents == intents { opened = asked.card }
+            DispatchQueue.main.async { [weak self] in self?.teamAICardMayNeedTheRoom(asked.card) }
+        }
         // The rows' places before this change serve only this change's own move.
         defer { layout.forgetBefore() }
         watchVisibleTransfers()
@@ -2368,7 +2402,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                     self.typingView.alpha = 1
                 }
             } else {
-                restoreAnchor()
+                settle()
                 if isGroup, let glide = startSeenGlide(from: facesBefore, shift: 0, rebase: true) {
                     seenMovesRunning += 1
                     Motion.animate(Motion.content, changes: { glide.land() }, completion: Motion.ensured(Motion.contentSpring) {
@@ -3903,8 +3937,11 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         // the resting-end distance change only if that row is gone (deleted or evicted).
         let away = lastRowUnder(drag).map { $0 - drag.under } ?? (scrollableDistanceFromEnd - drag.startDistance)
         let slop = CGFloat(FixedChoices.messagesDragSlop)
-        if drag.sent != nil || (drag.followed && away <= slop) {
-            let kept: UUID? = if case .newest(let shown) = place { shown } else { nil }
+        let kept: UUID? = if case .newest(let shown) = place { shown } else { nil }
+        // Scrolled on from the top of an AI card taller than the view, to its buttons: the
+        // release does not take the person back.
+        let readsOn = kept != nil && kept == teamOpened && drag.sent == nil && away < -slop
+        if !readsOn, drag.sent != nil || (drag.followed && away <= slop) {
             place = .newest(shown: drag.newest ?? drag.sent ?? kept)
         } else if away > slop {
             place = .reading
@@ -4123,6 +4160,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             // Whole: its top at the view's top when what follows would push it up.
             return min(end, max(0, frame.minY))
         }
+        // An AI card opened from its folded line: its top, where it says what it asks.
+        if shown == teamOpened { return min(end, max(0, frame.minY)) }
         // Taller than the view: at the end while some of it shows there, else its end at the
         // view's bottom.
         return frame.maxY > end + 0.5 ? end : max(0, frame.maxY - height)
@@ -4190,6 +4229,17 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         place = .newest(shown: nil)
         newBelow = 0
         startGlide(.newest)
+    }
+
+    /// The folded line was tapped: the card shows in the layout it opens in (`settle`).
+    func showTeamCard(_ id: UUID) {
+        teamOpens = (id, intents)
+    }
+
+    /// The card was answered: where it opened with the view following, the view follows again (it
+    /// may have been scrolled on to the buttons), so the answer that comes shows.
+    func teamCardAnswered(_ id: UUID) {
+        if id == teamOpened, mayMove { place = .newest(shown: id) }
     }
 
     private func updateJump() {

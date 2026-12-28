@@ -50,6 +50,11 @@ public final class InkFillView: UIView {
     var coverForTests: CGRect { clip.layer.presentation()?.frame ?? clip.frame }
     /// How much of the ink over the whole of what lies below the surface is there (tests).
     var veilForTests: Float { veil.presentation()?.opacity ?? veil.opacity }
+    /// Where that ink begins in the window, as the screen has it (tests).
+    var veilTopForTests: CGFloat? {
+        guard let veil = veil.presentation(), let carried = carried.presentation() else { return nil }
+        return carried.position.y + veil.frame.minY
+    }
     /// Bumped by every change, so an earlier one's end does nothing.
     private var run = 0
 
@@ -293,15 +298,14 @@ public final class InkFillView: UIView {
         CATransaction.commit()
     }
 
-    /// The ink over the whole picture, from now.
-    private func shade(from: Float, to: Float, over time: TimeInterval) {
+    /// The ink over the whole picture, from `since`.
+    private func shade(from: Float, to: Float, over time: TimeInterval, since: CFTimeInterval = CACurrentMediaTime()) {
         let fade = CABasicAnimation(keyPath: "opacity")
         fade.fromValue = from
         fade.toValue = to
         // In the layer's own time, as the keyframes.
-        let now = CACurrentMediaTime()
-        fade.beginTime = veil.convertTime(now, from: nil)
-        fade.duration = veil.convertTime(now + time, from: nil) - fade.beginTime
+        fade.beginTime = veil.convertTime(since, from: nil)
+        fade.duration = veil.convertTime(since + time, from: nil) - fade.beginTime
         fade.fillMode = .both
         fade.preferredFrameRateRange = InkFillRenderer.frameRates
         veil.add(fade, forKey: "ink.opacity")
@@ -368,23 +372,26 @@ public final class InkFillView: UIView {
             ramp(shade, toPrivate ? 0 : 1, over: Self.darkens)
         }
         if lead > 0 {
-            self.shade(from: Float(shade), to: 1, over: lead)
+            // Whole ink as the band shows, however long this commit took to come this far.
+            self.shade(from: Float(shade), to: 1, over: lead, since: move.start - lead)
             /// What a layer has until the surface moves. Its keyframes hold nothing before their start (`waits`): their
             /// first value came through this one, though it was added after them (filmed 2026-12-26).
-            func waits(_ layer: CALayer, _ keyPath: String, _ value: CGFloat) {
+            func waits(_ layer: CALayer, _ keyPath: String, _ value: CGFloat, past: TimeInterval = 0.002) {
                 let hold = CABasicAnimation(keyPath: keyPath)
                 hold.fromValue = value
                 hold.toValue = value
                 hold.beginTime = layer.convertTime(move.start - lead, from: nil)
                 // A little past it: no frame between the two is left without a value.
-                hold.duration = layer.convertTime(move.start + 0.002, from: nil) - hold.beginTime
+                hold.duration = layer.convertTime(move.start + past, from: nil) - hold.beginTime
                 hold.fillMode = .backwards
                 layer.add(hold, forKey: "ink.lead." + keyPath)
             }
             // The band and the ink's own edge are not seen before the picture is ink. It lies over the picture's
             // end, so until it is there picture and shade reach the window's top: a strip of the new screen
             // stood light above them.
-            for part in [body, renderer?.layer].compactMap({ $0 }) { waits(part, "opacity", 0) }
+            // Its hold ends as the surface starts: the keyframes of picture and clip come through theirs from
+            // then on, and the shade, which has none for its place, covers the top a little longer.
+            for part in [body, renderer?.layer].compactMap({ $0 }) { waits(part, "opacity", 0, past: 0) }
             waits(clip.layer, "position.y", 0)
             if let picture { waits(picture.layer, "position.y", 0) }
             waits(veil, "position.y", veil.position.y - (tops.first ?? 0))

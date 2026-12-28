@@ -34,7 +34,7 @@ final class CatalogFormsTests: XCTestCase {
     }
 
     /// A group notice that names this account among others keeps the English order and wording
-    /// ("you" where it stands); Spanish marks each name and says "te".
+    /// ("you" where it stands); Spanish marks each name ("a Ben, a ti"), so the sentence brings no "a" of its own.
     func testGroupNoticeNamesYouInPlace() throws {
         func list(_ language: String, _ people: [String?]) throws -> String {
             let names = try people.map { name in
@@ -46,7 +46,7 @@ final class CatalogFormsTests: XCTestCase {
         }
         XCTAssertEqual(try line("group.added.withYou", "en", "Ana", try list("en", [nil, "Ben"])), "Ana added you and Ben.")
         XCTAssertEqual(try line("group.added.withYou", "en", "Ana", try list("en", ["Ben", nil, "Cy"])), "Ana added Ben, you, and Cy.")
-        XCTAssertEqual(try line("group.added.withYou", "es", "Ana", try list("es", ["Ben", nil, "Cy"])), "Ana te agregó a Ben, a ti y a Cy.")
-        XCTAssertEqual(try line("group.removed.withYou", "es", "Ana", try list("es", [nil, "Ben"])), "Ana te quitó a ti y a Ben.")
+        XCTAssertEqual(try line("group.added.withYou", "es", "Ana", try list("es", ["Ben", nil, "Cy"])), "Ana agregó al grupo a Ben, a ti y a Cy.")
+        XCTAssertEqual(try line("group.removed.withYou", "es", "Ana", try list("es", [nil, "Ben"])), "Ana quitó del grupo a ti y a Ben.")
     }
 }

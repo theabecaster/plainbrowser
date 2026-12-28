@@ -1138,7 +1138,7 @@ Every body from a person to Plain Team that the bot acts on is typed, versioned 
   the bot drops a repeat of the same id.
 - `team_q` `{v: 1, id: <uuid>, text, build, provider, epoch, expires}` (layer 2 only): a question.
   Without the person's current consent for that provider and epoch, the bot drops it.
-- `team_consent` `{v: 1, provider, card_v, state: "yes"|"no"|"off", epoch}` (layer 2 only).
+- `team_consent` `{v: 1, provider, card_v, state: "yes"|"no"|"off", epoch, after}` (layer 2 only).
 - **Plain text from an older build** (a `text` body only, written by the person: no quote, card,
   photo or control body): never to a provider. The bot files it in the Feedback queue as a message
   to Abraham, because on a build without this design the chat is simply a chat with him; the
@@ -1732,7 +1732,7 @@ to Plain Team's devices, no copy to the sender's other devices; strict JSON of p
 |---|---|
 | `team_report` | `v` 1, `id` (uuid), `subject` (1 to 80), `words` (1 to 2,000), `version` ("1.0"), `build` (int), `ios` ("27.2"), `device` (`phone-small`, `phone-large`, `tablet`), `lang` ("en"), `contact` (bool: true from every build with the card, whose text says he may reply; the bot sends a "fixed" line only when true) |
 | `team_q` | `v` 1, `id` (uuid), `text` (1 to 500), `build` (int), `lang`, `provider` (the id the person agreed to), `epoch` (int), `expires` (unix seconds, sent time + 5) |
-| `team_consent` | `v` 1, `provider`, `card_v` (int), `state` (`yes`, `no`, `off`), `epoch` (int) |
+| `team_consent` | `v` 1, `provider`, `card_v` (int), `state` (`yes`, `no`, `off`), `epoch` (int), `after` (int, since 1.1.0: the epoch of the newest no the phone knew of) |
 | `team_forget` | `v` 1 and nothing else (owner, 2026-12-10, "Delete my copy too"). The person deleted the chat on this phone. Class `control`. The bot deletes its copy of that sender's chat at once (§9.5) and says nothing. The phone keeps it owed until the server took it, and holds it while Plain Team is blocked (team-assistant-next.md §3) |
 
 **Messages from Plain Team** are `text` bodies with a `team` member:

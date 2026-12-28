@@ -1409,18 +1409,27 @@ public enum FixedChoices {
     /// (`PaperPopoverBackground`): the system's glass arrow and rim read as a grey outline around
     /// the paper (owner, Duo inner).
     public static let pageSheetPopoverArrow: (height: Double, base: Double, shoulder: Double, tip: Double) = (13, 30, 4, 3)
-    /// The page sheet's spacing in a popover too short for its rows: the space above the first
-    /// row and under the last, and the narrowest gap between rows (the gap is the widest that
-    /// fits, up to the regular 12). The tallest page menu (a readerable page in another language,
+    /// The page sheet's spacing where it has less room than its rows need, popover or bottom sheet:
+    /// the space above the first row and under the last, and the narrowest gap between rows (the
+    /// gap is the widest that fits, up to the regular 12). The tallest page menu (a readerable page in another language,
     /// with a closed tab to reopen) needs 611 pt at the regular spacing (gaps 12, top 24, bottom
     /// 16), and the Duo's inner screen in landscape gives the popover 565 under More: its last row
     /// was cut at the window's edge and the card scrolled. Closer rows keep every item in view at
-    /// once (a menu that scrolls hides what it holds); 4 pt still parts the cards.
+    /// once (a menu that scrolls hides what it holds); 4 pt still parts the cards. The bottom sheet on
+    /// the Duo's outer screen starts under the clock and battery ring: 497 pt to its edge for the 534 the
+    /// same page needs with Hide Controls (2026-12-27); its last row ends as far above the edge as from
+    /// the sides, not `bottom`.
     public static let pageSheetTightSpacing: (top: Double, bottom: Double, minimumRows: Double) = (16, 12, 4)
     /// How far the page sheet's host shrinks before its front is cut: "en.wikipedia.org" is a few
     /// points wider than its room between the header's buttons on a wide screen's popover. Under
     /// 0.8 it would be smaller than the "Not Secure" line under it reads beside it.
     public static let pageSheetHostScale: Double = 0.8
+
+    /// How far beside a sheet's card a swipe back may start, in points. The closed iPhone Duo keeps
+    /// 8 pt of the page beside the card, where a finger coming in from the glass edge lands; twice
+    /// that is still far less than the margin beside a centered sheet.
+    public static let sheetEdgeSwipeReach: Double = 16
+
     /// The most a content-sized sheet takes of its room on a phone on its side (compact height),
     /// as a share of the most UIKit allows there: the page stays visible above the sheet, so it
     /// reads as a sheet over the page, not a screen of its own, and a tap there closes it (lead,

@@ -477,7 +477,8 @@ final class CaptureTests: XCTestCase {
         app.buttons["addressPill"].swipeRight(velocity: .fast)
         pause(1.5)
         app.openTabsMenu()
-        app.reachInMenu(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", L("Close Tab"))).firstMatch).tap()
+        // By its id: a tab in the strip has a Close Tab of its own.
+        app.reachInMenu(app.buttons["menu.closeTab"].firstMatch).tap()
         pause(1)
         app.buttons["more"].tap()
         pause(1)
@@ -890,7 +891,7 @@ final class CaptureTests: XCTestCase {
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", L("New Tab"))).firstMatch.tap()
         open("/b", "Page B")
         app.openTabsMenu()
-        app.reachInMenu(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", L("Close Tab"))).firstMatch).tap()
+        app.reachInMenu(app.buttons["menu.closeTab"].firstMatch).tap()
         pause(1)
         open("/french-article", "La page tranquille")
         menuShot("menu-3-readerable-foreign-reopen")

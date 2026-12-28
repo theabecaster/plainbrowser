@@ -408,8 +408,11 @@ struct ModeFillTests {
         try await Self.withHost { browser, regular, hidden in
             browser.show(toPrivate ? regular : hidden)
             await Self.rest(browser)
+            let window = try #require(browser.view.window)
+            // The search sheet of the launch asks for 120 Hz too, while it closes: what is counted below is the ink's.
+            try await Self.wait { Self.fastRequests(in: window.layer) == 0 }
             browser.show(toPrivate ? hidden : regular)
-            let ink = try #require(browser.modeFillUI.ink), window = try #require(browser.view.window)
+            let ink = try #require(browser.modeFillUI.ink)
             window.layoutIfNeeded() // on its way
             weak var renderer = ink.rendererForTests
             #expect(Self.fastRequests(in: window.layer) > 0 && renderer != nil)

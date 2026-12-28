@@ -240,10 +240,13 @@ enum MediaPreparer {
         name = name.trimmingCharacters(in: .whitespaces)
         while name.hasPrefix(".") { name.removeFirst() }
         if name.unicodeScalars.count > MessagesRules.maxFileNameScalars {
-            // The extension is kept: it is how the other phone knows what opens it.
+            // The extension is kept: it is how the other phone knows what opens it. One that leaves
+            // no room for a name before it is none: the whole name is cut.
             let ext = (name as NSString).pathExtension
-            let keep = MessagesRules.maxFileNameScalars - (ext.isEmpty ? 0 : ext.unicodeScalars.count + 1)
-            name = String(String.UnicodeScalarView(name.unicodeScalars.prefix(keep))) + (ext.isEmpty ? "" : "." + ext)
+            let room = MessagesRules.maxFileNameScalars - ext.unicodeScalars.count - 1
+            let end = ext.isEmpty || room < 1 ? "" : "." + ext
+            let keep = end.isEmpty ? MessagesRules.maxFileNameScalars : room
+            name = String(String.UnicodeScalarView(name.unicodeScalars.prefix(keep))) + end
         }
         return name.isEmpty ? "File" : name
     }

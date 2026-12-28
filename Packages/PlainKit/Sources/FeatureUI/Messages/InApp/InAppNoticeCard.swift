@@ -51,7 +51,7 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
     /// When it lies still. A finger on its way to a link as the card lands must not open a chat, so a
     /// tap that began before this does nothing; a swipe, a flick and a hold are meant for it at any
     /// time (owner and lead, 2026-12-22).
-    private var stillAt = CFTimeInterval.infinity
+    public private(set) var stillAt = CFTimeInterval.infinity
     private var isTapMeant = false
     /// Where the finger came down. A pan counts only from where it was recognized, some 10 pt later.
     private var downAt: CGPoint?

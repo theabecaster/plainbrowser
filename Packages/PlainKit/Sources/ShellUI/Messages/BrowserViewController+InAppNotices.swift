@@ -354,6 +354,14 @@ extension BrowserViewController {
         ui.left = Self.readingTime(notice)
         ui.shownFor = 0
         card.onArrive = { [weak self, weak card] press, began in
+            #if DEBUG
+            // From then on a tap is for it: what a UI test's tap waits on.
+            if let card {
+                DispatchQueue.main.asyncAfter(deadline: .now() + max(card.stillAt - CACurrentMediaTime(), 0)) { [weak self, weak card] in
+                    if let card, self?.inAppNoticeUI.card === card { TestIsolation.note("noticeRests") }
+                }
+            }
+            #endif
             if let card { self?.speakInAppNotice(card, notice: notice, press: press, began: began) }
         }
         card.arrive()

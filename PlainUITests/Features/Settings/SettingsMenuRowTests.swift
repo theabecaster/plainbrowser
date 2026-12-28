@@ -30,8 +30,10 @@ final class SettingsMenuRowTests: XCTestCase {
         XCTAssertTrue(row.waitFor(timeout: 5), file: file, line: line)
         XCTAssertTrue(waitUntil(timeout: 5) { row.isEnabled && row.isHittable }, file: file, line: line)
         pause(1)
-        // The card is the sheet less its 16 pt margins; the row's own frame may be only its words.
-        let card = sheet.frame.insetBy(dx: 16, dy: 0)
+        // The card is the row's cell in the list; the button's own frame may be only its words. Not the
+        // sheet less its margins: on the Duo's outer screen the card ends at the clock's strip.
+        let card = sheet.cells.containing(.button, identifier: "settings.appearance").firstMatch.frame
+        XCTAssertGreaterThan(card.width, sheet.frame.width * 0.7, "the row's cell is the whole card", file: file, line: line)
         let point = CGPoint(x: card.minX + card.width * part, y: row.frame.midY)
         app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: point.x, dy: point.y)).tap()
         let dark = app.buttons[L("Dark")].firstMatch

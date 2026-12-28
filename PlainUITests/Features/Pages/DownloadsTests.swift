@@ -29,6 +29,8 @@ final class DownloadsTests: XCTestCase {
     private func tapLink(_ app: XCUIApplication, _ label: String, file: StaticString = #filePath, line: UInt = #line) {
         let link = app.webViews.links[label]
         XCTAssertTrue(link.waitFor(timeout: 5), "link \"\(label)\"", file: file, line: line)
+        // The page's last links are below a small screen's end (the closed Duo).
+        for _ in 0..<3 where !waitUntil(timeout: 1.5, { link.isHittable }) { app.webViews.firstMatch.swipeUp(velocity: .slow) }
         // A sheet still closing over the page would take the tap: wait until the link is clear.
         XCTAssertTrue(waitUntil(timeout: 5) { link.isHittable }, "link \"\(label)\" is clear to tap", file: file, line: line)
         link.tap()
@@ -59,6 +61,9 @@ final class DownloadsTests: XCTestCase {
     private func openPageSheet(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         let more = app.buttons["more"].firstMatch
         XCTAssertTrue(more.waitFor(timeout: 3), file: file, line: line)
+        // Coming back to Plain, the bar is there while the window still slides in: a tap then
+        // lands on the button beside it (Messages).
+        XCTAssertTrue(waitUntil(timeout: 5) { more.isHittable }, "More is clear to tap", file: file, line: line)
         more.tap()
     }
 

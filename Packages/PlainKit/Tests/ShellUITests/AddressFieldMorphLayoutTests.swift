@@ -28,7 +28,7 @@ struct AddressFieldMorphLayoutTests {
         defer { Self.tearDown(browser, in: window) }
 
         let field = browser.pill.textField
-        let beforeBounds = Self.assertPrecondition(variant: variant, field: field)
+        let beforeBounds = Self.assertPrecondition(variant: variant, field: field, glass: browser.pill.glassView)
 
         #expect(browser.pill.beginEditing(), "[\(variant)] address field must take focus")
         browser.view.layoutIfNeeded()
@@ -49,7 +49,7 @@ struct AddressFieldMorphLayoutTests {
         defer { Self.tearDown(browser, in: window) }
 
         let field = browser.pill.textField
-        let beforeBounds = Self.assertPrecondition(variant: variant, field: field)
+        let beforeBounds = Self.assertPrecondition(variant: variant, field: field, glass: browser.pill.glassView)
 
         let hook = NotificationHook {
             browser.view.layoutIfNeeded()
@@ -83,7 +83,7 @@ struct AddressFieldMorphLayoutTests {
         defer { Self.tearDown(browser, in: window) }
 
         let field = browser.pill.textField
-        let beforeBounds = Self.assertPrecondition(variant: variant, field: field)
+        let beforeBounds = Self.assertPrecondition(variant: variant, field: field, glass: browser.pill.glassView)
 
         let hook = NotificationHook {
             UIView.animate(withDuration: 0.25) {
@@ -119,7 +119,7 @@ struct AddressFieldMorphLayoutTests {
         defer { Self.tearDown(browser, in: window) }
 
         let field = browser.pill.textField
-        let beforeBounds = Self.assertPrecondition(variant: variant, field: field)
+        let beforeBounds = Self.assertPrecondition(variant: variant, field: field, glass: browser.pill.glassView)
 
         var midMorphBounds: CGRect?
         let hook = NotificationHook {
@@ -165,7 +165,7 @@ struct AddressFieldMorphLayoutTests {
         defer { Self.tearDown(browser, in: window) }
 
         let field = browser.pill.textField
-        let beforeBounds = Self.assertPrecondition(variant: variant, field: field)
+        let beforeBounds = Self.assertPrecondition(variant: variant, field: field, glass: browser.pill.glassView)
 
         var eventFired = false
         let action = UIAction { _ in
@@ -247,13 +247,13 @@ struct AddressFieldMorphLayoutTests {
         window.rootViewController = nil
     }
 
-    private static func assertPrecondition(variant: String, field: UITextField) -> CGRect {
+    private static func assertPrecondition(variant: String, field: UITextField, glass: UIView) -> CGRect {
         let beforeBounds = field.bounds
-        #expect(!field.isFirstResponder, "[\(variant)] field must not already be first responder before focus")
         #expect(
-            abs(beforeBounds.height - 44) > 0.5,
-            "[\(variant)] precondition: field must not yet be at focused height 44 before focus: field=\(beforeBounds)"
+            abs(glass.bounds.height - 44) > 0.5,
+            "[\(variant)] precondition: glass must not yet be at focused height 44 before focus: glass=\(glass.bounds)"
         )
+        #expect(!field.isFirstResponder, "[\(variant)] field must not already be first responder before focus")
         #expect(
             beforeBounds.width < 500,
             "[\(variant)] precondition: field must not yet be at focused top-bar width before focus: field=\(beforeBounds)"
@@ -326,7 +326,7 @@ struct AddressFieldMorphLayoutTests {
         findSubview(in: field) { $0 == "UIFieldEditor" || $0.contains("FieldEditor") }
     }
 
-    /// Finds `_UITextLayoutFragmentView` under `UIFieldEditor`, matching `AddressPill.findTextSubviews`.
+    /// Finds `_UITextLayoutFragmentView` under `UIFieldEditor`.
     private static func findLayoutFragment(in field: UITextField) -> (editor: UIView, fragment: UIView)? {
         guard let editor = findFieldEditor(in: field) else { return nil }
         guard let fragment = findSubview(in: editor, matching: {

@@ -17783,7 +17783,7 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@ agregó al grupo a %2$@."
+            "value" : "%1$@ agregó al grupo %2$@."
           }
         }
       }
@@ -17834,7 +17834,7 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@ quitó del grupo a %2$@."
+            "value" : "%1$@ quitó del grupo %2$@."
           }
         }
       }

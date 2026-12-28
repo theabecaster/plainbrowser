@@ -29,6 +29,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -299,6 +300,84 @@ func (h *Help) moderatedOutcome(m Moderation, lang string, offTopicOK bool) Outc
 		return Outcome{}
 	}
 	return Outcome{Send: true, Kind: kind, Text: line}
+}
+
+// "Pestañas" are a browser's tabs and also eyelashes: "perdí mis pestañas" is
+// flagged as violence (0.35 of 1, 2026-12-27) and got the safety line alone.
+// The stop and its line stay as they are; withTabsLine only adds a sentence
+// after it.
+var reTabsES = regexp.MustCompile(`(?i)\bpesta(ñ|n)as?\b`)
+
+// tabsLine is that sentence, with the buttons as the person's app names them:
+// Plain spoke only English up to 1.0. The owner approved it on 2026-12-27.
+func tabsLine(lang, version string) string {
+	switch {
+	case lang != "es":
+		return "If you mean Plain's tabs: touch and hold More (Tabs on iPad and Duo), then tap Reopen Closed Tab."
+	case version == "1.0" || strings.HasPrefix(version, "0."):
+		return "Si hablas de las pestañas de Plain: mantén pulsado More (Tabs en iPad y en el Duo) y toca Reopen Closed Tab."
+	}
+	return "Si hablas de las pestañas de Plain: mantén pulsado Más (Pestañas en iPad y en el Duo) y toca Reabrir pestaña cerrada."
+}
+
+// TabsLook is the most time the second look (withTabsLine) may take, its
+// consent check included; a moderation call takes 0.1 to 0.2 s.
+const TabsLook = 500 * time.Millisecond
+
+// violenceOnly reports whether a flag is for the violence categories and
+// nothing else.
+func violenceOnly(m Moderation) bool {
+	if !m.Flagged || m.SelfHarm || len(m.Categories) == 0 {
+		return false
+	}
+	for _, c := range m.Categories {
+		if c != "violence" && c != "violence/graphic" {
+			return false
+		}
+	}
+	return true
+}
+
+// withTabsLine is o, a flagged question's outcome, with tabsLine after the
+// safety line when the flag may come from the word "pestañas" alone: the flag
+// is violenceOnly, the text has the word and no danger phrase or danger word,
+// and the same text with "pestañas del navegador" is not flagged. In every other
+// case, a failed or late second call included, it is o unchanged. The person
+// is always sent the whole safety line, first.
+func (s *Service) withTabsLine(pctx context.Context, q Question, ev *Eval, tr *Trace, h *Help, req Request, m Moderation, o Outcome, deadline time.Time) Outcome {
+	safety := h.Line(LocalSafety, req.Lang)
+	if s.mod == nil || !violenceOnly(m) || !o.Send || o.Kind != KindSafety || safety == "" || o.Text != safety ||
+		!reTabsES.MatchString(q.Text) || h.matchesPhrase("danger", "", q.Text) || h.HasDangerWord(q.Text) ||
+		deadline.Sub(s.now()) < ModerationBudget+DeliveryReserve {
+		return o
+	}
+	// The line is decided: the second look never holds it longer than TabsLook, a slow
+	// database included, so it runs beside and the wait ends on time (Codex, 2026-12-27).
+	lctx, cancel := context.WithTimeout(pctx, TabsLook)
+	defer cancel()
+	clean := make(chan bool, 1)
+	s.late.Add(1)
+	go func() {
+		defer s.late.Done()
+		// The text goes to the provider once more: only while consent and the chat stand.
+		if on, err := ChatCurrent(lctx, s.db, q); err != nil || !on || lctx.Err() != nil {
+			clean <- false
+			return
+		}
+		again, err := s.moderate(lctx, ev, reTabsES.ReplaceAllString(q.Text, "${0} del navegador"), deadline, nil, TabsLook, "in")
+		clean <- err == nil && !again.Flagged
+	}()
+	select {
+	case ok := <-clean:
+		if !ok {
+			return o
+		}
+	case <-lctx.Done():
+		return o
+	}
+	tr.moderationNote("in:tabs-line")
+	o.Text = safety + " " + tabsLine(req.Lang, req.Releases.Version)
+	return o
 }
 
 type openAIModerator struct {

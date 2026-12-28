@@ -393,11 +393,7 @@ func (a *fakeAI) SetConsent(_ context.Context, account string, c AssistConsent) 
 	if a.records == nil {
 		a.records = map[string]fakeRecord{}
 	}
-	state := "no"
-	if c.State == "yes" {
-		state = "yes"
-	}
-	a.records[account] = fakeRecord{state, c.Epoch}
+	a.records[account] = fakeRecord{c.State, c.Epoch}
 	return nil
 }
 

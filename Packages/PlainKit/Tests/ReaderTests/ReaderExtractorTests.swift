@@ -95,6 +95,39 @@ import WebKit
         #endif
     }
 
+    /// A page that finished before its controller had the check reports when asked, once; asking
+    /// again, or asking a page that reported by itself, brings no second report. The time limit is a
+    /// guard against a report that never comes.
+    @Test(.timeLimit(.minutes(1)), arguments: [FixtureServer.articles[0], FixtureServer.nonArticle])
+    func aPageLoadedBeforeTheCheckReportsOnce(_ name: String) async throws {
+        let extractor = ReaderExtractor()
+        var reports: [Bool] = []
+        let (arrivals, arrival) = AsyncStream<Void>.makeStream()
+        var arrived = arrivals.makeAsyncIterator()
+        extractor.onAvailability = { _, available in
+            reports.append(available)
+            arrival.yield()
+        }
+        let webView = try await server.makeWebView()
+        try await waiter.load(URLRequest(url: FixtureServer.url(name)), in: webView)
+        try await extractor.install(in: webView.configuration.userContentController)
+        #expect(extractor.isAvailable(in: webView) == nil)
+
+        extractor.checkLoadedPage(in: webView)
+        extractor.checkLoadedPage(in: webView)
+        await arrived.next(isolation: #isolation)
+        // The page answers in order: this comes after both, so a second report would be in by now.
+        _ = try await webView.evaluateJavaScript("1")
+        #expect(reports == [name != FixtureServer.nonArticle])
+
+        // Its next page reports by itself.
+        try await waiter.load(URLRequest(url: FixtureServer.url(name)), in: webView)
+        await arrived.next(isolation: #isolation)
+        extractor.checkLoadedPage(in: webView)
+        _ = try await webView.evaluateJavaScript("1")
+        #expect(reports.count == 2)
+    }
+
     /// Readability is not a sanitizer: active markup is stripped before the article leaves the page.
     @Test func stripsActiveMarkup() async throws {
         let webView = try await load("hostile")

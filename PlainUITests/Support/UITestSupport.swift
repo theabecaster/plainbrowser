@@ -400,7 +400,7 @@ extension XCTestCase {
     /// screen (every iPhone but the Duo). The Duo (two screens) and an iPad launch, and the test's
     /// own width check after launch decides, as before (the Duo open is wide, closed is not).
     /// `PLAIN_WIDE` overrides: `1` never skips here, `0` skips on every phone (a runner that knows
-    /// the Duo is closed, e.g. `TEST_RUNNER_PLAIN_WIDE=0`, saves the launch there too).
+    /// the Duo is closed: `scripts/test.sh` sets `TEST_RUNNER_PLAIN_WIDE=0` for it).
     /// Checking here instead of after `launch()` saves a launch (5-7 s) per test on an iPhone.
     @MainActor
     func skipUnlessAWideWindowIsPossible() throws {
@@ -612,12 +612,20 @@ extension XCUIApplication {
     private func wholeInMenu(_ item: XCUIElement) -> Bool {
         guard item.exists, item.isHittable else { return false }
         let window = windowFrame
-        return item.frame.minY >= window.minY && item.frame.maxY <= window.maxY - Self.menuBottomMargin
+        return item.frame.minY >= window.minY && item.frame.maxY <= window.maxY - Self.menuBottomMargin(window.size)
     }
 
     /// The menu's distance from the window's bottom on a phone on its side (21 pt, the bottom safe
-    /// area), and a little more.
-    private static let menuBottomMargin: CGFloat = 24
+    /// area), and a little more. An iPhone with a Home button (a 16:9 window) has no safe area
+    /// there, and its menu ends 8 pt from the edge. With 24 pt there a menu that fits looked cut,
+    /// and the drags slid along its items and picked New Private Tab (iPhone SE, 2026-12-27).
+    private static func menuBottomMargin(_ window: CGSize) -> CGFloat {
+        // An iPad window smaller than the screen has no safe area at its bottom: the menu ends 10 pt
+        // from its edge (measured in a 520 by 620 window, 2026-12-27).
+        if ProcessInfo.processInfo.environment["PLAIN_MATRIX_WINDOW"]?.isEmpty == false { return 10 }
+        let long = max(window.width, window.height), short = min(window.width, window.height)
+        return abs(long / max(short, 1) - 16.0 / 9) < 0.01 ? 10 : 24
+    }
 
     /// Closes Site Settings' menu, which leaves the page sheet it opened from on screen: a tap by
     /// the window's leading edge, near its top. The menu reaches the top edge in the middle on a

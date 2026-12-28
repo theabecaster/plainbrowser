@@ -9,13 +9,13 @@ kind: howto
 since: 2612091530
 changed: {}
 ---
-Touch and hold More in the bar on iPhone, or Tabs on iPad and the unfolded Duo. The menu has New Tab, New Private Tab, Previous Tab, Next Tab, Show All Tabs, Reopen Closed Tab and Archived Tabs. At the bottom are Close Tab, Close Other Tabs (it says how many) and Close All.
+Touch and hold More in the bar on iPhone, or Tabs on iPad and Duo. The menu has New Tab, New Private Tab, Previous Tab, Next Tab, Show All Tabs, Reopen Closed Tab and Archived Tabs. At the bottom are Close Tab, Close Other Tabs (it says how many) and Close All.
 
 Previous Tab and Next Tab do what swiping the address bar right or left does. Show All Tabs is the same as swiping up on the bar. Close Tab closes the tab you're on.
 
 Tabs from your other devices are listed under On Other Devices. Each item shows only where it works.
 <!-- es -->
-Mantén pulsado More en la barra del iPhone, o Tabs en iPad y en el Duo abierto. El menú tiene New Tab, New Private Tab, Previous Tab, Next Tab, Show All Tabs, Reopen Closed Tab y Archived Tabs. Abajo están Close Tab, Close Other Tabs y Close All. Close Tab cierra la pestaña en la que estás.
+Mantén pulsado More en la barra del iPhone, o Tabs en iPad y en el Duo. El menú tiene New Tab, New Private Tab, Previous Tab, Next Tab, Show All Tabs, Reopen Closed Tab y Archived Tabs. Abajo están Close Tab, Close Other Tabs y Close All. Close Tab cierra la pestaña en la que estás.
 
 Close Other Tabs dice cuántas. Previous Tab y Next Tab hacen lo mismo que deslizar la barra de direcciones a la derecha o a la izquierda. Show All Tabs es lo mismo que deslizar hacia arriba en la barra.
 

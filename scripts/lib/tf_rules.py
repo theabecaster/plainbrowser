@@ -256,7 +256,8 @@ def for_testers(lines):
     out, size = [], 0
     for _, _, text in lines:
         said = text.replace("**", "").strip()
-        said = said[:1].upper() + said[1:]
+        if not re.match(r"i[A-Z]", said):  # iCloud, iPhone
+            said = said[:1].upper() + said[1:]
         if said[-1:] not in ".!?":
             said += "."
         if said in out:

@@ -285,6 +285,7 @@ class RulesTests(unittest.TestCase):
         text = rules.for_testers([("Fixed", "tab-switcher", "a tab has its picture"), ("New", "x", "**Pin** a chat."), ("New", "y", "**Pin** a chat.")])
         self.assertEqual(text, "A tab has its picture.\nPin a chat.")
         self.assertEqual(rules.for_testers([]), rules.NO_LINES)
+        self.assertEqual(rules.for_testers([("Fixed", "icloud-sync", "iCloud sync waits")]), "iCloud sync waits.")
         long = rules.for_testers([("New", "x", f"{i} " + "\U0001F600" * 100) for i in range(60)])
         self.assertLessEqual(len(long.encode("utf-16-le")) // 2, 4000)
 

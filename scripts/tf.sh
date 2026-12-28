@@ -29,9 +29,11 @@ case ${1:-} in
     $rules server $rev ;;
   status)
     fresh
+    api actions/workflows/testflight.yml --silent 2>/dev/null || die "GitHub does not know the pipeline: its workflow never ran (or GitHub does not answer)"
     api "actions/workflows/testflight.yml/runs?per_page=6" \
       -q '.workflow_runs[] | [.created_at, (.conclusion // .status), .head_branch, .head_sha[0:9], .html_url] | @tsv'
     for b in ${(f)"$(newest 3)"}; do print "build $b phone check: $(phone_state $(git rev-parse "tf/$b^{commit}"))"; done
+    print "after a build: pull dev, then promote server-prod so the bot has the build's help (docs/messages-prod-deploy.md, 'After every TestFlight build')"
     last=$(api "actions/workflows/testflight.yml/runs?per_page=10&status=completed" -q '[.workflow_runs[] | select(.conclusion != "cancelled")][0].conclusion // "none"')
     [[ $last != (failure|timed_out|startup_failure) ]] || die "the newest finished run FAILED" ;;
   phone)

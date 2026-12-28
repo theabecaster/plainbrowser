@@ -12,7 +12,8 @@ slots, one of which may run a simulator (`PLAIN_SIM_SLOTS` `local=1`); nothing r
 queue.
 
 Plain uses a merge train. A lane runs tier 1 (the suites its change touches) and is READY on those.
-The lead merges READY lanes into `dev` and cuts a TestFlight build from it at once. The full regression
+The lead merges READY lanes into `dev`, and a push that changes the app becomes a TestFlight build by
+itself (`docs/development.md`, "TestFlight"): lint and a Release compile gate it there, never the test sets. The full regression
 set (tier 3) runs once, on the release branch after the freeze, and what it finds is fixed there
 (owner, 2026-12-23; `AGENTS.md`, "Git"). A lane
 whose files do not overlap `dev`'s new commits merges without a retest.
@@ -209,7 +210,13 @@ does not exist.
 
 ## The phone check
 
-Before every TestFlight cut, `scripts/testflight.sh` runs `scripts/phone-check.sh` on the test
+**A build from GitHub** has no phone beside it, so its check comes after: the pipeline puts the pending
+status `phone-check` on the commit and says on its page that the build went out unchecked.
+`scripts/tf.sh phone` runs the check for the newest build on the test iPhone and puts the result on the
+commit; `scripts/tf.sh status` lists what is still open. It never blocks, and never passes in silence.
+A failure means a hotfix, and the lead expires the build in App Store Connect.
+
+Before a TestFlight cut on a Mac, `scripts/testflight.sh` runs `scripts/phone-check.sh` on the test
 iPhone (never the owner's Duo) beside the archive, through the queue's device host, and waits for
 it before the upload (at most 10 minutes). It checks what a simulator cannot (b91 passed every
 simulator test and crashed on every phone at the Passport's first motion sample), and each check
@@ -571,7 +578,8 @@ next ones, plus the wait for a Mac. Prefer `--swift` for every suite that runs o
 - **Everything there is public:** the commit's files, the command, the log and the results. The queue
   refuses the lanes named in `PLAIN_ACTIONS_DENY` and any with "private" in its name.
 - A passed run is deleted; a failed one stays 2 days, and its address is printed.
-- Nothing starts a run but the queue: no push, no schedule, no pull request.
+- Nothing starts a run of it but the queue: no push, no schedule, no pull request. The builds for
+  TestFlight and the App Store are another workflow, with its own rules (`docs/development.md`, "TestFlight").
 
 `.github/workflows/uptime.yml` is not a test: it asks the production addresses every 10 minutes
 from `main` (`docs/messages-prod-deploy.md`, section 1). How the host works: `docs/development.md`,

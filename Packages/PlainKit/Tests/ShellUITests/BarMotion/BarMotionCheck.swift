@@ -167,6 +167,21 @@ struct BarMotionCheck {
             && drawn.minY >= screen.minY - 1.5 && drawn.maxY <= screen.maxY + 1.5
     }
 
+    /// Whether `drawn` is on the straight way from the resting glass to `end`, every edge within
+    /// 1.5 pt of the one place its height names. The search sheet's opening plays in the render
+    /// server since 2026-12-23: the glass is set once, at the field, and the places on its way are
+    /// drawn without the main thread ever setting them, so no set-event names them.
+    static func isOnTheWay(_ drawn: CGRect, from resting: CGRect, to end: CGRect) -> Bool {
+        let travel = end.minY - resting.minY
+        guard abs(travel) > 1.5 else { return false }
+        let part = (drawn.minY - resting.minY) / travel
+        guard part >= 0, part <= 1 else { return false }
+        func between(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a + (b - a) * part }
+        let place = CGRect(x: between(resting.minX, end.minX), y: drawn.minY,
+                           width: between(resting.width, end.width), height: between(resting.height, end.height))
+        return distance(drawn, place) <= 1.5
+    }
+
     /// What one try of a one-step reveal shows (`judgeReveal`): any failures seen in what was
     /// recorded, and why the caller should try again when evidence is missing (`nil` when the
     /// evidence is complete).
@@ -193,13 +208,21 @@ struct BarMotionCheck {
         let window = [before, reveal, next].compactMap { $0 }
         let failing = BarMotionCheck().failingFrames(window, tick: tick)
         let revealIndex = before == nil ? 0 : 1
-        if failing.contains(revealIndex) {
+        // After a missed tick the first frame seen can be one of the opening's own, on its way to
+        // the field: the reveal's frame was not seen, which is missing evidence (the retry below),
+        // not a wrong frame.
+        let gap = before.map { reveal.time - $0.time } ?? 0
+        let isMissed = reveal.morphing && gap > 1.5 * tick
+        let isOpening = isMissed && reveal.animations > 0 && isOnTheWay(reveal.drawn, from: resting, to: reveal.model)
+        if failing.contains(revealIndex), !isOpening {
             failures.append("one-step reveal, the reveal's frame: \(drawn(reveal))")
         }
         // The frame after draws as set too. Opening the field holds the main thread (80 to 293
         // ms in 8 runs of 8), so the frame after is late, and the search sheet's morph has moved
         // the glass by then: a morph place set in the hold is among the probe's set-events, so
-        // it is read, not guessed. A glass still drawn hidden (below its resting place) or off
+        // it is read, not guessed. Once the render server plays the opening (`morphing`, its
+        // animations on the glass), the glass is on its way to the one place set, the field
+        // (`isOnTheWay`). A glass still drawn hidden (below its resting place) or off
         // screen fails. What the screen shows inside that hold is not seen: the probe runs on
         // the main thread. So a glass kept hidden through the hold and shown just before the
         // next sample passes, and that is intended (the lead's ruling of 2026-12-11). The test
@@ -209,6 +232,7 @@ struct BarMotionCheck {
         // perf item, not this test's.
         if let next {
             let nextAsSet = !failing.contains(revealIndex + 1)
+                || (next.morphing && next.animations > 0 && isOnTheWay(next.drawn, from: resting, to: next.model))
             // Hidden is below the resting glass, and the morph only lifts the glass toward the
             // field inside the window (`BarMotionCheck.shownAfterReveal`): a glass drawn lower
             // than its rest (by more than 1.5 pt) is still hidden, and one outside the window
@@ -227,8 +251,7 @@ struct BarMotionCheck {
         // still 1: under load, 3 runs of 5 sampled it so), so the frame is judged by the glass
         // it set, not by whether the morph has begun. When the reveal's frame came after a
         // missed tick and is already morphing, that resting-model evidence is missing: retry.
-        let gap = before.map { reveal.time - $0.time } ?? 0
-        if reveal.morphing && gap > 1.5 * tick {
+        if isMissed {
             return RevealVerdict(failures: failures, retry: "the reveal's frame was not sampled")
         }
         let m = reveal.model

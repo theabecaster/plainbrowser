@@ -71,7 +71,8 @@ final class InlineCompletionTests: XCTestCase {
     func testRightArrowAcceptsTheCompletion() throws {
         let app = try launchWithHistory()
         let field = type(server.address("/a"), completing: "rticle", in: app)
-        field.typeKey(XCUIKeyboardKey.rightArrow.rawValue, modifierFlags: [])
+        // Skips when the simulator delivered no key; one that arrives and does nothing still fails.
+        try app.typeKeyReachingPlain(XCUIKeyboardKey.rightArrow.rawValue, modifierFlags: [])
         XCTAssertEqual(field.value as? String, server.address("/article"), "the completion became the text")
         // Return opens the page the completion came from. (XCUITest's typeKey Return did not
         // submit the field in the simulator runs; the keyboard's Return stands in for it.)

@@ -67,9 +67,8 @@ final class InAppNoticeDismissTests: XCTestCase {
         arrive(4)
         XCTAssertTrue(card.waitForExistence(timeout: 5))
         let messages = app.descendants(matching: .any)["messages"].firstMatch
+        XCTAssertTrue(app.waitForNoticeAtRest(card), "it lies still")
         card.tap()
-        // The first one may have come before it lay still.
-        if !messages.waitForExistence(timeout: 1) { card.tap() }
         XCTAssertTrue(messages.waitForExistence(timeout: 5), "a tap opens the chat")
     }
 

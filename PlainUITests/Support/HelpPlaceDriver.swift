@@ -61,6 +61,8 @@ struct HelpPlaceDriver {
         case "tabs.private+fade": return ([], ["-PlainOpenPrivate", "http://" + server.address("/a"), "-PlainHelpPlaceRegularFallback"])
         // A tab closed first: Reopen Closed Tab is in the menu, marked.
         case "tabs.menu": return (["/a", "/b"], ["-PlainHelpPlaceClosesTab"])
+        // The only tab closed first: the start screen, with nothing for the switcher to show.
+        case "tabs.menu+alone": return (["/a"], ["-PlainHelpPlaceClosesTab"])
         case "downloads": return (["/dl/attachment.txt", "/a"], [])
         default: return ([], [])
         }
@@ -127,7 +129,9 @@ struct HelpPlaceDriver {
         case "page.permissions": ["menu.siteSettings"]
         case "page.appearance": ["menu.pageAppearance"]
         case "tabs.private", "tabs.private+fade": ["galleryPrivate"]
-        case "tabs.menu": ["menu.reopenClosedTab"]
+        // The closed Duo: the switcher's More, as the bar there is the system's.
+        case "tabs.menu": isDuoDevice ? ["menu.reopenClosedTab", "gallery.reopenClosedTab"] : ["menu.reopenClosedTab"]
+        case "tabs.menu+alone": isDuoDevice ? ["menu.reopenClosedTab", "start.reopenClosedTab"] : ["menu.reopenClosedTab"]
         case "messages.new", "messages.addFriends": [id]
         case "page.menu", "tabs.switcher", "tabs.archived", "history", "readingList", "favorites", "downloads", "messages", "passport":
             ["screen"]
@@ -318,12 +322,15 @@ struct HelpPlaceDriver {
         XCTAssertGreaterThan(colorChange, 0.01, "\(id): the tint showed on \(identifier) (\(seen))", file: file, line: line)
         XCTAssertGreaterThan(baseline.inkSpan, 0, "\(id): \(identifier) has ink to measure", file: file, line: line)
         XCTAssertEqual(look.contains("scale"), grows, "\(id): the mark's look \(look)", file: file, line: line)
+        // A width is a count of dots: the tint can take the soft dot at a letter's edge over the ink's
+        // limit, one dot more on a small tile (122 to 123 on the closed Duo). The pulse adds several.
+        let still = max(0.005, 1.5 / baseline.inkSpan)
         if grows {
             XCTAssertGreaterThan(widest, 1.01, "\(id): the growth showed (widest \(widest)x)", file: file, line: line)
         } else {
-            XCTAssertLessThan(widest, 1.005, "\(id): no growth with the tint alone (widest \(widest)x)", file: file, line: line)
+            XCTAssertLessThan(widest, 1 + still, "\(id): no growth with the tint alone (widest \(widest)x)", file: file, line: line)
         }
-        XCTAssertGreaterThan(narrowest, 0.995, "\(id): never smaller than at rest", file: file, line: line)
+        XCTAssertGreaterThan(narrowest, 1 - still, "\(id): never smaller than at rest", file: file, line: line)
         // Back as it was.
         let after = Self.look(of: region, in: window, frame: windowFrame)
         let left = zip(after.color, baseline.color).map { abs($0 - $1) }.max() ?? 0

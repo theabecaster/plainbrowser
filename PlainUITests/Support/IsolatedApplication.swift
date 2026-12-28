@@ -427,6 +427,13 @@ extension XCUIApplication {
         return fastWait(for: [XCTNSPredicateExpectation(predicate: came, object: nil)], timeout: timeout) == .completed
     }
 
+    /// Waits until the launch's first in-app notice lies still: the app says so (`noticeRests`). It is in the
+    /// tree before it is drawn, its frame never moves as it is pressed on, and a tap before then is not for
+    /// it, on purpose.
+    func waitForNoticeAtRest(_ card: XCUIElement) -> Bool {
+        waitForNote("noticeRests", after: 0) && card.waitForStableFrame()
+    }
+
     /// Next Tab / Previous Tab presses that waited behind a running switch so far: the isolation
     /// marker's `queued:N`. Nil when the build counts none.
     var tabSwitchPressesQueued: Int? {

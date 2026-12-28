@@ -1,6 +1,7 @@
 #if canImport(UIKit)
 import DesignSystem
 import Foundation
+import os
 import Testing
 import UIKit
 import WebKit
@@ -103,6 +104,71 @@ struct PageGroundTests {
             harness.pool.close(child)
         }
         try await waitUntil("the ground is let go") { ground == nil }
+    }
+
+    /// A tab left before its page has painted has no picture, however the paper over it looks: its
+    /// card draws the site. The page's own picture comes the next time the tab is left.
+    @Test(arguments: [true, false])
+    func aTabLeftUnderItsGroundHasNoPicture(isPrivate: Bool) async throws {
+        let gate = DispatchSemaphore(value: 0)
+        let harness = try await Harness { request in
+            if request.path == "/a" { _ = gate.wait(timeout: .now() + 60) }
+            return Pages.route(request)
+        }
+        defer {
+            gate.signal()
+            harness.cleanUp()
+        }
+        // The test window is never drawn, so every picture in it is one flat color: kept here, as
+        // the paper's was where its grain showed.
+        harness.pool.thumbnails.keepsFlatSnapshots = true
+        let tab = harness.pool.makeTab(isPrivate: isPrivate)
+        harness.pool.attach(tab, to: harness.container)
+        let webView = try #require(harness.pool.existingWebView(for: tab))
+        let url = harness.server.url("/a")
+        tab.load(url)
+        try await waitUntil("on its way") { webView.url == url }
+        #expect(harness.pool.slot(for: tab)?.ground != nil)
+        harness.pool.detach(tab)
+        try await waitUntil("the card is told") { tab.thumbnailRevision == 1 }
+        #expect(await harness.pool.thumbnail(for: tab) == nil, "a picture of the paper")
+
+        // The page paints while the tab is away.
+        gate.signal()
+        try await harness.waitForLoad(of: url, in: tab)
+        harness.pool.attach(tab, to: harness.container)
+        try await waitUntil("the ground is gone") { harness.pool.slot(for: tab)?.ground == nil }
+        harness.pool.detach(tab)
+        try await waitUntil("the card is told again") { tab.thumbnailRevision == 2 }
+        #expect(await harness.pool.thumbnail(for: tab) != nil, "no picture of the page")
+    }
+
+    /// The page on screen stays up while it loads again, and so does its card's picture.
+    @Test func aTabLeftWhileItsPageReloadsKeepsAPicture() async throws {
+        let answers = OSAllocatedUnfairLock(initialState: 0)
+        let harness = try await Harness { request in
+            guard request.path == "/a" else { return Pages.route(request) }
+            let count = answers.withLock { $0 += 1; return $0 }
+            return count == 1 ? Pages.route(request) : .html("", headers: ["X-Never-Answers": "1"])
+        }
+        defer { harness.cleanUp() }
+        harness.pool.thumbnails.keepsFlatSnapshots = true
+        let tab = harness.pool.makeTab()
+        harness.pool.attach(tab, to: harness.container)
+        try await harness.load("/a", in: tab)
+        try await waitUntil("the ground is gone") { harness.pool.slot(for: tab)?.ground == nil }
+        let webView = try #require(harness.pool.existingWebView(for: tab))
+        harness.pool.detach(tab)
+        try await waitUntil("the picture") { tab.thumbnailRevision == 1 }
+        #expect(await harness.pool.thumbnail(for: tab) != nil)
+
+        harness.pool.attach(tab, to: harness.container)
+        webView.reload()
+        try await waitUntil("asked for again") { answers.withLock { $0 } == 2 }
+        #expect(webView.isLoading)
+        harness.pool.detach(tab)
+        try await waitUntil("the card is told again") { tab.thumbnailRevision == 2 }
+        #expect(await harness.pool.thumbnail(for: tab) != nil, "the picture is gone")
     }
 
     /// The window has had time for 30 frames: many times what the ground needs to go once it is told

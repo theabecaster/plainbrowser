@@ -817,6 +817,9 @@ public final class WebViewPool {
         slots[tab.id]?.webView
     }
 
+    /// The web views tabs have now, under the same rule as `webView(for:)`. None is made or woken.
+    public var liveWebViews: [WKWebView] { slots.values.map(\.webView) }
+
     // MARK: - Tabs
 
     /// A new tab, without a web view until it is attached or loads something. Pass `restoring` to
@@ -1107,7 +1110,7 @@ public final class WebViewPool {
             // The gallery keeps its own copy of the card's image until the revision moves.
             tab.thumbnailRevision += 1
         } else {
-            thumbnails.capture(slot.webView, for: tab)
+            thumbnails.capture(slot.webView, for: tab, isCovered: slot.ground != nil)
         }
     }
 

@@ -91,12 +91,12 @@ func TestLegalPages(t *testing.T) {
 func TestSpanishSiteOwnerText(t *testing.T) {
 	s, _ := site(t, nil)
 	for path, want := range map[string][]string{
-		"/privacy?lang=es": {"Actualizado el 22 de diciembre de 2026.",
+		"/privacy?lang=es": {"Actualizado el 27 de diciembre de 2026.",
 			`Quien es dueño de un sitio puede administrar sus comentarios: demuestra que el sitio es suyo agregando un registro a su dominio, y entonces puede ocultar comentarios, anclar uno, poner la conversación en modo lento o desactivarla. Un comentario oculto por el dueño no se elimina: cualquiera puede abrirlo en "Ocultos por" el sitio. El dueño ve lo mismo que todos, tu nombre de usuario y tu comentario, y nada más: ni quién eres, ni quién reportó un comentario, ni quién leyó la conversación. Si administras un sitio, el servidor de Plain guarda el nombre del sitio con tu cuenta, el valor del registro, cuándo lo encontró Plain por última vez y una lista de lo que ocultaste, anclaste o cambiaste. Plain no muestra a nadie qué cuenta administra un sitio, y el registro no nombra a nadie. Aun así, alguien que siga tanto tus comentarios como la conversación de un sitio podría adivinarlo, por ejemplo si ambos cambian en el mismo momento. Cuando dejas de administrar un sitio, se deshace lo que configuraste. Plain conserva la solicitud y la lista de lo que se hizo hasta 400 días, por si hay disputas, y quita tu cuenta de ellas cuando eliminas tu cuenta. El dueño de un sitio también puede escribir a Plain para desactivar sus comentarios.`,
 			`Para revisar el registro de un sitio, el servidor de Plain lo consulta por el nombre del sitio en tres servicios públicos de DNS (Cloudflare, Google y Quad9). Ellos ven el nombre del sitio y el registro, nunca una cuenta ni nada sobre quien lee.`,
 			`Una notificación sobre un sitio que administras nombra el sitio, y el servicio de notificaciones de Apple la transporta.`,
 		},
-		"/terms?lang=es": {"Actualizado el 22 de diciembre de 2026.", "Si tienes un sitio",
+		"/terms?lang=es": {"Actualizado el 27 de diciembre de 2026.", "Si tienes un sitio",
 			`Puedes administrar los comentarios de tu sitio en Plain agregando un registro a su dominio. Hazlo solo con sitios que controlas. El registro debe seguir ahí; cuando Plain ya no lo encuentra, tu control termina.`,
 			`Puedes ocultar comentarios, anclar uno, poner la conversación en modo lento o desactivarla. Los comentarios no pasan a ser tuyos: siguen siendo comentarios públicos de personas que usan Plain, y Plain decide qué se elimina.`,
 			`No uses estos controles para acosar a nadie. Plain puede terminar tu control de un sitio en cualquier momento.`,

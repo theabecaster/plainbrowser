@@ -281,14 +281,18 @@ final class DarkPagesUITests: XCTestCase {
         XCTAssertTrue(menu.exists && menu.isHittable, "Site Settings reaches Page Appearance")
         menu.tap()
         let off = app.buttons["pageAppearance.off"]
-        XCTAssertTrue(off.waitFor(timeout: 3) && off.isHittable, "its choices take a tap")
+        XCTAssertTrue(off.waitFor(timeout: 3), "its choices show")
+        // The last one is a scroll away where the menu is taller than the screen gives it (the closed Duo).
+        for _ in 0..<4 where !off.isHittable { app.buttons["pageAppearance.light"].firstMatch.swipeUp(velocity: .slow) }
+        attachMainScreen("ax-2b-choices")
+        XCTAssertTrue(off.isHittable, "its choices take a tap")
         off.tap()
         pause(1)
 
         openSettings(app)
         pause(1)
         let row = pageAppearanceRow(app)
-        for _ in 0..<6 where !(row.exists && row.isHittable) { app.swipeUp(velocity: .slow) }
+        for _ in 0..<6 where !(row.exists && row.isHittable) { app.windows.firstMatch.swipeUp(velocity: .slow) }
         attachMainScreen("ax-3-settings")
         XCTAssertTrue(row.exists && row.isHittable, "Settings reaches Page Appearance")
         XCTAssertTrue(row.label.contains("Dark"), "Use Dark is the default in Settings: \(row.label)")

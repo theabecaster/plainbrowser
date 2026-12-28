@@ -39,9 +39,12 @@ final class PageGroundTests: XCTestCase {
         return (Int(rgba[0]), Int(rgba[1]), Int(rgba[2]))
     }
 
-    /// The step from the darkest to the lightest dot of what shows where `element` is, 0 to 255.
-    private func contrast(_ element: XCUIElement) -> Int {
-        guard let image = element.screenshot().image.cgImage else { return 0 }
+    /// The step from the darkest to the lightest dot of what shows where `element` is, 0 to 255,
+    /// only in the part `part` of it (shares of its size).
+    private func contrast(_ element: XCUIElement, in part: CGRect = CGRect(x: 0, y: 0, width: 1, height: 1)) -> Int {
+        guard let whole = element.screenshot().image.cgImage else { return 0 }
+        let scale = CGAffineTransform(scaleX: CGFloat(whole.width), y: CGFloat(whole.height))
+        guard let image = whole.cropping(to: part.applying(scale)) else { return 0 }
         let width = 200, height = 40
         var gray = [UInt8](repeating: 0, count: width * height)
         CGContext(
@@ -123,6 +126,41 @@ final class PageGroundTests: XCTestCase {
         checkGround("link-private", app, private: true)
         server.releaseHeld()
         checkPage("link-private", app, heading: "Slow Page")
+    }
+
+    /// Left before its page has painted, a tab's card shows its site, not a sheet of paper.
+    func testATabLeftBeforeItsPagePaints() throws {
+        // Inside the card, under its title row, and left of what the next card covers on a phone.
+        let phoneFace = CGRect(x: 0.05, y: 0.15, width: 0.35, height: 0.5)
+        // Under a top bar the cards lie side by side. The turned Duo's pictures come upside down, so
+        // the title row's height is left out all around.
+        let wideFace = CGRect(x: 0.15, y: 0.15, width: 0.7, height: 0.7)
+        for isPrivate in [true, false] {
+            let name = isPrivate ? "left-private" : "left"
+            let app = try launch(private: isPrivate)
+            let face = app.chromeOnTop ? wideFace : phoneFace
+            submit("/held", in: app)
+            checkGround(name, app, private: isPrivate)
+            app.openSwitcher()
+            let newTab = app.buttons["galleryNewTab"]
+            XCTAssertTrue(waitUntil(timeout: 8) { newTab.exists && newTab.isHittable }, "the switcher is open")
+            newTab.tap()
+            pause(1)
+            app.closeSearchSheet()
+            let pill = app.buttons["addressPill"].firstMatch
+            XCTAssertTrue(waitUntil(timeout: 8) { !newTab.exists && pill.exists && pill.isHittable }, "the new tab is on screen")
+            pill.waitForStableFrame()
+            app.openSwitcher()
+            let card = app.descendants(matching: .any).matching(identifier: "tabCard")
+                .matching(NSPredicate(format: "label CONTAINS %@", "localhost")).firstMatch
+            XCTAssertTrue(card.waitFor(timeout: 8), "the slow page's card")
+            card.waitForStableFrame()
+            let showsSite = waitUntil(timeout: 5) { self.contrast(card, in: face) > 100 }
+            attachShowingScreen("ground-\(name)-card")
+            XCTAssertTrue(showsSite, "\(name): the card is an empty sheet: \(contrast(card, in: face))")
+            server.releaseHeld()
+            app.terminate()
+        }
     }
 
     /// The error page goes at Reload: under it is the ground, not white.

@@ -51,19 +51,29 @@ final class StoreShotsTests: XCTestCase {
 
     /// 3. Reader on the long read: on a wide screen beside the page (the side pane), on a
     /// phone from the page sheet.
-    func testStore3Reader() {
+    func testStore3Reader() throws {
         let wide = isWide
         let app = launch(["-PlainOpen", Self.article] + (wide ? ["-PlainSidePane", "reader", "-PlainSidePaneWidth", "half"] : []))
         settle(app)
+        let article: XCUIElement
         if wide {
-            pause(4)
+            article = app.webViews["sidePane.readerView"]
         } else {
             app.buttons["more"].firstMatch.tap()
             let reader = app.buttons.matching(NSPredicate(format: "label == 'Show Reader' OR label == 'Reader'")).firstMatch
             if reader.waitFor(timeout: 4) { reader.tap() }
-            _ = app.webViews["readerView"].waitFor(timeout: 6)
-            pause(2.5)
+            article = app.webViews["readerView"]
         }
+        // No picture of a Reader still looking: the article's own words are on screen first. The
+        // view is there, still clear, before its page has loaded.
+        _ = try XCTUnwrap(article.waitFor(timeout: 30) ? article : nil, "Reader opened no article")
+        let words = article.staticTexts.matching(NSPredicate(format: "label CONTAINS 'The path starts where the road gives up'")).firstMatch
+        _ = try XCTUnwrap(words.waitFor(timeout: 20) ? words : nil, "the article's words never came to Reader")
+        if wide {
+            let looking = app.staticTexts["sidePane.reader.message"]
+            _ = try XCTUnwrap(waitUntil(timeout: 10) { !looking.exists } ? true : nil, "the pane still says \(looking.label)")
+        }
+        pause(2.5) // the fade in, and the page's art
         attachEveryScreen("store-3-reader")
     }
 
@@ -113,6 +123,7 @@ final class StoreShotsTests: XCTestCase {
 
     /// 8. Two pages side by side (wide screens: the Duo open, iPad).
     func testStore8Split() throws {
+        try XCTSkipIf(ProcessInfo.processInfo.environment["PLAIN_STORE_SIZE"] == "iphone", "a split needs a wide window")
         let app = launch(["-PlainOpen", [Self.article, Self.recipe].joined(separator: ","), "-PlainSplit"])
         settle(app, 8)
         try XCTSkipUnless(app.windows.firstMatch.frame.width >= 700, "a split needs a wide window")
@@ -124,7 +135,7 @@ final class StoreShotsTests: XCTestCase {
     /// of an empty screen.
     func testStore9Friends() throws {
         try XCTSkipIf(ProcessInfo.processInfo.environment["PLAIN_STORE_SIZE"] == "ipad", "a phone's and the Duo's shot")
-        let app = launch(["-PlainPassport", "add-live"])
+        _ = launch(["-PlainPassport", "add-live"])
         pause(5)
         attachEveryScreen("store-9-friends")
     }

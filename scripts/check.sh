@@ -169,6 +169,11 @@ for framework in $lazy_frameworks; do
   fi
 done
 if (( lint )); then
+  # The TestFlight pipeline: what ships, the record on dev, Apple's side, the owner's secrets and what
+  # the workflow must never hold. Made-up repositories and stand-ins; no network and no key.
+  python3 scripts/lib/tf_rules_test.py > /dev/null 2>&1 || { python3 scripts/lib/tf_rules_test.py; exit 2; }
+  node --test scripts/lib/tf-apple-test.mjs > /dev/null || { node --test scripts/lib/tf-apple-test.mjs; exit 2; }
+  zsh scripts/lib/tf-secrets-test.zsh > /dev/null || { zsh scripts/lib/tf-secrets-test.zsh; exit 2; }
   # The job queue's tests: fake hosts in a temp folder, no test Mac and no real slot.
   zsh scripts/lib/plain-remote-test.zsh || { print -u2 "check.sh: the job queue's tests failed (scripts/lib/plain-remote-test.zsh)"; exit 2; }
   print "check lint: ok"; exit 0

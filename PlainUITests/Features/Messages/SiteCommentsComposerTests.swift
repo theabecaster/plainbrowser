@@ -92,7 +92,7 @@ final class SiteCommentsComposerTests: XCTestCase {
     /// brings two others'. The field takes the next comment.
     func testTheFieldAfterADeleteFromTheButton() {
         let app = launchThread("own-alone")
-        delete(in: app, byHold: false)
+        delete(in: app, byHold: false, leaving: 2)
         postNext(in: app)
     }
 
@@ -101,15 +101,17 @@ final class SiteCommentsComposerTests: XCTestCase {
         let app = launchThread("own-alone")
         app.textViews["siteComments.field"].firstMatch.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitFor(timeout: 10))
-        delete(in: app, byHold: true)
+        delete(in: app, byHold: true, leaving: 2)
         postNext(in: app)
+        // The field may have kept the caret above; a post takes it away, so this one needs a tap.
+        post("And one more.", in: app)
     }
 
     /// The same, with Plain left and opened again before and after the Delete.
     func testTheFieldAfterADeleteBetweenTwoTripsToAnotherApp() {
         let app = launchThread("own-alone")
         leaveAppAndReturn(app)
-        delete(in: app, byHold: true)
+        delete(in: app, byHold: true, leaving: 2)
         leaveAppAndReturn(app)
         postNext(in: app)
     }
@@ -117,7 +119,7 @@ final class SiteCommentsComposerTests: XCTestCase {
     /// Refused after a moment: the comment comes back, and the field still takes words.
     func testTheFieldAfterARefusedDelete() {
         let app = launchThread("delete-refused")
-        delete(in: app, byHold: false)
+        delete(in: app, byHold: false, leaving: 1)
         XCTAssertTrue(comment(Self.own, in: app).waitFor(timeout: 10), "the refused comment comes back")
         postNext(in: app)
     }
@@ -127,7 +129,7 @@ final class SiteCommentsComposerTests: XCTestCase {
         let app = launchThread("empty")
         for byHold in [false, true] {
             post(Self.own, in: app)
-            delete(in: app, byHold: byHold)
+            delete(in: app, byHold: byHold, leaving: 0)
         }
         postNext(in: app)
     }
@@ -144,7 +146,8 @@ final class SiteCommentsComposerTests: XCTestCase {
             .containing(NSPredicate(format: "label CONTAINS %@", words)).firstMatch
     }
 
-    private func delete(in app: XCUIApplication, byHold: Bool, file: StaticString = #filePath, line: UInt = #line) {
+    /// Deletes one's own comment and waits until `left` comments are in the thread.
+    private func delete(in app: XCUIApplication, byHold: Bool, leaving left: Int, file: StaticString = #filePath, line: UInt = #line) {
         let row = comment(Self.own, in: app)
         XCTAssertTrue(row.waitForStableFrame(timeout: 10), "one's own comment", file: file, line: line)
         if byHold {
@@ -156,8 +159,11 @@ final class SiteCommentsComposerTests: XCTestCase {
         XCTAssertTrue(delete.waitForStableFrame(timeout: 10), "its menu", file: file, line: line)
         delete.tap()
         XCTAssertTrue(delete.waitForAbsence(timeout: 10), "the menu closes", file: file, line: line)
-        // Past the server's answer and the read after it: the thread is as it stays.
-        pause(1.5)
+        // The server's answer and the read after it have landed: the thread is as it stays.
+        let rows = app.buttons.matching(identifier: "siteComment.more")
+        XCTAssertTrue(
+            waitUntil(timeout: 10) { rows.count == left && (left == 1 || !row.exists) }, "\(rows.count) comments, not \(left)", file: file, line: line
+        )
     }
 
     private func postNext(in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {

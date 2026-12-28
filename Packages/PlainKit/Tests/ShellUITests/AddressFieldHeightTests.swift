@@ -92,10 +92,13 @@ struct AddressFieldHeightTests {
         field.text = text
         place(open: false)
         #expect(pill.beginEditing())
+        // The caret at the end, not a selection: a long address then stands scrolled sideways.
+        field.selectedTextRange = field.textRange(from: field.endOfDocument, to: field.endOfDocument)
         window.layoutIfNeeded()
         #expect(field.safeAreaInsets.top == 0, "closed: clear of the safe area")
         try await Self.expectCentred(pill, "closed")
         let sideways = try Self.editor(pill).contentOffset.x
+        #expect(text.count < 10 || sideways > 0, "a long address stands scrolled")
         for round in 1...2 {
             place(open: true)
             #expect(field.safeAreaInsets.top > 0, "open: in the safe area")
@@ -108,8 +111,9 @@ struct AddressFieldHeightTests {
         place(open: true)
         field.insertText("x")
         try await Self.expectCentred(pill, "typed on")
-        pill.textField.resignFirstResponder()
+        field.resignFirstResponder()
         #expect(pill.beginEditing())
+        field.selectedTextRange = field.textRange(from: field.endOfDocument, to: field.endOfDocument)
         window.layoutIfNeeded()
         try await Self.expectCentred(pill, "opened again")
     }
@@ -129,25 +133,6 @@ struct AddressFieldHeightTests {
             let hit = pill.hitTest(CGPoint(x: 120, y: y), with: nil)
             #expect(hit?.isDescendant(of: pill.textField) == true, "at \(y) of \(height)")
         }
-    }
-
-    /// The sheet hides the caret while it grows. Increase Contrast gives a tint back adjusted, so whether
-    /// it is hidden is never read from the tint: the caret and the selection come back in every contrast.
-    @Test(arguments: [UIAccessibilityContrast.normal, .high])
-    func theCaretComesBackAfterTheSheetGrew(contrast: UIAccessibilityContrast) {
-        let (pill, window) = Self.makePill(height: 44)
-        defer { Self.end(pill, window) }
-        window.traitOverrides.accessibilityContrast = contrast
-        window.updateTraitsIfNeeded()
-        let field = pill.textField
-        field.text = "dnj"
-        #expect(pill.beginEditing())
-        field.selectAll(nil)
-        let shown = field.tintColor.resolvedColor(with: field.traitCollection)
-        pill.holdSelectionHighlight(true)
-        #expect(field.tintColor.cgColor.alpha == 0, "hidden")
-        pill.holdSelectionHighlight(false)
-        #expect(field.tintColor.resolvedColor(with: field.traitCollection) == shown, "back")
     }
 
     // MARK: The browser

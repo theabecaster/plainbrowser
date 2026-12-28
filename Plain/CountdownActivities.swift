@@ -132,11 +132,17 @@ enum CountdownActivities {
     /// Asked at once, off the main thread: every start looks like a background one at this point,
     /// and the first question to ActivityKit held each start's window back (docs/perf-log.md,
     /// 2026-12-28).
-    static func startMessagesForACard(_ start: @escaping @MainActor @Sendable () -> Void) {
+    static func startMessagesForACard(
+        isUp: @escaping @Sendable () -> Bool = { !Activity<CountdownActivityAttributes>.activities.isEmpty },
+        appears: @escaping @Sendable () async -> Bool = {
+            var cards = Activity<CountdownActivityAttributes>.activityUpdates.makeAsyncIterator()
+            return await cards.next() != nil
+        },
+        _ start: @escaping @MainActor @Sendable () -> Void
+    ) {
         let watch = Task.detached(priority: .userInitiated) {
-            if Activity<CountdownActivityAttributes>.activities.isEmpty {
-                var cards = Activity<CountdownActivityAttributes>.activityUpdates.makeAsyncIterator()
-                guard await cards.next() != nil else { return }
+            if !isUp() {
+                guard await appears() else { return }
             }
             await start()
         }

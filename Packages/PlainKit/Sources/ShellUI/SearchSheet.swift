@@ -1062,7 +1062,7 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
         }
     }
 
-    /// From the first frame on: a start makes none before it, only the rows it shows.
+    /// From the first frame on: the rows a start used up are replaced after it.
     func keepSpareRows() {
         keepsSpareRows = true
         topUpSpareRows()

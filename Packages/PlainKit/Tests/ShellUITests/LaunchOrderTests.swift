@@ -78,8 +78,8 @@ import UIKit
         #expect(FramelessTip.loadedRecord != nil, "asked for here it is read: the check above means something")
     }
 
-    /// Becoming active before the first frame lays nothing out again and asks nothing about frameless
-    /// mode; both happen right after that frame, and at once on every later return.
+    /// Becoming active before the first frame lays nothing out again; that happens right after the
+    /// frame, and at once on every later return.
     @Test func becomingActiveAtAStartWaitsForTheFirstFrame() async throws {
         let browser = try Self.makeBrowser()
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
@@ -91,12 +91,16 @@ import UIKit
             window.rootViewController = nil
         }
         try #require(!browser.isPastFirstFrame)
+        // A lane only a whole layout puts right (`StaleLayoutTests`).
+        let lane = try #require(browser.duo.layout?.chromeLane)
+        browser.duo.laneLeading.constant = lane.lowerBound + 80
         browser.sceneDidBecomeActive()
-        #expect(browser.relaysOutAfterFirstFrame)
+        #expect(browser.duo.laneLeading.constant == lane.lowerBound + 80, "nothing was laid out again")
         try await Self.until("the first frame") { browser.isPastFirstFrame }
-        #expect(!browser.relaysOutAfterFirstFrame, "it ran right after the frame")
+        #expect(browser.duo.laneLeading.constant == lane.lowerBound, "it ran right after the frame")
+        browser.duo.laneLeading.constant = lane.lowerBound + 80
         browser.sceneDidBecomeActive()
-        #expect(!browser.relaysOutAfterFirstFrame, "a return does it at once")
+        #expect(browser.duo.laneLeading.constant == lane.lowerBound, "a return does it at once")
     }
 
     /// An opening that focuses the field shows its options whole on that very frame; the ones it

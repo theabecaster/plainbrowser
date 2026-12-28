@@ -82,13 +82,16 @@ export class Apple {
     return id;
   }
 
-  // Every build number Apple has, those still being uploaded or processed included.
-  async numbers(app) {
+  // Every build number Apple has, those still being uploaded or processed included. `mine`: a number
+  // whose own reservation does not count. Signing (xcodebuild -exportArchive) reserves the upload it
+  // expects, so before the upload Apple already lists this build, as AWAITING_UPLOAD.
+  async numbers(app, mine) {
     const [builds, uploads] = [
       await this.all(`/v1/builds?${q({ 'filter[app]': app, sort: '-uploadedDate', 'fields[builds]': 'version', limit: 200 })}`),
-      await this.all(`/v1/apps/${app}/buildUploads?${q({ 'fields[buildUploads]': 'cfBundleVersion', limit: 200 })}`),
+      await this.all(`/v1/apps/${app}/buildUploads?${q({ 'fields[buildUploads]': 'cfBundleVersion,state', limit: 200 })}`),
     ];
-    return [...builds.map(b => b.attributes.version), ...uploads.map(b => b.attributes.cfBundleVersion)]
+    const reserved = a => Number(a.cfBundleVersion) === mine && a.state?.state === 'AWAITING_UPLOAD';
+    return [...builds.map(b => b.attributes.version), ...uploads.map(b => b.attributes).filter(a => !reserved(a)).map(a => a.cfBundleVersion)]
       .filter(v => /^\d+$/.test(v ?? '')).map(Number);
   }
 
@@ -177,7 +180,7 @@ function openVersion(versions, version) {
 }
 
 export async function free(apple, number) {
-  const taken = await apple.numbers(await apple.app());
+  const taken = await apple.numbers(await apple.app(), number);
   if (taken.includes(number)) throw new Stop(`build number ${number} was taken while this build was made. Nothing was uploaded: re-run all jobs`);
   const top = Math.max(...taken, 0);
   if (top < number) return;

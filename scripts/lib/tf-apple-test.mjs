@@ -28,7 +28,7 @@ function fake(over = {}) {
       if (p.endsWith('/buildUploads') && has.secondPage && !path.includes('cursor')) {
         return { status: 200, text: JSON.stringify({ data: [], links: { next: `https://api.appstoreconnect.apple.com${p}?cursor=2` } }) };
       }
-      if (p.endsWith('/buildUploads')) return ok(has.uploads.map(v => ({ attributes: { cfBundleVersion: v } })));
+      if (p.endsWith('/buildUploads')) return ok(has.uploads.map(v => ({ attributes: { cfBundleVersion: v, state: { state: has.uploadState ?? 'COMPLETE' } } })));
       if (p.endsWith('/appStoreVersions')) return ok(has.versions.map(([v, s]) => ({ id: `v${v}`, attributes: { versionString: v, appVersionState: s } })));
       if (path.includes('filter%5BprocessingState%5D')) return ok((has.valid ?? []).map(v => ({ attributes: { version: v } })));
       if (p === '/v1/builds' && path.includes('processingState')) return ok([{ id: 'b', attributes: { processingState: next(has.states) } }]);
@@ -112,6 +112,10 @@ test('the number is checked again right before the upload', async () => {
   await assert.rejects(free(fake({ uploads: [String(CLOCK)] }).apple, CLOCK), /was taken/);
   await assert.rejects(free(fake({ uploads: ['2612281140'] }).apple, CLOCK), /would not be the newest/);
   await free(fake().apple, CLOCK);
+  // Signing reserved this build's own upload; a number in use, or a newer one reserved, still stops it.
+  await free(fake({ uploads: [String(CLOCK)], uploadState: 'AWAITING_UPLOAD' }).apple, CLOCK);
+  await assert.rejects(free(fake({ uploads: [String(CLOCK)], uploadState: 'PROCESSING' }).apple, CLOCK), /was taken/);
+  await assert.rejects(free(fake({ uploads: ['2612281140'], uploadState: 'AWAITING_UPLOAD' }).apple, CLOCK), /would not be the newest/);
 });
 
 test('testers: notes, review, then the public group', async () => {

@@ -181,6 +181,7 @@ final class FakeHost: SyncHost, Sendable {
         var databases: [ProfileID: AppDatabase] = [:]
         /// Profiles whose database won't open (a disk error, a late open).
         var unavailable: Set<ProfileID> = []
+        var onDevicesChanged: (@Sendable () async -> Void)?
     }
     private let state = Mutex(State())
     let main: AppDatabase
@@ -220,7 +221,16 @@ final class FakeHost: SyncHost, Sendable {
         }
     }
 
-    func otherDevicesChanged() async {}
+    /// Runs what `onNextDevicesChange` left, once.
+    func otherDevicesChanged() async {
+        let run = state.withLock { state in
+            defer { state.onDevicesChanged = nil }
+            return state.onDevicesChanged
+        }
+        await run?()
+    }
+
+    func onNextDevicesChange(_ run: @escaping @Sendable () async -> Void) { state.withLock { $0.onDevicesChanged = run } }
     func iCloudFull() async { state.withLock { $0.iCloudFull = true } }
     func syncRunning(_ running: Bool) async { state.withLock { $0.running = running } }
 

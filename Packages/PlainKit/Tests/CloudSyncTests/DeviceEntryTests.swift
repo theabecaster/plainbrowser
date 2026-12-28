@@ -353,6 +353,7 @@ import Testing
         let b = try FakeDevice("B", server: server, now: { clock.now })
         let tabs = try JSONEncoder().encode([DeviceTab(url: url("old"), title: "Old", profileID: Profile.defaultID, lastActiveAt: clock.now)])
         // Rows as a build before this one stored them: pre-fix (non-lowercase-UUID) ids.
+        try await b.database.startSyncTracking(account: "account-1", now: clock.now)
         try await b.database.writer.write { db in
             for (id, days) in [("fifteen-days", 15.0), ("three-days", 3.0), ("one-day", 1.0)] {
                 try db.execute(

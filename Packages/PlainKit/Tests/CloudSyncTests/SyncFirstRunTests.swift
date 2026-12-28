@@ -203,4 +203,78 @@ import Testing
         #expect(try await count("syncDevice", in: a.database) == 0)
         #expect(try await a.database.otherDevices().isEmpty)
     }
+
+    @Test func aDeviceFetchedWhileTheStartStoresOthersIsStoredToo() async throws {
+        let a = try FakeDevice("A", server: server)
+        let coordinator = a.coordinator
+        let later = try deviceRecord("later")
+        await coordinator.fetched(modifications: [try deviceRecord("early")], deletions: [])
+        a.host.onNextDevicesChange { await coordinator.fetched(modifications: [later], deletions: []) }
+        await a.start()
+        #expect(Set(try await a.database.otherDevices().map(\.name)) == ["early", "later"])
+        #expect(await coordinator.savesEngineState)
+    }
+
+    @Test func aDeviceDeletedBetweenTwoTriesIsNotWrittenBack() async throws {
+        let a = try FakeDevice("A", server: server)
+        let coordinator = a.coordinator, database = a.database
+        let record = try deviceRecord("early")
+        let id = record.recordID
+        await coordinator.fetched(modifications: [record], deletions: [])
+        try await database.writer.write { db in
+            try db.execute(sql: """
+                CREATE TRIGGER fail_once BEFORE INSERT ON syncDevice
+                BEGIN SELECT RAISE(ABORT, 'disk error'); END
+                """)
+        }
+        await coordinator.setRetryWait {
+            await coordinator.fetched(modifications: [], deletions: [(id, SyncRecordType.device)])
+            try? await database.writer.write { db in try db.execute(sql: "DROP TRIGGER IF EXISTS fail_once") }
+        }
+        await a.start()
+        #expect(try await count("syncDevice", in: database) == 0)
+        #expect(await coordinator.savesEngineState)
+    }
+
+    @Test func devicesOfAnEngineThatEndedAreNotTaken() async throws {
+        let a = try FakeDevice("A", server: server)
+        await a.start(account: "first")
+        await a.coordinator.stop(endingTransport: true)
+        await a.coordinator.fetched(modifications: [try deviceRecord("late")], deletions: [], from: a.transport)
+        let next = FakeTransport()
+        await a.coordinator.attach(next)
+        await a.coordinator.start(account: "second")
+        #expect(try await count("syncDevice", in: a.database) == 0)
+        await a.coordinator.fetched(modifications: [try deviceRecord("new")], deletions: [], from: next)
+        #expect(try await a.database.otherDevices().map(\.name) == ["new"])
+    }
+
+    /// A start that ended before its account was stored does not count for a database that opens later.
+    @Test func aProfileThatOpensLateStillSyncsWithItsOnlyAccount() async throws {
+        let a = try FakeDevice("A", server: server)
+        let work = UUID()
+        a.host.addProfile(work)
+        let workDatabase = try #require(await a.host.database(for: work))
+        try await workDatabase.addFavorite(url: url("work"), title: "Work")
+        a.host.setUnavailable(work, true)
+        await a.start(account: "first")
+        try await a.database.writer.write { db in
+            try db.execute(sql: """
+                CREATE TRIGGER end_here BEFORE INSERT ON syncState WHEN new.key = 'account'
+                BEGIN SELECT RAISE(ABORT, 'the app ends here'); END
+                """)
+        }
+        let device = SyncDeviceInfo(name: "A", kind: .phone)
+        await SyncCoordinator(main: a.database, host: a.host, device: device).start(account: "second")
+        try await a.database.writer.write { db in try db.execute(sql: "DROP TRIGGER end_here") }
+
+        a.host.setUnavailable(work, false)
+        let back = SyncCoordinator(main: a.database, host: a.host, device: device)
+        let transport = FakeTransport()
+        await back.attach(transport)
+        await back.start(account: "first")
+        await transport.send(back, to: server, as: "A")
+        #expect(server.records(ofType: SyncRecordType.favorite).compactMap { $0.encryptedValues["url"] as? String }
+            == [url("work").absoluteString])
+    }
 }

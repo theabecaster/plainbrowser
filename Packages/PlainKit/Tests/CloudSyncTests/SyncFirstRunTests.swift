@@ -239,7 +239,8 @@ import Testing
     @Test func devicesOfAnEngineThatEndedAreNotTaken() async throws {
         let a = try FakeDevice("A", server: server)
         await a.start(account: "first")
-        await a.coordinator.stop(endingTransport: true)
+        a.transport.end()
+        await a.coordinator.stop()
         await a.coordinator.fetched(modifications: [try deviceRecord("late")], deletions: [], from: a.transport)
         let next = FakeTransport()
         await a.coordinator.attach(next)
@@ -247,6 +248,38 @@ import Testing
         #expect(try await count("syncDevice", in: a.database) == 0)
         await a.coordinator.fetched(modifications: [try deviceRecord("new")], deletions: [], from: next)
         #expect(try await a.database.otherDevices().map(\.name) == ["new"])
+    }
+
+    @Test func devicesFetchedForAnotherAccountAreNotStored() async throws {
+        let database = try AppDatabase.inMemory()
+        try await database.startSyncTracking(account: "second")
+        let device = OtherDevice(
+            id: UUID().uuidString.lowercased(), name: "Late", kind: .phone, updatedAt: Date(),
+            tabs: [DeviceTab(url: url("late"), title: "Late", profileID: Profile.defaultID, lastActiveAt: Date())])
+        try await database.saveOtherDevices([device], account: "first")
+        #expect(try await count("syncDevice", in: database) == 0)
+        try await database.saveOtherDevices([device], account: "second")
+        #expect(try await count("syncDevice", in: database) == 1)
+    }
+
+    /// Fetches that come while the switch's start runs: nothing they brought is lost or excluded.
+    @Test func fetchesDuringAStartAreKept() async throws {
+        let records = try await everyKind()
+        for _ in 0..<20 {
+            let a = try FakeDevice("A", server: server)
+            let coordinator = a.coordinator
+            await a.start(account: "first")
+            await coordinator.stop()
+            await withTaskGroup(of: Void.self) { group in
+                group.addTask { await a.start(account: "second") }
+                for _ in 0..<3 { group.addTask { await coordinator.fetched(modifications: records, deletions: []) } }
+            }
+            #expect(try await a.database.otherDevices().map(\.name) == ["Other"])
+            if await !coordinator.mustRefetch {
+                #expect(try await a.database.favorites().map(\.url) == [url("their-favorite")])
+                #expect(try await count("syncExcluded", in: a.database) == 0)
+            }
+        }
     }
 
     /// A start that ended before its account was stored does not count for a database that opens later.

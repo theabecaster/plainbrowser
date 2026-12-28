@@ -78,8 +78,12 @@ final class FakeTransport: SyncTransport, Sendable {
         var zoneSaves: [CKRecordZone.ID] = []
         var zoneDeletes: [CKRecordZone.ID] = []
         var fetchRequests = 0
+        var ended = false
     }
     private let state = Mutex(State())
+
+    var hasEnded: Bool { state.withLock { $0.ended } }
+    func end() { state.withLock { $0.ended = true } }
 
     func fetchSoon() { state.withLock { $0.fetchRequests += 1 } }
 

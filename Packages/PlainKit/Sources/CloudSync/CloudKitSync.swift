@@ -88,10 +88,11 @@ public final class CloudKitSync: Sendable {
             return
         case .stop:
             signposter.emitEvent(Signposts.syncAccount, "unavailable")
-            // Kept until the stop: the coordinator marks it as ended.
-            let ended = state.withLock { current in defer { current = nil }; return current }
-            await coordinator.stop(endingTransport: true)
-            withExtendedLifetime(ended) {}
+            state.withLock { current in
+                current?.end()
+                current = nil
+            }
+            await coordinator.stop()
             return
         case .start:
             break
@@ -171,7 +172,12 @@ final class Engine: CKSyncEngineDelegate, SyncTransport, Sendable {
     private let fetchInterval = OSAllocatedUnfairLock<OSSignpostIntervalState?>(initialState: nil)
     private let sendInterval = OSAllocatedUnfairLock<OSSignpostIntervalState?>(initialState: nil)
 
+    private let ended = OSAllocatedUnfairLock(initialState: false)
+
     var engine: CKSyncEngine? { made.withLock { $0 } }
+    var hasEnded: Bool { ended.withLock { $0 } }
+
+    func end() { ended.withLock { $0 = true } }
 
     init(
         database: CKDatabase, state: CKSyncEngine.State.Serialization?, coordinator: SyncCoordinator, main: AppDatabase,
@@ -211,6 +217,7 @@ final class Engine: CKSyncEngineDelegate, SyncTransport, Sendable {
     // MARK: CKSyncEngineDelegate
 
     func handleEvent(_ event: CKSyncEngine.Event, syncEngine: CKSyncEngine) async {
+        guard !hasEnded else { return }
         let signposter = Signposts.signposter
         switch event {
         case .stateUpdate(let update):
@@ -218,7 +225,7 @@ final class Engine: CKSyncEngineDelegate, SyncTransport, Sendable {
             // and each is awaited), so a crash refetches rather than skips. Not at all once a
             // fetched change failed to write, nor while one waits for the account to be stored:
             // the next launch fetches it again.
-            guard await coordinator.savesEngineState, await !coordinator.hasEnded(self) else { return }
+            guard await coordinator.savesEngineState, !hasEnded else { return }
             if let data = try? JSONEncoder().encode(update.stateSerialization) {
                 // Lost, the next launch starts from the older state and fetches again.
                 do { try await main.setSyncState(CloudKitSync.engineStateKey, data) } catch { WriteFailures.note("sync.engineState", error) }

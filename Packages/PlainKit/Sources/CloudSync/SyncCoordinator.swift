@@ -42,6 +42,9 @@ public protocol SyncHost: AnyObject, Sendable {
 /// How the coordinator hands work to CloudKit: CKSyncEngine's pending changes in the app
 /// (`CloudKitSync`), a recorder in tests.
 public protocol SyncTransport: AnyObject, Sendable {
+    /// A sign-out ended this engine (the next account gets its own): an event of it still on its
+    /// way is not the next account's.
+    var hasEnded: Bool { get }
     /// Asks for a fetch soon (a zone iCloud said was missing).
     func fetchSoon()
     func addPending(saves: [CKRecord.ID], deletes: [CKRecord.ID])
@@ -56,8 +59,6 @@ public actor SyncCoordinator {
     private let main: AppDatabase
     private weak var host: (any SyncHost)?
     private weak var transport: (any SyncTransport)?
-    /// The engine a sign-out ended: an event of it still on its way is not the next account's.
-    private weak var endedTransport: (any SyncTransport)?
     private let device: SyncDeviceInfo
     /// This phone's device id outside the app (the Keychain); nil: none is kept.
     private let installID: (any SyncInstallIDStore)?
@@ -106,6 +107,9 @@ public actor SyncCoordinator {
     private var previouslySeen: Set<String> = []
     /// Databases started for `account` in this launch; only those send.
     private var initialized: Set<ProfileID> = []
+    /// The starts under way (`initialize`): a second caller waits for the first, so a database
+    /// never starts twice and forgets what came in between.
+    private var initializing: [ProfileID: (account: String, task: Task<Int?, Never>)] = [:]
     /// Serializes `start(account:)` calls so two starts never race on the Keychain and database.
     private var startChain: Task<Void, Never>?
     /// Bumped by `stop()`; a start whose generation is stale after an await returns without
@@ -280,7 +284,19 @@ public actor SyncCoordinator {
     private func initialize(_ database: AppDatabase, profile: ProfileID) async -> Int? {
         guard let account else { return nil }
         if initialized.contains(profile) { return 0 }
+        if let running = initializing[profile], running.account == account {
+            return await running.task.value == nil ? nil : 0
+        }
         let generation = stopGeneration
+        let task = Task { await runInitialize(database, profile: profile, account: account, generation: generation) }
+        initializing[profile] = (account, task)
+        let marked = await task.value
+        if initializing[profile]?.task == task { initializing[profile] = nil }
+        return marked
+    }
+
+    private func runInitialize(_ database: AppDatabase, profile: ProfileID, account: String, generation: UInt64) async -> Int? {
+        guard generation == stopGeneration, self.account == account else { return nil }
         let started: String?
         do {
             started = try await database.syncState(AppDatabase.syncAccountKey).flatMap { String(data: $0, encoding: .utf8) }
@@ -302,7 +318,7 @@ public actor SyncCoordinator {
         }
         var devicesStored = false
         if profile == Profile.defaultID {
-            devicesStored = await storeEarlyDevices()
+            devicesStored = await storeEarlyDevices(account: account)
             guard generation == stopGeneration, self.account == account else { return nil }
         }
         // No wait between the last look at `earlyDevices` and this: from here on they are stored
@@ -321,14 +337,14 @@ public actor SyncCoordinator {
 
     /// Stores the devices fetched before the main database was started. Not stored, they are
     /// fetched again next launch (`mustRefetch`). Returns whether any was stored.
-    private func storeEarlyDevices() async -> Bool {
+    private func storeEarlyDevices(account: String) async -> Bool {
         let generation = stopGeneration
         var stored = false
         while !earlyDevices.isEmpty {
             // Read again at each try: one deleted since the last is not written back.
             let saved = await applyRetryingResult(generation: generation) {
                 let devices = await self.earlyDevices
-                try await self.main.saveOtherDevices(Array(devices.values))
+                try await self.main.saveOtherDevices(Array(devices.values), account: account)
                 return devices
             }
             guard isSameRun(generation: generation) else { return stored }
@@ -345,14 +361,13 @@ public actor SyncCoordinator {
 
     /// The account signed out or changed: sync stops, and everything it kept goes (record names,
     /// other devices' tabs). Favorites, history and the reading list stay: they are the user's.
-    /// `endingTransport`: the engine is not used again (the next account gets its own).
-    public func stop(endingTransport: Bool = false) async {
-        if endingTransport { endedTransport = transport }
+    public func stop() async {
         main.holdOtherDevices()
         stopGeneration &+= 1
         isRunning = false
         account = nil
         initialized = []
+        initializing = [:]
         for task in observers.values { task.cancel() }
         observers = [:]
         pushScheduled?.cancel()
@@ -857,7 +872,7 @@ public actor SyncCoordinator {
     public func fetched(
         modifications: [CKRecord], deletions: [(CKRecord.ID, String)], from source: (any SyncTransport)? = nil
     ) async {
-        if let source, hasEnded(source) { return }
+        if let source, source.hasEnded { return }
         let signposter = Signposts.signposter
         let interval = signposter.beginInterval(Signposts.syncApply, id: signposter.makeSignpostID())
         defer { signposter.endInterval(Signposts.syncApply, interval, "\(modifications.count + deletions.count)") }
@@ -976,8 +991,8 @@ public actor SyncCoordinator {
         if !initialized.contains(Profile.defaultID) {
             for device in otherDevices { earlyDevices[device.id] = device }
         } else if !otherDevices.isEmpty {
-            let devices = otherDevices
-            if await applyRetrying(generation: fetchGeneration, { try await self.main.saveOtherDevices(devices) }) {
+            let devices = otherDevices, account = account
+            if await applyRetrying(generation: fetchGeneration, { try await self.main.saveOtherDevices(devices, account: account) }) {
                 devicesChanged = true
             }
         }
@@ -1096,8 +1111,6 @@ public actor SyncCoordinator {
         started[zone] = database
         return database
     }
-
-    func hasEnded(_ source: any SyncTransport) -> Bool { endedTransport === source }
 
     private func isSameRun(generation: UInt64) -> Bool {
         stopGeneration == generation

@@ -2154,12 +2154,14 @@ extension AppDatabase {
         try await saveOtherDevices([device])
     }
 
-    /// Stores a batch of other devices' tabs in one write transaction.
-    public func saveOtherDevices(_ devices: [OtherDevice]) async throws {
+    /// Stores a batch of other devices' tabs in one write transaction. `account`: the account they
+    /// were fetched for; nothing is stored once this database holds another.
+    public func saveOtherDevices(_ devices: [OtherDevice], account: String? = nil) async throws {
         guard !devices.isEmpty else { return }
         let encoder = JSONEncoder()
         let encoded = try devices.map { (device: $0, tabs: try encoder.encode($0.tabs)) }
         try await writer.write { db in
+            if let account, try Self.storedAccount(in: db) != account { return }
             let ownID = try Self.storedDeviceID(in: db)
             let retired = Set(try Self.syncStateNames(SyncSchema.retiredDeviceIDsKey, in: db))
             let statement = try db.cachedStatement(

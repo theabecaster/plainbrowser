@@ -309,15 +309,15 @@ func (h *Help) moderatedOutcome(m Moderation, lang string, offTopicOK bool) Outc
 var reTabsES = regexp.MustCompile(`(?i)\bpesta(ñ|n)as?\b`)
 
 // tabsLine is that sentence, with the buttons as the person's app names them:
-// Plain spoke only English up to 1.0. A DRAFT until the owner approves it.
+// Plain spoke only English up to 1.0. The owner approved it on 2026-12-27.
 func tabsLine(lang, version string) string {
 	switch {
 	case lang != "es":
-		return "If you mean Plain's tabs: touch and hold More (Tabs on iPad and the unfolded Duo), then tap Reopen Closed Tab."
+		return "If you mean Plain's tabs: touch and hold More (Tabs on iPad and Duo), then tap Reopen Closed Tab."
 	case version == "1.0" || strings.HasPrefix(version, "0."):
-		return "Si hablas de las pestañas de Plain: mantén pulsado More (Tabs en iPad y en el Duo abierto) y toca Reopen Closed Tab."
+		return "Si hablas de las pestañas de Plain: mantén pulsado More (Tabs en iPad y en el Duo) y toca Reopen Closed Tab."
 	}
-	return "Si hablas de las pestañas de Plain: mantén pulsado Más (Pestañas en iPad y en el Duo abierto) y toca Reabrir pestaña cerrada."
+	return "Si hablas de las pestañas de Plain: mantén pulsado Más (Pestañas en iPad y en el Duo) y toca Reabrir pestaña cerrada."
 }
 
 // TabsLook is the most time the second look (withTabsLine) may take, its

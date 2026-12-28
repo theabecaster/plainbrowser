@@ -29,10 +29,13 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         // Woken in the background with a countdown card up (its push-to-start): Messages starts
         // now, so the card gets its words and photo without waiting for Plain to be opened.
         if application.applicationState == .background, !TestIsolation.isActive {
-            if CountdownActivities.cardsAreLive {
-                _ = AppServices.shared.startMessages()
-            } else {
-                CountdownActivities.startMessagesWhenACardAppears { _ = AppServices.shared.startMessages() }
+            CountdownActivities.startMessagesForACard {
+                // A person's start says `background` here too, until its window is in front: there
+                // Messages starts right after the first frame (`SceneDelegate.meetMessages`).
+                let isOpening = application.connectedScenes.contains {
+                    $0 is UIWindowScene && ($0.activationState == .foregroundActive || $0.activationState == .foregroundInactive)
+                }
+                if !isOpening { _ = AppServices.shared.startMessages() }
             }
         }
         #if DEBUG

@@ -16643,6 +16643,11 @@
      "kind": "Fixed",
      "article": "passport",
      "text": "On the closed Duo, swiping back from the very edge of the screen works in Settings and the Passport."
+    },
+    {
+     "kind": "Fixed",
+     "article": "address-suggestions",
+     "text": "On the iPhone Duo, the site's name stays in its place in the address bar when you open a chat beside the page."
     }
    ]
   }

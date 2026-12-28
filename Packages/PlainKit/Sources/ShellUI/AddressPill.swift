@@ -3018,9 +3018,12 @@ final class AddressPill: UIView {
         let share = morphing && sx > 0 && sy > 0 ? CGSize(width: sx, height: sy) : nil
         if share != morphShare || glassStandsAway {
             morphShare = share
+            let stoodAway = glassStandsAway
             glassStandsAway = false
             isPlacingMorph = true
             let place = {
+                // Stopped, the glass often has this size already, and then nothing on it would be laid out.
+                if stoodAway { self.glass.frame.size.width += 1 }
                 self.placeGlass()
                 self.placeGrabber()
                 self.glass.layoutIfNeeded()
@@ -3078,7 +3081,19 @@ final class AddressPill: UIView {
         morphAnimator = nil
         morphKey = nil
         guard animator.state == .active else { return }
+        // The stop writes the half-way place into the host's layer. UIKit may have put that layer inside
+        // another since (new text of another color): the outer one then has the label's place, nothing
+        // sets the inner one again, and the host stood beside the pill for good. So the layer keeps the
+        // place it had, and the next step lays the label out for the size the glass is seen at
+        // (docs/decisions.md, "A replayed close leaves the host in its place").
+        let host = hostLabel.layer
+        let (position, bounds, transform) = (host.position, host.bounds, host.transform)
         animator.stopAnimation(true)
+        UIView.performWithoutAnimation {
+            host.position = position
+            host.bounds = bounds
+            host.transform = transform
+        }
         // It stands where it was seen: the next size is set even where it is the one asked for last.
         glassStandsAway = true
     }

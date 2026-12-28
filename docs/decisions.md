@@ -22443,3 +22443,28 @@ Passport; from a little further in it worked.
   Duo simulator, from Intro Music to About to Settings: from 1 pt, 3 of 103 sprang back; from 20 pt, 0 of
   24. Before the change, from 20 pt, 0 of 79, and from 1 pt no swipe went back at all. So the change makes
   no swipe worse that we know of. Changing the clock by hand and freezing the app did not bring it back.
+
+## A replayed close leaves the host in its place (2026-12-28, release-duo-address)
+
+On the unfolded Duo, with the side pane open, the site's name once stood 95 pt right of its place and
+12 pt low, over Reload and the +, and stayed there (an App Store capture).
+
+- **Cause.** As the search sheet closes, UIKit animates the pill's glass and what stands on it
+  (`AddressPill.playMorph`). When the site's name replaces the placeholder on the way, its other text
+  color makes UIKit put the label's layer inside a second one, which takes over the label's place, while
+  the animation stays on the inner one. When the bar moves then (the pane slides in), the close is played
+  again, and the stop wrote the half-way place into the inner layer. No layout sets that one again.
+  Measured layer by layer: 4 of 40 openings were wrong, and each stop after such a change left the name off.
+- **Chosen:** the stop (`endMorph`) gives the label's layer back the place it had, whichever way UIKit has
+  built the layers, and the next step lays out everything on the glass for the size it is seen at, also
+  where the glass has that size already. A close turned around then goes on from where it is.
+  Only the label needs its place back: a button's own layer stays as it is when its glyph changes color.
+- **Not new:** the field of 30f49d98c, before its layout log went, fails the same test.
+- **Proof:** `AddressPillMorphTests`: words and buttons that change during a close, in a private tab too, end
+  exactly where they stand without one; a close turned around in the middle does not jump.
+- **Rejected:** giving the place back alone. The glass often has the next step's size already, nothing is
+  laid out then, and the host jumped 1 to 3 pt where the bar's height changes too. Asking the glass's
+  content for a layout uses the end's size, and Reload jumped 170 pt. Moving the label by what the stop had
+  written can mix two layers' coordinates from the second stop on (found in review, not measured).
+- **Rejected:** asking UIKit's layer tree whether the label is wrapped (private); holding a new name back
+  until the close is over (the address would come late).

@@ -117,14 +117,20 @@ struct AddressPillMorphTests {
         pill.setEditing(false)
         pill.playMorph(from: CGSize(width: 1, height: 1), to: rest, restWidth: 224, spring: Self.spring, after: 0)
         CATransaction.flush()
-        let limit = ContinuousClock.now + .seconds(30)
-        while (pill.glassView.layer.presentation()?.bounds.width ?? 560) > 400, pill.playsMorph, ContinuousClock.now < limit {
-            try await Task.sleep(for: .milliseconds(4))
-        }
+        await narrows(pill, to: 400)
         let seen = try #require(pill.glassView.layer.presentation()?.bounds.width)
         try #require(pill.playsMorph && seen > 224.5 && seen <= 400, "on its way: \(seen)")
         try await during(pill)
     }
+
+    /// Until the closing glass is seen at `width` or less (or its animation is over).
+    private func narrows(_ pill: AddressPill, to width: CGFloat) async {
+        let limit = ContinuousClock.now + .seconds(30)
+        while (pill.glassView.layer.presentation()?.bounds.width ?? 560) > width, pill.playsMorph, ContinuousClock.now < limit {
+            await Task.yield()
+        }
+    }
+
     /// From and to: nil, the placeholder.
     private nonisolated static let changes: [(from: String?, to: String?, isPrivate: Bool)] = [
         (nil, "https://longwalk.example/", false), ("https://longwalk.example/", nil, false),
@@ -200,9 +206,9 @@ struct AddressPillMorphTests {
             let label = pill.hostLabelView, glass = pill.glassView
             let reload = try #require(onGlass(pill).first { $0.accessibilityIdentifier == "pill.reload" })
             for stop in 1...2 {
-                // Drawn once: until then what is seen of it is not known.
+                // Drawn on its way: until then what is seen of it is not known.
                 CATransaction.flush()
-                try await Task.sleep(for: .milliseconds(50))
+                await narrows(pill, to: (glass.layer.presentation()?.bounds.width ?? 560) - 4)
                 try #require(pill.playsMorph)
                 let shown = try #require(pill.layer.presentation())
                 let before = try [glass, label, reload].map { view in

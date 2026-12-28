@@ -99,8 +99,8 @@ struct AddressPillMorphTests {
         #expect(pill.hostLabelView.attributedText?.string.contains("Not Secure") == true, "at rest a wide pill has room for the words")
     }
 
-    /// A pill on its way from the open field (560 pt) to its rest (224 pt), stopped being asked about at
-    /// about half: `during` runs there, on a pill in a window, so UIKit's animation is a real one.
+    /// A pill on its way from the open field (560 pt) to its rest (224 pt). `during` runs about half-way,
+    /// on a pill in a window, so UIKit's animation is a real one.
     private func closing(
         _ url: String? = nil, isPrivate: Bool = false, during: (AddressPill) throws -> Void
     ) async throws {
@@ -117,7 +117,7 @@ struct AddressPillMorphTests {
         pill.setEditing(false)
         pill.playMorph(from: CGSize(width: 1, height: 1), to: Self.rest, restWidth: 224, spring: Self.spring, after: 0)
         CATransaction.flush()
-        let limit = ContinuousClock.now + .seconds(5)
+        let limit = ContinuousClock.now + .seconds(30)
         while (pill.glassView.layer.presentation()?.bounds.width ?? 560) > 400, ContinuousClock.now < limit {
             try await Task.sleep(for: .milliseconds(4))
         }
@@ -125,13 +125,22 @@ struct AddressPillMorphTests {
         try #require(pill.playsMorph && seen > 224.5 && seen <= 400, "on its way: \(seen)")
         try during(pill)
     }
+    /// From and to: nil, the placeholder.
+    private nonisolated static let changes: [(from: String?, to: String?, isPrivate: Bool)] = [
+        (nil, "https://longwalk.example/", false), ("https://longwalk.example/", nil, false),
+        (nil, "https://longwalk.example/", true), ("https://longwalk.example/", nil, true),
+        ("https://longwalk.example/", "https://www.longwalk.example/", false),
+    ]
     private static let rest = CGSize(width: 0.4, height: 1)
-    private static let spring = UISpringTimingParameters(dampingRatio: 1, initialVelocity: .zero)
+    /// Slow: half-way after about a second and on its way for three more, so a busy Mac does not miss it.
+    private static let spring = UISpringTimingParameters(mass: 1, stiffness: 4, damping: 4, initialVelocity: .zero)
+
+    private func onGlass(_ pill: AddressPill) -> [UIView] { (pill.glassView as? UIVisualEffectView)?.contentView.subviews ?? [] }
 
     /// Every view on the glass and in it, by where its layers draw it in the pill.
     private func places(_ pill: AddressPill) -> [(name: String, frame: CGRect)] {
-        func all(_ view: UIView) -> [UIView] { [view] + view.subviews.filter { !($0 is UITextField) }.flatMap(all) }
-        return pill.glassView.contentView.subviews.filter { !($0 is UITextField) }.flatMap(all).map {
+        func all(_ view: UIView) -> [UIView] { view is UITextField ? [view] : [view] + view.subviews.flatMap(all) }
+        return onGlass(pill).flatMap(all).map {
             ("\(type(of: $0)) \($0.accessibilityIdentifier ?? "")", $0.layer.convert($0.layer.bounds, to: pill.layer))
         }
     }
@@ -139,11 +148,7 @@ struct AddressPillMorphTests {
     /// The words change while the closing field is on its way, and the bar then moves (the side pane
     /// opens), so the close is played again from there. The site's name stood 95 pt right of its place
     /// and 12 pt low, for good (the unfolded Duo, 2026-12-28).
-    @Test(arguments: [
-        (String?.none, "https://longwalk.example/", false), ("https://longwalk.example/", String?.none, false),
-        (String?.none, "https://longwalk.example/", true), ("https://longwalk.example/", String?.none, true),
-        ("https://longwalk.example/", "https://www.longwalk.example/", false),
-    ])
+    @Test(arguments: changes)
     func wordsThatChangeDuringTheCloseStandInTheirPlace(from: String?, to: String?, isPrivate: Bool) async throws {
         func end(_ pill: AddressPill) -> [(name: String, frame: CGRect)] {
             pill.setMorphScale(x: 1, y: 1, restWidth: nil)
@@ -155,6 +160,7 @@ struct AddressPillMorphTests {
         var played: [(name: String, frame: CGRect)] = [], still = played
         try await closing(from, isPrivate: isPrivate) { pill in
             pill.display(url: to.flatMap(URL.init(string:)))
+            pill.setReload(.stop)
             pill.layoutIfNeeded()
             // Twice: the pane moves the bar at each of its steps.
             for width in [0.7, 0.6] {
@@ -169,6 +175,7 @@ struct AddressPillMorphTests {
         pill.display(url: from.flatMap(URL.init(string:)))
         pill.layoutIfNeeded()
         pill.display(url: to.flatMap(URL.init(string:)))
+        pill.setReload(.stop)
         still = end(pill)
         #expect(played.count == still.count && !played.isEmpty)
         for (a, b) in zip(played, still) {
@@ -179,11 +186,16 @@ struct AddressPillMorphTests {
     }
 
     /// A tap on the closing field opens it again from where it is seen: neither the glass nor what
-    /// stands on it jumps.
-    @Test func aCloseTurnedAroundGoesOnFromWhereItIs() async throws {
-        try await closing("https://longwalk.example/") { pill in
+    /// stands on it jumps, also with a name that came on the way.
+    @Test(arguments: [false, true])
+    func aCloseTurnedAroundGoesOnFromWhereItIs(renamed: Bool) async throws {
+        try await closing(renamed ? nil : "https://longwalk.example/") { pill in
+            if renamed {
+                pill.display(url: URL(string: "https://longwalk.example/"))
+                pill.layoutIfNeeded()
+            }
             let label = pill.hostLabelView, glass = pill.glassView
-            let reload = try #require(glass.contentView.subviews.first { $0.accessibilityIdentifier == "pill.reload" })
+            let reload = try #require(onGlass(pill).first { $0.accessibilityIdentifier == "pill.reload" })
             let shown = try #require(pill.layer.presentation())
             func seen(_ view: UIView) throws -> CGRect {
                 let layer = try #require(view.layer.presentation())
@@ -194,7 +206,6 @@ struct AddressPillMorphTests {
             pill.setMorphScale(x: before[0].width / 560, y: 1, restWidth: 224, landing: true)
             let after = [glass, label, reload].map { $0.layer.convert($0.layer.bounds, to: pill.layer) }
             for (name, (a, b)) in zip(["glass", "name", "Reload"], zip(before, after)) {
-                print("TURNED \(name): seen \(a), goes on from \(b)")
                 #expect(abs(a.midX - b.midX) < 1 && abs(a.midY - b.midY) < 0.5, "\(name) seen at \(a), goes on from \(b)")
             }
         }

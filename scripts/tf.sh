@@ -24,7 +24,7 @@ case ${1:-} in
     rev=${2:-HEAD}
     same=$($rules last $rev)
     if [[ -n $same ]]; then print "ships nothing: the app is the same as in build $same"; exit 0; fi
-    print "ships: the app differs from every build"
+    print "ships: the app differs from the last build"
     print "help: merging is the approval of its text; read it first: scripts/help-build.sh --diff"
     $rules server $rev ;;
   status)

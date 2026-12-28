@@ -22393,3 +22393,25 @@ tops of those icons showed.
   closes up as before.
 - **Rejected:** Hide Controls as a chip (it stays a row), and a sheet that starts higher (the ring would
   cover Reload again).
+
+## The address field keeps one height (owner's screen, 2026-12-27, caret-low)
+
+On the unfolded Duo the caret and the typed text stood 11 pt low in the search field, until the app
+was closed. It came from unfolding with the field open.
+
+- **Cause.** The field had the pill's height: 48 pt on the outer screen, 44 pt under the inner screen's
+  top bar. UIKit's editor inside it is a scroll view. In the fold the
+  field gets shorter and comes to lie in the top safe area (82 pt, the field at 26) in one layout pass:
+  UIKit applied that safe area to the editor and scrolled the text down by 56 pt, most likely because its
+  content was still 48 pt tall and so counted as scrollable. A plain `UITextField` does the same, and
+  neither does when the two changes come in separate passes. It then scrolled
+  back only until the caret showed (a caret from 11 to 33 in 44 pt: an offset of -11), and nothing
+  resets that offset. The placeholder is not in the editor, so it stayed right.
+- **Chosen: the field is 44 pt tall in every pill, centred in the glass** (`AddressPill.placeGlass`).
+  Its editor never gets shorter, so it never counts as scrollable up and down. The text stands where it
+  stood. The field still takes the touches of the whole 48 pt glass (`AddressField.point(inside:)`).
+- **Proof:** `AddressFieldHeightTests` makes both changes in one pass; `AddressFieldFoldTests` folds the
+  Duo through Device Hub.
+- **Kept:** the field is framed in the same pass as its glass (2026-12-14).
+- **Rejected:** putting the offset back after the fact (it needs UIKit's private view, and shows a wrong
+  frame first); turning off the editor's inset adjustment (the same private view).

@@ -9,3 +9,4 @@ version: 1.1.0
 - Fixed group-members: In Spanish, a line about who was added or removed no longer repeats a word.
 - Changed ai-answers: You can turn Plain's AI off again: tap Answers from Plain's AI in the chat, then Not Now.
 - Fixed more-menu: On the closed Duo and in a small iPad window, the menu's last row is no longer cut.
+- Fixed address-suggestions: On the iPhone Duo, what you type in the address bar stays in the middle after you unfold the phone.

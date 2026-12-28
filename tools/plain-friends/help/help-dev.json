@@ -16623,6 +16623,11 @@
      "kind": "Fixed",
      "article": "more-menu",
      "text": "On the closed Duo and in a small iPad window, the menu's last row is no longer cut."
+    },
+    {
+     "kind": "Fixed",
+     "article": "address-suggestions",
+     "text": "On the iPhone Duo, what you type in the address bar stays in the middle after you unfold the phone."
     }
    ]
   }

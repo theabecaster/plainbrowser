@@ -22443,3 +22443,22 @@ Passport; from a little further in it worked.
   Duo simulator, from Intro Music to About to Settings: from 1 pt, 3 of 103 sprang back; from 20 pt, 0 of
   24. Before the change, from 20 pt, 0 of 79, and from 1 pt no swipe went back at all. So the change makes
   no swipe worse that we know of. Changing the clock by hand and freezing the app did not bring it back.
+
+## A replayed close leaves the pill's words in their place (2026-12-28, release-duo-address)
+
+On the unfolded Duo, with the side pane open, the site's name once stood 95 pt right of its place and
+12 pt low, over Reload and the +, and stayed there (an App Store capture).
+
+- **Cause.** As the search sheet closes, UIKit animates the pill's glass and what stands on it
+  (`AddressPill.playMorph`). When the site's name replaces the placeholder on the way, its other text
+  color makes UIKit put the label's layer inside a second one, which takes over the label's place, while
+  the animation stays on the inner one. When the bar moves then (the pane slides in), the close is played
+  again, and the stop wrote the half-way place into the inner layer. No layout sets that one again.
+  Measured layer by layer: 4 of 40 openings were wrong, and each stop after such a change left the name off.
+- **Chosen:** the stop (`endMorph`) keeps the glass where it was seen and puts back the places that
+  everything on it had, whichever way UIKit has built its layers. The next step lays them out from there in
+  the same turn, so a close turned around still goes on from where it is.
+- **Proof:** `AddressPillMorphTests`: words that change during a close (with a private tab's mark and
+  Reload) end exactly where they stand without one; a close turned around in the middle does not jump.
+- **Rejected:** asking UIKit's layer tree whether the label is wrapped (private); holding a new name back
+  until the close is over (the address would come late).

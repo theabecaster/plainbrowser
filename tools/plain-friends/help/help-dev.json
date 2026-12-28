@@ -16618,6 +16618,11 @@
      "kind": "Changed",
      "article": "ai-answers",
      "text": "You can turn Plain's AI off again: tap Answers from Plain's AI in the chat, then Not Now."
+    },
+    {
+     "kind": "Fixed",
+     "article": "more-menu",
+     "text": "On the closed Duo and in a small iPad window, the menu's last row is no longer cut."
     }
    ]
   }

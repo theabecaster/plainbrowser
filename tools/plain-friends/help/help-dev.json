@@ -16669,6 +16669,18 @@
      "text": "After you delete your comment, the comment field takes taps again at once."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "icloud-sync",
+     "text": "iCloud sync picks up where it left off when its first start was cut short."
+    }
+   ]
   }
  ]
 }

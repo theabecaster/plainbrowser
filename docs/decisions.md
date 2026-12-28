@@ -7689,7 +7689,11 @@ entry's bullets).
   profile record's deletion deletes a profile; a zone still missing after the next fetch for a
   profile that is still here is made again. Only a confirmed sign-out stops sync; a status iCloud
   could not tell changes nothing. A fetched change that fails to write stops the engine's state
-  from being saved for the launch, so it is fetched again. **Owner pick:** Safari asks Keep or Delete on sign-out;
+  from being saved for the launch, so it is fetched again. Every fetched row is stored after its
+  account: favorites, reading list, history and profiles once their database is started for it, and
+  other devices' tabs fetched earlier wait in memory (`earlyDevices`, the engine's state with them)
+  until the main database is. An account counts as synced with only once the main database has
+  stored it. **Owner pick:** Safari asks Keep or Delete on sign-out;
   Plain keeps, with no question.
 - **Re-enabling iCloud for Plain merges** this device's data with iCloud's: deletes made while it
   was off don't reach the other devices.

@@ -158,6 +158,16 @@ final class SwipeBackTests: XCTestCase {
             format: "identifier == 'chat.bubble.own' AND label CONTAINS %@", "Not yet"
         )))
         XCTAssertTrue(own.waitFor(timeout: 5), "a message of mine is on screen")
+        // Wholly below the header: on a short screen (the closed Duo) the row reads as hittable by
+        // its last few points while its text is under the header, and the swipe landed on the header.
+        let header = onScreen(app.descendants(matching: .any).matching(identifier: "chat.title")).frame
+        let history = app.descendants(matching: .any)["chat.messages"].firstMatch
+        for _ in 0..<4 where own.frame.minY < header.maxY + 12 {
+            history.swipeDown(velocity: .slow)
+            own.waitForStableFrame()
+        }
+        XCTAssertGreaterThan(own.frame.minY, header.maxY + 12, "my message is below the header")
+        XCTAssertTrue(own.isHittable, "my message is on screen")
         let y = (own.frame.minY + own.frame.height * 0.7) / window.frame.height
         let x = (own.frame.maxX - 120) / window.frame.width
         window.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)).press(
@@ -275,6 +285,27 @@ final class SwipeBackTests: XCTestCase {
         XCTAssertTrue(engineRow.waitForAbsence(timeout: 4), "a swipe down closes Settings")
     }
 
+    /// The strip beside a sheet's card, where the swipe back from the glass edge starts on the
+    /// closed Duo: on Settings' first page that swipe goes nowhere and Settings stays; a tap there
+    /// closes the sheet, on a pushed page too.
+    func testStripBesideSettingsClosesOnATapAndHasNoSwipeOnTheFirstPage() throws {
+        let app = try launchSettings()
+        let engineRow = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Search Engine'")).firstMatch
+        XCTAssertTrue(engineRow.waitFor(timeout: 5))
+        pause(0.8)
+        edgeSwipe(app)
+        XCTAssertTrue(engineRow.isHittable, "a swipe from the edge on the first page keeps Settings")
+        engineRow.tap()
+        let duck = app.buttons["DuckDuckGo"]
+        XCTAssertTrue(duck.waitFor(timeout: 3))
+        pause(0.8)
+        let sheet = app.descendants(matching: .any)["settingsSheet"].firstMatch.frame
+        let window = app.windows.firstMatch
+        guard sheet.minX - window.frame.minX >= 4 else { return }
+        window.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 3, dy: sheet.midY)).tap()
+        XCTAssertTrue(duck.waitForAbsence(timeout: 4) && engineRow.waitForAbsence(timeout: 1), "a tap beside the card closes Settings")
+    }
+
     /// About, then the intro music's credits: two pushes, two edge swipes back.
     func testAboutPagesEdgeSwipePop() throws {
         let app = try launchSettings()
@@ -381,10 +412,14 @@ final class SwipeBackTests: XCTestCase {
         pause(1)
         // The Passport sheet's own frame (centered beside the page on a wide screen).
         let passport = app.descendants(matching: .any)["passport"].firstMatch.frame
-        let sheet = passport.width < app.windows.firstMatch.frame.width - 1 && !passport.isEmpty ? passport : nil
+        // A card a few points in from the screen's edge (the closed Duo): the short swipe starts on
+        // the card, the long one at the glass edge, beside the card, as a finger does.
+        let window = app.windows.firstMatch.frame
+        let sheet = passport.width < window.width - 1 && !passport.isEmpty ? passport : nil
+        let glass = passport.isEmpty || passport.minX - window.minX <= 16 ? nil : passport
         shortEdgeSwipe(app, in: sheet)
         XCTAssertTrue(waitUntil(timeout: 3) { sheetBack() != nil }, "a short edge swipe stays on \(pushedTitle)")
-        edgeSwipe(app, in: sheet)
+        edgeSwipe(app, in: glass)
         XCTAssertTrue(waitUntil(timeout: 3) { sheetBack() == nil }, "the edge swipe goes back from \(pushedTitle)")
         XCTAssertTrue(app.descendants(matching: .any)["passport"].firstMatch.exists, "the Passport stays")
     }

@@ -16638,6 +16638,11 @@
      "kind": "Fixed",
      "article": "site-comments-wont-post",
      "text": "A tap on the grey arrow no longer opens the menu of the comment behind it."
+    },
+    {
+     "kind": "Fixed",
+     "article": "passport",
+     "text": "On the closed Duo, swiping back from the very edge of the screen works in Settings and the Passport."
     }
    ]
   }

@@ -1424,6 +1424,12 @@ public enum FixedChoices {
     /// points wider than its room between the header's buttons on a wide screen's popover. Under
     /// 0.8 it would be smaller than the "Not Secure" line under it reads beside it.
     public static let pageSheetHostScale: Double = 0.8
+
+    /// How far beside a sheet's card a swipe back may start, in points. The closed iPhone Duo keeps
+    /// 8 pt of the page beside the card, where a finger coming in from the glass edge lands; twice
+    /// that is still far less than the margin beside a centered sheet.
+    public static let sheetEdgeSwipeReach: Double = 16
+
     /// The most a content-sized sheet takes of its room on a phone on its side (compact height),
     /// as a share of the most UIKit allows there: the page stays visible above the sheet, so it
     /// reads as a sheet over the page, not a screen of its own, and a tap there closes it (lead,

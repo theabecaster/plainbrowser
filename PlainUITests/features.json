@@ -354,6 +354,7 @@
       ],
       "classes": [
         "SwipeBackTests",
+        "SwipeBackFoldTests",
         "SwipeBackCaptureTests"
       ]
     },

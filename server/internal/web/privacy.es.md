@@ -2,7 +2,7 @@
 
 Esta es una traducción de cortesía. Si hay alguna diferencia, rige la versión en inglés: https://plainbrowser.com/privacy
 
-Actualizado el 27 de diciembre de 2026.
+Actualizado el 28 de diciembre de 2026.
 
 Plain no recopila datos sobre tu navegación. No tiene analíticas, rastreo ni publicidad. Navegar no requiere una cuenta ni usa ningún servidor de Plain.
 

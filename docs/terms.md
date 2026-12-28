@@ -1,6 +1,6 @@
 # Terms of Use
 
-Updated December 27, 2026.
+Updated December 28, 2026.
 
 These terms apply when you use Plain's Messages and Site Comments. Browsing with Plain needs no account and no agreement beyond the app's license. By creating or using an account, you agree to them.
 

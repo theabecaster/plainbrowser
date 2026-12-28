@@ -33,12 +33,18 @@ public final class CloudKitSync: Sendable {
         return identifier
     }
 
-    public init(containerIdentifier: String, main: AppDatabase, host: any SyncHost, device: SyncDeviceInfo) {
-        container = CKContainer(identifier: containerIdentifier)
-        self.main = main
+    /// What iCloud sync sets on the database the moment it opens; the rest of its set-up comes after
+    /// the first frame (`AppServices.startUpkeep`).
+    public static func holdCachedDevices(in main: AppDatabase) {
         main.holdOtherDevices()
         let cachedInstallID = CachedInstallID()
         main.setInstallIDProvider { cachedInstallID.read() }
+    }
+
+    public init(containerIdentifier: String, main: AppDatabase, host: any SyncHost, device: SyncDeviceInfo) {
+        container = CKContainer(identifier: containerIdentifier)
+        self.main = main
+        Self.holdCachedDevices(in: main)
         coordinator = SyncCoordinator(main: main, host: host, device: device, installID: KeychainSyncInstallID.make())
     }
 

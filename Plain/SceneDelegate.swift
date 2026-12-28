@@ -92,6 +92,7 @@ final class AppServices {
         let databaseTask = database
         let task = Task(priority: .userInitiated) { [weak self] () -> AppDatabase? in
             guard let database = await databaseTask.value else { return nil }
+            if CloudKitSync.containerIdentifier() != nil { CloudKitSync.holdCachedDevices(in: database) }
             self?.startUpkeepAfterFirstFrame(database)
             return database
         }

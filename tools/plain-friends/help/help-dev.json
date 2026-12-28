@@ -16628,6 +16628,11 @@
      "kind": "Fixed",
      "article": "address-suggestions",
      "text": "On the iPhone Duo, what you type in the address bar stays in the middle after you unfold the phone."
+    },
+    {
+     "kind": "Fixed",
+     "article": "private-tabs",
+     "text": "Leaving private tabs no longer shows a dark bar at the top for a moment when the phone is busy."
     }
    ]
   }

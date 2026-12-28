@@ -21140,7 +21140,9 @@ came out." Supersedes "Private folds"; there is no switch between the two.
   light page the band at the window's top showed as a black bar. Half and no more while the work goes on: where it
   took long (the closed Duo in a simulator, 2 s), a picture gone to ink at once left a black screen standing. The
   rest of the darkening and the surface's way are one commit with the new screen, so nothing after it waits for the
-  main thread. Where leaving locks private there is no picture to dim, and the ink starts with the new screen. On the test iPhone a
+  main thread. The darkening ends, and the band shows, at the very time the surface starts, both counted from the
+  surface's start and not from when the code gets to them: a slow commit left the picture half dark under the band
+  (2026-12-28). Where leaving locks private there is no picture to dim, and the ink starts with the new screen. On the test iPhone a
   pour's first ink came 18 to 44 ms sooner than the fold's first frame, and the new screen itself 3 to 15 ms later
   than the fold's (the window's picture takes about 10 ms, and the bars change at once). 5 of the last 120 changes had
   one late frame (docs/perf-log.md). Accepted by the lead. The switcher waits

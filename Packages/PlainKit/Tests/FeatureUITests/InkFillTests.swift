@@ -201,6 +201,48 @@ import UIKit
         try await Self.wait { ink.superview == nil }
     }
 
+    /// The same at exact times around the surface's start, by a stopped clock: a frame may fall anywhere, and none
+    /// may leave a strip at the window's top to the new screen, nor show the band before the picture is ink.
+    /// This is what the layers say in the app; what the render server draws is seen in films only.
+    @Test(arguments: [false, true]) func theBandIsThereAsThePictureMoves(holds: Bool) async throws {
+        Motion.debugPlaysPaper = true
+        defer { Motion.debugPlaysPaper = nil }
+        InkFillView.warm(now: true)
+        try await Self.wait { InkFillView.isReady }
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = UIViewController()
+        window.isHidden = false
+        defer { window.isHidden = true }
+        let ink = try #require(InkFillView(frame: window.bounds, toPrivate: false, scale: 3, mirrored: false))
+        window.addSubview(ink)
+        defer { ink.removeFromSuperview() }
+        let picture = UIView()
+        ink.play(toPrivate: false, picture: picture, holds: holds, finished: {})
+        window.layoutIfNeeded()
+        if holds {
+            CATransaction.flush()
+            try await Self.wait { ink.veilForTests > 0.49 }
+            ink.screenIsReady()
+            window.layoutIfNeeded()
+        }
+        // Stopped in the commit that starts it: no animation ends, or is taken off, while it is looked at.
+        ink.layer.speed = 0
+        let band = try #require(ink.rendererForTests).layer
+        let clip = try #require(picture.superview).layer
+        var seen: [(ms: Double, top: CGFloat, still: CGFloat, veil: Float, ink: CGFloat, band: Float)] = []
+        for ms in [-20, -1, -0.1, 0, 0.001, 0.1, 0.5, 1, 1.9, 2.1, 5, 20] {
+            ink.layer.timeOffset = ink.start + ms / 1000
+            CATransaction.flush()
+            let top = try #require(clip.presentation()).position.y
+            seen.append((ms, top, top + (try #require(picture.layer.presentation()).position.y), ink.veilForTests, try #require(ink.veilTopForTests), try #require(band.presentation()).opacity))
+        }
+        #expect(seen.allSatisfy { $0.band > 0 || $0.top <= 0 || ($0.ink <= 0 && $0.veil > 0.9999) }, "a strip with no picture, ink or band: \(seen)")
+        #expect(seen.allSatisfy { $0.ms < 0 ? $0.band == 0 : $0.veil > 0.9999 }, "the band over a picture still light: \(seen)")
+        #expect(seen.allSatisfy { $0.ms <= 0 || $0.band == 1 }, "the band later than the picture's end: \(seen)")
+        #expect(seen.allSatisfy { abs($0.still) < 0.01 }, "the picture stands still in its window: \(seen)")
+        #expect(seen.first?.band == 0 && seen.first?.top == 0 && seen.last?.band == 1 && (seen.last?.top ?? 0) > 0, "\(seen)")
+    }
+
     /// A memory warning takes it, and it comes back by itself: a key or a shortcut does not announce itself.
     @Test func theInkComesBackAfterAMemoryWarning() async throws {
         Motion.debugPlaysPaper = true

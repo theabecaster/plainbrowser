@@ -79,8 +79,9 @@ final class AppServices {
     let messagesWindows = NSHashTable<BrowserViewController>.weakObjects()
     private lazy var syncHost = AppSyncHost(services: self)
     /// Read Later and Add to Favorites from the Share extension: nil in a process without the
-    /// App Group (an isolated test run gets its own folder).
-    private let shareSaves = ShareSaveImport.live
+    /// App Group (an isolated test run gets its own folder). Made by the first import, off the main
+    /// thread: finding the App Group's folder waits for a system service (2 ms of every start).
+    private nonisolated static let shareSaves = ShareSaveImport.live
     private var watchingShareSaves = false
 
     /// The database once it is open; every window waits for the same opening. The daily upkeep and
@@ -159,7 +160,7 @@ final class AppServices {
     /// The Share extension's saves go to the store once the database is open, and from then on
     /// at each return to Plain and as soon as the extension says it wrote one while Plain runs.
     private func startShareSaves() {
-        guard shareSaves != nil, !watchingShareSaves else { return }
+        guard !watchingShareSaves else { return }
         watchingShareSaves = true
         if let name = ShareSaveInbox.notificationName {
             CFNotificationCenterAddObserver(
@@ -177,10 +178,10 @@ final class AppServices {
     /// switch happened to have open. Off the main thread; a window that shows favorites reads them
     /// again when something landed.
     func importShareSaves(after delay: Duration = .zero) {
-        guard let shareSaves, watchingShareSaves, let opening else { return }
+        guard watchingShareSaves, let opening else { return }
         Task.detached(priority: .utility) { [weak self] in
             if delay > .zero { try? await Task.sleep(for: delay) }
-            guard let main = await opening.value else { return }
+            guard let shareSaves = Self.shareSaves, let main = await opening.value else { return }
             let stored = await shareSaves.run(into: main)
             guard stored > 0 else { return }
             await MainActor.run {

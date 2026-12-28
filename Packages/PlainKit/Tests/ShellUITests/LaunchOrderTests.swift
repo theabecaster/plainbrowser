@@ -78,6 +78,27 @@ import UIKit
         #expect(FramelessTip.loadedRecord != nil, "asked for here it is read: the check above means something")
     }
 
+    /// Becoming active before the first frame lays nothing out again and asks nothing about frameless
+    /// mode; both happen right after that frame, and at once on every later return.
+    @Test func becomingActiveAtAStartWaitsForTheFirstFrame() async throws {
+        let browser = try Self.makeBrowser()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = browser
+        window.isHidden = false
+        window.layoutIfNeeded()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        try #require(!browser.isPastFirstFrame)
+        browser.sceneDidBecomeActive()
+        #expect(browser.relaysOutAfterFirstFrame)
+        try await Self.until("the first frame") { browser.isPastFirstFrame }
+        #expect(!browser.relaysOutAfterFirstFrame, "it ran right after the frame")
+        browser.sceneDidBecomeActive()
+        #expect(!browser.relaysOutAfterFirstFrame, "a return does it at once")
+    }
+
     /// An opening that focuses the field shows its options whole on that very frame; the ones it
     /// doesn't show come after it, before a finger can ask for them.
     @Test func theFocusedFieldHasItsOptionsAtOnce() async throws {

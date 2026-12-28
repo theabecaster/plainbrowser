@@ -3078,7 +3078,20 @@ final class AddressPill: UIView {
         morphAnimator = nil
         morphKey = nil
         guard animator.state == .active else { return }
+        // Only the glass stops where it was seen. What is on it keeps its layers' own places, which the
+        // next step lays out from: the stop writes the half-way place into each layer it moves, and one
+        // that UIKit had wrapped in another since (a label whose new text has another color) was never
+        // placed again, so the name stood beside the pill for good (docs/decisions.md, "A replayed close
+        // leaves the pill's words in their place").
+        let places = glass.contentView.subviews.map { ($0.layer, $0.layer.position, $0.layer.bounds, $0.layer.transform) }
         animator.stopAnimation(true)
+        UIView.performWithoutAnimation {
+            for (layer, position, bounds, transform) in places {
+                layer.position = position
+                layer.bounds = bounds
+                layer.transform = transform
+            }
+        }
         // It stands where it was seen: the next size is set even where it is the one asked for last.
         glassStandsAway = true
     }

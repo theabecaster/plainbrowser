@@ -99,6 +99,107 @@ struct AddressPillMorphTests {
         #expect(pill.hostLabelView.attributedText?.string.contains("Not Secure") == true, "at rest a wide pill has room for the words")
     }
 
+    /// A pill on its way from the open field (560 pt) to its rest (224 pt), stopped being asked about at
+    /// about half: `during` runs there, on a pill in a window, so UIKit's animation is a real one.
+    private func closing(
+        _ url: String? = nil, isPrivate: Bool = false, during: (AddressPill) throws -> Void
+    ) async throws {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 640, height: 200))
+        window.isHidden = false
+        defer { window.isHidden = true }
+        let pill = AddressPill(frame: CGRect(x: 20, y: 80, width: 560, height: ChromeGeometry.pillHeight))
+        window.addSubview(pill)
+        if isPrivate { pill.setPrivate(true) }
+        if let url { pill.display(url: URL(string: url)) }
+        pill.setReload(.reload)
+        pill.setEditing(true)
+        pill.layoutIfNeeded()
+        pill.setEditing(false)
+        pill.playMorph(from: CGSize(width: 1, height: 1), to: Self.rest, restWidth: 224, spring: Self.spring, after: 0)
+        CATransaction.flush()
+        let limit = ContinuousClock.now + .seconds(5)
+        while (pill.glassView.layer.presentation()?.bounds.width ?? 560) > 400, ContinuousClock.now < limit {
+            try await Task.sleep(for: .milliseconds(4))
+        }
+        let seen = try #require(pill.glassView.layer.presentation()?.bounds.width)
+        try #require(pill.playsMorph && seen > 224.5 && seen <= 400, "on its way: \(seen)")
+        try during(pill)
+    }
+    private static let rest = CGSize(width: 0.4, height: 1)
+    private static let spring = UISpringTimingParameters(dampingRatio: 1, initialVelocity: .zero)
+
+    /// Every view on the glass and in it, by where its layers draw it in the pill.
+    private func places(_ pill: AddressPill) -> [(name: String, frame: CGRect)] {
+        func all(_ view: UIView) -> [UIView] { [view] + view.subviews.filter { !($0 is UITextField) }.flatMap(all) }
+        return pill.glassView.contentView.subviews.filter { !($0 is UITextField) }.flatMap(all).map {
+            ("\(type(of: $0)) \($0.accessibilityIdentifier ?? "")", $0.layer.convert($0.layer.bounds, to: pill.layer))
+        }
+    }
+
+    /// The words change while the closing field is on its way, and the bar then moves (the side pane
+    /// opens), so the close is played again from there. The site's name stood 95 pt right of its place
+    /// and 12 pt low, for good (the unfolded Duo, 2026-12-28).
+    @Test(arguments: [
+        (String?.none, "https://longwalk.example/", false), ("https://longwalk.example/", String?.none, false),
+        (String?.none, "https://longwalk.example/", true), ("https://longwalk.example/", String?.none, true),
+        ("https://longwalk.example/", "https://www.longwalk.example/", false),
+    ])
+    func wordsThatChangeDuringTheCloseStandInTheirPlace(from: String?, to: String?, isPrivate: Bool) async throws {
+        func end(_ pill: AddressPill) -> [(name: String, frame: CGRect)] {
+            pill.setMorphScale(x: 1, y: 1, restWidth: nil)
+            pill.frame.size.width = 224
+            pill.setNeedsLayout()
+            pill.layoutIfNeeded()
+            return places(pill)
+        }
+        var played: [(name: String, frame: CGRect)] = [], still = played
+        try await closing(from, isPrivate: isPrivate) { pill in
+            pill.display(url: to.flatMap(URL.init(string:)))
+            pill.layoutIfNeeded()
+            // Twice: the pane moves the bar at each of its steps.
+            for width in [0.7, 0.6] {
+                pill.playMorph(from: CGSize(width: width, height: 1), to: Self.rest, restWidth: 224, spring: Self.spring, after: 0)
+            }
+            pill.endMorph()
+            played = end(pill)
+        }
+        // The same with no close under it.
+        let (pill, _) = pill(width: 560)
+        if isPrivate { pill.setPrivate(true) }
+        pill.display(url: from.flatMap(URL.init(string:)))
+        pill.layoutIfNeeded()
+        pill.display(url: to.flatMap(URL.init(string:)))
+        still = end(pill)
+        #expect(played.count == still.count && !played.isEmpty)
+        for (a, b) in zip(played, still) {
+            #expect(a.name == b.name)
+            let off = [a.frame.minX - b.frame.minX, a.frame.minY - b.frame.minY, a.frame.width - b.frame.width, a.frame.height - b.frame.height]
+            #expect(off.allSatisfy { abs($0) < 0.01 }, "\(a.name) at \(a.frame), not \(b.frame)")
+        }
+    }
+
+    /// A tap on the closing field opens it again from where it is seen: neither the glass nor what
+    /// stands on it jumps.
+    @Test func aCloseTurnedAroundGoesOnFromWhereItIs() async throws {
+        try await closing("https://longwalk.example/") { pill in
+            let label = pill.hostLabelView, glass = pill.glassView
+            let reload = try #require(glass.contentView.subviews.first { $0.accessibilityIdentifier == "pill.reload" })
+            let shown = try #require(pill.layer.presentation())
+            func seen(_ view: UIView) throws -> CGRect {
+                let layer = try #require(view.layer.presentation())
+                return layer.convert(layer.bounds, to: shown)
+            }
+            let before = try [glass, label, reload].map(seen)
+            pill.endMorph()
+            pill.setMorphScale(x: before[0].width / 560, y: 1, restWidth: 224, landing: true)
+            let after = [glass, label, reload].map { $0.layer.convert($0.layer.bounds, to: pill.layer) }
+            for (name, (a, b)) in zip(["glass", "name", "Reload"], zip(before, after)) {
+                print("TURNED \(name): seen \(a), goes on from \(b)")
+                #expect(abs(a.midX - b.midX) < 1 && abs(a.midY - b.midY) < 0.5, "\(name) seen at \(a), goes on from \(b)")
+            }
+        }
+    }
+
     /// Reload goes with the name beside it, and takes no tap on its way out.
     @Test func reloadLeavesWithTheName() throws {
         func find(_ view: UIView) -> UIView? {

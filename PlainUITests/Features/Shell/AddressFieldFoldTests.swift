@@ -1,0 +1,73 @@
+import XCTest
+
+/// Unfolding the Duo with the address field open: the typed text stays in the middle of the field. It
+/// stood 11 pt low until the app was closed (owner's screen, 2026-12-27; docs/decisions.md, "The
+/// address field keeps one height"). Only a real fold shows it: a package test cannot.
+///
+/// The Duo turns and folds only with Device Hub: with `TEST_RUNNER_PLAIN_DUO_STEPS=1` the test
+/// prints `DUOSTEP <n> <steps>` (R: Rotate Right, O: Open, C: Closed) and waits while the job
+/// presses them (`scripts/duo-fold.sh`); elsewhere it skips.
+@MainActor
+final class AddressFieldFoldTests: XCTestCase {
+    func testTheTextStaysInTheMiddleWhenTheDuoUnfolds() throws {
+        try XCTSkipUnless(
+            isDuoDevice && ProcessInfo.processInfo.environment["PLAIN_DUO_STEPS"] == "1", "the Duo, folded by the job through Device Hub"
+        )
+        continueAfterFailure = true
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainInMemoryStore"]
+        app.launch()
+        let field = app.textFields["searchField"].firstMatch
+        if !(field.waitFor(timeout: 5) && field.isHittable) { app.buttons["addressPill"].firstMatch.tap() }
+        XCTAssertTrue(field.waitFor(timeout: 5))
+        let window = app.windows.firstMatch
+        func fold(_ step: Int, _ steps: String, _ there: (CGSize) -> Bool) {
+            print("DUOSTEP \(step) \(steps)")
+            XCTAssertTrue(waitUntil(timeout: 60) { there(window.frame.size) }, "step \(step): \(steps)")
+            pause(3)
+        }
+
+        field.typeText("dnj")
+        check(app, field, "closed, before")
+        fold(1, "O") { $0.width > 900 }
+        check(app, field, "unfolded with the field open")
+        fold(2, "R") { $0.width > 600 && $0.width < 700 }
+        check(app, field, "turned upright")
+        field.typeText("d")
+        check(app, field, "typed on")
+        fold(3, "R,R,R") { $0.width > 900 }
+        fold(4, "C") { $0.width < 600 }
+        check(app, field, "folded shut again")
+        app.terminate()
+    }
+
+    /// The text's ink stands around the field's middle: 1 pt off for the letters' own shape, 11 more
+    /// with the fault.
+    private func check(_ app: XCUIApplication, _ field: XCUIElement, _ when: String) {
+        pause(1)
+        attachEveryScreen("field-fold-\(when.replacingOccurrences(of: " ", with: "-"))")
+        guard let off = inkOffset(app, field) else { return XCTFail("no text drawn in the field, \(when)") }
+        print("FIELDINK \(when): \(off)")
+        XCTAssertLessThan(abs(off), 4, "the text's middle against the field's, \(when)")
+    }
+
+    /// How far the middle of what is drawn at the field's start lies from the field's middle, in points.
+    private func inkOffset(_ app: XCUIApplication, _ field: XCUIElement) -> CGFloat? {
+        let window = app.windows.firstMatch
+        guard let image = window.screenshot().image.cgImage, window.frame.width > 0 else { return nil }
+        let scale = CGFloat(image.width) / window.frame.width
+        // Inside the glass's border, whatever the field's own height.
+        let place = CGRect(x: field.frame.minX + 4, y: field.frame.midY - 19, width: 40, height: 38)
+            .offsetBy(dx: -window.frame.minX, dy: -window.frame.minY)
+        guard let cut = image.cropping(to: place.applying(CGAffineTransform(scaleX: scale, y: scale)).integral) else { return nil }
+        let bytes = SideCapsuleColorTests.pixels(of: cut)
+        let light = stride(from: 0, to: bytes.count, by: 4).map { Int(bytes[$0]) + Int(bytes[$0 + 1]) + Int(bytes[$0 + 2]) }
+        guard !light.isEmpty else { return nil }
+        let ground = light.sorted()[light.count / 2]
+        let rows = (0..<cut.height).filter { row in
+            light[(row * cut.width)..<((row + 1) * cut.width)].contains { abs($0 - ground) > 300 }
+        }
+        guard let top = rows.first, let bottom = rows.last else { return nil }
+        return (CGFloat(top + bottom + 1) - CGFloat(cut.height)) / 2 / scale
+    }
+}

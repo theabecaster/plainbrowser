@@ -22465,6 +22465,6 @@ On the unfolded Duo, with the side pane open, the site's name once stood 95 pt r
 - **Rejected:** giving the place back alone. The glass often has the next step's size already, nothing is
   laid out then, and the host jumped 1 to 3 pt where the bar's height changes too. Asking the glass's
   content for a layout uses the end's size, and Reload jumped 170 pt. Moving the label by what the stop had
-  written mixes two layers' coordinates from the second stop on.
+  written can mix two layers' coordinates from the second stop on (found in review, not measured).
 - **Rejected:** asking UIKit's layer tree whether the label is wrapped (private); holding a new name back
   until the close is over (the address would come late).

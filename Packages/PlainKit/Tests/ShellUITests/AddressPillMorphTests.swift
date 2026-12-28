@@ -214,7 +214,7 @@ struct AddressPillMorphTests {
                 pill.setMorphScale(x: share.width, y: share.height, restWidth: 224, landing: true)
                 let after = [glass, label, reload].map { $0.layer.convert($0.layer.bounds, to: pill.layer) }
                 for (name, (a, b)) in zip(["glass", "name", "Reload"], zip(before, after)) {
-                    #expect(abs(a.midX - b.midX) < 1 && abs(a.midY - b.midY) < 0.5, "\(name) seen at \(a), goes on from \(b)")
+                    #expect(abs(a.midX - b.midX) < 1 && abs(a.midY - b.midY) < 0.5, "stop \(stop), \(name) seen at \(a), goes on from \(b)")
                     #expect(abs(b.midY - after[0].midY) < 0.5, "\(name) at \(b), the glass at \(after[0])")
                 }
                 pill.playMorph(from: share, to: rest, restWidth: 224, spring: Self.spring, after: 0)

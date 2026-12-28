@@ -12,3 +12,4 @@ version: 1.1.0
 - Fixed address-suggestions: On the iPhone Duo, what you type in the address bar stays in the middle after you unfold the phone.
 - Fixed private-tabs: Leaving private tabs no longer shows a dark bar at the top for a moment when the phone is busy.
 - Fixed site-comments-wont-post: A tap on the grey arrow no longer opens the menu of the comment behind it.
+- Fixed passport: On the closed Duo, swiping back from the very edge of the screen works in Settings and the Passport.

@@ -22418,3 +22418,28 @@ was closed. It came from unfolding with the field open.
 - **Kept:** the field is framed in the same pass as its glass (2026-12-14).
 - **Rejected:** putting the offset back after the fact (it needs UIKit's private view, and shows a wrong
   frame first); turning off the editor's inset adjustment (the same private view).
+
+## The swipe back from the glass edge in a sheet (2026-12-27, release-swipe)
+
+On the closed Duo a swipe back that started at the edge of the glass did nothing in Settings and the
+Passport; from a little further in it worked.
+
+- **Cause.** A sheet's card stands 8 pt in from the screen's edge there, so the finger lands on the
+  dimmed strip beside it. UIKit takes that swipe for the stack only when the presented controller is
+  itself a `UINavigationController`. Inside any other controller, which is how SwiftUI hosts a
+  `NavigationStack`, the strip has nothing for it. Measured with bare UIKit and SwiftUI sheets that had
+  none of Plain's code: the SwiftUI one has the fault too.
+- **Chosen:** in a compact width the stack's own full-width pop (`interactiveContentPopGestureRecognizer`)
+  listens on the sheet's container (`SwipeBack.placeContentPop`). It takes touches on the card, as it did
+  before, and up to `FixedChoices.sheetEdgeSwipeReach` beside it. In a regular width, and once the sheet
+  has closed, it is on the stack's own view.
+- **Unchanged:** a tap on the strip closes the sheet, a swipe down on the card closes it, the first page
+  has no swipe back, and of two sheets only the top one answers.
+- **Rejected:** a UIKit navigation controller as each sheet's own top controller. SwiftUI's stack makes
+  its own inside it, so every push would have to be rebuilt in UIKit.
+- **Rejected:** moving the edge pop (`interactivePopGestureRecognizer`). On the container it began from
+  1 and 4 pt and never from 5, 6 or 7, so part of the strip stayed dead.
+- **Open:** 3 swipes from the very edge sprang back within 1.5 s of a full minute; cause not known. Closed
+  Duo simulator, from Intro Music to About to Settings: from 1 pt, 3 of 103 sprang back; from 20 pt, 0 of
+  24. Before the change, from 20 pt, 0 of 79, and from 1 pt no swipe went back at all. So the change makes
+  no swipe worse that we know of. Changing the clock by hand and freezing the app did not bring it back.

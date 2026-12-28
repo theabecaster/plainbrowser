@@ -707,3 +707,9 @@ Kept for the record, not to pick up: nothing here can be done with what the plat
   Tried without effect on the Duo: the transition ending late (0.3 and 0.6 s), no `endEditing` of our own. On its side
   only: the viewer's preferred and supported orientations, and a picture of the whole screen slid under the viewer
   in the keyboard's place (it showed no keyboard). On the Duo the picture is not proven either way.
+- **A short swipe back over a chat is sometimes not picked up; cause not known** (release-swipe, 2026-12-28, open; older
+  than that lane): `SwipeBackTests.testContentSwipeBesideTheirBubblePops` is flaky for it, and the chat does not move
+  at all. Closed Duo simulator, by turns on one busy test Mac: 4 of 8 failed with the code before that lane, 0 of 8 with
+  its code. Apart from that, under uneven load: 2 of 6 before, 3 of 8 after. In every run the gesture was on the chat's
+  own stack with the same delegate, and the touch reached it. Seen once on the iPhone 17 simulator, then 16 of 16
+  passed. Not tried on a phone.

@@ -72,8 +72,19 @@ final class StateRulesTests: XCTestCase {
     /// the keyboard can be up (seen on the simulator), so the point is in the page, clear of both; with the bar at the
     /// bottom the menu rises from it, so the point is near the top.
     private func closeMenu(_ app: XCUIApplication, _ item: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
-        let point = barIsOnTop(app) ? CGVector(dx: 0.15, dy: 0.4) : CGVector(dx: 0.5, dy: 0.1)
-        app.windows.firstMatch.coordinate(withNormalizedOffset: point).tap()
+        let window = app.windows.firstMatch
+        var point = barIsOnTop(app) ? CGVector(dx: 0.15, dy: 0.4) : CGVector(dx: 0.5, dy: 0.1)
+        // The simulator's own keyboard can push the menu up to the top (docs/testing.md, "A keyboard
+        // with no first responder"): the point near the top was then on New Tab, and the tap opened
+        // one. So where the menu covers the point, the tap goes beside the menu.
+        let row = item.frame, frame = window.frame
+        let tap = CGPoint(x: frame.minX + frame.width * point.dx, y: frame.minY + frame.height * point.dy)
+        if tap.y > row.minY - 40, tap.x > row.minX - 24, tap.x < row.maxX + 24 {
+            let free = row.minX - 24 - frame.minX
+            XCTAssertGreaterThan(free, 40, "there is room beside the menu to tap", file: file, line: line)
+            point.dx = free / 2 / frame.width
+        }
+        window.coordinate(withNormalizedOffset: point).tap()
         XCTAssertTrue(item.waitForNonExistence(timeout: 3), "a tap outside closes the menu", file: file, line: line)
     }
 

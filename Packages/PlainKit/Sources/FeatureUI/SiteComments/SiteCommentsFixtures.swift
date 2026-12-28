@@ -27,6 +27,11 @@ public enum SiteCommentsFixture: String, CaseIterable, Sendable {
     case postRefused = "post-refused"
     case postLimit = "post-limit"
     case toast, shared
+    /// The reader's own comment alone in the thread. Two others came meanwhile: the read after its
+    /// Delete brings them.
+    case ownAlone = "own-alone"
+    /// The same, its Delete refused after a moment.
+    case deleteRefused = "delete-refused"
     case sharedReply = "shared-reply"
     case sharedGone = "shared-gone"
     case report
@@ -95,6 +100,8 @@ public enum SiteCommentsFixture: String, CaseIterable, Sendable {
         case .postRefused: "Post refused: links"
         case .postLimit: "Post refused: a limit"
         case .toast: "Like failed (toast)"
+        case .ownAlone: "One's own comment alone"
+        case .deleteRefused: "Delete refused"
         case .shared: "Opened at a shared comment"
         case .sharedReply: "Opened at a shared reply"
         case .sharedGone: "The shared comment is gone"
@@ -200,6 +207,13 @@ public enum SiteCommentsFixture: String, CaseIterable, Sendable {
         case .postRefused: script.post = .fails(.linksNotAllowed)
         case .postLimit: script.post = .fails(.limited(seconds: 240))
         case .toast: script.likeFails = true
+        case .ownAlone, .deleteRefused:
+            script.arrivals = Array(data.roots.filter { $0.handle != me }.prefix(2))
+            script.page = SiteCommentsPage(comments: [
+                SiteComment(authorID: Self.account(1), handle: me, isOwn: true, body: "The new page is so easy to read.", created: now),
+            ])
+            script.deleteFails = scenario == .deleteRefused
+            script.deleteTakes = .milliseconds(scenario == .deleteRefused ? 900 : 200)
         case .shared: openAt = data.jules
         case .sharedReply:
             // Do not fall back to Mira's reply when no routed id arrives: a dropped id must not
@@ -449,6 +463,11 @@ actor ScriptedSiteComments: SiteCommentsClient {
         var read = Answer<SiteCommentsReadError>.succeeds
         var post = Answer<SiteCommentsPostFailure>.succeeds
         var likeFails = false
+        /// A Delete is refused; how long its answer takes.
+        var deleteFails = false
+        var deleteTakes = Duration.zero
+        /// Others' comments posted since the first read: a Delete's own read brings them.
+        var arrivals: [SiteComment] = []
         /// Hide and Pin are refused.
         var ownerActFails = false
         var shared: (comment: SiteComment, parent: SiteComment?)?
@@ -587,6 +606,10 @@ actor ScriptedSiteComments: SiteCommentsClient {
     }
 
     func delete(_ comment: UUID) async throws(SiteCommentsActionError) {
+        if script.deleteTakes > .zero { try? await Task.sleep(for: script.deleteTakes) }
+        if script.deleteFails { throw .server }
+        script.page.comments += script.arrivals
+        script.arrivals = []
         if let index = script.page.comments.firstIndex(where: { $0.id == comment }) {
             let hasReplies = script.page.comments[index].replyCount > 0 || !(script.replies[comment]?.isEmpty ?? true)
             if hasReplies {

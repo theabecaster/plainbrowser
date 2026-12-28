@@ -174,6 +174,7 @@ if (( lint )); then
   python3 scripts/lib/tf_rules_test.py > /dev/null 2>&1 || { python3 scripts/lib/tf_rules_test.py; exit 2; }
   node --test scripts/lib/tf-apple-test.mjs > /dev/null || { node --test scripts/lib/tf-apple-test.mjs; exit 2; }
   zsh scripts/lib/tf-secrets-test.zsh > /dev/null || { zsh scripts/lib/tf-secrets-test.zsh; exit 2; }
+  zsh scripts/lib/tf-phone-test.zsh > /dev/null || { zsh scripts/lib/tf-phone-test.zsh; exit 2; }
   # The job queue's tests: fake hosts in a temp folder, no test Mac and no real slot.
   zsh scripts/lib/plain-remote-test.zsh || { print -u2 "check.sh: the job queue's tests failed (scripts/lib/plain-remote-test.zsh)"; exit 2; }
   print "check lint: ok"; exit 0

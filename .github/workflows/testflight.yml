@@ -155,7 +155,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh api "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=pending -f context=phone-check \
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=pending -f "context=phone-check/$BUILD" \
             -f description="build $BUILD is not checked on a phone yet (scripts/tf.sh phone)" --silent
           echo "Build $BUILD went out WITHOUT its phone check: scripts/tf.sh phone $BUILD" >> "$GITHUB_STEP_SUMMARY"
           echo "::warning::Build $BUILD has no phone check yet: run scripts/tf.sh phone $BUILD on the Mac with the test iPhone"

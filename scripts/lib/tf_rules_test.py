@@ -157,6 +157,33 @@ class RulesTests(unittest.TestCase):
         self.r.change("app", "Plain/App.swift")  # its run was replaced by the next one
         self.assertEqual(self.plan(self.r.change("docs", "docs/a.md"))["action"], "ship")
 
+    def test_an_old_run_cannot_send_testers_back(self):
+        old = self.r.change("one", "Plain/App.swift")
+        self.r.change("two", "Plain/App.swift")
+        self.r.git("tag", "tf/2612010001")
+        self.stops("already has newer code", old, asked=True)
+
+    def test_a_rerun_behind_a_docs_commit_is_fine(self):
+        sha = self.r.change("one", "Plain/App.swift")
+        self.r.change("notes", "docs/a.md")
+        self.r.git("tag", "tf/2612010001")
+        self.assertEqual(self.plan(sha, asked=True)["action"], "ship")
+
+    def test_going_back_to_an_older_app_ships(self):
+        self.r.git("tag", "tf/2612010001")
+        self.r.change("new", "Plain/App.swift")
+        self.r.git("tag", "tf/2612010002")
+        self.r.put("Plain/App.swift", "1")
+        sha = self.r.commit("back")
+        self.assertEqual(self.plan(sha)["action"], "ship")
+        self.assertIsNone(rules.same_app(sha, self.r.dir))
+
+    def test_a_late_record_keeps_its_place(self):
+        record.record(2612010002, self.r.base, self.r.dir)
+        record.record(2612010001, self.r.base, self.r.dir)
+        self.r.git("fetch", "-q", "origin")
+        self.assertEqual([e["build"] for e in json.loads(self.r.show("tools/plain-friends/help/help-2612010001.json"))["releases"]], [2612010001])
+
     def test_a_renamed_app_file_ships(self):
         self.r.git("tag", "tf/2612010001")
         self.r.git("mv", "Plain/App.swift", "docs/App.swift")
@@ -242,7 +269,7 @@ class RulesTests(unittest.TestCase):
         self.r.notes("New chats: Pin a chat.", "Fixed chats: **Mute** works again")
         second = self.r.change("two", "Plain/App.swift")
         self.r.push()
-        record.record(2612010001, first, self.r.dir, now="2612010001")
+        record.record(2612010001, first, self.r.dir)
         self.r.git("fetch", "-q", "origin")
         got = self.plan(second)
         self.assertEqual((got["lines"], got["whats_new"]), ("1", "Mute works again."))
@@ -251,7 +278,8 @@ class RulesTests(unittest.TestCase):
         text = rules.for_testers([("Fixed", "tab-switcher", "a tab has its picture"), ("New", "x", "**Pin** a chat."), ("New", "y", "**Pin** a chat.")])
         self.assertEqual(text, "A tab has its picture.\nPin a chat.")
         self.assertEqual(rules.for_testers([]), rules.NO_LINES)
-        self.assertLessEqual(len(rules.for_testers([("New", "x", f"{i} " + "y" * 150) for i in range(60)])), 4000)
+        long = rules.for_testers([("New", "x", f"{i} " + "\U0001F600" * 100) for i in range(60)])
+        self.assertLessEqual(len(long.encode("utf-16-le")) // 2, 4000)
 
     def test_an_empty_next_md_ships_and_is_counted(self):
         got = self.plan(self.r.base)
@@ -265,7 +293,7 @@ class RulesTests(unittest.TestCase):
         self.r.change("later, while it was built", "Plain/App.swift")
         self.r.push()
         before = self.r.git("rev-parse", "origin/dev")
-        record.record(2612010001, sha, self.r.dir, now="2612010001")
+        record.record(2612010001, sha, self.r.dir)
         self.r.git("fetch", "-q", "--tags", "origin")
         self.assertEqual(self.r.git("rev-parse", "tf/2612010001"), sha)
         self.assertEqual(self.r.git("rev-parse", "origin/dev~1"), before, "one commit on top, no force")
@@ -286,7 +314,7 @@ class RulesTests(unittest.TestCase):
         self.assertEqual(self.r.git("rev-parse", "origin/dev"), after)
 
     def test_the_records_own_commit_ships_nothing(self):
-        record.record(2612010001, self.r.base, self.r.dir, now="2612010001")
+        record.record(2612010001, self.r.base, self.r.dir)
         self.r.git("fetch", "-q", "--tags", "origin")
         self.assertEqual(self.plan(self.r.git("rev-parse", "origin/dev"))["action"], "skip")
 

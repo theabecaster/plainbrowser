@@ -18,8 +18,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from datetime import datetime
-from zoneinfo import ZoneInfo
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if __name__ == "__main__":
@@ -36,7 +34,7 @@ def allowed(build):
     return {f"{RELEASES}/{build}.md", f"{RELEASES}/next.md", f"{BOT}/help-{build}.json", f"{BOT}/help-dev.json"}
 
 
-def note(version, lines, cut=None):
+def note(version, lines, cut=None):  # cut: the build's own number, so a late record keeps its place
     head = f"---\nversion: {version}\n" + (f"cut: {cut}\n" if cut else "") + "---\n"
     return head + "".join(f"- {k} {a}: {t}\n" for k, a, t in lines)
 
@@ -63,7 +61,7 @@ def tag(build, sha, cwd):
     git("push", "-q", "origin", f"{sha}:refs/tags/{name}", cwd=cwd)
 
 
-def commit_on_dev(build, sha, cwd, now):
+def commit_on_dev(build, sha, cwd):
     """One try: True when pushed or already there, False when dev moved meanwhile."""
     git("fetch", "-q", "origin", "+refs/heads/dev:refs/remotes/origin/dev", cwd=cwd)
     if f"{build}.md" in rules.tree_notes("origin/dev", cwd):
@@ -75,7 +73,7 @@ def commit_on_dev(build, sha, cwd, now):
     try:
         git("worktree", "add", "-q", "--detach", built, sha, cwd=cwd)
         git("worktree", "add", "-q", "--detach", dev, "origin/dev", cwd=cwd)
-        own = note(version, lines, now)
+        own = note(version, lines, build)
         # The bot's copy for this build: the articles of the build's own commit, with every note so far.
         for name in rules.tree_notes("origin/dev", cwd):
             shutil.copyfile(os.path.join(dev, RELEASES, name), os.path.join(built, RELEASES, name))
@@ -108,12 +106,11 @@ def commit_on_dev(build, sha, cwd, now):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-def record(build, sha, cwd, now=None, tries=6):
-    now = now or datetime.now(ZoneInfo("America/New_York")).strftime("%y%m%d%H%M")
+def record(build, sha, cwd, tries=6):
     try:
         tag(build, sha, cwd)
         for _ in range(tries):
-            if commit_on_dev(build, sha, cwd, now):
+            if commit_on_dev(build, sha, cwd):
                 return
         raise Stop(f"dev moved {tries} times in a row")
     except Stop as e:

@@ -46,6 +46,9 @@ check "a failure is put there, and ends with 1" '[[ $rc == 1 ]] && posted failur
 check "and its reason stays on this Mac" '! grep -q somebody $T/calls && grep -q somebody $T/out'
 phone 'print -r -- "$2 away no phone" > $1/verdict; exit 3'
 check "a phone away stays open, never a pass" '[[ $rc == 3 ]] && posted pending && ! posted success'
+check "each build has its own status" 'grep -q "context=phone-check/2612010001 " $T/calls'
+phone 'exit 7'
+check "a check that dies without a word stays open too" '[[ $rc == 3 ]] && posted pending'
 check "no worktree is left" '[[ $(git worktree list | wc -l) -eq 1 ]]'
 zsh scripts/tf.sh status > $T/out 2>&1; rc=$?
 check "status is green after a good run" '[[ $rc == 0 ]] && grep -q "build 2612010001 phone check: none" $T/out'

@@ -211,7 +211,7 @@ does not exist.
 ## The phone check
 
 **A build from GitHub** has no phone beside it, so its check comes after: the pipeline puts the pending
-status `phone-check` on the commit and says on its page that the build went out unchecked.
+status `phone-check/<build>` on the commit and says on its page that the build went out unchecked.
 `scripts/tf.sh phone` runs the check for the newest build on the test iPhone and puts the result on the
 commit; `scripts/tf.sh status` lists what is still open. It never blocks, and never passes in silence.
 A failure means a hotfix, and the lead expires the build in App Store Connect.

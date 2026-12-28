@@ -56,6 +56,18 @@ export class Apple {
     throw e;
   }
 
+  // Every page of a list.
+  async all(path) {
+    const data = [];
+    for (let i = 0; path; i++) {
+      if (i === 50) throw new Stop(`${path.split('?')[0]}: too many pages`);
+      const d = await this.ask('GET', path);
+      data.push(...d.data);
+      path = d.links?.next ? d.links.next.replace(/^https:\/\/api\.appstoreconnect\.apple\.com/, '') : '';
+    }
+    return data;
+  }
+
   async app() {
     const d = await this.ask('GET', `/v1/apps?${q({ 'filter[bundleId]': BUNDLE_ID, 'fields[apps]': 'bundleId' })}`);
     const app = d.data.find(a => a.attributes.bundleId === BUNDLE_ID);
@@ -73,21 +85,29 @@ export class Apple {
   // Every build number Apple has, those still being uploaded or processed included.
   async numbers(app) {
     const [builds, uploads] = [
-      await this.ask('GET', `/v1/builds?${q({ 'filter[app]': app, sort: '-uploadedDate', 'fields[builds]': 'version', limit: 200 })}`),
-      await this.ask('GET', `/v1/apps/${app}/buildUploads?${q({ 'fields[buildUploads]': 'cfBundleVersion', limit: 200 })}`),
+      await this.all(`/v1/builds?${q({ 'filter[app]': app, sort: '-uploadedDate', 'fields[builds]': 'version', limit: 200 })}`),
+      await this.all(`/v1/apps/${app}/buildUploads?${q({ 'fields[buildUploads]': 'cfBundleVersion', limit: 200 })}`),
     ];
-    return [...builds.data.map(b => b.attributes.version), ...uploads.data.map(b => b.attributes.cfBundleVersion)]
+    return [...builds.map(b => b.attributes.version), ...uploads.map(b => b.attributes.cfBundleVersion)]
       .filter(v => /^\d+$/.test(v ?? '')).map(Number);
   }
 
   async versions(app) {
-    const d = await this.ask('GET', `/v1/apps/${app}/appStoreVersions?${q({ 'filter[platform]': 'IOS', 'fields[appStoreVersions]': 'versionString,appVersionState', limit: 50 })}`);
-    return d.data.map(v => ({ id: v.id, version: v.attributes.versionString, state: v.attributes.appVersionState }));
+    const d = await this.all(`/v1/apps/${app}/appStoreVersions?${q({ 'filter[platform]': 'IOS', 'fields[appStoreVersions]': 'versionString,appVersionState', limit: 50 })}`);
+    return d.map(v => ({ id: v.id, version: v.attributes.versionString, state: v.attributes.appVersionState }));
   }
 
   async build(app, number) {
     const d = await this.ask('GET', `/v1/builds?${q({ 'filter[app]': app, 'filter[version]': number, 'fields[builds]': 'processingState', limit: 1 })}`);
     return d.data[0] && { id: d.data[0].id, state: d.data[0].attributes.processingState };
+  }
+
+  // A newer build of the same version that Apple has finished with: it can take this one's place.
+  async newerThan(app, id, number) {
+    const version = (await this.ask('GET', `/v1/builds/${id}/preReleaseVersion?${q({ 'fields[preReleaseVersions]': 'version' })}`)).data?.attributes?.version;
+    const d = await this.ask('GET', `/v1/builds?${q({ 'filter[app]': app, 'filter[preReleaseVersion.version]': version, 'filter[processingState]': 'VALID',
+      'filter[expired]': false, sort: '-uploadedDate', 'fields[builds]': 'version', limit: 20 })}`);
+    return d.data.map(b => Number(b.attributes.version)).find(n => n > number);
   }
 
   async processed(app, number, minutes = 45) {
@@ -156,13 +176,12 @@ function openVersion(versions, version) {
   return v;
 }
 
-export async function free(apple, number, store) {
+export async function free(apple, number) {
   const taken = await apple.numbers(await apple.app());
   if (taken.includes(number)) throw new Stop(`build number ${number} was taken while this build was made. Nothing was uploaded: re-run`);
   const top = Math.max(...taken, 0);
   if (top < number) return;
-  if (!store) throw new Stop(`build ${top} was uploaded while ${number} was made, so ${number} would not be the newest. Nothing was uploaded: re-run`);
-  apple.say(`note: build ${top} went up meanwhile; ${number} still goes on its App Store version`);
+  throw new Stop(`build ${top} was uploaded while ${number} was made, so ${number} would not be the newest. Nothing was uploaded: re-run`);
 }
 
 export async function attach(apple, number, version) {
@@ -215,8 +234,9 @@ export async function testers(apple, number, notes, reviewMinutes = 60) {
       } catch (e) {
         // Apple reviews one build of a version at a time.
         if (!/already in beta review|another build/i.test(e.message)) throw e;
-        if (Math.max(...await apple.numbers(app)) > number) {
-          apple.say(`a newer build than ${number} exists and takes its place in review`);
+        const newer = await apple.newerThan(app, id, number);
+        if (newer) {
+          apple.say(`::warning::Build ${number} stays with the internal testers: build ${newer} of the same version is newer and goes to the public group by its own run`);
           return 'newer';
         }
       }
@@ -254,7 +274,7 @@ async function main([what, number]) {
     fs.appendFileSync(process.env.GITHUB_ENV, `BUILD=${got.build}\nTEAM=${got.team}\n`);
     fs.appendFileSync(process.env.GITHUB_OUTPUT, `build=${got.build}\n`);
     console.log(`the next build is ${version} (${got.build})`);
-  } else if (what === 'free') await free(apple, Number(number), store);
+  } else if (what === 'free') await free(apple, Number(number));
   else if (what === 'attach') await attach(apple, Number(number), version);
   else if (what === 'testers') await testers(apple, Number(number), WHATS_NEW);
   else throw new Stop('usage: tf-apple.mjs prepare | free <build> | attach <build> | testers <build>');

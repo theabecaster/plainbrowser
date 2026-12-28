@@ -207,7 +207,7 @@ The queue's `actions` host runs a job on a GitHub-hosted Mac (what for: `docs/te
   It refuses a commit with `scripts/local.env` or the signing config, and a change or a command that
   names this Mac, a test machine or a phone.
 - **`main` stays as it is.** GitHub starts a workflow by hand only when `main` has a file of that name
-  with `workflow_dispatch`, but it runs the file of the branch, its inputs too. So keep the name
+  with `workflow_dispatch` (or, by its docs, when the workflow has run once), but it runs the file of the branch, its inputs too. So keep the name
   `ci.yml`.
 - **API calls.** One status call every 20 s until a Mac starts, then every 30 s, every minute after 10
   minutes. Under 1,000 calls left in the hour, no job starts.
@@ -574,12 +574,12 @@ Ship when the tests pass: the perf A/B runs alongside and never holds a build. A
 - **After:** `scripts/tf.sh status`, `scripts/tf.sh phone` (`docs/testing.md`, "The phone check"), and pull `dev`, which has the record's commit.
 - **Pushes close together.** One run at a time; a run is never stopped half way. GitHub keeps one run waiting, the newest, and its build holds everything since the last one.
 - **Nothing to ship.** A push that changed only docs, `server/`, `tools/`, `scripts/`, tests or workflows since the last build makes none: testers would get the same app, and Apple would review it again. Every other path ships, a new folder too. What a tool or script writes for the app (`tools/autoconsent`, `tools/blocklists`, the soundtrack, the strings) is committed under `Packages/` and ships from there; `project.yml` has no script phases. Files under those folders that do change a build ship: `docs/help/*.md` and its phrases, `scripts/help-build.sh`, `help_build.py`, `tf-ship.sh` and the workflow itself.
-- **Again, by hand.** "Re-run all jobs" on a run ships its commit again under a new number; `gh workflow run testflight.yml --ref dev` ships `dev`'s head. Both skip only the "nothing to ship" test. Mind that re-running an old run gives testers an older app.
+- **Again, by hand.** "Re-run all jobs" on a run ships its commit again under a new number; `gh workflow run testflight.yml --ref dev` ships `dev`'s head. Both skip only the "nothing to ship" test. A run whose commit is older than a build testers have stops: they would go back.
 - **The number** is the time in New York (yyMMddHHmm), or one more than the highest number Apple has, uploads in flight included. It is looked at again right before the upload; when a higher one went up meanwhile, the run stops and asks for a re-run.
 - **A closed version.** Apple takes no build of a version that is approved or out, or of a lower one. The run asks Apple first and stops before the archive, naming both versions. So `main` into `dev` and the higher `MARKETING_VERSION` go in one push.
 - **Production only** (owner, 2026-12-28: "testflight and prod builds always hit prod never dev"). The archived app and its three extensions are opened and checked before signing, and the signed ones again before the upload: production's bundle ids (they pick the server, `FixedChoices.MessagesServer`), a Release build, `PlainMessagesAPI`, domains, groups, push and entitlements. The dev address itself is in every correct build, because one list holds both, so looking for the text would prove nothing.
 - **Notes.** What to Test is this build's lines of `next.md`, as plain sentences. Without a line the build still goes, the run warns, and testers read that nothing is new.
-- **Waiting for Apple.** An hour at most for Beta App Review (a known version passes in minutes). Then the run is red and says how to go on; internal testers have the build already.
+- **Waiting for Apple.** An hour at most for Beta App Review (a known version passes in minutes). When a newer build of the same version is ready while an older one still waits for its turn, the older one stays with the internal testers and its run says so. Then the run is red and says how to go on; internal testers have the build already.
 
 **The server first.** A build must not reach testers before the server it needs. A run stops ("Held") when, since the commit production runs (Railway's last successful deployment on GitHub), both the server's code and app code that talks to it changed. That is `Messages` (Site Comments, notices, reports, accounts, push), `MessagesCore`, `Nearby`, the share and notification extensions, the wire fixtures, and any other app file that names the server or a `/v1/` route. Promote `server-prod` (`docs/messages-prod-deploy.md`, section 9), wait for the deploy, and re-run. When the app works with today's server, a commit with the trailer `Server: not needed` clears everything up to itself.
 What it cannot see:
@@ -601,7 +601,7 @@ Started by hand on the release branch, after the branch is pushed:
 gh workflow run testflight.yml --ref release/<version>
 ```
 
-The same jobs, and also: the branch's name must be the version in `project.yml`, the run must be of the branch's pushed head, and App Store Connect must have that version open for edits. The owner gets a notification, opens the run, presses **Review deployments**, ticks `app-store` and presses **Approve and deploy**: once a build, because one job alone names that environment. Then the build goes on the App Store version, in place of the one there, and to the testers. No code here submits to App Review or releases; the owner does both in App Store Connect. GitHub offers `gh workflow run` for a branch once the workflow has run once; `main` need not have it. If something after the upload fails, `scripts/testflight.sh <notes-file> --skip-upload --build <n> --app-store` finishes it.
+The same jobs, and also: the branch's name must be the version in `project.yml`, the run must be of the branch's pushed head, and App Store Connect must have that version open for edits. The owner gets a notification, opens the run, presses **Review deployments**, ticks `app-store` and presses **Approve and deploy**: once a build, because one job alone names that environment. Then the build goes on the App Store version, in place of the one there, and to the testers. No code here submits to App Review or releases; the owner does both in App Store Connect. GitHub's docs say a workflow that has run once can be started on any branch, also when `main` lacks the file; that is not proved here yet, and if GitHub refuses, the file has to be on `main` first. If something after the upload fails, do not re-run the job (it would build again, harmless but slow): `scripts/testflight.sh <notes-file> --skip-upload --build <n> --app-store` finishes it.
 
 ### The key, and who can reach it
 
@@ -628,7 +628,7 @@ A check that can be required has to run on pull requests, and none does today (`
 
 ### On a Mac: the fallback
 
-`scripts/testflight.sh` works as before, for when GitHub or the pipeline is down. While the pipeline is on it refuses a cut of `dev`, so one commit never goes out twice: `gh workflow disable testflight.yml` first, `gh workflow enable testflight.yml` after. It also refuses an app that a build already has. A store build from `release/<version>` needs neither.
+`scripts/testflight.sh` works as before, for when GitHub or the pipeline is down. While the pipeline is on it refuses a cut of `dev`, so one commit does not go out twice: `gh workflow disable testflight.yml` first, `gh workflow enable testflight.yml` after. It also refuses the app of the newest build, unless `--build N` asks for it. When GitHub does not answer it says so and goes on, because that is what it is for; look at App Store Connect first then. A store build from `release/<version>` needs neither.
 
 `scripts/testflight.sh <notes-file> [--build N] [--skip-upload] [--cloud | --auto] [--app-store] [--dry-run]` ships the current checkout:
 

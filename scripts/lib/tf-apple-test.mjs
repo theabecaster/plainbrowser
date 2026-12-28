@@ -25,8 +25,12 @@ function fake(over = {}) {
     if (method === 'GET') {
       if (p === '/v1/apps') return ok([{ id: 'app', attributes: { bundleId: BUNDLE_ID } }]);
       if (p === '/v1/bundleIds') return ok([{ attributes: { identifier: `${BUNDLE_ID}.share`, seedId: 'WRONGWRONG' } }, { attributes: { identifier: BUNDLE_ID, seedId: 'ABCDE12345' } }]);
+      if (p.endsWith('/buildUploads') && has.secondPage && !path.includes('cursor')) {
+        return { status: 200, text: JSON.stringify({ data: [], links: { next: `https://api.appstoreconnect.apple.com${p}?cursor=2` } }) };
+      }
       if (p.endsWith('/buildUploads')) return ok(has.uploads.map(v => ({ attributes: { cfBundleVersion: v } })));
       if (p.endsWith('/appStoreVersions')) return ok(has.versions.map(([v, s]) => ({ id: `v${v}`, attributes: { versionString: v, appVersionState: s } })));
+      if (path.includes('filter%5BprocessingState%5D')) return ok((has.valid ?? []).map(v => ({ attributes: { version: v } })));
       if (p === '/v1/builds' && path.includes('processingState')) return ok([{ id: 'b', attributes: { processingState: next(has.states) } }]);
       if (p === '/v1/builds') return ok(has.builds.map(v => ({ attributes: { version: v } })));
       if (p.endsWith('/preReleaseVersion')) return ok({ attributes: { version: has.buildVersion } });
@@ -62,6 +66,10 @@ test('uploads in flight count', async () => {
   const f = fake({ uploads: ['2612281145'] });
   assert.deepEqual(await prepare(f.apple, { version: '1.1.0' }), { build: 2612281146, team: 'ABCDE12345' });
   assert.deepEqual(changes(f), []);
+});
+
+test('a number on a later page counts', async () => {
+  assert.equal((await prepare(fake({ secondPage: true, uploads: ['2612281145'] }).apple, { version: '1.1.0' })).build, 2612281146);
 });
 
 test('versions compare as numbers', () => {
@@ -101,10 +109,9 @@ test('a read is tried again, a change never', async () => {
 });
 
 test('the number is checked again right before the upload', async () => {
-  await assert.rejects(free(fake({ uploads: [String(CLOCK)] }).apple, CLOCK, false), /was taken/);
-  await assert.rejects(free(fake({ uploads: ['2612281140'] }).apple, CLOCK, false), /would not be the newest/);
-  await free(fake({ uploads: ['2612281140'] }).apple, CLOCK, true);
-  await free(fake().apple, CLOCK, false);
+  await assert.rejects(free(fake({ uploads: [String(CLOCK)] }).apple, CLOCK), /was taken/);
+  await assert.rejects(free(fake({ uploads: ['2612281140'] }).apple, CLOCK), /would not be the newest/);
+  await free(fake().apple, CLOCK);
 });
 
 test('testers: notes, review, then the public group', async () => {
@@ -126,7 +133,9 @@ test('testers: waits behind an earlier build, and gives way to a newer one', asy
   const busy = 'Another build is already in beta review.';
   const f = fake({ submit: [busy, busy], reviews: ['', '', '', 'APPROVED'] });
   assert.equal(await testers(f.apple, CLOCK, 'A line.'), 'done');
-  assert.equal(await testers(fake({ submit: [busy], uploads: ['2612281140'], reviews: [''] }).apple, CLOCK, 'A line.'), 'newer');
+  assert.equal(await testers(fake({ submit: [busy], valid: ['2612281140'], reviews: [''] }).apple, CLOCK, 'A line.'), 'newer');
+  // One that is only being uploaded may still fail: it takes nobody's place.
+  assert.equal(await testers(fake({ submit: [busy], uploads: ['2612281140'], reviews: ['', '', 'APPROVED'] }).apple, CLOCK, 'A line.'), 'done');
 });
 
 test('testers: the wait ends, red, and says how to go on', async () => {

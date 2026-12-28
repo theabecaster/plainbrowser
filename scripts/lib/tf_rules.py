@@ -8,6 +8,8 @@ tool (scripts/tf.sh) all ask here, so they always agree:
     tf_rules.py server [rev]    may a build of rev go out before the server is promoted?
                                 exit 0 yes, 3 no (with the files)
     tf_rules.py same [rev]      the newest build with the same app in it, or nothing
+    tf_rules.py last [rev]      the last build in rev's own history when its app is the same: the
+                                pipeline's "nothing to ship"
     tf_rules.py environment testflight|app-store
                                 exit 0 when GitHub has it, limited as it must be
     tf_rules.py local-cut [--store]
@@ -98,12 +100,19 @@ def last_shipped(rev, cwd=None):
     return tags[-1] if tags else None
 
 
-def same_app(rev, cwd=None, look=40):
-    """The newest build holding the same app as rev, wherever its commit is, or None."""
-    for n in reversed(tf_tags(cwd)[-look:]):
+def same_app(rev, cwd=None):
+    """The newest build, of rev's history or of all, when it holds the same app as rev; else None. An
+    older one does not count: going back to it is a change for testers."""
+    for n in {last_shipped(rev, cwd), *tf_tags(cwd)[-1:]} - {None}:
         if not any(ships(p) for p in changed(f"tf/{n}", rev, cwd)):
             return n
     return None
+
+
+def newer_shipped(sha, cwd=None):
+    """A build made of newer code that has sha in its history, with another app, or None."""
+    tags = [int(t[3:]) for t in git("tag", "-l", "tf/*", "--contains", sha, cwd=cwd).split() if re.fullmatch(r"tf/[1-9]\d{9}", t)]
+    return next((n for n in sorted(tags, reverse=True) if any(ships(p) for p in changed(f"tf/{n}", sha, cwd))), None)
 
 
 def names_server(rev, path, cwd=None):
@@ -250,11 +259,12 @@ def for_testers(lines):
             said += "."
         if said in out:
             continue
-        if size + len(said) + 1 > TESTERS_MAX - 40:
+        long = len(said.encode("utf-16-le")) // 2 + 1  # as Apple and JavaScript count
+        if size + long > TESTERS_MAX - 40:
             out.append("And more small changes.")
             break
         out.append(said)
-        size += len(said) + 1
+        size += long
     return "\n".join(out) or NO_LINES
 
 
@@ -287,6 +297,11 @@ def plan(ref, sha, asked, repo, cwd=None, get=api, dev="origin/dev", head=None):
             raise Stop(f"{ref[11:]} holds version {version}: the branch and MARKETING_VERSION must match")
         if head != sha:
             raise Stop(f"this run is of {sha[:9]}, and {ref[11:]} is at {str(head)[:9]}: start a new run")
+    else:
+        newer = newer_shipped(sha, cwd)
+        if newer:
+            raise Stop(f"build {newer} already has newer code than {sha[:9]}: testers would go back. Run dev's head instead "
+                       "(gh workflow run testflight.yml --ref dev)")
     last = last_shipped(sha, cwd)
     if last and not asked and not any(ships(p) for p in changed(f"tf/{last}", sha, cwd)):
         return {**out, "action": "skip", "reason": f"Nothing to ship: the app is the same as in build {last}. Only docs, "
@@ -412,6 +427,10 @@ def main(argv):
         elif argv[:1] == ["same"]:
             n = same_app(argv[1] if len(argv) > 1 else "HEAD")
             if n:
+                print(n)
+        elif argv[:1] == ["last"]:
+            n = last_shipped(argv[1] if argv[1:] else "HEAD")
+            if n and not any(ships(p) for p in changed(f"tf/{n}", argv[1] if argv[1:] else "HEAD")):
                 print(n)
         elif argv[:1] == ["environment"] and argv[1:2] and argv[1] in ENVIRONMENTS:
             state = environment_state(os.environ.get("GITHUB_REPOSITORY", "{owner}/{repo}"), argv[1])

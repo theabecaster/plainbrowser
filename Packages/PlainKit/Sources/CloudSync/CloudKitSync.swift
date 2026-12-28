@@ -33,8 +33,7 @@ public final class CloudKitSync: Sendable {
         return identifier
     }
 
-    /// What iCloud sync sets on the database the moment it opens; the rest of its set-up comes after
-    /// the first frame (`AppServices.startUpkeep`).
+    /// What iCloud sync sets on the database as part of its opening (`AppServices.openDatabase`).
     public static func holdCachedDevices(in main: AppDatabase) {
         main.holdOtherDevices()
         let cachedInstallID = CachedInstallID()

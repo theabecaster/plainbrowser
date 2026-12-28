@@ -21812,11 +21812,11 @@ frame now waits for it or is gone:
   was made. It is asked at the same moment, on another thread; Messages still starts at once when a card
   is up or appears. Isolated test runs skip the question, so `launchMs` never saw it: only a start by the
   system did (docs/perf-log.md, 2026-12-28).
-- **The upkeep's set-up comes after the first frame, and the share folder is looked up off the main
-  thread.** Between handing the first frame over and hearing that it is on screen, iOS's own keyboard
-  set-up (about 25 ms) gets in first whenever the main thread is busy too long. Plain's part of that time
-  (iCloud's, the widgets' and the shared saves' set-up, 3 ms) waits for the frame. What iCloud sync asks of the
-  database at once (`CloudKitSync.holdCachedDevices`) is part of its opening.
+- **The share folder is looked up off the main thread**, by the first import: every start waited 2 ms for it.
+- **The upkeep's set-up stays where it was** (iCloud's, the widgets', the shared saves', 3 ms, right after the
+  first frame is handed over). Moved behind that frame it did not bring the frame forward. The display's
+  callback and iOS's keyboard set-up (25 ms) arrive about a millisecond apart then; which comes first is
+  iOS's, and with less of Plain's work there the keyboard came first more often (docs/perf-log.md, 2026-12-28).
 - **Becoming active lays nothing out at a start.** The layout check of a return, frameless mode's look
   at the page and the spare search rows come right after the first frame. The copied link is asked for
   there only, not twice; its answer always came later than the question.

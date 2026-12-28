@@ -248,6 +248,7 @@ Packages/PlainKit/Sources/ShellUI/BrowserViewController+Gestures.swift	pinch to 
 Packages/PlainKit/Sources/ShellUI/BrowserViewController+HelpPlaces.swift	arriveInGallery #1	diagnostic detail for logs and tests, never shown
 Packages/PlainKit/Sources/ShellUI/BrowserViewController+HelpPlaces.swift	arriveInGallery #2	diagnostic detail for logs and tests, never shown
 Packages/PlainKit/Sources/ShellUI/BrowserViewController+HelpPlaces.swift	arriveInGallery #3	diagnostic detail for logs and tests, never shown
+Packages/PlainKit/Sources/ShellUI/BrowserViewController+HelpPlaces.swift	arriveInGallery #4	diagnostic detail for logs and tests, never shown
 Packages/PlainKit/Sources/ShellUI/BrowserViewController+HelpPlaces.swift	at the page: \(…) (\(…))	diagnostic detail for logs and tests, never shown
 Packages/PlainKit/Sources/ShellUI/BrowserViewController+HelpPlaces.swift	at the tap: \(…)	diagnostic detail for logs and tests, never shown
 Packages/PlainKit/Sources/ShellUI/BrowserViewController+HelpPlaces.swift	clearSheetsForPlace #1	diagnostic detail for logs and tests, never shown

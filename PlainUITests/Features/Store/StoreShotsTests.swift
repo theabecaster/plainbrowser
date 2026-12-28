@@ -135,7 +135,7 @@ final class StoreShotsTests: XCTestCase {
     /// of an empty screen.
     func testStore9Friends() throws {
         try XCTSkipIf(ProcessInfo.processInfo.environment["PLAIN_STORE_SIZE"] == "ipad", "a phone's and the Duo's shot")
-        let app = launch(["-PlainPassport", "add-live"])
+        _ = launch(["-PlainPassport", "add-live"])
         pause(5)
         attachEveryScreen("store-9-friends")
     }

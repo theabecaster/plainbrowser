@@ -2,7 +2,9 @@ import XCTest
 
 /// Unfolding the Duo with the address field open: the typed text stays in the middle of the field. It
 /// stood 11 pt low until the app was closed (owner's screen, 2026-12-27; docs/decisions.md, "The
-/// address field keeps one height"). `AddressFieldHeightTests` has the same without a fold.
+/// address field keeps one height"). A fold does not bring the
+/// fault every time (its two changes must come in one layout pass), so `AddressFieldHeightTests` is the
+/// one that always sees it; this one looks at the real thing.
 ///
 /// The Duo turns and folds only with Device Hub: with `TEST_RUNNER_PLAIN_DUO_STEPS=1` the test
 /// prints `DUOSTEP <n> <steps>` (R: Rotate Right, O: Open, C: Closed) and waits while the job
@@ -53,12 +55,17 @@ final class AddressFieldFoldTests: XCTestCase {
 
     /// How far the middle of what is drawn at the field's start lies from the field's middle, in points.
     private func inkOffset(_ app: XCUIApplication, _ field: XCUIElement) -> CGFloat? {
-        let window = app.windows.firstMatch
-        guard let image = window.screenshot().image.cgImage, window.frame.width > 0 else { return nil }
-        let scale = CGFloat(image.width) / window.frame.width
+        let window = app.windows.firstMatch.frame
+        // One of the Duo's two screens is off. Its pictures carry their turn: drawn again, they stand upright.
+        let lit = XCUIScreen.screens.map { $0.screenshot().image }.filter { $0.size.width > 0 }.first {
+            abs($0.size.width - window.width) < 2 && abs($0.size.height - window.height) < 2
+        }
+        guard let lit else { return nil }
+        guard let image = UIGraphicsImageRenderer(size: lit.size).image(actions: { _ in lit.draw(at: .zero) }).cgImage else { return nil }
+        let scale = CGFloat(image.width) / window.width
         // Inside the glass's border, whatever the field's own height.
         let place = CGRect(x: field.frame.minX + 4, y: field.frame.midY - 19, width: 40, height: 38)
-            .offsetBy(dx: -window.frame.minX, dy: -window.frame.minY)
+            .offsetBy(dx: -window.minX, dy: -window.minY)
         guard let cut = image.cropping(to: place.applying(CGAffineTransform(scaleX: scale, y: scale)).integral) else { return nil }
         let bytes = SideCapsuleColorTests.pixels(of: cut)
         let light = stride(from: 0, to: bytes.count, by: 4).map { Int(bytes[$0]) + Int(bytes[$0 + 1]) + Int(bytes[$0 + 2]) }

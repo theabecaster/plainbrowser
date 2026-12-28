@@ -65,8 +65,18 @@ final class AddressFieldFoldTests: XCTestCase {
         let scale = CGFloat(image.width) / window.width
         // Inside the glass's border, whatever the field's own height.
         let place = CGRect(x: field.frame.minX + 4, y: field.frame.midY - 19, width: 40, height: 38)
-            .offsetBy(dx: -window.minX, dy: -window.minY)
-        guard let cut = image.cropping(to: place.applying(CGAffineTransform(scaleX: scale, y: scale)).integral) else { return nil }
+            .offsetBy(dx: -window.minX, dy: -window.minY).applying(CGAffineTransform(scaleX: scale, y: scale)).integral
+        if let off = inkOffset(in: image, at: place) { return off / scale }
+        // The inner screen held upright by Device Hub gives its picture upside down, with no turn marked.
+        let turned = CGRect(
+            x: CGFloat(image.width) - place.maxX, y: CGFloat(image.height) - place.maxY, width: place.width, height: place.height
+        )
+        return inkOffset(in: image, at: turned).map { -$0 / scale }
+    }
+
+    /// The same in the picture's pixels; nil where only paper is.
+    private func inkOffset(in image: CGImage, at place: CGRect) -> CGFloat? {
+        guard let cut = image.cropping(to: place) else { return nil }
         let bytes = SideCapsuleColorTests.pixels(of: cut)
         let light = stride(from: 0, to: bytes.count, by: 4).map { Int(bytes[$0]) + Int(bytes[$0 + 1]) + Int(bytes[$0 + 2]) }
         guard !light.isEmpty else { return nil }
@@ -75,6 +85,6 @@ final class AddressFieldFoldTests: XCTestCase {
             light[(row * cut.width)..<((row + 1) * cut.width)].contains { abs($0 - ground) > 300 }
         }
         guard let top = rows.first, let bottom = rows.last else { return nil }
-        return (CGFloat(top + bottom + 1) - CGFloat(cut.height)) / 2 / scale
+        return (CGFloat(top + bottom + 1) - CGFloat(cut.height)) / 2
     }
 }

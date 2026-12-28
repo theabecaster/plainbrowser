@@ -89,11 +89,10 @@ struct AddressFieldHeightTests {
             window.layoutIfNeeded()
         }
         let field = pill.textField
-        field.text = text
         place(open: false)
         #expect(pill.beginEditing())
-        // The caret at the end, not a selection: a long address then stands scrolled sideways.
-        field.selectedTextRange = field.textRange(from: field.endOfDocument, to: field.endOfDocument)
+        // Typed, not set: a long address then stands scrolled sideways, the caret at its end.
+        if !text.isEmpty { field.insertText(text) }
         window.layoutIfNeeded()
         #expect(field.safeAreaInsets.top == 0, "closed: clear of the safe area")
         try await Self.expectCentred(pill, "closed")
@@ -112,8 +111,9 @@ struct AddressFieldHeightTests {
         field.insertText("x")
         try await Self.expectCentred(pill, "typed on")
         field.resignFirstResponder()
+        field.text = ""
         #expect(pill.beginEditing())
-        field.selectedTextRange = field.textRange(from: field.endOfDocument, to: field.endOfDocument)
+        field.insertText("dnj")
         window.layoutIfNeeded()
         try await Self.expectCentred(pill, "opened again")
     }

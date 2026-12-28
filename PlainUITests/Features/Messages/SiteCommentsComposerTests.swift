@@ -83,9 +83,118 @@ final class SiteCommentsComposerTests: XCTestCase {
         XCTAssertTrue(posted.waitFor(timeout: 10), "the comment is in the thread")
     }
 
+    // MARK: The field after a Delete
+
+    private static let own = "The new page is so easy to read."
+    private static let next = "Welcome! What do you think of it?"
+
+    /// One's own comment, alone in the thread, deleted from its ••• button; the read after it
+    /// brings two others'. The field takes the next comment.
+    func testTheFieldAfterADeleteFromTheButton() {
+        let app = launchThread("own-alone")
+        delete(in: app, byHold: false, leaving: 2)
+        postNext(in: app)
+    }
+
+    /// The same from a hold on the comment, with the keyboard up before.
+    func testTheFieldAfterADeleteFromAHoldWithTheKeyboardUp() {
+        let app = launchThread("own-alone")
+        app.textViews["siteComments.field"].firstMatch.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitFor(timeout: 10))
+        delete(in: app, byHold: true, leaving: 2)
+        postNext(in: app)
+        // The field may have kept the caret above; a post takes it away, so this one needs a tap.
+        post("And one more.", in: app)
+    }
+
+    /// The same, with Plain left and opened again before and after the Delete.
+    func testTheFieldAfterADeleteBetweenTwoTripsToAnotherApp() {
+        let app = launchThread("own-alone")
+        leaveAppAndReturn(app)
+        delete(in: app, byHold: true, leaving: 2)
+        leaveAppAndReturn(app)
+        postNext(in: app)
+    }
+
+    /// Refused after a moment: the comment comes back, and the field still takes words.
+    func testTheFieldAfterARefusedDelete() {
+        let app = launchThread("delete-refused")
+        delete(in: app, byHold: false, leaving: 1)
+        XCTAssertTrue(comment(Self.own, in: app).waitFor(timeout: 10), "the refused comment comes back")
+        postNext(in: app)
+    }
+
+    /// Post, delete and post again in a thread with no comments.
+    func testPostDeleteAndPostAgain() {
+        let app = launchThread("empty")
+        for byHold in [false, true] {
+            post(Self.own, in: app)
+            delete(in: app, byHold: byHold, leaving: 0)
+        }
+        postNext(in: app)
+    }
+
+    /// Opens the scripted thread and waits for its field.
+    private func launchThread(_ state: String) -> XCUIApplication {
+        let app = open(state)
+        XCTAssertTrue(app.textViews["siteComments.field"].firstMatch.waitForStableFrame(timeout: 30), "\(state): the thread opens")
+        return app
+    }
+
+    private func comment(_ words: String, in app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: "siteComment")
+            .containing(NSPredicate(format: "label CONTAINS %@", words)).firstMatch
+    }
+
+    /// Deletes one's own comment and waits until `left` comments are in the thread.
+    private func delete(in app: XCUIApplication, byHold: Bool, leaving left: Int, file: StaticString = #filePath, line: UInt = #line) {
+        let row = comment(Self.own, in: app)
+        XCTAssertTrue(row.waitForStableFrame(timeout: 10), "one's own comment", file: file, line: line)
+        if byHold {
+            row.press(forDuration: 1)
+        } else {
+            row.buttons["siteComment.more"].firstMatch.tap()
+        }
+        let delete = app.buttons[L("Delete")].firstMatch
+        XCTAssertTrue(delete.waitForStableFrame(timeout: 10), "its menu", file: file, line: line)
+        delete.tap()
+        XCTAssertTrue(delete.waitForAbsence(timeout: 10), "the menu closes", file: file, line: line)
+        // The server's answer and the read after it have landed: the thread is as it stays.
+        let rows = app.buttons.matching(identifier: "siteComment.more")
+        XCTAssertTrue(
+            waitUntil(timeout: 10) { rows.count == left && (left == 1 || !row.exists) }, "\(rows.count) comments, not \(left)", file: file, line: line
+        )
+    }
+
+    private func postNext(in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        post(Self.next, in: app, file: file, line: line)
+    }
+
+    /// Taps where "Add a comment" is drawn (a finger's way: the text view may be elsewhere), types
+    /// and posts.
+    private func post(_ words: String, in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        let sheet = app.descendants(matching: .any)["siteCommentsSheet"].firstMatch
+        let field = app.textViews.matching(NSPredicate(format: "label == %@", L("Add a comment"))).firstMatch
+        XCTAssertTrue(field.waitForStableFrame(timeout: 10), "the field", file: file, line: line)
+        if !field.hasKeyboardFocus { tap(CGPoint(x: sheet.frame.midX, y: sheet.frame.maxY - 60), in: app) }
+        XCTAssertTrue(waitUntil(timeout: 5) { field.hasKeyboardFocus }, "a tap on the field gives it no caret; it is at \(field.frame)", file: file, line: line)
+        field.typeText(words)
+        app.buttons["siteComments.post"].firstMatch.tap()
+        XCTAssertTrue(comment(words, in: app).waitFor(timeout: 10), "posted", file: file, line: line)
+        // The answer: a comment on its way has no menu.
+        XCTAssertTrue(comment(words, in: app).buttons["siteComment.more"].firstMatch.waitFor(timeout: 10), "stored", file: file, line: line)
+    }
+
     // MARK: Pieces
 
     private func launch(_ state: String) -> XCUIApplication {
+        let app = open(state)
+        XCTAssertTrue(app.buttons["siteComments.post"].firstMatch.waitFor(timeout: 30), "the thread opens with a draft")
+        return app
+    }
+
+    /// Plain on the test page, with the scripted thread opening over it.
+    private func open(_ state: String) -> XCUIApplication {
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainTestComments", state, "-PlainTestCommentsHost", "nytimes.com", "-PlainTestCommentsOpen"]
         app.launch()
@@ -93,7 +202,6 @@ final class SiteCommentsComposerTests: XCTestCase {
         XCTAssertTrue(field.waitFor(timeout: 20))
         field.typeText(server.address("/long") + "\n")
         XCTAssertTrue(app.webViews.staticTexts["Long Read"].waitFor(timeout: 30))
-        XCTAssertTrue(app.buttons["siteComments.post"].firstMatch.waitFor(timeout: 30), "the thread opens with a draft")
         return app
     }
 

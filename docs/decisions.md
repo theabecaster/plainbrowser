@@ -22472,3 +22472,30 @@ On the unfolded Duo, with the side pane open, the site's name once stood 95 pt r
   written can mix two layers' coordinates from the second stop on (found in review, not measured).
 - **Rejected:** asking UIKit's layer tree whether the label is wrapped (private); holding a new name back
   until the close is over (the address would come late).
+
+## TestFlight and App Store builds come from GitHub's Macs (owner, 2026-12-28, tf-actions)
+
+Every push to `dev` that changes the app becomes a TestFlight build in `.github/workflows/testflight.yml`; a
+run started by hand on `release/<version>` makes the App Store build. How it works, who can reach the key and
+what a leak would allow: `docs/development.md`, "TestFlight".
+
+- **Chosen: the archive without the key, then Apple's cloud signing at the export.** No private signing key
+  exists outside Apple, so there is nothing to put in a keychain, and the compile never sees the key.
+  **Rejected:** an exported distribution certificate with four profiles (a private key to store and renew
+  each year, and the upload needs an App Store Connect key all the same); the key during the archive, which
+  makes a development certificate on every fresh Mac that must be revoked again.
+- **Chosen: one Admin key for both environments, apart from the key on the owner's Mac.** Apple gives cloud
+  signing to Admin keys. Two would have the same power. The approval guards the App Store build.
+- **Chosen: a push without a change in the app makes no build.** Testers would get the same app and Apple
+  another review. The test looks at everything since the last build's tag, so a skipped run loses nothing.
+- **Chosen: the newest waiting push wins** (GitHub's own rule for a queue of one). **Rejected:** a build for
+  every push: lint and archive alone take 23 minutes, and testers want the newest.
+- **Chosen: the number is the time, or one above the highest Apple has.** **Rejected:** a counter in the
+  repository (a second place that can be wrong) and the run's number (below every number used so far).
+- **Chosen: a build waits when both the server and an app part that talks to it changed since production's
+  commit,** with a commit trailer to clear it. **Rejected:** holding on any server change, which would stop
+  most builds for nothing.
+- **Chosen: the phone check comes after the upload, as a pending status on the commit.** The test iPhone hangs
+  on one Mac, and a build must not wait for it. **Rejected:** a runner of our own on that Mac: in a public
+  repository it could run a stranger's code there.
+- **Chosen: the job with the key cannot write to the repository, and the job that writes has no key.**

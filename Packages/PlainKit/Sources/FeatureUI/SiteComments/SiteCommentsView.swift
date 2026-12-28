@@ -173,7 +173,11 @@ public struct SiteCommentsView: View {
     // MARK: The thread
 
     private var thread: some View {
-        Group {
+        // Not a Group: it hands its modifiers to each branch, so the empty thread and the list had
+        // a composer each, with the one text view between them. A thread that filled again while
+        // the swap still faded (a Delete's quick answer) left the text view with the composer that
+        // went, and the field on screen took no taps.
+        ZStack {
             if model.threads.isEmpty {
                 VStack(spacing: 0) {
                     listHead

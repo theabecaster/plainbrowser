@@ -14,6 +14,7 @@ Xcode 27.2+, XcodeGen (`brew install xcodegen`) and `jq`. Every script runs from
 | `scripts/perf-gate.sh` | The perf tests (Perf test plan, Release). `--device` for the phone: the device gate, once at the end of a body of work, on the spare test iPhone. The simulator mode (the default) is trend only since 2026-12-04. Appends a row to `docs/perf-log.md`. See below. |
 | `scripts/install-duo.sh [--no-launch] [build]` | Release build for the device as "Plain Dev" (`dev.abrahamgonzalez.plainbrowser.dev`), installed beside the TestFlight app, never over it, then launch. `perf-gate.sh --device` uses the same id. Best effort: an install that fails (phone locked or unreachable) prints a note and exits 0; launch is skipped on a locked phone. `--no-launch` installs only. |
 | `scripts/matrix.sh [--quick\|--full] [--rows <ids>] [--out <dir>] [--host <name>\|--local] [-only-testing:<test>]` | The device matrix (`docs/device-matrix.md`): the capture tests, and the UI tests you name, on one simulator per screen class and setting from the Mac's set, one at a time; a contact sheet per screen in `<out>/sheets/`. Runs on the test Mac (`PLAIN_TEST_HOST`) when one is set; see "Test Macs". |
+| `scripts/tf.sh before\|status\|phone\|record` | The lead's side of the TestFlight pipeline. See "TestFlight". |
 | `scripts/ci.sh` | One job on a GitHub-hosted Mac. Only the queue's `actions` host calls it. See "GitHub Actions". |
 | `scripts/phone-check.sh [--out <dir>] [--no-reinstall]` | The phone check on the test iPhone, through the queue's `device` host: live motion, a held message's haptics, a countdown's Live Activity and the scanner's camera, each proven by the app's hardware counts. `scripts/testflight.sh` runs it beside every archive and stops the upload on a failure. Writes `<dir>/verdict` (pass, fail or away), then puts a normal Plain Dev back. See `docs/testing.md`, "The phone check". |
 | `scripts/phone-smoke.sh [--tap-in]` | The phone smoke: Messages' notification extension and countdowns on the spare test iPhone, from a scripted sender on the dev server, through the queue's `device` host. Before a Messages feature's first TestFlight. See `docs/testing.md`, "Phone smoke". |
@@ -206,13 +207,16 @@ The queue's `actions` host runs a job on a GitHub-hosted Mac (what for: `docs/te
   It refuses a commit with `scripts/local.env` or the signing config, and a change or a command that
   names this Mac, a test machine or a phone.
 - **`main` stays as it is.** GitHub starts a workflow by hand only when `main` has a file of that name
-  with `workflow_dispatch`, but it runs the file of the branch, its inputs too. So keep the name
+  with `workflow_dispatch` (or, by its docs, when the workflow has run once), but it runs the file of the branch, its inputs too. So keep the name
   `ci.yml`.
 - **API calls.** One status call every 20 s until a Mac starts, then every 30 s, every minute after 10
   minutes. Under 1,000 calls left in the hour, no job starts.
 - **Cleaning up.** A client that ends cancels its run and deletes its branch, also when it is killed
   (the queue's watchdog does it). Each job first clears what dead clients left, and failures over 2
   days old. It touches only `ci/queue/` branches and their runs.
+
+`.github/workflows/testflight.yml` makes the builds for TestFlight and the App Store ("TestFlight"). It
+needs up to two of the account's 5 Macs, one after the other.
 
 `.github/workflows/uptime.yml` asks the production addresses every 10 minutes from `main`.
 
@@ -553,7 +557,79 @@ runs only: no drag lift under the menu).
 
 Every TestFlight build keeps the version in `project.yml` (`MARKETING_VERSION`) with a new build number: a new version puts its first build through a full Beta App Review, while later builds of a known version pass at once (owner, 2026-12-07). `dev` carries a higher version than any release branch, because TestFlight hides a lower version behind a live higher one: `1.1.0` since 1.0 was released (2026-12-22). Three builds were uploaded as 1.0 on 2026-12-09 and expired the same day; internal testers get every upload at once, external testers (Public Beta) only after beta review, which a known version passes immediately. App Store Connect takes no more builds of an approved version or a lower one.
 
-Ship when the tests pass: the perf A/B runs alongside and never holds a build. A bug testers hit gets a small hotfix lane: the fix, `dev`, and a TestFlight build from `dev`, quickly. TestFlight builds are cut from `dev`; once a release is frozen, its fixes are built from its `release/<version>` branch (`AGENTS.md`, "Git").
+Ship when the tests pass: the perf A/B runs alongside and never holds a build. A bug testers hit gets a small hotfix lane: the fix, `dev`, and a TestFlight build from `dev`, quickly. TestFlight builds come from `dev`; a release's builds come from its `release/<version>` branch (`AGENTS.md`, "Git").
+
+**Every push to `dev` that changes the app becomes a TestFlight build, on GitHub's Macs**
+(`.github/workflows/testflight.yml`; owner, 2026-12-28). None of our Macs is used. The jobs:
+
+| Job | Where | Holds | What it does |
+|---|---|---|---|
+| plan | Linux | a read-only token | Ship, nothing to ship, not set up, or stop with the reason (`scripts/lib/tf_rules.py`) |
+| lint | Mac | nothing | `scripts/check.sh --lint` |
+| ship | Mac | the App Store Connect key, in its Apple steps only | Number, archive, checks, signing, upload |
+| record | Linux | a token that can write to the repository, no Apple key | Tag `tf/<build>`, then the note and the bot's help on `dev` (`scripts/lib/tf_record.py`) |
+| testers | Linux | the key | What to Test, Beta App Review, both groups (`scripts/tf-apple.mjs`) |
+
+- **Time,** measured on GitHub's Mac (Xcode 27.2, 2026-12-28): lint 6 minutes, archive 17. Signing, upload and Apple's side come on top.
+- **Before you push:** `scripts/tf.sh before` gives the pipeline's own answer: ship or not, and whether the server must be promoted first. The approval of the help's text (`help-build.sh --approve`) lives on one Mac, so here **the merge is the approval**: read `scripts/help-build.sh --diff` first.
+- **After:** `scripts/tf.sh status`, `scripts/tf.sh phone` (`docs/testing.md`, "The phone check"), and pull `dev`, which has the record's commit.
+- **Pushes close together.** One run at a time; a run is never stopped half way. GitHub keeps one run waiting, the newest, and its build holds everything since the last one.
+- **Nothing to ship.** A push that changed only docs, `server/`, `tools/`, `scripts/`, tests or workflows since the last build makes none: testers would get the same app, and Apple would review it again. Every other path ships, a new folder too. What a tool or script writes for the app (`tools/autoconsent`, `tools/blocklists`, the soundtrack, the strings) is committed under `Packages/` and ships from there; `project.yml` has no script phases. Files under those folders that do change a build ship: `docs/help/*.md` and its phrases, `scripts/help-build.sh`, `help_build.py`, `tf-ship.sh` and the workflow itself.
+- **Again, by hand.** "Re-run all jobs" on a run ships its commit again under a new number ("Re-run failed jobs" is only for the record and testers jobs; a build it stops, because the plan would be an old one); `gh workflow run testflight.yml --ref dev` ships `dev`'s head. Both skip only the "nothing to ship" test. A run whose commit is older than a build testers have stops: they would go back.
+- **The number** is the time in New York (yyMMddHHmm), or one more than the highest number Apple has, uploads in flight included. It is looked at again right before the upload; when a higher one went up meanwhile, the run stops and asks for a re-run.
+- **A closed version.** Apple takes no build of a version that is approved or out, or of a lower one. The run asks Apple first and stops before the archive, naming both versions. So `main` into `dev` and the higher `MARKETING_VERSION` go in one push.
+- **Production only** (owner, 2026-12-28: "testflight and prod builds always hit prod never dev"). The archived app and its three extensions are opened and checked before signing, and the signed ones again before the upload: production's bundle ids (they pick the server, `FixedChoices.MessagesServer`), a Release build, `PlainMessagesAPI`, domains, groups, push and entitlements. The dev address itself is in every correct build, because one list holds both, so looking for the text would prove nothing.
+- **Notes.** What to Test is this build's lines of `next.md`, as plain sentences. Without a line the build still goes, the run warns, and testers read that nothing is new.
+- **Waiting for Apple.** An hour at most for Beta App Review (a known version passes in minutes). When a newer build of the same version is ready while an older one still waits for its turn, the older one stays with the internal testers and its run says so. Then the run is red and says how to go on; internal testers have the build already.
+
+**The server first.** A build must not reach testers before the server it needs. A run stops ("Held") when, since the commit production runs (Railway's last successful deployment on GitHub), both the server's code and app code that talks to it changed. That is `Messages` (Site Comments, notices, reports, accounts, push), `MessagesCore`, `Nearby`, the share and notification extensions, the wire fixtures, and any other app file that names the server or a `/v1/` route. Promote `server-prod` (`docs/messages-prod-deploy.md`, section 9), wait for the deploy, and re-run all jobs. When the app works with today's server, a commit with the trailer `Server: not needed` clears everything up to itself.
+What it cannot see:
+- an app change that needs a server change which was merged and shipped in different halves: the app part went out while the server had not changed yet;
+- an app file that uses a new server feature through an unchanged client and does not name the server;
+- pages the server itself draws (`/@handle`, `/join`, the policy pages) that a new link in the app expects;
+- a wrong trailer, a server setting or key that production lacks, and the bot (`plain-team`).
+So a lane still says in its handover when it needs the server.
+
+**A red run.** GitHub tells the person whose push started it, here the owner's account, by email or on the web if Actions notifications are on (github.com/settings/notifications, "Actions"; "Only notify for failed workflows" is enough). That does not reach the lead, so the lead runs `scripts/tf.sh status` after every push to `dev`: it ends with 1 when the newest finished run failed.
+
+**If the record fails** the build is up all the same, and the run is red with the command that finishes it: `scripts/tf.sh record <build> <commit>`. It never forces: when `dev` moved, it starts again from the new `dev`, six times.
+
+### App Store build
+
+Started by hand on the release branch, after the branch is pushed:
+
+```sh
+gh workflow run testflight.yml --ref release/<version>
+```
+
+The same jobs, and also: the branch's name must be the version in `project.yml`, the run must be of the branch's pushed head, and App Store Connect must have that version open for edits. The owner gets a notification, opens the run, presses **Review deployments**, ticks `app-store` and presses **Approve and deploy**: once a build, because one job alone names that environment. Then the build goes on the App Store version, in place of the one there, and to the testers. No code here submits to App Review or releases; the owner does both in App Store Connect. GitHub's docs say a workflow that has run once can be started on any branch, also when `main` lacks the file; that is not proved here yet, and if GitHub refuses, the file has to be on `main` first. If something after the upload fails, do not re-run the job (it would build again, harmless but slow): `scripts/testflight.sh <notes-file> --skip-upload --build <n> --app-store` finishes it.
+
+### The key, and who can reach it
+
+- **Three secrets,** `ASC_KEY_P8`, `ASC_KEY_ID` and `ASC_ISSUER_ID`, in two GitHub environments and nowhere else: `testflight` (branch `dev` only) and `app-store` (branch `release/*` only, the owner as required reviewer). Never a repository secret.
+- **Apple signs; no private signing key is stored.** `xcodebuild -exportArchive` with the key uses Apple's cloud-managed distribution certificate and makes the four App Store profiles. The archive before it is signed ad hoc, without the key, so no development certificate is made on each fresh Mac.
+- **The key needs the role Admin.** Apple's role table gives cloud-managed distribution certificates to Admins; for an App Manager it is a separate permission of a person, which the page that makes keys does not offer.
+- **What a leak would allow:** everything an Admin can do in App Store Connect for all of the team's apps: upload, submit and release builds, change prices and texts, invite and remove people, make and revoke certificates. "Never submits" is a property of our code and of the approval, not of the key. Two keys would both be Admin, so one serves both environments; it is not the key on the owner's Mac, so revoking it never stops a local cut.
+- **Revoke:** App Store Connect > Users and Access > Integrations > App Store Connect API > Team Keys > Revoke. It stops at once. **Replace** (once a year, and after any doubt): make a new key, run `scripts/tf-secrets-setup.sh` again, then revoke the old one.
+- **Who cannot reach it.** GitHub gives an environment's secrets only to a job that names it, on a ref its branch rule matches (GitHub docs, "Deployments and environments"). A run on `ci/queue/*` or a pull request (`refs/pull/<n>/merge`) never matches, even with a changed copy of the workflow; runs from forks get no secrets at all; `pull_request_target` runs on `main`, which matches neither. The queue's jobs have a read-only token, so they cannot push to `dev`.
+- **Who can:** whoever can push to `dev`, today the owner's account alone, and whatever runs on that account's Macs.
+- **A missing environment** would be made by GitHub, open to every branch, by the first job that names it. So `plan` asks for it first and also refuses one with a wrong limit. Until it exists, a push gets a notice and nothing runs. Once it exists, a missing or refused key is a red run.
+- **The log is public.** The three secrets and the team id are masked; `xcodebuild` and `altool` write to files that go with the runner, and only error lines are shown. No archive, `.ipa` or dSYM is kept: the symbols go to Apple with the build, which is where Xcode's Organizer reads crash reports from. There is no cache and one action, `actions/checkout`, pinned to its commit.
+- **The owner's setup,** once: `scripts/tf-secrets-setup.sh`. It opens the page, takes the file and the issuer id, asks Apple whether the key is an Admin key, and sends the values to GitHub without showing them.
+
+### Rules for `main` and `dev`: a proposal, nothing is set
+
+Today the ruleset "protect release branches" forbids deleting and force-pushing `dev`, `main`, `release/*` and `server-prod`, with no exception. The owner's account is the only one that can push. Proposed, in this order:
+
+1. **Tags `tf/*`: no change, no deletion, no exception.** The pipeline and `tf.sh` read from them what has shipped. It costs nothing: the pipeline only ever adds one.
+2. **`main`: a pull request with `lint` passing, the owner may bypass.** `main` moves once a release.
+3. **`dev`: leave it without the pull request rule** while the lead merges there directly. With the owner's bypass those merges would go on as now, so the rule would stop nobody who can push today. But the record job pushes with the workflow's own token, which has no bypass: every build's record would end red and be finished by hand. If a second person ever gets push rights, add the rule, and first decide how the record gets in.
+
+A check that can be required has to run on pull requests, and none does today (`ci.yml` starts only from the queue). It would be a new workflow with a read-only token and no secret, apart from `testflight.yml`. What fits: `scripts/check.sh --lint` and the Go server's tests. The simulator sets do not: hosted Macs are too slow for them ("GitHub Actions", above).
+
+### On a Mac: the fallback
+
+`scripts/testflight.sh` works as before, for when GitHub or the pipeline is down. While the pipeline is on it refuses a cut of `dev`, so one commit does not go out twice: `gh workflow disable testflight.yml` first, `gh workflow enable testflight.yml` after. It also refuses the app of the newest build, unless `--build N` asks for it. When GitHub does not answer it says so and goes on, because that is what it is for; look at App Store Connect first then. A store build from `release/<version>` needs neither.
 
 `scripts/testflight.sh <notes-file> [--build N] [--skip-upload] [--cloud | --auto] [--app-store] [--dry-run]` ships the current checkout:
 
@@ -567,7 +643,7 @@ Ship when the tests pass: the perf A/B runs alongside and never holds a build. A
 
 It reads `ASC_KEY_ID`, `ASC_ISS`, `ASC_KEY`, `TESTFLIGHT_APP_ID` and `TESTFLIGHT_GROUP_ID` from the environment or `scripts/local.env` (see `scripts/local.env.example`). `--dry-run` checks the key, app and group with read-only calls. `scripts/asc.mjs METHOD PATH [BODY]` makes one App Store Connect API call for anything else.
 
-**Notes for testers.** Short and plain, like Pteron's: one line per change that this build adds since the previous upload, in plain words, nothing else. No headings, bullets, "what to test" or "not in yet" sections, and no internal work (refactors, tests, scripts, docs). Lines come from `git log --first-parent $(git describe --tags --match 'tf/*' --abbrev=0)..HEAD` (the script tags each upload `tf/<build>`).
+**Notes for testers** (a cut on a Mac). Short and plain, like Pteron's: one line per change that this build adds since the previous upload, in plain words, nothing else. No headings, bullets, "what to test" or "not in yet" sections, and no internal work (refactors, tests, scripts, docs). Lines come from `git log --first-parent $(git describe --tags --match 'tf/*' --abbrev=0)..HEAD` (the script tags each upload `tf/<build>`).
 
 The API can't create the app record, so a person makes it once in App Store Connect. Every other step runs through the API.
 

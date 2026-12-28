@@ -102,7 +102,7 @@ struct AddressFieldHeightTests {
             place(open: true)
             #expect(field.safeAreaInsets.top > 0, "open: in the safe area")
             try await Self.expectCentred(pill, "open, \(round)")
-            // The 44 pt pill's field is up to 4 pt wider than the 48 pt one's.
+            // The 44 pt pill's field is 2 pt wider than the 48 pt one's.
             #expect(try abs(Self.editor(pill).contentOffset.x - sideways) <= 4, "its place sideways, open, \(round)")
             place(open: false)
             try await Self.expectCentred(pill, "closed again, \(round)")

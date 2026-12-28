@@ -26,11 +26,22 @@ final class AppServices {
     /// makeDatabase and seed are @concurrent: the disk work runs on the global executor.
     private(set) lazy var database: Task<AppDatabase?, Never> = { [options] in
         Task(priority: .userInitiated) {
-            guard let database = try? await options.makeDatabase() else { return nil }
-            await options.seed(database)
-            return database
+            await Self.openDatabase(syncs: CloudKitSync.containerIdentifier() != nil) {
+                let database = try await options.makeDatabase()
+                await options.seed(database)
+                return database
+            }
         }
     }()
+
+    /// Whoever waits for the database gets it as iCloud sync wants it read (`holdCachedDevices`):
+    /// that is part of the opening, not a step after it.
+    nonisolated static func openDatabase(syncs: Bool, _ make: @Sendable () async throws -> AppDatabase) async -> AppDatabase? {
+        guard let database = try? await make() else { return nil }
+        if syncs { CloudKitSync.holdCachedDevices(in: database) }
+        return database
+    }
+
     private(set) lazy var stores: AppStores = {
         let stores = AppStores(
             database: { [database] in await database.value }, profileData: options.profileData, now: { [options] in options.now }
@@ -92,7 +103,6 @@ final class AppServices {
         let databaseTask = database
         let task = Task(priority: .userInitiated) { [weak self] () -> AppDatabase? in
             guard let database = await databaseTask.value else { return nil }
-            if CloudKitSync.containerIdentifier() != nil { CloudKitSync.holdCachedDevices(in: database) }
             self?.startUpkeepAfterFirstFrame(database)
             return database
         }

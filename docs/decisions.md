@@ -21815,7 +21815,8 @@ frame now waits for it or is gone:
 - **The upkeep's set-up comes after the first frame, and the share folder is looked up off the main
   thread.** Between handing the first frame over and hearing that it is on screen, iOS's own keyboard
   set-up (about 25 ms) gets in first whenever the main thread is busy too long. Plain's part of that time
-  (iCloud's, the widgets' and the shared saves' set-up, 3 ms) waits for the frame.
+  (iCloud's, the widgets' and the shared saves' set-up, 3 ms) waits for the frame. What iCloud sync asks of the
+  database at once (`CloudKitSync.holdCachedDevices`) is part of its opening.
 - **Becoming active lays nothing out at a start.** The layout check of a return, frameless mode's look
   at the page and the spare search rows come right after the first frame. The copied link is asked for
   there only, not twice; its answer always came later than the question.

@@ -56,8 +56,11 @@ final class SiteCommentsComposerTests: XCTestCase {
         try expectNoMenu(at: { CGPoint(x: post.frame.midX, y: post.frame.midY) }, "the grey Post", in: app)
         let heart = try put("siteComment.like", behind: { post.frame.midY }, in: app)
         let before = heart.isSelected
-        // The heart's own place, where the composer covers it.
-        tap(CGPoint(x: heart.frame.midX, y: post.frame.midY), in: app)
+        // Where the counter covers the heart.
+        let counter = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH '12 '")).firstMatch
+        let both = counter.frame.intersection(heart.frame)
+        XCTAssertFalse(both.isEmpty, "the counter \(counter.frame) covers the heart \(heart.frame)")
+        tap(CGPoint(x: both.midX, y: both.midY), in: app)
         // "Nothing happens": a short while for a like to show.
         pause(1)
         XCTAssertEqual(heart.isSelected, before, "the counter's tap liked the comment behind it")
@@ -74,6 +77,10 @@ final class SiteCommentsComposerTests: XCTestCase {
         tap(CGPoint(x: post.frame.midX, y: post.frame.midY + 20), in: app)
         XCTAssertTrue(post.waitForAbsence(timeout: 10), "posted: the field is empty, and Post goes")
         XCTAssertFalse(app.buttons[L("Copy Text")].exists)
+        // The new comment comes in at the thread's top, as the reader's own first comment.
+        let posted = app.descendants(matching: .any).matching(identifier: "siteComments.list").firstMatch
+            .descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "The new reader is calmer than the old one")).firstMatch
+        XCTAssertTrue(posted.waitFor(timeout: 10), "the comment is in the thread")
     }
 
     // MARK: Pieces

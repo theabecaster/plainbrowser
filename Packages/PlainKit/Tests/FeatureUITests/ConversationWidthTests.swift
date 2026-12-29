@@ -64,12 +64,13 @@ import UIKit
         return screen
     }
 
-    /// Waits until the rows shown are the ones measured for the width the chat has now.
+    /// Waits until the rows shown are the ones measured for the width the chat has now, and no
+    /// measure is under way: the rows of a width already left have come back and been dropped.
     private func settle(_ screen: Screen, count: Int) async {
         let controller = screen.controller
         func done() -> Bool {
             controller.measuredWidth == controller.columnWidth && controller.layout.width == controller.columnWidth
-                && controller.indexByMessage.count == count
+                && controller.indexByMessage.count == count && !controller.measureInFlight && !controller.measureQueuedForTests
         }
         // A poll inside a bounded wait: the deadline only guards against a hang (docs/testing.md).
         let deadline = ContinuousClock.now + .seconds(30)
@@ -112,6 +113,9 @@ import UIKit
             }
             if cell.frame != frame { wrong.append("\(index): stands at \(cell.frame), not \(frame)") }
             if cell.isHidden || cell.alpha < 1 { wrong.append("\(index): not seen") }
+            if let body = cell.liftView.superview, body.bounds.width != list.bounds.width {
+                wrong.append("\(index): laid out in \(body.bounds.width), not \(list.bounds.width)")
+            }
             if let bubble = row.bubble {
                 let drawn = cell.bubbleView.convert(cell.bubbleView.bounds, to: cell)
                 if drawn.maxX > list.bounds.width {
@@ -202,6 +206,9 @@ import UIKit
             screen.model.replaceHistory(shown, in: conversation)
         }
         await settle(screen, count: shown.count)
+        if way == .measureUnderWay || way == .messageUnderWay {
+            #expect(controller.measuresNotShownForTests.contains("stale"), "the wide rows came late and were dropped")
+        }
         let wrong = wrongRows(screen)
         #expect(wrong.isEmpty, "back beside the page: \(wrong.joined(separator: "; "))")
         // The rows a scroll brings in are drawn for this width as well.

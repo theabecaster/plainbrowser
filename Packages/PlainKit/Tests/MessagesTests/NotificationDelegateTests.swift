@@ -193,7 +193,9 @@ import UserNotifications
 
     // MARK: A request's row
 
-    @Test func aRequestRowIsQuietInItsThreadAndKnowsItsRequest() {
+    /// A request alerts as a message does (owner, 2026-12-28): the server's sound and level, never
+    /// more, in the requests thread.
+    @Test func aRequestRowAlertsAsItsPushAskedInItsThreadAndKnowsItsRequest() {
         let original = UNMutableNotificationContent()
         original.body = "New friend request"
         original.sound = .default
@@ -202,10 +204,50 @@ import UserNotifications
         original.userInfo = ["p": ["k": "r"]]
         let asker = ID16.random(), conversation = ID16.random()
         let c = NotificationPresenter.request(RequestRow(body: "Ana wants to add you", requester: asker, conversation: conversation), original: original)
-        #expect(c.body == "Ana wants to add you" && c.title.isEmpty && c.sound == nil && c.interruptionLevel == .passive)
+        #expect(c.body == "Ana wants to add you" && c.title.isEmpty && c.sound == .default && c.interruptionLevel == .active)
         #expect(c.categoryIdentifier == "req" && c.threadIdentifier == "requests")
         #expect(c.userInfo["plain.c"] as? String == conversation.uuidString && c.userInfo["plain.a"] as? String == asker.uuidString)
         #expect(c.userInfo["p"] != nil)
+        // An older server's push, or a retry: quiet stays quiet.
+        original.sound = nil
+        original.interruptionLevel = .passive
+        let row = RequestRow(body: "Ana wants to add you", requester: asker, conversation: conversation)
+        let quiet = NotificationPresenter.request(row, original: original)
+        #expect(quiet.sound == nil && quiet.interruptionLevel == .passive)
+        // Never past a Focus.
+        original.interruptionLevel = .timeSensitive
+        #expect(NotificationPresenter.request(row, original: original).interruptionLevel == .active)
+    }
+
+    /// A request the extension could not open keeps the push's sound: it is a real one, and says
+    /// nothing of anyone.
+    @Test func anUnopenedRequestAlertsWithTheGenericWords() {
+        let original = UNMutableNotificationContent()
+        original.body = "New friend request"
+        original.sound = .default
+        original.interruptionLevel = .active
+        original.categoryIdentifier = "req"
+        original.userInfo = ["p": ["k": "r", "r": "x", "s": 0, "rs": 0, "h": "AAAA"]]
+        let c = NotificationPresenter.unopened(original)
+        #expect(c.body == NotificationChoices.requestGenericBody && c.sound == .default && c.interruptionLevel == .active)
+    }
+
+    /// Someone blocked here whose block the server has not heard of yet. iOS drops no push without
+    /// the filtering entitlement, and may show an emptied one as it was sent, with its sound now:
+    /// the row is lowered instead, as a blocked sender's message is.
+    @Test func aBlockedAskersPushNeverAlerts() {
+        let original = UNMutableNotificationContent()
+        original.body = "New friend request"
+        original.badge = 3
+        original.sound = .default
+        original.interruptionLevel = .active
+        original.categoryIdentifier = "req"
+        original.userInfo = ["p": ["k": "r", "r": "x", "s": 0, "rs": 0, "h": "AAAA"]]
+        let c = NotificationPresenter.nothing(original)
+        #expect(c.body == NotificationChoices.requestGenericBody && c.sound == nil && c.interruptionLevel == .passive && c.badge == 3)
+        original.categoryIdentifier = "msg"
+        original.userInfo = ["p": ["k": "c", "r": "x", "s": 3, "rs": 3]]
+        #expect(NotificationPresenter.nothing(original).body.isEmpty)
     }
 
     // MARK: A notification while Plain is active
@@ -245,6 +287,34 @@ import UserNotifications
         #expect(await Self.willPresent(delegate, try push("On again")).map(\.options) == [0])
         try await eventually("the card again") { await MainActor.run { card.notices.count > 1 } }
         #expect(card.notices.map(\.body) == ["See you at 7", "On again"])
+    }
+
+    /// A friend request while Plain is in front gets the same notice a message does, with its words
+    /// and its haptic (felt when the push would have sounded), and never one from iOS too.
+    @Test func aRequestInFrontGoesToTheAppsCard() async throws {
+        let service = MessagesService.preview()
+        try await eventually("the account") { await MainActor.run { service.account.isReady } }
+        let delegate = MessagesNotifications(
+            service: service, secrets: nil, environment: nil, outbox: nil, registerForRemote: {}, keepAlive: { {} }, open: { _ in }
+        )
+        let card = Shown()
+        delegate.alertSettings = { (false, false) }
+        delegate.showInApp = { card.notices.append($0) }
+        let original = UNMutableNotificationContent()
+        original.body = "New friend request"
+        original.sound = .default
+        original.interruptionLevel = .active
+        original.userInfo = ["p": ["k": "r", "r": "x", "s": 0, "rs": 0, "h": "AAAA"]]
+        let row = NotificationPresenter.request(
+            RequestRow(body: "Ana wants to add you", requester: ID16.random(), conversation: ID16.random()), original: original
+        )
+        #expect(await Self.willPresent(delegate, try Self.notification(row)).map(\.options) == [0], "iOS shows nothing")
+        try await eventually("the card") { await MainActor.run { !card.notices.isEmpty } }
+        let notice = try #require(card.notices.first)
+        #expect(notice.push.kind == .request && notice.body == "Ana wants to add you" && notice.title.isEmpty)
+        #expect(notice.push.sounds, "felt as a message is")
+        #expect(InAppNoticeRules.form(of: notice, on: .init()) == .full)
+        #expect(delegate.inAppStanding(notice) == .unread, "it stays its time")
     }
 
     /// A countdown's reminder is not shown over its own chat, however the push spells the chat's id.
@@ -394,6 +464,10 @@ import UserNotifications
         content.threadIdentifier = thread
         if let conversation { content.userInfo[NotificationChoices.conversationKey] = conversation }
         if let p { content.userInfo["p"] = p }
+        return try notification(content, identifier: identifier)
+    }
+
+    private static func notification(_ content: UNNotificationContent, identifier: String = UUID().uuidString) throws -> UNNotification {
         let request = UNNotificationRequest(identifier: identifier, content: content, trigger: nil)
         let factory = NSSelectorFromString("notificationWithRequest:date:")
         let made = (UNNotification.self as AnyObject).responds(to: factory)

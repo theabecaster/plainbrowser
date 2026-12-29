@@ -7,9 +7,11 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
+	"plainbrowser.com/server/internal/apns"
 	"plainbrowser.com/server/internal/devices"
 	"plainbrowser.com/server/internal/ids"
 	"plainbrowser.com/server/internal/protocol"
@@ -40,8 +42,8 @@ func openRequest(t *testing.T, secret []byte, sealed string) map[string]any {
 	return out
 }
 
-// Friend-request notifications (decisions.md, 2026-12-07): one quiet push per request, its
-// payload names nobody in the clear, the request's message never pushes, and the pair never
+// Friend-request notifications (decisions.md, 2026-12-07; they alert since 2026-12-28): one push
+// per request, with a message's level and sound, its payload names nobody in the clear, the request's message never pushes, and the pair never
 // pushes again: not on a second message, a new generation or a group add.
 func TestRequestPush(t *testing.T) {
 	e := newDeviceEnv(t)
@@ -71,9 +73,9 @@ func TestRequestPush(t *testing.T) {
 		if p.N.Priority != 10 || p.N.CollapseID != "r."+ref || !p.N.Expiration.Equal(e.clock.Now().Add(7*24*time.Hour)) || p.N.PushType != "alert" {
 			t.Fatalf("headers %+v", p.N)
 		}
-		// Quiet: passive, no sound. Its own category and one thread for every request.
+		// Active, with a message's sound. Its own category and one thread for every request.
 		want := map[string]any{"alert": map[string]any{"body": "New friend request"}, "badge": float64(0), "category": "req",
-			"interruption-level": "passive", "mutable-content": float64(1), "thread-id": "requests"}
+			"interruption-level": "active", "mutable-content": float64(1), "sound": "default", "thread-id": "requests"}
 		if a, b := mustJSON(p.aps), mustJSON(want); a != b {
 			t.Fatalf("aps\n%s\n%s", a, b)
 		}
@@ -91,7 +93,7 @@ func TestRequestPush(t *testing.T) {
 	c.say(ana, atok, protocol.NotifyNormal)
 	e.noPush()
 	e.want(e.call("DELETE", "/v1/conversations/"+c.id.String()+"/request", btok, map[string]any{"generation": 1}), 204, "")
-	c.say(ana, atok, protocol.NotifyNormal) // generation 2
+	c.say(ana, atok, protocol.NotifyNormal) // generation 2, from a pair that pushed
 	if s := e.stateOf(btok, c.id); s != "request" {
 		t.Fatal(s)
 	}
@@ -123,6 +125,64 @@ func TestRequestPush(t *testing.T) {
 	_, r = e.group(cd, cat, ben)
 	e.want(r, 200, "")
 	e.noPush()
+}
+
+// A DM request can also start with a message, in a DM that is there already (its member deleted the
+// chat, or no longer counts the sender as accepted): it alerts as a new DM's does.
+func TestRequestPushNewGenerationAlerts(t *testing.T) {
+	e := newDeviceEnv(t)
+	e.gateOff()
+	ana, _, atok := e.signUp("ana")
+	ad := ana.first(atok)
+	ben, _, btok := e.signUp("ben")
+	ben.first(btok)
+	c := e.dmChat(ana, ad, ben) // no token yet: nothing is sent
+	e.want(e.call("DELETE", "/v1/conversations/"+c.id.String()+"/request", btok, map[string]any{"generation": 1}), 204, "")
+	e.exec(`DELETE FROM request_pushes`) // as for a DM made before request pushes
+	e.registerPush(btok, 0xb0, false)
+	c.say(ana, atok, protocol.NotifyNormal)
+	if s := e.stateOf(btok, c.id); s != "request" {
+		t.Fatal(s)
+	}
+	p := e.onePush()
+	if p.p["k"] != "r" || !p.sound() || p.aps["interruption-level"] != "active" {
+		t.Fatalf("a new generation: %s", p.N.Payload)
+	}
+}
+
+// As a message's (notifications spec §5): only the first attempt sounds. A retry may follow a push
+// that was delivered, so it is passive and silent, in the same row. A job an older server queued
+// says quiet, and stays so.
+func TestRequestPushRetryIsSilent(t *testing.T) {
+	e := newDeviceEnv(t)
+	e.gateOff()
+	ana, _, atok := e.signUp("ana")
+	ad := ana.first(atok)
+	ben, _, btok := e.signUp("ben")
+	ben.first(btok)
+	e.registerPush(btok, 0xb0, false)
+	e.push.SetRespond(func(i int, _ apns.Environment, _ apns.Notification) (apns.Result, error) {
+		if i == 1 {
+			return apns.Result{}, errors.New("no answer")
+		}
+		return apns.Result{Status: 200}, nil
+	})
+	e.dm(ana, ad, ben)
+	first := e.onePush()
+	if !first.sound() || first.aps["interruption-level"] != "active" || first.N.Priority != 10 {
+		t.Fatalf("the first attempt: %s", first.N.Payload)
+	}
+	e.clock.Advance(5 * time.Second)
+	retry := e.onePush()
+	if retry.sound() || retry.aps["interruption-level"] != "passive" || retry.N.Priority != 5 || retry.N.CollapseID != first.N.CollapseID {
+		t.Fatalf("the retry: %+v %s", retry.N, retry.N.Payload)
+	}
+	cat, _, ctok := e.signUp("cat")
+	e.dm(cat, cat.first(ctok), ben)
+	e.exec(`UPDATE push_jobs SET quiet = true WHERE kind = 'r' AND done_at IS NULL`)
+	if old := e.onePush(); old.sound() || old.aps["interruption-level"] != "passive" {
+		t.Fatalf("a job queued quiet: %s", old.N.Payload)
+	}
 }
 
 // The rules a request push is never sent past: a block either way (when the request starts and

@@ -4,6 +4,12 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Friend requests don't notify (owner, 2026-12-28; fixed on lane request-alert, needs the server
+  deployed and a new build):** "i have been noticing requests dont send a push notification and it
+  really should". They were sent quietly, to Notification Center only. A new request now alerts
+  like a new message: banner, sound, lock screen (docs/decisions.md, "Friend-request
+  notifications").
+
 - **A Page Appearance pick must not change every site (owner, 2026-12-26; fixed on lane
   site-look):** "if I set it to something, it becomes the default globally everywhere. Sometimes I
   just want to do it in one site and leave the setting toggle as the global one." A pick on a page

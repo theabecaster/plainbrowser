@@ -69,6 +69,9 @@ public enum NotificationChoices {
     /// `userInfo` member the extension adds to a request row (local only): the asker's account id,
     /// so the app removes the row once that request is answered.
     public static let requesterKey = "plain.a"
+    /// `userInfo` member of a row that should not show at all, which iOS makes the extension show
+    /// (no filtering entitlement): the app gives it no in-app notice.
+    public static let unwantedKey = "plain.x"
     /// The NSE's one fetch may take this long before the generic row shows (it has about 30 s in
     /// all; a slow network must not leave the push unshown).
     public static let fetchTimeout: TimeInterval = 8

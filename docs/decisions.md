@@ -8364,7 +8364,7 @@ Specs: `docs/messages-moderation.md` §3 to §7, `docs/messages-api.md` §8, §1
   `MessagesPrivacyRows` for the Passport's list; Delete Account stays in the Passport's flow.
 - **No "who can add me" (lead approved).** Anyone with your handle or link can send one request,
   and a group add by someone you have not accepted becomes a request. A request gets at most one
-  quiet notification, once per person (owner, 2026-12-07; it used to never push, see "Friend-request
+  notification, once per person (owner, 2026-12-07; it used to never push, see "Friend-request
   notifications") and Block is final, so a choice would add a setting without adding safety
   (`FixedChoices.messagesRequestsFromAnyone`).
 - **What a report sends is computed and shown, not configured.** The first reported message is
@@ -11451,11 +11451,26 @@ accept and in the profile show the persons name always".
 
 Owner, answering the lead's proposal: "yes build the request notification". Until now requests
 never pushed (the "No 'who can add me'" entry counted that as anti-spam), so a friend request
-waited unseen until Plain was opened. Now a request gets one quiet notification.
+waited unseen until Plain was opened. Now a request gets one notification.
 
+- **It alerts like a message (owner, 2026-12-28, request-alert lane; replaces "passive and
+  silent").** Owner: "i have been noticing requests dont send a push notification and it really
+  should". The push always went out; passive and without a sound, it only landed in Notification
+  Center, so nobody saw it. Now it is `active` with a message's sound: banner, sound, lock screen,
+  under the person's own notification settings and Focus (never time-sensitive). As for a message,
+  only the first attempt sounds: a retry may follow a push that was delivered, so it is passive and
+  silent. Once per person and at most 10 a day (below) are what keep it from being a nuisance.
+  With Plain open, the in-app notice shows it, as before, and is now felt as a message's is.
+  **Both sides are needed.** The extension of every build before this one (1.0 too) lowers the row
+  to passive itself, so those phones stay quiet until they update, whatever the server sends
+  (except the generic row of a push they cannot open, which keeps the server's sound). A new build with an older server is quiet too: the extension lowers, and never raises.
+  **Someone blocked on this phone** whose block the server has not heard of yet: iOS drops no push
+  without the filtering entitlement, and may show an emptied one as it was sent, with its sound
+  now. The extension lowers that row to a passive, silent "New friend request", and
+  with Plain open no in-app notice shows it.
 - **What it says:** "Ana wants to add you" when this phone already knows Ana's name (the trust
   snapshot), else "@ana wants to add you". Never the request's message: it stays hidden until
-  accepted. Passive and silent (interruption level passive, no sound), in one "requests" thread,
+  accepted. In one "requests" thread,
   category `req` with no actions. A tap opens Messages and Add Friends over it, where Friend
   Requests are answered, cold or warm.
 - **What starts one:** a DM created by someone the recipient has not accepted, a new DM request
@@ -11488,7 +11503,7 @@ waited unseen until Plain was opened. Now a request gets one quiet notification.
   and again on every return to Plain. Answered while Plain is closed, the row stays until Plain
   opens.
 - **Old builds: no version gate.** A TestFlight build's extension (checked at `tf/2612070846`)
-  fails to decode kind `r` and shows the push as sent: "New friend request", passive. Its app
+  fails to decode kind `r` and shows the push as sent: "New friend request". Its app
   ignores the tap of an unknown category, so Plain opens where it was. Nothing garbled, no crash,
   so every build gets the push.
 - **Deploy order: none.** Migration 0025 is additive (kind `r` in the check, the new table); a

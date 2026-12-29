@@ -8321,12 +8321,12 @@
         }
       }
     },
-    "Messages from people you've accepted notify you. Requests arrive quietly." : {
+    "Messages from people you've accepted notify you, and so do new friend requests." : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Recibes avisos de los mensajes de las personas que aceptaste. Las solicitudes llegan sin sonido."
+            "value" : "Recibes avisos de los mensajes de las personas que aceptaste y de las nuevas solicitudes de amistad."
           }
         }
       }

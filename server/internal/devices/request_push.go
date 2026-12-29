@@ -19,8 +19,8 @@ import (
 )
 
 // Friend-request notifications (docs/decisions.md, "Friend-request notifications", 2026-12-07;
-// wire §8, §13): one quiet push per request, "Ana wants to add you", never with the request's
-// message.
+// wire §8, §13): one push per request, "Ana wants to add you", with a message's level and sound
+// (owner, 2026-12-28), never with the request's message.
 const (
 	// requestPushDay: request pushes one account receives in 24 hours at most. More people
 	// than this asking in a day is a pile-on, not friends; the requests still wait in Add
@@ -66,7 +66,7 @@ func (s *Service) pushRequest(ctx context.Context, tx pgx.Tx, conv, recipient, s
 		return err
 	}
 	tag, err = tx.Exec(ctx, `INSERT INTO push_jobs (device_id, account_id, conversation_id, kind, seq, sender, quiet, created_at, due_at)
-		SELECT d.device_id, d.account_id, $2, 'r', 0, $3, true, $4, $4 FROM devices d JOIN accounts a ON a.id = d.account_id
+		SELECT d.device_id, d.account_id, $2, 'r', 0, $3, false, $4, $4 FROM devices d JOIN accounts a ON a.id = d.account_id
 		WHERE d.account_id = $1 AND d.push_token IS NOT NULL AND d.in_list AND d.signed_out_at IS NULL AND a.banned_at IS NULL`,
 		recipient, conv, sender, now)
 	if err != nil || tag.RowsAffected() == 0 {
@@ -155,7 +155,14 @@ func (s *Service) prepareRequestPush(ctx context.Context, tx pgx.Tx, j pushJob, 
 	ref := PushRef(secret, *j.Conv)
 	payload.APS.Alert = pushAlert{Body: requestPushText}
 	payload.APS.Category, payload.APS.Mutable, payload.APS.Thread = requestCategory, 1, requestThread
-	payload.APS.Level = "passive"
+	// As a message's: active with the sound on the first attempt only. A retry may follow a push
+	// that was delivered, so it is passive and silent.
+	if j.Attempts == 0 && !j.Quiet {
+		payload.APS.Sound, payload.APS.Level = "default", "active"
+	} else {
+		payload.APS.Level = "passive"
+		n.Priority = 5
+	}
 	payload.P = &pushP{H: sealed, K: "r", R: ref}
 	n.CollapseID = "r." + ref
 	n.Expiration = now.Add(alertLife)

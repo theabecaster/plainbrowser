@@ -29,7 +29,8 @@ final class NotificationService: UNNotificationServiceExtension, @unchecked Send
         }
     }
 
-    /// About 30 seconds have passed (a slow fetch): the generic row, passive and silent.
+    /// About 30 seconds have passed (a slow fetch): the generic row, passive and silent for a
+    /// message, as its push asked for a friend request.
     override func serviceExtensionTimeWillExpire() {
         work?.cancel()
         finish(nil)

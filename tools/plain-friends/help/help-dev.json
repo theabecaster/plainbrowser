@@ -16708,6 +16708,11 @@
      "kind": "Fixed",
      "article": "first-launch-intro",
      "text": "Plain opens a little faster."
+    },
+    {
+     "kind": "Removed",
+     "article": "whats-new",
+     "text": "The page about Hide Controls no longer shows after an update."
     }
    ]
   }

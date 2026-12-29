@@ -241,8 +241,8 @@ final class ChatFullScreenTests: XCTestCase, ChatFullScreenSteps {
         XCTAssertTrue(field.waitForHittable(5), "the message field")
         tap(app, field)
         let lines = (10..<28).map { "Row \($0)" }
-        for line in lines {
-            field.typeText(line)
+        for (index, line) in lines.enumerated() {
+            field.typeText(index % 5 == 3 ? line + " takes several lines beside the page and fewer over the whole width" : line)
             tap(app, app.buttons["chat.composer.send"].firstMatch)
         }
         let last = row(lines.last!, in: app)
@@ -251,6 +251,10 @@ final class ChatFullScreenTests: XCTestCase, ChatFullScreenSteps {
         let before = drawn(lines, in: app)
         shot(app, "width-1beside")
         XCTAssertGreaterThan(before.count, 3, "the lines on screen")
+        for (line, picture) in before {
+            // A picture of nothing (the Duo's other screen, dark) would match any other.
+            XCTAssertGreaterThan((picture.max() ?? 0) - (picture.min() ?? 0), 0.4, "\(line) is seen before the change")
+        }
         let divider = app.descendants(matching: .any)["sidePane.divider"].firstMatch
         /// The divider's handle, dragged to `x` in the window.
         func drag(to x: CGFloat) {
@@ -289,12 +293,20 @@ final class ChatFullScreenTests: XCTestCase, ChatFullScreenSteps {
     /// The light of each line's row on screen, a value a point, for the rows whole in view.
     private func drawn(_ lines: [String], in app: XCUIApplication) -> [String: [Double]] {
         let list = app.descendants(matching: .any)["chat.messages"].firstMatch.frame
-        let frame = app.windows.firstMatch.frame
-        let taken = app.windows.firstMatch.screenshot().image
+        let window = app.windows.firstMatch.frame.size
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
-        // The window's picture in the points its elements' frames use (as `MessageHoldTests`).
-        let image = UIGraphicsImageRenderer(size: CGSize(width: frame.maxX, height: frame.maxY), format: format).image { _ in taken.draw(in: frame) }
+        // The screen the app is on, upright in its window's points: an open Duo lists the outer
+        // one too, dark (as `CountdownHoldTests`).
+        let taken = XCUIScreen.screens.lazy.compactMap { screen -> UIImage? in
+            let shot = screen.screenshot()
+            return UIImage(data: shot.pngRepresentation, scale: shot.image.scale)
+        }.first { abs($0.size.width - window.width) < 2 && abs($0.size.height - window.height) < 2 }
+        guard let taken else {
+            XCTFail("no screen's picture is the app's window (\(window))")
+            return [:]
+        }
+        let image = UIGraphicsImageRenderer(size: window, format: format).image { _ in taken.draw(in: CGRect(origin: .zero, size: window)) }
         var found: [String: [Double]] = [:]
         for line in lines {
             let element = row(line, in: app)

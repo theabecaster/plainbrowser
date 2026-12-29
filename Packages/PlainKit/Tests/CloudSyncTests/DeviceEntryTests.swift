@@ -1095,7 +1095,7 @@ import Testing
         #expect(afterSwitch == 0)
 
         // Relaunch on a database whose stored account is "account-1" with cached rows on disk:
-        // holding as CloudKitSync.init does hides them before start, and starting as "account-2"
+        // holding as the app does when the database opens hides them before start, and starting as "account-2"
         // removes them before releasing the hold.
         let c = try FakeDevice("C", server: server, now: { clock.now })
         await c.start(account: "account-1")
@@ -1103,7 +1103,7 @@ import Testing
         #expect(try await c.database.otherDevices(now: clock.now).map(\.id) == [otherID])
 
         let relaunched = try FakeDevice("C relaunched", server: server, database: c.database, now: { clock.now })
-        c.database.holdOtherDevices()
+        CloudKitSync.holdCachedDevices(in: c.database)
         #expect(try await c.database.otherDevices(now: clock.now).isEmpty)
         await relaunched.start(account: "account-2")
         #expect(try await c.database.otherDevices(now: clock.now).isEmpty)

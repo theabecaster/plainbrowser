@@ -195,6 +195,7 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
     /// True while `update` lays out, so `layoutSubviews` leaves the rows to it.
     private var isApplying = false
     private var isToppingUp = false
+    private var keepsSpareRows = false
     private var didWarmRows = false
 
     /// The card's corner radius as a sheet (Arc Search's, about 33 pt) and around a top bar's
@@ -1061,10 +1062,16 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
         }
     }
 
+    /// From the first frame on: the rows a start used up are replaced after it.
+    func keepSpareRows() {
+        keepsSpareRows = true
+        topUpSpareRows()
+    }
+
     /// Keeps a full list's worth of rows ready, made after the frame that used them up rather
     /// than during the next keystroke's frame.
     private func topUpSpareRows() {
-        guard spareRows.count < FixedChoices.maxAddressBarSuggestions, !isToppingUp else { return }
+        guard keepsSpareRows, spareRows.count < FixedChoices.maxAddressBarSuggestions, !isToppingUp else { return }
         isToppingUp = true
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }

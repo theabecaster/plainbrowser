@@ -16703,6 +16703,11 @@
      "kind": "Changed",
      "article": "notifications",
      "text": "A new friend request now notifies you like a message does, with a banner and a sound."
+    },
+    {
+     "kind": "Fixed",
+     "article": "first-launch-intro",
+     "text": "Plain opens a little faster."
     }
    ]
   }

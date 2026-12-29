@@ -11,6 +11,20 @@ New items go under "Open" or "New".
 
 ## Open
 
+### Launch
+
+- **The search field takes its focus before the first frame, and iOS's keyboard set-up races that frame's callback**
+  (launch-speed, 2026-12-28, open; for after 1.1; perf-baseline does the same). The focus is taken in
+  `BrowserViewController.viewIsAppearing`, 30 to 33 ms of the main thread before the frame is handed over. iOS then
+  finishes the keyboard's set-up (21 to 22 ms) when its own reply arrives, about when the display calls back. In the
+  starts where the keyboard comes first (about half), the callback and the opening's first motion come about 30 ms
+  later. The first picture does not wait for it. Idea, not built: give the field its focus in the first frame's callback.
+  - For: no race, and the focus work leaves the way to the first frame.
+  - Against: the work moves, it does not vanish: the main thread is busy right after the first frame, and "search field
+    ready" comes later. Keys typed on a hardware keyboard in that moment could be lost. The first frame has to be drawn in
+    the editing layout without focus. In starts without the splash the keyboard may rise later.
+  - It changes what `launchMs` holds, so judge it by what the screen shows and by the search field's time as well.
+
 ### Duo panes and side pane
 
 - **The page can be seen moving late in an unfold (2026-12-25, unfold-place):** in about a third of

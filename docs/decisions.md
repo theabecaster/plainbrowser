@@ -21825,6 +21825,20 @@ frame now waits for it or is gone:
 - **The sun's colors are read as they are.** They are sRGB already; the first color conversion of a process
   takes 4 ms. On the phone the name in the bar or the keyboard then makes that first conversion, so part
   of it only moved.
+- **A countdown card is asked for off the main thread (2026-12-28, launch-speed).** Every start says
+  `background` before its window connects, so every start asked ActivityKit whether a card is up (for the
+  push-to-start's background wake), and the first question took 6 ms of the main thread before the window
+  was made. It is asked at the same moment, on another thread; Messages still starts at once when a card
+  is up or appears. Isolated test runs skip the question, so `launchMs` never saw it: only a start by the
+  system did (docs/perf-log.md, 2026-12-28).
+- **The share folder is looked up off the main thread**, by the first import: every start waited 2 ms for it.
+- **The upkeep's set-up stays where it was** (iCloud's, the widgets', the shared saves', 3 ms, right after the
+  first frame is handed over). Moved behind that frame it did not bring the frame forward. The display's
+  callback and iOS's keyboard set-up (25 ms) arrive about a millisecond apart then; which comes first is
+  iOS's, and with less of Plain's work there the keyboard came first more often (docs/perf-log.md, 2026-12-28).
+- **Becoming active lays nothing out at a start.** The layout check of a return, frameless mode's look
+  at the page and the spare search rows come right after the first frame. The copied link is asked for
+  there only, not twice; its answer always came later than the question.
 - **What stays.** The system looks up Swift protocol conformances about as often as before, but every lookup
   goes through all of the app's, and those grew from 3,595 to 5,860. That is about 5 ms on the simulator
   and belongs to the size of the app, not to anything the launch does.

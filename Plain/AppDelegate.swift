@@ -29,11 +29,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         // Woken in the background with a countdown card up (its push-to-start): Messages starts
         // now, so the card gets its words and photo without waiting for Plain to be opened.
         if application.applicationState == .background, !TestIsolation.isActive {
-            if CountdownActivities.cardsAreLive {
-                _ = AppServices.shared.startMessages()
-            } else {
-                CountdownActivities.startMessagesWhenACardAppears { _ = AppServices.shared.startMessages() }
-            }
+            CountdownActivities.startMessagesForACard { _ = AppServices.shared.startMessages() }
         }
         #if DEBUG
         AppServices.shared.startTestCommentMentionTapIfRequested()

@@ -124,21 +124,29 @@ enum CountdownActivities {
     /// Plain, Apple: "wakes up your app, and grants it background runtime"): Messages starts, so
     /// the launch pass writes the card's record and redraws it. Measured: docs/research/notes.md,
     /// "A countdown card while Plain is closed".
-    static var cardsAreLive: Bool {
-        !Activity<CountdownActivityAttributes>.activities.isEmpty
-    }
-
-    /// A background launch can come before its card is listed (measured: the launch saw no card,
-    /// the card came a moment later): Messages starts when a countdown card appears within
+    ///
+    /// The launch can also come before its card is listed (measured: the launch saw no card, the
+    /// card came a moment later): Messages starts when a countdown card appears within
     /// `CountdownChoices.backgroundCardWaitSeconds`, then the wait ends.
-    static func startMessagesWhenACardAppears(_ start: @escaping @MainActor () -> Void) {
-        let watch = Task { @MainActor in
-            for await _ in Activity<CountdownActivityAttributes>.activityUpdates {
-                start()
-                return
+    ///
+    /// Asked at once, off the main thread: every start looks like a background one at this point,
+    /// and the first question to ActivityKit held each start's window back (docs/perf-log.md,
+    /// 2026-12-28).
+    static func startMessagesForACard(
+        isUp: @escaping @Sendable () -> Bool = { !Activity<CountdownActivityAttributes>.activities.isEmpty },
+        appears: @escaping @Sendable () async -> Bool = {
+            var cards = Activity<CountdownActivityAttributes>.activityUpdates.makeAsyncIterator()
+            return await cards.next() != nil
+        },
+        _ start: @escaping @MainActor @Sendable () -> Void
+    ) {
+        let watch = Task.detached(priority: .userInitiated) {
+            if !isUp() {
+                guard await appears() else { return }
             }
+            await start()
         }
-        Task { @MainActor in
+        Task.detached(priority: .utility) {
             try? await Task.sleep(for: .seconds(CountdownChoices.backgroundCardWaitSeconds))
             watch.cancel()
         }

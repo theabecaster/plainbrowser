@@ -1329,8 +1329,8 @@ the log all the same, so it says nothing about streaming.
 ### Started with accessibility on
 
 XCTest switches iOS's accessibility parts on in the app it starts. People who use VoiceOver, Voice Control or Switch
-Control should get the same (not measured: VoiceOver did not run in the simulator). iOS then loads 76 bundles on a thread of its own, soon after the app's first libraries. When that
-falls before the callback, the callback comes later.
+Control should get the same (not measured: VoiceOver did not run in the simulator). iOS then loads 76 bundles on a
+thread of its own, soon after the app's first libraries. When that falls before the callback, the callback comes later.
 
 - **In isolated starts** (`launchMs`'s own arguments, no test runner, no app logging) the loading moved before the
   callback at one merge, `f33926301` (perf-launch, 24 December). 18 counted starts a build; callback, and starts with the
@@ -1349,3 +1349,30 @@ falls before the callback, the callback comes later.
 
 - **Noted only:** in the isolated starts the callback was already 10 to 17 ms later than the baseline's at three merges
   before `f33926301`.
+
+### With saved tabs, and what is left
+
+An app used before, opened by the system, its own logging and accessibility off; 18 counted starts a build. The first
+picture is then the last page with its address bar. The fix against the baseline, medians in ms:
+
+| Saved tabs | Hand-over, baseline | Hand-over, fix | | Callback, baseline | Callback, fix | |
+|---|---|---|---|---|---|---|
+| 0 | 151.8 | 153.6 | +1.8 | 194.2 | 184.7 | -9.5 |
+| 1 | 140.1 | 146.0 | +5.9 | 157.8 | 164.2 | +6.4 |
+| 3 | 141.8 | 146.8 | +5.0 | 159.4 | 162.7 | +3.3 |
+| 3, again | 140.9 | 145.3 | +4.4 | 159.4 | 163.1 | +3.7 |
+| 30 | 136.6 | 143.4 | +6.8 | 157.8 | 166.2 | +8.4 |
+
+- **It does not grow much with the number of tabs.** The runs further up had the fix's hand-over about 3.5 ms earlier than
+  the baseline's: those starts had no saved tabs, and the app's logging was on.
+- **Where the time falls:** 6.0 ms more before the hand-over with three tabs, 3.5 of them in the site's name, which the
+  address bar draws itself since `71f423351`. **Cheaper drawing does not win it back**: with the line measured later the
+  hand-over was 144.8, drawn without its own bitmap 146.4, both 145.2, against 145.3 for the fix and 140.9 for the
+  baseline. The text system's first use is probably paid by whoever comes first; that is not proved.
+- **Accepted by the owner on 29 December 2026 for 1.1**: with saved tabs the frame is handed over about 4 to 7 ms later
+  than in the baseline. Not measured: the first picture on the glass with saved tabs, and the release itself there.
+
+**After 1.1: a regular measure of the start a person has.** `launchMs` runs isolated, with no saved tabs, under XCTest's
+accessibility parts, and iOS loads those before or after the callback by a margin of a few ms. A measure beside it should
+start the app by the system, used before, with 0 and 3 saved tabs, accessibility and the app's logging off; set the first
+block aside, count a fixed number of starts, and report the hand-over and the callback.

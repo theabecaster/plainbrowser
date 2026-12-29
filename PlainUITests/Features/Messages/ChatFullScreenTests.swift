@@ -313,14 +313,21 @@ final class ChatFullScreenTests: XCTestCase, ChatFullScreenSteps {
             guard element.exists else { continue }
             let place = element.frame.integral
             guard list.contains(place.insetBy(dx: 1, dy: 1)), let cut = image.cgImage?.cropping(to: place) else { continue }
-            var light = [UInt8](repeating: 0, count: cut.width * cut.height)
-            let context = CGContext(
-                data: &light, width: cut.width, height: cut.height, bitsPerComponent: 8, bytesPerRow: cut.width,
-                space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue
-            )
-            context?.draw(cut, in: CGRect(x: 0, y: 0, width: cut.width, height: cut.height))
-            found[line] = light.map { Double($0) / 255 }
+            var data = [UInt8](repeating: 0, count: cut.width * cut.height * 4)
+            data.withUnsafeMutableBytes { bytes in
+                let context = CGContext(
+                    data: bytes.baseAddress, width: cut.width, height: cut.height, bitsPerComponent: 8, bytesPerRow: cut.width * 4,
+                    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                )
+                context?.draw(cut, in: CGRect(x: 0, y: 0, width: cut.width, height: cut.height))
+            }
+            found[line] = stride(from: 0, to: data.count, by: 4).map { Double(data[$0 + 1]) / 255 }
+            print("WIDTH row \(line) at \(place) light \(found[line]?.min() ?? -1) to \(found[line]?.max() ?? -1)")
         }
+        let seen = XCTAttachment(image: image)
+        seen.name = "width-compared"
+        seen.lifetime = .keepAlways
+        add(seen)
         return found
     }
 }

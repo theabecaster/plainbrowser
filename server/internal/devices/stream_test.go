@@ -449,6 +449,29 @@ func TestReportBodyRules(t *testing.T) {
 		`{"t":"group_meta","commit":"` + strings.Repeat("A", 43) + `","photo":` + strings.Replace(ref, "image/jpeg", "image/png", 1) + `,"photo_hash":"` + strings.Repeat("A", 43) + `"}`:   true,
 		`{"t":"group_meta","commit":"` + strings.Repeat("A", 43) + `","no_photo":true,"photo":{"id":"x"}}`:                                                                                  false,
 		`{"t":"group_meta","commit":"` + strings.Repeat("A", 43) + `"}`:                                                                                                                     false,
+		// Plain Team's answers (team-report): what the app shows, by the
+		// app's own rules; the account's AI choice is never shown.
+		`{"t":"team_a","v":1,"in_reply_to":"q1","kind":"answer","text":"Open Settings.","place":"settings","ai":true}`: true,
+		`{"t":"team_a","v":1,"in_reply_to":"q1","kind":"unknown","text":"` + strings.Repeat("x", 1000) + `"}`:          true,
+		`{"t":"team_a","v":1,"in_reply_to":"q1","kind":"unknown","text":"` + strings.Repeat("x", 1001) + `"}`:          false,
+		`{"t":"team_a","v":1,"in_reply_to":"q1","kind":"answer","text":""}`:                                            false,
+		`{"t":"team_a","v":2,"in_reply_to":"q1","kind":"answer","text":"x"}`:                                           false,
+		`{"t":"team_a","v":1,"kind":"answer","text":"x"}`:                                                              false,
+		`{"t":"team_a","v":1,"in_reply_to":"q1","text":"x"}`:                                                           false,
+		`{"t":"team_a","v":1,"in_reply_to":"q1","kind":"consent","text":"yes","epoch":3}`:                              false,
+		`{"t":"team_a","v":1,"in_reply_to":"q1","kind":"device","text":"x"}`:                                           false,
+		`{"t":"team_a","v":1,"in_reply_to":"q1","kind":"device","text":"x","reason":"screen"}`:                         true,
+		`{"t":"team_a","v":1,"in_reply_to":"q1","kind":"answer","text":"x","ai":"yes"}`:                                false,
+		// What the reporter's app showed: these members and no other.
+		`{"t":"team_shown","v":1,"text":"Open Settings.","ai":false}`:                   true,
+		`{"t":"team_shown","v":1,"text":"` + strings.Repeat("x", 1000) + `","ai":true}`: true,
+		`{"t":"team_shown","v":1,"text":"` + strings.Repeat("x", 1001) + `","ai":true}`: false,
+		`{"t":"team_shown","v":1,"text":"","ai":true}`:                                  false,
+		`{"t":"team_shown","v":1,"text":"x"}`:                                           false,
+		`{"t":"team_shown","v":2,"text":"x","ai":true}`:                                 false,
+		`{"t":"team_shown","v":1,"text":"x","ai":"no"}`:                                 false,
+		`{"t":"team_shown","v":1,"text":"x","ai":true,"question":"my own words"}`:       false,
+		`{"t":"team_q","v":1,"id":"q1","text":"my own words"}`:                          false,
 		`{"t":"later"}`: false,
 		`{"t":7}`:       false,
 	} {
@@ -471,6 +494,28 @@ func TestReportReactionLines(t *testing.T) {
 	view := ItemView{Verified: true, Body: map[string]any{"t": "reaction", "emoji": "👍", "remove": false}}
 	if got := view.Lines(); len(got) != 1 || got[0] != "Reaction: 👍" {
 		t.Fatalf("lines %q", got)
+	}
+}
+
+// Plain Team's answers are control items. A verified one prints who wrote
+// it; one the reporter's app showed says first that nothing proves it
+// (team-report).
+func TestReportTeamAnswerLines(t *testing.T) {
+	if reportClass("team_a") != protocol.ClassControl || reportClass("team_shown") != protocol.ClassControl || reportClass("team_q") != 0 {
+		t.Fatal("class")
+	}
+	for _, c := range []struct {
+		view ItemView
+		want []string
+	}{
+		{ItemView{Verified: true, Body: map[string]any{"t": "team_a", "text": "Open\u202eit", "ai": true}}, []string{`AI answer: Open\u{202E}it`}},
+		{ItemView{Verified: true, Body: map[string]any{"t": "team_a", "text": "x"}}, []string{"Automatic answer: x"}},
+		{ItemView{Shown: true, Body: map[string]any{"t": "team_shown", "text": "x", "ai": false}},
+			[]string{"What the reporter's app showed as Plain Team's answer (not proven)", "Automatic answer: x"}},
+	} {
+		if got := c.view.Lines(); strings.Join(got, "|") != strings.Join(c.want, "|") {
+			t.Errorf("%q, want %q", got, c.want)
+		}
 	}
 }
 

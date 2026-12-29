@@ -352,30 +352,38 @@ extension MessagesEngine {
 
     func report(
         conversationID: String, category: Int, note: String, reportedAccountIDs: [String], chosenMessageIDs: [String],
-        contextMessageIDs: [String], seenThroughSeq: Int64?, profile: ReportedProfile? = nil
+        contextMessageIDs: [String], seenThroughSeq: Int64?, profile: ReportedProfile? = nil, answers: [ReportedAnswer] = []
     ) async throws -> Bool {
         try await withSession {
             try await performReport(
                 conversationID: conversationID, category: category, note: note, reportedAccountIDs: reportedAccountIDs,
-                chosenMessageIDs: chosenMessageIDs, contextMessageIDs: contextMessageIDs, seenThroughSeq: seenThroughSeq, profile: profile
+                chosenMessageIDs: chosenMessageIDs, contextMessageIDs: contextMessageIDs, seenThroughSeq: seenThroughSeq, profile: profile, answers: answers
             )
         }
     }
 
     private func performReport(
         conversationID: String, category: Int, note: String, reportedAccountIDs: [String], chosenMessageIDs: [String],
-        contextMessageIDs: [String], seenThroughSeq: Int64?, profile: ReportedProfile?
+        contextMessageIDs: [String], seenThroughSeq: Int64?, profile: ReportedProfile?, answers: [ReportedAnswer]
     ) async throws -> Bool {
         // A person from People Nearby with no conversation is reported by their profile alone,
         // under the nil conversation id (moderation §5.1).
         let conversationID = conversationID.isEmpty && profile != nil ? "00000000-0000-0000-0000-000000000000" : conversationID
         guard let store, let own, let deviceKey, let conversation = ID16(uuidString: conversationID) else { throw MessagesError.notSignedIn }
         let now = nowMs
-        struct Evidence: Sendable {
-            let header: Data
-            let body: Data
-            let sig: Data
+        typealias Evidence = ReportEvidence
+        // Plain Team's answers: only in its own chat, in a report about it alone.
+        var answered = [String: (position: Int64, items: [Evidence])]()
+        if !answers.isEmpty {
+            guard let team = config.plainTeam, reportedAccountIDs.compactMap(ID16.init(uuidString:)) == [team], await isPlainTeamDM(conversation) else {
+                throw MessagesError.notAllowed
+            }
+            for answer in answers {
+                guard let item = Self.answerEvidence(answer, team: team, conversation: conversation, own: own, key: deviceKey) else { continue }
+                answered[answer.id.lowercased()] = (Int64(answer.shownAt.timeIntervalSince1970 * 1000), [item])
+            }
         }
+        let shownAnswers = answered
         // Each message's evidence the reporter saw: the original envelope and every edit applied
         // to it up to the snapshot, in `seq` order.
         let limit = seenThroughSeq ?? Int64.max
@@ -385,6 +393,7 @@ extension MessagesEngine {
             let hidesMedia = (try db.int("SELECT hides_media FROM conversation WHERE server_id = ?", [conversation.uuidString]) ?? 0) == 1
             let marked = try String.fetchSet(db, sql: "SELECT message FROM hidden_mark WHERE conversation = ?", arguments: [conversation.uuidString])
             func evidence(_ id: String) throws -> (Int64, [Evidence])? {
+                if let answer = shownAnswers[id.lowercased()] { return answer }
                 // Someone's reaction: its own envelope, at its message's place.
                 if let reaction = ReportedReactionID.parse(id) {
                     guard let found = try Self.reactionForReport(reaction, conversation: conversation, through: limit, nowMs: Int64(now), in: db),
@@ -403,6 +412,8 @@ extension MessagesEngine {
                     guard let (h, rest) = SignedBlob.decode(blob), let (body, sig) = SignedBlob.decode(rest) else { return nil }
                     return Evidence(header: h, body: body, sig: sig)
                 }
+                // Beside answers, which have no place in the thread's order, a message goes by its time.
+                if !shownAnswers.isEmpty, let sent = try db.int("SELECT sent_at FROM message WHERE id = ?", [ref.rowID]) { return (sent, items) }
                 return (ref.position, items)
             }
             var chosen = [(position: Int64, items: [Evidence])]()
@@ -467,6 +478,38 @@ extension MessagesEngine {
             )
         }
         return try await postReport(reportID, bytes, throwing: true)
+    }
+
+    struct ReportEvidence: Sendable {
+        let header: Data
+        let body: Data
+        let sig: Data
+    }
+
+    /// The item of one of Plain Team's answers (protocol §12): the envelope it came in, when it is
+    /// kept and holds the very words the sheet showed; otherwise a `team_shown` item, signed by
+    /// this device alone, which the moderator reads as what this app showed, never as proof.
+    private nonisolated static func answerEvidence(
+        _ answer: ReportedAnswer, team: ID16, conversation: ID16, own: OwnIdentity, key: DeviceKey
+    ) -> ReportEvidence? {
+        guard !answer.text.isEmpty else { return nil }
+        if let blob = answer.evidence, let (h, rest) = SignedBlob.decode(blob), let (body, sig) = SignedBlob.decode(rest) {
+            var reader = ByteReader(h)
+            if let header = try? EnvelopeHeader(reading: &reader), (try? reader.finish()) != nil, header.senderAccount == team,
+               header.recipientAccount == own.account, header.conversationID == conversation, header.envelopeClass == .control,
+               let sent = TeamAnswer.parse(body), sent.kind != TeamAnswer.consentKind, sent.text == answer.text, sent.ai == answer.ai {
+                return ReportEvidence(header: h, body: body, sig: sig)
+            }
+        }
+        let body = answer.shownBody
+        let at = UInt64(max(0, answer.shownAt.timeIntervalSince1970) * 1000)
+        let header = EnvelopeHeader(
+            envelopeClass: .control, notify: .none, conversationID: conversation, membershipVersion: 0, membershipHash: .zero,
+            senderAccount: own.account, senderDevice: own.device, recipientAccount: own.account, recipientDevice: own.device, prekeyID: .zero,
+            clientID: Identifiers.makeClientID(nowMs: at), senderTs: at, reply: nil, bodyLen: UInt32(body.count), bodyHash: Crypto.sha256(body)
+        ).encoded()
+        guard let sig = try? key.signing.sign(ReportedAnswer.signedBytes(header: header)) else { return nil }
+        return ReportEvidence(header: header, body: body, sig: sig)
     }
 
     /// Sends one stored report. True: the server has it (or refused it for good) and the row is gone.

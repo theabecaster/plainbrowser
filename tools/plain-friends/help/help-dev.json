@@ -16715,6 +16715,23 @@
      "text": "The page about Hide Controls no longer shows after an update."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "plain-team",
+     "text": "Answers in Plain Team's chat can be reported: touch and hold one, then Report…."
+    },
+    {
+     "kind": "Fixed",
+     "article": "plain-team",
+     "text": "Plain Team's chat is in Messages again after Start Fresh on another device."
+    }
+   ]
   }
  ]
 }

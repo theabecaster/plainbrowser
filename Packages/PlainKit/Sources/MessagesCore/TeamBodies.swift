@@ -70,6 +70,9 @@ public struct TeamAnswer: Sendable, Equatable {
     public var reason: TeamDeviceReason?
     /// Kind `consent` only: the epoch of the account's choice the text names.
     public var epoch: Int?
+    /// The signed envelope it came in, for a report of it (`ReportedAnswer`); nil for what is never
+    /// shown as sent: the account's choice and a device ask (its card has the app's own words).
+    public var evidence: Data?
 
     public init(
         inReplyTo: String, kind: String, text: String, place: String? = nil, offer: String? = nil, ai: Bool = false,

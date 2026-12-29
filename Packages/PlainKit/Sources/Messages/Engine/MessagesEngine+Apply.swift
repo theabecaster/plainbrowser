@@ -287,6 +287,9 @@ extension MessagesEngine {
                 // in the history log; the service shows it only if it still waits (§18).
                 if history == nil, try isTrustedPlainTeam(db) {
                     result.teamAnswer = TeamAnswer.parse(opened.plaintext.body)
+                    if let kind = result.teamAnswer?.kind, kind != TeamAnswer.consentKind, kind != TeamAnswer.deviceKind {
+                        result.teamAnswer?.evidence = evidence
+                    }
                 }
                 return result
             case .unknown where header.envelopeClass != .message:

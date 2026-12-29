@@ -474,6 +474,7 @@ func age(now, t time.Time) string {
 // reportRow is a stored report.
 type reportRow struct {
 	Reporter ids.ID
+	Device   ids.ID // the reporter's, which signed the report
 	ID       ids.ID
 	State    string
 	Outcome  *string
@@ -486,12 +487,17 @@ type reportRow struct {
 	Rev      int
 }
 
-const reportColumns = `reporter, report_id, state, outcome, category, hold, received_at, reported, items, request, rev`
+const reportColumns = `reporter, reporter_device, report_id, state, outcome, category, hold, received_at, reported, items, request, rev`
 
 func scanReport(row pgx.Row) (*reportRow, error) {
 	var r reportRow
-	err := row.Scan(&r.Reporter, &r.ID, &r.State, &r.Outcome, &r.Category, &r.Hold, &r.Received, &r.Reported, &r.Items, &r.Request, &r.Rev)
+	err := row.Scan(&r.Reporter, &r.Device, &r.ID, &r.State, &r.Outcome, &r.Category, &r.Hold, &r.Received, &r.Reported, &r.Items, &r.Request, &r.Rev)
 	return &r, err
+}
+
+// origin is what a report's items are checked against (devices.VerifyItem).
+func (e *Env) origin(r *reportRow, req *devices.Report) devices.ReportOrigin {
+	return devices.ReportOrigin{Reporter: r.Reporter, Device: r.Device, Conversation: req.ConversationID, Team: e.teamAccount(), Reported: req.Reported}
 }
 
 // reportKind says which kind of report an id names: "ai", "comment" or
@@ -645,9 +651,10 @@ func (e *Env) reportsShow(ctx context.Context, id, kind string) error {
 		ts   uint64
 		n    int
 	}
+	origin := e.origin(r, &req)
 	var items []shown
 	for i, it := range req.Items {
-		v := devices.VerifyItem(ctx, e.Pool, it, r.Reporter, req.ConversationID)
+		v := devices.VerifyItem(ctx, e.Pool, it, origin)
 		s := shown{view: v, n: i}
 		if v.Header != nil {
 			s.ts = v.Header.SenderTS
@@ -657,11 +664,20 @@ func (e *Env) reportsShow(ctx context.Context, id, kind string) error {
 	sort.SliceStable(items, func(i, j int) bool { return items[i].ts < items[j].ts })
 	for _, s := range items {
 		v := s.view
-		if !v.Verified {
+		at := ""
+		if v.Header != nil {
+			at = time.UnixMilli(int64(v.Header.SenderTS)).UTC().Format(time.RFC3339)
+		}
+		switch {
+		case v.Shown:
+			// The reporter's own word: no sender is named for it.
+			e.printf("[%s] Not proven  %s\n", v.Role, at)
+		case v.Verified:
+			e.printf("[%s] %s  %s\n", v.Role, e.handleOf(ctx, v.Header.SenderAccount), at)
+		default:
 			e.printf("[%s] Could not be verified\n", v.Role)
 			continue
 		}
-		e.printf("[%s] %s  %s\n", v.Role, e.handleOf(ctx, v.Header.SenderAccount), time.UnixMilli(int64(v.Header.SenderTS)).UTC().Format(time.RFC3339))
 		for _, line := range v.Lines() {
 			e.printf("    %s\n", line)
 		}
@@ -1095,7 +1111,7 @@ func (e *Env) ban(ctx context.Context, who string, flags map[string]string) erro
 		}
 		// The report must hold a chosen item that verifies and whose sender
 		// is that account.
-		if !devices.SupportsBan(ctx, e.Pool, &req, r.Reporter, id) {
+		if !devices.SupportsBan(ctx, e.Pool, &req, e.origin(r, &req), id) {
 			return errors.New("refused: the report holds no chosen item that verifies and was sent by that account. Nothing changed")
 		}
 		reportID = &auth.Evidence{ID: r.ID, Reporter: r.Reporter, Received: r.Received}

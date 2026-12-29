@@ -523,7 +523,7 @@ nonisolated public struct ChatTeamMark: Hashable, Sendable {
     public var device: TeamDeviceCard?
     /// The card that asks whether Plain's AI may answer (team-ai-consent).
     public var aiCard: TeamAICard?
-    /// An entry of the help log on this phone, not a message: no menu, no reply, no reactions.
+    /// An entry of the help log on this phone, not a message: no reply, no reactions.
     public var isLocal: Bool
     /// A welcome's notice level (2: Abe can read this chat); once its cell was on screen, the
     /// chat keeps its questions for him (`TeamChat.noticeShown`).

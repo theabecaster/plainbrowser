@@ -7,12 +7,16 @@ import Foundation
 public enum ShownName {
     /// The reserved namespace a Plain-assigned handle starts with.
     static let namespace = "plain."
+    /// Plain's help account, by its reserved handle, and its name. Its profile came once, to the
+    /// device the account had then: after Start Fresh on another its chat was titled "team"
+    /// (team-report, 2026-12-29).
+    static let team = (handle: "plain.team", name: "Plain Team")
     /// What counts as blank around a name: space, tab and line breaks (a profile's name keeps no
     /// other controls), the same set in Swift and SQL.
     static let blank = CharacterSet(charactersIn: " \t\n\r")
 
     public static func of(name: String?, handle: String) -> String {
-        given(name) ?? bare(handle)
+        given(name) ?? (handle.lowercased() == team.handle ? team.name : bare(handle))
     }
 
     /// The name the person set, trimmed; nil when they set none (blank counts as none). Screens
@@ -33,7 +37,7 @@ public enum ShownName {
     /// expressions). Keep it in step with `of(name:handle:)`.
     public static func sql(name: String, handle: String) -> String {
         """
-        coalesce(nullif(trim(\(name), ' ' || char(9, 10, 13)), ''), CASE WHEN length(\(handle)) > \(namespace.count) AND lower(substr(\(handle), 1, \(namespace.count))) = '\(namespace)' \
+        coalesce(nullif(trim(\(name), ' ' || char(9, 10, 13)), ''), CASE WHEN lower(\(handle)) = '\(team.handle)' THEN '\(team.name)' WHEN length(\(handle)) > \(namespace.count) AND lower(substr(\(handle), 1, \(namespace.count))) = '\(namespace)' \
         THEN substr(\(handle), \(namespace.count + 1)) ELSE \(handle) END)
         """
     }

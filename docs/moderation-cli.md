@@ -174,7 +174,7 @@ message: {
     "verified": true,
     "sender": Account | null,          // null when not verified
     "sent_at": "<time>" | null,
-    "lines": ["Text: …", "Attachment (not shown)"]   // [] when not verified
+    "lines": ["Text: …", "Attachment (not shown)"]   // [] when not verified, but for the case below
   }, …],
   "profile": {                         // a person reported from People Nearby; null otherwise
     "handle": "ana", "name": "Ana",    // as the reporter saw them
@@ -197,6 +197,10 @@ ai: {
   "answer": "…", "page_url": "…" | null, "query": "…" | null, "sources": ["…"]
 }
 ```
+
+An item with `verified: false`, `sender: null` and `lines` that are not empty is what the reporter's app
+showed as Plain Team's answer (moderation §6.3; team-report, 2026-12-29). Its first line says that it is
+not proven. Show the lines; never show it as a message Plain Team is known to have sent.
 
 ## `reports summary [--json]`
 

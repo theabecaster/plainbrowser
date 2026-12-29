@@ -980,7 +980,10 @@ account in `reported_account_ids`, 0 to 10 chosen items, `conversation_id` the n
 no conversation, and the `plain.report.v2` manifest (protocol §12; report-gaps, 2026-12-20). A
 server from before it refuses such a report (`400 malformed` with no item, `400 bad_signature`
 with one), so the server ships first. A group's new name or photo goes as its own `group_meta`
-envelope (class `control`), like any item.
+envelope (class `control`), like any item. An answer of Plain Team goes as its `team_a` envelope, or
+as a `team_shown` item (protocol §12; team-report, 2026-12-29). The answer to the request is the same
+for every item: a server from before it takes the report and stores it, and its moderation tool
+shows these items as "Could not be verified"; after its update the same stored report shows them.
 `report_id` is the idempotency key (moderation: same hash returns the first answer, other hash 409
 `report_conflict`). 202 `{"report_id", "status": "received"}`.
 

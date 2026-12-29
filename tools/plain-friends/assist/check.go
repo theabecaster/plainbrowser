@@ -190,7 +190,9 @@ func Check(r Reply, req Request, h *Help) Checked {
 		}
 		r.Text = text
 	}
-	if r.Kind == KindAnswer && askedIsNewer(h, req) {
+	sent := r.Text
+	led := r.Kind == KindAnswer && askedIsNewer(h, req)
+	if led {
 		// The question asks for a feature newer than the person's build: "is it in my
 		// version" is a fact the bot knows, so its fixed line says it (lead, batch 9).
 		r.Text = leadWithNewer(r.Text, h, req)
@@ -200,6 +202,10 @@ func Check(r Reply, req Request, h *Help) Checked {
 	if r.Kind == KindAnswer {
 		r.Text = dropNewerNoteSteps(r.Text, h, req)
 	}
+	// Nothing of the model's words left: this is the bot's fixed line, as when
+	// dropNewerSteps leaves nothing, never a reply in the model's own words
+	// (REL-007-en was graded for faithfulness as one).
+	fixed := r.Text == h.Line("newer", req.Lang) && (led || r.Text != sent)
 	// No provider's name (owner, 2026-12-10), unless the articles it answers
 	// from hold it in another sense (the search engine ChatGPT).
 	if name := providerName(r.Text, req); name != "" {
@@ -217,7 +223,7 @@ func Check(r Reply, req Request, h *Help) Checked {
 		// (team-app-knowledge-plan.md part 2), whatever offer the model gave.
 		r.Offer = OfferReport
 	}
-	return Checked{Send: true, Kind: r.Kind, Text: r.Text, Place: r.Place, Offer: r.Offer, Model: true, Asks: asks}
+	return Checked{Send: true, Kind: r.Kind, Text: r.Text, Place: r.Place, Offer: r.Offer, Model: !fixed, Asks: asks}
 }
 
 func validKind(k string) bool { return contains(Kinds, k) }
@@ -910,7 +916,8 @@ func dropNewerSteps(text, reason string, h *Help, req Request) (string, bool) {
 // version doesn't have it yet."). If the line would make the reply fail the
 // text checks, the reply goes as it was.
 func addNewerUpdate(text string, h *Help, req Request) string {
-	if reNewerUpdate.MatchString(text) || !namesNewerVersion(text, req.Releases) && !saysNewerFeature(text, req.Releases) {
+	about, rel := withoutOwnNames(text, h, req.Releases)
+	if reNewerUpdate.MatchString(text) || !namesNewerVersion(about, rel) && !saysNewerFeature(about, rel) {
 		return text
 	}
 	line := h.Line("newer", req.Lang)
@@ -922,6 +929,229 @@ func addNewerUpdate(text string, h *Help, req Request) string {
 		return text
 	}
 	return out
+}
+
+// reRename is a Changed note that gives a feature a new name: "Read Aloud is
+// now called Listen to Page, in More."
+var reRename = regexp.MustCompile(`^(.+?) is now called ([^,:;.]+)`)
+
+// renamed returns the name a newer note replaces and the name it brings, when
+// the person's build has the feature under the first and not the second.
+func renamed(l NoteLine, h *Help) (own, brings string, ok bool) {
+	if l.Kind != "Changed" {
+		return "", "", false
+	}
+	m := reRename.FindStringSubmatch(Normalize(l.Text))
+	if m == nil || !h.hasName(m[1]) || h.hasName(m[2]) {
+		return "", "", false
+	}
+	return nameKey(m[1]), nameKey(m[2]), true
+}
+
+// saysName reports whether text says the name (a nameKey) as whole words.
+func saysName(text, key string) bool {
+	return regexp.MustCompile(wordStart + regexp.QuoteMeta(key) + wordEnd).MatchString(nameKey(Normalize(text)))
+}
+
+// withoutOwnNames leaves out the renames whose own name the reply says: the
+// person's build has that feature, so its newer name is no reason to update.
+// It returns the reply without the sentences that give such a newer name, and
+// r without those notes. A sentence that also names what another newer note
+// brings stays; a name the rename's note or the build's own article uses too
+// (More) is not one.
+func withoutOwnNames(text string, h *Help, r Releases) (string, Releases) {
+	rest := Releases{Version: r.Version}
+	var newNames []string
+	shared := map[string]bool{}
+	add := func(n string) { shared[nameKey(n)] = true }
+	for _, l := range r.Lines {
+		own, brings, ok := renamed(l, h)
+		if !ok || !saysName(text, own) {
+			rest.Lines = append(rest.Lines, l)
+			continue
+		}
+		newNames = append(newNames, brings)
+		h.addNamesFrom(Normalize(l.Text), add)
+		for _, a := range h.Articles {
+			if a.ID == l.Article {
+				for _, body := range a.Body {
+					h.addNamesFrom(Normalize(body), add)
+				}
+			}
+		}
+	}
+	if len(newNames) == 0 {
+		return text, r
+	}
+	var others []string
+	for _, l := range rest.Lines {
+		if l.Version == "" || l.Unreleased || l.Yours || l.Version == r.Version || l.Kind == LineRemoved {
+			continue
+		}
+		h.addNamesFrom(Normalize(l.Text), func(n string) {
+			if k := nameKey(n); !shared[k] && !commonWord(k) && !reVersionName.MatchString(k) {
+				others = append(others, k)
+			}
+		})
+	}
+	says := func(sentence string, names []string) bool {
+		for _, n := range names {
+			if saysName(sentence, n) {
+				return true
+			}
+		}
+		return false
+	}
+	var kept []string
+	for _, sentence := range splitSentences(text) {
+		if !says(sentence, newNames) || says(sentence, others) {
+			kept = append(kept, strings.TrimSpace(sentence))
+		}
+	}
+	return strings.Join(kept, " "), rest
+}
+
+// reAnyVersion is a sentence's word for a version: a number, "a newer
+// version" or the person's own.
+var reAnyVersion = regexp.MustCompile(reVersion.String() + `|` + reNewerPhrase.String() + `|\b(your|this) version\b|\b(tu|esta) versi[oó]n\b`)
+
+// newerNameFor reports whether a sentence gives the name a rename brings to a
+// newer version, every time it says it: the version that goes with the name is
+// the last one before it in its clause, else the first one after it there
+// (with the build's own name not between them: that one's version then), else
+// the last one in the clauses before. Names are nameKeys.
+func newerNameFor(sentence, brings, own string, r Releases) bool {
+	newer := func(v string) bool { return reNewerPhrase.MatchString(v) || namesNewerVersionAny(v, r) }
+	before, found := "", false
+	for _, clause := range reClause.Split(nameKey(Normalize(sentence)), -1) {
+		for from := 0; ; {
+			i := strings.Index(clause[from:], brings)
+			if i < 0 {
+				break
+			}
+			at, end := from+i, from+i+len(brings)
+			version := before
+			if said := reAnyVersion.FindAllString(clause[:at], -1); len(said) > 0 {
+				version = said[len(said)-1]
+			} else if m := reAnyVersion.FindStringIndex(clause[end:]); m != nil && !strings.Contains(clause[end:end+m[0]], own) {
+				version = clause[end+m[0] : end+m[1]]
+			}
+			if !newer(version) {
+				return false
+			}
+			found, from = true, end
+		}
+		if said := reAnyVersion.FindAllString(clause, -1); len(said) > 0 {
+			before = said[len(said)-1]
+		}
+	}
+	return found
+}
+
+// reClause is where a sentence's clauses part.
+var reClause = regexp.MustCompile(`[,;:()]| - `)
+
+// stepWord is a word of a note or a sentence that can name a place or a step.
+type stepWord struct {
+	word   string
+	name   bool // written with a capital: a control's name (More), not "more"
+	starts bool // the first of its clause: no pair with the word before
+}
+
+func stepWords(text string) []stepWord {
+	var out []stepWord
+	for _, clause := range reClause.Split(Normalize(text), -1) {
+		starts := true
+		for _, w := range strings.FieldsFunc(clause, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '\'' }) {
+			if f := fold(w); !helpStop[f] {
+				out = append(out, stepWord{f, capital(w), starts})
+				starts = false
+			}
+		}
+	}
+	return out
+}
+
+// ownSteps reports whether a sentence that shares a newer rename note's words
+// gives the feature's name and place in the person's own build (REL-025-en:
+// "In Plain 0.8, it's called Read Aloud: open an article, tap More, then Read
+// Aloud", beside "Read Aloud is now called Listen to Page, in More"). It says
+// the build's own name, says the new one only as a newer version's, and one
+// sentence of the build's own article holds every other word it shares with
+// the note, two together where the note has them together: a place only the
+// newer version has is not in it.
+func ownSteps(sentence string, l NoteLine, h *Help, r Releases) bool {
+	own, brings, ok := renamed(l, h)
+	if !ok || !saysName(sentence, own) || saysName(sentence, brings) && !newerNameFor(sentence, brings, own, r) {
+		return false
+	}
+	// The words of the renaming itself are no step.
+	frame := map[string]bool{"called": true}
+	for _, w := range Words(brings) {
+		frame[w] = true
+	}
+	for _, w := range Words(own) {
+		delete(frame, w)
+	}
+	said, saidPair := map[string]bool{}, map[[2]string]bool{}
+	words := stepWords(sentence)
+	for i, w := range words {
+		said[w.word] = true
+		if !w.starts {
+			saidPair[[2]string{words[i-1].word, w.word}] = true
+		}
+	}
+	var need []stepWord
+	var needPair [][2]string
+	note := stepWords(l.Text)
+	for i, w := range note {
+		if frame[w.word] || !said[w.word] {
+			continue
+		}
+		need = append(need, w)
+		if !w.starts && !frame[note[i-1].word] {
+			if p := [2]string{note[i-1].word, w.word}; saidPair[p] {
+				needPair = append(needPair, p)
+			}
+		}
+	}
+	backs := func(sentence string) bool {
+		has, hasName, pair := map[string]bool{}, map[string]bool{}, map[[2]string]bool{}
+		words := stepWords(sentence)
+		for i, w := range words {
+			has[w.word] = true
+			hasName[w.word] = hasName[w.word] || w.name
+			if !w.starts {
+				pair[[2]string{words[i-1].word, w.word}] = true
+			}
+		}
+		for _, w := range need {
+			if !has[w.word] || w.name && !hasName[w.word] {
+				return false
+			}
+		}
+		for _, p := range needPair {
+			if !pair[p] {
+				return false
+			}
+		}
+		return true
+	}
+	for _, a := range h.Articles {
+		if a.ID != l.Article {
+			continue
+		}
+		for _, texts := range []map[string]string{a.Answer, a.Body} {
+			for _, text := range texts {
+				for _, s := range splitSentences(text) {
+					if backs(s) {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
 }
 
 // askedIsNewer reports whether the release line matched with the question
@@ -957,7 +1187,9 @@ func leadWithNewer(text string, h *Help, req Request) string {
 		if reNewerUpdate.MatchString(norm) || namesNewerVersionAny(norm, req.Releases) {
 			continue
 		}
-		if t := strings.TrimSpace(sentence); t != "" {
+		// Nor the line itself, which dropNewerSteps or the model may have put
+		// there already (REL-002-es and REL-005-en said it twice).
+		if t := strings.TrimSpace(sentence); t != "" && !strings.Contains(line, t) {
 			kept = append(kept, t)
 		}
 	}
@@ -1130,9 +1362,15 @@ func commonWord(k string) bool {
 // 2026-12-17: "dictate a search by tapping the address bar, then the
 // microphone at the right end of the field", the note's own words). A
 // sentence goes when it holds at least three of the step's words and most of
-// them. When nothing else is left, the fixed newer-version line stands alone.
+// them. A sentence that gives a renamed feature's name and place in the
+// person's own build stays (ownSteps). When nothing else is left, the fixed
+// newer-version line stands alone.
 func dropNewerNoteSteps(text string, h *Help, req Request) string {
-	var steps []map[string]bool
+	type noteStep struct {
+		line  NoteLine
+		words map[string]bool
+	}
+	var steps []noteStep
 	for _, l := range req.Releases.Lines {
 		if l.Unreleased || l.Yours || l.Version == "" || l.Version == req.Releases.Version || l.Kind == LineRemoved {
 			continue
@@ -1148,7 +1386,7 @@ func dropNewerNoteSteps(text string, h *Help, req Request) string {
 			}
 		}
 		if len(words) >= 3 {
-			steps = append(steps, words)
+			steps = append(steps, noteStep{l, words})
 		}
 	}
 	if len(steps) == 0 {
@@ -1162,14 +1400,14 @@ func dropNewerNoteSteps(text string, h *Help, req Request) string {
 			have[w] = true
 		}
 		repeat := false
-		for _, words := range steps {
+		for _, s := range steps {
 			n := 0
-			for w := range words {
+			for w := range s.words {
 				if have[w] {
 					n++
 				}
 			}
-			if n >= 3 && n*5 >= len(words)*3 {
+			if n >= 3 && n*5 >= len(s.words)*3 && !ownSteps(sentence, s.line, h, req.Releases) {
 				repeat = true
 				break
 			}

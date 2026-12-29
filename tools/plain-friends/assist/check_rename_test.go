@@ -1,0 +1,110 @@
+package assist
+
+import (
+	"strings"
+	"testing"
+)
+
+// check08 checks an answer to a question from the 0.8 fixture build, with the
+// notes the service would give it.
+func check08(t *testing.T, notes []Release) (*Help, func(lang, question, kind, text string) Checked) {
+	t.Helper()
+	base := devHelp(t)
+	h, ok := FixtureHelp(base, 2600000100)
+	if !ok {
+		t.Fatal("no 0.8 fixture")
+	}
+	if notes == nil {
+		notes = h.Releases
+	}
+	return h, func(lang, question, kind, text string) Checked {
+		rel := SelectReleasesAskedAll(notes, 2600000100, nil, askedArticles(base, question), true)
+		return Check(Reply{Kind: kind, Text: text}, Request{Lang: lang, Releases: rel}, h)
+	}
+}
+
+// REL-025-en (runs 20261229-091917 and -143555): a renamed feature's name and
+// place in the person's own build are sent as written. The rename's note
+// shares most of their words, and the filter took them for the newer steps.
+func TestARenamedFeaturesOwnNameAndPlaceAreSent(t *testing.T) {
+	_, check := check08(t, nil)
+	for _, c := range []struct{ lang, question, text string }{
+		// The model's own replies, as saved.
+		{"en", "where is listen to page", "In Plain 0.8, it’s called Read Aloud: open an article, tap More, then Read Aloud."},
+		{"en", "where is listen to page", "In Plain 0.8, it’s called Read Aloud: open More on an article, then tap Read Aloud."},
+		{"en", "where is listen to page", "In Plain 0.8, it’s called Read Aloud: open an article, tap More, then Read Aloud. In Plain 0.9, it’s called Listen to Page."},
+		{"en", "where is listen to page", "In Plain 0.8, it’s called Read Aloud. On an article, open More and tap Read Aloud."},
+		{"es", "no encuentro Reopen Closed Tab", "En Plain 0.8 se llama Undo Close Tab: mantén pulsado More y tócalo. En iPad y Duo, mantén pulsado Tabs."},
+		// The new name beside it, as a newer version's.
+		{"en", "where is listen to page", "In your version it's called Read Aloud, in More; Listen to Page is its name in Plain 0.9."},
+		{"en", "where is listen to page", "Listen to Page is the name in Plain 0.9; in yours it's called Read Aloud, in More."},
+		{"es", "dónde está Listen to Page", "En tu versión se llama Read Aloud, en More; en Plain 0.9 se llama Listen to Page."},
+		{"es", "dónde está Listen to Page", "En Plain 0.8 se llama Read Aloud: abre More y toca Read Aloud. En Plain 0.9 se llama Listen to Page."},
+		{"en", "where is reopen closed tab", "In your version it's called Undo Close Tab: touch and hold More (Tabs on iPad and Duo), then tap it."},
+	} {
+		if got := check(c.lang, c.question, KindAnswer, c.text); !got.Send || got.Text != c.text || !got.Model {
+			t.Errorf("%q\n changed: %+v", c.text, got)
+		}
+	}
+}
+
+// The other direction: what the person's build lacks still goes, though the
+// reply says the build's own name.
+func TestARenamesNewerStepsStillGo(t *testing.T) {
+	h, check := check08(t, nil)
+	moved := []Release{
+		{Build: 2600000100, Version: "0.8"},
+		{Build: 2600000200, Version: "0.9", Lines: []ReleaseLine{
+			line("Changed", "listen", "Read Aloud is now called Listen to Page, in Page Tools."),
+			line("New", "translate", "Translate a page you can't read: open More and tap Translate."),
+		}},
+	}
+	_, checkMoved := check08(t, moved)
+	for _, c := range []struct {
+		name       string
+		check      func(lang, question, kind, text string) Checked
+		lang, text string
+	}{
+		{"the new name as this version's", check, "en", "In Plain 0.8, Read Aloud is called Listen to Page, in More."},
+		{"the new name with no version", check, "en", "Read Aloud is now called Listen to Page, in More."},
+		{"the names swapped", check, "en", "Listen to Page is called Read Aloud in Plain 0.9, in More."},
+		{"Spanish: the new name as this version's", check, "es", "En tu versión, Read Aloud se llama Listen to Page, en More."},
+		{"Spanish: the new name with no version", check, "es", "Read Aloud ahora se llama Listen to Page, en More."},
+		{"a place only the newer version has", checkMoved, "en", "In Plain 0.8, it's called Read Aloud, in the page tools."},
+		{"Spanish: that place, with the newer name right", checkMoved, "es", "Se llama Read Aloud, en Page Tools; en Plain 0.9 se llama Listen to Page."},
+		{"the newer place of Reopen Closed Tab", check, "en", "In your version it's called Undo Close Tab: touch and hold Tabs, then tap it."},
+		{"a feature the build lacks", check, "en", "Dictate a search by tapping the address bar, then the microphone at the right end of the field."},
+	} {
+		got := c.check(c.lang, "where is listen to page", KindAnswer, c.text)
+		if got.Send && got.Text != h.Line("newer", c.lang) {
+			t.Errorf("%s: %q went through: %+v", c.name, c.text, got)
+		}
+	}
+	// Only the own sentence stays when another gives the newer steps.
+	own := "In Plain 0.8, it's called Read Aloud: open an article, tap More, then Read Aloud."
+	if got := check("en", "where is listen to page", KindAnswer, own+" Open More and tap Listen to Page."); got.Send && strings.Contains(got.Text, "Listen to Page") {
+		t.Errorf("the newer name's steps went through: %+v", got)
+	}
+}
+
+// REL-007-en: when only the bot's fixed newer line is left, it is a fixed
+// line (never "the model's own words"), whichever filter left it; with any
+// words of the model's beside it, it is not.
+func TestTheNewerLineAloneIsAFixedLine(t *testing.T) {
+	h, check := check08(t, nil)
+	for _, c := range []struct{ lang, question, text string }{
+		{"en", "how do i get the coral icon for plain on my home screen", "Picking another look for Plain’s Home Screen icon is in Plain 1.0. Update Plain in the App Store to get it."},
+		{"es", "cómo cambio el icono de la app de plain", "Cambiar el icono está en Plain 1.0; tu versión, Plain 0.8, aún no lo tiene."},
+		{"es", "¿puedo cambiarle el icono a plain?", "Sí, pero está en Plain 1.0: actualiza desde el App Store y ve a Settings › App Icon."},
+		{"en", "can plain translate a page into english", h.Line("newer", "en")},
+		{"en", "where do i change the search engine", "Dictate a search by tapping the address bar, then the microphone at the right end of the field."},
+	} {
+		if got := check(c.lang, c.question, KindAnswer, c.text); !got.Send || got.Text != h.Line("newer", c.lang) || got.Model {
+			t.Errorf("%q: want the fixed line, not the model's: %+v", c.text, got)
+		}
+	}
+	got := check("en", "how do i dictate a search instead of typing", KindAnswer, "Dictating a search is in Plain 0.9. Your version, Plain 0.8, doesn’t have it.")
+	if !got.Send || got.Text == h.Line("newer", "en") || !got.Model {
+		t.Errorf("the model's words beside the line: %+v", got)
+	}
+}

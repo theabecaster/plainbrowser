@@ -294,10 +294,8 @@ final class ChatFullScreenTests: XCTestCase, ChatFullScreenSteps {
     private func drawn(_ lines: [String], in app: XCUIApplication) -> [String: [Double]] {
         let list = app.descendants(matching: .any)["chat.messages"].firstMatch.frame
         let window = app.windows.firstMatch.frame.size
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        // The screen the app is on, upright in its window's points: an open Duo lists the outer
-        // one too, dark (as `CountdownHoldTests`).
+        // The screen the app is on: an open Duo lists the outer one too, dark (as
+        // `CountdownHoldTests`).
         let taken = XCUIScreen.screens.lazy.compactMap { screen -> UIImage? in
             let shot = screen.screenshot()
             return UIImage(data: shot.pngRepresentation, scale: shot.image.scale)
@@ -306,28 +304,33 @@ final class ChatFullScreenTests: XCTestCase, ChatFullScreenSteps {
             XCTFail("no screen's picture is the app's window (\(window))")
             return [:]
         }
-        let image = UIGraphicsImageRenderer(size: window, format: format).image { _ in taken.draw(in: CGRect(origin: .zero, size: window)) }
+        // Drawn upright into pixels of the test's own, one a point: on the open Duo a picture's
+        // `cgImage` lies sideways, and a cut of it is another part of the screen.
+        let width = Int(window.width), height = Int(window.height)
+        var data = [UInt8](repeating: 0, count: width * height * 4)
+        data.withUnsafeMutableBytes { bytes in
+            guard let context = CGContext(
+                data: bytes.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return }
+            context.translateBy(x: 0, y: CGFloat(height))
+            context.scaleBy(x: 1, y: -1)
+            UIGraphicsPushContext(context)
+            taken.draw(in: CGRect(x: 0, y: 0, width: width, height: height))
+            UIGraphicsPopContext()
+        }
         var found: [String: [Double]] = [:]
         for line in lines {
             let element = row(line, in: app)
             guard element.exists else { continue }
-            let place = element.frame.integral
-            guard list.contains(place.insetBy(dx: 1, dy: 1)), let cut = image.cgImage?.cropping(to: place) else { continue }
-            var data = [UInt8](repeating: 0, count: cut.width * cut.height * 4)
-            data.withUnsafeMutableBytes { bytes in
-                let context = CGContext(
-                    data: bytes.baseAddress, width: cut.width, height: cut.height, bitsPerComponent: 8, bytesPerRow: cut.width * 4,
-                    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-                )
-                context?.draw(cut, in: CGRect(x: 0, y: 0, width: cut.width, height: cut.height))
+            let place = element.frame.integral.intersection(CGRect(x: 0, y: 0, width: width, height: height))
+            guard list.contains(place.insetBy(dx: 1, dy: 1)) else { continue }
+            var light: [Double] = []
+            for y in Int(place.minY)..<Int(place.maxY) {
+                for x in Int(place.minX)..<Int(place.maxX) { light.append(Double(data[(y * width + x) * 4 + 1]) / 255) }
             }
-            found[line] = stride(from: 0, to: data.count, by: 4).map { Double(data[$0 + 1]) / 255 }
-            print("WIDTH row \(line) at \(place) light \(found[line]?.min() ?? -1) to \(found[line]?.max() ?? -1)")
+            found[line] = light
         }
-        let seen = XCTAttachment(image: image)
-        seen.name = "width-compared"
-        seen.lifetime = .keepAlways
-        add(seen)
         return found
     }
 }

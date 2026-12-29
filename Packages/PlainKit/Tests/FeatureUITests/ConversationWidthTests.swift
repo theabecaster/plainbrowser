@@ -11,7 +11,7 @@ import UIKit
 /// hear of the change too, or the user's own bubble comes back at the wide column's edge, out of
 /// the narrow one.
 @MainActor
-@Suite(.serialized) struct ConversationWidthTests {
+@Suite(.serialized, .timeLimit(.minutes(3))) struct ConversationWidthTests {
     private let conversation = MessagesFixtureModel.Conversation.runClub
     private static let me = ChatPerson(id: MessagesFixtureModel.id(0), name: "Abe", handle: "abe")
     private static let sam = ChatPerson(id: MessagesFixtureModel.id(5), name: "Sam Okafor", handle: "sam")
@@ -46,7 +46,7 @@ import UIKit
         let window: UIWindow
     }
 
-    private func open(_ messages: [ChatMessage]) async -> Screen {
+    private func open(_ messages: [ChatMessage], width: CGFloat = narrow) async -> Screen {
         let model = MessagesFixtureModel(.standard, sendDelay: .seconds(600))
         model.replaceHistory(messages, in: conversation)
         let controller = ConversationViewController(conversation: conversation, model: model, host: WidthHost())
@@ -55,7 +55,7 @@ import UIKit
         window.rootViewController = root
         window.isHidden = false
         root.addChild(controller)
-        controller.view.frame = CGRect(x: 0, y: 0, width: Self.narrow, height: 800)
+        controller.view.frame = CGRect(x: 0, y: 0, width: width, height: 800)
         root.view.addSubview(controller.view)
         controller.didMove(toParent: root)
         let screen = Screen(controller: controller, model: model, window: window)
@@ -96,9 +96,11 @@ import UIKit
         let controller = screen.controller, list = controller.collectionView
         controller.view.layoutIfNeeded()
         var wrong: [String] = []
+        if controller.layout.width != controller.columnWidth { wrong.append("the layout is \(controller.layout.width) wide, the column \(controller.columnWidth)") }
         for index in controller.rows.indices {
             guard let frame = controller.layout.frame(at: index), frame.intersects(list.bounds) else { continue }
             let row = controller.rows[index]
+            if frame.minX < 0 || frame.maxX > list.bounds.width { wrong.append("\(index): its place \(frame) leaves the view") }
             let shown = list.cellForItem(at: IndexPath(item: index, section: 0))
             if let cell = shown as? ChatKeyChangeCell, let change = row.keyChange {
                 if cell.frame != frame || cell.layout?.card != change.card { wrong.append("\(index): key change drawn for another width") }
@@ -112,6 +114,9 @@ import UIKit
             if cell.isHidden || cell.alpha < 1 { wrong.append("\(index): not seen") }
             if let bubble = row.bubble {
                 let drawn = cell.bubbleView.convert(cell.bubbleView.bounds, to: cell)
+                if drawn.maxX > list.bounds.width {
+                    wrong.append("\(index): \(row.shownMessage?.isOwn == true ? "own" : "received") bubble runs out of the view (\(drawn.minX) to \(drawn.maxX))")
+                }
                 if abs(drawn.minX - bubble.minX) > 0.5 || abs(drawn.width - bubble.width) > 0.5 {
                     wrong.append("\(index): bubble drawn at \(drawn), measured at \(bubble)")
                 }
@@ -124,6 +129,14 @@ import UIKit
 
     enum Way: String, CaseIterable {
         case atRest, animated, shrunkAtOnce, scrolledUp, messageMeanwhile, divider
+        /// The shrink comes while the wide column's measure is held; the same with a message in it.
+        case measureUnderWay, messageUnderWay
+        /// The shrink is cut off by another expand, and then goes through.
+        case cutOff
+        /// The chat leaves its window and comes back at the other width, as a fold moves it.
+        case fold
+        /// The chat opened at Full Width.
+        case openedWide
     }
 
     /// Full Width and back, with a short and a long history.
@@ -131,7 +144,7 @@ import UIKit
     func everyRowIsDrawnForTheWidthItHas(way: Way, count: Int) async {
         let all = Self.history(count + 1)
         var shown = Array(all.prefix(count))
-        let screen = await open(shown)
+        let screen = await open(shown, width: way == .openedWide ? Self.wide : Self.narrow)
         let controller = screen.controller, list = controller.collectionView
         #expect(wrongRows(screen).isEmpty, "wrong before any change")
         if way == .scrolledUp {
@@ -143,8 +156,19 @@ import UIKit
         if way == .divider {
             for width in stride(from: Self.narrow, through: Self.wide, by: 60) { take(width, screen, animated: false) }
         }
+        let held = Gate()
+        if way == .measureUnderWay || way == .messageUnderWay { controller.measureBarrierForTests = { await held.wait() } }
+        if way == .fold { controller.view.removeFromSuperview() }
         take(Self.wide, screen, animated: animated)
-        if way != .shrunkAtOnce {
+        if way == .fold { screen.window.rootViewController?.view.addSubview(controller.view) }
+        if way == .measureUnderWay || way == .messageUnderWay {
+            // The wide rows are measured and wait to show.
+            await held.reached()
+            if way == .messageUnderWay {
+                shown.append(all[count])
+                screen.model.replaceHistory(shown, in: conversation)
+            }
+        } else if way != .shrunkAtOnce {
             await settle(screen, count: shown.count)
             let wrong = wrongRows(screen)
             #expect(wrong.isEmpty, "over the whole width: \(wrong.joined(separator: "; "))")
@@ -152,7 +176,16 @@ import UIKit
         if way == .divider {
             for width in stride(from: Self.wide, through: Self.narrow, by: -60) { take(width, screen, animated: false) }
         }
+        if way == .fold { controller.view.removeFromSuperview() }
         take(Self.narrow, screen, animated: animated)
+        if way == .fold { screen.window.rootViewController?.view.addSubview(controller.view) }
+        if way == .cutOff {
+            take(Self.wide, screen, animated: true)
+            await Task.yield()
+            take(Self.narrow, screen, animated: true)
+        }
+        controller.measureBarrierForTests = nil
+        held.open()
         if way == .messageMeanwhile {
             shown.append(all[count])
             screen.model.replaceHistory(shown, in: conversation)
@@ -168,6 +201,31 @@ import UIKit
             #expect(wrong.isEmpty, "scrolled up after it: \(wrong.joined(separator: "; "))")
         }
         withExtendedLifetime(screen.window) {}
+    }
+}
+
+/// Holds a measure that is back until the test lets it show.
+@MainActor
+private final class Gate {
+    private var isOpen = false, isReached = false
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+    private var watching: [CheckedContinuation<Void, Never>] = []
+
+    func wait() async {
+        isReached = true
+        for one in watching { one.resume() }
+        watching = []
+        if !isOpen { await withCheckedContinuation { waiting.append($0) } }
+    }
+
+    func reached() async {
+        if !isReached { await withCheckedContinuation { watching.append($0) } }
+    }
+
+    func open() {
+        isOpen = true
+        for one in waiting { one.resume() }
+        waiting = []
     }
 }
 

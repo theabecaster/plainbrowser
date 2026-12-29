@@ -251,13 +251,23 @@ final class ChatFullScreenTests: XCTestCase, ChatFullScreenSteps {
         let before = drawn(lines, in: app)
         shot(app, "width-1beside")
         XCTAssertGreaterThan(before.count, 3, "the lines on screen")
-        for (way, rest) in [("after a rest", 1.5), ("at once", 0.1)] {
-            tap(app, expand)
+        let divider = app.descendants(matching: .any)["sidePane.divider"].firstMatch
+        /// The divider's handle, dragged to `x` in the window.
+        func drag(to x: CGFloat) {
+            let from = window.origin, handle = divider.frame
+            let start = app.windows.firstMatch.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: handle.midX - from.x, dy: handle.midY - from.y))
+            start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: x - handle.midX, dy: 0)), withVelocity: 600, thenHoldForDuration: 0.2)
+        }
+        for (way, rest) in [("after a rest", 1.5), ("at once", 0.1), ("by the divider", 1.5)] {
+            if way == "by the divider" { drag(to: window.minX + 4) } else { tap(app, expand) }
             XCTAssertTrue(waitUntil(timeout: 5) { abs(pane.frame.width - window.width) <= 1 }, "the chat has the whole width")
             pause(rest)
             shot(app, "width-2full-\(way)")
             beside()
             shot(app, "width-3back-\(way)")
+            let list = app.descendants(matching: .any)["chat.messages"].firstMatch.frame
+            XCTAssertLessThanOrEqual(list.width, pane.frame.width + 1, "\(way): the column fits its pane")
             let after = drawn(lines, in: app)
             for (line, picture) in before {
                 guard let now = after[line], now.count == picture.count else {

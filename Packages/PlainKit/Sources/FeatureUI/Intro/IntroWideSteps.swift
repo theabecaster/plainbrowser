@@ -299,10 +299,6 @@ extension StepView {
                 PackagesHeading()
                     .accessibilityFocused($headingFocused)
                     .entrance(1)
-            case .frameless:
-                FramelessHeading()
-                    .accessibilityFocused($headingFocused)
-                    .entrance(1)
             }
         }
         .accessibilitySortPriority(3)
@@ -318,9 +314,6 @@ extension StepView {
                 DefaultBrowserLine()
             case .packages:
                 PackagesLine()
-                    .entrance(3)
-            case .frameless:
-                FramelessLine()
                     .entrance(3)
             default:
                 EmptyView()
@@ -385,9 +378,6 @@ struct IntroStepPicture: View {
                 .entrance(3)
         case .packages:
             PackagesDemo(model: model)
-                .entrance(2)
-        case .frameless:
-            FramelessDemo()
                 .entrance(2)
         }
     }

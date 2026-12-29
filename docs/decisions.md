@@ -21612,9 +21612,10 @@ item was read, and a video over about eight minutes was prepared for minutes and
   the screen, not once everything rests.
 - **No picture of a page outlives its tab.** The motion's pictures go before another tab or mode shows, and
   none is made under the private shield.
-- **Update intro and Help.** The owner ordered the intro (2026-12-23) and approved every word
-  (2026-12-24): `frameless-2026-12`, sequence 4, one slide. It shows the push. It waits while VoiceOver or
-  Switch Control runs, where nothing hides the controls.
+- **No update intro** (owner, 2026-12-29: "too little of a change from everything we have, just remove it for
+  everyone"). The one ordered on 2026-12-23 (`frameless-2026-12`, sequence 4) was in TestFlight builds only and
+  is gone for everyone, seen or not. Its id and sequence stay in `UpdateIntros.history` and are never used again.
+  The first-use hint and Hide Controls in More are how people meet the mode.
 
 ## Frameless: the frame opens (2026-12-24, frameless-motion)
 

@@ -1151,9 +1151,12 @@ kind `k`:
 - `<ref>` = base64url(`HMAC-SHA256(push_secret, label("plain.pushref.v1") || conversation_id)`[0:16])
   (protocol vector `push_ref`).
 - `r` differs in `aps`: `alert.body` "New friend request" (no `loc-key`, so a build without kind `r`
-  shows it as is), `category` `req`, `thread-id` `requests`, `interruption-level` `passive`, no
-  `sound`, `relevance-score` or `target-content-id`; collapse id `r.<ref>`, priority 10, expiration
-  7 days. `h` = base64url(`nonce(12) || AES-256-GCM(key, nonce, {"a","c","h"}, label)`) with key =
+  shows it as is), `category` `req`, `thread-id` `requests`, no `relevance-score` or
+  `target-content-id`; collapse id `r.<ref>`, expiration 7 days. The first attempt is
+  `interruption-level` `active` with `sound` `default`, priority 10; a retry is `passive` with no
+  `sound`, priority 5 (owner, 2026-12-28; always passive before, and builds before that date lower
+  it to passive themselves).
+  `h` = base64url(`nonce(12) || AES-256-GCM(key, nonce, {"a","c","h"}, label)`) with key =
   `HMAC-SHA256(push_secret, label("plain.pushreq.v1"))` and the label `plain.pushreq.v1` as
   additional data; `a` is the asker's account id, `c` the conversation, `h` their handle
   (`RequestPushSeal`, `devices.SealRequest`).

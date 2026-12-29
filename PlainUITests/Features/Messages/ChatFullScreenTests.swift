@@ -250,7 +250,8 @@ final class ChatFullScreenTests: XCTestCase, ChatFullScreenSteps {
         pause(2)
         let before = drawn(lines, in: app)
         shot(app, "width-1beside")
-        XCTAssertGreaterThan(before.count, 3, "the lines on screen")
+        // Three have room over the keyboard on the open Duo's landscape screen.
+        XCTAssertGreaterThan(before.count, 2, "the lines on screen")
         for (line, picture) in before {
             // A picture of nothing (the Duo's other screen, dark) would match any other.
             XCTAssertGreaterThan((picture.max() ?? 0) - (picture.min() ?? 0), 0.4, "\(line) is seen before the change")
@@ -319,17 +320,22 @@ final class ChatFullScreenTests: XCTestCase, ChatFullScreenSteps {
             taken.draw(in: CGRect(x: 0, y: 0, width: width, height: height))
             UIGraphicsPopContext()
         }
+        // The open Duo turned to portrait hands its picture over upside down and says it is upright
+        // (as scripts/matrix.sh has it): read from the other end.
+        let turned = isDuoDevice && height > width && taken.imageOrientation == .up
+        func light(_ x: Int, _ y: Int) -> Double {
+            let pixel = turned ? (height - 1 - y) * width + width - 1 - x : y * width + x
+            return Double(data[pixel * 4 + 1]) / 255
+        }
         var found: [String: [Double]] = [:]
         for line in lines {
             let element = row(line, in: app)
             guard element.exists else { continue }
             let place = element.frame.integral.intersection(CGRect(x: 0, y: 0, width: width, height: height))
             guard list.contains(place.insetBy(dx: 1, dy: 1)) else { continue }
-            var light: [Double] = []
-            for y in Int(place.minY)..<Int(place.maxY) {
-                for x in Int(place.minX)..<Int(place.maxX) { light.append(Double(data[(y * width + x) * 4 + 1]) / 255) }
+            found[line] = (Int(place.minY)..<Int(place.maxY)).flatMap { y in
+                (Int(place.minX)..<Int(place.maxX)).map { light($0, y) }
             }
-            found[line] = light
         }
         return found
     }

@@ -143,9 +143,11 @@ final class PassportCaptureTests: XCTestCase {
         guard button.isHittable else { return }
         button.tap()
         pause(1)
-        let confirm = email.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@", L("Delete Account"), "passportDelete")).firstMatch
-        guard confirm.waitFor(timeout: 3) else { return }
-        confirm.tap()
+        func confirm(in app: XCUIApplication) -> XCUIElement {
+            app.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@", L("Delete Account"), "passportDelete")).firstMatch
+        }
+        guard confirm(in: email).waitFor(timeout: 3) else { return }
+        confirm(in: email).tap()
         let alert = email.alerts.firstMatch
         guard alert.waitFor(timeout: 8) else { return }
         pause(0.6)
@@ -160,6 +162,20 @@ final class PassportCaptureTests: XCTestCase {
         pause(0.8)
         shot("passport-delete-code-wrong")
         email.terminate()
+        // The wait beside the words, while the code is on its way (5 s in this scene): a phone's keys cover it later.
+        let slow = XCUIApplication.introSeen()
+        slow.launchArguments += ["-PlainPassport", "delete-slow"]
+        slow.launch()
+        XCTAssertTrue(waitForPassportPresented(slow), "the Passport is up")
+        let row = slow.buttons["passportDelete"]
+        XCTAssertTrue(slow.scroll(slow.descendants(matching: .any)["passport"].firstMatch, until: row), "Delete Account is on screen")
+        row.tap()
+        guard confirm(in: slow).waitFor(timeout: 5) else { return XCTFail("no question") }
+        pause(1)
+        confirm(in: slow).tap()
+        pause(1.2)
+        shot("passport-delete-wait")
+        slow.terminate()
     }
 
     /// The camera scene asks for the camera: answered at once, or the system's alert sits over

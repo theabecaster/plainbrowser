@@ -12,10 +12,11 @@ public protocol MessagesSafetyEngine: AnyObject {
     func unblock(accountID: String) async throws
     func blockedPeople() async throws -> [Friend]
     /// True: the server took the report. False: it is queued on this device and sends by itself.
-    /// `profile`: a person as People Nearby showed them, which needs no message.
+    /// `profile`: a person as People Nearby showed them, which needs no message. `answers`: Plain
+    /// Team's answers among the chosen and context ids, as the sheet showed them (`teamAnswers`).
     func report(
         conversationID: String, category: Int, note: String, reportedAccountIDs: [String], chosenMessageIDs: [String],
-        contextMessageIDs: [String], seenThroughSeq: Int64?, profile: ReportedProfile?
+        contextMessageIDs: [String], seenThroughSeq: Int64?, profile: ReportedProfile?, answers: [ReportedAnswer]
     ) async throws -> Bool
     func readReceipts() async -> Bool
     func setReadReceipts(_ on: Bool) async throws
@@ -32,6 +33,9 @@ public protocol MessagesSafetyEngine: AnyObject {
     /// The group lines (someone else's new name or photo) whose envelope this device keeps, so a
     /// report can send them (`MessagesService.reportableNoticeIDs`). Ids as `MessageItem.id`.
     func reportableNoticeIDs(in conversationID: String) async -> Set<String>
+    /// Plain Team's answers its chat shows from the help log: they are not messages, so the thread
+    /// does not hold them. Empty for any other chat.
+    func teamAnswers(in conversationID: String) async -> [ReportedAnswer]
 }
 
 extension MessagesService: MessagesSafetyEngine {
@@ -47,6 +51,7 @@ extension MessagesSafetyEngine {
     public func hiddenAheadIDs(in conversationID: String) -> Set<String> { [] }
     public func reportableReaction(_ reaction: ReportedReactionID.Parts, conversationID: String) async -> Date? { nil }
     public func reportableNoticeIDs(in conversationID: String) async -> Set<String> { [] }
+    public func teamAnswers(in conversationID: String) async -> [ReportedAnswer] { [] }
 
     /// Which of `messages` are hidden on this account now: marked, a photo, video, file or link in
     /// a Hide Media chat, or a Hide set on this device that is not published yet. Ids lowercased.
@@ -64,6 +69,16 @@ extension MessagesSafetyEngine {
     /// report." (docs/state-rules.md, "Report… (message menu)").
     public func canReport(_ item: MessageItem, now: Date = Date()) -> Bool {
         item.isReportable(now: now) && !hiddenIDs(in: item.conversationID, among: [item]).contains(item.id.lowercased())
+    }
+}
+
+extension ReportedAnswer {
+    /// The answer as the report sheet lists it: Plain Team's words, like any received message.
+    public func item(in conversationID: String, from team: Friend) -> MessageItem {
+        MessageItem(
+            id: id, conversationID: conversationID, sender: .init(accountID: team.id, handle: team.handle, name: team.name, isMe: false),
+            sentAt: shownAt, content: .text(text)
+        )
     }
 }
 

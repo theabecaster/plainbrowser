@@ -4910,8 +4910,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         // by another door (design §2.1); the text alone is copied, never the card.
         if team != nil {
             let copy = UIAction(title: MessagesWording.copy, image: UIImage(glyph: .copy)) { [weak self] _ in self?.copy(message) }
-            // Plain Team's own messages can be reported like anyone's (§11); the help log's cannot.
-            let more = message.team?.isLocal == true || message.isOwn ? [] : host?.conversation(self, menuItemsFor: message) ?? []
+            // Plain Team's messages and its answers can be reported like anyone's (§11, team-report).
+            let more = message.isOwn ? [] : host?.conversation(self, menuItemsFor: message) ?? []
             return UIMenu(children: [copy] + (more.isEmpty ? [] : [UIMenu(options: .displayInline, children: more)]))
         }
         var sections: [UIMenuElement] = []

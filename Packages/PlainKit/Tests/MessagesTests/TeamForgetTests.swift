@@ -125,6 +125,111 @@ import Testing
         #expect(TeamBodies.personKinds.contains("team_forget"))
     }
 
+    // MARK: Reporting its answers (team-report)
+
+    private func date(_ p: Phones) -> Date { Date(timeIntervalSince1970: Double(p.clock.now) / 1000) }
+
+    /// Plain Team's own phone sends Ana `body` as the bot does: a control body to her devices.
+    private func answer(_ p: Phones, _ body: Data) async throws {
+        let ana = await p.ana.accountID, chat = p.teamChat, now = p.clock.now
+        let store = try #require(await p.team.engine.store)
+        try await eventually("Plain Team has the chat") {
+            await (try? store.read { db in try db.int("SELECT id FROM conversation WHERE server_id = ?", [chat]) }) ?? nil != nil
+        }
+        try await store.write { db in
+            let row = try #require(try db.int("SELECT id FROM conversation WHERE server_id = ?", [chat]))
+            let content = OutboxContent(body: body, envelopeClass: EnvelopeClass.control.rawValue, audience: .account, toAccount: ana)
+            try MessagesEngine.enqueue(
+                content, kind: .control, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: row, messageID: nil, nowMs: now, in: db
+            )
+        }
+        await p.team.engine.wakeOutbox()
+    }
+
+    /// The items of the report Ana's phone holds after `answers` were reported (the network fails
+    /// once, so it stays there to read).
+    private func reported(_ p: Phones, chat: String, about: String, _ answers: [ReportedAnswer]) async throws -> [Wire.ReportRequest.Item] {
+        p.clock.advance(1)
+        await p.server.fail("/v1/reports", times: 1)
+        _ = try await p.ana.engine.report(
+            conversationID: chat, category: 4, note: "", reportedAccountIDs: [about], chosenMessageIDs: answers.map(\.id), contextMessageIDs: [],
+            seenThroughSeq: nil, answers: answers
+        )
+        let store = try #require(await p.ana.engine.store)
+        let bytes = try #require(try await store.read { db in try Data.fetchOne(db, sql: "SELECT request FROM report_outbox ORDER BY created_at DESC") })
+        return try Wire.decode(Wire.ReportRequest.self, from: bytes).items
+    }
+
+    /// An answer keeps the envelope it came in and is reported by it, as Plain Team signed it; the
+    /// account's AI choice keeps none.
+    @Test func anAnswerIsReportedByItsOwnEnvelope() async throws {
+        let p = try await phones()
+        let events = p.ana.engine.events()
+        let heard = Task { () -> [TeamAnswer] in
+            var answers: [TeamAnswer] = []
+            for await case .teamAnswer(let answer) in events {
+                answers.append(answer)
+                if answers.count == 2 { break }
+            }
+            return answers
+        }
+        let body = Data(#"{"ai":true,"in_reply_to":"q1","kind":"answer","t":"team_a","text":"Open More.","v":1}"#.utf8)
+        try await answer(p, Data(#"{"epoch":1,"in_reply_to":"q0","kind":"consent","t":"team_a","text":"yes","v":1}"#.utf8))
+        try await answer(p, body)
+        let answers = await heard.value
+        #expect(answers.first { $0.kind == "consent" }?.evidence == nil, "never shown, never kept")
+        let evidence = try #require(answers.first { $0.kind == "answer" }?.evidence)
+
+        let team = await p.team.accountID
+        let shown = ReportedAnswer(id: "a1", text: "Open More.", ai: true, shownAt: date(p), evidence: evidence)
+        let item = try #require(try await reported(p, chat: p.teamChat, about: team, [shown]).first)
+        #expect(item.role == .chosen && item.body.data == body)
+        var reader = ByteReader(item.h.data)
+        let header = try EnvelopeHeader(reading: &reader)
+        #expect(header.senderAccount == ID16(uuidString: team) && header.envelopeClass == .control)
+        let key = try #require(await p.team.engine.deviceKey).publicKey
+        #expect(Crypto.verify(signature: item.sig.data, over: Envelope.signedBytes(header: item.h.data), key: key))
+
+        // Other words than the envelope's (the chat shows its blocked line instead): what was
+        // shown goes, as this phone's own word.
+        let other = ReportedAnswer(id: "a1", text: "You blocked Plain Team.", ai: false, shownAt: date(p), evidence: evidence)
+        let second = try #require(try await reported(p, chat: p.teamChat, about: team, [other]).first)
+        #expect(second.body.data == other.shownBody)
+        await stop(p, p.ana)
+    }
+
+    /// A line the app made itself goes as what this phone showed: signed by this phone, under the
+    /// label no envelope has, to nobody else; only in Plain Team's chat and about it alone.
+    @Test func aLineOfThePhonesOwnIsReportedAsShown() async throws {
+        let p = try await phones()
+        let team = await p.team.accountID, me = await p.ana.accountID
+        let shown = ReportedAnswer(id: "a1", text: "Open Favorites.", ai: false, shownAt: date(p) - 60, evidence: nil)
+        let item = try #require(try await reported(p, chat: p.teamChat, about: team, [shown]).first)
+        #expect(item.body.data == shown.shownBody)
+        var reader = ByteReader(item.h.data)
+        let header = try EnvelopeHeader(reading: &reader)
+        let own = try #require(await p.ana.engine.own)
+        #expect(header.senderAccount == ID16(uuidString: me) && header.recipientAccount == ID16(uuidString: me) && header.senderDevice == own.device)
+        #expect(header.envelopeClass == .control && header.notify == .none && header.conversationID == ID16(uuidString: p.teamChat))
+        #expect(header.senderTs == UInt64(shown.shownAt.timeIntervalSince1970 * 1000))
+        #expect(Identifiers.clientIDTimestamp(header.clientID) == header.senderTs)
+        #expect(header.bodyLen == UInt32(shown.shownBody.count) && header.bodyHash == Crypto.sha256(shown.shownBody))
+        let key = try #require(await p.ana.engine.deviceKey).publicKey
+        #expect(Crypto.verify(signature: item.sig.data, over: ReportedAnswer.signedBytes(header: item.h.data), key: key))
+        #expect(!Crypto.verify(signature: item.sig.data, over: Envelope.signedBytes(header: item.h.data), key: key), "never an envelope")
+
+        let ben = await p.ben.accountID
+        for (chat, about) in [(p.benChat, ben), (p.benChat, team), (p.teamChat, ben)] {
+            await #expect(throws: MessagesError.self) {
+                _ = try await p.ana.engine.report(
+                    conversationID: chat, category: 4, note: "", reportedAccountIDs: [about], chosenMessageIDs: ["a1"], contextMessageIDs: [],
+                    seenThroughSeq: nil, answers: [shown]
+                )
+            }
+        }
+        await stop(p, p.ana)
+    }
+
     /// The delete queues the notice for Plain Team's devices alone, and it goes.
     @Test func deletingThePlainTeamChatTellsPlainTeam() async throws {
         let p = try await phones()

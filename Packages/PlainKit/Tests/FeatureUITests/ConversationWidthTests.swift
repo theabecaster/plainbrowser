@@ -137,6 +137,9 @@ import UIKit
         case fold
         /// The chat opened at Full Width.
         case openedWide
+        /// The wide column was scrolled a frame at a time, so the list made cells ahead of the
+        /// screen, before the shrink.
+        case prefetched
     }
 
     /// Full Width and back, with a short and a long history.
@@ -173,6 +176,14 @@ import UIKit
             let wrong = wrongRows(screen)
             #expect(wrong.isEmpty, "over the whole width: \(wrong.joined(separator: "; "))")
         }
+        if way == .prefetched {
+            for _ in 0..<40 {
+                list.contentOffset.y = max(0, list.contentOffset.y - 12)
+                controller.scrollViewDidScroll(list)
+                // Prefetching works between frames: a frame's time each, nothing is judged by it.
+                try? await Task.sleep(for: .milliseconds(16))
+            }
+        }
         if way == .divider {
             for width in stride(from: Self.wide, through: Self.narrow, by: -60) { take(width, screen, animated: false) }
         }
@@ -201,6 +212,48 @@ import UIKit
             #expect(wrong.isEmpty, "scrolled up after it: \(wrong.joined(separator: "; "))")
         }
         withExtendedLifetime(screen.window) {}
+    }
+
+    /// What runs in a row goes on through the change: a send's bar stands where its transfer is,
+    /// never back at the start, and a countdown still counts.
+    @Test func whatRunsInARowGoesOn() async throws {
+        var messages = Self.history(30)
+        let sending = messages.count - 2, counting = messages.count - 4
+        messages[sending] = ChatMessage(
+            id: messages[sending].id, sender: Self.me, isOwn: true, text: "", date: messages[sending].date, delivery: .sending
+        )
+        messages[sending].media = [ChatMedia(id: "width/sending", index: 0, kind: .photo, aspect: 1.5)]
+        let now = Date()
+        messages[counting] = ChatMessage(id: messages[counting].id, sender: Self.me, isOwn: true, text: "Leaving", date: messages[counting].date)
+        messages[counting].countdown = ChatCountdown(
+            key: "width", phase: .running, start: now, end: now.addingTimeInterval(600), answers: [], isMine: true
+        )
+        let screen = await open(messages)
+        let controller = screen.controller, ids = (messages[sending].id, messages[counting].id)
+        screen.model.transfers[ids.0] = 0.6
+        func cell(_ id: UUID) throws -> ChatMessageCell {
+            let index = try #require(controller.indexByMessage[id])
+            return try #require(controller.collectionView.cellForItem(at: IndexPath(item: index, section: 0)) as? ChatMessageCell)
+        }
+        await until("the bar at 0.6") { (try? cell(ids.0))?.sendingBarForTest?.progress == 0.6 }
+        for width in [Self.wide, Self.narrow] {
+            take(width, screen, animated: true)
+            await settle(screen, count: messages.count)
+            controller.view.layoutIfNeeded()
+            let sent = try cell(ids.0), row = try #require(controller.indexByMessage[ids.0].map { controller.rows[$0] })
+            let bar = try #require(sent.sendingBarForTest)
+            #expect(bar.progress == 0.6 && bar.alpha == 1 && !bar.isHidden, "the bar at \(width)")
+            #expect(bar.frame == row.footerBar, "the bar's place at \(width)")
+            #expect(try cell(ids.1).countdown?.isRunning(at: Date()) == true, "the countdown at \(width)")
+        }
+        #expect(wrongRows(screen).isEmpty)
+        withExtendedLifetime(screen.window) {}
+    }
+
+    private func until(_ what: String, _ done: () -> Bool) async {
+        let deadline = ContinuousClock.now + .seconds(30)
+        while !done(), ContinuousClock.now < deadline { await Task.yield() }
+        #expect(done(), "\(what) did not come")
     }
 }
 

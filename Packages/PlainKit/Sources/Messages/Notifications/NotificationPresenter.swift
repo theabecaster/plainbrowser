@@ -598,6 +598,7 @@ public enum NotificationPresenter {
         c.body = NotificationChoices.requestGenericBody
         c.sound = nil
         c.interruptionLevel = .passive
+        c.userInfo[NotificationChoices.unwantedKey] = true
         return c
     }
 

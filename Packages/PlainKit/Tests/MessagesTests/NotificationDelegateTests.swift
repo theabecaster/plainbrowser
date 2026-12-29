@@ -235,7 +235,7 @@ import UserNotifications
     /// Someone blocked here whose block the server has not heard of yet. iOS drops no push without
     /// the filtering entitlement, and may show an emptied one as it was sent, with its sound now:
     /// the row is lowered instead, as a blocked sender's message is.
-    @Test func aBlockedAskersPushNeverAlerts() {
+    @Test func aBlockedAskersPushNeverAlerts() async throws {
         let original = UNMutableNotificationContent()
         original.body = "New friend request"
         original.badge = 3
@@ -245,6 +245,22 @@ import UserNotifications
         original.userInfo = ["p": ["k": "r", "r": "x", "s": 0, "rs": 0, "h": "AAAA"]]
         let c = NotificationPresenter.nothing(original)
         #expect(c.body == NotificationChoices.requestGenericBody && c.sound == nil && c.interruptionLevel == .passive && c.badge == 3)
+        // With Plain in front: neither iOS nor the app's card shows it.
+        let service = MessagesService.preview()
+        try await eventually("the account") { await MainActor.run { service.account.isReady } }
+        let delegate = MessagesNotifications(
+            service: service, secrets: nil, environment: nil, outbox: nil, registerForRemote: {}, keepAlive: { {} }, open: { _ in }
+        )
+        let card = Shown()
+        delegate.alertSettings = { (false, false) }
+        delegate.showInApp = { card.notices.append($0) }
+        let blocked = try Self.notification(c)
+        #expect(InAppPush(
+            identifier: "a", category: c.categoryIdentifier, title: c.title, body: c.body, sounds: false, thread: c.threadIdentifier,
+            userInfo: c.userInfo, deliveredAt: Date()
+        ).kind == .empty)
+        #expect(await Self.willPresent(delegate, blocked).map(\.options) == [0])
+        #expect(card.notices.isEmpty)
         original.categoryIdentifier = "msg"
         original.userInfo = ["p": ["k": "c", "r": "x", "s": 3, "rs": 3]]
         #expect(NotificationPresenter.nothing(original).body.isEmpty)

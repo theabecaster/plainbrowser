@@ -339,7 +339,8 @@ public struct BannedNoticeView: View {
                             .overlay(alignment: .leading) {
                                 if leaving == .delete {
                                     ProgressView().controlSize(.small).fixedSize()
-                                        .alignmentGuide(.leading) { $0[.trailing] + Spacing.s }
+                                        .padding(.trailing, Spacing.s)
+                                        .frame(width: 0, alignment: .trailing)
                                 }
                             }
                             .animation(reduceMotion ? nil : Motion.quick, value: leaving == .delete)

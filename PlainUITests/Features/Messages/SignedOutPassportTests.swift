@@ -51,6 +51,25 @@ final class SignedOutPassportTests: XCTestCase {
         }
     }
 
+    /// The code's keys stay under the form, so Change beside the address answers the first tap (an iPad's
+    /// number pad is a popover that covered the address and took that tap, 2026-12-29).
+    func testTheCodesKeysLeaveTheFormFree() {
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainPassport", "email-code"]
+        app.launch()
+        XCTAssertTrue(waitForPassportPresented(app), "the Passport is not up")
+        let code = any(app, "passportCodeField"), keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(code.waitFor(timeout: 10), "no code field")
+        XCTAssertTrue(keyboard.waitFor(timeout: 5), "the code's keys are not up")
+        XCTAssertTrue(keyboard.waitForStableFrame())
+        XCTAssertTrue(code.waitForStableFrame())
+        XCTAssertGreaterThanOrEqual(keyboard.frame.minY, code.frame.maxY - 1, "the keys cover the form: \(keyboard.frame), \(code.frame)")
+        let change = any(app, "passportChangeEmail")
+        XCTAssertTrue(change.waitFor(timeout: 3), "no Change")
+        change.tap()
+        XCTAssertTrue(code.waitForNonExistence(timeout: 3), "Change did not answer the first tap")
+    }
+
     /// A new install whose old session cannot be handed over yet (the Keychain refused; reset
     /// proofs, auth §7.8): the sign-in fails with its usual line, the way in stays where it was,
     /// and the same tap again signs in. Never a screen with no way on.

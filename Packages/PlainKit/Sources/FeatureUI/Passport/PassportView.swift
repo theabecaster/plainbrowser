@@ -475,11 +475,14 @@ struct PassportHomeView: View {
                     VStack(spacing: Spacing.xs) {
                         Button { ask(.delete) } label: {
                             Text("Delete Account")
-                                // The wait shows beside the words, so they never move.
+                                // The wait shows beside the words, so they never move: it takes no width at their
+                                // leading edge and reaches out from there. (An alignment guide on it was not
+                                // followed: it lay over the first letter.)
                                 .overlay(alignment: .leading) {
                                     if home.leaving == .delete {
                                         ProgressView().controlSize(.small).fixedSize()
-                                            .alignmentGuide(.leading) { $0[.trailing] + Spacing.s }
+                                            .padding(.trailing, Spacing.s)
+                                            .frame(width: 0, alignment: .trailing)
                                     }
                                 }
                         }
@@ -812,8 +815,7 @@ struct PassportEmailCodeAlert: ViewModifier {
             isPresented: Binding(get: { home.asksForEmailCode }, set: { if !$0, home.asksForEmailCode { home.answerEmailCode(nil) } })
         ) {
             TextField("6-digit code", text: Binding(get: { home.emailCodeText }, set: { home.emailCodeText = $0 }))
-                .textContentType(.oneTimeCode)
-                .keyboardType(.numberPad)
+                .emailedCodeField()
                 .accessibilityIdentifier("passportEmailCode")
             if home.emailCodePurpose == .delete {
                 Button("Delete Account", role: .destructive) { home.answerEmailCode(home.emailCodeText) }

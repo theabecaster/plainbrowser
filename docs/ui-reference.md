@@ -208,9 +208,9 @@ Every text field lays out on every screen Plain supports with the keyboard up
   Reply, Copy, Save, Edit, Undo Send), a swipe toward the trailing edge to reply, a double tap on
   its text for the reactions alone. Undo Send for 2 minutes and Edit for 15 (5 times), as in
   iMessage; "Edited" under the bubble shows the earlier versions.
-- **iPad's number pad floats.** For the 6-digit code iPadOS shows a small floating number pad by
-  the field, over the page and not under it: nothing moves for it, and the field and its line stay
-  clear of it.
+- **No number pad on iPad.** iPadOS shows it as a popover by the field: it covers what stands above
+  the field and takes the first tap on any button. The 6-digit code has the full keyboard at its
+  numbers there (`emailedCodeField()`), and only its digits count.
 
 ### AutoFill (2026-12-07)
 
@@ -250,7 +250,7 @@ Every text field's Return says what it does and does it, as iOS users expect:
 - **A field with another after it** (the profile's name, then the username): Next, and Return moves to that field.
 - **The last field of a form:** a label that names the action, and Return performs it. Email: Continue sends the code. Username and the name-only step: Continue. Add Friends: Search looks the username up. A group's name and the Passport's name: Done saves (with nothing changed it only closes the keyboard). New Group's name: Done creates the group once two people are picked; before that it only closes the keyboard, and the line under the field says what Create waits for.
 - **When the action can't run yet** (an address that can't be one, a username that is taken, too short or still being checked, a name that breaks a rule): Return never submits and never goes dead. The keyboard stays up and the one line under the field says why, with the "nothing there" haptic. A username still being checked continues by itself once it is free; after a failed check, Return checks again.
-- **The 6-digit code** has the number pad, with no Return: the sixth digit sends it.
+- **The 6-digit code** has the number pad, with no Return (on iPad the full keyboard at its numbers): the sixth digit sends it.
 - **Composers** (a chat, Site Comments) and multi-line notes (a report): the on-screen Return makes a new line, as in Messages; Send is the button. On a hardware keyboard Return sends and Shift-Return makes a new line (text still being composed, such as Japanese input, takes Return to confirm it).
 - **Keyboard and content types fit the field:** email address with AutoFill for the email, one-time code for the code, name for names, and no autocorrection or capitals for usernames.
 

@@ -40,6 +40,8 @@ func TestARenamedFeaturesOwnNameAndPlaceAreSent(t *testing.T) {
 		{"en", "where is listen to page", "Listen to Page is the name in Plain 0.9; in yours it's called Read Aloud, in More."},
 		{"es", "dónde está Listen to Page", "En tu versión se llama Read Aloud, en More; en Plain 0.9 se llama Listen to Page."},
 		{"es", "dónde está Listen to Page", "En Plain 0.8 se llama Read Aloud: abre More y toca Read Aloud. En Plain 0.9 se llama Listen to Page."},
+		{"es", "dónde está Listen to Page", "En Plain 0.8 se llama Read Aloud: abre More y toca Read Aloud. En una versión más nueva se llama Listen to Page."},
+		{"en", "where is listen to page", "In your version it's called Read Aloud, in More. In a newer version it's called Listen to Page."},
 		{"en", "where is reopen closed tab", "In your version it's called Undo Close Tab: touch and hold More (Tabs on iPad and Duo), then tap it."},
 	} {
 		if got := check(c.lang, c.question, KindAnswer, c.text); !got.Send || got.Text != c.text || !got.Model {

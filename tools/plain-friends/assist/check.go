@@ -1021,7 +1021,7 @@ func withoutNaming(text string, h *Help, r Releases) string {
 		for _, l := range r.Lines {
 			own, brings, ok := renamed(l, h)
 			naming = naming || ok && saysName(text, own) && newerNameOnly(sentence, own, brings, r) &&
-				reNaming.MatchString(sentence) && !reMore.MatchString(sentence)
+				reNaming.MatchString(sentence) && !reMore.MatchString(reNewerPhrase.ReplaceAllString(sentence, " "))
 		}
 		if !naming {
 			kept = append(kept, strings.TrimSpace(sentence))

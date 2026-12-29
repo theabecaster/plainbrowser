@@ -1,6 +1,7 @@
 import BrowserCore
 import Foundation
 import Messages
+import MessagesCore
 import Testing
 @testable import FeatureUI
 
@@ -470,6 +471,74 @@ import Testing
         #expect(photo.reportFullText == "Dario changed the group photo.")
     }
 
+    /// Plain Team's chat, with its hello (`welcome`) or without.
+    private func plainTeam(_ engine: FakeEngine, hello: Bool) async -> String {
+        let id = "0193f5a2-7c1e-7000-8000-00000000c0de", account = "04690d1f-e400-47e4-a59d-0fbe29efcd14"
+        if hello {
+            await engine.service.debugPreviewPlainTeamChat(
+                conversationID: id, accountID: account, accountKey: "k", welcome: "Hey, this is Plain Team.", date: Date() - 60, asMessage: true
+            )
+        } else {
+            await engine.service.debugPreviewPlainTeamChatStartedAgain(conversationID: id, accountID: account, accountKey: "k")
+        }
+        while !engine.conversations.contains(where: { $0.id == id }) {
+            await withCheckedContinuation { (listed: CheckedContinuation<Void, Never>) in
+                withObservationTracking { _ = engine.service.conversations } onChange: { listed.resume() }
+            }
+        }
+        return id
+    }
+
+    /// team-report: a Plain Team chat with no hello said "No messages to report." with its answers
+    /// on screen. The sheet lists them, the newest chosen, and sends what it lists and no more.
+    @Test func plainTeamsAnswersAreReportedWithNoMessageInTheChat() async throws {
+        let engine = FakeEngine()
+        let chat = await plainTeam(engine, hello: false)
+        let old = ReportedAnswer(id: "old", text: "Too old.", ai: true, shownAt: Date() - 31 * 24 * 3600, evidence: nil)
+        let first = ReportedAnswer(id: "first", text: "Open More.", ai: true, shownAt: Date() - 20, evidence: Data([1]))
+        let last = ReportedAnswer(id: "last", text: "Open Favorites.", ai: false, shownAt: Date() - 10, evidence: nil)
+        engine.teamShown[chat] = [old, first, last]
+        let model = ReportModel(target: .conversation(id: chat), engine: engine)
+        await model.load()
+        #expect(model.phase == .ready)
+        #expect(model.candidates.map(\.id) == ["first", "last"] && model.candidates.map(\.reportFullText) == ["Open More.", "Open Favorites."])
+        #expect(model.selection.chosen == ["last"] && model.person?.handle == "plain.team")
+        // What the preview lists is what goes.
+        #expect(model.sent.map(\.id) == ["first", "last"])
+        model.category = .harassment
+        await model.send()
+        let sent = try #require(engine.reports.first)
+        #expect(sent.chosen == ["last"] && sent.context == ["first"] && sent.answers == [first, last])
+        #expect(sent.reported == ["04690d1f-e400-47e4-a59d-0fbe29efcd14"])
+    }
+
+    /// With the hello: it and the answers are one list, by time; Report… on an answer chooses it.
+    @Test func plainTeamsHelloAndAnswersAreOneList() async throws {
+        let engine = FakeEngine()
+        let chat = await plainTeam(engine, hello: true)
+        let answer = ReportedAnswer(id: "answer", text: "Open More.", ai: true, shownAt: Date() - 20, evidence: nil)
+        engine.teamShown[chat] = [answer]
+        let team = try #require(engine.conversations.first { $0.id == chat }?.peer)
+        let item = answer.item(in: chat, from: team)
+        #expect(engine.canReport(item), "its menu offers Report…")
+        let model = ReportModel(target: .message(item), engine: engine)
+        await model.load()
+        #expect(model.candidates.map(\.reportFullText) == ["Hey, this is Plain Team.", "Open More."])
+        #expect(model.selection.chosen == ["answer"])
+    }
+
+    /// Any other chat has none, whatever its messages.
+    @Test func answersAreOnlyPlainTeams() async throws {
+        let engine = FakeEngine()
+        let dm = try await ana(engine)
+        #expect(await engine.service.teamAnswers(in: dm.id).isEmpty)
+        let model = ReportModel(target: .conversation(id: dm.id), engine: engine)
+        await model.load()
+        model.category = .spam
+        await model.send()
+        #expect(engine.reports.first?.answers.isEmpty == true)
+    }
+
     @Test func aPersonWithNothingToReportIsEmpty() async throws {
         let engine = FakeEngine()
         _ = try await ana(engine)
@@ -502,6 +571,7 @@ private final class FakeEngine: MessagesSafetyEngine {
         let category: Int; let note: String; let reported: [String]; let chosen: [String]; let context: [String]
         var conversation = ""
         var profile: ReportedProfile?
+        var answers: [ReportedAnswer] = []
     }
 
     let service = MessagesService.preview()
@@ -511,6 +581,9 @@ private final class FakeEngine: MessagesSafetyEngine {
     var reports: [Sent] = []
     var blockedIDs: [String] = []
     var extraBlocked: [Friend] = []
+    /// What Plain Team's chat shows from its help log, by conversation.
+    var teamShown: [String: [ReportedAnswer]] = [:]
+    func teamAnswers(in conversationID: String) async -> [ReportedAnswer] { teamShown[conversationID] ?? [] }
 
     var conversations: [ConversationSummary] { service.conversations }
     func thread(for conversationID: String) -> MessagesThread { service.thread(for: conversationID) }
@@ -531,12 +604,12 @@ private final class FakeEngine: MessagesSafetyEngine {
     }
     func report(
         conversationID: String, category: Int, note: String, reportedAccountIDs: [String], chosenMessageIDs: [String],
-        contextMessageIDs: [String], seenThroughSeq: Int64?, profile: ReportedProfile?
+        contextMessageIDs: [String], seenThroughSeq: Int64?, profile: ReportedProfile?, answers: [ReportedAnswer]
     ) async throws -> Bool {
         if let failure { throw failure }
         reports.append(Sent(
             category: category, note: note, reported: reportedAccountIDs, chosen: chosenMessageIDs, context: contextMessageIDs,
-            conversation: conversationID, profile: profile
+            conversation: conversationID, profile: profile, answers: answers
         ))
         return true
     }

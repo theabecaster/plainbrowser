@@ -159,6 +159,15 @@ final class MessagesServiceModel: MessagesUIModel {
         // Deleted on another phone: the help chat held here ends, as it does for a delete here
         // (the service erases its log).
         service.onTeamChatCleared = { [weak self] leases in self?.closeTeamChats(leases: leases) }
+        service.onTeamEvidenceExpiry = { [weak self] in
+            for held in self?.teamChats.values.map(\.chat) ?? [] { held.expireEvidence() }
+        }
+        // The chat's own Report… lists the answers its help chat shows (team-report).
+        service.shownTeamAnswers = { [weak self] conversation in
+            guard let self, let id = UUID(uuidString: conversation), let chat = self.team(in: id) else { return [] }
+            await chat.whenLoaded()
+            return chat.shownAnswers()
+        }
         Task { [weak self] in
             let welcomes = await Task.detached(priority: .utility) { Self.welcomeLines() }.value
             self?.teamWelcomes = welcomes
@@ -1310,6 +1319,16 @@ final class MessagesServiceModel: MessagesUIModel {
 
     /// The engine's own message and person, for safety's sheets (Report, Block).
     func engineMessage(_ message: UUID, in conversation: UUID) -> MessageItem? { item(message, in: conversation) }
+
+    /// What Report… on `message` is about: the engine's message, or the answer of Plain Team's its
+    /// chat shows from the help log.
+    func reportItem(_ message: UUID, in conversation: UUID) -> MessageItem? {
+        if let item = engineMessage(message, in: conversation) { return item }
+        let id = Self.string(message)
+        guard let peer = enginePeer(of: conversation), service.isPlainTeam(peer.id),
+              let answer = team(in: conversation)?.shownAnswers().first(where: { $0.id == id }) else { return nil }
+        return answer.item(in: Self.string(conversation), from: peer)
+    }
 
     func enginePeer(of conversation: UUID) -> Friend? {
         service.conversations.first { $0.id == Self.string(conversation) }?.peer

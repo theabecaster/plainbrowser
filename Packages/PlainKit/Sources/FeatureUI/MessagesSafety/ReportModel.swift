@@ -32,6 +32,8 @@ public final class ReportModel {
     public private(set) var phase: Phase = .loading
     /// The messages that can go, oldest first.
     public private(set) var candidates: [MessageItem] = []
+    /// Plain Team's answers among the candidates, exactly as the sheet lists them.
+    @ObservationIgnored private var answers: [ReportedAnswer] = []
     /// The thread's newest seq when the sheet loaded: the report sends nothing newer.
     private var seenThroughSeq: Int64?
     public private(set) var selection = ReportSelection(candidates: [], chosen: [])
@@ -112,6 +114,9 @@ public final class ReportModel {
         // device keeps is listed (report-gaps). Read before the snapshot below, so nothing lands
         // between the snapshot and the list it makes.
         let lines = thread.messages.contains { $0.isGroupLine } ? await engine.reportableNoticeIDs(in: conversationID) : []
+        // Plain Team's answers are in its chat's help log, not in the thread (team-report).
+        let team = engine.conversations.first { $0.id == conversationID }?.peer
+        let shown = team == nil ? [] : await engine.teamAnswers(in: conversationID)
         guard !Task.isCancelled else { return }
         let date = now()
         // Only what this sheet showed is sent: an edit landing while it is open stays out.
@@ -121,8 +126,10 @@ public final class ReportModel {
         // messages"). Unhide it first to report it.
         let hidden = engine.hiddenIDs(in: conversationID, among: thread.messages)
         candidates = Self.reportable(thread.messages, hidden: hidden, groupLines: lines, now: date)
-        if let reaction {
-            candidates.append(reaction)
+        answers = shown
+        if let team { candidates += shown.map { $0.item(in: conversationID, from: team) }.filter { $0.isReportable(now: date) } }
+        if let reaction { candidates.append(reaction) }
+        if reaction != nil || !shown.isEmpty {
             candidates.sort { ($0.sentAt, $0.id) < ($1.sentAt, $1.id) }
         }
         let first: String? = switch target {
@@ -189,11 +196,13 @@ public final class ReportModel {
         defer { Signposts.signposter.endInterval(Signposts.messagesReportSend, state) }
         // A profile names exactly its person (moderation §5.1).
         let reported = profile != nil ? target.person.map { [$0.id] } ?? [] : selection.reportedAccountIDs
+        // Only what the preview lists goes: no other answer leaves the phone.
+        let going = Set(selection.sent)
         do {
             let sent = try await engine.report(
                 conversationID: target.conversationID ?? "", category: category.rawValue, note: ReportNote.normalize(note),
                 reportedAccountIDs: reported, chosenMessageIDs: selection.chosen, contextMessageIDs: selection.context,
-                seenThroughSeq: seenThroughSeq, profile: profile
+                seenThroughSeq: seenThroughSeq, profile: profile, answers: answers.filter { going.contains($0.id) }
             )
             // The report is safe on the device by now. A failed block is said on the done screen
             // with Block again; the report is never sent twice.

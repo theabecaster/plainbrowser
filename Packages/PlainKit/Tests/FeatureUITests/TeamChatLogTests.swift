@@ -113,6 +113,71 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: file.path), "what was asked before the delete was saved")
     }
 
+    /// team-report: every answer the chat shows can be reported, the AI's with the envelope it came
+    /// in, the phone's own as it reads; never the question, the AI card or the account's choice.
+    @Test func everyAnswerShownCanBeReportedAndNothingElse() async throws {
+        let recorder = Recorder()
+        recorder.provider = "x"
+        let chat = await make(recorder)
+        chat.ask("my own words about history")
+        await until("the question sent") { recorder.kinds() == ["team_q"] }
+        var answer = TeamAnswer(inReplyTo: try #require(recorder.sent[0]["id"] as? String), kind: "answer", text: "Open More.", ai: true)
+        answer.evidence = Data("envelope".utf8)
+        recorder.onAnswer?(answer)
+        chat.ask("someone said they will hurt me")
+        await until("the phone's line") { chat.entries.last?.text == HelpLine.safety.fallback }
+        let shown = chat.shownAnswers()
+        #expect(shown.map(\.text) == ["Open More.", HelpLine.safety.fallback])
+        #expect(shown.map(\.ai) == [true, false] && shown.map(\.evidence) == [Data("envelope".utf8), nil])
+        let ids = Set(chat.entries.filter { $0.role == .assistant && $0.aiCard == nil }.map { $0.id.uuidString.lowercased() })
+        #expect(Set(shown.map(\.id)) == ids, "the ids the chat's rows have")
+
+        // Not Now: the phone's own answer is reported, the card that asked is not.
+        let asked = Recorder()
+        asked.provider = "x"
+        asked.accountChoice = "none"
+        let card = TeamEntry(role: .assistant, text: "", aiCard: TeamAICard(lang: "en", held: []))
+        let fresh = await make(asked, entries: [TeamEntry(role: .me, text: "my question"), card, TeamEntry(role: .assistant, text: "Swipe up.")])
+        #expect(fresh.shownAnswers().map(\.text) == ["Swipe up."])
+    }
+
+    /// The envelope lives in the log beside its answer (storage D6): back after a relaunch, gone
+    /// after 30 days while the words stay, gone with the chat.
+    @Test func anAnswersEnvelopeIsKeptThirtyDaysAndGoesWithTheChat() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "team-evidence-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appending(path: "log.json")
+        var young = TeamEntry(date: Date() - 29 * 24 * 3600, role: .assistant, text: "Young.", layer: 2, ai: true)
+        young.evidence = Data("young".utf8)
+        var old = TeamEntry(date: Date() - 31 * 24 * 3600, role: .assistant, text: "Old.", layer: 2, ai: true)
+        old.evidence = Data("old".utf8)
+        // An answer from before envelopes were kept: still listed, with none.
+        let before = TeamEntry(date: Date() - 24 * 3600, role: .assistant, text: "Before.", layer: 2, ai: true)
+        let seeder = TeamLogStore()
+        await seeder.write(TeamLogFile(entries: [old, young, before], reports: []), to: file, lease: await seeder.open(file).lease)
+
+        let store = TeamLogStore()
+        let chat = TeamChat(
+            conversation: UUID(), transport: Recorder(), facts: TeamDeviceFacts(version: "1.0", build: 7, ios: "27.2", device: "phone-large", lang: "en"),
+            logURL: file, logStore: store, helpData: { TeamChatTests.data() }
+        )
+        await chat.whenLoaded()
+        #expect(chat.shownAnswers().map(\.text) == ["Old.", "Young.", "Before."])
+        #expect(chat.shownAnswers().map(\.evidence) == [nil, Data("young".utf8), nil])
+        func stored() -> [Data?] { ((try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(TeamLogFile.self, from: $0) }?.entries ?? []).map(\.evidence) }
+        await until("the log without the old envelope") { stored() == [nil, Data("young".utf8), nil] }
+        // Held open past its day: gone from the chat and from the log, the words stay.
+        chat.expireEvidence()
+        #expect(chat.shownAnswers()[1].evidence != nil, "not before its day")
+        chat.expireEvidence(now: Date() + 2 * 24 * 3600)
+        #expect(chat.shownAnswers().map(\.evidence) == [nil, nil, nil] && chat.shownAnswers().count == 3)
+        await until("the log without any") { stored() == [nil, nil, nil] }
+        chat.close()
+        await store.erase(file)
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        #expect(chat.shownAnswers().isEmpty)
+    }
+
     @Test func aDeviceThatNeverShowedTheNoticeSendsNothing() async {
         let recorder = Recorder()
         let chat = await make(recorder)

@@ -22529,3 +22529,23 @@ what a leak would allow: `docs/development.md`, "TestFlight".
   on one Mac, and a build must not wait for it. **Rejected:** a runner of our own on that Mac: in a public
   repository it could run a stranger's code there.
 - **Chosen: the job with the key cannot write to the repository, and the job that writes has no key.**
+
+## Plain Team's answers can be reported (App Review 1.2, 2026-12-29, team-report)
+
+Plain Team's answers live in the help log, not in the message store, so Report… missed them: an answer's
+menu had Copy alone, and a chat with no hello said "No messages to report." with answers on screen. Now
+each has Report…, and the chat's Report… lists them. Same sheet, same words; no new setting and no
+database change.
+
+- **Chosen: an AI answer goes as the envelope it came in** (`team_a`), like any message: Plain Team's
+  signature proves its words. The envelope is kept in the help log beside its answer, for 30 days like a
+  message's evidence, and goes with the entry, the chat, a sign-out and the account. A log no chat opens is
+  cleaned when the account is ready. **Rejected:** a table in the message store (a migration), and evidence
+  for the account's AI choice, which is never shown.
+- **Chosen: an answer the app wrote itself goes as what the app showed** (`team_shown`), signed by the
+  reporter's own device under a label of its own. After Not Now these are the only answers a person sees.
+  The same item carries an answer from before this update, which has no envelope. The moderation tool says
+  "not proven"; the item never supports a ban, and it counts only in the person's own chat with Plain Team,
+  in a report about Plain Team alone. **Rejected:** the words in the note (the person would find their note
+  changed, and it holds 280 characters); no Report… there (a reviewer who taps Not Now would meet none).
+- **Chosen: the person's own question is never listed, so it never goes.** The sheet shows all that is sent.

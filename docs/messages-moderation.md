@@ -162,7 +162,7 @@ sent to Plain."). The request is the wire spec's §12; the signed manifest is pr
 | `note` | Optional. At most 280 Unicode scalar values and 1,120 UTF-8 bytes. **Normalized** means: no character that 6.3's output rule escapes, and no Unicode white space at either end; no other change (no Unicode normalization form). The device normalizes before it signs. The server refuses (`400 malformed`) a note that is not normalized or whose UTF-8 bytes do not hash to the manifest's `note_hash` |
 | `reported_account_ids` | 1 to 5 accounts, sorted, unique, none the reporter; exactly 1 with a `profile` |
 | `profile` | Optional (report-gaps, 2026-12-20): a person as their People Nearby row showed them, `{handle, name}`. `handle` is of the handle rules' shape (3 to 20 characters, lowercase); `name` is at most 64 scalar values, empty when the row showed none. Nearby shows no photo, so none is sent. Signed under the `plain.report.v2` manifest (protocol §12). It is the reporter's word: the server checks only the handle (6.3) |
-| items with role `chosen` | 1 to 10 (0 to 10 with a `profile`). An edited message is sent as its original envelope and each applied `edit` envelope, each an item with the message's role (protocol §12). Someone's reaction is sent as its own `reaction` envelope (class `message`), kept on the device 30 days like a message's (ugc-report-block, 2026-12-20). A group's new name or photo is sent as its own `group_meta` envelope (class `control`), kept on its line 30 days; only a change (no `of`, no `want_photo`), whose `commit` is its own `membership_hash` (report-gaps, 2026-12-20) |
+| items with role `chosen` | 1 to 10 (0 to 10 with a `profile`). An edited message is sent as its original envelope and each applied `edit` envelope, each an item with the message's role (protocol §12). Someone's reaction is sent as its own `reaction` envelope (class `message`), kept on the device 30 days like a message's (ugc-report-block, 2026-12-20). A group's new name or photo is sent as its own `group_meta` envelope (class `control`), kept on its line 30 days; only a change (no `of`, no `want_photo`), whose `commit` is its own `membership_hash` (report-gaps, 2026-12-20). An answer of Plain Team is sent as its own `team_a` envelope (class `control`), kept beside it in the help log for 30 days; an answer the app wrote on the phone, or one with no envelope kept, is sent as a `team_shown` item: what the app showed, signed by the reporter's own device (protocol §12; team-report, 2026-12-29) |
 | items with role `context` | 0 to 40: the app offers up to 20 messages around each chosen one |
 | all items | At most 50, each at most 64 KiB (`H`, body and signature together), the request at most 2 MiB (wire) |
 | `created_at`, `manifest_sig` | Protocol §12 |
@@ -333,6 +333,14 @@ Only what the reporter's device sent, plus facts the server already holds.
 - A group's new name prints "Group name: " and the name ("Group name removed" when cleared); a
   new photo prints "Attachment (not shown): group photo" ("Group photo removed" when removed); the
   picture is never fetched (report-gaps, 2026-12-20).
+- An answer of Plain Team prints "AI answer: " or "Automatic answer: " and its text (team-report,
+  2026-12-29). The account's AI choice travels in the same kind of body and never verifies as an item.
+- **What the app showed as Plain Team's answer** (`team_shown`, protocol §12) is the reporter's
+  word, never proof. It prints with "Not proven" in the sender's place, then "What the reporter's
+  app showed as Plain Team's answer (not proven)", then the answer as above. It prints only when the
+  reporter's own reporting device signed it, in the reporter's chat with the Plain Team account, in
+  a report about that account alone; any other prints "Could not be verified". It never supports a
+  ban (7.1 needs a verified item), and nothing acts on it by itself.
 - A profile prints first, as `[chosen]` with the reported account: "Profile shown in People
   Nearby", then "Username: @handle" with "(the account's handle)", "(the account's handle is now
   @other)" or "(the account is deleted)", then "Name: … (as the reporter saw it)". `--json` gives

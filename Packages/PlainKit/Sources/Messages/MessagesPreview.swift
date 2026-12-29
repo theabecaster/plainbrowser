@@ -1,3 +1,4 @@
+import BrowserCore
 import Foundation
 import MessagesCore
 import Synchronization
@@ -9,10 +10,39 @@ extension MessagesService {
     ///
     /// `signedIn: false` starts at the signed-out screen; `signInForDevelopment` then signs in.
     public static func preview(signedIn: Bool = true) -> MessagesService {
-        MessagesService(backend: PreviewBackend(signedIn: signedIn))
+        let service = MessagesService(backend: PreviewBackend(signedIn: signedIn))
+        #if DEBUG
+        service.startPlainTeamPreviewIfAsked()
+        #endif
+        return service
     }
 
     #if DEBUG
+    /// `-PlainTeamPreview <what>` beside `-PlainMessagesFixtures` (UI tests, captures): Messages
+    /// with Plain Team's chat alone, on the real model. `fresh`: after Start Fresh, the chat made a
+    /// minute ago and no message in it. `new`: a new account, its chat made now, its hello after 12 s.
+    /// Nothing answers: a question gets the AI card, and Not Now the phone's own answer.
+    private func startPlainTeamPreviewIfAsked() {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let index = arguments.firstIndex(of: "-PlainTeamPreview"), index + 1 < arguments.count else { return }
+        let isNew = arguments[index + 1] == "new"
+        let account = "04690d1f-e400-47e4-a59d-0fbe29efcd14", id = "0193f5a2-7c1e-7000-8000-00000000c0de"
+        plainTeamAnchor = FixedChoices.PlainTeamAnchor(accountID: account, accountKey: "preview")
+        teamHelpDirectory = FileManager.default.temporaryDirectory.appending(path: "PlainTeamPreview-\(UUID().uuidString)", directoryHint: .isDirectory)
+        Task {
+            guard let preview = backend as? PreviewBackend else { return }
+            await preview.debugPlainTeamChatStartedAgain(
+                conversationID: id, accountID: account, accountKey: "preview", date: Date() - (isNew ? 0 : 60), cleared: false, alone: true
+            )
+            guard isNew else { return }
+            try? await Task.sleep(for: .seconds(12))
+            await preview.debugPlainTeamChatStartedAgain(
+                conversationID: id, accountID: account, accountKey: "preview", welcome: "Hey, this is Plain Team. Ask anything about Plain.",
+                asMessage: true, alone: true
+            )
+        }
+    }
+
     /// Preview only (tests): a new DM's list publish waits until `false` releases it.
     public func debugPreviewHoldNewDMList(_ hold: Bool) async {
         await (backend as? PreviewBackend)?.debugHoldNewDMList(hold)
@@ -45,14 +75,22 @@ extension MessagesService {
 
     /// Preview only (tests): the chat with Plain Team (`accountID`, its pinned key `accountKey`),
     /// deleted here and started again: listed, cleared, no message in it.
-    public func debugPreviewPlainTeamChatStartedAgain(conversationID: String, accountID: String, accountKey: String) async {
-        await (backend as? PreviewBackend)?.debugPlainTeamChatStartedAgain(conversationID: conversationID, accountID: accountID, accountKey: accountKey)
+    /// `cleared: false`: never deleted, but empty since `date` (after Start Fresh).
+    public func debugPreviewPlainTeamChatStartedAgain(
+        conversationID: String, accountID: String, accountKey: String, date: Date = Date(), cleared: Bool = true
+    ) async {
+        await (backend as? PreviewBackend)?.debugPlainTeamChatStartedAgain(
+            conversationID: conversationID, accountID: accountID, accountKey: accountKey, date: date, cleared: cleared
+        )
     }
 
-    /// Preview only (tests): the chat with Plain Team as it starts, its `welcome` at `date` its only message.
-    public func debugPreviewPlainTeamChat(conversationID: String, accountID: String, accountKey: String, welcome: String, date: Date) async {
+    /// Preview only (tests): the chat with Plain Team as it starts, its `welcome` at `date` its only
+    /// message (`asMessage`: in its thread too, not only on its row).
+    public func debugPreviewPlainTeamChat(
+        conversationID: String, accountID: String, accountKey: String, welcome: String, date: Date, asMessage: Bool = false
+    ) async {
         await (backend as? PreviewBackend)?.debugPlainTeamChatStartedAgain(
-            conversationID: conversationID, accountID: accountID, accountKey: accountKey, welcome: welcome, date: date
+            conversationID: conversationID, accountID: accountID, accountKey: accountKey, welcome: welcome, date: date, asMessage: asMessage
         )
     }
     #endif
@@ -544,13 +582,23 @@ actor PreviewBackend: MessagesBackend {
         }
     }
 
-    func debugPlainTeamChatStartedAgain(conversationID: String, accountID: String, accountKey: String, welcome: String? = nil, date: Date = Date()) {
+    func debugPlainTeamChatStartedAgain(
+        conversationID: String, accountID: String, accountKey: String, welcome: String? = nil, date: Date = Date(), asMessage: Bool = false,
+        cleared: Bool = true, alone: Bool = false
+    ) {
         var summary = ConversationSummary(
             id: conversationID, kind: .dm, title: "Plain Team",
             peer: Friend(id: accountID, handle: "plain.team", name: "Plain Team", conversationID: conversationID), preview: welcome, lastActivity: date
         )
-        summary.wasCleared = welcome == nil
-        byID[conversationID] = Conversation(summary: summary, messages: [])
+        summary.wasCleared = welcome == nil && cleared
+        order.removeAll { alone || $0 == conversationID }
+        let hello = asMessage ? welcome.map {
+            MessageItem(
+                id: UUID().uuidString.lowercased(), conversationID: conversationID,
+                sender: .init(accountID: accountID, handle: "plain.team", name: "Plain Team", isMe: false), sentAt: date, content: .text($0)
+            )
+        } : nil
+        byID[conversationID] = Conversation(summary: summary, messages: hello.map { [$0] } ?? [])
         order.append(conversationID)
         plainTeamKey = accountKey
         publishLists()
@@ -741,12 +789,12 @@ actor PreviewBackend: MessagesBackend {
 
     func report(
         conversationID: String, category: Int, note: String, reportedAccountIDs: [String], chosenMessageIDs: [String],
-        contextMessageIDs: [String], seenThroughSeq: Int64?, profile: ReportedProfile?
+        contextMessageIDs: [String], seenThroughSeq: Int64?, profile: ReportedProfile?, answers: [ReportedAnswer]
     ) throws -> Bool {
         if profile != nil, chosenMessageIDs.isEmpty { return true }
         guard let c = byID[conversationID], chosenMessageIDs.allSatisfy({ id in
             if let reaction = ReportedReactionID.parse(id) { return reportableReaction(reaction, conversationID: conversationID) != nil }
-            return c.messages.contains { $0.id == id }
+            return c.messages.contains { $0.id == id } || answers.contains { $0.id == id }
         }) else {
             throw MessagesError.notFound
         }

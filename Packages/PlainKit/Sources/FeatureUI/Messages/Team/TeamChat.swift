@@ -62,6 +62,9 @@ nonisolated public struct TeamEntry: Codable, Hashable, Sendable, Identifiable {
     /// The card that asks whether Plain's AI may answer (team-ai-consent, 2026-12-20), with the
     /// questions that wait on it.
     public var aiCard: TeamAICard?
+    /// The signed envelope of an answer Plain Team sent, for a report of it: kept 30 days
+    /// (`TeamLogEvidence`), and gone with the entry, the chat and the account.
+    public var evidence: Data?
 
     public init(id: UUID = UUID(), date: Date = Date(), role: Role, text: String, places: [String] = [], report: TeamReportDraft? = nil,
                 consent: TeamConsentCard? = nil, layer: Int = 1, ai: Bool = false, device: TeamDeviceCard? = nil, aiCard: TeamAICard? = nil) {
@@ -493,6 +496,7 @@ public final class TeamChat {
             // A consent card from an older build (owner, 2026-12-17: none any more) leaves the
             // chat; the questions it held are owed, and are answered below.
             entries = log.entries.filter { $0.consent == nil } + entries
+            dropOldEvidence()
             // A word from Plain Team that came while the log was read meets the stored choice: the
             // newer one stands, and the lines say it.
             let heard = consent
@@ -1242,6 +1246,7 @@ public final class TeamChat {
         var shown = TeamEntry(role: .assistant, text: answer.text, places: place, report: report, layer: 2, ai: answer.ai)
         // The bot's own unavailable line is a status line too: no caption under it.
         if !answer.ai, isUnavailableLine(answer.text) { shown.status = true }
+        shown.evidence = answer.evidence
         // Shown: now, and only now, it goes to Plain Team for Abe (docs/privacy.md, "the answer
         // shown"), read before the append, which may trim the question at the log's cap.
         logShown(shown, for: wait.asker, asked: answer.inReplyTo)
@@ -1546,11 +1551,9 @@ public final class TeamChat {
         let team = plainTeam ?? ChatPerson(id: conversation, name: "Plain Team", handle: "plain.team")
         let blocked = transport.isBlocked()
         let local = entries.map { entry -> ChatMessage in
-            // An offer of Send to Abe shown before a block says how to send it now, without its card.
-            let blockedOffer = blocked && entry.report != nil && entry.reportState != .sent
+            let blockedOffer = isBlockedOffer(entry, blocked: blocked)
             var message = ChatMessage(
-                id: entry.id, sender: entry.role == .me ? me : team, isOwn: entry.role == .me,
-                text: blockedOffer ? line(.blocked, entry.report?.facts?.lang ?? HelpText.language(of: entry.text)) : entry.text, date: entry.date
+                id: entry.id, sender: entry.role == .me ? me : team, isOwn: entry.role == .me, text: shownText(entry, blocked: blocked), date: entry.date
             )
             // A place the cloud named shows only while Plain Team's key is the shipped one; the
             // phone's own places are the app's (§6.2). The label shows whatever the trust.
@@ -1582,6 +1585,54 @@ public final class TeamChat {
             }
         }
         return out
+    }
+
+    /// An offer of Send to Abe shown before a block says how to send it now, without its card.
+    private func isBlockedOffer(_ entry: TeamEntry, blocked: Bool) -> Bool { blocked && entry.report != nil && entry.reportState != .sent }
+
+    /// The words an entry shows.
+    private func shownText(_ entry: TeamEntry, blocked: Bool) -> String {
+        isBlockedOffer(entry, blocked: blocked) ? line(.blocked, entry.report?.facts?.lang ?? HelpText.language(of: entry.text)) : entry.text
+    }
+
+    // MARK: Reporting an answer (docs/messages-moderation.md §5.1, team-report)
+
+    /// Plain Team's answers as this chat shows them, for the report sheet: the AI's, the phone's
+    /// own and its status lines alike. Never the person's questions, nor the card that asks about
+    /// Plain's AI (it answers nothing, and its state is the person's own).
+    public func shownAnswers() -> [ReportedAnswer] {
+        let blocked = transport.isBlocked()
+        return entries.compactMap { entry in
+            guard entry.role == .assistant, entry.aiCard == nil, entry.consent == nil else { return nil }
+            // As its caption reads: "AI" only where the chat says so.
+            let answer = ReportedAnswer(
+                id: entry.id.uuidString.lowercased(), text: shownText(entry, blocked: blocked),
+                ai: entry.ai == true && entry.status != true && !isBlockedOffer(entry, blocked: blocked), shownAt: entry.date, evidence: entry.evidence
+            )
+            return answer.text.isEmpty ? nil : answer
+        }
+    }
+
+    /// Returns when the log on disk has been read, or the chat ended (at most 5 s): a report asked
+    /// for at once still lists what the chat is about to show.
+    public func whenLoaded() async {
+        for _ in 0..<100 where !isLoaded && !isClosed {
+            guard (try? await Task.sleep(for: .milliseconds(50))) != nil else { return }
+        }
+    }
+
+    /// The same for a chat held open for days, asked each time Plain comes to the front.
+    public func expireEvidence(now: Date = Date()) {
+        guard entries.contains(where: { $0.evidence != nil && now.timeIntervalSince($0.date) >= TeamLogEvidence.keep }) else { return }
+        dropOldEvidence(now: now)
+        save()
+    }
+
+    /// Envelopes past their 30 days go, as other messages' do.
+    private func dropOldEvidence(now: Date = Date()) {
+        for i in entries.indices where entries[i].evidence != nil && now.timeIntervalSince(entries[i].date) >= TeamLogEvidence.keep {
+            entries[i].evidence = nil
+        }
     }
 
     // MARK: The list's row
@@ -1626,6 +1677,7 @@ public final class TeamChat {
 
     func save() {
         guard let logURL, isLoaded, !isClosed else { return }
+        dropOldEvidence()
         let file = TeamLogFile(entries: entries, consent: consent, reports: reportsToday, reserved: reserved, notice: notice > 0 ? notice : nil,
                                noticeAt: noticeAt)
         // Saves run as tasks, which may reach the log's owner out of order: each carries its

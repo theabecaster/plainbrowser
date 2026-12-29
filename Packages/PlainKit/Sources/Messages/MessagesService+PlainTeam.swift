@@ -129,6 +129,15 @@ extension MessagesService {
         inTeamLog { log in await log.eraseIfOwed(url, retries: retries, close: close) }
     }
 
+    /// Drops the answers' signed envelopes older than 30 days from this account's help log, also
+    /// when its chat is never opened again (the evidence of other messages goes the same day).
+    func expireTeamEvidence() {
+        guard let id = account.account?.id, let url = teamHelpLogURL(account: id) else { return }
+        onTeamEvidenceExpiry?()
+        let turn = teamLog.account
+        inTeamLog { await $0.expireEvidence(url, account: turn) }
+    }
+
     /// Closes the help chats holding these leases (an erase step ended them).
     private var teamChatCloser: @MainActor @Sendable (Set<Int>) -> Void {
         { [weak self] leases in self?.onTeamChatCleared?(leases) }

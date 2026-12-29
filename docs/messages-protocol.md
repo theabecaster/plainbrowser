@@ -1559,13 +1559,28 @@ moderator's tool MUST check: `H` parses (§8); `body_len` = the body's length an
 the server's list history (`messages-api.md` §4; kept 90 days after an account is deleted,
 `messages-operations.md`); `recipient_account` is the reporter; `conversation_id` is the reported
 conversation; `class` is the one §8's matrix gives the body's kind (`message` for `text`, `card`,
-`media`, `file` and `reaction`; `control` for `edit` and `group_meta`; review N20). A `group_meta`
+`media`, `file` and `reaction`; `control` for `edit`, `group_meta` and `team_a`; review N20). A
+`team_a` item verifies only from the Plain Team account, and never as the account's AI choice (kind
+`consent`). A `group_meta`
 item is a change only (no `of`, no `want_photo`), and its `commit` MUST equal the item's own
 `membership_hash` (report-gaps, 2026-12-20). An item that fails is shown as "Could not be verified" and never as text. A report of an
 edited message carries the original envelope and each `edit` envelope applied to it, each an item
 checked the same way, so the words shown at the time of the report are proven too. A report
 cannot add or change words without failing these checks. It can omit messages: the up to 20
 messages around each reported one are context, not proof that nothing is missing.
+
+**What the app showed as Plain Team's answer** (`team_shown`, team-report, 2026-12-29). Some of the
+help chat's answers never were an envelope: the app writes them on the phone. An item for one has the
+body `{"t":"team_shown","v":1,"text":…,"ai":…}`, exactly these members, `text` within `team_a`'s
+bounds (1 to 1,000 scalar values). Its `H` has the reporter as `sender_account` and
+`recipient_account`, the reporting device as `sender_device`, class `control`, `notify` `none`, a
+zero membership version, membership hash and prekey, no reply target, `sender_ts` the time it was shown, and a client
+id of that time. `sig` is the reporting device's, over `label("plain.shown.v1") || H`: never the
+label of an envelope, so neither can pass as the other. The kind is never sent as a message and no
+app accepts it as one. The tool MUST check all of this, that the conversation is the reporter's DM
+with the Plain Team account, and that the report names that account alone; it shows the text as not
+proven, and never as a verified item. The app uses it only for an answer with no envelope kept, or
+whose envelope holds other words than were shown.
 
 **Manifest.** The reporter's device signs, with its device key, these bytes (moderation spec §5.1
 names the fields and limits):

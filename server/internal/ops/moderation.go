@@ -298,16 +298,21 @@ func (e *Env) reportsShowJSON(ctx context.Context, id, kind string) error {
 			Lines    []string `json:"lines"`
 			ts       uint64
 		}
+		origin := e.origin(r, &req)
 		msgs := []msg{}
 		for _, it := range req.Items {
-			v := devices.VerifyItem(ctx, e.Pool, it, r.Reporter, req.ConversationID)
+			v := devices.VerifyItem(ctx, e.Pool, it, origin)
 			m := msg{Role: v.Role, Verified: v.Verified, Lines: []string{}}
 			if v.Header != nil {
 				m.ts = v.Header.SenderTS
 			}
-			if v.Verified {
-				a := e.acct(ctx, v.Header.SenderAccount)
-				m.Sender = &a
+			// What the reporter's app showed is their own word: its lines say
+			// so, `verified` stays false and no sender is named.
+			if v.Verified || v.Shown {
+				if v.Verified {
+					a := e.acct(ctx, v.Header.SenderAccount)
+					m.Sender = &a
+				}
 				t := jt(time.UnixMilli(int64(v.Header.SenderTS)))
 				m.SentAt = &t
 				m.Lines = append(m.Lines, v.Lines()...)

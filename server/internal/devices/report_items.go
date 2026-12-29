@@ -27,6 +27,7 @@ type Header struct {
 	SenderDevice      ids.ID
 	RecipientAccount  ids.ID
 	RecipientDevice   ids.ID
+	Prekey            [16]byte
 	ClientID          ids.ID
 	SenderTS          uint64
 	BodyLen           uint32
@@ -51,7 +52,7 @@ func ParseHeader(h []byte) (*Header, bool) {
 	copy(out.MembershipHash[:], take(32))
 	out.SenderAccount, out.SenderDevice = id(), id()
 	out.RecipientAccount, out.RecipientDevice = id(), id()
-	take(16) // prekey_id
+	copy(out.Prekey[:], take(16))
 	out.ClientID = id()
 	out.SenderTS = binary.BigEndian.Uint64(take(8))
 	flag := take(1)[0]
@@ -73,23 +74,35 @@ func ParseHeader(h []byte) (*Header, bool) {
 type ItemView struct {
 	Role     string
 	Verified bool
-	Header   *Header        // nil when H does not parse
-	Body     map[string]any // nil unless Verified
+	// Shown: a `team_shown` item that keeps its rules (verifyShown). It is
+	// the reporter's own word about what their app showed, never proof of
+	// what anyone sent, so Verified stays false and it supports nothing.
+	Shown  bool
+	Header *Header        // nil when H does not parse
+	Body   map[string]any // nil unless Verified or Shown
+}
+
+// ReportOrigin is what the items of one report are checked against: who
+// sent it, from which device, about which conversation and accounts, and
+// the server's Plain Team account (the nil id: none).
+type ReportOrigin struct {
+	Reporter, Device, Conversation, Team ids.ID
+	Reported                             []ids.ID
 }
 
 // VerifyItem runs every check of protocol §12 on one item of a report
-// from reporter about conv: H and the body parse, the body matches
+// from o: H and the body parse, the body matches
 // body_hash, the signature verifies with the sender device's key from the
 // sender account's list history, recipient_account is the reporter, and
 // conversation_id is the report's. Nothing about it is stored.
-func VerifyItem(ctx context.Context, q db.Querier, it ReportItem, reporter, conv ids.ID) ItemView {
+func VerifyItem(ctx context.Context, q db.Querier, it ReportItem, o ReportOrigin) ItemView {
 	view := ItemView{Role: it.Role}
 	h, ok := ParseHeader(it.H)
 	if !ok {
 		return view
 	}
 	view.Header = h
-	if int(h.BodyLen) != len(it.Body) || sha256.Sum256(it.Body) != h.BodyHash || h.RecipientAccount != reporter || h.Conversation != conv {
+	if int(h.BodyLen) != len(it.Body) || sha256.Sum256(it.Body) != h.BodyHash || h.RecipientAccount != o.Reporter || h.Conversation != o.Conversation {
 		return view
 	}
 	var body map[string]any
@@ -100,6 +113,18 @@ func VerifyItem(ctx context.Context, q db.Querier, it ReportItem, reporter, conv
 	// the one §8's matrix gives that kind (an edit is control, review N20):
 	// anything else is never shown as text.
 	if kind, _ := body["t"].(string); h.Class != reportClass(kind) || !validBody(body) {
+		return view
+	}
+	switch body["t"] {
+	case "team_a":
+		// Only Plain Team answers in its chat; the app shows no one else's.
+		if o.Team == ids.Nil || h.SenderAccount != o.Team {
+			return view
+		}
+	case "team_shown":
+		if shownVerifies(ctx, q, h, it, o) {
+			view.Shown, view.Body = true, body
+		}
 		return view
 	}
 	// A group's new name or photo names the commit it describes: the
@@ -124,15 +149,43 @@ func VerifyItem(ctx context.Context, q db.Querier, it ReportItem, reporter, conv
 	return view
 }
 
+// shownVerifies checks a `team_shown` item: a line of Plain Team's that the
+// reporter's app made itself (from Plain's help, with no message behind it),
+// or one whose envelope the app no longer has. It is taken only as the word
+// of the reporter's own device (the one that signed the report), under a
+// label no envelope is ever signed with, in the DM with Plain Team, in a
+// report about Plain Team alone.
+func shownVerifies(ctx context.Context, q db.Querier, h *Header, it ReportItem, o ReportOrigin) bool {
+	if o.Team == ids.Nil || h.SenderAccount != o.Reporter || h.SenderDevice != o.Device ||
+		len(o.Reported) != 1 || o.Reported[0] != o.Team {
+		return false
+	}
+	// It belongs to no membership, answers nothing and was sealed to no key.
+	if h.Notify != protocol.NotifyNone || h.MembershipVersion != 0 || h.MembershipHash != [32]byte{} || h.Prekey != [16]byte{} || len(it.H) != 200 {
+		return false
+	}
+	var key []byte
+	if err := q.QueryRow(ctx, `SELECT d.device_key FROM devices d WHERE d.device_id = $1 AND d.account_id = $2
+		AND EXISTS (SELECT 1 FROM conversations c JOIN conversation_members m ON m.conversation_id = c.id
+			WHERE c.id = $3 AND c.kind = 'dm' AND m.account_id = $2)
+		AND EXISTS (SELECT 1 FROM conversation_members m WHERE m.conversation_id = $3 AND m.account_id = $4)`,
+		o.Device, o.Reporter, o.Conversation, o.Team).Scan(&key); err != nil {
+		return false
+	}
+	return len(key) == ed25519.PublicKeySize && len(it.Sig) == ed25519.SignatureSize &&
+		ed25519.Verify(key, append(label("plain.shown.v1"), it.H...), it.Sig)
+}
+
 // reportClass is the class protocol §8's matrix gives a kind a report may
-// show: text, card, media, file and reaction are messages, an edit and a
-// group's new name or photo (`group_meta`) are control. Any other kind gets
+// show: text, card, media, file and reaction are messages, an edit, a
+// group's new name or photo (`group_meta`) and Plain Team's answers
+// (`team_a`, and `team_shown` for one the app shows by itself) are control. Any other kind gets
 // 0, which no header carries.
 func reportClass(kind string) uint8 {
 	switch kind {
 	case "text", "card", "media", "file", "reaction":
 		return protocol.ClassMessage
-	case "edit", "group_meta":
+	case "edit", "group_meta", "team_a", "team_shown":
 		return protocol.ClassControl
 	}
 	return 0
@@ -152,11 +205,14 @@ func Safe(s string) string {
 	return b.String()
 }
 
-// Lines is the text a verified item prints: the text, a card's text
+// shownLine opens a `team_shown` item: the text under it is not proven.
+const shownLine = "What the reporter's app showed as Plain Team's answer (not proven)"
+
+// Lines is the text a verified (or shown) item prints: the text, a card's text
 // fields, and "Attachment (not shown)" for an attachment. Nothing is
 // fetched from the bucket or the web.
 func (v ItemView) Lines() []string {
-	if !v.Verified {
+	if !v.Verified && !v.Shown {
 		return []string{"Could not be verified"}
 	}
 	str := func(k string) string { s, _ := v.Body[k].(string); return s }
@@ -169,6 +225,16 @@ func (v ItemView) Lines() []string {
 	switch str("t") {
 	case "text":
 		add("", str("text"))
+	case "team_a", "team_shown":
+		// Plain Team's answer in its help chat, as the app marked it.
+		if str("t") == "team_shown" {
+			out = append(out, shownLine)
+		}
+		if v.Body["ai"] == true {
+			add("AI answer: ", str("text"))
+		} else {
+			add("Automatic answer: ", str("text"))
+		}
 	case "reaction":
 		// The emoji someone reacted with, as words: the message it was on is
 		// not in the item (the reporter may send it as context).
@@ -223,8 +289,9 @@ func (v ItemView) Lines() []string {
 
 // SupportsBan reports whether the report holds at least one chosen item
 // that verifies and whose sender_account is account, with account among
-// its reported_account_ids (moderation 7.1).
-func SupportsBan(ctx context.Context, q db.Querier, req *Report, reporter, account ids.ID) bool {
+// its reported_account_ids (moderation 7.1). A `team_shown` item never does:
+// it is not verified.
+func SupportsBan(ctx context.Context, q db.Querier, req *Report, o ReportOrigin, account ids.ID) bool {
 	named := false
 	for _, a := range req.Reported {
 		named = named || bytes.Equal(a[:], account[:])
@@ -236,7 +303,7 @@ func SupportsBan(ctx context.Context, q db.Querier, req *Report, reporter, accou
 		if it.Role != "chosen" {
 			continue
 		}
-		if v := VerifyItem(ctx, q, it, reporter, req.ConversationID); v.Verified && v.Header.SenderAccount == account {
+		if v := VerifyItem(ctx, q, it, o); v.Verified && v.Header.SenderAccount == account {
 			return true
 		}
 	}

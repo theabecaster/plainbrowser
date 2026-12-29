@@ -179,7 +179,7 @@ protocol MessagesBackend: Sendable {
     func blockedPeople() async throws -> [Friend]
     func report(
         conversationID: String, category: Int, note: String, reportedAccountIDs: [String], chosenMessageIDs: [String],
-        contextMessageIDs: [String], seenThroughSeq: Int64?, profile: ReportedProfile?
+        contextMessageIDs: [String], seenThroughSeq: Int64?, profile: ReportedProfile?, answers: [ReportedAnswer]
     ) async throws -> Bool
     /// When someone's current reaction on a message was sent, if it is still `reaction.emoji` and
     /// this device keeps its signed envelope (30 days, `ReportedReactionID`): nil when a report

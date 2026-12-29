@@ -577,6 +577,47 @@ struct MessagesAdapterTests {
         #expect(relaunched.teamLatest.isEmpty)
     }
 
+    /// team-report: the chat's rows and its Report… read the same answers: an answer from the help
+    /// log has its item for the menu, the person's question has none, and safety's list holds the
+    /// answer with no message in the chat.
+    @Test func plainTeamsAnswersReachReport() async throws {
+        let anchor = FixedChoices.PlainTeamAnchor(accountID: "04690d1f-e400-47e4-a59d-0fbe29efcd14", accountKey: "k")
+        let chatID = "0193f5a2-7c1e-7000-8000-00000000c0da"
+        let chat = try #require(UUID(uuidString: chatID))
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-team-report-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let service = MessagesService.preview()
+        service.plainTeamAnchor = anchor
+        service.teamHelpDirectory = directory
+        let model = MessagesServiceModel(service: service, defaults: UserDefaults(suiteName: "plain.test.adapter.\(UUID())")!)
+        await service.debugPreviewPlainTeamChatStartedAgain(conversationID: chatID, accountID: anchor.accountID, accountKey: anchor.accountKey)
+        await until { service.account.isReady && service.plainTeamTrust == true && service.conversations.contains { $0.id == chatID } }
+        #expect(await service.teamAnswers(in: chatID).isEmpty)
+        let team = try #require(model.team(in: chat))
+        team.ask("someone said they will hurt me")
+        await until { team.entries.contains { $0.role == .assistant } }
+        let question = try #require(team.entries.first { $0.role == .me }), answer = try #require(team.entries.first { $0.role == .assistant })
+        #expect(model.reportItem(question.id, in: chat) == nil)
+        let item = try #require(model.reportItem(answer.id, in: chat))
+        #expect(item.text == answer.text && item.sender.accountID == anchor.accountID && !item.sender.isMe)
+        #expect(await service.teamAnswers(in: chatID).map(\.id) == [item.id])
+        #expect(await service.teamAnswers(in: "00000000-0000-7000-8000-000000000023").isEmpty, "no other chat's")
+
+        // It goes; once the chat is deleted, a sheet still open sends nothing of it.
+        let listed = await service.teamAnswers(in: chatID)
+        func send() async throws -> Bool {
+            try await service.report(
+                conversationID: chatID, category: 5, note: "", reportedAccountIDs: [anchor.accountID], chosenMessageIDs: [item.id], contextMessageIDs: [],
+                answers: listed
+            )
+        }
+        #expect(try await send())
+        let log = try #require(service.account.account.flatMap { service.teamHelpLogURL(account: $0.id) })
+        model.closeTeamChats()
+        await service.teamLog.erase(log)
+        await #expect(throws: MessagesError.notFound) { _ = try await send() }
+    }
+
     /// Review r20: the chat with Plain Team deleted on another phone ends the help chat held
     /// here, as a delete here does, so nothing it holds is shown or written back to its log.
     @Test func aDeleteOnAnotherPhoneEndsTheHeldHelpChat() async throws {

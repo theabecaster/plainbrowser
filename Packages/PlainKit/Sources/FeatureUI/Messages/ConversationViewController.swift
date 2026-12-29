@@ -2742,13 +2742,13 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// place. Judged as it comes on screen: nothing here walks the history.
     private func takeColumnWidth(_ cell: UICollectionViewCell, at indexPath: IndexPath) {
         guard rows.indices.contains(indexPath.item) else { return }
-        let row = rows[indexPath.item]
-        UIView.performWithoutAnimation {
-            if let cell = cell as? ChatMessageCell, let shown = cell.layout, shown.width != row.width {
-                cell.configure(row, fonts: fonts, pictures: pictures, media: mediaContext)
-            } else if let cell = cell as? ChatKeyChangeCell, let shown = cell.layout, shown.width != row.width {
-                cell.configure(row, fonts: fonts)
+        let width = rows[indexPath.item].width
+        if let cell = cell as? ChatMessageCell, let shown = cell.layout?.width, shown != width {
+            UIView.performWithoutAnimation {
+                cell.configure(rows[indexPath.item], fonts: fonts, pictures: pictures, media: mediaContext)
             }
+        } else if let cell = cell as? ChatKeyChangeCell, let shown = cell.layout?.width, shown != width {
+            UIView.performWithoutAnimation { cell.configure(rows[indexPath.item], fonts: fonts) }
         }
     }
 
@@ -5252,12 +5252,13 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         }
     }
 
-    /// Visible message cells that show another row, or another cover, than theirs take it now, with no
-    /// motion. A cell mid-move already has its row and is left alone.
+    /// Visible message cells that show another row, another cover or another column's width than
+    /// theirs take it now, with no motion. A cell mid-move already has its row and is left alone.
     private func reconcileLandedCells() {
         for case let cell as ChatMessageCell in collectionView.visibleCells {
             guard let indexPath = collectionView.indexPath(for: cell), rows.indices.contains(indexPath.item),
-                  let shown = cell.layout, shown.id != rows[indexPath.item].id || shown.cover != rows[indexPath.item].cover else { continue }
+                  let shown = cell.layout, shown.id != rows[indexPath.item].id || shown.cover != rows[indexPath.item].cover
+                    || shown.width != rows[indexPath.item].width else { continue }
             cell.configure(rows[indexPath.item], fonts: fonts, pictures: pictures, media: mediaContext)
             cell.endCoverNow()
         }

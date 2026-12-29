@@ -36,6 +36,10 @@ import UIKit
                 message = ChatMessage(id: message.id, kind: .keyChange, sender: sam, isOwn: false, text: "", date: message.date)
                 message.keyChange = ChatKeyChange(isPending: true)
             }
+            if index == count - 9 {
+                message = ChatMessage(id: message.id, kind: .keyChange, sender: sam, isOwn: false, text: "", date: message.date)
+                message.keyChange = ChatKeyChange(isPending: false)
+            }
             return message
         }
     }
@@ -104,7 +108,7 @@ import UIKit
             if frame.minX < 0 || frame.maxX > list.bounds.width { wrong.append("\(index): its place \(frame) leaves the view") }
             let shown = list.cellForItem(at: IndexPath(item: index, section: 0))
             if let cell = shown as? ChatKeyChangeCell, let change = row.keyChange {
-                if cell.frame != frame || cell.layout?.card != change.card { wrong.append("\(index): key change drawn for another width") }
+                if cell.frame != frame || cell.layout?.card != change.card || cell.layout?.width != change.width { wrong.append("\(index): key change drawn for another width") }
                 continue
             }
             guard let cell = shown as? ChatMessageCell else {
@@ -139,6 +143,9 @@ import UIKit
         case cutOff
         /// The chat leaves its window and comes back at the other width, as a fold moves it.
         case fold
+        /// Something in the rows moves in the same change (a read face, "Sent"), so the rows on
+        /// screen are filled in before the layout pass that gives the cells their new width.
+        case movingToo
         /// The chat opened at Full Width.
         case openedWide
         /// The wide column was scrolled a frame at a time, so the list made cells ahead of the
@@ -155,9 +162,13 @@ import UIKit
         let controller = screen.controller, list = controller.collectionView
         #expect(wrongRows(screen).isEmpty, "wrong before any change")
         if way == .scrolledUp {
+            // By a finger, so the chat stays at the line being read.
+            controller.scrollViewWillBeginDragging(list)
             list.contentOffset.y = max(0, list.contentOffset.y - 500)
             controller.scrollViewDidScroll(list)
+            controller.scrollViewDidEndDragging(list, willDecelerate: false)
             controller.view.layoutIfNeeded()
+            #expect(!controller.followsNewest)
         }
         let animated = way != .atRest
         if way == .divider {
@@ -192,6 +203,7 @@ import UIKit
             for width in stride(from: Self.wide, through: Self.narrow, by: -60) { take(width, screen, animated: false) }
         }
         if way == .fold { controller.view.removeFromSuperview() }
+        if way == .movingToo { controller.animateNextLayout = true }
         take(Self.narrow, screen, animated: animated)
         if way == .fold { screen.window.rootViewController?.view.addSubview(controller.view) }
         if way == .cutOff {
@@ -251,7 +263,10 @@ import UIKit
             let bar = try #require(sent.sendingBarForTest)
             #expect(bar.progress == 0.6 && bar.alpha == 1 && !bar.isHidden, "the bar at \(width)")
             #expect(bar.frame == row.footerBar, "the bar's place at \(width)")
-            #expect(try cell(ids.1).countdown?.isRunning(at: Date()) == true, "the countdown at \(width)")
+            let counts = try cell(ids.1), parts = try #require(counts.countdownPartsForTest)
+            #expect(counts.countdown?.isRunning(at: Date()) == true, "the countdown at \(width)")
+            let bubble = counts.bubbleView.convert(counts.bubbleView.bounds, to: counts)
+            #expect(bubble.contains(parts.time.convert(parts.time.bounds, to: counts)), "the countdown's time is in its bubble at \(width)")
         }
         #expect(wrongRows(screen).isEmpty)
         withExtendedLifetime(screen.window) {}

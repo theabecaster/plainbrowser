@@ -93,7 +93,10 @@ public final class CloudKitSync: Sendable {
             return
         case .stop:
             signposter.emitEvent(Signposts.syncAccount, "unavailable")
-            state.withLock { $0 = nil }
+            state.withLock { current in
+                current?.end()
+                current = nil
+            }
             await coordinator.stop()
             return
         case .start:
@@ -116,8 +119,9 @@ public final class CloudKitSync: Sendable {
 
     /// Starts the coordinator for the account signed in now.
     private func startCoordinator() async {
-        guard let account = try? await container.userRecordID() else { return }
-        await coordinator.start(account: Self.fingerprint(ofAccount: account.recordName))
+        await coordinator.start(lookup: { [container] in
+            (try? await container.userRecordID()).map { Self.fingerprint(ofAccount: $0.recordName) }
+        })
     }
 
     /// A fingerprint, not the id itself: only "same account or not" is ever asked. Every database
@@ -174,7 +178,12 @@ final class Engine: CKSyncEngineDelegate, SyncTransport, Sendable {
     private let fetchInterval = OSAllocatedUnfairLock<OSSignpostIntervalState?>(initialState: nil)
     private let sendInterval = OSAllocatedUnfairLock<OSSignpostIntervalState?>(initialState: nil)
 
+    private let ended = OSAllocatedUnfairLock(initialState: false)
+
     var engine: CKSyncEngine? { made.withLock { $0 } }
+    var hasEnded: Bool { ended.withLock { $0 } }
+
+    func end() { ended.withLock { $0 = true } }
 
     init(
         database: CKDatabase, state: CKSyncEngine.State.Serialization?, coordinator: SyncCoordinator, main: AppDatabase,
@@ -214,16 +223,17 @@ final class Engine: CKSyncEngineDelegate, SyncTransport, Sendable {
     // MARK: CKSyncEngineDelegate
 
     func handleEvent(_ event: CKSyncEngine.Event, syncEngine: CKSyncEngine) async {
+        guard !hasEnded else { return }
         let signposter = Signposts.signposter
         switch event {
         case .stateUpdate(let update):
             // Written after the fetched changes it follows were applied (events arrive in order
             // and each is awaited), so a crash refetches rather than skips. Not at all once a
-            // fetched change failed to write: the next launch fetches it again.
-            guard await !coordinator.mustRefetch else { return }
+            // fetched change failed to write, nor while one waits for the account to be stored:
+            // the next launch fetches it again.
+            guard await coordinator.savesEngineState else { return }
             if let data = try? JSONEncoder().encode(update.stateSerialization) {
-                // Lost, the next launch starts from the older state and fetches again.
-                do { try await main.setSyncState(CloudKitSync.engineStateKey, data) } catch { WriteFailures.note("sync.engineState", error) }
+                await coordinator.saveEngineState(data, from: self)
             }
         case .accountChange(let change):
             switch change.changeType {
@@ -252,7 +262,7 @@ final class Engine: CKSyncEngineDelegate, SyncTransport, Sendable {
         case .fetchedRecordZoneChanges(let changes):
             await coordinator.fetched(
                 modifications: changes.modifications.map(\.record),
-                deletions: changes.deletions.map { ($0.recordID, $0.recordType) })
+                deletions: changes.deletions.map { ($0.recordID, $0.recordType) }, from: self)
         case .sentRecordZoneChanges(let sent):
             await coordinator.sent(
                 saved: sent.savedRecords,

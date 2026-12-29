@@ -714,7 +714,8 @@ falls back to the phone's own help, with no error line.
    people see "Can't answer right now, sorry. You can still send it to the team:", and reports and replies work as before. The start log and
    `plain-team status` (`ai_gate`) say the same. TestFlight builds never wait for this.
 
-10. **After every TestFlight cut** (part of the build routine, lead): the lead promotes
+10. **After every TestFlight build** (part of the build routine, lead; the pipeline's record job makes the
+   cut's commit on `dev`, `docs/development.md`, "TestFlight", so pull `dev` first): the lead promotes
    `server-prod` right after every cut. The cut commits the build's bundle,
    `tools/plain-friends/help/help-<build>.json`, and changes `help-dev.json` (its release note).
    The bot reads both only from its image, so it needs a deploy:

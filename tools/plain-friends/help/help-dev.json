@@ -16627,8 +16627,8 @@
    ]
   },
   {
-   "build": 0,
-   "order": 0,
+   "build": 2612281043,
+   "order": 2612281044,
    "version": "1.1.0",
    "lines": [
     {
@@ -16655,6 +16655,30 @@
      "kind": "Fixed",
      "article": "address-suggestions",
      "text": "On the iPhone Duo, the site's name stays in its place in the address bar when you open a chat beside the page."
+    }
+   ]
+  },
+  {
+   "build": 2612281402,
+   "order": 2612281402,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "site-comments-wont-post",
+     "text": "After you delete your comment, the comment field takes taps again at once."
+    }
+   ]
+  },
+  {
+   "build": 2612281436,
+   "order": 2612281436,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "icloud-sync",
+     "text": "iCloud sync picks up where it left off when its first start was cut short."
     }
    ]
   }

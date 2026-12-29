@@ -1,0 +1,186 @@
+#if os(iOS)
+import BrowserCore
+import Foundation
+import Testing
+import UIKit
+@testable import FeatureUI
+
+/// The chat takes another width (the side pane to Full Width and back, its divider, a fold): every
+/// row on screen is drawn as it was measured for that width. A line that is one line at both widths
+/// keeps its height and moves only sideways, so a cell the collection view kept off screen has to
+/// hear of the change too, or the user's own bubble comes back at the wide column's edge, out of
+/// the narrow one.
+@MainActor
+@Suite(.serialized) struct ConversationWidthTests {
+    private let conversation = MessagesFixtureModel.Conversation.runClub
+    private static let me = ChatPerson(id: MessagesFixtureModel.id(0), name: "Abe", handle: "abe")
+    private static let sam = ChatPerson(id: MessagesFixtureModel.id(5), name: "Sam Okafor", handle: "sam")
+    /// The open Duo's pane beside the page, and over the whole width.
+    private static let narrow: CGFloat = 250, wide: CGFloat = 668
+
+    /// Short lines from both sides (one line at either width), now and then a long one, a photo or
+    /// a reaction, and a friend's key change near the end.
+    private static func history(_ count: Int) -> [ChatMessage] {
+        (0..<count).map { index in
+            let own = index % 5 < 3
+            let text = index % 7 == 0
+                ? "A longer line that takes several lines beside the page and only one or two over the whole width, number \(index)"
+                : "Line \(index)"
+            var message = ChatMessage(
+                id: MessagesFixtureModel.id(90_000 + index), sender: own ? me : sam, isOwn: own, text: text,
+                date: MessagesFixtureModel.referenceNow.addingTimeInterval(-20 * Double(count - index))
+            )
+            if index % 11 == 5 { message.media = [ChatMedia(id: "width/\(index)", index: 0, kind: .photo, aspect: 1.5)] }
+            if index % 6 == 1 { message.reactions = [ChatReaction(emoji: "👍", count: 1, isMine: !own)] }
+            if index == count - 6 {
+                message = ChatMessage(id: message.id, kind: .keyChange, sender: sam, isOwn: false, text: "", date: message.date)
+                message.keyChange = ChatKeyChange(isPending: true)
+            }
+            return message
+        }
+    }
+
+    private struct Screen {
+        let controller: ConversationViewController
+        let model: MessagesFixtureModel
+        let window: UIWindow
+    }
+
+    private func open(_ messages: [ChatMessage]) async -> Screen {
+        let model = MessagesFixtureModel(.standard, sendDelay: .seconds(600))
+        model.replaceHistory(messages, in: conversation)
+        let controller = ConversationViewController(conversation: conversation, model: model, host: WidthHost())
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 700, height: 800))
+        let root = UIViewController()
+        window.rootViewController = root
+        window.isHidden = false
+        root.addChild(controller)
+        controller.view.frame = CGRect(x: 0, y: 0, width: Self.narrow, height: 800)
+        root.view.addSubview(controller.view)
+        controller.didMove(toParent: root)
+        let screen = Screen(controller: controller, model: model, window: window)
+        controller.view.layoutIfNeeded()
+        await settle(screen, count: messages.count)
+        return screen
+    }
+
+    /// Waits until the rows shown are the ones measured for the width the chat has now.
+    private func settle(_ screen: Screen, count: Int) async {
+        let controller = screen.controller
+        func done() -> Bool {
+            controller.measuredWidth == controller.columnWidth && controller.layout.width == controller.columnWidth
+                && controller.indexByMessage.count == count
+        }
+        // A poll inside a bounded wait: the deadline only guards against a hang (docs/testing.md).
+        let deadline = ContinuousClock.now + .seconds(30)
+        while !done(), ContinuousClock.now < deadline {
+            await Task.yield()
+            controller.view.layoutIfNeeded()
+        }
+        #expect(done(), "the rows for this width did not come")
+    }
+
+    /// The pane's width, set at once or inside an animation as the pane sets it.
+    private func take(_ width: CGFloat, _ screen: Screen, animated: Bool) {
+        let view = screen.controller.view!
+        func change() {
+            view.frame.size.width = width
+            view.layoutIfNeeded()
+        }
+        if animated { UIView.animate(withDuration: 0.3, animations: change) } else { change() }
+    }
+
+    /// What is wrong with the rows in view: one without a cell, one standing elsewhere than the
+    /// layout says, one drawn for another width.
+    private func wrongRows(_ screen: Screen) -> [String] {
+        let controller = screen.controller, list = controller.collectionView
+        controller.view.layoutIfNeeded()
+        var wrong: [String] = []
+        for index in controller.rows.indices {
+            guard let frame = controller.layout.frame(at: index), frame.intersects(list.bounds) else { continue }
+            let row = controller.rows[index]
+            let shown = list.cellForItem(at: IndexPath(item: index, section: 0))
+            if let cell = shown as? ChatKeyChangeCell, let change = row.keyChange {
+                if cell.frame != frame || cell.layout?.card != change.card { wrong.append("\(index): key change drawn for another width") }
+                continue
+            }
+            guard let cell = shown as? ChatMessageCell else {
+                wrong.append("\(index): no cell")
+                continue
+            }
+            if cell.frame != frame { wrong.append("\(index): stands at \(cell.frame), not \(frame)") }
+            if cell.isHidden || cell.alpha < 1 { wrong.append("\(index): not seen") }
+            if let bubble = row.bubble {
+                let drawn = cell.bubbleView.convert(cell.bubbleView.bounds, to: cell)
+                if abs(drawn.minX - bubble.minX) > 0.5 || abs(drawn.width - bubble.width) > 0.5 {
+                    wrong.append("\(index): bubble drawn at \(drawn), measured at \(bubble)")
+                }
+            } else if cell.layout?.line != row.line {
+                wrong.append("\(index): line drawn at \(cell.layout?.line ?? .zero), measured at \(row.line)")
+            }
+        }
+        return wrong
+    }
+
+    enum Way: String, CaseIterable {
+        case atRest, animated, shrunkAtOnce, scrolledUp, messageMeanwhile, divider
+    }
+
+    /// Full Width and back, with a short and a long history.
+    @Test(arguments: Way.allCases, [30, 300])
+    func everyRowIsDrawnForTheWidthItHas(way: Way, count: Int) async {
+        let all = Self.history(count + 1)
+        var shown = Array(all.prefix(count))
+        let screen = await open(shown)
+        let controller = screen.controller, list = controller.collectionView
+        #expect(wrongRows(screen).isEmpty, "wrong before any change")
+        if way == .scrolledUp {
+            list.contentOffset.y = max(0, list.contentOffset.y - 500)
+            controller.scrollViewDidScroll(list)
+            controller.view.layoutIfNeeded()
+        }
+        let animated = way != .atRest
+        if way == .divider {
+            for width in stride(from: Self.narrow, through: Self.wide, by: 60) { take(width, screen, animated: false) }
+        }
+        take(Self.wide, screen, animated: animated)
+        if way != .shrunkAtOnce {
+            await settle(screen, count: shown.count)
+            let wrong = wrongRows(screen)
+            #expect(wrong.isEmpty, "over the whole width: \(wrong.joined(separator: "; "))")
+        }
+        if way == .divider {
+            for width in stride(from: Self.wide, through: Self.narrow, by: -60) { take(width, screen, animated: false) }
+        }
+        take(Self.narrow, screen, animated: animated)
+        if way == .messageMeanwhile {
+            shown.append(all[count])
+            screen.model.replaceHistory(shown, in: conversation)
+        }
+        await settle(screen, count: shown.count)
+        let wrong = wrongRows(screen)
+        #expect(wrong.isEmpty, "back beside the page: \(wrong.joined(separator: "; "))")
+        // The rows a scroll brings in are drawn for this width as well.
+        let height = list.bounds.height
+        for _ in 0..<4 {
+            list.contentOffset.y = max(0, list.contentOffset.y - height / 2)
+            let wrong = wrongRows(screen)
+            #expect(wrong.isEmpty, "scrolled up after it: \(wrong.joined(separator: "; "))")
+        }
+        withExtendedLifetime(screen.window) {}
+    }
+}
+
+@MainActor
+private final class WidthHost: ConversationHost {
+    func conversation(_ conversation: ConversationViewController, openPost message: ChatMessage) {}
+    func conversation(_ conversation: ConversationViewController, openLink url: URL) {}
+    func conversationShowInfo(_ conversation: ConversationViewController) {}
+    func conversationGoBack(_ conversation: ConversationViewController) {}
+    func conversation(_ conversation: ConversationViewController, say text: String) {}
+    func conversationDidDeliverSend(_ conversation: ConversationViewController) {}
+    func conversation(_ conversation: ConversationViewController, menuItemsFor message: ChatMessage) -> [UIMenuElement] { [] }
+    var conversationCanCheckCode: Bool { false }
+    func conversation(_ conversation: ConversationViewController, checkCodeOf person: ChatPerson) {}
+}
+#endif

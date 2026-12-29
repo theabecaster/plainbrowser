@@ -177,7 +177,7 @@ private struct NotificationsView: View {
                     .accessibilityIdentifier("passport.notifications.settings")
                 }
             } footer: {
-                SettingsFooter(String(localized: "Messages from people you've accepted notify you. Requests arrive quietly."))
+                SettingsFooter(String(localized: "Messages from people you've accepted notify you, and so do new friend requests."))
             }
             .paperRows()
         }

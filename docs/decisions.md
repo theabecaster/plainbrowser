@@ -21612,9 +21612,10 @@ item was read, and a video over about eight minutes was prepared for minutes and
   the screen, not once everything rests.
 - **No picture of a page outlives its tab.** The motion's pictures go before another tab or mode shows, and
   none is made under the private shield.
-- **Update intro and Help.** The owner ordered the intro (2026-12-23) and approved every word
-  (2026-12-24): `frameless-2026-12`, sequence 4, one slide. It shows the push. It waits while VoiceOver or
-  Switch Control runs, where nothing hides the controls.
+- **No update intro** (owner, 2026-12-29: "too little of a change from everything we have, just remove it for
+  everyone"). The one ordered on 2026-12-23 (`frameless-2026-12`, sequence 4) was in TestFlight builds only and
+  is gone for everyone, seen or not. Its id and sequence stay in `UpdateIntros.history` and are never used again.
+  The first-use hint and Hide Controls in More are how people meet the mode.
 
 ## Frameless: the frame opens (2026-12-24, frameless-motion)
 
@@ -21825,6 +21826,20 @@ frame now waits for it or is gone:
 - **The sun's colors are read as they are.** They are sRGB already; the first color conversion of a process
   takes 4 ms. On the phone the name in the bar or the keyboard then makes that first conversion, so part
   of it only moved.
+- **A countdown card is asked for off the main thread (2026-12-28, launch-speed).** Every start says
+  `background` before its window connects, so every start asked ActivityKit whether a card is up (for the
+  push-to-start's background wake), and the first question took 6 ms of the main thread before the window
+  was made. It is asked at the same moment, on another thread; Messages still starts at once when a card
+  is up or appears. Isolated test runs skip the question, so `launchMs` never saw it: only a start by the
+  system did (docs/perf-log.md, 2026-12-28).
+- **The share folder is looked up off the main thread**, by the first import: every start waited 2 ms for it.
+- **The upkeep's set-up stays where it was** (iCloud's, the widgets', the shared saves', 3 ms, right after the
+  first frame is handed over). Moved behind that frame it did not bring the frame forward. The display's
+  callback and iOS's keyboard set-up (25 ms) arrive about a millisecond apart then; which comes first is
+  iOS's, and with less of Plain's work there the keyboard came first more often (docs/perf-log.md, 2026-12-28).
+- **Becoming active lays nothing out at a start.** The layout check of a return, frameless mode's look
+  at the page and the spare search rows come right after the first frame. The copied link is asked for
+  there only, not twice; its answer always came later than the question.
 - **What stays.** The system looks up Swift protocol conformances about as often as before, but every lookup
   goes through all of the app's, and those grew from 3,595 to 5,860. That is about 5 ms on the simulator
   and belongs to the size of the app, not to anything the launch does.
@@ -22514,3 +22529,40 @@ what a leak would allow: `docs/development.md`, "TestFlight".
   on one Mac, and a build must not wait for it. **Rejected:** a runner of our own on that Mac: in a public
   repository it could run a stranger's code there.
 - **Chosen: the job with the key cannot write to the repository, and the job that writes has no key.**
+
+## Plain Team's answers can be reported (App Review 1.2, 2026-12-29, team-report)
+
+Plain Team's answers live in the help log, not in the message store, so Report… missed them: an answer's
+menu had Copy alone, and a chat with no hello said "No messages to report." with answers on screen. Now
+each has Report…, and the chat's Report… lists them. Same sheet, same words; no new setting and no
+database change.
+
+- **Chosen: an AI answer goes as the envelope it came in** (`team_a`), like any message: Plain Team's
+  signature proves its words. The envelope is kept in the help log beside its answer, for 30 days like a
+  message's evidence, and goes with the entry, the chat, a sign-out and the account. A log no chat opens is
+  cleaned when the account is ready. **Rejected:** a table in the message store (a migration), and evidence
+  for the account's AI choice, which is never shown.
+- **Chosen: an answer the app wrote itself goes as what the app showed** (`team_shown`), signed by the
+  reporter's own device under a label of its own. After Not Now these are the only answers a person sees.
+  The same item carries an answer from before this update, which has no envelope. The moderation tool says
+  "not proven"; the item never supports a ban, and it counts only in the person's own chat with Plain Team,
+  in a report about Plain Team alone. **Rejected:** the words in the note (the person would find their note
+  changed, and it holds 280 characters); no Report… there (a reviewer who taps Not Now would meet none).
+- **Chosen: the person's own question is never listed, so it never goes.** The sheet shows all that is sent.
+
+## Plain Team's row after Start Fresh (2026-12-29, team-report)
+
+Start Fresh on a second device brings the account's chats without their messages. Plain Team greets an
+account once, so its chat was empty there, and the list left the row out: nothing in an empty list led to
+the help chat.
+
+- **Chosen: the empty chat has its row,** with no words, since none are true and new ones would need a
+  reason. It waits 15 s from the chat's arrival, the same wait as the chat's own welcome dots, so a new
+  account sees one row that comes with its hello. Only for a chat never deleted on this phone, trusted and
+  not blocked. **Rejected:** a second hello from the server (it would reach every device of the account),
+  and a row at once (a new account would see it empty, then change).
+- **Chosen: its name there is "Plain Team",** from its reserved handle, when no profile came
+  (`ShownName`). A profile travels once, to the devices an account has then, so the chat was titled "team"
+  on a new one. **Rejected:** a name kept on the server (the server knows no names).
+- **Known limit:** Start Fresh gives up the history, a delete made before it included, so the row of a chat
+  deleted earlier can come back, empty.

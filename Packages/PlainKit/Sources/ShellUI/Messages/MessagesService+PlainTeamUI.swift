@@ -39,7 +39,9 @@ extension MessagesServiceModel {
         // Its welcome came once: a chat started again after a delete waits for none (the welcome is
         // remembered per account, since a deleted chat may leave nothing of itself behind).
         if row.previewTeamKind == .welcome { noteTeamWelcomed(account: account) }
-        chat.expectsWelcome = !row.wasCleared && !teamWelcomed(account: account)
+        // One empty past the wait already (its row shows, `emptyTeamChatShows`) promises none either.
+        let late = row.preview == nil && teamEmptyRowNow().timeIntervalSince(row.lastActivity) >= FixedChoices.teamWelcomeWait
+        chat.expectsWelcome = !row.wasCleared && !late && !teamWelcomed(account: account)
         #if DEBUG
         DebugTouchLog.note("team chat made wasCleared=\(row.wasCleared) welcomed=\(teamWelcomed(account: account)) expectsWelcome=\(chat.expectsWelcome)")
         #endif
@@ -85,9 +87,30 @@ extension MessagesServiceModel {
         listHasShown = true
         // A read that brought nothing (the engine could not say yet) is tried again.
         for id in teamLatestReads.keys where teamLatest[id] == nil { teamLatestReads[id] = nil }
-        for summary in service.conversations where summary.kind == .dm && summary.preview != nil && summary.peer.map({ service.isPlainTeam($0.id) }) == true {
+        for summary in service.conversations where summary.kind == .dm && (summary.preview != nil || !summary.wasCleared)
+            && summary.peer.map({ service.isPlainTeam($0.id) }) == true {
             if let id = UUID(uuidString: summary.id) { readTeamLatest(id) }
         }
+    }
+
+    /// Whether an empty Plain Team chat made at `date` has its row: once its hello would have come
+    /// (`teamWelcomeWait`). A new account's row so comes with its hello, never empty first; a hello
+    /// later than that fills the same row. Until then one wait redraws the list.
+    func emptyTeamChatShows(_ conversation: UUID, since date: Date) -> Bool {
+        _ = teamEmptyRowTick
+        let wait = FixedChoices.teamWelcomeWait
+        let left = wait - teamEmptyRowNow().timeIntervalSince(date)
+        guard left > 0, !teamEmptyRowsDue.contains(conversation) else { return true }
+        if teamEmptyRowWaits[conversation] == nil {
+            teamEmptyRowWaits[conversation] = Task { [weak self] in
+                // A clock set back never makes the wait longer than one.
+                try? await Task.sleep(for: .seconds(min(left, wait)))
+                self?.teamEmptyRowWaits[conversation] = nil
+                self?.teamEmptyRowsDue.insert(conversation)
+                self?.teamEmptyRowTick += 1
+            }
+        }
+        return false
     }
 
     /// Reads the newest words of a help chat not opened in this run from its log, off the main

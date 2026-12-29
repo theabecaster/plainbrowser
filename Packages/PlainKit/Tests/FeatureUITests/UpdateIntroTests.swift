@@ -68,7 +68,7 @@ private func intro(_ id: String = "test-2026-12", sequence: Int = 1, ships: Bool
         #expect(UpdateIntros.current(defaults: defaults) == nil)
     }
 
-    /// Each declared intro in turn: Messages' first, Packages' once Messages' is seen, then none.
+    /// Each declared intro in turn: Messages' first, Packages' once Messages' is seen, then setup's, then none.
     /// A newer intro never retires an older one this device hasn't met.
     @Test func introsShowInTurn() {
         let defaults = freshDefaults()
@@ -78,8 +78,18 @@ private func intro(_ id: String = "test-2026-12", sequence: Int = 1, ships: Bool
         UpdateIntroGate.markSeen(.packages, defaults: defaults)
         #expect(UpdateIntros.current(defaults: defaults)?.id == UpdateIntro.setup.id)
         UpdateIntroGate.markSeen(.setup, defaults: defaults)
-        #expect(UpdateIntros.current(defaults: defaults)?.id == UpdateIntro.frameless.id)
-        UpdateIntroGate.markSeen(.frameless, defaults: defaults)
+        #expect(UpdateIntros.current(defaults: defaults) == nil)
+    }
+
+    /// The keys of a TestFlight build that still had the withdrawn fourth intro, met there or only
+    /// due: nothing is left to show.
+    @Test(arguments: [true, false])
+    func theWithdrawnIntroLeavesNothingDue(met: Bool) {
+        let defaults = freshDefaults()
+        var seen = ["messages-2026-12": 1, "packages-2026-12": 2, "setup-2026-12": 3]
+        if met { seen["frameless-2026-12"] = 4 }
+        defaults.set(seen, forKey: UpdateIntroGate.seenKey)
+        defaults.set(4, forKey: UpdateIntroGate.newestKey)
         #expect(UpdateIntros.current(defaults: defaults) == nil)
     }
 }
@@ -90,9 +100,11 @@ private func intro(_ id: String = "test-2026-12", sequence: Int = 1, ships: Bool
         let history = UpdateIntros.history
         #expect(Set(history.map(\.id)).count == history.count)
         #expect(zip(history, history.dropFirst()).allSatisfy { $0.sequence < $1.sequence })
+        // Every one but the withdrawn is declared, in the same order.
         let declared = UpdateIntros.declared
-        #expect(declared.map(\.id) == Array(history.suffix(declared.count)).map(\.id))
-        #expect(declared.map(\.sequence) == Array(history.suffix(declared.count)).map(\.sequence))
+        let kept = history.filter { $0.id != "frameless-2026-12" }
+        #expect(declared.map(\.id) == kept.map(\.id))
+        #expect(declared.map(\.sequence) == kept.map(\.sequence))
         #expect(declared.allSatisfy { !$0.slides.isEmpty })
     }
 
@@ -115,19 +127,10 @@ private func intro(_ id: String = "test-2026-12", sequence: Int = 1, ships: Bool
         #expect(UpdateIntro.setup.ships)
     }
 
-    @Test func framelessIsTheFourth() {
-        #expect(UpdateIntro.frameless.id == "frameless-2026-12")
-        #expect(UpdateIntro.frameless.sequence == 4)
-        #expect(UpdateIntro.frameless.slides == [.frameless])
-        #expect(UpdateIntro.frameless.ships)
-    }
-
-    /// Its button never comes up with VoiceOver or Switch Control, so the intro waits.
-    @MainActor @Test(arguments: [true, false])
-    func framelessWaitsForAssistiveTech(runs: Bool) {
-        let eligibility = FramelessUpdateEligibility(usesAssistiveTech: { runs })
-        #expect(eligibility.mightShow() == !runs)
-        #expect(eligibility.stillDue() == !runs)
+    /// Withdrawn before 1.1 shipped (owner, 2026-12-29): never declared again, its id and sequence stay taken.
+    @Test func theFourthIsWithdrawn() {
+        #expect(UpdateIntros.history.contains { $0.id == "frameless-2026-12" && $0.sequence == 4 })
+        #expect(!UpdateIntros.declared.contains { $0.id == "frameless-2026-12" || $0.sequence == 4 })
     }
 
     /// No off switch (owner, 2026-12-11): every build ships it.

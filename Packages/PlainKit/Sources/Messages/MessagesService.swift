@@ -141,6 +141,11 @@ public final class MessagesService {
     @ObservationIgnored public let teamLog: TeamLogStore
     /// Plain Team's AI answers (`team_a`) as they arrive; the help chat keeps only those it waits for.
     @ObservationIgnored public var onTeamAnswer: (@MainActor (TeamAnswer) -> Void)?
+    /// Reads the answers Plain Team's chat shows (its owner sets it): they live in the help log,
+    /// not among the messages.
+    @ObservationIgnored public var shownTeamAnswers: (@MainActor (String) async -> [ReportedAnswer])?
+    /// Time to drop envelopes past their 30 days: the help chats held open drop their own.
+    @ObservationIgnored public var onTeamEvidenceExpiry: (@MainActor () -> Void)?
     /// Every change of the account's state (sign-in, sign-out, a deleted account): Plain Team's
     /// help chats end with the account they belong to.
     @ObservationIgnored public var onAccountChange: (@MainActor (MessagesAccountState) -> Void)?
@@ -242,7 +247,10 @@ public final class MessagesService {
                 onAccountChange?(state)
                 // A delete from another phone applied while nothing listened (a relaunch) is
                 // still owed its erase.
-                if state.isReady { eraseTeamHelpIfOwed() }
+                if state.isReady {
+                    eraseTeamHelpIfOwed()
+                    expireTeamEvidence()
+                }
             }
         case .connection(let state):
             if connection != state { connection = state }
@@ -390,6 +398,7 @@ public final class MessagesService {
     /// held only while active (docs/messages-api.md §6, client rule 1). Nothing runs at launch
     /// before this.
     public func setActive(_ active: Bool) {
+        if active, account.isReady { expireTeamEvidence() }
         Task { await backend.setActive(active) }
     }
 
@@ -536,13 +545,25 @@ public final class MessagesService {
     /// reporter looked: evidence that landed later (an edit while the sheet is open) is not sent.
     /// `profile`: a person as People Nearby showed them, reported with no message needed (one
     /// reported account; `conversationID` empty when there is no conversation with them).
+    /// `answers`: Plain Team's answers among the ids, only in its own chat (`teamAnswers`).
     public func report(
         conversationID: String, category: Int, note: String, reportedAccountIDs: [String], chosenMessageIDs: [String],
-        contextMessageIDs: [String], seenThroughSeq: Int64? = nil, profile: ReportedProfile? = nil
+        contextMessageIDs: [String], seenThroughSeq: Int64? = nil, profile: ReportedProfile? = nil,
+        answers: [ReportedAnswer] = []
     ) async throws -> Bool {
-        try await backend.report(
+        var answers = answers, contextMessageIDs = contextMessageIDs
+        if !answers.isEmpty {
+            // Judged again now, as a message is against the store: an answer whose chat was deleted
+            // while the sheet was open, or that passed its 30 days, does not go.
+            let left = Set(await teamAnswers(in: conversationID).filter { Date().timeIntervalSince($0.shownAt) < TeamLogEvidence.keep }.map(\.id))
+            let gone = Set(answers.map(\.id)).subtracting(left)
+            guard gone.isDisjoint(with: chosenMessageIDs) else { throw MessagesError.notFound }
+            answers.removeAll { gone.contains($0.id) }
+            contextMessageIDs.removeAll { gone.contains($0) }
+        }
+        return try await backend.report(
             conversationID: conversationID, category: category, note: note, reportedAccountIDs: reportedAccountIDs,
-            chosenMessageIDs: chosenMessageIDs, contextMessageIDs: contextMessageIDs, seenThroughSeq: seenThroughSeq, profile: profile
+            chosenMessageIDs: chosenMessageIDs, contextMessageIDs: contextMessageIDs, seenThroughSeq: seenThroughSeq, profile: profile, answers: answers
         )
     }
 
@@ -557,6 +578,12 @@ public final class MessagesService {
     /// their signed envelope (30 days). Lines from before that was kept are not among them.
     public func reportableNoticeIDs(in conversationID: String) async -> Set<String> {
         await backend.reportableNoticeIDs(in: conversationID)
+    }
+
+    /// Plain Team's answers as its chat shows them now, for a report; empty for any other chat.
+    public func teamAnswers(in conversationID: String) async -> [ReportedAnswer] {
+        guard isPlainTeamChat(conversationID) else { return [] }
+        return await shownTeamAnswers?(conversationID) ?? []
     }
 
     /// The read-receipts switch (plan §5): on by default, off both ways.

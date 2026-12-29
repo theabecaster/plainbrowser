@@ -23,6 +23,7 @@ Where the sections below disagree, this, docs/state-rules.md ("Frameless") and d
   a while; VoiceOver and Switch Control too. Another site, another tab and a load keep it, and what section 2 lists
   under "Ends" is a pause, after which the bars go again. So no site is noted at entry any more.
 - **The hint** does not come back for someone who looks lost.
+- **No update intro** (owner, 2026-12-29): the one built for it was withdrawn before 1.1 shipped.
 - **Right to left on the Duo's outer screen** the address pill stands off by the column's width: the
   shared lane's fault, open.
 

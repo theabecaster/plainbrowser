@@ -231,6 +231,16 @@ public actor TeamLogStore {
         return try? Data(contentsOf: url)
     }
 
+    /// Drops the answers' signed envelopes older than 30 days from a log no chat has open
+    /// (`TeamLogEvidence`); an open chat drops its own as it saves. `account` as in `open`.
+    public func expireEvidence(_ url: URL, account taken: Int, now: Date = Date()) async {
+        guard taken == account, await current() == .none, taken == account,
+              files[url]?.valid.isEmpty ?? true, files[url]?.pending.isEmpty ?? true,
+              let log = try? Data(contentsOf: url), let left = TeamLogEvidence.expired(in: log, now: now)
+        else { return }
+        Self.save(left, to: url)
+    }
+
     /// Writes the log for a valid lease while no erase is owed; anything else is dropped. The
     /// folder is left out of device backups: the log is this phone's only (§10.1).
     ///

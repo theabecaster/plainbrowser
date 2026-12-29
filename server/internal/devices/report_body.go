@@ -13,10 +13,15 @@ import (
 )
 
 // Body validation for report items (protocol §9, §12). Only the kinds a
-// report can show are accepted: text, card, media, file, edit, reaction and
-// a group's new name or photo (group_meta). Every other
+// report can show are accepted: text, card, media, file, edit, reaction, a
+// group's new name or photo (group_meta) and Plain Team's answers (team_a,
+// team_shown). Every other
 // kind, and every body that breaks a rule of its kind, is "Could not be
 // verified": it is never shown as text and never supports a ban.
+
+// teamTextMax is the longest answer of Plain Team's the app shows, in
+// scalars (TeamAnswer.parse).
+const teamTextMax = 1000
 
 type bodyCheck struct {
 	m  map[string]any
@@ -237,8 +242,8 @@ func (c *bodyCheck) card() {
 }
 
 // validBody reports whether body, already parsed with the strict JSON
-// rules, is a text, card, media, file, edit, reaction or group_meta change
-// that keeps every rule of its kind.
+// rules, is a text, card, media, file, edit, reaction, group_meta change or
+// Plain Team answer that keeps every rule of its kind.
 func validBody(body map[string]any) bool {
 	c := bodyCheck{m: body, ok: true}
 	switch kind, _ := body["t"].(string); kind {
@@ -323,6 +328,34 @@ func validBody(body map[string]any) bool {
 				return false
 			}
 		}
+	case "team_a":
+		// Plain Team's answer, by the app's own rules (TeamAnswer.parse): what
+		// the app would not show is not an answer. The account's AI choice
+		// (`consent`) travels as one and is never shown, so never reported.
+		if body["v"] != float64(1) {
+			return false
+		}
+		c.str("in_reply_to", true, 1, 64)
+		c.str("text", true, 1, teamTextMax)
+		c.boolean("ai")
+		switch c.str("kind", true, 1, 16) {
+		case "consent":
+			return false
+		case "device":
+			switch body["reason"] {
+			case "version", "screen", "problem":
+			default:
+				return false
+			}
+		}
+	case "team_shown":
+		// Exactly these members: nothing travels here that the reporter's
+		// sheet did not show.
+		if _, has := body["ai"]; !has || len(body) != 4 || body["v"] != float64(1) {
+			return false
+		}
+		c.str("text", true, 1, teamTextMax)
+		c.boolean("ai")
 	case "edit":
 		if !isID(body["target"]) {
 			return false

@@ -258,6 +258,8 @@ extension BrowserViewController {
     /// What waited for the window may go on.
     @objc private func framelessSceneIsBack(_ note: Notification) {
         guard note.object as? UIScene === view.window?.windowScene else { return }
+        // At a start there is no page to be alone with yet: asked after the first frame.
+        guard isPastFirstFrame else { return relaysOutAfterFirstFrame = true }
         checkFrameless()
     }
 

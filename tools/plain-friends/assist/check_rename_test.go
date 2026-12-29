@@ -73,6 +73,18 @@ func TestARenamesNewerStepsStillGo(t *testing.T) {
 		{"a place only the newer version has", checkMoved, "en", "In Plain 0.8, it's called Read Aloud, in the page tools."},
 		{"Spanish: that place, with the newer name right", checkMoved, "es", "Se llama Read Aloud, en Page Tools; en Plain 0.9 se llama Listen to Page."},
 		{"the newer place of Reopen Closed Tab", check, "en", "In your version it's called Undo Close Tab: touch and hold Tabs, then tap it."},
+		// Codex's counterexamples.
+		{"the new name again, as theirs", check, "en", "Read Aloud is called Listen to Page in Plain 0.9; in yours it's also Listen to Page."},
+		{"Spanish: the new name again, as theirs", check, "es", "Read Aloud se llama Listen to Page en Plain 0.9; en la tuya también se llama Listen to Page."},
+		{"the new name's steps after it", check, "en", "Read Aloud is called Listen to Page in Plain 0.9; open More and select the option Listen to Page."},
+		{"Spanish: the new name's steps after it", check, "es", "Read Aloud se llama Listen to Page en Plain 0.9; abre More y elige la opción Listen to Page."},
+		{"the new name's steps, the version before", check, "en", "In Plain 0.9 Read Aloud has a new name; open More and select the option Listen to Page."},
+		{"a place no build has", check, "en", "In your version, it's called Read Aloud, in More under Page Tools."},
+		{"Spanish: a place no build has", check, "es", "En tu versión, Read Aloud está en More, dentro de Page Tools; en Plain 0.9 se llama Listen to Page."},
+		{"the iPad's place on iPhone", check, "en", "On iPhone, touch and hold the button labeled Tabs, then tap Undo Close Tab."},
+		{"the iPad's place on no device", check, "en", "Touch and hold the button labeled Tabs, then tap Undo Close Tab."},
+		{"the new name with hyphens", check, "en", "In More, Read Aloud is now called Listen-to-Page."},
+		{"Spanish: the new name with hyphens", check, "es", "En More, Read Aloud ahora se llama Listen-to-Page."},
 		{"a feature the build lacks", check, "en", "Dictate a search by tapping the address bar, then the microphone at the right end of the field."},
 	} {
 		got := c.check(c.lang, "where is listen to page", KindAnswer, c.text)
@@ -84,6 +96,20 @@ func TestARenamesNewerStepsStillGo(t *testing.T) {
 	own := "In Plain 0.8, it's called Read Aloud: open an article, tap More, then Read Aloud."
 	if got := check("en", "where is listen to page", KindAnswer, own+" Open More and tap Listen to Page."); got.Send && strings.Contains(got.Text, "Listen to Page") {
 		t.Errorf("the newer name's steps went through: %+v", got)
+	}
+}
+
+// A sentence that brings another newer feature beside the new name still gets
+// the line to update.
+func TestARenameNeverHidesAnotherNewerFeature(t *testing.T) {
+	h, check := check08(t, nil)
+	for _, c := range []struct{ lang, text string }{
+		{"en", "Read Aloud is in More. Plain 0.9 adds Listen to Page and the ability to dictate a search."},
+		{"es", "Read Aloud está en More. Plain 0.9 incluye Listen to Page y la opción de dictar una búsqueda."},
+	} {
+		if got := check(c.lang, "where is listen to page", KindAnswer, c.text); !got.Send || got.Text != h.Line("newer", c.lang)+" "+c.text {
+			t.Errorf("%q: want the newer line first: %+v", c.text, got)
+		}
 	}
 }
 
@@ -102,6 +128,13 @@ func TestTheNewerLineAloneIsAFixedLine(t *testing.T) {
 		if got := check(c.lang, c.question, KindAnswer, c.text); !got.Send || got.Text != h.Line("newer", c.lang) || got.Model {
 			t.Errorf("%q: want the fixed line, not the model's: %+v", c.text, got)
 		}
+	}
+	// A fixed line keeps none of the model's place or offer either.
+	base := devHelp(t)
+	rel := SelectReleasesAskedAll(h.Releases, 2600000100, nil, askedArticles(base, "can plain translate a page into english"), true)
+	if got := Check(Reply{Kind: KindAnswer, Text: "Translate is in Plain 0.9.", Place: "settings", Offer: OfferReport},
+		Request{Lang: "en", Releases: rel, Places: []string{"settings"}}, h); !got.Send || got.Model || got.Place != "" || got.Offer != "" {
+		t.Errorf("the fixed line kept the model's place or offer: %+v", got)
 	}
 	got := check("en", "how do i dictate a search instead of typing", KindAnswer, "Dictating a search is in Plain 0.9. Your version, Plain 0.8, doesn’t have it.")
 	if !got.Send || got.Text == h.Line("newer", "en") || !got.Model {

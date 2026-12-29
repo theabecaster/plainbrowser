@@ -214,6 +214,9 @@ func Check(r Reply, req Request, h *Help) Checked {
 	if m := reProviderWords.FindStringSubmatch(Normalize(r.Text)); m != nil {
 		return Checked{Reason: "says " + m[2] + ": the app says Plain's AI"}
 	}
+	if fixed {
+		r.Place, r.Offer = "", "" // the model's too: the other path's fixed line has neither
+	}
 	asks := flowAsks(r, req)
 	if flowSpent(req) && (asks || asksBack(r.Text)) {
 		return flowEnd(h, req.Lang) // a question the rewrites above put back
@@ -916,7 +919,7 @@ func dropNewerSteps(text, reason string, h *Help, req Request) (string, bool) {
 // version doesn't have it yet."). If the line would make the reply fail the
 // text checks, the reply goes as it was.
 func addNewerUpdate(text string, h *Help, req Request) string {
-	about, rel := withoutOwnNames(text, h, req.Releases)
+	about, rel := withoutNaming(text, h, req.Releases), req.Releases
 	if reNewerUpdate.MatchString(text) || !namesNewerVersion(about, rel) && !saysNewerFeature(about, rel) &&
 		!(askedIsNewer(h, req) && namesAskedVersion(about, rel)) {
 		return text
@@ -949,114 +952,89 @@ func renamed(l NoteLine, h *Help) (own, brings string, ok bool) {
 	return nameKey(m[1]), nameKey(m[2]), true
 }
 
-// saysName reports whether text says the name (a nameKey) as whole words.
-func saysName(text, key string) bool {
-	return regexp.MustCompile(wordStart + regexp.QuoteMeta(key) + wordEnd).MatchString(nameKey(Normalize(text)))
+// sayWords is text's words, each with a space on both sides, so a name is
+// found whatever joins its words ("Listen-to-Page").
+func sayWords(text string) string {
+	return " " + strings.Join(Words(Normalize(text)), " ") + " "
 }
 
-// withoutOwnNames leaves out the renames whose own name the reply says: the
-// person's build has that feature, so its newer name is no reason to update.
-// It returns the reply without the sentences that give such a newer name, and
-// r without those notes. A sentence that also names what another newer note
-// brings stays; a name the rename's note or the build's own article uses too
-// (More) is not one.
-func withoutOwnNames(text string, h *Help, r Releases) (string, Releases) {
-	rest := Releases{Version: r.Version}
-	var newNames []string
-	shared := map[string]bool{}
-	add := func(n string) { shared[nameKey(n)] = true }
-	for _, l := range r.Lines {
-		own, brings, ok := renamed(l, h)
-		if !ok || !saysName(text, own) {
-			rest.Lines = append(rest.Lines, l)
-			continue
-		}
-		newNames = append(newNames, brings)
-		h.addNamesFrom(Normalize(l.Text), add)
-		for _, a := range h.Articles {
-			if a.ID == l.Article {
-				for _, body := range a.Body {
-					h.addNamesFrom(Normalize(body), add)
-				}
-			}
-		}
-	}
-	if len(newNames) == 0 {
-		return text, r
-	}
-	var others []string
-	for _, l := range rest.Lines {
-		if l.Version == "" || l.Unreleased || l.Yours || l.Version == r.Version || l.Kind == LineRemoved {
-			continue
-		}
-		h.addNamesFrom(Normalize(l.Text), func(n string) {
-			if k := nameKey(n); !shared[k] && !commonWord(k) && !reVersionName.MatchString(k) {
-				others = append(others, k)
-			}
-		})
-	}
-	says := func(sentence string, names []string) bool {
-		for _, n := range names {
-			if saysName(sentence, n) {
-				return true
-			}
-		}
+// saysName reports whether text says the name.
+func saysName(text, name string) bool { return strings.Contains(sayWords(text), sayWords(name)) }
+
+var (
+	// reClause is where a sentence's clauses part.
+	reClause = regexp.MustCompile(`[,;:()]| - `)
+	// rePlainVersion is any version a clause speaks of; reOnlyVersion a clause
+	// that is nothing else ("In Plain 0.9,").
+	rePlainVersion = regexp.MustCompile(`(?i)` + wordStart + `(plain|version|versi[oó]n)` + wordEnd)
+	reOnlyVersion  = regexp.MustCompile(`(?i)^\s*(and |but |y |pero )?(in|since|from|en|desde)\s+(plain|version|la versi[oó]n)\s+\d+(\.\d+)+\s*$`)
+	// reNaming is a clause that says what something is called.
+	reNaming = regexp.MustCompile(`(?i)` + wordStart + `(called|named|name|se llama|se llamar[áa]|nombre)` + wordEnd)
+	// reMore is a sentence that may speak of something else too.
+	reMore = regexp.MustCompile(`(?i)` + wordStart + `(and|also|plus|adds?|brings?|new|y|e|tambi[eé]n|adem[aá]s|a[ñn]ade|incluye|trae|nuev[oa]s?)` + wordEnd)
+)
+
+// newerNameOnly reports whether a sentence says the name a rename brings only
+// as a newer version's: once, in a clause that speaks of a newer version and
+// of no other (or right after "In Plain 0.9,"), after the build's own name if
+// both are there. A clause with no version of its own is never one: "open More
+// and select Listen to Page".
+func newerNameOnly(sentence, own, brings string, r Releases) bool {
+	if strings.Count(sayWords(sentence), sayWords(brings)) != 1 {
 		return false
 	}
+	newer := func(clause string) bool {
+		all := reVersion.FindAllString(clause, -1)
+		for _, v := range all {
+			if !namesNewerVersionAny(v, r) {
+				return false
+			}
+		}
+		if len(all) == 0 {
+			return reNewerPhrase.MatchString(clause)
+		}
+		return !regexp.MustCompile(`(?i)\b(your|yours|this|tu|tuya|esta)\b`).MatchString(clause)
+	}
+	before := ""
+	for _, clause := range reClause.Split(Normalize(sentence), -1) {
+		if saysName(clause, brings) {
+			if saysName(clause, own) && strings.Index(sayWords(clause), sayWords(own)) > strings.Index(sayWords(clause), sayWords(brings)) {
+				return false
+			}
+			if !rePlainVersion.MatchString(clause) && reOnlyVersion.MatchString(before) {
+				return newer(before)
+			}
+			return newer(clause)
+		}
+		before = clause
+	}
+	return false
+}
+
+// withoutNaming is the reply without the sentences that only say what a newer
+// version calls a feature whose own name the reply gives: the person's build
+// has that feature, so the other name is no reason to update.
+func withoutNaming(text string, h *Help, r Releases) string {
 	var kept []string
 	for _, sentence := range splitSentences(text) {
-		if !says(sentence, newNames) || says(sentence, others) {
+		naming := false
+		for _, l := range r.Lines {
+			own, brings, ok := renamed(l, h)
+			naming = naming || ok && saysName(text, own) && newerNameOnly(sentence, own, brings, r) &&
+				reNaming.MatchString(sentence) && !reMore.MatchString(sentence)
+		}
+		if !naming {
 			kept = append(kept, strings.TrimSpace(sentence))
 		}
 	}
-	return strings.Join(kept, " "), rest
+	return strings.Join(kept, " ")
 }
-
-// reAnyVersion is a sentence's word for a version: a number, "a newer
-// version" or the person's own.
-var reAnyVersion = regexp.MustCompile(reVersion.String() + `|` + reNewerPhrase.String() + `|\b(your|this) version\b|\b(tu|esta) versi[oó]n\b`)
-
-// newerNameFor reports whether a sentence gives the name a rename brings to a
-// newer version, every time it says it: the version that goes with the name is
-// the last one before it in its clause, else the first one after it there
-// (with the build's own name not between them: that one's version then), else
-// the last one in the clauses before. Names are nameKeys.
-func newerNameFor(sentence, brings, own string, r Releases) bool {
-	newer := func(v string) bool { return reNewerPhrase.MatchString(v) || namesNewerVersionAny(v, r) }
-	before, found := "", false
-	for _, clause := range reClause.Split(nameKey(Normalize(sentence)), -1) {
-		for from := 0; ; {
-			i := strings.Index(clause[from:], brings)
-			if i < 0 {
-				break
-			}
-			at, end := from+i, from+i+len(brings)
-			version := before
-			if said := reAnyVersion.FindAllString(clause[:at], -1); len(said) > 0 {
-				version = said[len(said)-1]
-			} else if m := reAnyVersion.FindStringIndex(clause[end:]); m != nil && !strings.Contains(clause[end:end+m[0]], own) {
-				version = clause[end+m[0] : end+m[1]]
-			}
-			if !newer(version) {
-				return false
-			}
-			found, from = true, end
-		}
-		if said := reAnyVersion.FindAllString(clause, -1); len(said) > 0 {
-			before = said[len(said)-1]
-		}
-	}
-	return found
-}
-
-// reClause is where a sentence's clauses part.
-var reClause = regexp.MustCompile(`[,;:()]| - `)
 
 // stepWord is a word of a note or a sentence that can name a place or a step.
 type stepWord struct {
 	word   string
 	name   bool // written with a capital: a control's name (More), not "more"
-	starts bool // the first of its clause: no pair with the word before
+	starts bool // the first of its clause, where a capital may mean nothing
 }
 
 func stepWords(text string) []stepWord {
@@ -1066,73 +1044,87 @@ func stepWords(text string) []stepWord {
 		for _, w := range strings.FieldsFunc(clause, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '\'' }) {
 			if f := fold(w); !helpStop[f] {
 				out = append(out, stepWord{f, capital(w), starts})
-				starts = false
 			}
+			starts = false
 		}
 	}
 	return out
 }
+
+// deviceWords are names that are no control's.
+var deviceWords = setOf("iphone", "ipad", "duo")
+
+// reAside is a part in brackets: "(Tabs on iPad and Duo)".
+var reAside = regexp.MustCompile(`\([^()]*\)`)
 
 // ownSteps reports whether a sentence that shares a newer rename note's words
 // gives the feature's name and place in the person's own build (REL-025-en:
 // "In Plain 0.8, it's called Read Aloud: open an article, tap More, then Read
 // Aloud", beside "Read Aloud is now called Listen to Page, in More"). It says
 // the build's own name, says the new one only as a newer version's, and one
-// sentence of the build's own article holds every other word it shares with
-// the note, two together where the note has them together: a place only the
-// newer version has is not in it.
+// sentence of the build's own article holds every control it names and every
+// other word it shares with the note: a place only the newer version has is
+// not in it.
 func ownSteps(sentence string, l NoteLine, h *Help, r Releases) bool {
 	own, brings, ok := renamed(l, h)
-	if !ok || !saysName(sentence, own) || saysName(sentence, brings) && !newerNameFor(sentence, brings, own, r) {
+	if !ok || !saysName(sentence, own) {
 		return false
 	}
-	// The words of the renaming itself are no step.
-	frame := map[string]bool{"called": true}
+	newName := saysName(sentence, brings)
+	if newName && !newerNameOnly(sentence, own, brings, r) {
+		return false
+	}
+	ofNew, ofNote := map[string]bool{}, map[string]bool{}
 	for _, w := range Words(brings) {
-		frame[w] = true
+		ofNew[w] = true
 	}
 	for _, w := range Words(own) {
-		delete(frame, w)
+		delete(ofNew, w)
 	}
-	said, saidPair := map[string]bool{}, map[[2]string]bool{}
-	words := stepWords(sentence)
-	for i, w := range words {
-		said[w.word] = true
-		if !w.starts {
-			saidPair[[2]string{words[i-1].word, w.word}] = true
+	for _, w := range stepWords(l.Text) {
+		ofNote[w.word] = true
+	}
+	// The version numbers and the one newer name are accounted for.
+	rest := reVersion.ReplaceAllString(Normalize(sentence), " ")
+	if newName {
+		words := Words(brings)
+		for i, w := range words {
+			words[i] = regexp.QuoteMeta(w)
 		}
+		rest = regexp.MustCompile(`(?i)`+strings.Join(words, `[^\p{L}\p{N}]+`)).ReplaceAllString(rest, " ")
 	}
 	var need []stepWord
-	var needPair [][2]string
-	note := stepWords(l.Text)
-	for i, w := range note {
-		if frame[w.word] || !said[w.word] {
-			continue
-		}
-		need = append(need, w)
-		if !w.starts && !frame[note[i-1].word] {
-			if p := [2]string{note[i-1].word, w.word}; saidPair[p] {
-				needPair = append(needPair, p)
-			}
+	for _, w := range stepWords(rest) {
+		switch {
+		case w.word == "called" || deviceWords[w.word]:
+		case w.name && !(w.starts && (navVerbs[w.word] || !h.hasName(w.word))):
+			need = append(need, w)
+		case ofNote[w.word] && !ofNew[w.word]:
+			need = append(need, stepWord{word: w.word})
 		}
 	}
+	said := map[string]bool{}
+	for _, w := range stepWords(sentence) {
+		said[w.word] = true
+	}
 	backs := func(sentence string) bool {
-		has, hasName, pair := map[string]bool{}, map[string]bool{}, map[[2]string]bool{}
-		words := stepWords(sentence)
-		for i, w := range words {
+		// What the article says of some devices only ("(Tabs on iPad and Duo)")
+		// counts when the reply names such a device.
+		sentence = reAside.ReplaceAllStringFunc(Normalize(sentence), func(aside string) string {
+			for _, w := range stepWords(aside) {
+				if deviceWords[w.word] && said[w.word] {
+					return aside
+				}
+			}
+			return " "
+		})
+		has, hasName := map[string]bool{}, map[string]bool{}
+		for _, w := range stepWords(sentence) {
 			has[w.word] = true
 			hasName[w.word] = hasName[w.word] || w.name
-			if !w.starts {
-				pair[[2]string{words[i-1].word, w.word}] = true
-			}
 		}
 		for _, w := range need {
 			if !has[w.word] || w.name && !hasName[w.word] {
-				return false
-			}
-		}
-		for _, p := range needPair {
-			if !pair[p] {
 				return false
 			}
 		}

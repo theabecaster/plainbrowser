@@ -366,6 +366,8 @@ nonisolated struct ChatMediaLayout: Hashable, Sendable {
 /// left-to-right layout places them (the cell mirrors them for right-to-left).
 nonisolated struct ChatRowLayout: @unchecked Sendable {
     var row: ChatTimeline.Row
+    /// The column's width every frame below was measured for.
+    var width: CGFloat = 0
     var height: CGFloat = 0
     /// The centered line of a separator or a notice.
     var line: CGRect = .zero
@@ -834,7 +836,7 @@ nonisolated enum ChatMeasurer {
         _ row: ChatTimeline.Row, isFirst: Bool, afterBubble: Bool, width: CGFloat, isGroup: Bool, fonts: ChatFonts,
         expanded: Bool, editsShown: Bool, now: Date = Date()
     ) -> ChatRowLayout {
-        var layout = ChatRowLayout(row: row)
+        var layout = ChatRowLayout(row: row, width: width)
         layout.countdownPhase = ChatMeasureCache.CountdownPhase.of(row, at: now)
         switch row {
         case .separator(_, let text), .notice(_, let text):

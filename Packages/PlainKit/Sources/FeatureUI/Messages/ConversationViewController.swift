@@ -2735,6 +2735,23 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         UIView.performWithoutAnimation { collectionView.reconfigureItems(at: kept) }
     }
 
+    /// A cell UIKit kept off screen comes back drawn for the column's last width: the layout pass
+    /// for a new one drops the rows at the end before the view is back on them (`apply`), and a
+    /// row's height says nothing of it (one line is as tall at both). Left as it was, the user's
+    /// own bubble stood at the wide column's edge, out of the narrow pane, with empty room in its
+    /// place. Judged as it comes on screen: nothing here walks the history.
+    private func takeColumnWidth(_ cell: UICollectionViewCell, at indexPath: IndexPath) {
+        guard rows.indices.contains(indexPath.item) else { return }
+        let row = rows[indexPath.item]
+        UIView.performWithoutAnimation {
+            if let cell = cell as? ChatMessageCell, let shown = cell.layout, shown.width != row.width {
+                cell.configure(row, fonts: fonts, pictures: pictures, media: mediaContext)
+            } else if let cell = cell as? ChatKeyChangeCell, let shown = cell.layout, shown.width != row.width {
+                cell.configure(row, fonts: fonts)
+            }
+        }
+    }
+
     private var mediaContext: ChatMediaContext {
         ChatMediaContext(
             pictures: mediaPictures, stackTop: { [weak self] id in self?.stackTops[id] ?? 0 },
@@ -2758,6 +2775,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     }
 
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+        takeColumnWidth(cell, at: indexPath)
         if team != nil { teamNoticeWillDisplay(cell) }
         // A drag brought back a row that was on its way out: the row itself shows, where its
         // picture stood.

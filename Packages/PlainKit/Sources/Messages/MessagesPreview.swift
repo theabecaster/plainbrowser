@@ -586,10 +586,9 @@ actor PreviewBackend: MessagesBackend {
         conversationID: String, accountID: String, accountKey: String, welcome: String? = nil, date: Date = Date(), asMessage: Bool = false,
         cleared: Bool = true, alone: Bool = false
     ) {
-        var summary = ConversationSummary(
-            id: conversationID, kind: .dm, title: "Plain Team",
-            peer: Friend(id: accountID, handle: "plain.team", name: "Plain Team", conversationID: conversationID), preview: welcome, lastActivity: date
-        )
+        // After Start Fresh this device never got its profile, so no name either.
+        let peer = Friend(id: accountID, handle: "plain.team", name: cleared || welcome != nil ? "Plain Team" : nil, conversationID: conversationID)
+        var summary = ConversationSummary(id: conversationID, kind: .dm, title: peer.shownName, peer: peer, preview: welcome, lastActivity: date)
         summary.wasCleared = welcome == nil && cleared
         order.removeAll { alone || $0 == conversationID }
         let hello = asMessage ? welcome.map {

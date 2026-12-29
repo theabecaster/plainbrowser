@@ -104,6 +104,14 @@ final class MessagesServiceModel: MessagesUIModel {
     /// Help chats the list started, so a chat started again after a delete lists after a relaunch
     /// with what its log holds, unopened (one start per chat and run).
     @ObservationIgnored var teamStartedForList: Set<UUID> = []
+    /// Moves when an empty Plain Team chat has waited long enough for its hello, so a list already
+    /// open draws its row (`emptyTeamChatShows`).
+    var teamEmptyRowTick = 0
+    /// The wait for that by chat, the chats whose wait is over (whatever the clock says), and the
+    /// clock it reads (tests move it).
+    @ObservationIgnored var teamEmptyRowWaits: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored var teamEmptyRowsDue: Set<UUID> = []
+    @ObservationIgnored var teamEmptyRowNow: @MainActor () -> Date = { Date() }
     /// How Plain Team's cloud answers did lately, for every help chat of this run.
     @ObservationIgnored let teamCloudHealth = TeamCloudHealth()
     /// The welcome in each language this build's help has it in, read once off the main thread
@@ -206,18 +214,20 @@ final class MessagesServiceModel: MessagesUIModel {
     }
 
     /// Whether Plain Team's row shows in the list (lead, 2026-12-16): once its trust is known, so
-    /// its chat never opens with anything left to pop in, and with its first message, never empty.
+    /// its chat never opens with anything left to pop in, and with its first message.
     /// A chat holding only questions asked here (after a delete, opened from New Message) shows.
-    nonisolated static func showsPlainTeamRow(hasMessage: Bool, trust: Bool?, askedHere: Bool) -> Bool {
-        trust != nil && (hasMessage || askedHere)
+    /// `keptEmpty`: an empty chat nobody deleted, whose hello is not on its way (after Start Fresh
+    /// on a new device; team-report, 2026-12-29); only while Plain Team is trusted and not blocked.
+    nonisolated static func showsPlainTeamRow(hasMessage: Bool, trust: Bool?, askedHere: Bool, keptEmpty: Bool = false) -> Bool {
+        trust != nil && (hasMessage || askedHere || (keptEmpty && trust == true))
     }
 
     var conversations: [ChatSummary] {
         movePinsToAccount()
         return service.conversations.compactMap { summary in
             guard let id = UUID(uuidString: summary.id) else { return nil }
-            // Plain Team's row comes with its first message, and once its trust is known: never an
-            // empty row, and its chat never opens with anything left to pop in (lead, 2026-12-16).
+            // Plain Team's row comes with its first message, and once its trust is known: its chat
+            // never opens with anything left to pop in (lead, 2026-12-16).
             let delivery = summary.previewIsOwn ? summary.previewDelivery : nil
             let preview = summary.preview ?? ""
             var row = ChatSummary(
@@ -239,13 +249,18 @@ final class MessagesServiceModel: MessagesUIModel {
                     row.preview, isWelcome: !summary.previewIsOwn && summary.previewTeamKind == .welcome,
                     trusted: service.plainTeamTrust == true, language: teamLanguage, welcomes: teamWelcomes
                 )
+                // Never deleted here, so what its log holds is this chat's own.
+                let kept = summary.preview == nil && !summary.wasCleared
+                let blocked = summary.peer.map { service.blockedAccountIDs.contains($0.id) } ?? false
                 row.hidesFromList = !Self.showsPlainTeamRow(
-                    hasMessage: summary.preview != nil, trust: service.plainTeamTrust, askedHere: teamAsked.contains(id)
+                    hasMessage: summary.preview != nil, trust: service.plainTeamTrust,
+                    askedHere: teamAsked.contains(id) || (kept && teamLatest[id] != nil),
+                    keptEmpty: kept && !blocked && emptyTeamChatShows(id, since: summary.lastActivity)
                 )
                 if summary.preview == nil, summary.wasCleared { startTeamChatForList(id) } else if listHasShown { readTeamLatest(id) }
                 // The newest of the chat, wherever it is kept. With no message left (a delete) only
                 // what the chat held now has counts, never a log read before the delete.
-                if let latest = teamLatest[id], summary.preview == nil ? teamAsked.contains(id) : latest.date > summary.lastActivity {
+                if let latest = teamLatest[id], summary.preview == nil ? kept || teamAsked.contains(id) : latest.date > summary.lastActivity {
                     row.preview = latest.isOwn ? String(localized: "You: \(latest.text)") : latest.text
                     row.date = latest.date
                     row.isWaitingToSend = false

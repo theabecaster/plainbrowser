@@ -186,7 +186,7 @@ import UIKit
     /// A friend as the strip's row shows them: the name, `@username` under it.
     static func person(_ friend: CommentFriend) -> ChatPerson? {
         guard let id = UUID(uuidString: friend.accountID) else { return nil }
-        return ChatPerson(id: id, name: friend.name ?? ShownName.bare(friend.handle), handle: friend.handle)
+        return ChatPerson(id: id, name: ShownName.of(name: friend.name, handle: friend.handle), handle: friend.handle)
     }
 
     // MARK: The text

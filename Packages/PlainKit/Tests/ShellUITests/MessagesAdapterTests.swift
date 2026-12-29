@@ -577,6 +577,82 @@ struct MessagesAdapterTests {
         #expect(relaunched.teamLatest.isEmpty)
     }
 
+    /// After Start Fresh on a second device Plain Team's chat is there, empty, and its row was
+    /// missing (team-report, 2026-12-29). It shows, with no words and no badge; not while a new
+    /// account waits for its hello, not after a delete, not blocked.
+    @Test func plainTeamsEmptyChatHasItsRowAfterStartFresh() async throws {
+        let anchor = FixedChoices.PlainTeamAnchor(accountID: "04690d1f-e400-47e4-a59d-0fbe29efcd14", accountKey: "k")
+        let chatID = "0193f5a2-7c1e-7000-8000-00000000c0db"
+        let chat = try #require(UUID(uuidString: chatID))
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-team-empty-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let made = Date()
+        func launch(cleared: Bool = false) async -> (MessagesService, MessagesServiceModel) {
+            let service = MessagesService.preview()
+            service.plainTeamAnchor = anchor
+            service.teamHelpDirectory = directory
+            let model = MessagesServiceModel(service: service, defaults: UserDefaults(suiteName: "plain.test.adapter.\(UUID())")!)
+            model.teamEmptyRowNow = { made }
+            await service.debugPreviewPlainTeamChatStartedAgain(
+                conversationID: chatID, accountID: anchor.accountID, accountKey: anchor.accountKey, date: made, cleared: cleared
+            )
+            await until { service.account.isReady && service.plainTeamTrust == true && service.conversations.contains { $0.id == chatID } }
+            return (service, model)
+        }
+        func row(_ model: MessagesServiceModel) -> ChatSummary? { model.conversations.first { $0.id == chat } }
+
+        let (service, model) = await launch()
+        #expect(row(model)?.hidesFromList == true, "its hello may still come")
+        #expect(model.teamEmptyRowWaits[chat] != nil, "the open list is drawn again when it did not")
+        // The wait over, whatever the clock says (set back meanwhile).
+        model.teamEmptyRowsDue = [chat]
+        model.teamEmptyRowNow = { made - 3600 }
+        #expect(row(model)?.hidesFromList == false)
+        model.teamEmptyRowsDue = []
+        model.teamEmptyRowNow = { made + FixedChoices.teamWelcomeWait }
+        let shown = try #require(row(model))
+        #expect(!shown.hidesFromList && shown.preview.isEmpty && shown.unreadCount == 0 && !shown.isMarkedUnread && shown.date == made)
+        #expect(shown.title == "Plain Team" && shown.people.first?.name == "Plain Team", "its profile never came here")
+        // Opened from it: no dots for a hello that is not coming; within the wait they show.
+        #expect(model.team(in: chat)?.expectsWelcome == false)
+        model.closeTeamChats()
+        model.teamEmptyRowNow = { made }
+        #expect(model.team(in: chat)?.expectsWelcome == true)
+        model.closeTeamChats()
+        model.teamEmptyRowNow = { made + FixedChoices.teamWelcomeWait }
+        // Its hello, late: the same row, once, with its words.
+        await service.debugPreviewPlainTeamChat(
+            conversationID: chatID, accountID: anchor.accountID, accountKey: anchor.accountKey, welcome: "Hey, this is Plain Team.", date: made + 20
+        )
+        await until { row(model)?.preview.isEmpty == false }
+        #expect(model.conversations.filter { $0.id == chat && !$0.hidesFromList }.count == 1)
+
+        // A question asked in it: at once in the list, and after a relaunch with the chat unopened.
+        let (asking, asked) = await launch()
+        let team = try #require(asked.team(in: chat))
+        team.ask("how do I change the search engine?")
+        await until { row(asked)?.hidesFromList == false && row(asked)?.preview.isEmpty == false }
+        let log = try #require(asking.account.account.flatMap { asking.teamHelpLogURL(account: $0.id) })
+        await until { (try? String(contentsOf: log, encoding: .utf8))?.contains("search engine") == true }
+        let (_, relaunched) = await launch()
+        relaunched.listAppears()
+        await until { row(relaunched)?.hidesFromList == false }
+        #expect(row(relaunched)?.preview.isEmpty == false && relaunched.teamChats[chat] == nil)
+        try FileManager.default.removeItem(at: log)
+
+        // Deleted here: no row comes back by itself, however long.
+        let (_, deleted) = await launch(cleared: true)
+        deleted.teamEmptyRowNow = { made + 3600 }
+        #expect(row(deleted)?.hidesFromList == true)
+        // Blocked: none either.
+        let (blocking, blocked) = await launch()
+        blocked.teamEmptyRowNow = { made + 3600 }
+        #expect(row(blocked)?.hidesFromList == false)
+        try await blocking.block(accountID: anchor.accountID)
+        await until { row(blocked)?.hidesFromList != false }
+        #expect(row(blocked)?.hidesFromList != false)
+    }
+
     /// team-report: the chat's rows and its Report… read the same answers: an answer from the help
     /// log has its item for the menu, the person's question has none, and safety's list holds the
     /// answer with no message in the chat.

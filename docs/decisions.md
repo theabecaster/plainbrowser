@@ -22549,3 +22549,20 @@ database change.
   in a report about Plain Team alone. **Rejected:** the words in the note (the person would find their note
   changed, and it holds 280 characters); no Report… there (a reviewer who taps Not Now would meet none).
 - **Chosen: the person's own question is never listed, so it never goes.** The sheet shows all that is sent.
+
+## Plain Team's row after Start Fresh (2026-12-29, team-report)
+
+Start Fresh on a second device brings the account's chats without their messages. Plain Team greets an
+account once, so its chat was empty there, and the list left the row out: nothing in an empty list led to
+the help chat.
+
+- **Chosen: the empty chat has its row,** with no words, since none are true and new ones would need a
+  reason. It waits 15 s from the chat's arrival, the same wait as the chat's own welcome dots, so a new
+  account sees one row that comes with its hello. Only for a chat never deleted on this phone, trusted and
+  not blocked. **Rejected:** a second hello from the server (it would reach every device of the account),
+  and a row at once (a new account would see it empty, then change).
+- **Chosen: its name there is "Plain Team",** from its reserved handle, when no profile came
+  (`ShownName`). A profile travels once, to the devices an account has then, so the chat was titled "team"
+  on a new one. **Rejected:** a name kept on the server (the server knows no names).
+- **Known limit:** Start Fresh gives up the history, a delete made before it included, so the row of a chat
+  deleted earlier can come back, empty.

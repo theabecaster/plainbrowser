@@ -62,7 +62,46 @@ final class PlainTeamReportTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["report.done"].firstMatch.waitFor(timeout: 10), "it went")
     }
 
+    /// After Start Fresh the list has Plain Team's row, with no words, and it opens the chat.
+    func testAfterStartFreshPlainTeamHasItsRow() throws {
+        let app = launch("fresh")
+        let row = teamRow(app)
+        XCTAssertTrue(row.waitFor(timeout: 10), "Plain Team's row")
+        XCTAssertEqual(teamRows(app).count, 1)
+        shot("team-row-fresh")
+        row.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["chat.conversation"].firstMatch.waitFor(timeout: 10), "its chat")
+        let title = app.descendants(matching: .any).matching(identifier: "chat.title").firstMatch
+        XCTAssertTrue(title.waitFor(timeout: 5) && title.label.contains("Plain Team"), "titled as on the first device: \(title.label)")
+        shot("team-chat-fresh")
+    }
+
+    /// A new account: no row until its hello, then one, with the hello's words; never an empty one.
+    func testANewAccountsRowComesWithItsHello() throws {
+        let app = launch("new")
+        if !teamRow(app).exists { shot("team-row-new-before") }
+        let end = Date() + 25
+        var seen = false
+        while Date() < end {
+            let rows = teamRows(app).allElementsBoundByIndex.filter(\.exists)
+            XCTAssertLessThanOrEqual(rows.count, 1, "one row")
+            if let row = rows.first {
+                XCTAssertTrue(row.label.contains("Ask anything about Plain"), "never empty: \(row.label)")
+                if !seen { shot("team-row-new-after") }
+                seen = true
+            }
+            _ = app.wait(for: .notRunning, timeout: 0.5)
+        }
+        XCTAssertTrue(seen, "the hello's row")
+    }
+
     // MARK: Pieces
+
+    private func teamRows(_ app: XCUIApplication) -> XCUIElementQuery {
+        app.descendants(matching: .any).matching(identifier: "messages.row").matching(NSPredicate(format: "label BEGINSWITH 'Plain Team'"))
+    }
+
+    private func teamRow(_ app: XCUIApplication) -> XCUIElement { teamRows(app).firstMatch }
 
     private func launch(_ preview: String) -> XCUIApplication {
         let app = XCUIApplication.introSeen()

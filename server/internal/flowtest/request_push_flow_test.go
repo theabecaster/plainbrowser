@@ -150,6 +150,35 @@ func TestRequestPushNewGenerationAlerts(t *testing.T) {
 	}
 }
 
+// A group add, not only a create: the added member who has not accepted the adder gets the push,
+// from the adder; the members already there get none.
+func TestRequestPushGroupAdd(t *testing.T) {
+	e := newDeviceEnv(t)
+	e.gateOff()
+	ana, _, atok := e.signUp("ana")
+	ad := ana.first(atok)
+	ben, _, btok := e.signUp("ben")
+	ben.first(btok)
+	cat, _, ctok := e.signUp("cat")
+	cat.first(ctok)
+	e.friends(ana, ben)
+	g, r := e.group(ad, ana, ben)
+	e.want(r, 200, "")
+	e.registerPush(btok, 0xb0, false)
+	tok, secret := e.registerPush(ctok, 0xc0, false)
+	body, _ := e.signCommit(ad, &protocol.Commit{Conversation: g.id, Kind: protocol.KindGroup, Op: protocol.OpAdd, ActorAccount: ana.account,
+		PredVersion: 1, PredHash: g.hash, Targets: []ids.ID{cat.account},
+		Members: members(admin(ana.account), member(ben.account), member(cat.account))})
+	e.want(e.call("POST", "/v1/conversations/"+g.id.String()+"/commits", atok, body), 200, "")
+	p := e.onePush()
+	if p.N.Token != tok || p.p["k"] != "r" || !p.sound() || p.aps["interruption-level"] != "active" {
+		t.Fatalf("a group add: %+v %s", p.N, p.N.Payload)
+	}
+	if inside := openRequest(t, secret, p.p["h"].(string)); inside["a"] != ana.account.String() || inside["c"] != g.id.String() {
+		t.Fatalf("sealed %v", inside)
+	}
+}
+
 // As a message's (notifications spec §5): only the first attempt sounds. A retry may follow a push
 // that was delivered, so it is passive and silent, in the same row. A job an older server queued
 // says quiet, and stays so.

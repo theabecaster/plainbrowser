@@ -255,8 +255,7 @@ struct PassportSignInForm: View {
                             isPresented: Binding(get: { flow.introAsksCode }, set: { if !$0, flow.introAsksCode { flow.answerIntroCode(nil) } })
                         ) {
                             TextField("6-digit code", text: Binding(get: { flow.introCodeText }, set: { flow.introCodeText = $0 }))
-                                .textContentType(.oneTimeCode)
-                                .keyboardType(.numberPad)
+                                .emailedCodeField()
                                 .accessibilityIdentifier("introEmailCode")
                             Button("Continue") { flow.answerIntroCode(flow.introCodeText) }
                             Button("Cancel", role: .cancel) { flow.answerIntroCode(nil) }
@@ -589,13 +588,12 @@ struct PassportSignInForm: View {
         flow.changeEmail()
     }
 
-    /// The code: six digits, the number pad, and the code from Mail above the keyboard. The
+    /// The code: six digits, the number keys, and the code from Mail above the keyboard. The
     /// sixth digit sends it.
     private var code: some View {
         HStack {
             TextField("Code", text: Binding(get: { flow.codeText }, set: { flow.setCodeText($0) }), prompt: Text("6-digit code").font(.title3))
-                .textContentType(.oneTimeCode)
-                .keyboardType(.numberPad)
+                .emailedCodeField()
                 .font(.system(.title2, design: .monospaced).weight(.semibold))
                 .multilineTextAlignment(.center)
                 .focused($focus, equals: .code)

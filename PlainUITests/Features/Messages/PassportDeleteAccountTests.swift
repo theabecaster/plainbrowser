@@ -19,6 +19,8 @@ final class PassportDeleteAccountTests: XCTestCase {
         app.launchArguments += ["-PlainPassport", scene]
         app.launch()
         XCTAssertTrue(app.descendants(matching: .any)["passportCard"].firstMatch.waitFor(timeout: 10), "no card while signed in")
+        // A swipe that starts while the sheet still comes in is dropped: the list never moved (an iPad, 2026-12-29).
+        XCTAssertTrue(waitForPassportPresented(app), "the Passport is not up")
         return app
     }
 
@@ -90,12 +92,13 @@ final class PassportDeleteAccountTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(delete.frame.minY, signOut.frame.maxY, "Delete Account is not under Sign Out")
         // Apart, and only its words take a tap: beside them, or just under Sign Out, nothing asks.
         // (A footer reports its whole frame to accessibility, so this is measured by taps.)
-        let window = app.windows.firstMatch.frame
+        // The sheet's own edges: on an iPad a tap at the window's edge is outside it, and closes it.
+        let sheet = app.descendants(matching: .any)["passport"].firstMatch.frame.intersection(app.windows.firstMatch.frame)
         let origin = app.coordinate(withNormalizedOffset: .zero)
-        for (x, y) in [(window.minX + 12, delete.frame.midY), (window.maxX - 12, delete.frame.midY), (window.midX, signOut.frame.maxY + 12)] {
+        for (x, y) in [(sheet.minX + 12, delete.frame.midY), (sheet.maxX - 12, delete.frame.midY), (sheet.midX, signOut.frame.maxY + 12)] {
             origin.withOffset(CGVector(dx: x, dy: y)).tap()
             XCTAssertFalse(app.staticTexts[Self.loss].firstMatch.waitFor(timeout: 1.5), "a tap at \(x), \(y) asked to delete")
-            XCTAssertFalse(app.staticTexts["Messages on this iPhone are deleted."].firstMatch.exists, "a tap at \(x), \(y) asked to sign out")
+            XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Messages on this'")).firstMatch.exists, "a tap at \(x), \(y) asked to sign out")
         }
 
         delete.tap()
@@ -125,6 +128,30 @@ final class PassportDeleteAccountTests: XCTestCase {
         XCTAssertTrue(delete.waitFor(timeout: 3))
         XCTAssertTrue(delete.isEnabled, "Delete Account stayed disabled after Cancel")
         XCTAssertTrue(app.descendants(matching: .any)["passportCard"].firstMatch.exists, "the account went on Cancel")
+    }
+
+    /// The keys leave the whole alert free and its buttons answer the first tap (an iPad's number pad is a
+    /// popover that covered its title and took that tap, 2026-12-29).
+    func testTheCodesKeysLeaveTheAlertFree() {
+        let app = launch("delete-email")
+        confirmDelete(app)
+        let alert = codeAlert(app)
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitFor(timeout: 5), "the code's keys are not up")
+        XCTAssertTrue(alert.waitForStableFrame())
+        XCTAssertTrue(keyboard.waitForStableFrame())
+        XCTAssertFalse(keyboard.frame.intersects(alert.frame), "the keys cover the alert: \(keyboard.frame), \(alert.frame)")
+        alert.buttons["Cancel"].tap()
+        XCTAssertTrue(alert.waitForNonExistence(timeout: 3), "Cancel did not answer the first tap")
+        XCTAssertTrue(app.buttons["passportDelete"].isEnabled, "Delete Account stayed disabled after Cancel")
+    }
+
+    /// An iPad's keys and a keyboard have more than digits: only those count.
+    func testOnlyTheCodesDigitsCount() {
+        let app = launch("delete-email")
+        confirmDelete(app)
+        enter("123a 4-56", in: codeAlert(app))
+        assertSignedOut(app, "the code's digits did not delete the account")
     }
 
     /// A wrong code is asked again with the reason; the right one deletes.

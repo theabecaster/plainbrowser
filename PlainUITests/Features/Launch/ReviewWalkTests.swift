@@ -26,10 +26,12 @@ final class ReviewWalkTests: XCTestCase {
         let field = app.textFields["searchField"]
         XCTAssertTrue(field.waitFor(timeout: 5), "the intro ends in the address field")
         XCTAssertTrue(app.keyboards.firstMatch.waitFor(timeout: 5), "with the keyboard up")
+        XCTAssertTrue(app.buttons["introNotNow"].waitForNonExistence(timeout: 5), "the intro has left")
+        XCTAssertTrue(field.waitForStableFrame(), "the field comes to rest")
         attachEveryScreen("review-field-open")
         // The notes: swipe down on the field, or Cancel where the bar is at the top (an iPad).
         let cancel = app.buttons["search.cancel"]
-        if cancel.exists, cancel.isHittable { cancel.tap() } else { field.swipeDown() }
+        if cancel.exists { cancel.tap() } else { field.swipeDown() }
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "the notes' way out closes the field")
 
         let messages = app.buttons["bar.messages"].firstMatch
@@ -39,6 +41,7 @@ final class ReviewWalkTests: XCTestCase {
         messages.tap()
         let email = app.descendants(matching: .any)["passportContinueWithEmail"].firstMatch
         XCTAssertTrue(email.waitFor(timeout: 10), "the sign-in page did not open")
+        XCTAssertTrue(email.waitForStableFrame(), "the sign-in page comes to rest")
         attachEveryScreen("review-sign-in")
     }
 }

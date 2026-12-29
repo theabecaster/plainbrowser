@@ -37,7 +37,8 @@ final class KeyboardLayoutTests: XCTestCase {
             // went under the header on the iPhone 17, final batch 2026-12-06). On a short one the
             // open field may go to the top, the button wholly behind the header.
             // (At an accessibility text size the form may not fit; Done is wider there.)
-            let tall = app.windows.firstMatch.frame.height >= 800 && done.frame.width < 60
+            // An iPad on its side is as high as a tall phone, and its keys take half of that.
+            let tall = app.windows.firstMatch.frame.height >= 800 && keyboard.frame.minY >= 460 && done.frame.width < 60
             // Where the form can't all be in view the button steps out of sight (out of the
             // accessibility tree) while the field is open; else whole, or wholly behind the header.
             let appleClear = {

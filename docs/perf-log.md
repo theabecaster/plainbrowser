@@ -1263,3 +1263,89 @@ so the miss is not new; whether the last 14 to 18 ms are real is not proved.
 | Date | SHA | Target | Launch ms | Field ms | Hitch ms/s | Gallery ms | Swipe ms | Last tab ms | Focus ms | Suggest ms | Link paint ms | Gallery tab ms | Close ms | Card close ms | New tab ms | Memory MB | Heavy hitch ms/s | Sheet drag hitch ms/s | Collapse hitch ms/s | Chat hitch ms/s | Close hitch ms/s | Card close hitch ms/s | OS | Result |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | 2026-12-27 08:49 | 23337813f | device | 335.6 | 260.7 | 0 | 299.9 | 297.9 | 248.3 | 548.8 | 3.8 | 59 | 314.3 | 543.2 | 465.7 | 540.6 | 100.2 | 0 | 0 | 0 | 0 | 0 | 0 | iOS 27.2.1 (24B156) | FAIL |
+
+## Launch, once more (2026-12-28, lane `launch-speed`)
+
+Builds: `perf-baseline`, release 1.1.0 at `5847c0d20`, and the fix at `e434781a5`. iPhone Duo simulator, test Mac 1
+alone, the builds in turn. "Hand-over" is the first frame given to the render server; "callback" is the display's
+first callback after it, where `launch.firstFrame` and `launchMs` end. Differences come with 95% intervals.
+
+### What had been added
+
+- **The countdown card was asked for on the main thread**: 1.4 ms in the baseline, 7.4 in the release, 1.5 now
+  (`50273030a`, `e27f5b2ae`; merged by `5dabe10bf`). Isolated test runs skip it, so `launchMs` never saw it.
+- **The share folder's lookup**: 1.8 ms (`9799242d7`; merged by `3525c53ff`).
+- **Work on becoming active**: the layout check (`6a293365f`; merged by `94e855155`) and the frameless check
+  (`d2fcd3989`; merged by `acdd41b23`). They wait for the first frame now, as do the copied link's question and the
+  spare rows.
+
+### Started by the system, as a person starts it
+
+Two runs, nine blocks of ten starts a build each; the first block of a run is set aside, as decided before. ms:
+
+| | Run 1 | Run 2 |
+|---|---|---|
+| Hand-over, release against baseline | +4.6 (+3.2 to +6.0) | +4.4 (+3.2 to +5.7) |
+| Hand-over, fix against baseline | -3.6 (-4.3 to -3.0) | -3.4 (-4.2 to -2.6) |
+| Callback, release against baseline | +13.8 (+2.5 to +25.0) | +19.5 (+5.8 to +33.2) |
+| Callback, fix against baseline | +2.5 (-12.0 to +17.1) | +6.4 (-8.4 to +21.2) |
+| Callback, fix against release | -11.2 (-27.4 to +5.0) | -13.1 (-19.1 to -7.0) |
+
+- **iOS's keyboard set-up falls before or after the callback**, and a start where it comes first is about 30 ms later.
+  Inside each group the fix is not slower than the baseline: keyboard first +0.1 (-1.8 to +2.1), callback first -3.8
+  (-4.3 to -3.1). The keyboard came first in 87 of 160 starts against 66 of 160: +13 points (-0.6 to +26.9), so the
+  plain median of both runs is 215.2 against 197.7. The idea for it is in docs/polish-backlog.md, "Launch".
+- **An earlier version of the fix was slower and was taken back.** It also moved the upkeep's set-up behind the first
+  frame: callback +15.6 (+8.9 to +22.4) against the baseline, the keyboard first in 63 of 83 starts.
+- **Fresh installs**, 25 a build: fix against baseline, hand-over +0.4 (-3.0 to +3.7), callback -1.0 (-9.0 to +7.0).
+
+### On the glass
+
+Twelve blocks, 96 starts a build, read from the simulator's screen; the reading slows the start.
+
+| | Baseline | Release | Fix | |
+|---|---|---|---|---|
+| First picture | 250.6 | 254.8 | 244.5 | fix against baseline -6.2 (-7.7 to -4.2) |
+| The opening's first moving frame | 580.2 | 811.0 | 797.6 | fix against release -13.4 (-16.1 to -12.4) |
+
+The opening moves about 230 ms later than the baseline's because it was made anew (`ca45c736b`), not because of the start.
+
+### Against the budgets (`scripts/perf-ab.sh`, fix against `perf-baseline`)
+
+| Metric | Baseline | Fix | Difference | |
+|---|---|---|---|---|
+| `launchMs`, run 1 | 511.7 | 537.5 | +21.8 (+4.0 to +39.6) | slower |
+| `launchMs`, run 2 | 436.9 | 470.6 | +43.9 (+0.9 to +86.9) | slower |
+| `launchMs`, run 3 | 447.7 | 545.7 | +49.0 (-10.0 to +108.1) | inconclusive |
+| `launchMs`, the three together | 499.7 | 536.6 | +38.3 (+17.8 to +58.7) | slower |
+| Tap to search field | 258.2 | 258.9 | +0.2 (-2.8 to +3.3) | the same |
+| Last tab's page | 359.2 | 361.2 | +1.5 (-10.5 to +13.5) | the same |
+| Memory of ten tabs, MB | 66.0 | 69.7 | +3.4 (+0.4 to +6.3) | more; accepted on 27 December |
+
+A longer run under the test runner, 120 starts a build, meant to be without log streaming: callback 423.1 in the
+baseline, 468.8 in the release, 466.4 in the fix; fix against baseline +42.8 (+19.6 to +66.1). The simulator streamed
+the log all the same, so it says nothing about streaming.
+
+### Started with accessibility on
+
+XCTest switches iOS's accessibility parts on in the app it starts. People who use VoiceOver, Voice Control or Switch
+Control should get the same (not measured: VoiceOver did not run in the simulator). iOS then loads 76 bundles on a thread of its own, soon after the app's first libraries. When that
+falls before the callback, the callback comes later.
+
+- **In isolated starts** (`launchMs`'s own arguments, no test runner, no app logging) the loading moved before the
+  callback at one merge, `f33926301` (perf-launch, 24 December). 18 counted starts a build; callback, and starts with the
+  loading first: `perf-baseline` 255 ms, 0 of 18; the merge before it 264, 0 of 18; that merge 299, 18 of 18; the release
+  304, 18 of 18. Another session had the baseline at 253 with 6 of 18.
+- **Which of its changes does it is not known.** Four put back into the fix, one at a time and together, left
+  the loading first: the early game controller, the pasteboard, the early layouts, the field's options (18 of 18 each). The colour
+  conversion at its old place and the opening's own time note were not measured.
+- **In ordinary starts that jump is not there.** An app used before, three tabs, no isolated-run switches: the loading
+  comes first in all 18 starts of every build, the baseline's too. ms:
+
+| | Baseline | Before `f33926301` | At `f33926301` | Fix |
+|---|---|---|---|---|
+| Hand-over | 178.5 | 195.5 | 186.8 | 185.1 |
+| Callback | 227.6 | 250.5 | 238.7 | 237.2 |
+
+- **Noted only:** in the isolated starts the callback was already 10 to 17 ms later than the baseline's at three merges
+  before `f33926301`.

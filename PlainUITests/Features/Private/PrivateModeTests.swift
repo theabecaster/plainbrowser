@@ -416,7 +416,7 @@ final class PrivateModeTests: XCTestCase {
         // all of it steady steps (no stall), so the run's 2-minute default cuts it at the end.
         executionTimeAllowance = 240
         let app = try launch()
-        var entries: [(String, () -> Void)] = [
+        try expectEveryEntryStaysPrivate(app, [
             ("tabs menu", { self.tabsMenu(app, pick: L("New Private Tab")) }),
             ("+ long press", {
                 app.tapNewTabOfOtherKind(toPrivate: true)
@@ -431,15 +431,28 @@ final class PrivateModeTests: XCTestCase {
                 XCTAssertTrue(waitUntil(timeout: 3) { plus.exists || empty.exists })
                 (empty.exists ? empty : plus).tap()
             }),
-        ]
-        // ⇧⌘N where the simulator's typed keys reach the app (not the Duo's inner screen, where
-        // a key typed right after a sheet closes is lost; GestureTests notes the same).
-        if !isWide(app) { entries.append(("shift-command-N", { app.typeKey("n", modifierFlags: [.command, .shift]) })) }
+        ])
+    }
+
+    /// The same with ⇧⌘N. A test of its own, as are the other keys here: where the simulator loses the
+    /// key it is skipped (`typeKeyReachingPlain`), and nothing else with it.
+    func testShiftCommandNStaysPrivate() throws {
+        executionTimeAllowance = 240
+        let app = try launch()
+        // Not on the Duo's inner screen, where a key typed right after a sheet closes is lost
+        // (GestureTests notes the same).
+        try XCTSkipIf(isWide(app), "the simulator loses keys on the Duo's inner screen")
+        try expectEveryEntryStaysPrivate(app, [
+            ("shift-command-N", { try app.typeKeyReachingPlain("n", modifierFlags: [.command, .shift]) }),
+        ])
+    }
+
+    private func expectEveryEntryStaysPrivate(_ app: XCUIApplication, _ entries: [(String, () throws -> Void)]) throws {
         for round in ["no private tabs", "a private page open"] {
             for (name, enter) in entries {
                 go(app, to: "/a")
                 waitForPage(app, "Page A")
-                enter()
+                try enter()
                 XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 3), "\(name): the field")
                 close(app, .grabber)
                 expectPrivateStart(app, "\(name), \(round)")
@@ -577,8 +590,8 @@ final class PrivateModeTests: XCTestCase {
         tabsMenu(app, pick: L("New Private Tab"))
         close(app, .grabber)
         expectPrivateStart(app, "before the switcher")
-        // ⌘⇧\ stands for Escape too (the same `tabsButtonTapped`; the simulator's typed Escape
-        // reaches no key command). The empty space: inside the scroll view, clear of the cards.
+        // The empty space: inside the scroll view, clear of the cards. Leaving by Show All Tabs again
+        // is `testShowAllTabsKeyStaysPrivate`.
         let emptySpace: (XCUIElement) -> Void = { gallery in
             let card = gallery.descendants(matching: .any).matching(identifier: "tabCard").firstMatch
             XCTAssertTrue(card.waitFor(timeout: 2), "a card shows")
@@ -590,24 +603,14 @@ final class PrivateModeTests: XCTestCase {
             app.windows.firstMatch.coordinate(withNormalizedOffset: .zero)
                 .withOffset(CGVector(dx: card.frame.midX, dy: (card.frame.maxY + barTop) / 2)).tap()
         }
-        let showAllTabs = { app.typeKey("\\", modifierFlags: [.command, .shift]) }
         let lookAtRegular = {
             app.buttons["galleryRegular"].tap()
             XCTAssertTrue(self.waitForSelected(app.buttons["galleryRegular"]))
         }
-        var exits: [(String, (XCUIElement) -> Void)] = [("the empty space", emptySpace)]
-        if !isWide(app) {
-            exits.append(("Show All Tabs again", { _ in showAllTabs() }))
-            exits.append(("Tabs side, then Show All Tabs", { _ in lookAtRegular(); showAllTabs() }))
-        }
-        for (name, leave) in exits {
-            let gallery = openGallery(app)
-            expectPrivateNewTabCard(app, gallery, name)
-            leave(gallery)
-            let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: gallery)
-            XCTAssertEqual(fastWait(for: [gone], timeout: 3), .completed, "\(name): the switcher left")
-            expectPrivateStart(app, "after \(name)")
-        }
+        let gallery = openGallery(app)
+        expectPrivateNewTabCard(app, gallery, "the empty space")
+        emptySpace(gallery)
+        expectBackInPrivate(app, gallery, "the empty space")
         // The Tabs side's own tab, by the space around its card or by the card: both leave private.
         let regularCard: (XCUIElement) -> Void = { gallery in
             let card = gallery.descendants(matching: .any).matching(identifier: "tabCard").firstMatch
@@ -656,16 +659,13 @@ final class PrivateModeTests: XCTestCase {
                             withVelocity: 1200, thenHoldForDuration: 0)
             }))
         }
-        if !isWide(app) { ways.append(("command-shift-backslash", { app.typeKey("\\", modifierFlags: [.command, .shift]) })) }
         for (name, open) in ways {
             open()
             let gallery = app.scrollViews["tabGallery"]
             XCTAssertTrue(gallery.waitFor(timeout: 3), "\(name): the switcher")
             expectPrivateNewTabCard(app, gallery, name)
             tapUnderTheCard(app, gallery)
-            let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: gallery)
-            XCTAssertEqual(fastWait(for: [gone], timeout: 3), .completed, "\(name): the switcher left")
-            expectPrivateStart(app, "after \(name)")
+            expectBackInPrivate(app, gallery, name)
         }
         let gallery = openGallery(app)
         expectPrivateNewTabCard(app, gallery, "before New Private Tab")
@@ -675,6 +675,52 @@ final class PrivateModeTests: XCTestCase {
         expectPrivateStart(app, "after New Private Tab")
         let again = openGallery(app)
         XCTAssertTrue(waitForTabCount(again, 2), "a second private tab beside the first")
+    }
+
+    /// ⌘⇧\ from the empty private tab: it opens the switcher on the private list, and leaves it for the
+    /// private start again, also after a look at the Tabs side. It stands for Escape too (the same
+    /// `tabsButtonTapped`; the simulator's typed Escape reaches no key command).
+    func testShowAllTabsKeyStaysPrivate() throws {
+        executionTimeAllowance = 240
+        let app = try launch()
+        // Not on the Duo's inner screen (`testShiftCommandNStaysPrivate`).
+        try XCTSkipIf(isWide(app), "the simulator loses keys on the Duo's inner screen")
+        go(app, to: "/a")
+        waitForPage(app, "Page A")
+        tabsMenu(app, pick: L("New Private Tab"))
+        close(app, .grabber)
+        expectPrivateStart(app, "before the switcher")
+        let key = { try app.typeKeyReachingPlain("\\", modifierFlags: [.command, .shift]) }
+        let opened = openGallery(app)
+        expectPrivateNewTabCard(app, opened, "the button, then the key")
+        try key()
+        expectBackInPrivate(app, opened, "the button, then the key")
+
+        let gallery = app.scrollViews["tabGallery"]
+        let ways: [(String, () throws -> Void)] = [
+            ("the key twice", key),
+            ("the key, the Tabs side, the key", {
+                app.buttons["galleryRegular"].tap()
+                XCTAssertTrue(self.waitForSelected(app.buttons["galleryRegular"]))
+                try key()
+            }),
+            ("the key, then the empty space", { self.tapUnderTheCard(app, gallery) }),
+        ]
+        for (name, leave) in ways {
+            try key()
+            XCTAssertTrue(gallery.waitFor(timeout: 3), "\(name): the switcher")
+            expectPrivateNewTabCard(app, gallery, name)
+            try leave()
+            expectBackInPrivate(app, gallery, name)
+        }
+    }
+
+    private func expectBackInPrivate(
+        _ app: XCUIApplication, _ gallery: XCUIElement, _ why: String, file: StaticString = #filePath, line: UInt = #line
+    ) {
+        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: gallery)
+        XCTAssertEqual(fastWait(for: [gone], timeout: 3), .completed, "\(why): the switcher left", file: file, line: line)
+        expectPrivateStart(app, "after \(why)", file: file, line: line)
     }
 
     /// The switcher shows the empty private tab as a card of the private list: Private selected,

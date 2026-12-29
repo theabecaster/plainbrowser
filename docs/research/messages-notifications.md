@@ -119,11 +119,12 @@ Top to bottom, first match wins. Counting in the badge follows the same row.
 | Unmuted, `quiet`, something unread | none | — | no |
 | `retract` | Filtered push if the entitlement exists, else none (below) | no | recount |
 
-**Friend requests (owner, 2026-12-07).** A request's envelopes still never push. A new request
-queues one quiet push of kind `r`, once per (recipient, sender) pair, never past a block or the
-recipient's report, at most 10 a day per recipient: "Ana wants to add you" (or "@ana …"), never
-the message. Wire format: `docs/messages-api.md` §13; rules: `docs/decisions.md`, "Friend-request
-notifications".
+**Friend requests (owner, 2026-12-07; they alert since 2026-12-28).** A request's envelopes still
+never push. A new request queues one push of kind `r`, active and with the sound, as a new
+message's is (a retry is passive and silent), once per (recipient, sender) pair, never past a block
+or the recipient's report, at most 10 a day per recipient: "Ana wants to add you" (or "@ana …"),
+never the message. Wire format: `docs/messages-api.md` §13; rules: `docs/decisions.md`,
+"Friend-request notifications".
 
 **Presentation override.** After eligibility and counting, while Plain is active,
 `userNotificationCenter(_:willPresent:)` returns no options: no banner, list row or sound. It

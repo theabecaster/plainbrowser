@@ -24,15 +24,16 @@ extension UISheetPresentationController {
     static let fittedIdentifier = Detent.Identifier("fitted")
 
     /// Sizes the sheet to `height()` (the content's height at the sheet's width, or nil while
-    /// unknown: then the most the screen allows).
-    func fitContent(_ height: @escaping @MainActor () -> CGFloat?) {
+    /// unknown: then the most the screen allows), asked with the most the sheet may have.
+    func fitContent(_ height: @escaping @MainActor (_ room: CGFloat) -> CGFloat?) {
         prefersGrabberVisible = true
         detents = [.custom(identifier: Self.fittedIdentifier) { [weak self] context in
-            Self.fittedHeight(
-                content: height(), room: context.maximumDetentValue,
+            let most = Self.fittedHeight(
+                content: nil, room: context.maximumDetentValue,
                 compactHeight: context.containerTraitCollection.verticalSizeClass == .compact,
                 belowSystemItems: Self.roomBelowSystemItems(in: self?.containerView?.window)
             )
+            return min(height(most) ?? most, most)
         }]
         prefersScrollingExpandsWhenScrolledToEdge = false
         prefersEdgeAttachedInCompactHeight = true

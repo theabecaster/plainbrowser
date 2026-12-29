@@ -91,6 +91,8 @@ public struct TeamAnswer: Sendable, Equatable {
     /// What a question says when this build shows the AI card: without the account's yes, Plain
     /// Team answers with its choice (`consentKind`) instead of an answer.
     public static let consentCardCapability = "consent"
+    /// What a question says when this build can turn Plain's AI off after a yes.
+    public static let consentOffCapability = "consent-off"
 
     /// The kind of a device ask (docs/research/team-assistant-next.md §2).
     public static let deviceKind = "device"
@@ -277,8 +279,10 @@ public enum TeamBodies {
     /// `ask` records nothing: Plain Team answers this device with the account's choice.
     public enum ConsentState: String, Sendable { case yes, no, off, ask }
 
-    public static func consent(provider: String, cardVersion: Int, state: ConsentState, epoch: Int) -> Data {
-        json(["t": "team_consent", "v": 1, "provider": provider, "card_v": cardVersion, "state": state.rawValue, "epoch": epoch])
+    /// - Parameter after: the epoch of the newest no this phone knew of when the person chose, so
+    ///   Plain Team tells a new Allow from an old one sent again; 0 with none.
+    public static func consent(provider: String, cardVersion: Int, state: ConsentState, epoch: Int, after: Int = 0) -> Data {
+        json(["t": "team_consent", "v": 1, "provider": provider, "card_v": cardVersion, "state": state.rawValue, "epoch": epoch, "after": after])
     }
 
     /// The kinds Plain Team's bodies use, for the receive path's checks.

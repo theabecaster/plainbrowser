@@ -86,17 +86,23 @@ final class CountdownTests: XCTestCase {
         field.typeText("Me too")
         let send = app.buttons["chat.composer.send"]
         XCTAssertTrue(send.waitFor(timeout: 5))
+        // Typed keys put the simulator's own keyboard away, and the next touch brings it back: over the menu, if
+        // that touch is the hold. A person's keyboard is up all along.
+        field.tap()
+        if app.keyboards.firstMatch.waitFor(timeout: 2) { app.keyboards.firstMatch.waitForStableFrame() }
         send.press(forDuration: 1.0)
         let ten = app.buttons["chat.countdown.preset.600"].firstMatch
         XCTAssertTrue(ten.waitFor(timeout: 5), "the hold shows the presets while Ana's runs")
         XCTAssertFalse(ten.isEnabled, "the presets are dimmed while Ana's runs")
         let line = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@ AND label ENDSWITH %@", "Ana · ", " left")).firstMatch
         XCTAssertTrue(line.waitFor(timeout: 5), "the hold says whose countdown runs and its time left")
+        XCTAssertTrue(line.isHittable, "nothing covers it")
         pause(0.5)
         shot("countdown-hold-blocked")
-        // Dismiss the menu with a tap on the field below it (the menu covers the upper half on
-        // the smaller phones).
-        field.tap()
+        // Dismiss the menu with a tap beside it: it can cover the field.
+        let window = app.windows.firstMatch.frame
+        app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: (window.minX + ten.frame.minX) / 2, dy: ten.frame.midY)).tap()
         XCTAssertTrue(ten.waitForNonExistence(timeout: 5), "the hold menu closes")
         pause(0.5)
         let plus = app.buttons["chat.composer.attach"]

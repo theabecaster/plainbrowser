@@ -11,6 +11,20 @@ New items go under "Open" or "New".
 
 ## Open
 
+### Launch
+
+- **The search field takes its focus before the first frame, and iOS's keyboard set-up races that frame's callback**
+  (launch-speed, 2026-12-28, open; for after 1.1; perf-baseline does the same). The focus is taken in
+  `BrowserViewController.viewIsAppearing`, 30 to 33 ms of the main thread before the frame is handed over. iOS then
+  finishes the keyboard's set-up (21 to 22 ms) when its own reply arrives, about when the display calls back. In the
+  starts where the keyboard comes first (about half), the callback and the opening's first motion come about 30 ms
+  later. The first picture does not wait for it. Idea, not built: give the field its focus in the first frame's callback.
+  - For: no race, and the focus work leaves the way to the first frame.
+  - Against: the work moves, it does not vanish: the main thread is busy right after the first frame, and "search field
+    ready" comes later. Keys typed on a hardware keyboard in that moment could be lost. The first frame has to be drawn in
+    the editing layout without focus. In starts without the splash the keyboard may rise later.
+  - It changes what `launchMs` holds, so judge it by what the screen shows and by the search field's time as well.
+
 ### Duo panes and side pane
 
 - **The page can be seen moving late in an unfold (2026-12-25, unfold-place):** in about a third of
@@ -24,6 +38,26 @@ New items go under "Open" or "New".
   switcher's card zoom and the sidebar's arrival may have the same case (not proven).
 
 ## New
+
+### A tap outside the page menu on the iPad (2026-12-27, for after 1.1)
+
+- **Open, cause not proven.** On the sideways iPad Pro 13-inch simulator a tap outside the open page
+  menu sometimes left it open, and sometimes also followed the link under the finger: 2 of 15 rounds
+  with Site Settings and a zoom step first, then 2 of 14 with the menu alone. Not seen on a device,
+  and not tried on one.
+- **What was different in the two bad rounds of the menu alone:** the finger reached the app 0.36 s
+  and 0.67 s late (0.07 s or less in 11 of the 12 good ones; one good round was 0.91 s late). The
+  screen update around it took 350 and 672 ms for the same amount of work that good rounds did in 14
+  to 67 ms. No Plain signpost and no hang line in the 10 s before. iOS's system gesture recognizer
+  then succeeded and its recognizer that closes a popover failed. The test Mac's load was about 56 on
+  12 cores just after the run.
+- **What did not fail, and why it settles nothing:** the menu on 1.0 (0 of 14) and a bare UIKit
+  popover over a web view (0 of 14) had no late tap. With the main thread held for 0.7 s around the
+  tap, the menu (0 of 56) and the bare popover (0 of 42) had one late tap each; both closed. The bare
+  popover never failed, so this is not shown to be an iOS fault; nor is it shown to be Plain's.
+- **To go on:** compare the menu and the bare popover on a Mac under real load, and count only rounds
+  whose tap came late. A main thread held in the app does not bring them reliably: XCUITest waits for
+  the app before it taps, and the finger lands about 0.1 s later.
 
 ### Motion (2026-12-21, motion-audit)
 
@@ -707,3 +741,9 @@ Kept for the record, not to pick up: nothing here can be done with what the plat
   Tried without effect on the Duo: the transition ending late (0.3 and 0.6 s), no `endEditing` of our own. On its side
   only: the viewer's preferred and supported orientations, and a picture of the whole screen slid under the viewer
   in the keyboard's place (it showed no keyboard). On the Duo the picture is not proven either way.
+- **A short swipe back over a chat is sometimes not picked up; cause not known** (release-swipe, 2026-12-28, open; older
+  than that lane): `SwipeBackTests.testContentSwipeBesideTheirBubblePops` is flaky for it, and the chat does not move
+  at all. Closed Duo simulator, by turns on one busy test Mac: 4 of 8 failed with the code before that lane, 0 of 8 with
+  its code. Apart from that, under uneven load: 2 of 6 before, 3 of 8 after. In every run the gesture was on the chat's
+  own stack with the same delegate, and the touch reached it. Seen once on the iPhone 17 simulator, then 16 of 16
+  passed. Not tried on a phone.

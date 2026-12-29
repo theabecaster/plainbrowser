@@ -4,9 +4,11 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
+	"plainbrowser.com/plain-friends/assist"
 	"plainbrowser.com/plain-friends/proto"
 )
 
@@ -249,19 +251,6 @@ func TestAYesAfterANewerNoWins(t *testing.T) {
 	}
 }
 
-// An older build's off after a yes changes nothing either (provider named).
-func TestAnOlderBuildsOffAfterAYesChangesNothing(t *testing.T) {
-	fx := newTeamFixture(t) // the account has a yes
-	p := fx.fs.person()
-	body := `{"t":"team_consent","v":1,"provider":"openai","card_v":2,"state":"off","epoch":300}`
-	if err := fx.deliver(p, body); err != nil {
-		t.Fatal(err)
-	}
-	if len(fx.ai.consents) != 0 {
-		t.Fatalf("an off after a yes was recorded: %+v", fx.ai.consents)
-	}
-}
-
 // Deleting the account takes its backfill row too.
 func TestDeletingAnAccountTakesItsBackfillRow(t *testing.T) {
 	fx := newTeamFixture(t)
@@ -277,20 +266,191 @@ func TestDeletingAnAccountTakesItsBackfillRow(t *testing.T) {
 	}
 }
 
-// A yes is for good: a no from the card after it changes nothing, and every
-// device hears the yes (two devices answering at once: the other's card folds
-// to the yes).
-func TestANoAfterAYesChangesNothing(t *testing.T) {
-	fx := newTeamFixture(t) // fakeAI: the account has a yes
-	p := fx.fs.person()
-	if err := fx.deliver(p, consentBody("no", 200)); err != nil {
+// choiceBody is a choice from a build that can turn Plain's AI off: "after"
+// names the newest no its phone had heard of.
+func choiceBody(state string, epoch, after int64) string {
+	return fmt.Sprintf(`{"t":"team_consent","v":1,"provider":"auto","card_v":3,"state":%q,"epoch":%d,"after":%d}`, state, epoch, after)
+}
+
+// offQuestion is a question from a build that can turn Plain's AI off.
+func offQuestion(id string, expires int64) string {
+	return strings.Replace(cardQuestion(id, expires, "en"), `"consent"]`, `"consent","consent-off"]`, 1)
+}
+
+// withRealConsent gives the fixture the assistant's own consent table.
+func withRealConsent(t *testing.T) (*teamFixture, *evalAnswerer) {
+	t.Helper()
+	fx := newTeamFixture(t)
+	an := &evalAnswerer{reply: assist.Reply{Kind: "answer", Text: "They're in Favorites."}}
+	withAssistant(t, fx, false, nil, an)
+	return fx, an
+}
+
+func stateOf(t *testing.T, fx *teamFixture, p *testPerson) (string, int64) {
+	t.Helper()
+	state, at, err := fx.team.ai.(AssistImplied).ConsentState(fx.ctx, p.id.String())
+	if err != nil {
 		t.Fatal(err)
 	}
-	if len(fx.ai.consents) != 0 {
-		t.Fatalf("a no after a yes was recorded: %+v", fx.ai.consents)
+	return state, at
+}
+
+func mustDeliver(t *testing.T, fx *teamFixture, p *testPerson, body string) {
+	t.Helper()
+	if err := fx.deliver(p, body); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Not Now after Allow turns Plain's AI off for the account (owner,
+// 2026-12-27), whatever the phones' clocks say: the waiting question goes,
+// every device hears the no, and no question is asked any more.
+func TestNotNowAfterAllowTurnsItOff(t *testing.T) {
+	fx, _ := withRealConsent(t)
+	p := fx.fs.person()
+	mustDeliver(t, fx, p, choiceBody("yes", 500, 0))
+	waiting := proto.NewV4().String()
+	mustDeliver(t, fx, p, offQuestion(waiting, fx.clock.now().Add(5*time.Second).Unix()))
+	if fx.count(`SELECT count(*) FROM questions WHERE id = ?`, waiting) != 1 {
+		t.Fatal("the question was not taken under the yes")
+	}
+	mustDeliver(t, fx, p, choiceBody("no", 200, 0)) // a clock behind the yes
+	if state, at := stateOf(t, fx, p); state != "off" || at <= 500 {
+		t.Fatalf("state %s at %d", state, at)
+	}
+	if fx.count(`SELECT count(*) FROM questions WHERE id = ?`, waiting) != 0 {
+		t.Fatal("a waiting question outlived the no")
 	}
 	_, devices, bodies := outboxBodies(t, fx)
-	if len(bodies) != 1 || bodies[0]["text"] != "yes" || devices[0] != "" {
+	last := len(bodies) - 1
+	if bodies[last]["kind"] != consentKind || bodies[last]["text"] != "no" || devices[last] != "" {
+		t.Fatalf("the news %v to %q", bodies[last], devices[last])
+	}
+	id := proto.NewV4().String()
+	mustDeliver(t, fx, p, offQuestion(id, fx.clock.now().Add(5*time.Second).Unix()))
+	if m := answerBody(t, fx, id); m["kind"] != consentKind || m["text"] != "no" {
+		t.Fatalf("answer %v", m)
+	}
+	if fx.count(`SELECT count(*) FROM questions WHERE state != 'done'`) != 0 {
+		t.Fatal("a question was kept for the provider")
+	}
+}
+
+// A phone still showing the old state sends its yes again by itself. From an
+// older build (no "after") or one that had not heard of the no, it does not
+// turn Plain's AI back on; the newer phone is told, the older one is not (it
+// would only send its yes once more).
+func TestAnOldYesDoesNotTurnItBackOn(t *testing.T) {
+	fx, _ := withRealConsent(t)
+	p := fx.fs.person()
+	mustDeliver(t, fx, p, choiceBody("yes", 100, 0))
+	mustDeliver(t, fx, p, choiceBody("no", 200, 0))
+	_, _, before := outboxBodies(t, fx)
+	mustDeliver(t, fx, p, consentBody("yes", 900))
+	if state, _ := stateOf(t, fx, p); state != "off" {
+		t.Fatalf("an older build's yes: %s", state)
+	}
+	if _, _, after := outboxBodies(t, fx); len(after) != len(before) {
+		t.Fatalf("an older build was told: %v", after[len(before):])
+	}
+	mustDeliver(t, fx, p, choiceBody("yes", 900, 150))
+	if state, _ := stateOf(t, fx, p); state != "off" {
+		t.Fatalf("a yes that had not heard of the no: %s", state)
+	}
+	_, devices, bodies := outboxBodies(t, fx)
+	last := len(bodies) - 1
+	if last != len(before) || bodies[last]["text"] != "no" || devices[last] != p.dev.String() {
 		t.Fatalf("devices %v, bodies %v", devices, bodies)
+	}
+}
+
+// Allow, Not Now, Allow: a yes that knew of the no counts, on a slow clock too.
+func TestAllowAfterTurningItOff(t *testing.T) {
+	fx, _ := withRealConsent(t)
+	p := fx.fs.person()
+	mustDeliver(t, fx, p, choiceBody("yes", 100, 0))
+	mustDeliver(t, fx, p, choiceBody("no", 200, 0))
+	_, at := stateOf(t, fx, p)
+	mustDeliver(t, fx, p, choiceBody("yes", 150, at))
+	if state, _ := stateOf(t, fx, p); state != "yes" {
+		t.Fatalf("state %s", state)
+	}
+	if _, _, err := fx.team.ai.(AssistImplied).ImplyConsent(fx.ctx, p.id.String()); err != nil {
+		t.Fatalf("a question is still refused: %v", err)
+	}
+}
+
+// An older build's question once it was turned off elsewhere: the update line
+// with Send to the Team, never the provider and never a word it answers with
+// its old yes.
+func TestAnOlderBuildAsksAfterItWasTurnedOff(t *testing.T) {
+	fx, _ := withRealConsent(t)
+	p := fx.fs.person()
+	mustDeliver(t, fx, p, choiceBody("yes", 100, 0))
+	mustDeliver(t, fx, p, choiceBody("no", 200, 0))
+	id := proto.NewV4().String()
+	mustDeliver(t, fx, p, cardQuestion(id, fx.clock.now().Add(5*time.Second).Unix(), "en"))
+	if m := answerBody(t, fx, id); m["text"] != lineUpdateForAI || m["offer"] != "report" {
+		t.Fatalf("answer %v", m)
+	}
+	if fx.count(`SELECT count(*) FROM questions WHERE state != 'done'`) != 0 {
+		t.Fatal("a question was kept for the provider")
+	}
+}
+
+// An older build's Not Now after a yes counts too, and its own Allow still
+// works after it: only it can answer there.
+func TestAnOlderBuildsNoAndYes(t *testing.T) {
+	fx, _ := withRealConsent(t)
+	p := fx.fs.person()
+	mustDeliver(t, fx, p, consentBody("yes", 100))
+	mustDeliver(t, fx, p, consentBody("no", 200))
+	if state, _ := stateOf(t, fx, p); state != "no" {
+		t.Fatalf("after the no: %s", state)
+	}
+	mustDeliver(t, fx, p, consentBody("yes", 300))
+	if state, _ := stateOf(t, fx, p); state != "yes" {
+		t.Fatalf("after the yes: %s", state)
+	}
+}
+
+// The early writers' yes never comes over a choice made since.
+func TestTheBackfillNeverOverridesANo(t *testing.T) {
+	fx, _ := withRealConsent(t)
+	p := fx.fs.person()
+	if _, err := fx.team.db.Exec(`INSERT INTO allow_backfill (account) VALUES (?)`, p.id.String()); err != nil {
+		t.Fatal(err)
+	}
+	mustDeliver(t, fx, p, choiceBody("no", 200, 0))
+	if n, err := fx.team.allowEarlyWriters(fx.ctx); err != nil || n != 0 {
+		t.Fatalf("allowed %d, %v", n, err)
+	}
+	if state, _ := stateOf(t, fx, p); state != "off" {
+		t.Fatalf("state %s", state)
+	}
+}
+
+// Not Now on one phone arrives before the Allow another phone made without
+// having heard of it: the no stands, and that phone is told.
+func TestAnAllowThatHadNotHeardOfTheFirstNo(t *testing.T) {
+	fx, _ := withRealConsent(t)
+	p := fx.fs.person()
+	mustDeliver(t, fx, p, choiceBody("no", 200, 0))
+	mustDeliver(t, fx, p, choiceBody("yes", 300, 0))
+	if state, _ := stateOf(t, fx, p); state != "off" {
+		t.Fatalf("state %s", state)
+	}
+}
+
+// The same no sent twice does not take away the Allow that knew of it.
+func TestTheSameNoTwiceThenAllow(t *testing.T) {
+	fx, _ := withRealConsent(t)
+	p := fx.fs.person()
+	mustDeliver(t, fx, p, choiceBody("yes", 100, 0))
+	mustDeliver(t, fx, p, choiceBody("no", 200, 0))
+	mustDeliver(t, fx, p, choiceBody("no", 200, 0))
+	mustDeliver(t, fx, p, choiceBody("yes", 300, 200))
+	if state, at := stateOf(t, fx, p); state != "yes" || at != 300 {
+		t.Fatalf("state %s at %d", state, at)
 	}
 }

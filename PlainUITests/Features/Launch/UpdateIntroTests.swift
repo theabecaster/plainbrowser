@@ -97,17 +97,6 @@ final class UpdateIntroTests: XCTestCase {
         shot("update-closed-\(tag)")
     }
 
-    /// Hiding the controls: one informational slide, closed by Done.
-    func testFramelessDoneEndsInTheSearch() {
-        let app = launchUpdate(["-PlainUpdateIntroFixture", "frameless"])
-        XCTAssertTrue(app.descendants(matching: .any)["intro.frameless"].firstMatch.waitFor(timeout: 10), "the update intro did not show")
-        XCTAssertFalse(app.buttons["introSkip"].exists || app.buttons["introNotNow"].exists, "Done is the one way out")
-        pause(1.5)
-        shot("update-frameless-\(tag)")
-        tapDone(app)
-        assertSearchFieldFocused(app)
-    }
-
     /// One slide: "New in Plain", no Skip; Not Now ends in the focused search, keyboard up.
     func testMessagesNotNowEndsInTheSearch() {
         let app = launchUpdate()
@@ -270,15 +259,6 @@ final class UpdateIntroTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["introSetup"].waitForNonExistence(timeout: 5), "the setup intro stayed")
         app.terminate()
 
-        // Then the news after it: hiding the controls.
-        app = XCUIApplication.isolated()
-        app.launchArguments += arguments + ["-PlainSplash"]
-        app.launch()
-        XCTAssertTrue(app.descendants(matching: .any)["intro.frameless"].firstMatch.waitFor(timeout: 15), "the next intro is not frameless's")
-        tapDone(app)
-        XCTAssertTrue(app.staticTexts["updateIntroNewInPlain"].waitForNonExistence(timeout: 5), "the update intro stayed")
-        app.terminate()
-
         // And then none: the launch after shows the page alone.
         app = XCUIApplication.isolated()
         app.launchArguments += arguments + ["-PlainSplash"]
@@ -286,7 +266,8 @@ final class UpdateIntroTests: XCTestCase {
         let report = app.descendants(matching: .any).matching(identifier: "plainLaunchSplash").firstMatch
         XCTAssertTrue(report.waitFor(timeout: 10), "the splash did not end")
         pause(2)
-        XCTAssertFalse(app.staticTexts["updateIntroNewInPlain"].exists || app.staticTexts["introSetup"].exists, "an update intro showed a second time")
+        XCTAssertFalse(app.staticTexts["updateIntroNewInPlain"].exists || app.staticTexts["introSetup"].exists, "an update intro showed after the last one")
+        XCTAssertTrue(app.webViews.staticTexts["Launch Page"].waitFor(timeout: 10), "the page is not back")
     }
 
     /// Someone signed in to Messages updates (owner bug, build 2612191241): Messages' check

@@ -34,7 +34,7 @@ final class ChatOnScreenTests: XCTestCase {
         post()
         let card = app.descendants(matching: .any)["inAppNotice"].firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 5), "a chat out of sight gives a notice: \(said(app))")
-        XCTAssertTrue(card.waitForStableFrame())
+        XCTAssertTrue(app.waitForNoticeAtRest(card), "it lies still")
         card.tap()
         XCTAssertTrue(wait(app, for: "chat=1"), said(app))
         arrive(app, "from its notice")

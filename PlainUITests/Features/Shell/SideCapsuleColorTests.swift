@@ -140,7 +140,7 @@ final class SideCapsuleColorTests: XCTestCase {
     }
 
     /// A picture's bytes, four a pixel.
-    private static func pixels(of image: CGImage) -> [UInt8] {
+    static func pixels(of image: CGImage) -> [UInt8] {
         var bytes = [UInt8](repeating: 0, count: image.width * image.height * 4)
         let context = CGContext(
             data: &bytes, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.width * 4,

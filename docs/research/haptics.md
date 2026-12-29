@@ -819,7 +819,7 @@ merged. Where the code had moved on:
 
 | Interaction | Haptic | Moment | Feel | Reduce Motion | Lane |
 |---|---|---|---|---|---|
-| Search opens over the start screen | `HapticFigure` "startIn", one tap | 0.058 s in, as the shortcuts' color is half gone | soft 0.45 | none: it goes with the motion | start-relief |
+| Search opens over the start screen (not a tab the swipe past the last one opened: its card was felt as it armed) | `HapticFigure` "startIn", one tap | 0.058 s in, as the shortcuts' color is half gone | soft 0.45 | none: it goes with the motion | start-relief |
 | Search closes | `HapticFigure` "startOut", one tap | 0.290 s in, as the shortcuts' color breaks through | light 0.50 | none | start-relief |
 | A new tab's start screen is made | `HapticFigure` "startMade", two taps | 0.160 s, the mark; 0.290 s, the shortcuts | soft 0.45; light 0.50 | none | start-relief |
 

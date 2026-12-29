@@ -2,7 +2,6 @@
 import BrowserCore
 import CoreText
 import DesignSystem
-import os
 import PerfSignposts
 import UIKit
 
@@ -511,10 +510,15 @@ final class AddressPill: UIView {
         fieldOptions.fieldHeight = contentBounds.height
         let x = effectiveUserInterfaceLayoutDirection == .rightToLeft ? trailing : leading
         let isRightToLeft = effectiveUserInterfaceLayoutDirection == .rightToLeft
+        // One height on every bar, centred in the glass. A field that got shorter with its editor in it
+        // (the Duo unfolds: a 48 pt pill, then a 44 pt one under the status bar) had its text scrolled
+        // off its middle by UIKit for good (docs/decisions.md, "The address field keeps one height").
+        let fieldHeight = Metrics.tapTarget
+        addressField.touchHeight = contentBounds.height
         let fieldFrame = CGRect(
-            x: x + (isRightToLeft ? drawn.width - contentBounds.width : 0), y: (drawn.height - contentBounds.height) / 2,
+            x: x + (isRightToLeft ? drawn.width - contentBounds.width : 0), y: (drawn.height - fieldHeight) / 2,
             width: max(0, contentBounds.width - leading - trailing),
-            height: max(0, contentBounds.height)
+            height: fieldHeight
         )
         if textField.transform.isIdentity {
             if textField.frame != fieldFrame { textField.frame = fieldFrame }
@@ -3014,9 +3018,12 @@ final class AddressPill: UIView {
         let share = morphing && sx > 0 && sy > 0 ? CGSize(width: sx, height: sy) : nil
         if share != morphShare || glassStandsAway {
             morphShare = share
+            let stoodAway = glassStandsAway
             glassStandsAway = false
             isPlacingMorph = true
             let place = {
+                // Stopped, the glass often has this size already, and then nothing on it would be laid out.
+                if stoodAway { self.glass.frame.size.width += 1 }
                 self.placeGlass()
                 self.placeGrabber()
                 self.glass.layoutIfNeeded()
@@ -3074,7 +3081,19 @@ final class AddressPill: UIView {
         morphAnimator = nil
         morphKey = nil
         guard animator.state == .active else { return }
+        // The stop writes the half-way place into the host's layer. UIKit may have put that layer inside
+        // another since (new text of another color): the outer one then has the label's place, nothing
+        // sets the inner one again, and the host stood beside the pill for good. So the layer keeps the
+        // place it had, and the next step lays the label out for the size the glass is seen at
+        // (docs/decisions.md, "A replayed close leaves the host in its place").
+        let host = hostLabel.layer
+        let (position, bounds, transform) = (host.position, host.bounds, host.transform)
         animator.stopAnimation(true)
+        UIView.performWithoutAnimation {
+            host.position = position
+            host.bounds = bounds
+            host.transform = transform
+        }
         // It stands where it was seen: the next size is set even where it is the one asked for last.
         glassStandsAway = true
     }
@@ -4111,6 +4130,8 @@ private final class AddressField: UITextField, InlineCompletionField {
     var onCompletionKey: (InlineCompletionKey) -> Bool = { _ in false }
     var onCompletionUndrawable: () -> Void = {}
     private(set) var isPasting = false
+    /// The glass's height: where it is taller than the field, touches above and below still are the field's.
+    var touchHeight: CGFloat = 0
     /// The pill hides the caret while the sheet grows (`holdSelectionHighlight`).
     var holdsCaret = false {
         didSet { applyCaret() }
@@ -4145,6 +4166,11 @@ private final class AddressField: UITextField, InlineCompletionField {
         (completionHost ?? self).addSubview(label)
         return label
     }()
+
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        super.point(inside: point, with: event)
+            || bounds.insetBy(dx: 0, dy: min(0, (bounds.height - touchHeight) / 2)).contains(point)
+    }
 
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
         // Marked text (an input method composing): every key is the input method's.
@@ -4320,177 +4346,12 @@ private final class AddressField: UITextField, InlineCompletionField {
     /// equal to `.clear`, so the caret stayed hidden and a selection was drawn in black.
     private var isCaretHidden = false
 
-    private struct LayoutLog: Equatable {
-        let bounds: CGRect
-        let textRect: CGRect
-        let editingRect: CGRect
-        let placeholderRect: CGRect
-        let editorFrame: CGRect?
-        let editorType: String?
-        let fragmentFrame: CGRect?
-        let fragmentType: String?
-        let fontSize: CGFloat?
-        let lineHeight: CGFloat?
-        let category: String
-        let verticalAlignment: Int
-        let transform: CGAffineTransform
-        let superviewTransform: CGAffineTransform?
-        let windowSize: CGSize?
-        let windowSafeArea: UIEdgeInsets?
-        let displayScale: CGFloat
-        let windowTransform: CGAffineTransform?
-        let windowContentsScale: CGFloat?
-        let fieldContentsScale: CGFloat
-    }
-    private var lastLogged: LayoutLog?
-    private weak var loggedEditor: UIView?
-    private weak var loggedFragment: UIView?
-    private var loggedEditorType: String?
-    private var loggedFragmentType: String?
-    private var logSequence = 0
-
-    override func becomeFirstResponder() -> Bool {
-        let became = super.becomeFirstResponder()
-        if became { logLayoutIfChanged(refreshSubviews: true) }
-        return became
-    }
-
     override func layoutSubviews() {
         // Another width lays the text out again anyway.
         if heldRoom != nil, bounds.width != heldWidth { takeHeldRoom() }
         super.layoutSubviews()
-        if isFirstResponder { logLayoutIfChanged() }
         guard completion != nil else { return }
         if canDrawCompletion { layoutCompletion() } else { onCompletionUndrawable() }
-    }
-
-    /// Logs the field's text layout geometry (`duo` category, notice level) on focus and whenever
-    /// it changes while editing, numbers and view type names only, never text or addresses.
-    private func logLayoutIfChanged(refreshSubviews: Bool = false) {
-        let editorValid = loggedEditor.map { $0.isDescendant(of: self) && !$0.isHidden } ?? false
-        let fragmentValid = loggedFragment.map { $0.isDescendant(of: self) && !$0.isHidden } ?? false
-        if refreshSubviews || !editorValid || !fragmentValid {
-            let found = findTextSubviews()
-            loggedEditor = found.editor?.view
-            loggedEditorType = found.editor?.type
-            loggedFragment = found.fragment?.view
-            loggedFragmentType = found.fragment?.type
-        }
-        let fieldBounds = bounds
-        let textRect = textRect(forBounds: fieldBounds)
-        let editingRect = editingRect(forBounds: fieldBounds)
-        let placeholderRect = placeholderRect(forBounds: fieldBounds)
-        let editorFrame = loggedEditor.map { $0.convert($0.bounds, to: self) }
-        let editorType = loggedEditor == nil ? nil : loggedEditorType
-        let fragmentFrame = loggedFragment.map { $0.convert($0.bounds, to: self) }
-        let fragmentType = loggedFragment == nil ? nil : loggedFragmentType
-        let fontSize = font?.pointSize
-        let lineHeight = font?.lineHeight
-        let category = traitCollection.preferredContentSizeCategory.rawValue
-        let verticalAlignment = contentVerticalAlignment.rawValue
-        let fieldTransform = transform
-        let superviewTransform = superview?.transform
-        let windowSize = window?.bounds.size
-        let windowSafeArea = window?.safeAreaInsets
-        let displayScale = traitCollection.displayScale
-        let windowTransform = window?.transform
-        let windowContentsScale = window?.layer.contentsScale
-        let fieldContentsScale = layer.contentsScale
-        let snapshot = LayoutLog(
-            bounds: fieldBounds, textRect: textRect, editingRect: editingRect, placeholderRect: placeholderRect,
-            editorFrame: editorFrame, editorType: editorType, fragmentFrame: fragmentFrame, fragmentType: fragmentType,
-            fontSize: fontSize, lineHeight: lineHeight, category: category, verticalAlignment: verticalAlignment,
-            transform: fieldTransform, superviewTransform: superviewTransform,
-            windowSize: windowSize, windowSafeArea: windowSafeArea,
-            displayScale: displayScale, windowTransform: windowTransform,
-            windowContentsScale: windowContentsScale, fieldContentsScale: fieldContentsScale
-        )
-        if snapshot == lastLogged { return }
-        lastLogged = snapshot
-        logSequence += 1
-        let seq = logSequence
-        Task.detached(priority: .utility) {
-            func rect(_ r: CGRect?) -> String {
-                guard let r else { return "none" }
-                return String(format: "%.1f,%.1f %.1fx%.1f", r.minX, r.minY, r.width, r.height)
-            }
-            func num(_ value: CGFloat?) -> String {
-                guard let value else { return "none" }
-                return String(format: "%.1f", value)
-            }
-            func size(_ s: CGSize?) -> String {
-                guard let s else { return "none" }
-                return String(format: "%.1fx%.1f", s.width, s.height)
-            }
-            func insets(_ i: UIEdgeInsets?) -> String {
-                guard let i else { return "none" }
-                return String(format: "%.1f,%.1f,%.1f,%.1f", i.top, i.left, i.bottom, i.right)
-            }
-            func xform(_ t: CGAffineTransform?) -> String {
-                guard let t else { return "none" }
-                if t == .identity { return "id" }
-                return String(format: "[%.3f,%.3f,%.3f,%.3f %.1f,%.1f]", t.a, t.b, t.c, t.d, t.tx, t.ty)
-            }
-            func subview(_ frame: CGRect?, _ typeName: String?) -> String {
-                guard let frame else { return "none" }
-                return "\(typeName ?? "?") \(rect(frame))"
-            }
-            DuoUIState.logger.notice("""
-                field #\(seq, privacy: .public): bounds \(rect(fieldBounds), privacy: .public) \
-                text \(rect(textRect), privacy: .public) \
-                edit \(rect(editingRect), privacy: .public) \
-                placeholder \(rect(placeholderRect), privacy: .public) \
-                editor \(subview(editorFrame, editorType), privacy: .public) \
-                frag \(subview(fragmentFrame, fragmentType), privacy: .public) \
-                font \(num(fontSize), privacy: .public)/\(num(lineHeight), privacy: .public) \
-                cat \(category, privacy: .public) \
-                valign \(verticalAlignment, privacy: .public) \
-                xf \(xform(fieldTransform), privacy: .public) \
-                sxf \(xform(superviewTransform), privacy: .public) \
-                win \(size(windowSize), privacy: .public) \
-                safe \(insets(windowSafeArea), privacy: .public) \
-                scale \(num(displayScale), privacy: .public) \
-                wxf \(xform(windowTransform), privacy: .public) \
-                wcs \(num(windowContentsScale), privacy: .public) \
-                fcs \(num(fieldContentsScale), privacy: .public)
-                """)
-        }
-    }
-
-    private func findTextSubviews() -> (editor: (view: UIView, type: String)?, fragment: (view: UIView, type: String)?) {
-        var editor: (view: UIView, type: String)?
-        var fragment: (view: UIView, type: String)?
-        var label: (view: UIView, type: String)?
-        var queue: [(view: UIView, depth: Int)] = []
-        queue.reserveCapacity(16)
-        let maxViews = 64
-        for child in subviews where !child.isHidden {
-            if queue.count >= maxViews { break }
-            queue.append((child, 1))
-        }
-        var index = 0
-        while index < queue.count, editor == nil || fragment == nil {
-            let (view, depth) = queue[index]
-            index += 1
-            // Not `String(describing:)`: it looks for protocols first, 1.2 ms of the main thread a search
-            // (docs/perf-log.md, "Speed pass, part two"), and the field takes the focus in every launch.
-            let name = NSStringFromClass(type(of: view))
-            if editor == nil, name.contains("FieldEditor") {
-                editor = (view, name)
-            }
-            if fragment == nil, name.contains("LayoutFragment") {
-                fragment = (view, name)
-            } else if fragment == nil, label == nil, name.contains("UITextFieldLabel") {
-                label = (view, name)
-            }
-            if depth < 3, queue.count < maxViews {
-                for child in view.subviews where !child.isHidden {
-                    if queue.count >= maxViews { break }
-                    queue.append((child, depth + 1))
-                }
-            }
-        }
-        return (editor, fragment ?? label)
     }
 
     override func tintColorDidChange() {

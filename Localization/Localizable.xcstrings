@@ -7549,16 +7549,6 @@
         }
       }
     },
-    "Just the *page*" : {
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Solo la *página*"
-          }
-        }
-      }
-    },
     "Know when %@ replies." : {
       "localizations" : {
         "es" : {
@@ -8321,12 +8311,12 @@
         }
       }
     },
-    "Messages from people you've accepted notify you. Requests arrive quietly." : {
+    "Messages from people you've accepted notify you, and so do new friend requests." : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Recibes avisos de los mensajes de las personas que aceptaste. Las solicitudes llegan sin sonido."
+            "value" : "Recibes avisos de los mensajes de las personas que aceptaste y de las nuevas solicitudes de amistad."
           }
         }
       }
@@ -11476,16 +11466,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Empuja la barra de direcciones hacia abajo para ocultar los controles"
-          }
-        }
-      }
-    },
-    "Push the address bar off the screen, or tap Hide Controls in More: the clock and every control go away. Tap the bottom edge to bring them back." : {
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Empuja la barra de direcciones fuera de la pantalla, o toca Ocultar controles en Más: se van la hora y todos los controles. Toca el borde inferior para que vuelvan."
           }
         }
       }
@@ -17783,7 +17763,7 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@ agregó al grupo a %2$@."
+            "value" : "%1$@ agregó al grupo %2$@."
           }
         }
       }
@@ -17834,7 +17814,7 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@ quitó del grupo a %2$@."
+            "value" : "%1$@ quitó del grupo %2$@."
           }
         }
       }

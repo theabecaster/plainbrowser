@@ -370,7 +370,7 @@ import Testing
         guard let sealed = try AES.GCM.seal(Data(json.utf8), using: key, authenticating: Data("plain.pushreq.v1".utf8)).combined else {
             throw CancellationError()
         }
-        var aps: [String: Any] = ["alert": ["body": "New friend request"], "category": "req", "thread-id": "requests", "interruption-level": "passive", "mutable-content": 1]
+        var aps: [String: Any] = ["alert": ["body": "New friend request"], "category": "req", "thread-id": "requests", "interruption-level": "active", "sound": "default", "mutable-content": 1]
         if let badge { aps["badge"] = badge }
         return [
             "aps": aps,

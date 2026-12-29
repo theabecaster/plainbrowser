@@ -199,6 +199,11 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     private(set) var isEditingAddress = true
     private var didFocusAtLaunch = false
     private var didWarmUp = false
+    /// The first frame is on the screen (`firstFrameDidCommit`). What nobody can see before it waits
+    /// for it (docs/decisions.md, "Launch: what the first frame doesn't need").
+    private(set) var isPastFirstFrame = false
+    /// The window became active before the first frame: its layout pass runs right after it.
+    var relaysOutAfterFirstFrame = false
     /// The search sheet's open and close: one progress value, driven frame by frame (`+SearchSheet`).
     let sheetUI = SearchSheetUIState()
     /// The later default-browser asks (`+DefaultAsk`).
@@ -1209,7 +1214,14 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
     @objc private func firstFrameDidCommit(_ link: CADisplayLink) {
         link.invalidate()
+        isPastFirstFrame = true
         startSession()
+        if relaysOutAfterFirstFrame {
+            relaysOutAfterFirstFrame = false
+            relayOutOnReturn()
+            checkFrameless()
+        }
+        sheet.keepSpareRows()
         // After the first frame: whether the field's microphone can run here.
         prepareDictation()
         // The options the first frame didn't show, before a finger can ask for them.
@@ -1309,8 +1321,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             textField.selectedTextRange = textField.textRange(from: end, to: end)
         }
         // The content is already in memory (`refreshFocusContent`); only the pasteboard is asked
-        // again, without reading it.
-        refreshCopiedLink()
+        // again, without reading it. The launch's own focus comes before the first frame, and asks
+        // right after it (`startSession`).
+        if isPastFirstFrame { refreshCopiedLink() }
         decideDefaultAskForOpening()
         queryChanged()
         // The rows are in place on the sheet's first frame.

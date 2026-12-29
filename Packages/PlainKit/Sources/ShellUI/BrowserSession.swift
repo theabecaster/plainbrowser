@@ -156,7 +156,7 @@ public final class BrowserSession {
         pool.warmUp()
         summaries.start()
         async let darkSites = stores.loadSiteChoices()
-        async let scripts: Void = readerScripts.prepare()
+        async let scripts: Void = prepareReaderCheck()
         async let cookieEngine: Void = cookieBanners.prepare()
         // Lookups take about 1 ms when the lists are compiled; a first launch compiles them in the
         // background for several seconds, and pages load meanwhile without them.
@@ -190,6 +190,13 @@ public final class BrowserSession {
             Signposts.signposter.endInterval(Signposts.contentBlockingFirstRules, wait)
         }
         return restored
+    }
+
+    /// The reader check, for the pages to come and for those that loaded while it was being read
+    /// (a link opened at launch): they would never report, and Reader would wait for them.
+    private func prepareReaderCheck() async {
+        await readerScripts.prepare()
+        for page in pool.liveWebViews { reader.checkLoadedPage(in: page) }
     }
 
     /// The scene disconnected: its window stays in the app's tabs for when it comes back.

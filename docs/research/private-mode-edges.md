@@ -155,7 +155,7 @@ shared with a tested row.
 | A2 | P, O | Tabs menu → New Private Tab | tap outside, swipe down, Escape | regular page | regular page | private start | `PrivateModeTests.testEveryCloseStaysPrivate` |
 | A3 | P, O | "+" long press → New Private Tab | grabber / Cancel | regular page | regular page | private start | `testEveryEntryStaysPrivate` |
 | A4 | P, O | More → New Private Tab | grabber / Cancel | regular page | regular page | private start | `testEveryEntryStaysPrivate` |
-| A5 | P, O, I | ⇧⌘N (hardware keyboard) | Escape | regular page | regular page | private start | `testEveryEntryStaysPrivate` (keyboard) |
+| A5 | P, O, I | ⇧⌘N (hardware keyboard) | Escape | regular page | regular page | private start | `testShiftCommandNStaysPrivate` |
 | A6 | P, O | Start screen → Private Tab | any | regular start (empty tab) | private start (no way back: empty tab) | same | `testStartScreenLeavesPrivate` (existing) |
 | A7 | P, O | Switcher → Private side → New Private Tab (empty private list) | any | any | private start (gallery "+" has no way back) | same | code (gallery path, `galleryNewTab`) |
 | A8 | P, O, I | Shortcuts / App Intent / Spotlight "New Private Tab" | any | regular page | regular page | private start | code (`perform(.newPrivateTab)` → `openNewTab`) |
@@ -204,7 +204,7 @@ shared with a tested row.
 | D2 | O ↔ I | New Private Tab, fold or unfold with the sheet up | private start | same | capture (fold job) |
 | D3 | I | New Private Tab, rotate with the sheet up | private start | same | capture |
 | D4 | all | Relaunch after private browsing (sheet up or not) | regular (private tabs are never kept) | same: a relaunch is never private, state rules §7 | `testRelaunchIsNeverPrivate` (existing) |
-| D5 | P, O | Private start, regular pages open, no private pages → Tabs (the regular list shows; Done hides: no card selected; since 2026-11-29 the empty private list shows, on Night: state rules §6, List shown first) → the empty space, Escape, or the Tabs side then Escape | regular start screen | **private start screen** (rule 4) | `PrivateModeTests.testSwitcherFromPrivateStartComesBackPrivate`, `testEveryWayIntoTheSwitcherStaysPrivate` |
+| D5 | P, O | Private start, regular pages open, no private pages → Tabs (the regular list shows; Done hides: no card selected; since 2026-11-29 the empty private list shows, on Night: state rules §6, List shown first) → the empty space, Escape, or the Tabs side then Escape | regular start screen | **private start screen** (rule 4) | `PrivateModeTests.testSwitcherFromPrivateStartComesBackPrivate`, `testEveryWayIntoTheSwitcherStaysPrivate`, `testShowAllTabsKeyStaysPrivate` |
 | D5b | P, O | Private start, private pages open → Tabs (the private list) → the empty space | regular start screen | private start screen | code (same way back) |
 | D6 | P, O | Same as D5, then a regular card | that regular page | same (explicit) | `testSwitcherFromPrivateStartComesBackPrivate` |
 | D7 | P, O | Same as D5, then the switcher's "+" | a new tab of the shown list's kind, field up | same (explicit) | code |

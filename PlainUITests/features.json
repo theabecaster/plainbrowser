@@ -70,6 +70,7 @@
       "classes": [
         "DidYouMeanCaptureTests",
         "AddressFocusTests",
+        "AddressFieldFoldTests",
         "TypeInPlaceTests",
         "SuggestionTests",
         "InlineCompletionTests",
@@ -353,6 +354,7 @@
       ],
       "classes": [
         "SwipeBackTests",
+        "SwipeBackFoldTests",
         "SwipeBackCaptureTests"
       ]
     },
@@ -820,6 +822,7 @@
         "CommentMentionsTests",
         "CommentMentionTapTests",
         "CommentNamesTests",
+        "SiteCommentsComposerTests",
         "SiteClaimTests"
       ]
     },
@@ -934,6 +937,7 @@
         "Plain/SystemActivityKit.swift",
         "Plain/CountdownActivities.swift",
         "Plain/CountdownActivityProbe.swift",
+        "PlainTests/CardLaunchTests.swift",
         "Packages/PlainKit/Tests/MessagesTests/CountdownEffectsCoreTests.swift",
         "Packages/PlainKit/Tests/MessagesTests/CountdownActivityMappingTests.swift",
         "Packages/PlainKit/Tests/MessagesTests/CountdownEffectFakes.swift",

@@ -646,7 +646,7 @@ final class ChatMessageCell: UICollectionViewCell {
         }
         let leftWaiting = self.layout?.footerWaits == true && !layout.footerWaits && self.layout?.id == layout.id && window != nil
         self.layout = layout
-        let width = bounds.width
+        let width = columnWidth
         let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
         func placed(_ rect: CGRect) -> CGRect { self.placed(rect) }
         body.frame = CGRect(x: 0, y: 0, width: width, height: layout.height)
@@ -1069,8 +1069,14 @@ final class ChatMessageCell: UICollectionViewCell {
     /// Plain Team's card controls in this cell, in reading order (none without a card).
     var teamControls: [UIView] { teamCardViewIfLoaded?.controls ?? [] }
 
+    /// The width the row is drawn in: the one it was measured for. The cell's own may still be the
+    /// last column's (rows that move are filled in before the layout pass that sizes the cells).
+    private var columnWidth: CGFloat {
+        if let width = layout?.width, width > 0 { width } else { bounds.width }
+    }
+
     private func placed(_ rect: CGRect) -> CGRect {
-        let width = bounds.width
+        let width = columnWidth
         return effectiveUserInterfaceLayoutDirection == .rightToLeft
             ? CGRect(x: width - rect.maxX, y: rect.minY, width: rect.width, height: rect.height) : rect
     }
@@ -1623,7 +1629,7 @@ final class ChatMessageCell: UICollectionViewCell {
     var focusFrame: CGRect? {
         guard let focus = layout?.focus ?? layout?.text else { return nil }
         let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
-        let placed = rtl ? CGRect(x: bounds.width - focus.maxX, y: focus.minY, width: focus.width, height: focus.height) : focus
+        let placed = rtl ? CGRect(x: columnWidth - focus.maxX, y: focus.minY, width: focus.width, height: focus.height) : focus
         return body.convert(placed, to: self)
     }
 

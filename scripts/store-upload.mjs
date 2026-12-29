@@ -81,16 +81,21 @@ async function uploadDuo(list) {
   const group = 'IPHONE_DUO_PROFILE';
   // Placements can't be listed by themselves: read them through the library's images. The
   // library also mirrors the classic sets' screenshots (other groups), which stay.
-  const library = await api('GET', `/v1/appAssetLibraries/${appId}/images?include=placements&limit=200`);
-  const placed = (library.included || []).filter(p => p.type === 'appAssetLibraryPlacements'
-    && p.attributes.placementGroup === group && p.attributes.placementType === 'APP_SCREENSHOT');
+  const library = await api('GET', `/v1/appAssetLibraries/${appId}/images?include=placements&limit=200&limit[placements]=50`);
+  // Only this version's: a released version's page shows its own placements of the same images.
+  const placed = [];
+  for (const p of (library.included || []).filter(p => p.type === 'appAssetLibraryPlacements'
+    && p.attributes.placementGroup === group && p.attributes.placementType === 'APP_SCREENSHOT')) {
+    const full = await api('GET', `/v1/appAssetLibraryPlacements/${p.id}?include=appStoreVersionLocalization`);
+    if (full.data.relationships?.appStoreVersionLocalization?.data?.id === loc.id) placed.push(p);
+  }
   if (dryRun) { console.log(`${group}: would upload ${list.length} (now ${placed.length})`); return; }
   for (const p of placed) await api('DELETE', `/v1/appAssetLibraryPlacements/${p.id}`);
-  // Their images go to the library's archive (reference names must stay unique).
+  // Images nothing else uses go to the library's archive (reference names must stay unique).
   const ids0 = new Set(placed.map(p => p.id));
   for (const image of library.data || []) {
-    const mine = (image.relationships?.placements?.data || []).some(p => ids0.has(p.id));
-    if (mine) await api('PATCH', `/v1/appAssetLibraryImages/${image.id}`, { data: { type: 'appAssetLibraryImages', id: image.id, attributes: { archived: true } } }).catch(() => {});
+    const uses = (image.relationships?.placements?.data || []).map(p => p.id);
+    if (uses.length && uses.every(id => ids0.has(id))) await api('PATCH', `/v1/appAssetLibraryImages/${image.id}`, { data: { type: 'appAssetLibraryImages', id: image.id, attributes: { archived: true } } }).catch(() => {});
   }
   const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
   const ids = [];

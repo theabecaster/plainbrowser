@@ -33,6 +33,9 @@ struct SiteCommentsComposer: View {
         .padding(.vertical, Spacing.s)
         .frame(maxWidth: CGFloat(FixedChoices.commentReadingWidth))
         .frame(maxWidth: .infinity)
+        // The paper takes no touches, and the thread scrolls on behind it: without this ground a
+        // tap that no control here takes (a grey Post, a gap) reached the comment behind it.
+        .background { SiteCommentsComposerGround().ignoresSafeArea(edges: [.bottom, .horizontal]) }
         .background { PaperBackground().ignoresSafeArea(edges: [.bottom, .horizontal]) }
         .overlay(alignment: .top) { Rectangle().fill(Style.hairline).frame(height: 0.5) }
         .onChange(of: sheetHeight, initial: true) { model.field.room = sheetHeight }
@@ -317,6 +320,32 @@ struct SiteCommentsComposer: View {
             .multilineTextAlignment(.center)
             .frame(maxWidth: .infinity, minHeight: Self.fieldHeight)
             .accessibilityIdentifier("siteComments.notice")
+    }
+}
+
+/// The composer's own touches, under its controls: the thread's scroll view takes them itself, so
+/// a drag still scrolls the thread and pulls the keyboard down, and no comment behind the composer
+/// is touched. With no thread to scroll they end here.
+private struct SiteCommentsComposerGround: UIViewRepresentable {
+    func makeUIView(context: Context) -> UIView { Ground() }
+    func updateUIView(_ view: UIView, context: Context) {}
+
+    private final class Ground: UIView {
+        override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+            guard super.hitTest(point, with: event) != nil else { return nil }
+            // No further up than the sheet: the page behind it scrolls too.
+            let sheet = sequence(first: self as UIResponder, next: \.next).first { $0 is UIViewController } as? UIViewController
+            return sheet?.viewIfLoaded.flatMap { thread(in: $0, at: point) } ?? self
+        }
+
+        /// The first scroll view under `point`; the field, a scroll view too, is not one.
+        private func thread(in view: UIView, at point: CGPoint) -> UIScrollView? {
+            for child in view.subviews where !child.isHidden && !(child is UITextView) {
+                if let scroll = child as? UIScrollView, scroll.bounds.contains(convert(point, to: scroll)) { return scroll }
+                if let found = thread(in: child, at: point) { return found }
+            }
+            return nil
+        }
     }
 }
 #endif

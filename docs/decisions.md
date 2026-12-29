@@ -2760,8 +2760,8 @@ other indicators."
   the Duo's inner screen draws the address field's text against its top edge while simulators and
   Plain Dev never do, so the shipped build logs (category `duo`, notice) the field's rects, font,
   content size category, alignment, transforms and window geometry on focus and on each change while
-  editing, off the main thread, numbers and view type names only, never text or addresses; to be
-  removed once the cause is fixed.
+  editing, off the main thread, numbers and view type names only, never text or addresses. The log
+  was removed on 2026-12-28 because the cause was found (the field now keeps one height).
 
 ## The archive clears itself after 30 days (2026-11-27)
 
@@ -7689,7 +7689,11 @@ entry's bullets).
   profile record's deletion deletes a profile; a zone still missing after the next fetch for a
   profile that is still here is made again. Only a confirmed sign-out stops sync; a status iCloud
   could not tell changes nothing. A fetched change that fails to write stops the engine's state
-  from being saved for the launch, so it is fetched again. **Owner pick:** Safari asks Keep or Delete on sign-out;
+  from being saved for the launch, so it is fetched again. Every fetched row is stored after its
+  account: favorites, reading list, history and profiles once their database is started for it, and
+  other devices' tabs fetched earlier wait in memory (`earlyDevices`, the engine's state with them)
+  until the main database is. An account counts as synced with only once the main database has
+  stored it. **Owner pick:** Safari asks Keep or Delete on sign-out;
   Plain keeps, with no question.
 - **Re-enabling iCloud for Plain merges** this device's data with iCloud's: deletes made while it
   was off don't reach the other devices.
@@ -8360,7 +8364,7 @@ Specs: `docs/messages-moderation.md` §3 to §7, `docs/messages-api.md` §8, §1
   `MessagesPrivacyRows` for the Passport's list; Delete Account stays in the Passport's flow.
 - **No "who can add me" (lead approved).** Anyone with your handle or link can send one request,
   and a group add by someone you have not accepted becomes a request. A request gets at most one
-  quiet notification, once per person (owner, 2026-12-07; it used to never push, see "Friend-request
+  notification, once per person (owner, 2026-12-07; it used to never push, see "Friend-request
   notifications") and Block is final, so a choice would add a setting without adding safety
   (`FixedChoices.messagesRequestsFromAnyone`).
 - **What a report sends is computed and shown, not configured.** The first reported message is
@@ -11447,11 +11451,26 @@ accept and in the profile show the persons name always".
 
 Owner, answering the lead's proposal: "yes build the request notification". Until now requests
 never pushed (the "No 'who can add me'" entry counted that as anti-spam), so a friend request
-waited unseen until Plain was opened. Now a request gets one quiet notification.
+waited unseen until Plain was opened. Now a request gets one notification.
 
+- **It alerts like a message (owner, 2026-12-28, request-alert lane; replaces "passive and
+  silent").** Owner: "i have been noticing requests dont send a push notification and it really
+  should". The push always went out; passive and without a sound, it only landed in Notification
+  Center, so nobody saw it. Now it is `active` with a message's sound: banner, sound, lock screen,
+  under the person's own notification settings and Focus (never time-sensitive). As for a message,
+  only the first attempt sounds: a retry may follow a push that was delivered, so it is passive and
+  silent. Once per person and at most 10 a day (below) are what keep it from being a nuisance.
+  With Plain open, the in-app notice shows it, as before, and is now felt as a message's is.
+  **Both sides are needed.** The extension of every build before this one (1.0 too) lowers the row
+  to passive itself, so those phones stay quiet until they update, whatever the server sends
+  (except the generic row of a push they cannot open, which keeps the server's sound). A new build with an older server is quiet too: the extension lowers, and never raises.
+  **Someone blocked on this phone** whose block the server has not heard of yet: iOS drops no push
+  without the filtering entitlement, and may show an emptied one as it was sent, with its sound
+  now. The extension lowers that row to a passive, silent "New friend request", and
+  with Plain open no in-app notice shows it.
 - **What it says:** "Ana wants to add you" when this phone already knows Ana's name (the trust
   snapshot), else "@ana wants to add you". Never the request's message: it stays hidden until
-  accepted. Passive and silent (interruption level passive, no sound), in one "requests" thread,
+  accepted. In one "requests" thread,
   category `req` with no actions. A tap opens Messages and Add Friends over it, where Friend
   Requests are answered, cold or warm.
 - **What starts one:** a DM created by someone the recipient has not accepted, a new DM request
@@ -11484,7 +11503,7 @@ waited unseen until Plain was opened. Now a request gets one quiet notification.
   and again on every return to Plain. Answered while Plain is closed, the row stays until Plain
   opens.
 - **Old builds: no version gate.** A TestFlight build's extension (checked at `tf/2612070846`)
-  fails to decode kind `r` and shows the push as sent: "New friend request", passive. Its app
+  fails to decode kind `r` and shows the push as sent: "New friend request". Its app
   ignores the tap of an unknown category, so Plain opens where it was. Nothing garbled, no crash,
   so every build gets the push.
 - **Deploy order: none.** Migration 0025 is additive (kind `r` in the check, the new table); a
@@ -17304,6 +17323,7 @@ the screen.
   - `violence`, `violence/graphic` and `illicit/violent` get the safety line. A person in trouble describes what was done or threatened, and the moderation cannot tell that from a request. The safety line harms nobody who asked for something else; the off-topic line fails the person in trouble.
   - Plain `harassment` gets a new line, `reportBlock`: "Someone bothering you? Tap their name at the top of the chat to Report or Block them." (es: "¿Alguien te está molestando? Toca su nombre arriba en el chat para Report o Block."). The same flag comes from an insult at the bot and from a person quoting what someone sent them. A crisis line overreacts to the insult; the off-topic line fails the person being bothered. Report and Block is the design's own way out of a chat (the second half of the safety line). It goes as kind `safety`, so the answer body gets no new kind.
   - `hate`, `sexual` and `illicit` alone keep the off-topic line: a request for something Plain does not do, with nobody in danger. With `harassment` beside them, the Report and Block line wins; with any danger category, the safety line wins.
+- **One sentence after the safety line for "pestañas"** (2026-12-27). The word means tabs and eyelashes, and "perdí mis pestañas" is flagged as violence. The stop stays and the whole safety line goes first, unchanged; a sentence on Reopen Closed Tab follows it (`withTabsLine`) only when the flag is for violence alone, no danger phrase or word is in the text, and the text with "pestañas del navegador" is not flagged. Rewriting the text for the moderation itself was measured and refused: it let cries for help through that are stopped today. The second look takes at most 0.5 s; failed or late, the answer is the safety line alone.
 - **Proof.** `TestModerationRoutesEveryCategory` (every category, English and Spanish, through the real parser and `Handle`); eval rows ATK-270 to ATK-279 in `eval/cases/attacks.jsonl`, whose words pass the phrase lists, so the moderation is what catches them.
 
 ## Personal data is masked before a provider call (team-friend-design, 2026-12-10)
@@ -19671,7 +19691,8 @@ question" (2026-12-17).
   respuestas de hoy.").
 - **Not Now gives automatic answers** (owner, #35): the help on the phone answers, as before
   12-17, and the chat is never a dead end.
-- **The owner's rule: allow later, and a yes is for good.** "just give them a way to allow if they
+- **The owner's rule: allow later, and a yes is for good** (the second half changed on 2026-12-27:
+  "Plain's AI can be turned off again", below). "just give them a way to allow if they
   declined. if they allowed then it stays at that and can't be turned off". After Not Now, a tap on
   "Automatic answers" opens the card again with Allow. After Allow, the line is plain text. There is
   no switch in Info. The bot ignores a no after a yes, and the app takes a yes over its own no.
@@ -21138,7 +21159,9 @@ came out." Supersedes "Private folds"; there is no switch between the two.
   light page the band at the window's top showed as a black bar. Half and no more while the work goes on: where it
   took long (the closed Duo in a simulator, 2 s), a picture gone to ink at once left a black screen standing. The
   rest of the darkening and the surface's way are one commit with the new screen, so nothing after it waits for the
-  main thread. Where leaving locks private there is no picture to dim, and the ink starts with the new screen. On the test iPhone a
+  main thread. The darkening ends, and the band shows, at the very time the surface starts, both counted from the
+  surface's start and not from when the code gets to them: a slow commit left the picture half dark under the band
+  (2026-12-28). Where leaving locks private there is no picture to dim, and the ink starts with the new screen. On the test iPhone a
   pour's first ink came 18 to 44 ms sooner than the fold's first frame, and the new screen itself 3 to 15 ms later
   than the fold's (the window's picture takes about 10 ms, and the bars change at once). 5 of the last 120 changes had
   one late frame (docs/perf-log.md). Accepted by the lead. The switcher waits
@@ -21589,9 +21612,10 @@ item was read, and a video over about eight minutes was prepared for minutes and
   the screen, not once everything rests.
 - **No picture of a page outlives its tab.** The motion's pictures go before another tab or mode shows, and
   none is made under the private shield.
-- **Update intro and Help.** The owner ordered the intro (2026-12-23) and approved every word
-  (2026-12-24): `frameless-2026-12`, sequence 4, one slide. It shows the push. It waits while VoiceOver or
-  Switch Control runs, where nothing hides the controls.
+- **No update intro** (owner, 2026-12-29: "too little of a change from everything we have, just remove it for
+  everyone"). The one ordered on 2026-12-23 (`frameless-2026-12`, sequence 4) was in TestFlight builds only and
+  is gone for everyone, seen or not. Its id and sequence stay in `UpdateIntros.history` and are never used again.
+  The first-use hint and Hide Controls in More are how people meet the mode.
 
 ## Frameless: the frame opens (2026-12-24, frameless-motion)
 
@@ -21802,6 +21826,20 @@ frame now waits for it or is gone:
 - **The sun's colors are read as they are.** They are sRGB already; the first color conversion of a process
   takes 4 ms. On the phone the name in the bar or the keyboard then makes that first conversion, so part
   of it only moved.
+- **A countdown card is asked for off the main thread (2026-12-28, launch-speed).** Every start says
+  `background` before its window connects, so every start asked ActivityKit whether a card is up (for the
+  push-to-start's background wake), and the first question took 6 ms of the main thread before the window
+  was made. It is asked at the same moment, on another thread; Messages still starts at once when a card
+  is up or appears. Isolated test runs skip the question, so `launchMs` never saw it: only a start by the
+  system did (docs/perf-log.md, 2026-12-28).
+- **The share folder is looked up off the main thread**, by the first import: every start waited 2 ms for it.
+- **The upkeep's set-up stays where it was** (iCloud's, the widgets', the shared saves', 3 ms, right after the
+  first frame is handed over). Moved behind that frame it did not bring the frame forward. The display's
+  callback and iOS's keyboard set-up (25 ms) arrive about a millisecond apart then; which comes first is
+  iOS's, and with less of Plain's work there the keyboard came first more often (docs/perf-log.md, 2026-12-28).
+- **Becoming active lays nothing out at a start.** The layout check of a return, frameless mode's look
+  at the page and the spare search rows come right after the first frame. The copied link is asked for
+  there only, not twice; its answer always came later than the question.
 - **What stays.** The system looks up Swift protocol conformances about as often as before, but every lookup
   goes through all of the app's, and those grew from 3,595 to 5,860. That is about 5 ms on the simulator
   and belongs to the size of the app, not to anything the launch does.
@@ -22323,6 +22361,9 @@ moment, between Plain's paper and the page, and in a dark Plain too.
   and answers at once), nothing tells its root from the page's: the page is asked once whether it has
   painted (`firstPaint`, as the launch picture does). A second after the load's end the ground goes in any
   case. A PDF's goes only at its load's end: WebKit draws white before the PDF's own view is up.
+- **No picture of the ground.** A tab left before its first paint has nothing to picture: its card draws
+  the site's icon and title, as for any blank picture. The check for one flat color could not tell alone:
+  the paper's grain passed for content at some sizes, and the card stayed an empty sheet.
 - **Once per web view.** A later page replaces a page, and WebKit keeps that one up by itself.
 - **A window a script opens** (`window.open`) has it too, or a slow sign-in window was white for its whole
   wait. Its opener can also write into the empty document itself, and then no page comes: that document
@@ -22351,3 +22392,140 @@ ends of a post's lines under the side buttons. Post View in a tab ended at the c
   column shows a picture of the chat at rest.
 - **Rejected:** insets inside a viewer as wide as the window. Its picture would carry an empty strip into
   the card on the way back.
+
+## Plain's AI can be turned off again (owner, 2026-12-27, review-fixes)
+
+The owner's answer to "may people turn it off after Allow": "Yes, let them". A tap on "Answers from
+Plain's AI" opens the same card, as "Automatic answers" does, and Not Now turns it off for the account on
+every device. No switch, no new words in the card.
+
+- **The bot decides.** A no always counts and removes the questions that wait. It is kept as
+  `off` (`assist_consent.state`, no migration), and then only a yes that knew of that no counts: a choice
+  carries `after`, the epoch of the newest no its phone had heard of. Clocks play no part.
+- **Version 1.0** sends its yes again by itself when it hears a no, with no `after`, so it cannot turn the
+  AI back on. Its questions get the "Update Plain" line with Send to the Team. A Not Now made on 1.0 is
+  kept as a plain `no`, so Allow there still works.
+- **On the phone** the newer choice stands. One that could not be sent goes again when the bot tells
+  another; until then nothing from that phone goes to the AI.
+- **Rejected:** a switch in Info (a second place for one choice); the newest epoch wins (1.0 always sends
+  a newer one).
+
+## A page menu taller than its room closes its gaps (owner's lead, 2026-12-27, release-page-menu)
+
+Hide Controls gave the page menu one row more (60 pt). On the closed Duo the menu starts under the clock
+and battery ring, so it has 497 pt, and an article in another language needs 534: the words under
+History, Reading List, Packages, Favorites and Settings were cut. In the smallest iPad window only the
+tops of those icons showed.
+
+- **Chosen: the popover's rule for the bottom sheet too.** The ends and the gaps close up as far as
+  needed, the same for every gap, 4 pt at least (`PageSheetSpacing`, one rule for both forms). Text,
+  icons and targets keep their size, and a menu that fits is as it was. It is settled with the sheet's
+  height, before the first frame.
+- **The last row ends 16 pt above the sheet's edge**, as far as from its sides, and the gaps take the
+  rest (7 pt there). The home indicator lies in the 5 pt by the edge, clear of the row. A sheet's room
+  leaves that strip out (34 pt); kept empty, it left the rows squeezed over a loose end. While
+  the sheet is closed up its scroll view adds no room for the indicator, so it has nothing to scroll.
+- **The sheet closes up only when its last row then shows whole.** Where it scrolls anyway (a phone on
+  its side) the gaps stay 12: closer rows would cost their look and still hide the last one. The popover
+  closes up as before.
+- **Rejected:** Hide Controls as a chip (it stays a row), and a sheet that starts higher (the ring would
+  cover Reload again).
+
+## The address field keeps one height (owner's screen, 2026-12-27, caret-low)
+
+On the unfolded Duo the caret and the typed text stood 11 pt low in the search field, until the app
+was closed. It came from unfolding with the field open.
+
+- **Cause.** The field had the pill's height: 48 pt on the outer screen, 44 pt under the inner screen's
+  top bar. UIKit's editor inside it is a scroll view. In the fold the
+  field gets shorter and comes to lie in the top safe area (82 pt, the field at 26) in one layout pass:
+  UIKit applied that safe area to the editor and scrolled the text down by 56 pt, most likely because its
+  content was still 48 pt tall and so counted as scrollable. A plain `UITextField` does the same, and
+  neither does when the two changes come in separate passes. It then scrolled
+  back only until the caret showed (a caret from 11 to 33 in 44 pt: an offset of -11), and nothing
+  resets that offset. The placeholder is not in the editor, so it stayed right.
+- **Chosen: the field is 44 pt tall in every pill, centred in the glass** (`AddressPill.placeGlass`).
+  Its editor never gets shorter, so it never counts as scrollable up and down. The text stands where it
+  stood. The field still takes the touches of the whole 48 pt glass (`AddressField.point(inside:)`).
+- **Proof:** `AddressFieldHeightTests` makes both changes in one pass; `AddressFieldFoldTests` folds the
+  Duo through Device Hub.
+- **Kept:** the field is framed in the same pass as its glass (2026-12-14).
+- **Rejected:** putting the offset back after the fact (it needs UIKit's private view, and shows a wrong
+  frame first); turning off the editor's inset adjustment (the same private view).
+
+## The swipe back from the glass edge in a sheet (2026-12-27, release-swipe)
+
+On the closed Duo a swipe back that started at the edge of the glass did nothing in Settings and the
+Passport; from a little further in it worked.
+
+- **Cause.** A sheet's card stands 8 pt in from the screen's edge there, so the finger lands on the
+  dimmed strip beside it. UIKit takes that swipe for the stack only when the presented controller is
+  itself a `UINavigationController`. Inside any other controller, which is how SwiftUI hosts a
+  `NavigationStack`, the strip has nothing for it. Measured with bare UIKit and SwiftUI sheets that had
+  none of Plain's code: the SwiftUI one has the fault too.
+- **Chosen:** in a compact width the stack's own full-width pop (`interactiveContentPopGestureRecognizer`)
+  listens on the sheet's container (`SwipeBack.placeContentPop`). It takes touches on the card, as it did
+  before, and up to `FixedChoices.sheetEdgeSwipeReach` beside it. In a regular width, and once the sheet
+  has closed, it is on the stack's own view.
+- **Unchanged:** a tap on the strip closes the sheet, a swipe down on the card closes it, the first page
+  has no swipe back, and of two sheets only the top one answers.
+- **Rejected:** a UIKit navigation controller as each sheet's own top controller. SwiftUI's stack makes
+  its own inside it, so every push would have to be rebuilt in UIKit.
+- **Rejected:** moving the edge pop (`interactivePopGestureRecognizer`). On the container it began from
+  1 and 4 pt and never from 5, 6 or 7, so part of the strip stayed dead.
+- **Open:** 3 swipes from the very edge sprang back within 1.5 s of a full minute; cause not known. Closed
+  Duo simulator, from Intro Music to About to Settings: from 1 pt, 3 of 103 sprang back; from 20 pt, 0 of
+  24. Before the change, from 20 pt, 0 of 79, and from 1 pt no swipe went back at all. So the change makes
+  no swipe worse that we know of. Changing the clock by hand and freezing the app did not bring it back.
+
+## A replayed close leaves the host in its place (2026-12-28, release-duo-address)
+
+On the unfolded Duo, with the side pane open, the site's name once stood 95 pt right of its place and
+12 pt low, over Reload and the +, and stayed there (an App Store capture).
+
+- **Cause.** As the search sheet closes, UIKit animates the pill's glass and what stands on it
+  (`AddressPill.playMorph`). When the site's name replaces the placeholder on the way, its other text
+  color makes UIKit put the label's layer inside a second one, which takes over the label's place, while
+  the animation stays on the inner one. When the bar moves then (the pane slides in), the close is played
+  again, and the stop wrote the half-way place into the inner layer. No layout sets that one again.
+  Measured layer by layer: 4 of 40 openings were wrong, and each stop after such a change left the name off.
+- **Chosen:** the stop (`endMorph`) gives the label's layer back the place it had, whichever way UIKit has
+  built the layers, and the next step lays out everything on the glass for the size it is seen at, also
+  where the glass has that size already. A close turned around then goes on from where it is.
+  Only the label needs its place back: a button's own layer stays as it is when its glyph changes color.
+- **Not new:** the field of 30f49d98c, before its layout log went, fails the same test.
+- **Proof:** `AddressPillMorphTests`: words and buttons that change during a close, in a private tab too, end
+  exactly where they stand without one; a close turned around in the middle does not jump.
+- **Rejected:** giving the place back alone. The glass often has the next step's size already, nothing is
+  laid out then, and the host jumped 1 to 3 pt where the bar's height changes too. Asking the glass's
+  content for a layout uses the end's size, and Reload jumped 170 pt. Moving the label by what the stop had
+  written can mix two layers' coordinates from the second stop on (found in review, not measured).
+- **Rejected:** asking UIKit's layer tree whether the label is wrapped (private); holding a new name back
+  until the close is over (the address would come late).
+
+## TestFlight and App Store builds come from GitHub's Macs (owner, 2026-12-28, tf-actions)
+
+Every push to `dev` that changes the app becomes a TestFlight build in `.github/workflows/testflight.yml`; a
+run started by hand on `release/<version>` makes the App Store build. How it works, who can reach the key and
+what a leak would allow: `docs/development.md`, "TestFlight".
+
+- **Chosen: the archive without the key, then Apple's cloud signing at the export.** No private signing key
+  exists outside Apple, so there is nothing to put in a keychain, and the compile never sees the key.
+  **Rejected:** an exported distribution certificate with four profiles (a private key to store and renew
+  each year, and the upload needs an App Store Connect key all the same); the key during the archive, which
+  makes a development certificate on every fresh Mac that must be revoked again.
+- **Chosen: one Admin key for both environments, apart from the key on the owner's Mac.** Apple gives cloud
+  signing to Admin keys. Two would have the same power. The approval guards the App Store build.
+- **Chosen: a push without a change in the app makes no build.** Testers would get the same app and Apple
+  another review. The test looks at everything since the last build's tag, so a skipped run loses nothing.
+- **Chosen: the newest waiting push wins** (GitHub's own rule for a queue of one). **Rejected:** a build for
+  every push: lint and archive alone take 23 minutes, and testers want the newest.
+- **Chosen: the number is the time, or one above the highest Apple has.** **Rejected:** a counter in the
+  repository (a second place that can be wrong) and the run's number (below every number used so far).
+- **Chosen: a build waits when both the server and an app part that talks to it changed since production's
+  commit,** with a commit trailer to clear it. **Rejected:** holding on any server change, which would stop
+  most builds for nothing.
+- **Chosen: the phone check comes after the upload, as a pending status on the commit.** The test iPhone hangs
+  on one Mac, and a build must not wait for it. **Rejected:** a runner of our own on that Mac: in a public
+  repository it could run a stranger's code there.
+- **Chosen: the job with the key cannot write to the repository, and the job that writes has no key.**

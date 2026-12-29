@@ -75,10 +75,10 @@ struct BarMotionCheckTests {
     /// A frame at `ticks` ticks with full glass rects (for one-step reveal checks, where the
     /// glass's y position and morphing state matter).
     private static func revealFrame(_ ticks: Double, _ progress: Double, drawn: CGRect, model: CGRect,
-                                    morphing: Bool = false, sets: [CGRect]? = nil) -> BarMotionCheck.Sample {
+                                    morphing: Bool = false, animations: Int = 0, sets: [CGRect]? = nil) -> BarMotionCheck.Sample {
         BarMotionCheck.Sample(time: ticks * tick, offset: 0, tracking: false, progress: progress,
                               drawn: drawn, model: model,
-                              barTop: 0, barAlpha: 1, animations: 0, inset: 0, keys: "",
+                              barTop: 0, barAlpha: 1, animations: animations, inset: 0, keys: "",
                               host: .zero, hostAlpha: 0, wideHost: .zero, wideHostAlpha: 0,
                               hostText: "", wideHostText: "", morphing: morphing, sets: sets ?? [model])
     }
@@ -441,5 +441,50 @@ struct BarMotionCheckTests {
             resting: resting, screen: screen, tick: Self.tick)
         #expect(onTime.failures.isEmpty, "\(onTime.failures)")
         #expect(onTime.retry == nil)
+    }
+
+    /// The field's opening as the render server plays it: the frame after the reveal draws the
+    /// glass on its way to the field, a place never set (the iPhone 17's frames of 2026-12-27,
+    /// three runs). The same frame off that way, or with nothing playing, still fails.
+    @Test(arguments: [CGRect(x: 23.5, y: 319.8, width: 344.9, height: 48), CGRect(x: 42.67, y: 554.98, width: 289.96, height: 48),
+                      CGRect(x: 43.4, y: 563.8, width: 287.8, height: 48)])
+    func aGlassOnItsWayToTheFieldPasses(_ drawn: CGRect) {
+        let screen = CGRect(x: 0, y: 0, width: 402, height: 874)
+        let resting = CGRect(x: 62, y: 792, width: 234, height: 48), field = CGRect(x: 12, y: 179, width: 378, height: 48)
+        let hidden = CGRect(x: 59.25, y: 886, width: 283.5, height: 36)
+        func failures(_ drawn: CGRect, animations: Int = 10) -> [String] {
+            BarMotionCheck.judgeReveal(
+                before: Self.revealFrame(0, 2, drawn: hidden, model: hidden),
+                reveal: Self.revealFrame(1, 0, drawn: hidden, model: resting, morphing: true),
+                next: Self.revealFrame(20, 0, drawn: drawn, model: field, morphing: true, animations: animations, sets: []),
+                resting: resting, screen: screen, tick: Self.tick).failures
+        }
+        #expect(failures(drawn).isEmpty, "\(failures(drawn))")
+        #expect(failures(drawn, animations: 0).count == 1)
+        #expect(failures(drawn.offsetBy(dx: 3, dy: 0)).count == 1)
+        #expect(failures(drawn.insetBy(dx: 0, dy: -3)).count == 1)
+        #expect(failures(hidden).count == 1)
+    }
+
+    /// The main thread held through the reveal (0.68 s, a busy Mac, 2026-12-27): the first frame
+    /// seen is already on its way to the field. The try is made again, and nothing failed. On time,
+    /// off that way or with nothing playing, the same frame fails.
+    @Test func aRevealSeenOnlyOnItsWayIsTriedAgain() {
+        let resting = CGRect(x: 62, y: 792, width: 234, height: 48), field = CGRect(x: 12, y: 179, width: 378, height: 48)
+        let hidden = CGRect(x: 59.25, y: 886, width: 283.5, height: 36)
+        let seen = CGRect(x: 15.6, y: 223.16, width: 367.68, height: 48)
+        func verdict(_ drawn: CGRect, ticks: Double = 41, animations: Int = 10) -> BarMotionCheck.RevealVerdict {
+            BarMotionCheck.judgeReveal(
+                before: Self.revealFrame(0, 2, drawn: hidden, model: hidden),
+                reveal: Self.revealFrame(ticks, 0, drawn: drawn, model: field, morphing: true, animations: animations, sets: [resting, field]),
+                next: Self.revealFrame(ticks + 5, 0, drawn: CGRect(x: 13.64, y: 199.06, width: 373.46, height: 48), model: field,
+                                       morphing: true, animations: 10, sets: []),
+                resting: resting, screen: CGRect(x: 0, y: 0, width: 402, height: 874), tick: Self.tick)
+        }
+        #expect(verdict(seen).failures.isEmpty, "\(verdict(seen).failures)")
+        #expect(verdict(seen).retry != nil)
+        #expect(!verdict(seen, ticks: 1).failures.isEmpty)
+        #expect(!verdict(seen, animations: 0).failures.isEmpty)
+        #expect(!verdict(seen.offsetBy(dx: 3, dy: 0)).failures.isEmpty)
     }
 }

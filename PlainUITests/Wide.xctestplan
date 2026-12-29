@@ -54,7 +54,7 @@
         "TopBarPopoverTests",
         "CommentMentionTapTests/test40_aWideWindowOpensThePageAsATabOfItsOwn()",
         "CommentMentionTapTests/test40_twoWindowsOpenInTheFrontWindow()",
-        "PassportDeleteAccountTests/testTheCodesKeysLeaveTheAlertFree()",
+        "PassportDeleteAccountTests",
         "PassportDialogAnchorTests",
         "SignedOutPassportTests/testTheCodesKeysLeaveTheFormFree()",
         "DarkPagesUITests/testInnerScreenSuggestionShowsOnceUnderTheTopBarAndStrip()",

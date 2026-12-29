@@ -108,3 +108,37 @@ func TestTheNewerLineAloneIsAFixedLine(t *testing.T) {
 		t.Errorf("the model's words beside the line: %+v", got)
 	}
 }
+
+// REL-006-es (first tries of runs 20261229-091917 and -100834): a reply of
+// kind unknown that names the version bringing what was asked for, in words
+// the note does not use, says to update too. A plain "not sure", and a feature
+// in no version yet, stay as they are.
+func TestAnUnsureReplyThatNamesTheAskedVersionSaysToUpdate(t *testing.T) {
+	base := devHelp(t)
+	h, ok := FixtureHelp(base, 2600000200)
+	if !ok {
+		t.Fatal("no 0.9 fixture")
+	}
+	check := func(lang, question, text string) Checked {
+		rel := SelectReleasesAskedAll(h.Releases, 2600000200, nil, askedArticles(base, question), true)
+		return Check(Reply{Kind: KindUnknown, Text: text}, Request{Lang: lang, Releases: rel}, h)
+	}
+	for _, c := range []struct{ lang, question, text string }{
+		{"es", "puedo cambiar el ícono de plain", "No está en tu versión de Plain; cambiar el ícono llega en Plain 1.0. ¿Quieres que se lo comparta al equipo?"},
+		{"es", "puedo cambiar el ícono de plain", "No está en tu versión de Plain; esa opción llega en Plain 1.0. Si quieres, puedo compartirlo con el equipo."},
+		{"en", "can i change plain's app icon", "It isn't in your version; that came in Plain 1.0. Want me to share it with the team?"},
+	} {
+		if got := check(c.lang, c.question, c.text); !got.Send || got.Text != h.Line("newer", c.lang)+" "+c.text || !got.Model {
+			t.Errorf("%q: want the newer line first: %+v", c.text, got)
+		}
+	}
+	for _, c := range []struct{ lang, question, text string }{
+		{"es", "puedo cambiar el ícono de plain", "No lo sé con seguridad. ¿Quieres que se lo comparta al equipo?"},
+		{"en", "is summarize in my version?", "No, Summarize isn’t in Plain 0.9."},
+		{"en", "where do i change the search engine", "Not sure about that one in Plain 1.0. Want me to share it with the team?"},
+	} {
+		if got := check(c.lang, c.question, c.text); !got.Send || got.Text != c.text {
+			t.Errorf("%q changed: %+v", c.text, got)
+		}
+	}
+}

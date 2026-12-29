@@ -917,7 +917,8 @@ func dropNewerSteps(text, reason string, h *Help, req Request) (string, bool) {
 // text checks, the reply goes as it was.
 func addNewerUpdate(text string, h *Help, req Request) string {
 	about, rel := withoutOwnNames(text, h, req.Releases)
-	if reNewerUpdate.MatchString(text) || !namesNewerVersion(about, rel) && !saysNewerFeature(about, rel) {
+	if reNewerUpdate.MatchString(text) || !namesNewerVersion(about, rel) && !saysNewerFeature(about, rel) &&
+		!(askedIsNewer(h, req) && namesAskedVersion(about, rel)) {
 		return text
 	}
 	line := h.Line("newer", req.Lang)
@@ -1152,6 +1153,20 @@ func ownSteps(sentence string, l NoteLine, h *Help, r Releases) bool {
 		}
 	}
 	return false
+}
+
+// namesAskedVersion reports whether text names the version that brings what
+// the question asks for. The question itself matched the note, so the reply
+// need not use the note's own names: "cambiar el ícono llega en Plain 1.0", of
+// kind unknown, never said to update (REL-006-es).
+func namesAskedVersion(text string, r Releases) bool {
+	asked := Releases{Version: r.Version}
+	for _, l := range r.Lines {
+		if l.Asked && l.Kind != LineRemoved {
+			asked.Lines = append(asked.Lines, l)
+		}
+	}
+	return namesNewerVersionAny(Normalize(text), asked)
 }
 
 // askedIsNewer reports whether the release line matched with the question

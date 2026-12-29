@@ -8364,7 +8364,7 @@ Specs: `docs/messages-moderation.md` §3 to §7, `docs/messages-api.md` §8, §1
   `MessagesPrivacyRows` for the Passport's list; Delete Account stays in the Passport's flow.
 - **No "who can add me" (lead approved).** Anyone with your handle or link can send one request,
   and a group add by someone you have not accepted becomes a request. A request gets at most one
-  quiet notification, once per person (owner, 2026-12-07; it used to never push, see "Friend-request
+  notification, once per person (owner, 2026-12-07; it used to never push, see "Friend-request
   notifications") and Block is final, so a choice would add a setting without adding safety
   (`FixedChoices.messagesRequestsFromAnyone`).
 - **What a report sends is computed and shown, not configured.** The first reported message is
@@ -11462,11 +11462,12 @@ waited unseen until Plain was opened. Now a request gets one notification.
   silent. Once per person and at most 10 a day (below) are what keep it from being a nuisance.
   With Plain open, the in-app notice shows it, as before, and is now felt as a message's is.
   **Both sides are needed.** The extension of every build before this one (1.0 too) lowers the row
-  to passive itself, so those phones stay quiet until they update, whatever the server sends. A
-  new build with an older server is quiet too: the extension lowers, and never raises.
+  to passive itself, so those phones stay quiet until they update, whatever the server sends
+  (except the generic row of a push they cannot open, which keeps the server's sound). A new build with an older server is quiet too: the extension lowers, and never raises.
   **Someone blocked on this phone** whose block the server has not heard of yet: iOS drops no push
   without the filtering entitlement, and may show an emptied one as it was sent, with its sound
-  now. The extension lowers that row to a passive, silent "New friend request".
+  now. The extension lowers that row to a passive, silent "New friend request", and
+  with Plain open no in-app notice shows it.
 - **What it says:** "Ana wants to add you" when this phone already knows Ana's name (the trust
   snapshot), else "@ana wants to add you". Never the request's message: it stays hidden until
   accepted. In one "requests" thread,

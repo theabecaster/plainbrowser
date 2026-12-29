@@ -57,8 +57,9 @@ import Testing
         #expect(throws: (any Error).self) { try info(#"{"k":"r","r":"x","s":0,"rs":0,"h":"AAAA","n":1,"w":0}"#) }
         #expect(throws: (any Error).self) { try info(#"{"k":"c","r":"x","s":0,"rs":0,"h":"AAAA"}"#) }
         // The whole payload, as the server builds it: a plain body, no target, no relevance.
-        let payload = #"{"aps":{"alert":{"body":"New friend request"},"badge":0,"category":"req","interruption-level":"passive","mutable-content":1,"thread-id":"requests"},"p":{"h":"AAAA","k":"r","r":"x","rs":0,"s":0}}"#
+        let payload = #"{"aps":{"alert":{"body":"New friend request"},"badge":0,"category":"req","interruption-level":"active","mutable-content":1,"sound":"default","thread-id":"requests"},"p":{"h":"AAAA","k":"r","r":"x","rs":0,"s":0}}"#
         let p = try Wire.decode(Wire.PushPayload.self, from: Data(payload.utf8))
-        #expect(p.aps.alert.body == "New friend request" && p.aps.alert.locKey == nil && p.aps.targetContentID == nil && p.aps.sound == nil)
+        #expect(p.aps.alert.body == "New friend request" && p.aps.alert.locKey == nil && p.aps.targetContentID == nil)
+        #expect(p.aps.sound == "default" && p.aps.interruptionLevel == "active")
     }
 }

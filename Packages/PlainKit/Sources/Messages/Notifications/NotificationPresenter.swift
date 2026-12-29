@@ -248,8 +248,8 @@ public enum NotificationPresenter {
               info.k == .messages || info.k == .mentions || info.k == .request,
               let c = original.mutableCopy() as? UNMutableNotificationContent
         else { return original }
-        // A friend request the extension could not open keeps the server's quiet row, its words in
-        // the phone's language (the server sends them in English).
+        // A friend request the extension could not open keeps the server's row, its sound and level
+        // too, with its words in the phone's language (the server sends them in English).
         if info.k == .request {
             c.body = NotificationChoices.requestGenericBody
             return c
@@ -457,7 +457,7 @@ public enum NotificationPresenter {
             }
             return empty(badge: original.badge)
         case .nothing:
-            return empty(badge: original.badge)
+            return nothing(original)
         case .request(let row):
             if isSignedOut?() == true { return signedOut(original) }
             return request(row, original: original, originAccount: originAccount)
@@ -559,7 +559,7 @@ public enum NotificationPresenter {
             }
             return empty(badge: original.badge)
         case .nothing:
-            return empty(badge: original.badge)
+            return nothing(original)
         case .request(let row):
             if isSignedOut?() == true { return signedOut(original) }
             return request(row, original: original, originAccount: originAccount)
@@ -585,15 +585,32 @@ public enum NotificationPresenter {
         return c
     }
 
-    /// A friend request's row: quiet (passive, no sound) whatever the push asked, in the
-    /// requests thread, with the ids the app needs to open it and to remove it once answered.
+    /// A push that must show nothing. iOS drops none without the filtering entitlement, and may show
+    /// an emptied one as it was sent: a friend request from someone blocked here, whose block the
+    /// server has not heard of yet, would sound. Its row is lowered instead, with the generic words,
+    /// as a blocked sender's message is.
+    static func nothing(_ original: UNNotificationContent) -> UNNotificationContent {
+        guard NotificationProcessor.info(userInfo: original.userInfo)?.k == .request,
+              let c = original.mutableCopy() as? UNMutableNotificationContent
+        else { return empty(badge: original.badge) }
+        c.title = ""
+        c.subtitle = ""
+        c.body = NotificationChoices.requestGenericBody
+        c.sound = nil
+        c.interruptionLevel = .passive
+        c.userInfo[NotificationChoices.unwantedKey] = true
+        return c
+    }
+
+    /// A friend request's row, in the requests thread, with the ids the app needs to open it and to
+    /// remove it once answered. It alerts as a message's does (owner, 2026-12-28): the push's own
+    /// sound and level, lowered never raised, and never past a Focus.
     static func request(_ row: RequestRow, original: UNNotificationContent, originAccount: String? = nil) -> UNNotificationContent {
         guard let c = original.mutableCopy() as? UNMutableNotificationContent else { return original }
         c.title = ""
         c.subtitle = ""
         c.body = row.body
-        c.sound = nil
-        c.interruptionLevel = .passive
+        c.interruptionLevel = original.interruptionLevel == .passive ? .passive : .active
         c.categoryIdentifier = NotificationChoices.requestCategory
         c.threadIdentifier = NotificationChoices.requestThread
         c.userInfo[NotificationChoices.conversationKey] = row.conversation.uuidString

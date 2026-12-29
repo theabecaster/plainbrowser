@@ -78,8 +78,12 @@ final class FakeTransport: SyncTransport, Sendable {
         var zoneSaves: [CKRecordZone.ID] = []
         var zoneDeletes: [CKRecordZone.ID] = []
         var fetchRequests = 0
+        var ended = false
     }
     private let state = Mutex(State())
+
+    var hasEnded: Bool { state.withLock { $0.ended } }
+    func end() { state.withLock { $0.ended = true } }
 
     func fetchSoon() { state.withLock { $0.fetchRequests += 1 } }
 
@@ -181,6 +185,8 @@ final class FakeHost: SyncHost, Sendable {
         var databases: [ProfileID: AppDatabase] = [:]
         /// Profiles whose database won't open (a disk error, a late open).
         var unavailable: Set<ProfileID> = []
+        var onDevicesChanged: (@Sendable () async -> Void)?
+        var onProfileIDs: (@Sendable () async -> Void)?
     }
     private let state = Mutex(State())
     let main: AppDatabase
@@ -206,7 +212,17 @@ final class FakeHost: SyncHost, Sendable {
         return true
     }
 
-    func profileIDs() async -> [ProfileID] { state.withLock { $0.profiles } }
+    /// Runs what `onNextProfileIDs` left first, once.
+    func profileIDs() async -> [ProfileID] {
+        let run = state.withLock { state in
+            defer { state.onProfileIDs = nil }
+            return state.onProfileIDs
+        }
+        await run?()
+        return state.withLock { $0.profiles }
+    }
+
+    func onNextProfileIDs(_ run: @escaping @Sendable () async -> Void) { state.withLock { $0.onProfileIDs = run } }
 
     func database(for id: ProfileID) async -> AppDatabase? {
         if id == Profile.defaultID { return main }
@@ -220,7 +236,16 @@ final class FakeHost: SyncHost, Sendable {
         }
     }
 
-    func otherDevicesChanged() async {}
+    /// Runs what `onNextDevicesChange` left, once.
+    func otherDevicesChanged() async {
+        let run = state.withLock { state in
+            defer { state.onDevicesChanged = nil }
+            return state.onDevicesChanged
+        }
+        await run?()
+    }
+
+    func onNextDevicesChange(_ run: @escaping @Sendable () async -> Void) { state.withLock { $0.onDevicesChanged = run } }
     func iCloudFull() async { state.withLock { $0.iCloudFull = true } }
     func syncRunning(_ running: Bool) async { state.withLock { $0.running = running } }
 

@@ -353,6 +353,7 @@ import Testing
         let b = try FakeDevice("B", server: server, now: { clock.now })
         let tabs = try JSONEncoder().encode([DeviceTab(url: url("old"), title: "Old", profileID: Profile.defaultID, lastActiveAt: clock.now)])
         // Rows as a build before this one stored them: pre-fix (non-lowercase-UUID) ids.
+        try await b.database.startSyncTracking(account: "account-1", now: clock.now)
         try await b.database.writer.write { db in
             for (id, days) in [("fifteen-days", 15.0), ("three-days", 3.0), ("one-day", 1.0)] {
                 try db.execute(
@@ -756,6 +757,7 @@ import Testing
         ])
 
         await b.coordinator.fetched(modifications: [record], deletions: [])
+        await b.start()
 
         let rows = try await b.database.writer.read { db in
             try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM syncDevice WHERE id = ?", arguments: [id.recordName])
@@ -881,7 +883,7 @@ import Testing
         #expect(rows == 0)
     }
 
-    @Test(.timeLimit(.minutes(1))) func aRetriedFetchOfThisPhonesOwnRecordIsNeverListed() async throws {
+    @Test func anOwnRecordFetchedBeforeStartIsNeverWritten() async throws {
         let clock = FakeClock()
         let keychain = FakeInstallID()
         let b = try FakeDevice("B", server: server, installID: keychain, now: { clock.now })
@@ -907,25 +909,12 @@ import Testing
                 """)
         }
 
-        let enteredRetry = Signal()
-        let allowRetry = Signal()
-        defer { allowRetry.fire() }
-        await again.coordinator.setRetryWait {
-            enteredRetry.fire()
-            await allowRetry.wait()
-        }
-
-        let coordinator = again.coordinator
-        let task = Task {
-            await coordinator.fetched(modifications: [record], deletions: [])
-        }
-        await enteredRetry.wait()
+        await again.coordinator.setRetryWait {}
+        await again.coordinator.fetched(modifications: [record], deletions: [])
         await again.start()
         try await again.database.writer.write { db in
             try db.execute(sql: "DROP TRIGGER fail_syncDevice_insert")
         }
-        allowRetry.fire()
-        await task.value
 
         #expect(await again.coordinator.isRunning)
         let rows = try await again.database.writer.read { db in

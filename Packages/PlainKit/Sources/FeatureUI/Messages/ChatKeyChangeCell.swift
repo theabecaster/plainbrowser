@@ -10,6 +10,8 @@ import UIKit
 
 /// A key change row measured off the main thread, in the row's coordinates.
 nonisolated struct ChatKeyChangeLayout: @unchecked Sendable {
+    /// The column's width it was measured for (`ChatRowLayout.width`).
+    let width: CGFloat
     var height: CGFloat = 0
     var isPending: Bool
     var isDevicesOnly: Bool
@@ -75,6 +77,7 @@ nonisolated struct ChatKeyChangeLayout: @unchecked Sendable {
 
     init(message: ChatMessage, width: CGFloat, isFirst: Bool, fonts: ChatFonts) {
         let change = message.keyChange ?? ChatKeyChange(isPending: false)
+        self.width = width
         isPending = change.isPending
         isDevicesOnly = change.isDevicesOnly
         isQuiet = !change.isPending && change.isQuiet

@@ -60,12 +60,25 @@ done
 [[ -n $BUILD && $WHERE != local ]] && die "--build is for local builds; Xcode Cloud numbers its own"
 # Xcode Cloud's workflow uploads internal-only builds, which the App Store never takes.
 (( STORE )) && [[ $WHERE != local ]] && die "--app-store builds on this Mac: Xcode Cloud builds are internal-only (no --cloud or --auto)"
+BUILD_GIVEN=$BUILD
 BUILD=${BUILD:-$(date +%y%m%d%H%M)}
 [[ $BUILD =~ '^[0-9]+$' ]] || die "build number '$BUILD' must be digits"
 [[ -f $NOTES_FILE ]] || die "no notes file at $NOTES_FILE"
 NOTES=$(<$NOTES_FILE)
 [[ -n ${NOTES//[[:space:]]/} ]] || die "$NOTES_FILE is empty"
 (( ${#NOTES} <= 4000 )) || die "notes have ${#NOTES} characters; App Store Connect takes 4000"
+# The pipeline (.github/workflows/testflight.yml) sends every push to dev; one commit never goes out
+# twice. GitHub not answering is no reason to stop: this is the way for when it is down.
+if (( ! SKIP_UPLOAD && ! DRY )); then
+  store_flag=(); [[ $STORE == 1 || $(git rev-parse --abbrev-ref HEAD) == release/* ]] && store_flag=(--store)
+  why="" cut_rc=0; why=$(python3 -I "${0:A:h}/lib/tf_rules.py" local-cut $store_flag 2>&1) || cut_rc=$?
+  (( cut_rc != 3 )) || die "$why"
+  (( cut_rc == 0 )) || say "note: could not ask GitHub about the pipeline ($why); going on"
+  if [[ -z $store_flag && -z $BUILD_GIVEN ]]; then
+    same=$(python3 -I "${0:A:h}/lib/tf_rules.py" same HEAD) || same=""
+    [[ -z $same ]] || die "the app is the same as in build $same; nothing to send (--build N sends it anyway)"
+  fi
+fi
 # Plain Team's release notes (docs/help/releases, docs/research/team-assistant-next.md §1): the cut
 # renames next.md to <build>.md and starts a fresh one. A build whose next.md has no lines is not
 # cut: every build's note says what it changed.

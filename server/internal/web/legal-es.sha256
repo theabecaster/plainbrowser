@@ -1,9 +1,9 @@
 # The English each Spanish courtesy translation follows (privacy.md, terms.md), and the Spanish
 # text (privacy.es.md, terms.es.md): sha256 of each, `shasum -a 256 <file>`.
 # scripts/l10n.py lint fails when a file differs from its line. English changed: update the
-ac2740bdc69a5b3858a5772c8d8092e60b2fd8563d54cbc6172f087e7e71fcfb  privacy.md
-92258aaca489349e3256b113d95be58eeba9d602af1802dc693826420b6c9655  terms.md
+9ffcf2c6253273a1778313a55c6c72cefcbea12f6fb483116f9dd1ff13d36d7d  privacy.md
+8e51181e76443df4313ec5048d882038d840e74363553e8c43dd918f3f022174  terms.md
 # The owner approved the Spanish on 2026-12-10, "las alertas al dueño" on 2026-12-11, and the
 # sentences added on 2026-12-24 and 2026-12-27.
-818a9e3bc4e4464295e662347a846fa1cd304f40856a8d39e4f6cb44aee8f27a  privacy.es.md
-d76835054228ddc2b9bed62a6393eea2cf143b6d176caac86af55df448087e3a  terms.es.md
+be75c657c6c455daead8ef7690058db8cabb0a357a15c126965b2c6e1c217fc4  privacy.es.md
+abb6b25d44f23d474d9735eadb70858ec07627e579d98e3f329aa3c7a52b5700  terms.es.md

@@ -20,7 +20,7 @@ public struct InAppPush: Equatable, Sendable {
         case reminder
         /// Plain's own local row, a site claim's and the owner's pushes: words, and no chat.
         case other
-        /// A push the extension emptied (a clear, an unsend, a blocked asker).
+        /// A push the extension emptied (a clear, an unsend) or marked unwanted (a blocked asker).
         case empty
     }
 
@@ -73,7 +73,7 @@ public struct InAppPush: Equatable, Sendable {
             .reminder
         } else if NotificationChoices.isAccountUpdate(category: category, userInfo: userInfo) {
             .accountUpdate
-        } else if body.isEmpty {
+        } else if body.isEmpty || userInfo[NotificationChoices.unwantedKey] != nil {
             .empty
         } else if category == NotificationChoices.requestCategory {
             .request

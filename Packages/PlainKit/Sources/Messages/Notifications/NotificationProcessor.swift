@@ -15,7 +15,7 @@ public enum NotificationDecision: Equatable, Sendable {
     case unsend(thread: String, seq: UInt64, rebuild: NotificationPlan?)
     /// A filtered push that fails a step: change nothing, show nothing.
     case nothing
-    /// A friend request: one quiet row with this text, which opens Add Friends.
+    /// A friend request: one row with this text, as loud as its push, which opens Add Friends.
     case request(RequestRow)
     /// This device signed out (the session file says so): a push the server sent before it
     /// learned of the sign-out. Badge 0, quiet, nothing of the account shown.

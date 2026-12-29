@@ -1,0 +1,202 @@
+# Every push to dev becomes a TestFlight build; a run started by hand on release/<version> becomes the
+# App Store build of that version (docs/development.md, "TestFlight" and "App Store build").
+#
+# THIS REPOSITORY IS PUBLIC, and so are the log and the summary of every run.
+# - The App Store Connect key lives only in two GitHub environments: `testflight`, open to the branch
+#   dev alone, and `app-store`, open to release/* and only after the owner approves the run. GitHub
+#   compares the run's own ref with that rule, so a run on ci/queue/*, a pull request (refs/pull/…) or
+#   another branch gets nothing, even with a changed copy of this file; forks never get secrets.
+# - Never add pull_request, pull_request_target or workflow_run here, a repository secret, a cache, or
+#   an action that is not pinned to its full commit.
+# - The key is in a file only while a step talks to Apple (scripts/tf-key.sh). The compile, XcodeGen and
+#   the app's checks run without it.
+# - A job that names a missing environment makes GitHub create it without limits. So `plan` looks first,
+#   and until both the environment and its limit are there it says so and nothing else starts.
+# - Nothing here submits to App Review or releases.
+name: TestFlight
+run-name: ${{ startsWith(github.ref, 'refs/heads/release/') && 'App Store build' || 'TestFlight' }} ${{ github.ref_name }}
+on:
+  push:
+    branches: [dev]
+  workflow_dispatch:
+permissions: {}
+# One run at a time on a branch, never stopped half way. GitHub keeps one run waiting, the newest.
+concurrency:
+  group: testflight-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+  XCODEGEN_URL: https://github.com/yonaskolb/XcodeGen/releases/download/2.46.0/xcodegen.zip
+  XCODEGEN_SHA256: 4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806
+
+jobs:
+  # Ship, nothing to ship, not set up, or stop with the reason. Holds no secret.
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read      # the environments and their limits
+      deployments: read  # which server production runs
+    outputs:
+      action: ${{ steps.plan.outputs.action }}
+      environment: ${{ steps.plan.outputs.environment }}
+      store: ${{ steps.plan.outputs.store }}
+      version: ${{ steps.plan.outputs.version }}
+      whats_new: ${{ steps.plan.outputs.whats_new }}
+      attempt: ${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0  # the tags and commits since the last build
+          persist-credentials: false
+      - name: Plan
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/lib/tf_rules.py plan
+
+  lint:
+    needs: plan
+    if: needs.plan.outputs.action == 'ship'
+    runs-on: xcode-27
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      # Plain Team's retrieval gate needs Go; the Mac's image has it, off the PATH.
+      - name: Lint
+        run: |
+          PATH="${GOROOT_1_27_ARM64:?this Mac image has no Go 1.27}/bin:$PATH" scripts/check.sh --lint
+
+  # The only job that names an environment on release/*, so the owner approves once a build.
+  ship:
+    needs: [plan, lint]
+    if: needs.plan.outputs.action == 'ship'
+    runs-on: xcode-27
+    timeout-minutes: 240
+    environment: ${{ needs.plan.outputs.environment }}
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      STORE: ${{ needs.plan.outputs.store }}
+      WHATS_NEW: ${{ needs.plan.outputs.whats_new }}
+    outputs:
+      build: ${{ steps.apple.outputs.build }}
+      uploaded: ${{ steps.upload.outputs.uploaded }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      # "Re-run failed jobs" keeps the old plan: newer code may be out by now, or the server behind.
+      - name: The plan is of this attempt
+        env:
+          PLANNED: ${{ needs.plan.outputs.attempt }}
+        run: |
+          [ "$PLANNED" = "$GITHUB_RUN_ATTEMPT" ] || { echo "::error::Use Re-run all jobs: this build needs a new plan"; exit 1; }
+      # An approval can come days later: the branch must still be where the run started.
+      - name: The branch is still here
+        if: needs.plan.outputs.store == 'true'
+        run: |
+          head=$(git ls-remote origin "$GITHUB_REF" | cut -f1)
+          [ "$head" = "$GITHUB_SHA" ] || { echo "::error::$GITHUB_REF_NAME moved after this run started: start a new run"; exit 1; }
+      - name: Tools
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/xcodegen.zip" "$XCODEGEN_URL"
+          echo "$XCODEGEN_SHA256  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+          xcodebuild -version
+      # Sets BUILD and TEAM for the steps after it; the team is masked in the log.
+      - name: Version and build number
+        id: apple
+        env: &key
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: scripts/tf-key.sh node scripts/tf-apple.mjs prepare
+      - name: Archive
+        run: scripts/tf-ship.sh archive "$BUILD"
+      - name: Sign
+        env: *key
+        run: scripts/tf-key.sh scripts/tf-ship.sh sign "$BUILD"
+      - name: Check what Apple signed
+        run: scripts/tf-ship.sh signed "$BUILD"
+      - name: Upload
+        id: upload
+        env: *key
+        run: |
+          scripts/tf-key.sh node scripts/tf-apple.mjs free "$BUILD"
+          scripts/tf-key.sh scripts/tf-ship.sh upload "$BUILD"
+          echo "uploaded=true" >> "$GITHUB_OUTPUT"
+      - name: Put it on the App Store version
+        if: needs.plan.outputs.store == 'true'
+        env: *key
+        run: scripts/tf-key.sh node scripts/tf-apple.mjs attach "$BUILD"
+      - name: Give the App Store build to the testers
+        if: needs.plan.outputs.store == 'true'
+        env: *key
+        run: scripts/tf-key.sh node scripts/tf-apple.mjs testers "$BUILD"
+      - name: No key is left
+        if: always()
+        run: rm -f "$RUNNER_TEMP/asc-key.p8"
+
+  # The tag, the note and the bot's help, on dev. It can write to the repository, so it has no Apple
+  # secret; the job with the secrets cannot write. Its push starts no run (GitHub: GITHUB_TOKEN).
+  record:
+    needs: ship
+    if: ${{ !cancelled() && needs.ship.outputs.uploaded == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      statuses: write
+    env:
+      BUILD: ${{ needs.ship.outputs.build }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+      - name: Phone check still to do
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=pending -f "context=phone-check/$BUILD" \
+            -f description="build $BUILD is not checked on a phone yet (scripts/tf.sh phone)" --silent
+          echo "Build $BUILD went out WITHOUT its phone check: scripts/tf.sh phone $BUILD" >> "$GITHUB_STEP_SUMMARY"
+          echo "::warning::Build $BUILD has no phone check yet: run scripts/tf.sh phone $BUILD on the Mac with the test iPhone"
+      - name: Record
+        if: ${{ !cancelled() }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          python3 -I scripts/lib/tf_record.py "$BUILD" "$GITHUB_SHA"
+
+  # Waiting for Apple needs no Mac. TestFlight only: an App Store build does this in `ship`.
+  testers:
+    needs: [plan, ship]
+    if: ${{ !cancelled() && needs.ship.outputs.uploaded == 'true' && needs.plan.outputs.store == 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    environment: ${{ needs.plan.outputs.environment }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: What to Test, beta review and the groups
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          BUILD: ${{ needs.ship.outputs.build }}
+          WHATS_NEW: ${{ needs.plan.outputs.whats_new }}
+        run: scripts/tf-key.sh node scripts/tf-apple.mjs testers "$BUILD"
+      - name: No key is left
+        if: always()
+        run: rm -f "$RUNNER_TEMP/asc-key.p8"

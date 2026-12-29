@@ -219,6 +219,126 @@ final class ChatFullScreenTests: XCTestCase, ChatFullScreenSteps {
         XCTAssertTrue(again.webViews.staticTexts["Page B"].firstMatch.waitForHittable(5), "the page shows")
         again.terminate()
     }
+
+    // MARK: Full Width and back
+
+    /// The chat beside the page, at Full Width and beside it again: every line on screen is drawn
+    /// as it was before. Short lines of the user's own keep their height at both widths and only
+    /// move sideways: left at the wide column's edge, they were out of the pane, with empty room
+    /// where they belong (owner, TestFlight 2026-12-28, the Duo's inner screen).
+    func testEveryRowIsInItsPlaceAfterFullWidthAndBack() throws {
+        let app = try enterFullScreenChat(wideOnly: true)
+        let window = app.windows.firstMatch.frame
+        let pane = app.otherElements["sidePane"].firstMatch
+        let expand = app.buttons["sidePane.expand"].firstMatch
+        func beside() {
+            tap(app, expand)
+            XCTAssertTrue(waitUntil(timeout: 5) { pane.frame.width < window.width - 100 }, "the chat is beside the page")
+            pause(1.5)
+        }
+        beside()
+        let field = app.descendants(matching: .any)["chat.composer.field"].firstMatch
+        XCTAssertTrue(field.waitForHittable(5), "the message field")
+        tap(app, field)
+        let lines = (10..<28).map { "Row \($0)" }
+        for (index, line) in lines.enumerated() {
+            field.typeText(index % 5 == 3 ? line + " takes several lines beside the page and fewer over the whole width" : line)
+            tap(app, app.buttons["chat.composer.send"].firstMatch)
+        }
+        let last = row(lines.last!, in: app)
+        XCTAssertTrue(last.waitFor(timeout: 10), "the last line sent")
+        pause(2)
+        let before = drawn(lines, in: app)
+        shot(app, "width-1beside")
+        // Three have room over the keyboard on the open Duo's landscape screen.
+        XCTAssertGreaterThan(before.count, 2, "the lines on screen")
+        for (line, picture) in before {
+            // A picture of nothing (the Duo's other screen, dark) would match any other.
+            XCTAssertGreaterThan((picture.max() ?? 0) - (picture.min() ?? 0), 0.4, "\(line) is seen before the change")
+        }
+        let divider = app.descendants(matching: .any)["sidePane.divider"].firstMatch
+        /// The divider's handle, dragged to `x` in the window.
+        func drag(to x: CGFloat) {
+            let from = window.origin, handle = divider.frame
+            let start = app.windows.firstMatch.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: handle.midX - from.x, dy: handle.midY - from.y))
+            start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: x - handle.midX, dy: 0)), withVelocity: 600, thenHoldForDuration: 0.2)
+        }
+        for (way, rest) in [("after a rest", 1.5), ("at once", 0.1), ("by the divider", 1.5)] {
+            if way == "by the divider" { drag(to: window.minX + 4) } else { tap(app, expand) }
+            XCTAssertTrue(waitUntil(timeout: 5) { abs(pane.frame.width - window.width) <= 1 }, "the chat has the whole width")
+            pause(rest)
+            shot(app, "width-2full-\(way)")
+            beside()
+            shot(app, "width-3back-\(way)")
+            let list = app.descendants(matching: .any)["chat.messages"].firstMatch.frame
+            XCTAssertLessThanOrEqual(list.width, pane.frame.width + 1, "\(way): the column fits its pane")
+            let after = drawn(lines, in: app)
+            for (line, picture) in before {
+                guard let now = after[line], now.count == picture.count else {
+                    XCTFail("\(way): \(line) is not on screen as it was")
+                    continue
+                }
+                let off = zip(picture, now).reduce(0) { $0 + abs($1.0 - $1.1) } / Double(max(1, picture.count))
+                print("WIDTH \(way) \(line) off \(off)")
+                XCTAssertLessThan(off, 0.05, "\(way): \(line) is drawn elsewhere")
+            }
+        }
+        app.terminate()
+    }
+
+    private func row(_ line: String, in app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'chat.bubble.own' AND label CONTAINS %@", line)).firstMatch
+    }
+
+    /// The light of each line's row on screen, a value a point, for the rows whole in view.
+    private func drawn(_ lines: [String], in app: XCUIApplication) -> [String: [Double]] {
+        let list = app.descendants(matching: .any)["chat.messages"].firstMatch.frame
+        let window = app.windows.firstMatch.frame.size
+        // The screen the app is on: an open Duo lists the outer one too, dark (as
+        // `CountdownHoldTests`).
+        let taken = XCUIScreen.screens.lazy.compactMap { screen -> UIImage? in
+            let shot = screen.screenshot()
+            return UIImage(data: shot.pngRepresentation, scale: shot.image.scale)
+        }.first { abs($0.size.width - window.width) < 2 && abs($0.size.height - window.height) < 2 }
+        guard let taken else {
+            XCTFail("no screen's picture is the app's window (\(window))")
+            return [:]
+        }
+        // Drawn upright into pixels of the test's own, one a point: on the open Duo a picture's
+        // `cgImage` lies sideways, and a cut of it is another part of the screen.
+        let width = Int(window.width), height = Int(window.height)
+        var data = [UInt8](repeating: 0, count: width * height * 4)
+        data.withUnsafeMutableBytes { bytes in
+            guard let context = CGContext(
+                data: bytes.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return }
+            context.translateBy(x: 0, y: CGFloat(height))
+            context.scaleBy(x: 1, y: -1)
+            UIGraphicsPushContext(context)
+            taken.draw(in: CGRect(x: 0, y: 0, width: width, height: height))
+            UIGraphicsPopContext()
+        }
+        // The open Duo turned to portrait hands its picture over upside down and says it is upright
+        // (as scripts/matrix.sh has it): read from the other end.
+        let turned = isDuoDevice && height > width && taken.imageOrientation == .up
+        func light(_ x: Int, _ y: Int) -> Double {
+            let pixel = turned ? (height - 1 - y) * width + width - 1 - x : y * width + x
+            return Double(data[pixel * 4 + 1]) / 255
+        }
+        var found: [String: [Double]] = [:]
+        for line in lines {
+            let element = row(line, in: app)
+            guard element.exists else { continue }
+            let place = element.frame.integral.intersection(CGRect(x: 0, y: 0, width: width, height: height))
+            guard list.contains(place.insetBy(dx: 1, dy: 1)) else { continue }
+            found[line] = (Int(place.minY)..<Int(place.maxY)).flatMap { y in
+                (Int(place.minX)..<Int(place.maxX)).map { light($0, y) }
+            }
+        }
+        return found
+    }
 }
 
 /// The Duo's outer screen: Messages fills the window beside the vertical bar, whose page buttons

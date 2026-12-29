@@ -16730,6 +16730,11 @@
      "kind": "Fixed",
      "article": "plain-team",
      "text": "Plain Team's chat is in Messages again after Start Fresh on another device."
+    },
+    {
+     "kind": "Fixed",
+     "article": "delete-account",
+     "text": "On iPad, the keyboard no longer covers the text when the emailed code is asked for."
     }
    ]
   }

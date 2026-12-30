@@ -7,7 +7,6 @@ import LocalAuthentication
 import Security
 #endif
 
-/// Why the AutoFill store could not do what was asked.
 public enum AutoFillStoreError: Error, Equatable, Sendable {
     /// The user said no to Face ID, Touch ID or the passcode, or it was taken away (a call, the
     /// app leaving).
@@ -22,24 +21,21 @@ public enum AutoFillStoreError: Error, Equatable, Sendable {
     case keychain(Int32)
 }
 
-/// Where saved addresses and cards live (docs/decisions.md, "AutoFill").
-///
-/// Async and off the main thread throughout: the Keychain is a database behind a system service.
+/// Where saved addresses and cards live (docs/decisions.md, "AutoFill"). Async and off the main
+/// thread throughout: the Keychain is a database behind a system service.
 public protocol AutoFillStoring: Sendable {
-    /// Saved addresses, oldest first.
     func addresses() async throws -> [AutoFillAddress]
     /// Adds the address, or replaces the one with its id.
     func save(_ address: AutoFillAddress) async throws
     func deleteAddress(_ id: UUID) async throws
 
-    /// Whether cards can be kept and filled here: the device has a passcode.
     func canKeepCards() async -> Bool
     /// What shows of each card without asking who holds the phone: brand, last four, expiry.
     func cards() async throws -> [PaymentCardSummary]
-    /// Adds the card, or replaces the one with its id. Needs no Face ID: writing is not reading.
+    /// Adds the card, or replaces the one with its id. Writing needs no Face ID.
     func save(_ card: PaymentCard) async throws
-    /// The card itself. The Keychain asks for Face ID, Touch ID or the passcode first, every
-    /// time, showing `reason`; nothing in Plain can skip the ask.
+    /// The card itself. The Keychain asks for Face ID, Touch ID or the passcode first, every time,
+    /// showing `reason`; nothing in Plain can skip the ask.
     func card(_ id: UUID, reason: String) async throws -> PaymentCard
     func deleteCard(_ id: UUID) async throws
 }
@@ -104,8 +100,7 @@ public actor InMemoryAutoFillStore: AutoFillStoring {
 }
 
 #if canImport(Security) && canImport(LocalAuthentication)
-/// The attributes of AutoFill's Keychain items, as plain values, so the storage rules can be
-/// tested without a Keychain (a test process has no access group).
+/// Plain values, so the storage rules can be tested without a Keychain.
 public enum AutoFillKeychainItem: Sendable, Equatable {
     case address
     /// A card's number, expiry and name: behind user presence, on this device only.
@@ -138,7 +133,6 @@ public enum AutoFillKeychainItem: Sendable, Equatable {
         }
     }
 
-    /// What identifies the kind's items.
     func query(account: String? = nil) -> [CFString: Any] {
         var query: [CFString: Any] = [
             kSecClass: kSecClassGenericPassword,
@@ -153,20 +147,18 @@ public enum AutoFillKeychainItem: Sendable, Equatable {
 
 /// The real store: the Keychain (docs/decisions.md, "AutoFill").
 ///
-/// - **Addresses** are synchronizable generic-password items: iCloud Keychain carries them to the
-///   user's other devices and back after a reinstall, end-to-end encrypted, with no server of
-///   Plain's.
+/// - **Addresses** are synchronizable generic-password items, which iCloud Keychain carries to the
+///   user's other devices end-to-end encrypted.
 /// - **Cards** are two items each. The card itself (number, expiry, name; never a security code)
-///   has an access control of `.userPresence` and `WhenPasscodeSetThisDeviceOnly`: the Secure
-///   Enclave releases it only after Face ID, Touch ID or the passcode, each time, and it never
-///   syncs or backs up. Its summary (brand, last four, expiry) is a plain device-only item, so
-///   the suggestion bar and Settings list cards without an ask.
+///   is released only after Face ID, Touch ID or the passcode, each time, and never syncs or backs
+///   up. Its summary (brand, last four, expiry) is a plain device-only item, so the suggestion bar
+///   and Settings list cards without an ask.
 ///
 /// Every call runs on the store's own queue: a card's read blocks while the system asks.
 public final class KeychainAutoFillStore: AutoFillStoring {
     private let queue = DispatchQueue(label: "plain.autofill.keychain", qos: .userInitiated)
-    /// False only for the hardware probe (`probe()`): a read then never asks, so it shows what
-    /// the Keychain gives with nobody there to answer.
+    /// False only for the hardware probe (`probe()`): a read then never asks, so it shows what the
+    /// Keychain gives with nobody there to answer.
     private let asks: Bool
 
     public init() {
@@ -177,8 +169,8 @@ public final class KeychainAutoFillStore: AutoFillStoring {
         self.asks = asks
     }
 
-    /// The store the app uses: the Keychain, except in an isolated test run (UI and perf tests
-    /// run on the owner's phone), which gets `isolated()` and never calls `SecItem*`.
+    /// The store the app uses: the Keychain, except in an isolated test run, which gets `isolated()`
+    /// and never calls `SecItem*`.
     public static func make(isolated: Bool = TestIsolation.isActive, arguments: [String] = ProcessInfo.processInfo.arguments) -> any AutoFillStoring {
         isolated ? InMemoryAutoFillStore.isolated(arguments: arguments) : KeychainAutoFillStore()
     }
@@ -203,7 +195,6 @@ public final class KeychainAutoFillStore: AutoFillStoring {
         }
     }
 
-    /// Every item of a kind without an access control: its account and data.
     private static func all(_ item: AutoFillKeychainItem) throws -> [(account: String, data: Data, created: Date)] {
         var query = item.query()
         query[kSecReturnData] = true
@@ -334,10 +325,10 @@ public final class KeychainAutoFillStore: AutoFillStoring {
     }
 
     #if DEBUG
-    /// The check of the real Keychain on a phone (the simulator's skips access control): saves a
-    /// test card and a test address, shows that the card is listed but not readable with nobody
-    /// answering the ask, and removes both. One line per step, for
-    /// `AutoFillDeviceTests`. Test numbers only; nothing of the user's is read or changed.
+    /// Checks the real Keychain on a phone (the simulator's skips access control), for
+    /// `AutoFillDeviceTests`: saves a test card and a test address, shows that the card is listed but
+    /// not readable with nobody answering the ask, and removes both. One line per step. Nothing of the
+    /// user's is read or changed.
     public static func probe() async -> String {
         let store = KeychainAutoFillStore(asks: false)
         var lines: [String] = []
@@ -363,7 +354,7 @@ public final class KeychainAutoFillStore: AutoFillStoring {
             } catch {
                 lines.append("read without ask: other \(error)")
             }
-            // The raw item, asked for with no context at all and the system's ask switched off.
+            // The raw item, with no context at all and the system's ask switched off.
             var query = AutoFillKeychainItem.card.query(account: card.id.uuidString)
             query[kSecReturnData] = true
             let context = LAContext()

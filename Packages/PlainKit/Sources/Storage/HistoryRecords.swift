@@ -2,8 +2,6 @@ import BrowserCore
 import Foundation
 import PlainSQLite
 
-// The history records and the visit recording that migration v2 runs (lane M of
-// docs/research/own-sqlite-design.md). Moved verbatim from History.swift.
 
 /// One page load the user saw.
 public struct HistoryVisit: Hashable, Sendable, Codable {
@@ -11,7 +9,6 @@ public struct HistoryVisit: Hashable, Sendable, Codable {
     public var url: URL
     public var title: String?
     public var visitedAt: Date
-    /// How the user reached the page; typed visits weigh more in frecency.
     public var kind: VisitKind
 
     public init(url: URL, title: String?, visitedAt: Date, kind: VisitKind = .link) {
@@ -22,7 +19,6 @@ public struct HistoryVisit: Hashable, Sendable, Codable {
     }
 }
 
-/// One row per address: the aggregate the address bar ranks and searches.
 struct HistoryPlace: Codable {
     var id: Int64?
     var url: URL
@@ -32,8 +28,8 @@ struct HistoryPlace: Codable {
     var lastVisitedAt: Date
     var frecency: Double
 
-    /// The place for one URL. The explicit columns read the same on every era's table (migration
-    /// v2 runs `recordVisit` before v12 adds `searchOrder`).
+    /// The place for one URL. The explicit columns read the same on every version of the table
+    /// (migration v2 runs `recordVisit` before v12 adds `searchOrder`).
     static let placeByURL = "SELECT \(table.projection) FROM \(table.name.quotedDatabaseIdentifier) WHERE \"url\" = ?"
 
     /// Adds one visit to the place for `url`, creating it on first visit. `weight` is the

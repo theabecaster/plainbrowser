@@ -5,8 +5,7 @@ import PlainSQLite
 import os
 
 /// One tab row: an open tab (`isArchived` false, in a window) or an archived one. The web view's
-/// `interactionState` (back/forward list and scroll) is a file in `TabStateStore`, not in this
-/// row; the thumbnail is a file the engine owns, named here.
+/// `interactionState` is a file in `TabStateStore`; the thumbnail is a file the engine owns, named here.
 public struct TabRecord: Hashable, Sendable, Codable, Identifiable {
     public var id: UUID
     public var url: URL?
@@ -23,7 +22,6 @@ public struct TabRecord: Hashable, Sendable, Codable, Identifiable {
     public var createdAt: Date?
     public var thumbnailFile: String?
     public var thumbnailRevision: Int?
-    /// The tab's profile; rows from before profiles are Personal's (the column's default).
     public var profileID: UUID
 
     public init(
@@ -66,7 +64,6 @@ public struct TabRecord: Hashable, Sendable, Codable, Identifiable {
     }
 }
 
-/// A tab in the archive, for the archive screen and its search.
 public struct ArchivedTab: Hashable, Sendable, Identifiable {
     public var entry: TabEntry
     public var archivedAt: Date
@@ -78,7 +75,6 @@ public struct ArchivedTab: Hashable, Sendable, Identifiable {
     }
 }
 
-/// One profile: its name and place in the switcher's list.
 struct ProfileRecord: Hashable, Codable {
     var id: UUID
     var name: String
@@ -93,7 +89,6 @@ struct ProfileRecord: Hashable, Codable {
     var profile: Profile { Profile(id: id, name: name) }
 }
 
-/// One window's pane selection.
 struct TabWindowRecord: Hashable, Codable {
     var id: UUID
     var position: Int
@@ -113,8 +108,8 @@ struct TabWindowRecord: Hashable, Codable {
             ? "" : (try? JSONEncoder().encode(window.splits)).flatMap { String(data: $0, encoding: .utf8) } ?? ""
     }
 
-    /// Text that does not decode is no splits: the tabs and the window still load, and
-    /// `TabStore` checks every split it is given.
+    /// Text that does not decode is no splits: the tabs and the window still load. `TabStore` checks every split it
+    /// is given.
     var tabSplits: [TabSplit] {
         guard !splits.isEmpty, let data = splits.data(using: .utf8) else { return [] }
         return (try? JSONDecoder().decode([TabSplit].self, from: data)) ?? []
@@ -125,7 +120,6 @@ struct TabWindowRecord: Hashable, Codable {
     }
 }
 
-/// One tab of a recently closed batch.
 struct ClosedTabRecord: Hashable, Codable {
     var rowID: Int64?
     var batchID: UUID
@@ -188,9 +182,8 @@ struct ClosedTabRecord: Hashable, Codable {
 }
 
 extension AppDatabase {
-    /// The open session for `TabStore(session:)`: windows, their regular tabs and selection, and
-    /// the recently closed stack. The archive is not read; it loads when its screen opens.
-    /// Runs on the database's queue, never the caller's.
+    /// The open session for `TabStore(session:)`: windows, their regular tabs and selection, and the recently closed
+    /// stack. The archive loads when its screen opens.
     public func loadTabSession() async throws -> TabSession {
         let signposter = Signposts.signposter
         let interval = signposter.beginInterval(Signposts.tabSessionLoad, id: signposter.makeSignpostID())
@@ -199,8 +192,6 @@ extension AppDatabase {
     }
 
     static func readTabSession(_ db: Database) throws -> TabSession {
-        // The four reads are the query builder's SQL with each record's own column list in place
-        // of `*`; `isArchived` is a bound 0, as the builder bound it.
         let windowRecords = try TabWindowRecord.fetchAll(
             db, sql: "SELECT \(TabWindowRecord.table.projection) FROM \"\(Schema.tabWindow)\" ORDER BY \"position\"")
         let records = try TabRecord.fetchAll(
@@ -233,14 +224,11 @@ extension AppDatabase {
         return TabSession(windows: windows, tabs: records.map(\.entry), recentlyClosed: batches, profiles: profiles)
     }
 
-    /// Archived tabs (of `profile`, or of every profile), most recently archived first, a page at
-    /// a time.
     public func archivedTabs(
         profile: ProfileID? = nil, limit: Int = FixedChoices.archiveSearchLimit, offset: Int = 0
     ) async throws -> [ArchivedTab] {
         await tabSession.flush()
         return try await writer.read { db in
-            // The limit and offset are literals in the text, as the query builder wrote them.
             let (filter, arguments) = Self.archived(of: profile)
             let projection = TabRecord.table.projection
             return try TabRecord.fetchAll(
@@ -251,8 +239,8 @@ extension AppDatabase {
         }
     }
 
-    /// Archived tabs whose title or address has words starting with each typed word, most
-    /// recently archived first. Empty text lists the archive.
+    /// Archived tabs whose title or address has words starting with each typed word, most recently archived first.
+    /// Empty text lists the archive.
     public func searchArchivedTabs(
         _ text: String, profile: ProfileID? = nil, limit: Int = FixedChoices.archiveSearchLimit
     ) async throws -> [ArchivedTab] {
@@ -274,7 +262,6 @@ extension AppDatabase {
         }
     }
 
-    /// Archived tabs of `profile`, or of every profile.
     public func archivedTabCount(profile: ProfileID? = nil) async throws -> Int {
         await tabSession.flush()
         return try await writer.read { db in
@@ -283,8 +270,6 @@ extension AppDatabase {
         }
     }
 
-    /// The `WHERE` condition for archived rows of `profile`, or of every profile, with its
-    /// arguments (`isArchived` is a bound 1, as the query builder bound it).
     private static func archived(of profile: ProfileID?) -> (filter: String, arguments: StatementArguments) {
         guard let profile else { return ("\"isArchived\" = ?", [true]) }
         return ("(\"isArchived\" = ?) AND (\"profileID\" = ?)", [true, profile.uuidString])
@@ -297,19 +282,17 @@ extension AppDatabase {
         return try await writer.read { db in try Self.referencedTabIDs(db) }
     }
 
-    /// Deletes state files that no tab row refers to (left behind by a crash between the two
-    /// writes). Run once at launch, off the critical path.
+    /// Deletes state files that no tab row refers to (left behind by a crash between the two writes). Run once at
+    /// launch, off the critical path.
     ///
-    /// Safe alongside tab saves, given the callers' contract: save a tab's row before its first
-    /// state file. Files written after cleanup started are skipped. A file written before that
-    /// belongs to a row saved before that, which the id snapshot (taken after the start) holds.
-    /// File work runs off the database's queues, so other writes never wait for it.
+    /// Safe alongside tab saves as long as callers save a tab's row before its first state file: files written after
+    /// cleanup started are skipped, and a file written before that belongs to a row the id snapshot holds. File work
+    /// runs off the database's queues.
     ///
     /// - Parameters:
-    ///   - extra: ids to keep besides the rows' (the caller's open tabs whose rows may not be
-    ///     written yet).
-    ///   - cutoff: only files written before it may go; take it before anything the caller
-    ///     flushes, so a tab made meanwhile keeps its file. Defaults to now.
+    ///   - extra: ids to keep besides the rows' (the caller's open tabs whose rows may not be written yet).
+    ///   - cutoff: only files written before it may go; take it before anything the caller flushes, so a tab made
+    ///     meanwhile keeps its file. Defaults to now.
     public func removeOrphanedTabStates(alsoKeeping extra: Set<TabID> = [], writtenBefore cutoff: Date? = nil) async throws {
         let started = cutoff ?? Date()
         let ids = try await writer.read { db in try Self.referencedTabIDs(db) }
@@ -324,8 +307,8 @@ extension AppDatabase {
         ArchivedTab(entry: record.entry, archivedAt: record.archivedAt ?? record.lastActiveAt)
     }
 
-    /// Each typed word as a quoted prefix phrase (`"recipes.ex"*`), which FTS5 always parses and
-    /// which matches the word's tokens in order. Nil when there is nothing to search for.
+    /// Each typed word as a quoted prefix phrase (`"recipes.ex"*`), which FTS5 always parses and which matches the
+    /// word's tokens in order. Nil when there is nothing to search for.
     static func archivePattern(_ text: String) -> String? {
         let words = text.split(whereSeparator: { $0.isWhitespace || $0.isNewline })
             .filter { $0.contains { $0.isLetter || $0.isNumber } }
@@ -339,10 +322,8 @@ extension AppDatabase {
     }
 }
 
-/// `WKWebView.interactionState` blobs, one file per tab, in a folder this type owns.
-///
-/// All file work runs off the caller's actor (`@concurrent`), so the main thread never touches
-/// the disk.
+/// `WKWebView.interactionState` blobs, one file per tab, in a folder this type owns. All file work runs off the
+/// caller's actor (`@concurrent`).
 public struct TabStateStore: Sendable {
     public let directory: URL
 
@@ -350,19 +331,16 @@ public struct TabStateStore: Sendable {
         self.directory = directory
     }
 
-    /// The file holding the state of tab `id`.
     public func fileURL(for id: UUID) -> URL {
         directory.appending(path: id.uuidString + ".state", directoryHint: .notDirectory)
     }
 
-    /// Writes the state for tab `id`, replacing any earlier one atomically.
     @concurrent
     public func write(_ data: Data, for id: UUID) async throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try data.write(to: fileURL(for: id), options: .atomic)
     }
 
-    /// The state for tab `id`, or nil when there is none.
     @concurrent
     public func read(for id: UUID) async throws -> Data? {
         do {
@@ -379,7 +357,6 @@ public struct TabStateStore: Sendable {
         }
     }
 
-    /// Removes state files of tabs not in `keep` that were last written before `cutoff`.
     @concurrent
     func removeOrphans(keeping keep: Set<UUID>, writtenBefore cutoff: Date) async {
         let files = (try? FileManager.default.contentsOfDirectory(

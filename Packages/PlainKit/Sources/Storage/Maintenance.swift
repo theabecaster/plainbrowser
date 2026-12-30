@@ -4,7 +4,6 @@ import PerfSignposts
 import PlainSQLite
 import os
 
-/// What one maintenance pass removed, for logs and tests.
 public struct MaintenanceReport: Hashable, Sendable {
     /// Visits older than `FixedChoices.historyMaxAge`.
     public var expiredVisits = 0
@@ -16,19 +15,16 @@ public struct MaintenanceReport: Hashable, Sendable {
 
 /// Keeps the database small and fast, off the main thread:
 ///
-/// - **After Clear History (all time) or clearing icons:** `VACUUM`, then
-///   `wal_checkpoint(TRUNCATE)`, so deleted rows are gone from the file and the WAL, not just
-///   unlinked. Coalesced: Clear History and Data clears history, then icons, and compacts once.
-/// - **Daily** (`runDailyMaintenanceIfDue`), at most once per `FixedChoices.maintenanceInterval`:
-///   expire old visits, cap history, decay adaptive history, drop stale icons, FTS `optimize`,
-///   `PRAGMA optimize`. History pruning runs in `HistoryRecorder`'s write chain, so it is ordered
-///   with buffered visits and deletes.
+/// - **After Clear History (all time) or clearing icons:** `VACUUM`, then `wal_checkpoint(TRUNCATE)`,
+///   so deleted rows are gone from the file and the WAL, not just unlinked. Requests made together
+///   compact once.
+/// - **Daily** (`runDailyMaintenanceIfDue`): expire old visits, cap history, decay adaptive history, drop
+///   stale icons, FTS `optimize`, `PRAGMA optimize`. History pruning runs in `HistoryRecorder`'s write
+///   chain, so it is ordered with buffered visits and deletes.
 actor DatabaseMaintenance {
     private let writer: any DatabaseWriter
     private let compactionDelay: Duration
-    /// The newest maintenance task; each waits for the one before it.
     private var last: Task<Void, Never>?
-    /// A compaction is scheduled and has not started yet, so another request can join it.
     private var compactionQueued = false
 
     init(writer: any DatabaseWriter, compactionDelay: Duration) {
@@ -36,7 +32,6 @@ actor DatabaseMaintenance {
         self.compactionDelay = compactionDelay
     }
 
-    /// Compacts soon, once for any number of requests made before it starts.
     func scheduleCompaction() {
         guard !compactionQueued else { return }
         compactionQueued = true
@@ -47,7 +42,7 @@ actor DatabaseMaintenance {
             await previous?.value
             try? await Task.sleep(for: delay)
             self.compactionStarted()
-            // Lost, the space comes back at the next compaction; nothing is in it.
+            // If this fails, the next compaction gets the space back; nothing is in it.
             do { try await AppDatabase.compact(writer) } catch { WriteFailures.note("storage.compact", error) }
         }
     }
@@ -56,7 +51,6 @@ actor DatabaseMaintenance {
         compactionQueued = false
     }
 
-    /// Runs `operation` after any maintenance already scheduled.
     func run<T: Sendable>(_ operation: @escaping @Sendable () async throws -> T) async throws -> T {
         let previous = last
         let task = Task<T, any Error>(priority: .utility) {
@@ -67,7 +61,6 @@ actor DatabaseMaintenance {
         return try await task.value
     }
 
-    /// Waits until every scheduled maintenance task has finished.
     func idle() async {
         while let current = last {
             await current.value
@@ -79,9 +72,8 @@ actor DatabaseMaintenance {
 extension AppDatabase {
     static let lastMaintenanceKey = "maintenance.lastRun"
 
-    /// Rewrites the database file without free pages and empties the WAL. Runs on the database's
-    /// writer queue, never on the main thread. Clear History (all time) and clearing icons schedule it
-    /// on their own; call it directly only for tests.
+    /// Rewrites the database file without free pages and empties the WAL. Runs on the writer's queue. The
+    /// clears schedule it on their own; call it directly only in tests.
     public func compact() async throws {
         let writer = writer
         try await maintenance.run { try await Self.compact(writer) }
@@ -91,41 +83,37 @@ extension AppDatabase {
         let signpost = Signposts.signposter.beginInterval("storage.compact")
         defer { Signposts.signposter.endInterval("storage.compact", signpost) }
         try await writer.writeWithoutTransaction { db in
-            // VACUUM writes the new file through the WAL; the checkpoint moves it into the
-            // database and truncates the WAL to zero bytes. A reader still open can keep the
-            // checkpoint from truncating; the next one will.
+            // VACUUM writes the new file through the WAL; the checkpoint moves it into the database and
+            // truncates the WAL. A reader still open can keep the checkpoint from truncating; the next one will.
             try db.execute(sql: "VACUUM")
             try? db.checkpoint(.truncate)
         }
     }
 
-    /// Waits for scheduled compaction and maintenance to finish. For tests.
     public func waitForMaintenance() async {
         await maintenance.idle()
     }
 
-    /// Runs daily maintenance in the background once launch has settled
-    /// (`FixedChoices.maintenanceLaunchDelay`), if it has not run in the last
-    /// `FixedChoices.maintenanceInterval`. Call once after opening the database. Returns at once.
+    /// Runs daily maintenance in the background, if due, once launch has settled
+    /// (`FixedChoices.maintenanceLaunchDelay`). Call once after opening the database. Returns at once.
     public func scheduleDailyMaintenance() {
         Task(priority: .background) {
             try? await Task.sleep(for: FixedChoices.maintenanceLaunchDelay)
-            // Lost, it is due again at the next launch.
+            // If this fails, it is due again at the next launch.
             do { _ = try await self.runDailyMaintenanceIfDue() } catch { WriteFailures.note("storage.dailyMaintenance", error) }
         }
     }
 
-    /// Runs `runMaintenance` if the last run was `FixedChoices.maintenanceInterval` or more ago (or
-    /// never, or in the future because the clock moved). Returns nil when it was not due.
-    ///
-    /// The check runs inside the serialized maintenance task, so two callers never both run it.
+    /// Runs `runMaintenance` if the last run was `FixedChoices.maintenanceInterval` or more ago (or never, or
+    /// in the future because the clock moved). Returns nil when it was not due. The check runs inside the
+    /// serialized maintenance task, so two callers never both run it.
     @discardableResult
     public func runDailyMaintenanceIfDue() async throws -> MaintenanceReport? {
         try await runDailyMaintenanceIfDue(clock: { Date() })
     }
 
-    /// `clock` is read inside the serialized task, so a caller that queued earlier can never see
-    /// a later caller's run as a clock moved back. Tests pass a fixed clock.
+    /// `clock` is read inside the serialized task, so a caller that queued earlier never sees a later
+    /// caller's run as a clock moved back.
     func runDailyMaintenanceIfDue(clock: @escaping @Sendable () -> Date) async throws -> MaintenanceReport? {
         try await maintenance.run {
             let now = clock()
@@ -148,7 +136,6 @@ extension AppDatabase {
         }
     }
 
-    /// One maintenance pass. `maxPlaces` and `maxAge` are for tests.
     func runMaintenance(
         now: Date,
         lastRun: Date?,
@@ -160,7 +147,7 @@ extension AppDatabase {
         }
     }
 
-    /// The pass itself. Run it only inside `maintenance.run`.
+    /// Run it only inside `maintenance.run`.
     private func performMaintenance(
         now: Date, lastRun: Date?, maxPlaces: Int, maxAge: TimeInterval
     ) async throws -> MaintenanceReport {
@@ -175,7 +162,6 @@ extension AppDatabase {
             report.set(pruned)
         }
         try await writer.write { db in
-            // Merges the full-text index's segments, so searches read fewer b-trees.
             try db.execute(sql: "INSERT INTO \(Schema.historyRanked)(\(Schema.historyRanked)) VALUES('optimize')")
             try db.execute(sql: "INSERT INTO \(Schema.historyLead)(\(Schema.historyLead)) VALUES('optimize')")
             // The first index, while pages are still moving out of it (`HistorySearchIndex`).
@@ -190,13 +176,10 @@ extension AppDatabase {
                 arguments: [Self.lastMaintenanceKey, String(now.timeIntervalSince1970)]
             )
         }
-        // Refreshes the query planner's statistics where they went stale; cheap when nothing did.
         try await writer.writeWithoutTransaction { db in try db.execute(sql: "PRAGMA optimize") }
         return report.value
     }
 
-    /// Expires old visits and pages, caps history, ages adaptive history and drops stale icons, in
-    /// one transaction.
     static func prune(
         now: Date, lastRun: Date?, maxPlaces: Int, maxAge: TimeInterval, in db: Database
     ) throws -> MaintenanceReport {
@@ -248,7 +231,6 @@ extension AppDatabase {
     }
 }
 
-/// Carries the prune report out of the history writer's closure.
 private final class ReportBox: @unchecked Sendable {
     private let lock = NSLock()
     private var report = MaintenanceReport()

@@ -3,17 +3,16 @@ import PlainSQLite
 import Synchronization
 import Testing
 
-/// Every cell of S0's GRDB 7.12 oracle (`Values/values.json`, `Values/date-parser.json`, recorded
-/// on GRDB in step 0 and frozen): 34 stored values × 9 types × 7 read paths, the bindings, and the
-/// date parser. PlainSQLite must read and bind exactly as GRDB did.
+/// PlainSQLite reads and binds exactly as GRDB 7.12 did: every cell recorded on GRDB
+/// (`Values/values.json`, `Values/date-parser.json`; frozen).
 ///
 /// Path mapping: `fetchOne`, `fetchAll` (first) are the typed fetches; `optionalFetchAll` (GRDB's
 /// `Optional<T>.fetchAll`, which Plain does not use) reads as a cursor's `decodeIfPresent`;
 /// `cursorRow` is a borrowed row's `decodeIfPresent`; `copiedRow` an owned row's; `record` and
 /// `recordRequired` are a `StoredRecord` decoding with `decodeIfPresent` and `decode`.
 ///
-/// One recorded difference: GRDB traps (a debug assert in its date parser) on Date text with a
-/// NUL; PlainSQLite throws (design, Deviations).
+/// One difference: GRDB traps (a debug assert in its date parser) on Date text with a NUL;
+/// PlainSQLite throws.
 @Suite struct ValueGoldenTests {
     struct StoredProbe: Decodable { var literal: String; var cell: String; var reads: [String: [String: String]] }
     struct BindProbe: Decodable { var label: String; var cell: String; var expanded: String; var readBack: String? }
@@ -27,7 +26,7 @@ import Testing
 
     static func hex(_ data: some Sequence<UInt8>) -> String { data.map { String(format: "%02x", $0) }.joined() }
 
-    /// S0's encoding of a read value (`Reflect`).
+    /// The recording's encoding of a read value.
     static func render(_ value: Any) -> String {
         switch value {
         case let v as Int: String(v)
@@ -43,7 +42,7 @@ import Testing
         }
     }
 
-    /// S0's encoding of a stored cell.
+    /// The recording's encoding of a stored cell.
     static func cell(_ value: DatabaseValue) -> String {
         switch value {
         case .null: "null"
@@ -101,7 +100,6 @@ import Testing
         }
     }
 
-    /// Types with a fast path.
     static func reads<T: DatabaseValueConvertible & StatementColumnDecodable>(_: T.Type, _ db: Database) -> [String: String] {
         [
             "fetchOne": outcome { try T.fetchOne(db, sql: query, arguments: [1]) },
@@ -114,8 +112,8 @@ import Testing
         ]
     }
 
-    /// URL: no fast path; there is no typed fetch, so the two fetch cells read like the cursor,
-    /// with NULL throwing in `fetchAll` as GRDB's non-optional fetch does.
+    /// No fast path and no typed fetch: the two fetch cells read like the cursor, with NULL
+    /// throwing in `fetchAll` as GRDB's non-optional fetch does.
     static func urlReads(_ db: Database) -> [String: String] {
         [
             "fetchOne": optionalCursor(db) { try $0.decodeIfPresent(URL.self, at: 0) },
@@ -149,7 +147,6 @@ import Testing
             #expect(cell == probe.cell, "\(probe.literal)")
             for (type, paths) in probe.reads {
                 if paths == ["all": "trap: SQLiteDateParser assert (debug)"] {
-                    // GRDB traps; PlainSQLite throws on every path but the NULL-checking ones.
                     #expect(Set(reads[type]!.values) == ["throws"], "\(probe.literal) \(type)")
                     continue
                 }

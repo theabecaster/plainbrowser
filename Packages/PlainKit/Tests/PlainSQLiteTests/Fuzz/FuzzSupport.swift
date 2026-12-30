@@ -4,8 +4,7 @@ import SQLite3
 import Synchronization
 import Testing
 
-// Shared pieces of the stress and fuzz-finding suites (lane Z): a seeded generator, a Plain-like
-// schema with custom functions, temporary folders, a raw SQLite connection, and a deadline.
+// Shared pieces of the stress and fuzz-finding suites.
 //
 // Knob (environment):
 //   PLAIN_STRESS_SCALE    multiplies the stress suites' iteration counts (default 1)
@@ -41,14 +40,11 @@ struct FuzzRNG: Sendable {
         return z ^ (z >> 31)
     }
 
-    /// 0..<bound
     mutating func below(_ bound: Int) -> Int { Int(next() % UInt64(max(bound, 1))) }
     mutating func range(_ range: ClosedRange<Int>) -> Int { range.lowerBound + below(range.count) }
-    /// True `percent` times out of 100.
     mutating func chance(_ percent: Int) -> Bool { below(100) < percent }
     mutating func pick<T>(_ values: [T]) -> T { values[below(values.count)] }
 
-    /// An index drawn by weight.
     mutating func weighted(_ weights: [Int]) -> Int {
         var roll = below(weights.reduce(0, +))
         for (index, weight) in weights.enumerated() {
@@ -63,18 +59,16 @@ struct FuzzRNG: Sendable {
     }
 }
 
-/// What a fuzzed body throws to roll its transaction back.
 struct FuzzAbort: Error {}
-/// What the fuzzed SQL function throws when it is not a `DatabaseError`.
 struct FuzzFunctionFailure: Error, CustomStringConvertible {
     var description: String { "fuzz function failure" }
 }
 
 // MARK: - Schema
 
-/// Plain's shapes in small: camel-case tables, AUTOINCREMENT, foreign keys with cascade and set
-/// null, an external-content FTS5 table kept by triggers, a conflict-replace outbox written by
-/// triggers that call a custom function, a text-keyed table for upserts, a WITHOUT ROWID table.
+/// Plain's shapes in small: camel-case tables, foreign keys with cascade and set null, an
+/// external-content FTS5 table kept by triggers, an outbox written by triggers that call a custom
+/// function, a text-keyed table for upserts, a WITHOUT ROWID table.
 enum FuzzSchema {
     static let tables = """
         CREATE TABLE historyPlace (
@@ -110,7 +104,7 @@ enum FuzzSchema {
         END;
         """
 
-    /// Triggers that call the custom functions, as Plain's sync triggers call `plain_sync_tracking()`.
+    /// As Plain's sync triggers call `plain_sync_tracking()`.
     static let tracking = """
         CREATE TRIGGER tab_sync_ai AFTER INSERT ON tab WHEN fuzz_tracking() BEGIN
             INSERT INTO syncOutbox (kind, key) VALUES ('tab', new.id);
@@ -148,10 +142,8 @@ enum FuzzSchema {
     static var all: String { [tables, search, seedRows, tracking].joined(separator: "\n") }
 }
 
-/// Per-run state the database's connections share: the custom functions' switches.
 final class FuzzEnv: Sendable {
     let tracking = Mutex(true)
-    /// 0: `fuzz_check` returns its argument. 1: throws a `DatabaseError`. 2: throws another error.
     let failMode = Mutex(0)
 
     var prepare: @Sendable (Database) throws -> Void {
@@ -172,7 +164,6 @@ final class FuzzEnv: Sendable {
 
 // MARK: - Temporary folders
 
-/// A folder under the temporary directory, removed on deinit.
 final class FuzzFolder: Sendable {
     let url: URL
 
@@ -187,8 +178,7 @@ final class FuzzFolder: Sendable {
 
 // MARK: - Raw SQLite
 
-/// A connection over the C API with nothing of PlainSQLite's in between: it reads what a closed
-/// database left in its file.
+/// Nothing of PlainSQLite's in between: it reads what a closed database left in its file.
 final class RawSQLite {
     let handle: OpaquePointer
 
@@ -233,8 +223,8 @@ final class RawSQLite {
 
 // MARK: - Deadlines
 
-/// Runs `body`; if it has not returned after `seconds`, the process stops with `what`. A hang is a
-/// deadlock or a continuation that was never resumed, and no test can recover from either.
+/// A hang is a deadlock or a continuation that was never resumed, and no test can recover from
+/// either, so the process stops with `what`.
 func fuzzDeadline<T>(_ seconds: Double, _ what: String, _ body: () async throws -> T) async rethrows -> T {
     let watchdog = DispatchWorkItem {
         FileHandle.standardError.write(Data("FUZZ DEADLINE (\(seconds) s): \(what)\n".utf8))

@@ -2,7 +2,6 @@ import Foundation
 import PlainSQLite
 import Testing
 
-/// A rowid record whose physical column order differs from its encoding order.
 struct Item: RowIDRecord, Equatable, Sendable {
     var id: Int64?
     var name: String
@@ -40,7 +39,6 @@ struct Item: RowIDRecord, Equatable, Sendable {
     static let createSQL = "CREATE TABLE item (id INTEGER PRIMARY KEY, tag TEXT NOT NULL, name TEXT NOT NULL, score REAL)"
 }
 
-/// A record with a composite, non-rowid key.
 struct Pair: StoredRecord, Equatable, Sendable {
     var a: String
     var b: Int

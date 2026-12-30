@@ -2,8 +2,8 @@ import Foundation
 import PlainSQLite
 import Testing
 
-/// Section 6's conversion table, per path: binding, the fast path (typed fetches, borrowed rows)
-/// and the strict path (owned rows). Values sit in an untyped column, so no affinity converts them.
+/// The conversions per path: binding, the fast path (typed fetches, borrowed rows) and the strict
+/// path (owned rows). Values sit in an untyped column, so no affinity converts them.
 @Suite struct ValueConversionTests {
     let database: TestDatabase
 
@@ -12,7 +12,6 @@ import Testing
         try database.writer.bootstrapWrite { db in try db.execute(sql: "CREATE TABLE p (v)") }
     }
 
-    /// Stores `literal` (SQL) in `p.v`, then runs `body` in a read.
     func withStored<T: Sendable>(_ literal: String, _ body: @escaping @Sendable (Database) throws -> T) async throws -> T {
         try await database.writer.write { db in
             try db.execute(sql: "DELETE FROM p")
@@ -21,7 +20,6 @@ import Testing
         return try await database.writer.read(body)
     }
 
-    /// Binds `value`, then returns `typeof(v)` and the stored value read back raw.
     func bind(_ value: some DatabaseValueConvertible) async throws -> (String, DatabaseValue) {
         try await database.writer.write { db in
             try db.execute(sql: "DELETE FROM p")
@@ -97,7 +95,6 @@ import Testing
     // MARK: Integers and reals
 
     @Test func integersFromReals() async throws {
-        // GRDB rounds a REAL toward zero on both paths (StandardLibrary.swift:293-305).
         let (fast, strict, strict64) = try await withStored("2.9") { db in
             let row = try Row.fetchOne(db, sql: "SELECT v FROM p")!
             return (try Int.fetchOne(db, sql: "SELECT v FROM p"), row[0] as Int, row[0] as Int64)

@@ -4,8 +4,6 @@ import SQLite3
 import Synchronization
 import Testing
 
-/// The rest of the backend contract: functions, schema queries, counters, checkpoint, trace,
-/// connection setup, memory release and close.
 @Suite struct BackendTests {
     @Test(arguments: WriterKind.allCases)
     func functionsConvertValuesBothWays(_ kind: WriterKind) async throws {
@@ -65,7 +63,7 @@ import Testing
             try db.execute(sql: "CREATE TABLE syncOutbox (x); CREATE VIEW v AS SELECT 1; CREATE TEMP TABLE scratch (y)")
             return try ["syncOutbox", "SYNCOUTBOX", "v", "scratch", "sqlite_master", "missing"].map { try db.tableExists($0) }
         }
-        // GRDB 7.12: tables only, in any schema; views and sqlite_master are not tables.
+        // As in GRDB 7.12: tables only, in any schema; views and sqlite_master are not tables.
         #expect(results == [true, true, false, true, false, false])
     }
 
@@ -114,8 +112,7 @@ import Testing
         #expect(traced.map(\.expandedSQL) == ["SELECT 41 + 1"])
     }
 
-    /// The raw handle is the connection the operation runs on: what the C API changes through it
-    /// the operation sees, and readers get their own connection.
+    /// What the C API changes through it the operation sees, and readers get their own connection.
     @Test(arguments: WriterKind.allCases)
     func sqliteConnectionIsTheOperationsConnection(_ kind: WriterKind) async throws {
         let database = try TestDatabase(kind)
@@ -164,8 +161,8 @@ import Testing
         #expect(try await database.writer.read { db in try Int.fetchOne(db.cachedStatement(sql: "SELECT count(*) FROM t")) } == 1)
     }
 
-    /// Cached statements keep working across a schema change (GRDB re-prepares them) and a memory
-    /// release, still validate their arguments, and never keep a connection from closing.
+    /// They are prepared again after a schema change, still validate their arguments, and never
+    /// keep a connection from closing.
     @Test(arguments: WriterKind.allCases)
     func cachedStatementsReuseAndInvalidateMetadata(_ kind: WriterKind) async throws {
         let database = try TestDatabase(kind)
@@ -197,8 +194,8 @@ import Testing
         }
     }
 
-    /// The primary code comes from an extended one, and an error without a message gets
-    /// SQLite's text for its code. (The description's exact wording is not pinned.)
+    /// An error without a message gets SQLite's text for its code. The description's exact wording
+    /// is not pinned.
     @Test func primaryCodeComesFromTheExtendedOne() {
         let error = DatabaseError(resultCode: SQLITE_CONSTRAINT | (3 << 8), message: "m", sql: " SELECT 1 ")
         #expect(error.resultCode == SQLITE_CONSTRAINT)

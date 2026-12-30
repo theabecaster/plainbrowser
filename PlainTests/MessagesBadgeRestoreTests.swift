@@ -2,9 +2,8 @@
 import Observation
 import XCTest
 
-/// Verifies `MessagesNotifications.apply()` end-to-end inside the hosted app, where
-/// `UNUserNotificationCenter.current()` is available (calling `apply()` on a ready service
-/// crashes the unhosted package xctest runner when it reaches `registerIfAuthorized()`).
+/// Hosted: `apply()` on a ready service crashes the unhosted package xctest runner when it reaches
+/// `registerIfAuthorized()`.
 @MainActor
 final class MessagesBadgeRestoreTests: XCTestCase {
     private final class FakeBadgeCenter: BadgeCenter {
@@ -53,8 +52,8 @@ final class MessagesBadgeRestoreTests: XCTestCase {
 
     func testApplySetsBadgeOnReadyServiceWithTwoUnreadAndNoQuarantine() async throws {
         let service = MessagesService.preview()
-        // `PreviewBackend` delivers its initial `.ready`, `.connected`, and 2-unread state
-        // asynchronously through the service's event stream.
+        // `PreviewBackend` delivers its first state asynchronously through the service's event
+        // stream.
         let ready = expectation(description: "preview service ready with 2 unread and no quarantine")
         let waiter = ReadyWaiter(service: service, expectation: ready)
         defer { waiter.stop() }

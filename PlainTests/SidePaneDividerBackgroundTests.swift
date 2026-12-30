@@ -9,10 +9,9 @@ import UIKit
 import WebEngine
 import XCTest
 
-/// A divider settle under way when the window's scene leaves the screen ends where it was going
-/// at once, as the pane's own slide does (`settleSidePane`): nothing is left half way to land in
-/// one frame on return. Hosted in the app because the settle's `SpringDriver` needs a window
-/// scene to get frames.
+/// A settle under way ends where it was going at once: nothing is left half way to land in one
+/// frame on return. Hosted in the app because the settle's `SpringDriver` needs a window scene to
+/// get frames.
 @MainActor
 final class SidePaneDividerBackgroundTests: XCTestCase {
     func testASettleUnderWayEndsWhenTheSceneLeaves() async throws {
@@ -48,14 +47,14 @@ final class SidePaneDividerBackgroundTests: XCTestCase {
         let takesOverBefore = browser.sidePaneUI.takesOver
         let moved = divider.step(wider: true, cause: .user) || divider.step(wider: false, cause: .user)
         XCTAssertTrue(moved, "the divider has a rest to step to (may act: \(browser.sidePaneDividerMayAct))")
-        // At once, in the same turn: no frame can end the spring first.
+        // In the same turn: no frame can end the spring first.
         XCTAssertTrue(divider.isSettlingForTest, "the settle runs")
 
         NotificationCenter.default.post(name: UIScene.didEnterBackgroundNotification, object: scene)
 
         XCTAssertFalse(divider.isSettlingForTest, "the settle ended when the scene left")
         XCTAssertFalse(divider.isActive)
-        // Ended where it was going (not stopped where it was): the new rest is committed.
+        // Ended where it was going, not stopped where it was.
         XCTAssertTrue(
             browser.sidePaneUI.restWidth != restBefore || browser.sidePaneUI.takesOver != takesOverBefore,
             "the step's rest is committed"

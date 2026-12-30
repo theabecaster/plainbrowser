@@ -3,9 +3,8 @@ import TabGalleryUI
 import UIKit
 import XCTest
 
-/// An empty tab's card drawn off screen (docs/decisions.md, "Empty-tab cards are drawn at rest"):
-/// the resting copy takes the window's appearance it is given, Light, Dark and private Coal,
-/// drawn one after another as the shell does after an appearance change.
+/// Drawn one after another, as the shell does after an appearance change (docs/decisions.md,
+/// "Empty-tab cards are drawn at rest").
 @MainActor
 final class StartPictureTests: XCTestCase {
     private let size = CGSize(width: 402, height: 874)
@@ -23,7 +22,7 @@ final class StartPictureTests: XCTestCase {
         let image = UIGraphicsImageRenderer(size: size, format: format).image { context in
             copy.layer.render(in: context.cgContext)
         }
-        // The paper near the top, away from the mark and the glow.
+        // Away from the mark and the glow.
         let cg = try! XCTUnwrap(image.cgImage)
         var pixel = [UInt8](repeating: 0, count: 4)
         let context = CGContext(
@@ -34,8 +33,7 @@ final class StartPictureTests: XCTestCase {
         return pixel.prefix(3).map(Double.init)
     }
 
-    /// Each look's own paper, within its grain: navy and Coal are both dark, so brightness alone
-    /// would pass one for the other.
+    /// Navy and Coal are both dark, so brightness alone would pass one for the other.
     func testRestingCopyTakesTheAppearanceItIsGiven() {
         let day = [255.0, 246, 230], navy = [10.0, 33, 51], coal = [18.0, 18, 18]
         for (isPrivate, style, expected, name) in [

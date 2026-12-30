@@ -7,9 +7,8 @@ import UIKit
 import WebEngine
 import XCTest
 
-/// Full Keyboard Access (or a keyboard's Tab) moving focus into the side pane with the search
-/// sheet up closes the sheet, as a touch there does; focus elsewhere leaves it open. Hosted: the
-/// side pane needs a wide window in a scene.
+/// Full Keyboard Access (or a keyboard's Tab) moving focus into the pane closes the sheet, as a
+/// touch there does. Hosted: the side pane needs a wide window in a scene.
 @MainActor
 final class SidePaneFocusTests: XCTestCase {
     func testFocusIntoThePaneClosesTheSearchSheet() async throws {
@@ -48,15 +47,14 @@ final class SidePaneFocusTests: XCTestCase {
         browser.sidePaneTookFocus(browser.webContainer)
         XCTAssertTrue(browser.isEditingAddress)
 
-        // Focus on a control inside the pane: the sheet closes.
         let control = UIButton(type: .system)
         pane.addSubview(control)
         defer { control.removeFromSuperview() }
         browser.sidePaneTookFocus(control)
         XCTAssertFalse(browser.isEditingAddress, "focus in the pane closed the search sheet")
 
-        // VoiceOver's own activation of a pane control (no touch, no focus move): the control's
-        // announcement closes the sheet through the browser's observer.
+        // VoiceOver's activation has no touch and no focus move: the control's announcement closes
+        // the sheet through the browser's observer.
         browser.beginAddressEditing()
         XCTAssertTrue(browser.isEditingAddress, "the search sheet is up again")
         NotificationCenter.default.post(name: .plainActivatesWithoutTouch, object: control)

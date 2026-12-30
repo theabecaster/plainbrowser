@@ -9,7 +9,6 @@ import UIKit
 @testable import WebEngine
 import XCTest
 
-/// A slide that turns around, or starts from Full Width, goes on from what is drawn.
 /// The content-mode check hears an open once its page has its width.
 @MainActor
 final class SidePaneSlideTurnTests: XCTestCase {
@@ -113,12 +112,12 @@ final class SidePaneSlideTurnTests: XCTestCase {
         try await checkReopenMidClose(stall: 0, stallAfterTheCall: false, name: "reopen mid-close")
     }
 
-    /// A main-thread stall just before the reopen (a late frame mid-close) never makes the turn jump.
+    /// A late frame mid-close.
     func testAReopenRightAfterALateFrameGoesOnFromWhereThePaneIs() async throws {
         try await checkReopenMidClose(stall: 0.05, stallAfterTheCall: false, name: "reopen after a stall")
     }
 
-    /// Work in the same turn as the reopen (a 50 ms stall after the call) never makes the turn jump.
+    /// A 50 ms stall after the call, in the same turn.
     func testAReopenWithWorkInItsTurnGoesOnFromWhereThePaneIs() async throws {
         try await checkReopenMidClose(stall: 0.05, stallAfterTheCall: true, name: "reopen with work in its turn")
     }
@@ -261,9 +260,8 @@ final class SidePaneSlideTurnTests: XCTestCase {
         #endif
     }
 
-    /// An animated open pauses content-mode checks (`panesWillChange`) when it starts holding the
-    /// page; that pause must always be owed its end notice, whether or not the page's size changes
-    /// later.
+    /// The pause (`panesWillChange`) must be owed its end notice whether or not the page's size
+    /// changes later.
     func testAnOpensHoldOnThePageIsAlwaysOwedItsEnd() async throws {
         let (browser, window) = try makeHostedBrowser()
         defer { Self.cleanUp(browser, window: window) }
@@ -412,8 +410,9 @@ final class SidePaneSlideTurnTests: XCTestCase {
         }
     }
 
-    /// The pane's slide ends once it moves less than half a point a frame within half a point of its rest, not after the spring's sub-point tail.
-    /// Until the slide ends, the bar takes touches only for the control that started it (rule C), so a tail the eye can't see must not hold the bar.
+    /// The slide ends once it moves less than half a point a frame within half a point of its rest:
+    /// until it ends, the bar takes touches only for the control that started it, so a tail the eye
+    /// can't see must not hold it.
     func testASlideEndsWhenItsMotionIsOverSoTheBarTakesTapsAtOnce() async throws {
         let (browser, window) = try makeHostedBrowser()
         defer { Self.cleanUp(browser, window: window) }
@@ -503,8 +502,6 @@ final class SidePaneSlideTurnTests: XCTestCase {
         let windowEnd: CGFloat
     }
 
-    /// Records `duo.laneLeading.constant` and `duo.laneWidth.constant` on each driver tick and
-    /// display frame while a slide is being checked.
     @MainActor
     private final class LaneRecorder {
         struct Sample {
@@ -535,8 +532,6 @@ final class SidePaneSlideTurnTests: XCTestCase {
         }
     }
 
-    /// Records the side pane's leading x, the page's trailing edge, and the bar's lane end on
-    /// each drawn frame.
     @MainActor
     private final class PaneProbe: NSObject {
         private let browser: BrowserViewController

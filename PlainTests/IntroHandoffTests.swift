@@ -5,9 +5,9 @@ import PlainShared
 import UIKit
 import XCTest
 
-/// Bug audit W15: a widget link or an App Intent that arrives during the intro's 220 ms dissolve
-/// takes over from the intro, and the intro's finish, already on its way, built the browser a
-/// second time. Hosted in the app because the scene delegate needs a window scene.
+/// A widget link or an App Intent that arrives during the intro's 220 ms dissolve takes over from
+/// the intro, whose finish is already on its way and must not build the browser a second time.
+/// Hosted in the app because the scene delegate needs a window scene.
 @MainActor
 final class IntroHandoffTests: XCTestCase {
     func testACommandDuringTheIntrosFinishBuildsTheBrowserOnce() throws {
@@ -23,7 +23,6 @@ final class IntroHandoffTests: XCTestCase {
         let intro = try XCTUnwrap(delegate.introWindow?.rootViewController as? IntroViewController)
         let finish = try XCTUnwrap(intro.onFinish, "the intro's finish, as its dissolve task will call it")
 
-        // The intro finished; its dissolve is running when a widget link arrives.
         delegate.receive([.focusSearch], in: scene)
         XCTAssertNil(delegate.introWindow, "the intro gives way to the link")
         XCTAssertTrue(delegate.browserShown)

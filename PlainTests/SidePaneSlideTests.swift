@@ -9,11 +9,9 @@ import UIKit
 import WebEngine
 import XCTest
 
-/// A late frame (a main-thread stall) must never make the side pane's slide catch up by the wall
-/// clock (seen on the Duo's inner screen under load: the pane held at 946, then jumped to 836).
-/// The slide shows every part of itself without jumping or stepping backward.
-/// The page's edge and the bar stay joined to the pane on every frame, the stalled one too (one clock for all three).
-/// Hosted in the app because the slide's `SpringDriver` needs a window scene to get frames.
+/// A late frame (a main-thread stall) must never make the slide catch up by the wall clock. The
+/// page's edge and the bar stay joined to the pane on every frame, the stalled one too. Hosted in
+/// the app because the slide's `SpringDriver` needs a window scene to get frames.
 @MainActor
 final class SidePaneSlideTests: XCTestCase {
     override func setUp() async throws {
@@ -150,12 +148,12 @@ final class SidePaneSlideTests: XCTestCase {
         let windowEnd: CGFloat
         let animating: Bool
         let stalled: Bool
-        /// How many slide driver ticks had run when the sample was taken (Debug builds; 0 otherwise).
+        /// Debug builds; 0 otherwise.
         let drawnSoFar: Int
     }
 
-    /// Records the side pane's leading x, the page's trailing edge, and the bar's lane end on
-    /// each display frame and stalls the main thread once mid-slide to simulate a late frame.
+    /// Samples the pane, the page and the bar on each display frame, and stalls the main thread
+    /// once mid-slide.
     @MainActor
     private final class PaneProbe: NSObject {
         private let browser: BrowserViewController
@@ -372,20 +370,18 @@ final class SidePaneSlideTests: XCTestCase {
         let travel = abs(first - last)
         XCTAssertGreaterThan(travel, 100, "\(name): travel (\(travel)) from \(first) to \(last)")
 
-        // The driver tick each sample shows. On a busy Mac the probe's display link misses frames
-        // the driver's update link still draws (seen on test Mac 1 at a load of 30 to 54: one sample
-        // pair spanned four driver ticks, two of them capped). Those frames are checked tick by tick
-        // in `checkTicks`; here a pair is held to a frame's limit only when the probe saw the two
-        // ticks it spans one after the other. Every sample must show a place the driver had drawn by
-        // then, so a slide moved by anything but the driver (a jump by the wall clock outside it)
-        // still fails.
+        // On a busy Mac the probe's display link misses frames the driver's update link still
+        // draws. Those frames are checked tick by tick in `checkTicks`; here a pair is held to a
+        // frame's limit only when the probe saw the two ticks it spans one after the other. Every
+        // sample must show a place the driver had drawn by then, so a slide moved by anything but
+        // the driver still fails.
         let shown = drawn.flatMap { shownTicks(frames, drawn: $0, openPlace: openPlace, name: name) }
 
         // The slide's clock advances at most 1/30 s per drawn frame. At this spring's peak speed
         // (about 6.6 travel per second) that is under 0.22 of the travel per driver tick; a sample
-        // pair right after the stall may also hold the stalled frame's own step, so it gets 0.5.
-        // A slide that catches up by the wall clock covers most of what is left: about 0.75 with a
-        // 150 ms stall, more with 300 ms.
+        // pair right after the stall may also hold the stalled frame's own step, so it gets 0.5. A
+        // catch-up by the wall clock covers most of what is left: about 0.75 with a 150 ms stall,
+        // more with 300 ms.
         for index in 1..<samples.count {
             let a = samples[index - 1]
             let b = samples[index]
@@ -405,10 +401,8 @@ final class SidePaneSlideTests: XCTestCase {
         }
     }
 
-    /// The index of the driver tick each sample shows, nil (and a failure) when a sample shows a
-    /// place the driver had not drawn by then. Only ticks that had run when the sample was taken
-    /// count (a pane that jumps ahead to where the driver gets later fails). Ties near rest go to
-    /// the earliest tick not before the last one.
+    /// The driver tick each sample shows, nil (and a failure) when it shows a place the driver had
+    /// not drawn by then. Ties near rest go to the earliest tick not before the last one.
     private static func shownTicks(_ frames: [Frame], drawn: [CGFloat], openPlace: CGFloat, name: String) -> [Int]? {
         guard !drawn.isEmpty else {
             XCTFail("\(name): no driver ticks to match samples to")
@@ -453,10 +447,8 @@ final class SidePaneSlideTests: XCTestCase {
                 } ?? "none")
         )
         // The wall-clock work time is printed, not checked: on a busy Mac it holds the time the
-        // main thread waited for a core (test Mac 1 at a load of 28: 75 ms of wall time, 5.2 ms of
-        // CPU). The check is on each frame's own CPU time. Measured on loaded test Macs, the
-        // slide's frames use at most about 8 ms; 16 ms (one 60 Hz frame) leaves twice that and still
-        // fails a frame whose own work would drop a frame.
+        // main thread waited for a core. The check is on each frame's own CPU time: at most about 8
+        // ms on loaded test Macs, so 16 ms (one 60 Hz frame) leaves twice that.
         let cpus = SidePaneDividerMeter.lastCPUs
         let cpuMax = cpus.max() ?? 0
         print(
@@ -471,8 +463,7 @@ final class SidePaneSlideTests: XCTestCase {
         #endif
     }
 
-    /// One 60 Hz frame, in milliseconds: about twice the most CPU a slide frame used on a loaded
-    /// test Mac (see `checkMeter`).
+    /// One 60 Hz frame (see `checkMeter`).
     private static let slideFrameCPULimitMs: Double = 16
 
     private static func checkJoined(_ frames: [Frame], opening: Bool, name: String) {

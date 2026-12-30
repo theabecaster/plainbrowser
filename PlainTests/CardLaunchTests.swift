@@ -4,8 +4,7 @@ import Messages
 import PlainShared
 import XCTest
 
-/// The question a background launch asks (`CountdownActivities.startMessagesForACard`): is a
-/// countdown card up, or does one appear? Two tests ask ActivityKit itself, in the hosted app.
+/// Hosted in the app: two tests ask ActivityKit itself.
 @MainActor
 final class CardLaunchTests: XCTestCase {
     private static let tag = "launch-test"
@@ -17,7 +16,7 @@ final class CardLaunchTests: XCTestCase {
         }
     }
 
-    /// A card that ActivityKit lists (its list lags a request).
+    /// ActivityKit's list lags a request.
     private func putUpCard(endsIn seconds: Double) async throws {
         let now = Date().timeIntervalSince1970 * 1_000
         let card = try await SystemActivityKit(clock: nil, recordStore: nil).start(CountdownActivityStartRequest(
@@ -42,7 +41,7 @@ final class CardLaunchTests: XCTestCase {
         await expectAStart()
     }
 
-    /// A card whose countdown is over is up until Plain ends it: Messages starts for it too.
+    /// A card whose countdown is over is up until Plain ends it.
     func testACardPastItsEndStartsMessages() async throws {
         try await putUpCard(endsIn: -5)
         await expectAStart()
@@ -67,7 +66,7 @@ final class CardLaunchTests: XCTestCase {
         await fulfillment(of: [started], timeout: 10)
     }
 
-    /// The question never holds the main thread, which has the window to make.
+    /// The main thread has the window to make.
     func testItAsksOffTheMainThread() async {
         let asked = expectation(description: "asked")
         CountdownActivities.startMessagesForACard(isUp: {

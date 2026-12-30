@@ -9,8 +9,8 @@ import UIKit
 import UniformTypeIdentifiers
 import WebKit
 
-/// The link context menu: what a long press on a link or an image offers, with a live preview of
-/// the link. Built by `WebViewPool.linkMenu(for:in:)`, turned into UIKit by `configuration`.
+/// What a long press on a link or an image offers, with a live preview of the link. Built by
+/// `WebViewPool.linkMenu(for:in:)`, turned into UIKit by `configuration`.
 struct LinkMenu {
     let element: LinkElement
     let sections: [[LinkMenuItem]]
@@ -18,9 +18,8 @@ struct LinkMenu {
     var items: [LinkMenuItem] { sections.flatMap(\.self) }
     var hasPreview: Bool { LinkMenuRules.hasPreview(element) }
 
-    /// The menu, one inline group per section. `perform` runs the chosen item. `suggested` is the
-    /// menu WebKit would show: on a picture, its Copy Subject and Look Up join as the last section
-    /// (`imageIntelligence`).
+    /// One inline group per section. `suggested` is the menu WebKit would show: on a picture, its
+    /// Copy Subject and Look Up join as the last section (`imageIntelligence`).
     func menu(suggested: [UIMenuElement] = [], perform: @escaping (LinkMenuItem) -> Void) -> UIMenu {
         var children: [UIMenuElement] = sections.map { section in
             UIMenu(options: .displayInline, children: section.map { item in
@@ -38,23 +37,22 @@ struct LinkMenu {
         return UIMenu(children: children)
     }
 
-    /// WebKit's Copy Subject (lift the subject off the picture) and Look Up (Visual Look Up: the
-    /// plant, the landmark, the painting), in that order, from the menu WebKit would show. WebKit
-    /// offers them only where the device runs the image analysis and found a subject or something
-    /// to look up, so Plain shows them exactly then, with Apple's own titles, and runs them through
-    /// WebKit: Plain does no analysis of its own (docs/decisions.md, "The image menu").
+    /// WebKit's Copy Subject and Look Up (Visual Look Up), in that order, from the menu WebKit
+    /// would show. WebKit offers them only where the device found a subject or something to look
+    /// up, so Plain shows them exactly then, with Apple's own titles (docs/decisions.md, "The image
+    /// menu").
     static func imageIntelligence(in suggested: [UIMenuElement]) -> [UIMenuElement] {
         let actions = flatten(suggested)
         return imageIntelligenceIdentifiers.compactMap { names in
             actions.first { action in
-                // Only one WebKit titled and shows: with nothing found, Look Up comes untitled.
+                // With nothing found, Look Up comes untitled.
                 !action.title.isEmpty && !action.attributes.contains(.hidden)
                     && names.contains { action.identifier.rawValue.hasSuffix($0) }
             }
         }
     }
 
-    /// WebKit's identifiers for its Copy Subject and Look Up actions (`_WKElementAction`'s
+    /// WebKit's identifiers for the two actions (`_WKElementAction`'s
     /// `WKElementActionTypeCopyCroppedImage` and `WKElementActionTypeRevealImage`).
     static let imageIntelligenceIdentifiers: [[String]] = [["CopyCroppedImage", "CopySubject"], ["RevealImage", "LookUp"]]
 
@@ -73,7 +71,7 @@ private struct PressedImageReply: Sendable {
     let time: Double
 }
 
-/// A live preview of a link: a web view from the pool loading it. Released with the controller.
+/// A web view from the pool loads the link; it is released with the controller.
 final class LinkPreviewController: UIViewController {
     private let webView: WKWebView
     private let onRelease: (WKWebView) -> Void
@@ -99,9 +97,8 @@ final class LinkPreviewController: UIViewController {
 extension WebViewPool {
     // MARK: - Building the menu
 
-    /// The menu for a long press in `tab`. `linkURL` is what WebKit reports; the pressed image, if
-    /// any, comes from the page (one round trip, capped at `EngineChoices.pressedElementTimeout`).
-    /// Nil when there is nothing to offer.
+    /// `linkURL` is what WebKit reports; the pressed image, if any, comes from the page (one round
+    /// trip, capped at `EngineChoices.pressedElementTimeout`). Nil when there is nothing to offer.
     func linkMenu(for linkURL: URL?, in tab: Tab) async -> LinkMenu? {
         // A page Screen Time covers has no links to offer (its links would preview the page).
         guard let webView = existingWebView(for: tab), !webView.isBlockedByScreenTime else { return nil }
@@ -109,10 +106,9 @@ extension WebViewPool {
         let interval = signposter.beginInterval(Signposts.linkMenu, id: signposter.makeSignpostID())
         defer { signposter.endInterval(Signposts.linkMenu, interval) }
         var element = LinkElement(linkURL: linkURL, imageURL: nil)
-        // The menu is for the last finger down: in the main document, or in an iframe (which
-        // reports its presses, `UserScripts.subframePressSource`). Either way the image counts
-        // only when it is the link's own image, or, with no link reported, an image outside any
-        // link.
+        // The menu is for the last finger down, in the main document or in an iframe (which reports
+        // its presses). The image counts only when it is the link's own, or, with no link reported,
+        // when it is outside any link.
         let pressed = await pressedImage(in: webView)
         if webView.isBlockedByScreenTime { return nil }
         let slot = slot(for: tab)
@@ -132,12 +128,10 @@ extension WebViewPool {
         return sections.isEmpty ? nil : LinkMenu(element: element, sections: sections)
     }
 
-    /// The UIKit configuration WebKit shows: the menu, and a live preview for web links.
     func contextMenuConfiguration(for linkURL: URL?, in tab: Tab) async -> UIContextMenuConfiguration? {
         guard let menu = await linkMenu(for: linkURL, in: tab) else { return nil }
         let preview: UIContextMenuContentPreviewProvider?
-        // No preview where the menu alone fills the screen (the largest text, a short window):
-        // the whole menu matters more than a glimpse of the page.
+        // No preview where the menu alone fills the screen (the largest text, a short window).
         if menu.hasPreview, let url = menu.element.linkURL, let size = linkPreviewSize(for: menu, in: tab) {
             preview = { [weak self, weak tab] in
                 guard let self, let tab else { return nil }
@@ -174,14 +168,14 @@ extension WebViewPool {
     }
     #endif
 
-    /// An iframe's press from the last two seconds, as the main document's query counts its own
-    /// (`UserScripts.pressedImageQuery`): an older one is not this menu's.
+    /// From the last two seconds, as the main document's query counts its own
+    /// (`UserScripts.pressedImageQuery`): an older press is not this menu's.
     static func isRecentPress(_ time: Double, now: Double = Date().timeIntervalSince1970 * 1_000) -> Bool {
         time > 0 && now - time <= 2_000
     }
 
     /// The main document's last press (ms since 1970, the page's clock), with the pressed image and
-    /// its enclosing link when it was on one. Nil without a press in the last two seconds.
+    /// its enclosing link. Nil without a press in the last two seconds.
     private func pressedImage(in webView: WKWebView) async -> (image: URL?, link: URL?, time: Double)? {
         let reply: PressedImageReply? = await withWebKitTimeout(
             fallback: nil, timeout: pressedElementTimeout
@@ -199,15 +193,15 @@ extension WebViewPool {
         return (LinkMenuRules.fetchableImageURL(reply.src), reply.href.flatMap(URL.init(string:)), reply.time)
     }
 
-    /// Photos crashes an app that saves without this key, so Save Image hides until it is there.
+    /// Photos crashes an app that saves without this key.
     static var canSaveToPhotos: Bool {
         Bundle.main.object(forInfoDictionaryKey: "NSPhotoLibraryAddUsageDescription") != nil
     }
 
     // MARK: - Preview
 
-    /// A preview web view: the shared configuration with its own controller and the content
-    /// rules, but no delegates, so it can't open windows, show dialogs or download.
+    /// The shared configuration with its own controller and the content rules, but no delegates, so
+    /// it can't open windows, show dialogs or download.
     func makeLinkPreview(_ url: URL, isPrivate: Bool, profile: ProfileID = Profile.defaultID) -> UIViewController {
         let signposter = Signposts.signposter
         let interval = signposter.beginInterval(Signposts.linkPreview, id: signposter.makeSignpostID())
@@ -221,9 +215,8 @@ extension WebViewPool {
         }
     }
 
-    /// The preview's size for `menu` in `tab`'s window (`LinkMenuRules.previewSize`): short
-    /// enough that every item shows without scrolling. Nil when there is no room for one, or
-    /// before the tab is in a window.
+    /// Short enough that every item shows without scrolling. Nil when there is no room for a
+    /// preview, or before the tab is in a window.
     private func linkPreviewSize(for menu: LinkMenu, in tab: Tab) -> CGSize? {
         guard let window = existingWebView(for: tab)?.window else { return nil }
         let traits = window.traitCollection
@@ -235,7 +228,6 @@ extension WebViewPool {
         )
     }
 
-    /// The user tapped the preview: the link opens in the tab, as in Safari.
     func commitPreview(of linkURL: URL?, in tab: Tab, animator: any UIContextMenuInteractionCommitAnimating) {
         guard let linkURL, NavigationRules.schemeKind(of: linkURL) == .web else { return }
         animator.preferredCommitStyle = .pop
@@ -262,7 +254,7 @@ extension WebViewPool {
             host?.tab(tab, open: link, placement: placement)
         case .copyLink:
             guard let link else { return }
-            // Without its tracking parameters (`LinkTracking`): the copy goes to other people.
+            // Without its tracking parameters: the copy goes to other people.
             pasteboard.url = LinkTracking.cleanedNoting(link, for: .sharing, at: "copy")
             host?.tab(tab, didComplete: .copyLink, succeeded: true)
         case .share:
@@ -292,13 +284,12 @@ extension WebViewPool {
         }
     }
 
-    /// Fetches the image with the page's cookies, off the main thread, then copies it or adds it
-    /// to Photos. The bytes are never decoded: the pasteboard and Photos take the file as is, so a
-    /// GIF stays animated.
+    /// Fetches the image with the page's cookies, off the main thread. The bytes are never decoded:
+    /// the pasteboard and Photos take the file as is, so a GIF stays animated.
     private func handleImage(_ url: URL, item: LinkMenuItem, store: WKWebsiteDataStore) async -> Bool {
-        // A request that carries a URL is safe here: a page of this store has loaded, so WebKit
-        // has read the app-bound domains and answers without the wait that crashed the launch
-        // check (docs/decisions.md, "The launch cookie check asks for every cookie").
+        // A request that carries a URL is safe here: a page of this store has loaded, so WebKit has
+        // read the app-bound domains and answers without the wait that crashes at launch
+        // (docs/decisions.md, "The launch cookie check asks for every cookie").
         let cookies = url.scheme?.hasPrefix("http") == true ? await store.httpCookieStore.cookies(for: url) : []
         guard let (data, type) = try? await Self.fetchImage(url, cookies: cookies) else { return false }
         switch item {
@@ -335,8 +326,7 @@ extension WebViewPool {
         return URLSession(configuration: configuration)
     }()
 
-    /// Whether Plain may add to Photos (Save Image). Reading the answer changes nothing, so an
-    /// isolated run reads the simulator's or phone's own.
+    /// Reading the answer changes nothing, so an isolated run reads the real one.
     nonisolated static func photosAccess() -> SystemAccess {
         switch PHPhotoLibrary.authorizationStatus(for: .addOnly) {
         case .authorized, .limited: .allowed
@@ -354,7 +344,7 @@ extension WebViewPool {
 
     @concurrent
     nonisolated static func addToPhotos(_ data: Data) async -> Bool {
-        // An isolated test run never adds to the owner's photo library.
+        // An isolated test run never adds to the user's photo library.
         if TestIsolation.isActive { return true }
         do {
             try await PHPhotoLibrary.shared().performChanges {

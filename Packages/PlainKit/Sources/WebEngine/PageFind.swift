@@ -3,7 +3,7 @@ import BrowserCore
 import Foundation
 import WebKit
 
-/// One place a query matched on the page: the words around it, for a list of results.
+/// One place a query matched on the page, with the words around it.
 public struct PageFindMatch: Sendable, Equatable {
     public let before: String
     public let match: String
@@ -16,10 +16,9 @@ public struct PageFindMatch: Sendable, Equatable {
     }
 }
 
-/// The first matches of a query on a page, with their context, and whether there are more.
 public struct PageFindResult: Sendable, Equatable {
     public let matches: [PageFindMatch]
-    /// The page has more matches than were listed (the search stopped at the limit).
+    /// The search stopped at the limit.
     public let hasMore: Bool
 
     public var total: Int { matches.count }
@@ -29,15 +28,12 @@ public struct PageFindResult: Sendable, Equatable {
 
 /// Find on Page as a list of results (the side pane's Find), next to the system find bar.
 ///
-/// The search runs in the page's process, in the engine's content world (the page can't see or
-/// change it). It walks the visible text block by block (a paragraph, a list item, a cell), so a
-/// phrase split by inline tags (`hello <b>world</b>`) still matches, keeps a DOM range per match,
-/// and marks every match with the CSS Custom Highlight API, which draws without touching the
-/// page's DOM. It stops at `limit` matches: the work is bounded by the matches listed, plus one
-/// pass over the text up to the last of them. A tapped result scrolls its match to the middle of
-/// the page and marks it as the current one.
+/// The search runs in the engine's content world. It walks the visible text block by block, so a
+/// phrase split by inline tags (`hello <b>world</b>`) still matches, and marks every match with the
+/// CSS Custom Highlight API, which draws without touching the page's DOM. It stops at `limit`
+/// matches.
 public enum PageFind {
-    /// Finds `query` (case-insensitive) in `webView`'s page, up to `limit` matches with context.
+    /// Case-insensitive.
     @MainActor
     public static func find(
         _ query: String, in webView: WKWebView, limit: Int = FixedChoices.findResultLimit
@@ -67,7 +63,7 @@ public enum PageFind {
     }
 
     /// Scrolls match `index` of the last `find` to the middle of the page and marks it current.
-    /// False when the page changed since (the match is gone).
+    /// False when the page changed since.
     @MainActor
     public static func reveal(_ index: Int, in webView: WKWebView) async -> Bool {
         await withCheckedContinuation { continuation in
@@ -83,8 +79,8 @@ public enum PageFind {
         webView.callAsyncJavaScript(clearSource, arguments: [:], in: nil, in: UserScripts.world) { _ in }
     }
 
-    /// The highlight styles, added once per document as a constructed style sheet (a page's
-    /// Content Security Policy blocks inline `<style>`, not the CSS object model).
+    /// Added once per document as a constructed style sheet: a page's Content Security Policy
+    /// blocks inline `<style>`, not the CSS object model.
     private static let styleSource = """
         const ensureStyle = () => {
           if (globalThis.__plainFindStyled === document) return;

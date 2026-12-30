@@ -3,15 +3,13 @@ import DesignSystem
 import UIKit
 import WebKit
 
-/// What a tab's web view shows until its first page has painted: the tab's own ground, private's
-/// black paper or Plain's paper, in the place of the white WebKit draws for its empty document
-/// (docs/decisions.md, "A tab shows its own ground until its page paints").
+/// What a tab's web view shows until its first page has painted: private's black paper or Plain's
+/// paper, in the place of the white WebKit draws for its empty document (docs/decisions.md, "A tab
+/// shows its own ground until its page paints").
 ///
-/// A plain view over the web view, once in its life: the page under it is never changed, and
-/// WebKit's own drawing says when it goes. WebKit keeps the empty document on screen until the
-/// first page has something to draw, then puts that page's root view in the empty one's place
-/// and sets the scroll view's content size, in one transaction: the ground leaves in the same one,
-/// so no frame shows white between the two and none shows the ground over a painted page.
+/// WebKit keeps the empty document on screen until the first page has something to draw, then puts
+/// that page's root view in the empty one's place and sets the scroll view's content size, in one
+/// transaction. The ground leaves in the same one, so no frame shows white between the two.
 @MainActor
 final class PageGround {
     private let cover = UIView()
@@ -37,8 +35,8 @@ final class PageGround {
     private let lifted: @MainActor () -> Void
 
     /// - Parameters:
-    ///   - paints: true once the committed page has painted, false when it can't say. Asked only when
-    ///     the empty document was never drawn, so nothing tells its root view from the page's.
+    ///   - paints: true once the committed page has painted, false when it can't say. Asked only
+    ///     when the empty document was never drawn, so nothing tells its root view from the page's.
     ///   - givesEdgesBack: the area past the page's edges is the page's own again.
     ///   - lifted: the ground is gone.
     init(
@@ -70,8 +68,8 @@ final class PageGround {
     }
 
     /// A window a script opened: its opener can write into the empty document itself, and then no
-    /// page comes to take the ground away. `written` returns true once something is in it, false when
-    /// the document could not be asked.
+    /// page comes to take the ground away. `written` returns true once something is in it, false
+    /// when the document could not be asked.
     func watchForWriting(_ written: @escaping @MainActor () async -> Bool) {
         writeWatch = Task { [weak self] in
             for _ in 1...EngineChoices.pageGroundWriteAsks {
@@ -106,7 +104,7 @@ final class PageGround {
         guard !hasCommitted, let webView else { return }
         hasCommitted = true
         // Now, under the cover, not with it: WebKit applies this color a turn later, and the page's
-        // first frame had the ground's strips above and below it.
+        // first frame would have the ground's strips above and below it.
         givesEdgesBack()
         emptyRoot = documentRoot
         // WebKit sets the content size at every drawing it applies, changed or not.
@@ -115,7 +113,7 @@ final class PageGround {
         }
     }
 
-    /// The load is over. A page always draws within moments of it; a PDF's own view is up.
+    /// A page always draws within moments of its load's end; a PDF's own view is up.
     func loadEnded() {
         guard hasCommitted else { return }
         endWait?.cancel()

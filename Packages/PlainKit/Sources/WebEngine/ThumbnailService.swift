@@ -5,35 +5,32 @@ import PerfSignposts
 import UIKit
 import WebKit
 
-/// Tab thumbnails (docs/plan.md, "Engine rules" 3). Taken once when a tab leaves the screen at
-/// `FixedChoices.thumbnailWidth`, never per gallery cell. JPEG encoding and the file write run off
-/// the main thread; reads decode off the main thread with `byPreparingForDisplay`. A small memory
-/// cache holds recent ones; the rest come back from disk.
+/// Tab thumbnails, taken once when a tab leaves the screen, never per gallery cell. Encoding, file
+/// work and decoding run off the main thread. A small memory cache holds recent ones; the rest come
+/// back from disk.
 public final class ThumbnailService {
     public let directory: URL
     private let cache = NSCache<NSUUID, UIImage>()
     /// A new number on every capture and removal (from `clock`, so never one used before), so a
-    /// stale capture or read is never cached or written. A closed tab's entry goes
-    /// (`forget`, `remove`): no number is kept for every tab the session closed.
+    /// stale capture or read is never cached or written. A closed tab's entry goes (`forget`,
+    /// `remove`).
     private var generations: [UUID: Int] = [:]
-    /// The last number handed out.
     private var clock = 0
     /// Reads in flight per tab, and the number a read gave a tab that had none: it goes when the
     /// last read ends, unless a capture or removal took its place.
     private var readers: [UUID: Int] = [:]
     private var readNumbers: [UUID: Int] = [:]
-    /// File writes and deletes run one after another in the order issued, so an older write can
-    /// never land after a newer one or after the removal.
+    /// File writes and deletes run in the order issued, so an older write can never land after a
+    /// newer one or after the removal.
     private var fileWork: Task<Void, Never>?
-    /// Tabs whose thumbnail was removed: no picture until a new capture stores one, even while
-    /// the file's deletion is still queued (a read meanwhile would bring the old one back).
+    /// Tabs whose thumbnail was removed: no picture until a new capture stores one, even while the
+    /// file's deletion is still queued (a read meanwhile would bring the old one back).
     private var removed: Set<UUID> = []
 
     /// Test hook: called on the main thread after a capture's file is written, with the time the
     /// main thread waited for the snapshot and the off-main encode-and-write time.
     var onStored: ((UUID, _ snapshot: Duration, _ encodeAndWrite: Duration) -> Void)?
-    /// Test hook: keep a snapshot of one flat color (a test window WebKit never draws in still
-    /// measures the capture's cost).
+    /// Test hook: keep a snapshot of one flat color (WebKit never draws in a test window).
     var keepsFlatSnapshots = false
 
     init(directory: URL) {
@@ -49,13 +46,11 @@ public final class ThumbnailService {
     ///   nothing (`PageGround`): a picture would show the paper alone.
     func capture(_ webView: WKWebView, for tab: Tab, isCovered: Bool = false) {
         guard webView.url != nil, webView.bounds.width > 0 else { return }
-        // A page not laid out again for its view's new width yet (a split's pane widening as the
-        // split goes off screen) would show its old, narrower layout beside a blank band: no
-        // picture of the page. The card keeps the one it has.
+        // A page not laid out again for its view's new width yet would show its old, narrower
+        // layout beside a blank band. The card keeps the picture it has.
         let laidOut = webView.scrollView.contentSize.width
         guard laidOut == 0 || laidOut >= webView.bounds.width - 1 else { return }
-        // Blank, as the one flat color below, and known without a picture: the paper's grain can
-        // pass for a page's content.
+        // Known without a picture: the paper's grain can pass for a page's content.
         if isCovered {
             remove(tab.id)
             tab.thumbnailRevision += 1
@@ -68,9 +63,8 @@ public final class ThumbnailService {
             value: FixedChoices.thumbnailWidth * EngineChoices.thumbnailPixelsPerPoint / scale
         )
         configuration.afterScreenUpdates = false
-        // The page as it shows below a top bar that floats over it (the Duo's inner screen): the
-        // strip under the bar is the page's empty top at rest, a white band on every card (UX
-        // audit, 2026-11-27).
+        // Below a top bar that floats over the page (the Duo's inner screen): the strip under the
+        // bar is the page's empty top at rest, a white band on every card.
         let top = min(max(0, webView.obscuredContentInsets.top), webView.bounds.height / 2)
         if top > 0 {
             configuration.rect = CGRect(x: 0, y: top, width: webView.bounds.width, height: webView.bounds.height - top)
@@ -90,7 +84,7 @@ public final class ThumbnailService {
             let snapshotTime = ContinuousClock.now - started
             guard let self, self.generations[id] == generation else { return }
             // A Screen Time limit that began meanwhile covers the page: the picture would show it,
-            // and so would the card's last one (also when the snapshot failed).
+            // and so would the card's last one.
             if webView?.isBlockedByScreenTime == true {
                 self.remove(id)
                 tab?.thumbnailRevision += 1
@@ -98,10 +92,9 @@ public final class ThumbnailService {
             }
             guard let image else { return }
             Task { [weak self, weak tab] in
-                // A page that left the screen before WebKit drew it snapshots as its bare
-                // background: one flat color, white or the theme's (a blank slab of a card). It is
-                // no picture of the page: the card draws the tab's site instead, as for a tab never
-                // shown (docs/research/tab-model-2026-11-30.md, F10). Checked off the main thread.
+                // A page that left the screen before WebKit drew it snapshots as one flat color: it
+                // is no picture of the page, and the card draws the tab's site instead. Checked off
+                // the main thread.
                 let isBlank = await Self.isFlat(image)
                 guard let self, self.generations[id] == generation else { return }
                 if isBlank, !self.keepsFlatSnapshots {
@@ -130,9 +123,8 @@ public final class ThumbnailService {
         }
     }
 
-    /// Whether the picture is one flat color (`EngineChoices.blankThumbnailTolerance`): drawn
-    /// into 32 × 32 pixels (each the average of its area, so a line of text still darkens its
-    /// cells), no channel of any pixel strays from the first pixel's by more.
+    /// Whether the picture is one flat color (`EngineChoices.blankThumbnailTolerance`): drawn into
+    /// 32 × 32 pixels, each the average of its area, so a line of text still darkens its cells.
     @concurrent
     nonisolated static func isFlat(_ image: UIImage) async -> Bool {
         guard let cg = image.cgImage else { return false }
@@ -155,12 +147,12 @@ public final class ThumbnailService {
         return true
     }
 
-    /// The tab's thumbnail if it is decoded in memory now, else nil. Never touches the disk.
+    /// Only if it is decoded in memory now. Never touches the disk.
     public func cachedThumbnail(for id: UUID) -> UIImage? {
         cache.object(forKey: id as NSUUID)
     }
 
-    /// The tab's thumbnail, ready to draw without a decode on the main thread.
+    /// Ready to draw without a decode on the main thread.
     public func thumbnail(for id: UUID) async -> UIImage? {
         if removed.contains(id) { return nil }
         if let image = cache.object(forKey: id as NSUUID) { return image }
@@ -195,8 +187,8 @@ public final class ThumbnailService {
             // A file that could not be deleted is still held back (`removed`): a read would bring
             // it back.
             guard await Self.delete(url) else { return }
-            // The file is gone: nothing is left to hold back, unless a capture came since (a
-            // forget since leaves no number, and nothing to hold back either).
+            // The file is gone: nothing is left to hold back, unless a capture came since (a forget
+            // since leaves no number, and nothing to hold back either).
             guard self.generations[id] == generation || self.generations[id] == nil else { return }
             self.generations[id] = nil
             self.removed.remove(id)
@@ -211,7 +203,6 @@ public final class ThumbnailService {
         cache.removeObject(forKey: id as NSUUID)
     }
 
-    /// A new number for `id`'s capture, read or removal.
     private func bump(_ id: UUID) -> Int {
         clock += 1
         generations[id] = clock
@@ -221,12 +212,11 @@ public final class ThumbnailService {
     /// Tests: the tabs it keeps a number or a removal for.
     var trackedTabs: Int { Set(generations.keys).union(removed).union(readers.keys).union(readNumbers.keys).count }
 
-    /// Tests: returns once every file write and delete queued so far has run.
+    /// Tests: every file write and delete queued so far has run.
     func fileWorkSettled() async { await fileWork?.value }
 
-    /// Deletes thumbnail files of tabs not in `keep` (no row names them any more) that were written
-    /// before `cutoff`, so a tab opened meanwhile keeps its new file. Off the main thread; run once
-    /// at launch.
+    /// Deletes thumbnail files of tabs not in `keep` that were written before `cutoff`, so a tab
+    /// opened meanwhile keeps its new file. Off the main thread; run once at launch.
     public func prune(keeping keep: Set<UUID>, writtenBefore cutoff: Date) async {
         let directory = directory
         enqueue { await Self.prune(directory, keeping: keep, writtenBefore: cutoff) }
@@ -277,7 +267,7 @@ public final class ThumbnailService {
         return await image.byPreparingForDisplay()
     }
 
-    /// Deletes `url`; true when it is gone (already missing counts).
+    /// True when it is gone (already missing counts).
     @concurrent
     @discardableResult
     private nonisolated static func delete(_ url: URL) async -> Bool {

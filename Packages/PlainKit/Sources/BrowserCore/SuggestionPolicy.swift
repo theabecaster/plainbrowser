@@ -13,10 +13,11 @@ public enum SuggestionPolicy {
     ///   followed by words;
     /// - a host still being typed (`github.`, `github.c`), a single-label host with a port or a
     ///   path (`intranet/`, `nas:8080`), an IPv6 literal, and numbers shaped like an IP address
-    ///   (`192.168.`).
+    ///   (`192.168.`);
+    /// - an e-mail address, a login or a long number, wherever it stands (`hasPersonalText`).
     public static func allowsRemote(_ text: String) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return false }
+        guard !trimmed.isEmpty, !hasPersonalText(trimmed) else { return false }
         let lower = trimmed.lowercased()
 
         // A URL at the start, even with words after it (a pasted link plus a note).
@@ -35,6 +36,28 @@ public enum SuggestionPolicy {
         if lower.hasPrefix("www.") { return false }
         if looksLikeHost(lower) { return false }
         return true
+    }
+
+    /// Digits in a row that make a card or phone number. A date or a range of years has eight.
+    private static let longNumber = 9
+
+    /// A word with something before its `@` (`ana@`, `user:pass@host`; a bare `@name` is a search), or a long number,
+    /// typed with or without spaces and hyphens.
+    private static func hasPersonalText(_ text: String) -> Bool {
+        var digits = 0
+        var isInWord = false
+        for scalar in text.unicodeScalars {
+            if scalar == "@", isInWord { return true }
+            let properties = scalar.properties
+            isInWord = !properties.isWhitespace
+            if properties.numericType == .decimal {
+                digits += 1
+                if digits == longNumber { return true }
+            } else if isInWord, properties.generalCategory != .dashPunctuation {
+                digits = 0
+            }
+        }
+        return false
     }
 
     /// `localhost` or an IP address, with or without a port, path or query.

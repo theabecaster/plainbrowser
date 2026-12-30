@@ -11,12 +11,9 @@ import UniformTypeIdentifiers
 
 // MARK: - Profile
 
-/// The name and photo friends see (docs/messages-protocol.md §9, `profile`). Both optional; the
-/// handle is who you are without them. The photo goes to friends end-to-end encrypted, and every
-/// phone of the account shows it (docs/decisions.md, "Messages: profile photos").
+/// The name and photo friends see, both optional. The photo goes to friends end-to-end
+/// encrypted, and every phone of the account shows it.
 struct ProfileEditView: View {
-    /// The row's and the screen's name: what can be set here (review M26: "Name" while no photo
-    /// could be set).
     static var title: String { FixedChoices.profilePhotoToFriends ? String(localized: "Name and Photo") : String(localized: "Name") }
 
     #if DEBUG
@@ -30,10 +27,9 @@ struct ProfileEditView: View {
     @State private var picked: PhotosPickerItem?
     @State private var choosesPhoto = false
     @State private var takesPhoto = false
-    /// The photo in the crop circle, once decoded.
     @State private var cropping: CropSource?
     /// The cropped photo while the crop is still leaving: it lands on the avatar once the crop
-    /// has gone, so its crossfade is seen (under the leaving crop it was over before it showed).
+    /// has gone, so its crossfade is seen.
     @State private var landing: Data?
     @State private var isCropLeaving = false
     @State private var isLoaded = false
@@ -51,7 +47,6 @@ struct ProfileEditView: View {
             Section {
                 VStack(spacing: Spacing.m) {
                     if offersPhoto {
-                        // The picture itself opens the menu too, as in Contacts.
                         Menu { photoMenu } label: { avatar }
                             .accessibilityLabel(photo == nil ? "Add Photo" : "Change Photo")
                             .accessibilityIdentifier("profilePhotoAvatar")
@@ -176,8 +171,7 @@ struct ProfileEditView: View {
         }
     }
 
-    /// iOS asks at this tap the first time; after a no, one line with Settings (the tap is the
-    /// user's own, docs/ui-reference.md "Switched-off features").
+    /// iOS asks at this tap the first time; after a no, one line with Settings.
     private func takePhoto() {
         switch PassportCamera.access {
         case .allowed, .notDetermined: takesPhoto = true
@@ -192,7 +186,6 @@ struct ProfileEditView: View {
         photo = nil
     }
 
-    /// Decodes the picked or taken photo off the main thread, then shows it in the crop circle.
     private func prepare(_ source: PhotoSource) {
         photoLoad?.cancel()
         // Only the newest pick's photo is shown: an older load that finishes late is dropped.
@@ -220,7 +213,6 @@ struct ProfileEditView: View {
         }
     }
 
-    /// The circle's square, made into the stored photo off the main thread.
     private func finish(_ image: CGImage, crop: CGRect) {
         photoLoad?.cancel()
         photoLoad = Task {
@@ -232,7 +224,6 @@ struct ProfileEditView: View {
         }
     }
 
-    /// The crop has gone: the photo it made lands now.
     private func land() {
         isCropLeaving = false
         guard let landing else { return }
@@ -253,7 +244,6 @@ private enum PhotoSource {
     case camera(UIImage)
 }
 
-/// A decoded photo on its way to the crop circle.
 struct CropSource: Identifiable {
     let id = UUID()
     let image: CGImage
@@ -261,12 +251,11 @@ struct CropSource: Identifiable {
 
 // MARK: - The photo
 
-/// The profile photo as stored and sent: a square cut from the circle, `FixedChoices.profilePhotoSide`
-/// pixels, JPEG within `MessagesProfile.photoMaxBytes` (the size friends take). Everything
-/// here runs off the main thread.
+/// The profile photo as stored and sent: a square cut from the circle,
+/// `FixedChoices.profilePhotoSide` pixels, JPEG within `MessagesProfile.photoMaxBytes`.
+/// Everything here runs off the main thread.
 nonisolated enum PassportPhoto {
-    /// A picked photo, upright and at most `profilePhotoSourceMax` pixels on its long side: enough
-    /// to zoom in the circle, small enough to stay light.
+    /// Upright and at most `profilePhotoSourceMax` pixels on its long side.
     static func prepare(_ data: Data) -> CGImage? {
         guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
         let options: [CFString: Any] = [
@@ -278,7 +267,7 @@ nonisolated enum PassportPhoto {
         return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
     }
 
-    /// A photo from the camera: drawn upright at most `profilePhotoSourceMax` pixels long.
+    /// As `prepare(_:)` above, for a photo from the camera.
     static func prepare(_ image: UIImage) -> CGImage? {
         let long = max(image.size.width, image.size.height) * image.scale
         guard long > 0 else { return nil }
@@ -290,8 +279,7 @@ nonisolated enum PassportPhoto {
         return UIGraphicsImageRenderer(size: size, format: format).image { _ in image.draw(in: CGRect(origin: .zero, size: size)) }.cgImage
     }
 
-    /// The square `crop` (in the image's pixels) at the stored size, JPEG; the quality steps down
-    /// until it fits the limit (a busy photo at 0.8 can pass it).
+    /// The quality steps down until it fits the limit (a busy photo at 0.8 can pass it).
     static func square(_ image: CGImage, crop: CGRect) -> Data? {
         let side = FixedChoices.profilePhotoSide
         let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
@@ -323,8 +311,8 @@ nonisolated enum PassportPhoto {
 
 // MARK: - Crop
 
-/// Move and scale the photo inside the circle, as iOS crops a contact's photo: drag to move,
-/// pinch to zoom. The circle is always covered. Choose keeps what is in it.
+/// Move and scale the photo inside the circle, as iOS crops a contact's photo. The circle is
+/// always covered.
 struct PhotoCropView: View {
     let image: CGImage
     var onChoose: (CGRect) -> Void
@@ -349,7 +337,6 @@ struct PhotoCropView: View {
                     .interpolation(.high)
                     .frame(width: size.width, height: size.height)
                     .offset(moved)
-                // Outside the circle dims, so the circle is what is kept.
                 Rectangle()
                     .fill(Color.black.opacity(0.6))
                     .mask {
@@ -425,13 +412,11 @@ struct PhotoCropView: View {
         return CGSize(width: CGFloat(image.width) * base * scale, height: CGFloat(image.height) * base * scale)
     }
 
-    /// An offset that keeps the circle covered.
     static func clamp(_ offset: CGSize, size: CGSize, diameter: CGFloat) -> CGSize {
         let x = max(0, (size.width - diameter) / 2), y = max(0, (size.height - diameter) / 2)
         return CGSize(width: min(max(offset.width, -x), x), height: min(max(offset.height, -y), y))
     }
 
-    /// The circle's square in the image's pixels.
     static func crop(_ image: CGImage, size: CGSize, offset: CGSize, diameter: CGFloat) -> CGRect {
         let perPixel = size.width / CGFloat(max(1, image.width))
         let left = (size.width - diameter) / 2 - offset.width
@@ -444,8 +429,8 @@ private func + (a: CGSize, b: CGSize) -> CGSize { CGSize(width: a.width + b.widt
 
 // MARK: - Camera
 
-/// The system camera for Take Photo, the front camera first (a profile photo is most often of
-/// oneself). Its own permission prompt shows at the first use.
+/// The system camera for Take Photo, the front camera first. Its own permission prompt shows
+/// at the first use.
 struct CameraPicker: UIViewControllerRepresentable {
     var onPicked: (UIImage) -> Void
     var onCancel: () -> Void

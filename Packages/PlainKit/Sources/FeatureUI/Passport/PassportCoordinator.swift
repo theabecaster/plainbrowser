@@ -9,9 +9,8 @@ import PerfSignposts
 import SwiftUI
 import UserNotifications
 
-/// A row another lane puts in the Passport: Messages' privacy entries live here, never in
-/// Settings (docs/research/messages-placement.md §10). The Passport shows the row and presents
-/// the screen; it knows nothing else about it.
+/// A row another feature puts in the Passport. The Passport shows the row and presents the
+/// screen; it knows nothing else about it.
 public struct PassportEntry: Identifiable {
     public let id: String
     public var title: String
@@ -39,9 +38,8 @@ extension PassportEntry {
     /// The account's sites: the Passport shows this row in Add Friends' card.
     static let sitesID = "messages.sites"
 
-    /// The row's place id (team-friend-design §6.2): Read Receipts and Notifications are places a
-    /// card may open; Blocked keeps its own id, which no card names. The row's identity in the
-    /// Passport's list too.
+    /// The row's place id: Read Receipts and Notifications are places a Plain Team card may open;
+    /// the rest keep their own. The row's identity in the Passport's list too.
     var placeMarkID: String {
         switch id {
         case "messages.readReceipts": "passport.readReceipts"
@@ -51,10 +49,9 @@ extension PassportEntry {
     }
 }
 
-/// What iOS lets the scanner do (docs/research/messages-share-profile.md §7.1).
 enum PassportCamera {
     /// Debug's `-PlainScanFixture <code>`: the scanner runs with no camera and reads this string
-    /// a moment after it opens (the simulator has no camera).
+    /// a moment after it opens.
     static var fixture: String? {
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
@@ -92,10 +89,9 @@ enum PassportCamera {
     }
 }
 
-/// Notifications, as the Passport shows them and as Messages asks for them
-/// (docs/research/notification-permission.md): Plain's Turn On card once, after a sign-up or
-/// sign-in (`PassportNotificationsAsk`), and iOS's question only on a Turn On. After a no, the
-/// Passport has one row, "Off", that opens Plain's notification settings.
+/// Notifications, as the Passport shows them and as Messages asks for them: Plain's Turn On
+/// card once, after a sign-up or sign-in, and iOS's question only on a Turn On. After a no,
+/// the Passport has one row, "Off", that opens Plain's notification settings.
 public enum PassportNotifications {
     public nonisolated enum State: Equatable, Sendable {
         case notAsked, on
@@ -105,9 +101,8 @@ public enum PassportNotifications {
         case off
     }
 
-    /// Only an app (or its extension) has a notification center. The package's own test runner
-    /// (`xctest`) is neither: UserNotifications throws there, which ended the whole FeatureUITests
-    /// run on iOS at the first flow that read it, and the tests after it never ran.
+    /// Only an app (or its extension) has a notification center: in the package's own test runner
+    /// (`xctest`) UserNotifications throws and ends the whole run.
     static func isAppBundle(_ url: URL) -> Bool {
         ["app", "appex"].contains(url.pathExtension)
     }
@@ -123,8 +118,8 @@ public enum PassportNotifications {
         }
     }
 
-    /// The row's value; nil when the row is not needed. Never "On" before iOS has asked
-    /// (review M30): "Not set up", and the row asks.
+    /// The row's value; nil when the row is not needed. Never "On" before iOS has asked: "Not set
+    /// up", and the row asks.
     public static func rowValue(_ state: State) -> String? {
         switch state {
         case .off: PassportRowWords.off
@@ -134,13 +129,12 @@ public enum PassportNotifications {
         }
     }
 
-    /// Runs once notifications are allowed: push registration (msg-push sets it to
-    /// `MessagesPush.registerIfAuthorized`). Until it is set, the system's own registration runs.
+    /// Runs once notifications are allowed: push registration. Until it is set, the system's own
+    /// registration runs.
     @MainActor public static var onAuthorized: (@MainActor () -> Void)?
 
-    /// iOS's question, once: from a Turn On (the card after sign-up, the conversation's line, the
-    /// Notifications row). Does nothing once iOS has an answer. Returns whether they are allowed.
-    /// Full alerts, never provisional (`FixedChoices.notificationsProvisional`).
+    /// iOS's question, once, from a Turn On. Does nothing once iOS has an answer. Returns whether
+    /// they are allowed. Full alerts, never provisional.
     @MainActor
     @discardableResult
     public static func ask() async -> Bool {
@@ -159,22 +153,19 @@ public enum PassportNotifications {
         return granted
     }
 
-    /// Plain's notification settings in the Settings app: the way back after a no.
+    /// The way back after a no.
     @MainActor public static func openSettings() {
         guard let url = URL(string: UIApplication.openNotificationSettingsURLString) else { return }
         UIApplication.shared.open(url)
     }
 }
 
-/// A Passport screen another place opens directly.
 public enum PassportRoute: Sendable, Equatable {
-    /// Add Friends (docs/research/add-friends-redesign.md), its own sheet.
+    /// Its own sheet.
     case addFriends
-    /// Add Friends with a username typed and looked up ("Add @leo" in a comment's menu, New
-    /// Message's last row).
+    /// Add Friends with a username typed and looked up.
     case find(String)
-    /// Notices (docs/research/mod-notices-design.md §4), over the Passport's first screen: the
-    /// toast's Show and the account push. A banned account opens it over its ban notice.
+    /// Notices, over the Passport's first screen. A banned account opens it over its ban notice.
     case notices
 }
 
@@ -185,7 +176,7 @@ public enum PassportRoute: Sendable, Equatable {
 public final class PassportCoordinator {
     enum Route: Hashable { case addFriends, profile, notices }
     /// The sheet's first screen: the Passport's home, or Add Friends when a Messages control
-    /// opened it (its Done closes the sheet).
+    /// opened it.
     enum Root: Equatable { case home, addFriends }
 
     public let flow: PassportFlow
@@ -196,15 +187,13 @@ public final class PassportCoordinator {
 
     var path: [Route] = []
     var root = Root.home
-    /// Add Friends' state, one per presented sheet: its rows stay as they were left while the
-    /// person moves between it and the Passport.
+    /// One per presented sheet: its rows stay as they were left while the person moves between it
+    /// and the Passport.
     @ObservationIgnored private(set) lazy var addFriends = AddFriendsModel(service: service, home: home, nearby: nearby)
-    /// A link's or a typed handle's found card.
     var found: PassportFoundModel?
     var showsScanner = false
     var showsMyCode = false
-    /// Use Another Device (key-recovery-design §4.2): the new device's code, and the old
-    /// device's question after a scan.
+    /// Use Another Device: the new device's code, and the old device's question after a scan.
     var showsJoinCode = false
     var joinAllow: JoinAllowSheet?
     @ObservationIgnored private var pendingJoinText: String?
@@ -213,28 +202,24 @@ public final class PassportCoordinator {
     var entry: PassportEntry?
     var toast: Toast?
     var notifications = PassportNotifications.State.on
-    /// People Nearby's drop-down on the home (docs/research/nearby.md); nil where the host has no
-    /// radio for it.
+    /// Nil where the host has no radio for it.
     public var nearby: PassportNearby?
-    /// A Plain Team card's mark on the home's rows (`PlaceMarkRequest`), by the place's id.
-    /// Observed: a second card's request may replace the first on a Passport already showing.
+    /// A Plain Team card's mark on the home's rows. Observed: a second card's request may replace
+    /// the first on a Passport already showing.
     public var placeMark: PlaceMarkRequest?
-    /// The account's Notices; nil where the host has none (no Messages, or a build without them).
     public var notices: NoticesCenter?
 
     /// A conversation to open: the host closes the Passport and shows it.
     @ObservationIgnored public var onOpenConversation: ((String) -> Void)?
-    /// Captures originating browser and side-pane ticket synchronously at the person's action,
-    /// BEFORE any async work (`service.accept`, `service.add`) or dismissal (B3).
+    /// Captures the originating browser and side-pane ticket at the person's action, before any
+    /// async work or dismissal.
     @ObservationIgnored public var prepareOpenConversation: (() -> (@MainActor (_ conversationID: String) -> Void))?
-    /// Delivers a conversation with a prepared closure after dismissing the Passport (wired by
-    /// `PassportHost`; B3).
+    /// Delivers a conversation with a prepared closure after dismissing the Passport.
     @ObservationIgnored var onDeliverPreparedConversation: ((_ id: String, _ deliver: @escaping @MainActor (String) -> Void) -> Void)?
-    /// A web page Notices links to (the support page, the rules): the host closes the Passport
-    /// and opens it in a tab. Nil leaves it to the system.
+    /// A web page Notices links to: the host closes the Passport and opens it in a tab. Nil
+    /// leaves it to the system.
     @ObservationIgnored public var onOpenURL: ((URL) -> Void)?
 
-    /// Notices' links: in a tab of Plain's, the Passport closing first, where the host can.
     var noticesOpenURL: OpenURLAction {
         OpenURLAction { [weak self] url in
             guard let open = self?.onOpenURL else { return .systemAction }
@@ -242,22 +227,17 @@ public final class PassportCoordinator {
             return .handled
         }
     }
-    /// A new account finished its print.
     @ObservationIgnored public var onSignedUp: (() -> Void)?
-    /// Captures originating browser and side-pane ticket synchronously when sign-up starts,
-    /// BEFORE async handle save, print hold, notification permission, or dismissal.
+    /// As `prepareOpenConversation`, when sign-up starts.
     @ObservationIgnored public var prepareSignedUp: (() -> (@MainActor () -> Void)?)?
-    /// Delivers a prepared sign-up closure after dismissing the Passport (wired by `PassportHost`).
+    /// Delivers a prepared sign-up closure after dismissing the Passport.
     @ObservationIgnored var onDeliverPreparedSignedUp: ((@escaping @MainActor () -> Void) -> Void)?
-    /// An existing account signed in.
     @ObservationIgnored public var onSignedIn: (() -> Void)?
-    /// Captures originating browser and side-pane ticket synchronously when sign-in starts,
-    /// BEFORE async authentication, readiness wait, notification permission, or dismissal.
+    /// As `prepareOpenConversation`, when sign-in starts.
     @ObservationIgnored public var prepareSignedIn: (() -> (@MainActor () -> Void)?)?
-    /// Delivers a prepared sign-in closure after dismissing the Passport (wired by `PassportHost`).
+    /// Delivers a prepared sign-in closure after dismissing the Passport.
     @ObservationIgnored var onDeliverPreparedSignedIn: ((@escaping @MainActor () -> Void) -> Void)?
-    /// Report… and Block on a request, without accepting it (review M17): the host shows
-    /// safety's sheet or confirmation over the Passport. Nil: the request's menu leaves it out.
+    /// Report… and Block on a request, without accepting it. Nil: the request's menu leaves it out.
     @ObservationIgnored public var onReportRequest: ((FriendRequest) -> Void)?
     @ObservationIgnored public var onBlockRequest: ((FriendRequest) -> Void)?
     /// Report… and Block on someone listed under People Nearby (App Review 1.2): a stranger's
@@ -295,7 +275,6 @@ public final class PassportCoordinator {
         }
         flow.onSignedIn = { [weak self] in
             guard let self else { return }
-            // A link or Add Friends that waited for the sign-in comes first; else the host takes over.
             if !self.resumePendingAdd(), !self.resumePendingRoute() { self.onSignedIn?() }
         }
         flow.onSignedUp = { [weak self] in
@@ -314,8 +293,6 @@ public final class PassportCoordinator {
 
     // MARK: Routes
 
-    /// Opens Add Friends as the sheet's first screen (review M27). Signed out, the sign-up comes
-    /// first and Add Friends after it; while this phone sets up, Add Friends says so itself.
     /// Start Fresh from outside the Passport: its home, whatever screen the Passport was on, with
     /// the confirmation up.
     public func askStartFresh() {
@@ -324,7 +301,7 @@ public final class PassportCoordinator {
         home.askStartFresh()
     }
 
-    /// Use Another Device from outside the Passport (the Messages list, the intro): the code.
+    /// Use Another Device from outside the Passport: the code.
     public func showJoinCode() {
         root = .home
         path = []
@@ -334,15 +311,14 @@ public final class PassportCoordinator {
         showsJoinCode = true
     }
 
-    /// The Scan Code row (the list's, or the Passport's): the scanner.
     public func scanJoinCode() {
         root = .home
         path = []
         scanTapped()
     }
 
-    /// A join code came to the scanner: the scanner closes, and once it has, the question opens
-    /// (it checks the code itself, with the sheet up). Later frames of the same code do nothing.
+    /// The scanner closes, and once it has, the question opens (it checks the code itself). Later
+    /// frames of the same code do nothing.
     func scannedJoin(_ text: String) {
         guard pendingJoinText == nil, joinAllow == nil else { return }
         Signposts.signposter.emitEvent(Signposts.joinScanned)
@@ -358,16 +334,15 @@ public final class PassportCoordinator {
         joinAllow = JoinAllowSheet(phase: .checking(text))
     }
 
-    /// Scan Again under a failed join (a spent code, the wrong one, or one that did not finish):
-    /// the question closes, then the scanner opens for the new code.
+    /// Scan Again under a failed join: the question closes, then the scanner opens for the new code.
     func scanAgain() {
         guard joinAllow != nil else { return }
         scansAfterJoinAllow = true
         joinAllow = nil
     }
 
-    /// The question's sheet went away: Scan Again's scanner opens now (a cover asked for while
-    /// the sheet is still leaving would be dropped).
+    /// Scan Again's scanner opens now: a cover asked for while the sheet is still leaving would
+    /// be dropped.
     func joinAllowDismissed() {
         guard scansAfterJoinAllow else { return }
         scansAfterJoinAllow = false
@@ -381,7 +356,6 @@ public final class PassportCoordinator {
             Signposts.signposter.emitEvent(Signposts.passportLink, "notices")
             root = .home
             path = [.notices]
-            // Nothing the Passport presents stays over it (review 125-2, 133-4), as for the ban notice.
             found = nil
             showsScanner = false
             showsMyCode = false
@@ -413,17 +387,15 @@ public final class PassportCoordinator {
     }
 
     /// The account was banned while the Passport was up: everything over its first screen goes,
-    /// so the notice and its Sign Out and Delete Account are what shows (review M16).
+    /// so the notice and its Sign Out and Delete Account are what shows.
     func showBanNotice() {
-        // Notices stays: a banned account can read them and appeal (api §12b).
+        // Notices stays: a banned account can read them and appeal.
         path = path.filter { $0 == .notices }
         root = .home
         found = nil
         showsScanner = false
         showsMyCode = false
         entry = nil
-        // A join question, or one a scan was about to open, never covers the notice (review
-        // final33).
         pendingJoinText = nil
         scansAfterJoinAllow = false
         joinAllow = nil
@@ -431,10 +403,9 @@ public final class PassportCoordinator {
 
     // MARK: Links
 
-    /// A Passport link arrived, from anywhere (share-profile §5.3, share-plain §5). Signed in,
-    /// an add link opens its found card; signed out, it waits in memory for the sign-in. An
-    /// invite link from before sign-up opened (decisions, 2026-12-05) only opens the Passport:
-    /// its code is not needed.
+    /// A Passport link arrived, from anywhere. Signed in, an add link opens its found card;
+    /// signed out, it waits in memory for the sign-in. An old invite link only opens the
+    /// Passport.
     public func receive(_ link: PassportLink) {
         switch link {
         case .invite:
@@ -464,8 +435,7 @@ public final class PassportCoordinator {
 
     // MARK: The scanner
 
-    /// Scan a Code (share-profile §7.1): iOS asks at this tap the first time; after a no, one
-    /// line with Settings, every time, since the tap is the user's own.
+    /// iOS asks at this tap the first time; after a no, one line with Settings.
     func scanTapped() {
         switch PassportCamera.access {
         case .allowed, .notDetermined:
@@ -499,14 +469,14 @@ public final class PassportCoordinator {
         await PassportNotificationsAsk.shared.refresh()
     }
 
-    /// Captures a prepared conversation delivery closure synchronously at the person's action,
-    /// BEFORE any async acceptance, lookup, or dismissal (B3).
+    /// The delivery captured at the person's action, before any async acceptance, lookup, or
+    /// dismissal.
     public func prepareConversationDelivery() -> (@MainActor (String) -> Void)? {
         prepareOpenConversation?()
     }
 
-    /// A found card, Add Friends, or the scanner's row led to a conversation. When `deliver` was
-    /// captured before async work, it is carried through dismissal without recapturing a ticket (B3).
+    /// A found card, Add Friends, or the scanner's row led to a conversation. A `deliver`
+    /// captured before async work is carried through dismissal.
     func open(conversation id: String, deliver: (@MainActor (String) -> Void)? = nil) {
         found = nil
         showsScanner = false
@@ -525,8 +495,8 @@ public final class PassportCoordinator {
 
 // MARK: - Sharing
 
-/// One link in the share sheet, with its title and Plain's icon in the sheet's header, so the
-/// header needs no fetch (docs/research/share-plain.md §3). The link alone: no prefilled words.
+/// One link in the share sheet, with its title and Plain's icon in the header, so the header
+/// needs no fetch. The link alone: no prefilled words.
 final class PassportLinkItem: NSObject, UIActivityItemSource {
     let url: URL
     let title: String
@@ -551,7 +521,6 @@ final class PassportLinkItem: NSObject, UIActivityItemSource {
 }
 
 private extension Bundle {
-    /// The app's icon as the Home Screen shows it.
     var icon: UIImage? {
         guard let icons = infoDictionary?["CFBundleIcons"] as? [String: Any],
               let primary = icons["CFBundlePrimaryIcon"] as? [String: Any],
@@ -561,8 +530,8 @@ private extension Bundle {
     }
 }
 
-/// Where a share sheet comes from: a view in the row that asked, so the sheet is a popover from
-/// it on wide screens and a sheet on phones.
+/// Where a share sheet comes from: a view in the row that asked, so the sheet is a popover
+/// from it on wide screens.
 @MainActor
 final class PassportShareAnchor {
     weak var view: UIView?
@@ -573,7 +542,7 @@ final class PassportShareAnchor {
         Signposts.signposter.emitEvent(Signposts.passportShare, "\(kind, privacy: .public)")
     }
 
-    /// The share sheet for `items`, from the row the anchor sits behind. False: it did not open.
+    /// False: it did not open.
     @discardableResult func present(_ items: [Any], completion: (@MainActor (Bool) -> Void)? = nil) -> Bool {
         // Only from the row that asked, while it is on screen in an active scene: a mint that
         // answers after the sheet closed or the app left the foreground opens nothing (the code
@@ -610,8 +579,7 @@ struct PassportShareAnchorView: UIViewRepresentable {
     func updateUIView(_ view: UIView, context: Context) { anchor.view = view }
 }
 
-/// Share Plain (docs/research/share-plain.md §2): Settings > About's row. It shares one fixed
-/// link, uses no account and makes no request.
+/// Share Plain: Settings > About's row. One fixed link, no account and no request.
 public struct SharePlainRow: View {
     @State private var anchor = PassportShareAnchor()
     private let environment: PassportEnvironment
@@ -633,8 +601,8 @@ public struct SharePlainRow: View {
 }
 #endif
 
-/// The On and Off a Passport row shows as its value. Their own keys: beside a long row name a
-/// language may need its shortest words, which would read wrong in the appearance menus.
+/// Their own keys: beside a long row name a language may need its shortest words, which would
+/// read wrong in the appearance menus.
 enum PassportRowWords {
     static let on = String(localized: "passport.row.on", defaultValue: "On", comment: "Passport row value: the setting the row names is on. As short as the language can say it")
     static let off = String(localized: "passport.row.off", defaultValue: "Off", comment: "Passport row value: the setting the row names is off. As short as the language can say it")

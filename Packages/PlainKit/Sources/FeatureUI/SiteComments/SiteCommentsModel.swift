@@ -402,7 +402,7 @@ public struct SiteCommentPerson: Identifiable {
     /// "Message @leo" for an author who is a friend: their conversation.
     @ObservationIgnored public var onMessageFriend: ((String) -> Void)?
     /// Captures the originating window's side-pane ticket synchronously at the tap before a person
-    /// card awaits `service.add` / `freshCheck` (B3).
+    /// card awaits `service.add` / `freshCheck`.
     @ObservationIgnored public var prepareMessageFriend: (() -> (@MainActor (String) -> Void))?
     /// The conversation with an author who is a friend (by account id); nil for anyone else.
     @ObservationIgnored public var friendConversation: (String) -> String? = { _ in nil }

@@ -3,14 +3,14 @@ import Foundation
 import Messages
 import Observation
 
-// Passport's data seam: the narrow protocol its screens are built against, the values that cross
-// it, and a scripted fixture. The app's implementation is `MessagesService+Passport.swift`, an
-// adapter over the engine's `MessagesService`; nothing else in Passport knows the engine.
+// Passport's data seam: the narrow protocol its screens are built against, the values that
+// cross it, and a scripted fixture. The app's implementation is
+// `MessagesService+Passport.swift`.
 
 // MARK: - Values
 
-/// What Sign in with Apple hands back (docs/messages-auth.md §4.1). The name stays on the device:
-/// it only seeds the handle suggestion.
+/// What Sign in with Apple hands back. The name stays on the device: it only seeds the handle
+/// suggestion.
 public nonisolated struct AppleCredential: Sendable, Equatable {
     public var identityToken: String
     public var authorizationCode: String
@@ -37,8 +37,8 @@ public nonisolated struct AppleCredential: Sendable, Equatable {
     }
 }
 
-/// A scanned or linked code after its check (docs/research/messages-share-profile.md §3): who it
-/// is, whether the seal shows, and which action the found card offers.
+/// A scanned or linked code after its check: who it is, whether the seal shows, and which
+/// action the found card offers.
 public nonisolated struct PassportCheck: Sendable, Equatable {
     public var friend: Friend
     public var verified: Bool
@@ -54,14 +54,13 @@ public nonisolated struct PassportCheck: Sendable, Equatable {
     }
 }
 
-/// "@ana scanned your code." (share-profile §5.4): a scan of a code this phone showed.
+/// "@ana scanned your code.": a scan of a code this phone showed.
 public nonisolated struct PassportScan: Sendable, Equatable, Identifiable {
     /// A code this phone showed, or an Add from People Nearby (its meet code).
     public enum Via: Sendable, Equatable { case code, nearby }
 
     public var n: String
     public var from: Friend
-    /// The request to accept, when the scanner is not accepted yet.
     public var requestID: String?
     public var via: Via
     public var id: String { n }
@@ -74,23 +73,16 @@ public nonisolated struct PassportScan: Sendable, Equatable, Identifiable {
     }
 }
 
-/// Why something in Passport did not happen, in the words the screen uses
-/// (docs/messages-auth.md §10, docs/research/messages-placement.md §5).
+/// Why something in Passport did not happen, in the words the screen uses.
 public nonisolated enum PassportFailure: Error, Sendable, Equatable {
-    /// The phone has no connection.
     case offline
-    /// The server did not answer.
     case unreachable
-    /// A limit, with the server's real wait (`retry_after_s`): "Try again in 3 hours", never a
-    /// vague "a few minutes" for a limit that lasts the day (review N16).
+    /// A limit, with the server's real wait (`retry_after_s`).
     case rateLimited(retryAfter: TimeInterval)
-    /// A refused token, credential or challenge: "Couldn't sign in."
     case signIn
-    /// The server is not taking new accounts (the account cap, or a gate the owner turned back
-    /// on: the engine's `inviteRequired` and `inviteInvalid`). Sign-up is open otherwise.
+    /// The server is not taking new accounts (the engine's `inviteRequired` and `inviteInvalid`).
     case signUpsClosed
-    /// Today's new accounts reached the server's daily limit (review N19). It opens again at
-    /// 00:00 UTC.
+    /// Today's new accounts reached the server's daily limit. It opens again at 00:00 UTC.
     case signUpsPausedToday
     case banned
     case updateRequired
@@ -98,21 +90,19 @@ public nonisolated enum PassportFailure: Error, Sendable, Equatable {
     case handle(HandleProblem)
     case notFound
     case notAllowed
-    /// Email sign-in (docs/research/messages-signin-flow.md, "Words for what goes wrong").
     case emailInvalid
     case codeWrong
     case codeExpired
     case codeNotSent
-    /// "Sign in again" found no account for that sign-in (review M10).
+    /// "Sign in again" found no account for that sign-in.
     case noAccount
-    /// "Sign in again" reached another account; the Passport asks before erasing (review M10).
+    /// "Sign in again" reached another account; the Passport asks before erasing.
     case differentAccount
-    /// Too many devices, all in use (review M12).
+    /// Too many devices, all in use.
     case tooManyDevices
-    /// The user closed the system sheet. Nothing is shown.
+    /// Nothing is shown.
     case cancelled
 
-    /// The one line shown where it happened; nil shows nothing.
     public var line: String? {
         switch self {
         case .offline: String(localized: "You're offline. Check your connection, then try again.")
@@ -135,8 +125,8 @@ public nonisolated enum PassportFailure: Error, Sendable, Equatable {
         }
     }
 
-    /// The engine's error in Passport's terms. `isOnline` tells "You're offline." from a server
-    /// that did not answer: the engine reports both as `.offline`.
+    /// `isOnline` tells "You're offline." from a server that did not answer: the engine reports
+    /// both as `.offline`.
     public init(_ error: any Error, isOnline: Bool = true) {
         if let failure = error as? PassportFailure {
             self = failure
@@ -170,7 +160,6 @@ public nonisolated enum PassportFailure: Error, Sendable, Equatable {
 }
 
 extension HandleProblem {
-    /// The server's reason for a refused handle, as the field says it.
     public nonisolated init(_ reason: HandleAvailability.Reason) {
         switch reason {
         case .taken, .reserved: self = .unavailable
@@ -184,12 +173,12 @@ extension HandleProblem {
 
 // MARK: - The seam
 
-/// Everything Passport asks of Messages' engine. Main actor, observable: the screens read the
-/// properties and follow their changes; every method runs its work off the main thread.
+/// Everything Passport asks of Messages' engine. Main actor, observable; every method runs
+/// its work off the main thread.
 @MainActor
 public protocol PassportService: AnyObject, Observable {
     var account: MessagesAccountState { get }
-    /// The rule a ban names (moderation §7.4) while `account` is `.banned`, once the server said.
+    /// The rule a ban names while `account` is `.banned`, once the server said.
     var bannedRule: Int? { get }
     var profile: MessagesProfile { get }
     var requests: [FriendRequest] { get }
@@ -211,8 +200,7 @@ public protocol PassportService: AnyObject, Observable {
     func reauthenticateWithApple(_ credential: AppleCredential) async throws
     func signInForDevelopment(name: String) async throws
 
-    /// Email sign-in (docs/messages-auth.md §4A): a code to the address, then the code signs in
-    /// or makes the account.
+    /// A code to the address, then the code signs in or makes the account.
     func emailSignInStart(email: String) async throws
     func emailSignInFinish(email: String, code: String) async throws
     func emailReauthStart() async throws
@@ -223,8 +211,8 @@ public protocol PassportService: AnyObject, Observable {
     func checkHandle(_ handle: String) async throws -> HandleAvailability
     func setHandle(_ handle: String) async throws
 
-    /// The account's name and photo (protocol §9A): from the sign-in on, kept by the engine and
-    /// saved to the account once its keys exist.
+    /// The account's name and photo: kept by the engine from the sign-in on, and saved to the
+    /// account once its keys exist.
     func setProfile(_ profile: MessagesProfile) async throws
     /// Not Now on the name step (`profile.needsName`).
     func declineProfileName() async
@@ -246,28 +234,25 @@ public protocol PassportService: AnyObject, Observable {
     func delete(_ request: FriendRequest) async throws
     func unblock(accountID: String) async throws
 
-    /// Throws when the phone could not keep what Sign Out must keep (auth §7.8): nothing changed.
+    /// Throws when the phone could not keep what Sign Out must keep: nothing changed.
     func signOut() async throws
-    /// Asks the server for the ban's rule again (moderation §7.4), for the notice.
+    /// Asks the server for the ban's rule again, for the notice.
     func refreshBan() async
     /// Throws `.reauthRequired` when the sign-in is not fresh: reauthenticate, then call again.
     func deleteAccount() async throws
 
-    /// Setting up this device (review B3): where it stands, and the person's choice when the
-    /// account key did not arrive.
+    /// Setting up this device: where it stands, and the person's choice when the account key did
+    /// not arrive.
     var setupStep: MessagesSetupStep { get }
-    /// Start Fresh: a new account key. Throws `.reauthRequired` like Delete Account.
     func replaceAccountKey() async throws
-    /// Keep Waiting.
     func retrySetup()
-    /// Why the session ended, when the server said (auth §7.6).
+    /// Why the session ended, when the server said.
     var sessionEnd: MessagesSessionEnd? { get }
     func clearSessionEnd()
     /// "Sign in again" reached another account (`.differentAccount`): use it, or keep the device.
     func confirmAccountSwitch() async throws
     func cancelAccountSwitch() async
 
-    /// Use Another Device (docs/research/key-recovery-design.md §4).
     var joinAvailability: JoinAvailability { get }
     var joinCode: JoinCodeState { get }
     var pendingJoins: [PendingJoin] { get }
@@ -284,11 +269,10 @@ public protocol PassportService: AnyObject, Observable {
 // MARK: - The fixture
 
 /// A scripted Passport service: unit tests, previews and the Debug `-PlainPassport` captures.
-/// In memory only; it never reaches a network or a Keychain.
+/// In memory only.
 @MainActor
 @Observable
 public final class PassportFixtureService: PassportService {
-    /// What the fixture answers. Change it before or between calls.
     public struct Script {
         /// New accounts are refused (the server's cap).
         public var signUpsClosed = false
@@ -297,12 +281,11 @@ public final class PassportFixtureService: PassportService {
         public var takenHandles: Set<String> = ["ana", "ben", "leo", "admin"]
         /// Thrown by the next call of any kind, once.
         public var nextFailure: MessagesError?
-        /// Thrown by the next call whose name starts with the key, once (`emailReauthStart`,
-        /// `emailReauthFinish`, `deleteAccount`...): a failure at one step of a flow.
+        /// Thrown by the next call whose name starts with the key, once: a failure at one step of a flow.
         public var failOn: [String: MessagesError] = [:]
-        /// Every call waits this long first (a slow network, for the captures).
+        /// Every call waits this long first.
         public var delay: Duration = .zero
-        /// The calls whose name starts with the key wait this long first: one slow step.
+        /// The calls whose name starts with the key wait this long first.
         public var delayOn: [String: Duration] = [:]
         /// The sign-in is an existing account's: it comes back with its handle.
         public var existingHandle: String?
@@ -312,16 +295,13 @@ public final class PassportFixtureService: PassportService {
         public var peerAccepted: Bool?
         /// Delete Account asks for a fresh sign-in first.
         public var needsReauth = true
-        /// The account state lands this long after a sign-in or a username returns, one state
-        /// at a time, as the engine's events reach `MessagesService` (its pump runs after the
-        /// call). Zero: at once, inside the call.
+        /// The account state lands this long after a sign-in or a username returns, one state at a
+        /// time, as the engine's events reach `MessagesService`. Zero: inside the call.
         public var accountDelay: Duration = .zero
         /// The id of the account the next sign-in finds.
         public var accountID = "00000000-0000-7000-8000-000000000001"
-        /// The profile an existing account's sign-in restores; `needsName` when it has none
-        /// this device can read.
+        /// The profile an existing account's sign-in restores.
         public var restoredProfile = MessagesProfile()
-        /// Start Fresh asks for a fresh sign-in first.
         public var setUpNeedsReauth = false
         public init() {}
     }
@@ -329,7 +309,6 @@ public final class PassportFixtureService: PassportService {
     public var setupStep: MessagesSetupStep = .publishing
     public var sessionEnd: MessagesSessionEnd?
 
-    // Use Another Device, scripted (key-recovery-design §4): set these for the captures.
     public var joinAvailability: JoinAvailability = .none
     public var joinCode: JoinCodeState = .idle
     public var pendingJoins: [PendingJoin] = []
@@ -337,7 +316,6 @@ public final class PassportFixtureService: PassportService {
     public var holdsJoinedKey = false
     /// What a scanned code answers (nil: the question).
     public var joinRefusal: JoinRefusal?
-    /// What Allow ends in.
     public var joinOutcome: JoinOutcome = .done
 
     /// The same fixed code in every capture.
@@ -353,7 +331,6 @@ public final class PassportFixtureService: PassportService {
         joinCode = joinCodeScript ?? .code(text: Self.sampleJoinCode, generation: 1, didFail: false)
     }
 
-    /// The other phone's answer arrives while the code shows: Bringing your messages.
     public func landJoin() {
         guard case .code = joinCode else { return }
         joinCode = .bringing
@@ -412,7 +389,6 @@ public final class PassportFixtureService: PassportService {
 
     public func cancelAccountSwitch() async { calls.append("cancelAccountSwitch") }
 
-    /// Tests and Debug scenes: the account as the engine would leave it.
     public func show(
         _ state: MessagesAccountState, setup: MessagesSetupStep = .publishing, end: MessagesSessionEnd? = nil, method: SignInMethod? = nil
     ) {
@@ -468,18 +444,15 @@ public final class PassportFixtureService: PassportService {
         blockedAccountIDs = Set(people.values.filter(\.friend.isBlocked).map(\.friend.id))
     }
 
-    /// A signed-in fixture, as the captures show it.
     public static func signedIn(handle: String = "abe", name: String = "Abe", number: Int = 4213) -> PassportFixtureService {
         let account = MessagesAccount(id: "00000000-0000-7000-8000-000000000001", handle: handle, memberNumber: number, createdAt: created)
         let service = PassportFixtureService(account: .ready(account))
         service.profile = MessagesProfile(name: name)
         #if DEBUG && os(iOS)
-        // `-PlainFixturePhotos`: the user's own made-up photo too.
         service.profile.photoJPEG = FixturePhotos.own
         #endif
         service.signInMethod = .apple
         service.friends = [Friend(id: "00000000-0000-7000-8000-000000000002", handle: "ana", name: "Ana", conversationID: "conversation-ana")]
-        // Leo's request is a link's card with its picture (owner, 2026-12-07).
         var leo = FriendRequest(
             id: "00000000-0000-7000-8000-000000000101", direction: .incoming,
             from: Friend(id: "00000000-0000-7000-8000-000000000004", handle: "leo"), preview: "Hey, it's Leo from the climbing gym.",
@@ -510,7 +483,6 @@ public final class PassportFixtureService: PassportService {
         return file
     }
 
-    /// A banned account, as the ban notice's captures show it.
     public static func banned(rule: Int? = 3) -> PassportFixtureService {
         let service = PassportFixtureService(account: .banned)
         service.bannedRule = rule
@@ -551,7 +523,6 @@ public final class PassportFixtureService: PassportService {
         }
     }
 
-    /// The account's next states: at once, or after `accountDelay` each, in order.
     private func publish(_ states: [MessagesAccountState]) {
         let delay = script.accountDelay
         guard delay > .zero else {
@@ -628,7 +599,6 @@ public final class PassportFixtureService: PassportService {
 
     public func setProfile(_ profile: MessagesProfile) async throws {
         try await step("setProfile")
-        // As the engine: any signed-in account; it is saved to the account once its keys exist.
         guard account.account != nil else { throw MessagesError.notSignedIn }
         self.profile = MessagesProfile(name: profile.name, photoJPEG: profile.photoJPEG)
     }
@@ -641,7 +611,7 @@ public final class PassportFixtureService: PassportService {
     public func check(_ code: PassportCode, scanned: Bool) async throws -> PassportCheck {
         try await step("check:\(code.handle):\(scanned ? "scan" : "link")")
         guard var found = script.people[code.handle] else { throw MessagesError.notFound }
-        // A link never shows a seal, and no fingerprint verifies nothing (share-profile §3).
+        // A link never shows a seal, and no fingerprint verifies nothing.
         if !scanned || code.k == nil { found.verified = false }
         return found
     }
@@ -649,7 +619,6 @@ public final class PassportFixtureService: PassportService {
     public func add(_ check: PassportCheck, n: String?) async throws -> String {
         try await step("add:\(check.friend.handle):\(n == nil ? "-" : "n")")
         let conversation = "conversation-\(check.friend.handle)"
-        // A new person: the request waits for their accept, as the engine lists it.
         if check.state == .new, !requests.contains(where: { $0.id == conversation }) {
             requests.append(FriendRequest(id: conversation, direction: .outgoing, from: check.friend, preview: nil, receivedAt: Date()))
         }
@@ -686,7 +655,6 @@ public final class PassportFixtureService: PassportService {
         return stream
     }
 
-    /// Someone nearby added this phone (tests and captures).
     public func simulateNearbyAdd(by friend: Friend) {
         let request = FriendRequest(id: "conversation-\(friend.handle)", direction: .incoming, from: friend, preview: nil, receivedAt: Date())
         requests.append(request)
@@ -706,7 +674,6 @@ public final class PassportFixtureService: PassportService {
         return stream
     }
 
-    /// Someone scanned the code on screen (tests and captures).
     public func simulateScan(by handle: String = "ana", accepted: Bool = false) {
         let friend = script.people[handle]?.friend ?? Friend(id: "00000000-0000-7000-8000-000000000099", handle: handle)
         let scan = PassportScan(n: "n\(nonces)", from: friend, requestID: accepted ? nil : "request-\(handle)")

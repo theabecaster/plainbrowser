@@ -7,10 +7,9 @@ import QuartzCore
 import SwiftUI
 import UIKit
 
-/// Everything a picture of the card depends on (docs/decisions.md, "Passport: the card turns as
-/// paper"): a new picture when any of it changes, never one from before. The card shows no photo.
-/// The code is not in the pictures: it is issued as the back comes up and renewed while it shows,
-/// so the renderer takes it apart (`PassportCardTurn.showCode`), cleared the moment it changes.
+/// Everything a picture of the card depends on: a new picture when any of it changes. The
+/// code is not in the pictures: it is issued as the back comes up and renewed while it shows,
+/// so the renderer takes it apart (`PassportCardTurn.showCode`).
 struct PassportCardArtKey: Hashable {
     var face: PassportCardFace
     var icon: AppIconChoice
@@ -21,19 +20,17 @@ struct PassportCardArtKey: Hashable {
     var scale: CGFloat
     var showsSheen: Bool
 
-    /// A stable number for the renderer to compare (this process only).
     var id: Int { hashValue }
 }
 
 /// The card's layout for its pictures and its layer, in points.
 nonisolated enum PassportCardPictureLayout {
-    /// Room around the card in its shadow's picture: the live card's shadow (radius 14, 6 pt down)
-    /// fades out within it.
+    /// Room around the card in its shadow's picture, for the live card's shadow (radius 14, 6 pt
+    /// down).
     static let shadowMargin: CGFloat = 36
 
     /// The layer around the card: its shadow, and the turned card's near edge, which perspective
-    /// makes taller than the card (about 29% of half its height at a quarter turn) and whose shadow
-    /// falls lower as it rises.
+    /// makes taller than the card (about 29% of half its height at a quarter turn).
     static func margins(width: CGFloat, height: CGFloat) -> CGSize {
         let rise = width / 2 * CGFloat(PaperCardLook.shadowFall)
         let overhang = height / 2 * 0.3
@@ -42,16 +39,14 @@ nonisolated enum PassportCardPictureLayout {
 }
 
 /// Makes the card's pictures. SwiftUI draws its own views only on the main thread
-/// (`ImageRenderer`): those steps run there in short slices, one picture per run-loop turn, after
-/// the Passport has opened. The mark is drawn by the splash's own art code (`SplashArt`, Core
-/// Graphics), the code apart (`codeTexture`); the mark, the pixel work and the upload run on a
-/// utility queue. Every part is required: a part that fails leaves the live card on screen, logged
-/// (`PassportCardTurn.live`), and none of them can fail but for memory.
+/// (`ImageRenderer`): those steps run there in short slices, one picture per run-loop turn;
+/// the mark, the pixel work and the upload run on a utility queue. A part that fails leaves
+/// the live card on screen.
 @MainActor
 enum PassportCardPictures {
     /// The last step that failed, for the probe.
     static var lastFailure = ""
-    /// The pictures for `key`, nil when the card cannot be drawn this way (no Metal, cancelled).
+    /// Nil when the card cannot be drawn this way (no Metal, cancelled).
     static func make(key: PassportCardArtKey, environment: EnvironmentValues, passport: PassportEnvironment,
                      kit: PaperCardKit) async -> PaperCardArt? {
         let width = key.width, scale = key.scale
@@ -73,7 +68,6 @@ enum PassportCardPictures {
         lastFailure = "faces"
         guard let front = render(PassportCardFront(face: face, width: width, showsSheen: false, picture: .card, icon: key.icon), size), await slice(),
               let ink = render(PassportCardFront(face: face, width: width, showsSheen: false, picture: .ink, icon: key.icon), size), await slice(),
-              // The back's paper and mark: the code is the renderer's own (`showCode`).
               let back = render(PassportCardBack(code: nil, environment: passport, width: width, picture: .some(nil)), size), await slice(),
               let shadowFront = render(PassportCardGround(shadowed: true).padding(PassportCardPictureLayout.shadowMargin), padded), await slice(),
               let shadowBack = render(PassportCardGround(color: Color(uiColor: BrandArt.paperField), shadowed: true)
@@ -144,10 +138,8 @@ enum PassportCardPictures {
         return (texture, CGRect(x: x, y: y, width: CGFloat(w) / scale, height: CGFloat(h) / scale))
     }
 
-    /// The mark at `size` points, by the splash's own art code (`SplashArt`): the dawn in the
-    /// window, the ring's paper, the flap's contact shadow and the folded corner, laid out as
-    /// `StemMarkView` lays it (the mark's box fitted and centred). Core Graphics, any thread: nothing
-    /// to wait for, sharp at every size.
+    /// The mark at `size` points, by the splash's own art code (`SplashArt`), laid out as
+    /// `StemMarkView` lays it. Any thread.
     nonisolated static func markImage(icon: AppIconChoice, size: CGSize, scale: CGFloat) -> CGImage? {
         let width = Int((size.width * scale).rounded(.up)), height = Int((size.height * scale).rounded(.up))
         let theme = SplashTheme.theme(for: icon)
@@ -163,14 +155,12 @@ enum PassportCardPictures {
         }?.image
     }
 
-    /// What the utility queue turns into bitmaps.
     nonisolated struct Inputs: @unchecked Sendable {
         var key: Int
         var width: CGFloat
         var height: CGFloat
         var scale: CGFloat
         var front, ink, back, shadowFront, shadowBack, sheen, glint: CGImage
-        /// The code's picture, drawn whole pixels to a module, centred, as the live back shows it.
         var code: CGImage?
         var ground, edge, shadowFrontColor, shadowBackColor: SIMD3<Float>
         var sheenMode: Float
@@ -197,7 +187,6 @@ enum PassportCardPictures {
             )
         }
 
-        /// Draws `image` (and the mark over it) into premultiplied BGRA, sRGB, top row first.
         private func bgra(_ image: CGImage, _ w: Int, _ h: Int, mark: (CGImage, CGRect)?, code: CGImage? = nil) -> PaperBitmap? {
             var data = Data(count: w * h * 4)
             let ok = data.withUnsafeMutableBytes { raw -> Bool in
@@ -216,13 +205,11 @@ enum PassportCardPictures {
             return ok ? PaperBitmap(bytes: data, width: w, height: h, bytesPerRow: w * 4, format: .bgra8Unorm) : nil
         }
 
-        /// The image's coverage (its alpha), one byte a pixel.
         private func coverage(_ image: CGImage, _ w: Int, _ h: Int, mark: (CGImage, CGRect)?) -> PaperBitmap? {
             guard let full = bgra(image, w, h, mark: mark) else { return nil }
             return Self.alpha(full)
         }
 
-        /// The alpha of premultiplied BGRA (its fourth byte), one byte a pixel.
         static func alpha(_ b: PaperBitmap) -> PaperBitmap {
             var out = Data(count: b.width * b.height)
             out.withUnsafeMutableBytes { o in
@@ -303,9 +290,8 @@ final class PassportCardArtCache {
     private var background: NSObjectProtocol?
 
     private init() {
-        // A memory warning: the card on screen gives its pictures back too (it shows live, and
-        // makes them again later). The background: only kept pictures of a closed Passport go; an
-        // open card keeps its own.
+        // A memory warning: the card on screen gives its pictures back too. The background: only kept
+        // pictures of a closed Passport go.
         observer = NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated {
                 PassportCardArtCache.shared.onMemoryWarning?()
@@ -319,7 +305,7 @@ final class PassportCardArtCache {
         }
     }
 
-    /// Called on a memory warning: the card in use gives its pictures back (it shows live).
+    /// The card in use gives its pictures back (it shows live).
     var onMemoryWarning: (() -> Void)?
 
     func store(_ art: PaperCardArt?) { self.art = art }

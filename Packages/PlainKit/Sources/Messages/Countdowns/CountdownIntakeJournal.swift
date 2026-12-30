@@ -2,17 +2,14 @@ import Darwin
 import Foundation
 import MessagesCore
 
-// Durable App Group intake journal and per-account local order counter (`lc`) for countdowns
-// (build/l3b-design-plan.md §2.1–§2.7; model World.swift / Reducer.swift; §13.2, §13.3, §13.7).
+// Durable App Group intake journal and per-account local order counter (`lc`) for countdowns.
 //
-// Stores `<appGroup>/countdowns/journal.json` published atomically via `DurableFile.publish`
-// under POSIX `flock` on `<appGroup>/countdowns/journal.lock`. Strictly a leaf lock in the
-// global hierarchy `effect (1) -> record (2) -> journal (3)`: never acquires `record.lock` or
-// `CountdownEffectLock`, awaits no actor, and performs no SQLite or OS framework call while held.
-// All disk and lock work runs off the main thread. Zero output calls (V5).
+// `<appGroup>/countdowns/journal.json` is published atomically under `flock` on `journal.lock`, the
+// leaf of the global lock order `effect (1) -> record (2) -> journal (3)`: while it is held, never
+// take `record.lock` or `CountdownEffectLock`, await an actor, or call SQLite or an OS framework.
+// All disk and lock work runs off the main thread, and nothing is logged.
 
-/// Answer value carried by a countdown journal tap entry (model `Ans`, `World.swift`; §13.2).
-/// `.none` represents a take-back or plain emoji reaction clearing the countdown answer.
+/// `.none`: a take-back, or a plain emoji reaction that clears the countdown answer.
 public enum CountdownJournalAnswer: String, Codable, Hashable, Sendable {
     case going = "in"
     case late = "late"
@@ -42,7 +39,7 @@ public enum CountdownJournalAnswer: String, Codable, Hashable, Sendable {
     }
 }
 
-/// Target metadata captured on a notification tap for a countdown not yet held locally (§13.2).
+/// From a notification tap on a countdown not held here yet.
 public struct CountdownUnreadTarget: Codable, Hashable, Sendable {
     public var conversationServerID: String
     public var targetClientID: String
@@ -59,19 +56,16 @@ public struct CountdownUnreadTarget: Codable, Hashable, Sendable {
     }
 }
 
-/// Scope of a suppression cut entry recorded in the intake journal (G11, §13.2).
 public enum CountdownCutScope: String, Codable, Hashable, Sendable {
     case chat
     case sender
     case key
 }
 
-/// Carries the emoji or removal intent of a plain reaction on a countdown message through the
-/// intake journal and post-tap read gate until SQLite drain builds the outbox envelope (F11).
+/// A plain reaction on a countdown message, kept until the drain builds its outbox envelope.
 public struct CountdownPlainReactionPayload: Codable, Hashable, Sendable {
-    /// The single-grapheme emoji to add, or `nil` when removing the current reaction.
+    /// `nil` when removing the current reaction.
     public var emoji: String?
-    /// True when removing the current reaction (`emoji == nil`).
     public var remove: Bool
 
     public init(emoji: String? = nil, remove: Bool = false) {
@@ -80,9 +74,8 @@ public struct CountdownPlainReactionPayload: Codable, Hashable, Sendable {
     }
 }
 
-/// Carries the reminder-removal evidence captured during Can't intake inside the `.tap(.out)`
-/// journal entry so a crash between journal append and local-state persistence replays the exact
-/// removal outcome before ordinary missing-request reconciliation (`Reducer.swift:1196-1200`, F14).
+/// Can't's reminder-removal evidence, inside its `.tap(.out)` entry, so a crash before the local
+/// state is saved replays the exact outcome.
 public struct CountdownCantReminderRemoval: Codable, Hashable, Sendable {
     public var fired: Bool
     public var rang: Bool
@@ -93,27 +86,23 @@ public struct CountdownCantReminderRemoval: Codable, Hashable, Sendable {
     }
 }
 
-/// Payload of a `.tap` intake journal entry (model `Entry.Kind.tap`, `World.swift`; §2.1).
 public struct CountdownJournalTap: Codable, Hashable, Sendable {
     public var key: String
     public var answer: CountdownJournalAnswer
-    /// Sampled server clock in ms at tap time, or `nil` when unsampled (G2).
+    /// The tap's server time in ms, or `nil` when unsampled.
     public var momentServerMs: UInt64?
-    /// True when made from a delivered reminder row's notification action (§13.7).
+    /// Made from a delivered reminder row.
     public var fromRow: Bool
-    /// True when a plain reaction was tapped while the countdown appeared ended (model `postEnd`).
+    /// A plain reaction tapped while the countdown appeared ended.
     public var postEnd: Bool
-    /// True when the countdown was not held locally at tap intake (model `unread`).
+    /// The countdown was not held here at the tap.
     public var unread: Bool
-    /// Target envelope identifiers for an unread notification tap (`nil` when held).
     public var unreadTarget: CountdownUnreadTarget?
-    /// Wall clock ms at tap intake (used only for G12 retention, never as `momentServerMs`).
+    /// Wall clock ms, for retention only; never used as `momentServerMs`.
     public var tappedWallMs: UInt64
-    /// Optional plain-reaction wire payload when this `.none` tap originated from `react(emoji:...)`
-    /// rather than a countdown answer button (F11). `nil` for countdown answers and take-backs.
+    /// Set when this `.none` tap came from `react(emoji:...)`; `nil` for countdown answers and
+    /// take-backs.
     public var plainReaction: CountdownPlainReactionPayload?
-    /// Optional reminder-removal evidence persisted atomically with Can't's `.tap(.out)` entry
-    /// so relaunch replays the reminder result idempotently before `reconciled` runs (F14).
     public var cantReminderRemoval: CountdownCantReminderRemoval?
 
     public init(
@@ -141,13 +130,12 @@ public struct CountdownJournalTap: Codable, Hashable, Sendable {
     }
 }
 
-/// Payload of a `.cut` intake journal entry (model `Entry.Kind.cut`, `World.swift`; G11, §2.1).
 public struct CountdownJournalCut: Codable, Hashable, Sendable {
     public var scope: CountdownCutScope
     public var key: String?
     public var conversationServerID: String?
     public var senderAccountID: String?
-    /// Wall clock ms when the cut was recorded (used for provisional retention floor, G11/G12).
+    /// Wall clock ms when the cut was recorded, for retention.
     public var provisionalWallMs: UInt64
 
     public init(
@@ -165,8 +153,7 @@ public struct CountdownJournalCut: Codable, Hashable, Sendable {
     }
 }
 
-/// One entry of the durable App Group intake journal (model `Entry`, `World.swift`; §2.1).
-/// Carries no message text, handles, or names (V5).
+/// Carries no message text, handles, or names.
 public struct CountdownJournalEntry: Codable, Hashable, Sendable {
     public enum Kind: Hashable, Sendable {
         case tap(CountdownJournalTap)
@@ -175,11 +162,9 @@ public struct CountdownJournalEntry: Codable, Hashable, Sendable {
 
     public var lc: Int64
     public var kind: Kind
-    /// Set to `true` synchronously on every pending `.tap` for an account when Sign Out opens
-    /// (`Reducer.swift:703-710`, lead ruling Q1). A lost tap can never be sent.
+    /// Set on every pending `.tap` of an account when Sign Out opens: a lost tap can never be sent.
     public var lost: Bool
-    /// Session epoch of the ownership fence that appended this entry, when known (`nil` for
-    /// cross-process extension writes or legacy entries without an ownership fence).
+    /// `nil` for the extension's writes and legacy entries.
     public var sessionEpoch: Int?
 
     public init(
@@ -285,7 +270,6 @@ public struct CountdownJournalEntry: Codable, Hashable, Sendable {
     }
 }
 
-/// Read-only snapshot of one account's bucket in `CountdownIntakeJournal`.
 public struct CountdownJournalAccountSnapshot: Hashable, Sendable {
     public var nextLc: Int64
     public var entries: [CountdownJournalEntry]
@@ -300,10 +284,8 @@ public struct CountdownJournalAccountSnapshot: Hashable, Sendable {
 }
 
 #if DEBUG
-/// Debug-only lock-hierarchy observer pinning the §13.2 / §13.3 global lock order:
-/// `effect (1) -> record (2) -> journal (3)`.
-/// Acquiring a lower-numbered lock while already holding a higher-numbered lock records a
-/// `.violation(held:)` event. Compiles out completely in Release builds.
+/// Debug-only: records a violation when a lower-numbered lock is taken while a higher one is held,
+/// in the order `effect (1) -> record (2) -> journal (3)`.
 enum CountdownLockOrder {
     enum Level: Int, Comparable, Equatable, Sendable {
         case effect = 1
@@ -326,8 +308,7 @@ enum CountdownLockOrder {
         var kind: Kind
     }
 
-    /// Task-isolated event collector installed via `CountdownLockOrder.$recorder.withValue(...)`
-    /// so parallel tests never observe each other's lock events.
+    /// Task-local, so parallel tests never see each other's lock events.
     final class Recorder: @unchecked Sendable {
         private let lock = NSLock()
         private var events: [Event] = []
@@ -354,8 +335,7 @@ enum CountdownLockOrder {
     @TaskLocal static var heldLevels: [Level] = []
     @TaskLocal static var recorder: Recorder?
 
-    /// Records acquisition of `level` on top of `inherited` (or the current task-local stack)
-    /// and returns the updated stack to bind for the critical section.
+    /// Returns the stack to bind for the critical section.
     @discardableResult
     static func recordAcquire(_ level: Level, inherited: [Level]? = nil) -> [Level] {
         let current = inherited ?? heldLevels
@@ -372,9 +352,7 @@ enum CountdownLockOrder {
     }
 }
 
-/// Debug-only main-thread guard and acquire counter for every countdown lock acquire (async and
-/// sync) across `CountdownIntakeJournal`, `CountdownAccountEffectsStore`, `CountdownEffectLock`,
-/// and `SystemCountdownRecordStore`. Compiles out completely in Release builds.
+/// Debug-only main-thread guard and counter for every countdown lock acquire.
 public enum CountdownLockMainThreadCheck {
     public enum Source: Sendable {
         case intakeJournal
@@ -462,13 +440,10 @@ public enum CountdownLockMainThreadCheck {
 }
 #endif
 
-/// Durable App Group intake journal (`<appGroup>/countdowns/journal.json`) and per-account
-/// strictly monotonic `lc` counter, serialized across processes via POSIX `flock` on
-/// `<appGroup>/countdowns/journal.lock` and published atomically with `DurableFile.publish`.
+/// The journal, and the strictly monotonic `lc` counter of each account.
 ///
-/// A `nil` `directory` always fails with `Failure.missingContainerURL` (never falling back
-/// silently to memory or another folder). A damaged `journal.json` fails strictly with
-/// `Failure.corruptJournal` rather than silently resetting `nextLc` to 1.
+/// A `nil` `directory` always fails with `Failure.missingContainerURL`, and a damaged
+/// `journal.json` with `Failure.corruptJournal`: never a silent fallback, nor `nextLc` back at 1.
 public final class CountdownIntakeJournal: @unchecked Sendable {
     public enum Failure: Error, Equatable, Sendable {
         case missingContainerURL
@@ -483,8 +458,8 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         case deleteFailed
     }
 
-    /// Ownership generation (account tag + session epoch) passed into journal publication and
-    /// orphan sweeps so retired or superseded sessions are rejected inside `journal.lock` (F6, F7).
+    /// The account and session epoch a write was decided under, so a retired or superseded session
+    /// is rejected inside `journal.lock`.
     public struct OwnershipFence: Hashable, Sendable {
         public var accountTag: String
         public var sessionEpoch: Int
@@ -515,8 +490,7 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
     public var fileURL: URL? { directory?.appending(path: "journal.json") }
     public var lockURL: URL? { directory?.appending(path: "journal.lock") }
 
-    /// Derives `<appGroup>/countdowns/` from the App Group `countdowns.json` URL (or `nil` when
-    /// the App Group container is unavailable).
+    /// `nil` when the App Group container is unavailable.
     public static func directoryURL(fromRecordsFileURL recordsFileURL: URL?) -> URL? {
         recordsFileURL?
             .deletingLastPathComponent()
@@ -536,17 +510,15 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
     }
 
     private let gateLock = NSLock()
-    /// The journal lock's hold while it is held (one holder at a time: the in-process gate).
+    /// The journal lock's hold while it is held.
     private let currentHold = SharedFileLock.CurrentHold()
     private var gateHeld = false
     private var gateWaiters: [GateWaiter] = []
     private let floorLock = NSLock()
     private var lcFloorByAccount: [String: Int64] = [:]
-    /// Guards O(1) in-memory ownership/retirement epoch tracking; never held across disk I/O or waits.
+    /// Guards in-memory epoch tracking only; never held across disk I/O or waits.
     private let epochLock = NSLock()
-    /// Retired ownership epochs, highest active epoch per account tag, and highest observed session
-    /// epoch (F6, F7). Disk operations still serialize under `journal.lock`, while `epochLock`
-    /// allows non-blocking session-adoption notifications while `journal.lock` is contended.
+    /// Under `epochLock`, so a session adoption never waits for a contended `journal.lock`.
     private var retiredMaxEpochByTag: [String: Int] = [:]
     private var retiredAllMaxEpochByKeepTag: [String: Int] = [:]
     private var retiredAllNoKeepMaxEpoch: Int? = nil
@@ -578,8 +550,7 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         insideLockHook = hook
     }
 
-    /// Test seam injecting a write failure inside `markAllTapsLostSync` (for example on the
-    /// account-ban path) so orphan-bucket sweep recovery at next launch can be pinned.
+    /// Test seam: `markAllTapsLostSync` fails to write.
     public func setFailMarkAllTapsLostSync(_ fail: Bool) {
         hookLock.lock()
         defer { hookLock.unlock() }
@@ -604,14 +575,12 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         return failMarkAllTapsLostSyncFlag
     }
 
-    /// Number of times this journal opened or accessed its lock/data files on disk.
     public var debugFileAccessCount: Int {
         hookLock.lock()
         defer { hookLock.unlock() }
         return fileAccessCountValue
     }
 
-    /// Resets the debug file-access counter to zero.
     public func resetDebugFileAccessCount() {
         hookLock.lock()
         defer { hookLock.unlock() }
@@ -624,7 +593,6 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         hookLock.unlock()
     }
 
-    /// Test-only override for `journal.lock` acquisition deadline in milliseconds (F9).
     public func setLockTimeoutMs(_ ms: UInt64) {
         hookLock.lock()
         lockTimeoutMsValue = ms
@@ -642,23 +610,21 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         #endif
     }
 
-    /// Cheap `stat(2)` check for whether `journal.json` exists on disk without opening the
-    /// journal or lock file.
+    /// Opens neither the journal nor its lock file.
     public var hasJournalFileOnDisk: Bool {
         guard let dataURL = fileURL else { return false }
         return FileManager.default.fileExists(atPath: dataURL.path)
     }
 
-    /// Highest monotonic `nextLc` floor observed by this instance for `accountTag` (at least
-    /// `CountdownChoices.initialLc`). Never decreases, even if the file on disk is damaged.
+    /// The highest `nextLc` this instance has seen (at least `CountdownChoices.initialLc`). Never
+    /// decreases, even if the file is damaged.
     public func knownLcFloor(for accountTag: String) -> Int64 {
         floorLock.lock()
         defer { floorLock.unlock() }
         return max(lcFloorByAccount[accountTag] ?? CountdownChoices.initialLc, CountdownChoices.initialLc)
     }
 
-    /// Highest `lc` observed by this instance for `accountTag` (`floor - 1`), or `nil` when no
-    /// floor has been observed for `accountTag` yet.
+    /// `nil` when no floor has been observed yet.
     public func knownHighestLc(for accountTag: String) -> Int64? {
         guard !accountTag.isEmpty else { return nil }
         floorLock.lock()
@@ -667,7 +633,7 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         return max(floor - 1, 0)
     }
 
-    /// Snapshot of highest observed `lc` per account tag (`floor - 1`) for delayed wildcard retirements.
+    /// Highest `lc` per account, for a wildcard retirement that lands late.
     public func knownHighestLcByAccount() -> [String: Int64] {
         floorLock.lock()
         defer { floorLock.unlock() }
@@ -679,8 +645,8 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         return out
     }
 
-    /// Records that `accountTag` was adopted under `sessionEpoch` without acquiring `journal.lock`,
-    /// so delayed retirements for earlier epochs never mark taps of the newer session lost.
+    /// Takes no `journal.lock`. A retirement of an earlier epoch that lands later never marks the
+    /// newer session's taps lost.
     public func noteSessionAdopted(accountTag: String, sessionEpoch: Int) {
         guard !accountTag.isEmpty, !CountdownAccountEffectsStore.isWildcardSignOutTag(accountTag) else {
             return
@@ -693,9 +659,8 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
 
     // MARK: Atomic Allocation & Append
 
-    /// Atomically allocates the next `lc` for `accountTag` (or uses `preallocatedLc` when the
-    /// caller already reserved an `lc` from this journal), appends a `.tap` entry in ascending
-    /// `lc` order, and publishes `journal.json` durably under `journal.lock`.
+    /// Allocates the next `lc` (or uses `preallocatedLc`), appends the entry in ascending `lc`
+    /// order, and publishes durably under `journal.lock`.
     public func appendTap(
         accountTag: String,
         key: String,
@@ -732,8 +697,7 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         }
     }
 
-    /// Atomically allocates the next `lc` for `accountTag` (or uses `preallocatedLc`), appends a
-    /// `.cut` entry in ascending `lc` order, and publishes `journal.json` durably under `journal.lock`.
+    /// As `appendTap`, for a `.cut` entry.
     public func appendCut(
         accountTag: String,
         scope: CountdownCutScope,
@@ -760,8 +724,7 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         }
     }
 
-    /// Atomically allocates and persists the next `lc` for `accountTag` without appending an entry
-    /// (matches `.readStart` in `Reducer.swift:485-495`).
+    /// Allocates and persists the next `lc` without an entry.
     public func allocateReadLc(
         accountTag: String,
         ownership: OwnershipFence? = nil
@@ -774,23 +737,22 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
 
     // MARK: Read Operations (Strict; Never Increment `nextLc`)
 
-    /// Returns the current `nextLc` for `accountTag` without incrementing it (used to stamp
-    /// `Card.seenLc`, `Reducer.swift:130`). Throws `.corruptJournal` if the file on disk is damaged.
+    /// The current `nextLc`, not incremented. Throws `.corruptJournal` if the file is damaged.
     public func peekNextLc(for accountTag: String) async throws -> Int64 {
         try await snapshot(for: accountTag).nextLc
     }
 
-    /// Returns all pending journal entries for `accountTag` in ascending `lc` order.
+    /// In ascending `lc` order.
     public func entries(for accountTag: String) async throws -> [CountdownJournalEntry] {
         try await snapshot(for: accountTag).entries
     }
 
-    /// Returns the oldest pending entry for `accountTag`, or `nil` when empty.
+    /// The oldest pending entry.
     public func headEntry(for accountTag: String) async throws -> CountdownJournalEntry? {
         try await snapshot(for: accountTag).entries.first
     }
 
-    /// Returns both `nextLc` and pending entries for `accountTag` in one atomic read.
+    /// `nextLc` and the pending entries in one atomic read.
     public func snapshot(for accountTag: String) async throws -> CountdownJournalAccountSnapshot {
         try validateAccountTag(accountTag)
         return try await withJournalLockAsync { _, dataURL in
@@ -799,7 +761,7 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
     }
 
     #if DEBUG
-    /// Synchronous off-main-thread snapshot read for synchronous test hooks (never call on the main thread).
+    /// Never call it on the main thread.
     public func snapshotSync(for accountTag: String) throws -> CountdownJournalAccountSnapshot {
         try validateAccountTag(accountTag)
         return try withJournalLock { _, dataURL in
@@ -808,7 +770,6 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
     }
     #endif
 
-    /// True when `journal.json` currently contains a bucket for `accountTag`.
     public func hasAccountBucket(for accountTag: String) async throws -> Bool {
         try validateAccountTag(accountTag)
         return try await withJournalLockAsync { _, dataURL in
@@ -817,7 +778,6 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         }
     }
 
-    /// Returns every account tag currently holding a bucket in `journal.json`, sorted.
     public func accountTags() async throws -> [String] {
         try await withJournalLockAsync { _, dataURL in
             let file = try self.loadStrict(from: dataURL)
@@ -827,9 +787,8 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
 
     // MARK: Trim / Move-Out (For Store Drain in Step 4)
 
-    /// Removes the single entry with `lc` from `accountTag`'s bucket while preserving `nextLc`.
-    /// Idempotent across crashes between SQLite drain commit and journal trim; returns `true` if
-    /// an entry was removed.
+    /// Removes one entry and keeps `nextLc`. Idempotent, for a crash between SQLite commit and
+    /// journal trim; `true` if an entry was removed.
     @discardableResult
     public func removeEntry(accountTag: String, lc: Int64) async throws -> Bool {
         try validateAccountTag(accountTag)
@@ -838,8 +797,8 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         }
     }
 
-    /// Removes and returns all entries for `accountTag` with `entry.lc <= maxLc` in ascending `lc`
-    /// order, preserving `nextLc` so no `lc` is ever reused.
+    /// Removes and returns the entries with `lc <= maxLc`, keeping `nextLc` so no `lc` is ever
+    /// reused.
     @discardableResult
     public func removeEntries(accountTag: String, throughLc maxLc: Int64) async throws -> [CountdownJournalEntry] {
         try validateAccountTag(accountTag)
@@ -850,10 +809,9 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
 
     // MARK: Sign-Out (Lead Ruling Q1 / Ruling A; Reducer.swift:697-710)
 
-    /// Synchronously marks every pending `.tap` entry for `accountTag` (or every account other
-    /// than `keepingAccountTag` when `accountTag` is the wildcard `*`) as `lost = true` and
-    /// publishes durably before destructive sign-out erasure. Leaves `.cut` entries and every
-    /// other account's bucket untouched. Must only be called off the main thread.
+    /// Marks every pending `.tap` of `accountTag` (wildcard `*`: of every account but
+    /// `keepingAccountTag`) as `lost` and publishes durably, before sign-out erases anything.
+    /// `.cut` entries and other accounts' buckets stay. Never call it on the main thread.
     public func markAllTapsLostSync(
         for accountTag: String,
         keepingAccountTag: String? = nil,
@@ -882,7 +840,6 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         }
     }
 
-    /// Async off-main wrapper around `markAllTapsLostSync(for:keepingAccountTag:retiringEpoch:throughLc:throughLcByAccount:)`.
     public func markAllTapsLost(
         for accountTag: String,
         keepingAccountTag: String? = nil,
@@ -911,10 +868,8 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         }
     }
 
-    /// Drops `accountTag`'s entire journal bucket once Sign Out finishes (lead ruling Q1 / Ruling A),
-    /// leaving every other account's bucket intact and removing `journal.json` from disk once no
-    /// account buckets remain. When `accountTag` is wildcard `*`, drops every bucket except
-    /// `keepingAccountTag`.
+    /// Drops the account's whole bucket once Sign Out finishes (wildcard `*`: every bucket but
+    /// `keepingAccountTag`'s), and `journal.json` once none remain.
     public func dropAccountBucket(
         for accountTag: String,
         keepingAccountTag: String? = nil,
@@ -935,10 +890,9 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         }
     }
 
-    /// Sweeps orphan journal buckets: drops every bucket whose account tag is not
-    /// `keepingAccountTag` (when signed out / `nil`, drops all buckets) and deletes `journal.json`
-    /// once empty. When `expectedSessionEpoch` is provided, rejects the sweep inside `journal.lock`
-    /// if that ownership generation was retired or superseded by a newer epoch (F6).
+    /// Drops every bucket not `keepingAccountTag`'s (all when `nil`), and `journal.json` once
+    /// empty. With `expectedSessionEpoch`, refused inside `journal.lock` if that epoch was retired
+    /// or superseded.
     @discardableResult
     public func dropOrphanBuckets(
         keepingAccountTag: String?,
@@ -1083,16 +1037,14 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         }
     }
 
-    /// Must be called only while the in-process gate is held.
+    /// Call only while the in-process gate is held.
     private func dropOrphanBucketsFastPathHoldingGate(
         dataURL: URL,
         keepTag: String?,
         expectedSessionEpoch: Int?
     ) -> Bool? {
-        // When `journal.json` does not exist on disk there are no orphan buckets to drop.
-        // Verify and record `expectedSessionEpoch` in memory under the in-process gate without
-        // creating or opening `journal.lock` / `journal.json` so idle accounts never touch the
-        // journal file.
+        // No file, so no buckets: record the epoch in memory only, and an idle account never
+        // creates the journal or its lock file.
         guard !FileManager.default.fileExists(atPath: dataURL.path) else { return nil }
         if let expectedSessionEpoch {
             guard !isSweepStaleOrRetiredUnderLock(
@@ -1301,7 +1253,7 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
 
     // MARK: Lock, Ownership Fence, Strict I/O, and Floor Helpers
 
-    /// Must be called only while `epochLock` is already held.
+    /// Call only while `epochLock` is held.
     private func isTagRetiredLocked(accountTag: String, sessionEpoch: Int) -> Bool {
         if let maxRetired = retiredMaxEpochByTag[accountTag], sessionEpoch <= maxRetired {
             return true
@@ -1459,9 +1411,8 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         return bucket
     }
 
-    /// Raises the in-memory monotonic `nextLc` floor for `accountTag` (never decreases).
-    /// Used when attaching a journal to an engine/SQLite store that already allocated higher `lc`
-    /// values before the journal file existed.
+    /// Never decreases. For attaching a journal to a store that already allocated higher `lc`
+    /// values.
     public func raiseLcFloor(to value: Int64, for accountTag: String) {
         guard !accountTag.isEmpty else { return }
         floorLock.lock()
@@ -1669,8 +1620,8 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         return try executeInsideJournalLock(dir: dir, dataURL: dataURL, body)
     }
 
-    /// One try at `journal.lock` under the wait's one background assertion (`SharedFileLock`).
-    /// An assertion that ran out counts as a lock timeout: the work stays owed for the next wake.
+    /// One try, under the wait's one background assertion. An assertion that ran out counts as a
+    /// lock timeout: the work stays owed.
     private func tryJournalFlockAndRun<T: Sendable>(
         hold: SharedFileLock.Hold,
         dir: URL,
@@ -1704,9 +1655,8 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         }
     }
 
-    /// Acquires `journal.lock` via nonblocking `flock(LOCK_EX | LOCK_NB)` on `Self.ioQueue` with
-    /// cooperative `Task.sleep` polling until `deadline`, then executes `body` on `Self.ioQueue`.
-    /// Callers must already hold the in-process gate (`acquireInProcessAsync`).
+    /// Polls a nonblocking `flock` until `deadline`, then runs `body` on `Self.ioQueue`. Callers
+    /// must already hold the in-process gate.
     private func acquireFlockAndRunAsync<T: Sendable>(
         dir: URL,
         dataURL: URL,
@@ -1734,9 +1684,7 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
                 throw CancellationError()
             }
             if hold.isStarting {
-                // The shared assertion is still starting: resumed the moment it answers, then one
-                // try at once (as the effect lock and the records do); the start has its own bound
-                // and does not use up this lock's deadline.
+                // The assertion's start has its own bound and does not use up this lock's deadline.
                 guard await hold.awaitStart(extending: &deadline) else {
                     await giveUpAsync(hold)
                     throw Failure.lockTimedOut
@@ -1787,9 +1735,8 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         )
     }
 
-    /// Nonblocking synchronous lock acquisition: tries the in-process gate and `flock(LOCK_EX | LOCK_NB)`
-    /// once without sleeping or blocking the caller's thread, failing closed with `.lockTimedOut`
-    /// if contended so cooperative-pool callers never stall.
+    /// One nonblocking try: `.lockTimedOut` at once if contended, so a cooperative thread never
+    /// stalls.
     private func withJournalLock<T>(_ body: (_ dir: URL, _ dataURL: URL) throws -> T) throws -> T {
         #if DEBUG
         CountdownLockMainThreadCheck.assertOffMainAndRecord(.intakeJournal)
@@ -1822,9 +1769,8 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         return try executeInsideJournalLock(dir: dir, dataURL: dataURL, body)
     }
 
-    /// Reads and validates `journal.json` strictly: a missing file (`ENOENT`) yields a fresh empty
-    /// structure, while any unreadable, malformed, wrong-version, or invariant-violating file
-    /// throws instead of silently resetting `nextLc` back to 1.
+    /// A missing file is an empty journal; an unreadable or invalid one throws, never resetting
+    /// `nextLc` to 1.
     private func loadStrict(from dataURL: URL) throws -> JournalFile {
         let data: Data
         do {
@@ -1877,8 +1823,8 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
             hook()
         }
         #endif
-        // The lock was dropped at the background assertion's expiry: another process may own the
-        // journal now; write nothing, the work stays owed (a lock timeout to the caller).
+        // The lock was dropped when the background assertion expired: another process may own the
+        // journal now, so write nothing.
         guard currentHold.intact else { throw Failure.lockTimedOut }
         do {
             try DurableFile.publish(data, at: dataURL)

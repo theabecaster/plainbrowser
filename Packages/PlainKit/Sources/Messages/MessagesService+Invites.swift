@@ -47,8 +47,8 @@ public struct InviteAllowance: Hashable, Sendable {
 }
 
 extension MessagesService {
-    /// What a code would do, before sign-up. Needs no session. Throws `.notFound` for a code that never existed,
-    /// `.rateLimited` after too many tries.
+    /// What a code would do, before sign-up. Needs no session. Throws `.notFound` for a code that
+    /// never existed, `.rateLimited` after too many tries.
     public func previewInvite(code: String) async throws -> InvitePreview { try await backend.previewInvite(code: code) }
 
     public func invites() async throws -> InviteAllowance { try await backend.invites() }

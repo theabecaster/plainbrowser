@@ -2,16 +2,13 @@ import Foundation
 import MessagesCore
 import PlainSQLite
 
-// SQLite persistence for per-key countdown effects local state (`countdown_local` +
-// `countdown_card_local`, migration `m19.countdown-effects`, l2-design-plan §5.4). Every read and
-// write runs on `MessagesStore`'s background queues (never the main thread) and writes zero log
-// lines (V5).
+// SQLite persistence for countdown local state (`countdown_local`, `countdown_card_local`). Every
+// read and write runs on `MessagesStore`'s background queues, and nothing is logged.
 
 enum CountdownLocalStore {
-    /// Reads every countdown key's `CountdownLocalState` and child card rows scoped to
-    /// `accountTag`, applying NSE removal marks from `markedKeys`. Legacy `m18` backfilled rows
-    /// (stored with `account_tag = ''`) are adopted when no row exists for `accountTag` yet; rows
-    /// belonging to another non-empty `accountTag` are never read.
+    /// Every countdown's local state for `accountTag`, with the extension's removal marks applied.
+    /// Migrated rows (`account_tag = ''`) are adopted when `accountTag` has none; another account's
+    /// are never read.
     nonisolated static func readAll(
         accountTag: String,
         markedKeys: Set<String> = [],
@@ -21,7 +18,7 @@ enum CountdownLocalStore {
         var states: [String: CountdownLocalState] = [:]
         var chosenTagByKey: [String: String] = [:]
 
-        // Order legacy '' rows first so an account-tagged row for the same key always wins.
+        // Migrated '' rows first, so an account-tagged row for the same key wins.
         let localRows = try Row.fetchAll(
             db,
             sql: """
@@ -109,10 +106,8 @@ enum CountdownLocalStore {
         return states
     }
 
-    /// Saves one key's `CountdownLocalState` and replaces its `countdown_card_local` rows for
-    /// `accountTag` inside the caller's transaction. When sampled server time `nowMs` is provided,
-    /// also stamps any unstamped `countdown_known` rows and prunes rows past
-    /// `CountdownChoices.effectsRecordTTLMs` (plan G12); skips when `nowMs` is `nil` (unsampled).
+    /// Saves one key's state and replaces its card rows in the caller's transaction. With sampled
+    /// server time, also stamps and prunes `countdown_known`.
     nonisolated static func save(
         _ state: CountdownLocalState,
         for key: String,
@@ -147,7 +142,7 @@ enum CountdownLocalStore {
             remDecidedConsumed = 0
         }
 
-        // Adopt and clear any legacy m18 backfilled row for this key, preserving legacy suppressed.
+        // Adopt and clear a migrated row for this key, keeping its `suppressed`.
         let legacySuppressed = (try db.int(
             "SELECT suppressed FROM countdown_local WHERE account_tag = '' AND key = ?",
             [key]
@@ -155,8 +150,7 @@ enum CountdownLocalStore {
         try db.execute(sql: "DELETE FROM countdown_local WHERE account_tag = '' AND key = ?", arguments: [key])
         try db.execute(sql: "DELETE FROM countdown_card_local WHERE account_tag = '' AND key = ?", arguments: [key])
 
-        // Q8: `stop_lc` and `stop_mark` are always written in lockstep in the same row update
-        // (`stopMark == (stopLc != nil)`).
+        // `stopMark == (stopLc != nil)`: always written together.
         let resolvedStopLc: Int64? = state.stopLc ?? (state.stopMark ? 0 : nil)
         let resolvedStopMark: Int64 = resolvedStopLc != nil ? 1 : 0
 
@@ -247,15 +241,12 @@ enum CountdownLocalStore {
         }
     }
 
-    /// Cutoff timestamp (ms) for `countdown_known` retention, reusing
-    /// `CountdownChoices.effectsRecordTTLMs` (plan G12). Rows with `created_at <= cutoff` are past
-    /// retention and pruned.
+    /// `countdown_known` rows with `created_at` at or before this (ms) are pruned.
     nonisolated static func knownRetentionCutoff(nowMs: UInt64) -> Int64 {
         Int64(clamping: nowMs) - Int64(clamping: CountdownChoices.effectsRecordTTLMs)
     }
 
-    /// Stamps `countdown_known` rows recorded while the clock was unsampled (`created_at IS NULL`)
-    /// with the sampled server time (ms). Skips when `nowMs` is `nil` (clock unsampled, G2).
+    /// Stamps rows recorded while the clock was unsampled; does nothing when `nowMs` is `nil`.
     nonisolated static func stampUnstampedKnown(nowMs: UInt64?, in db: Database) throws {
         guard let nowMs else { return }
         try db.execute(
@@ -264,9 +255,7 @@ enum CountdownLocalStore {
         )
     }
 
-    /// Deletes `countdown_known` rows past `CountdownChoices.effectsRecordTTLMs` (plan G12) using
-    /// sampled server time (ms). Skips completely when `nowMs` is `nil` (clock unsampled, G2);
-    /// unstamped rows (`created_at IS NULL`) are never pruned.
+    /// Does nothing when `nowMs` is `nil`; rows without `created_at` are never pruned.
     nonisolated static func pruneKnown(nowMs: UInt64?, in db: Database) throws {
         guard let nowMs else { return }
         let cutoff = knownRetentionCutoff(nowMs: nowMs)
@@ -283,8 +272,7 @@ enum CountdownLocalStore {
         }
     }
 
-    /// Stamps any unstamped `countdown_known` rows and prunes expired rows in one transaction.
-    /// Skips completely when `nowMs` is `nil` (clock unsampled, G2).
+    /// In one transaction. Does nothing when `nowMs` is `nil`.
     static func stampAndPruneKnown(nowMs: UInt64?, in store: MessagesStore) async throws {
         guard let nowMs else { return }
         try await store.write { db in
@@ -317,8 +305,6 @@ enum CountdownLocalStore {
 }
 
 extension MessagesEngine {
-    /// Reads every countdown key's local state and card rows for the signed-in account, off the
-    /// main thread.
     func readCountdownLocalStates(accountTag: String, markedKeys: Set<String> = []) async -> [String: CountdownLocalState] {
         await boot()
         guard let store, !accountTag.isEmpty else { return [:] }
@@ -330,9 +316,8 @@ extension MessagesEngine {
         return loaded ?? [:]
     }
 
-    /// Saves one key's `CountdownLocalState` and its card rows in one SQLite transaction, off the
-    /// main thread, only while the open store still belongs to `accountTag` and Sign Out has not
-    /// opened for it. Returns `true` only when the write committed for `accountTag` (L2 r2 F3).
+    /// Saves only while the open store still belongs to `accountTag` and Sign Out has not opened
+    /// for it. `true` only when the write committed.
     @discardableResult
     func saveCountdownLocalState(_ state: CountdownLocalState, for key: String, accountTag: String, nowMs: UInt64? = nil) async -> Bool {
         await boot()

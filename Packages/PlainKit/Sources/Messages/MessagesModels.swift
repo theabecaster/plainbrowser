@@ -1,8 +1,8 @@
 import Foundation
 import MessagesCore
 
-// The value types Messages' UI reads, built off the main thread and handed over whole. Ids are lowercase UUID
-// strings, as on the wire (docs/messages-api.md §3).
+// The value types Messages' UI reads, built off the main thread and handed over whole. Ids are
+// lowercase UUID strings, as on the wire (docs/messages-api.md §3).
 
 public struct MessagesAccount: Hashable, Sendable {
     public let id: String
@@ -45,15 +45,16 @@ public enum MessagesAccountState: Hashable, Sendable {
     public var isReady: Bool { if case .ready = self { true } else { false } }
 }
 
-/// Where setting up this device stands while the account is `.settingUp` (docs/messages-protocol.md §6 "Asking
-/// first").
+/// Where setting up this device stands while the account is `.settingUp` (docs/messages-protocol.md
+/// §6 "Asking first").
 public enum MessagesSetupStep: Hashable, Sendable {
     case publishing
-    /// The account key has not reached this iPhone through iCloud Keychain yet: a short, bounded wait.
+    /// The account key has not reached this iPhone through iCloud Keychain yet: a short, bounded
+    /// wait.
     case waitingForKey
-    /// The wait ended without the key. The phone keeps looking and enrolls by itself if it comes; meanwhile the
-    /// person may Start Fresh with a new key (the other devices are signed out of Messages, friends see a key
-    /// change). Kept across launches.
+    /// The wait ended without the key. The phone keeps looking and enrolls by itself if it comes;
+    /// meanwhile the person may Start Fresh with a new key (the other devices are signed out of
+    /// Messages, friends see a key change). Kept across launches.
     case keyMissing
     /// The account is on as many devices as it can be, and every one is in use.
     case tooManyDevices
@@ -96,8 +97,8 @@ public struct Friend: Identifiable, Hashable, Sendable {
     public var shownName: String { ShownName.of(name: name, handle: handle) }
 }
 
-/// A first message or group add from someone this account has not accepted. Outgoing ones wait for the other
-/// side.
+/// A first message or group add from someone this account has not accepted. Outgoing ones wait for
+/// the other side.
 public struct FriendRequest: Identifiable, Hashable, Sendable {
     public enum Direction: Hashable, Sendable { case incoming, outgoing }
 
@@ -129,8 +130,8 @@ public struct FriendRequest: Identifiable, Hashable, Sendable {
     }
 }
 
-/// A chat's running countdown as its list row shows it: the countdown message's client id, its start and end on
-/// this phone's clock, and its sender's account id.
+/// A chat's running countdown as its list row shows it: the countdown message's client id, its
+/// start and end on this phone's clock, and its sender's account id.
 public struct RunningCountdown: Hashable, Sendable {
     public var messageID: String
     public var start: Date
@@ -160,8 +161,8 @@ public struct ConversationSummary: Identifiable, Hashable, Sendable {
     public var previewDelivery: MessageItem.Delivery?
     public var lastActivity: Date
     public var unreadCount: Int
-    /// Of `unreadCount`, the messages that mention this account or reply to it, in a group (0 in a DM). They raise
-    /// the badge even in a muted group.
+    /// Of `unreadCount`, the messages that mention this account or reply to it, in a group (0 in a
+    /// DM). They raise the badge even in a muted group.
     public var unreadMentions = 0
     /// In `draft`'s UTF-16 units.
     public var draftMentions: [OutgoingMention] = []
@@ -185,16 +186,16 @@ public struct ConversationSummary: Identifiable, Hashable, Sendable {
     /// (`MessagesService.settle`).
     public var previewMessageID: String?
     public var previewIsHidden = false
-    /// Plain Team's mark on the message `preview` stands for (`welcome`: the app shows its own words, in its
-    /// language), nil for any other message.
+    /// Plain Team's mark on the message `preview` stands for (`welcome`: the app shows its own
+    /// words, in its language), nil for any other message.
     public var previewTeamKind: TeamMark.Kind?
     /// Deleted here (or on another phone of the account) before: what it held then is gone.
     public var wasCleared = false
     /// The chat's marked messages (client ids): a delivered notification of one goes.
     public var hiddenMessageIDs: Set<String> = []
     public var readOnlyReason: ReadOnlyReason?
-    /// Members whose key change waits for this account's Accept. In a DM, what is sent waits for it too; in a group
-    /// it goes to everyone else.
+    /// Members whose key change waits for this account's Accept. In a DM, what is sent waits for it
+    /// too; in a group it goes to everyone else.
     public var keyChanged: [Friend] = []
     /// Nil when none runs. The row hides it by itself once `end` passes.
     public var runningCountdown: RunningCountdown?
@@ -230,8 +231,8 @@ public struct ConversationSummary: Identifiable, Hashable, Sendable {
     public var isMuted: Bool { mutedUntil.map { $0 > Date() } ?? false }
 }
 
-/// A shared post's card as a message carries it (protocol §9 `card`). The platform is never in here: the UI reads
-/// it from `url`.
+/// A shared post's card as a message carries it (protocol §9 `card`). The platform is never in
+/// here: the UI reads it from `url`.
 public struct MessageCard: Hashable, Sendable {
     public var url: URL
     public var title: String?
@@ -267,8 +268,8 @@ public struct MessageCard: Hashable, Sendable {
         self.imageUnavailable = imageUnavailable
     }
 
-    /// Set only when the card passes the recipient rules in its conversation (a DM, accepted, not a request, the
-    /// sender not blocked). Nil for an ordinary card, whose `page` is never used.
+    /// Set only when the card passes the recipient rules in its conversation (a DM, accepted, not a
+    /// request, the sender not blocked). Nil for an ordinary card, whose `page` is never used.
     public var commentMention: CommentMentionCard?
 }
 
@@ -330,9 +331,9 @@ public struct MessageAttachment: Hashable, Sendable {
     }
 }
 
-/// A photo, video or file the composer hands over. The engine copies `file` into its own folder before `send`
-/// returns, then prepares it off the main thread (a photo downscaled and re-encoded without its location, a
-/// video compressed to MP4).
+/// A photo, video or file the composer hands over. The engine copies `file` into its own folder
+/// before `send` returns, then prepares it off the main thread (a photo downscaled and re-encoded
+/// without its location, a video compressed to MP4).
 public struct OutgoingAttachment: Hashable, Sendable {
     public enum Kind: Hashable, Sendable { case photo, video, file }
 
@@ -345,7 +346,8 @@ public struct OutgoingAttachment: Hashable, Sendable {
     public var width: Int?
     public var height: Int?
     public var durationMs: UInt64?
-    /// Already in its final form: no preparing. `width`, `height` and, for a video, `durationMs` must be set.
+    /// Already in its final form: no preparing. `width`, `height` and, for a video, `durationMs`
+    /// must be set.
     public var isPrepared: Bool
 
     public init(
@@ -397,9 +399,11 @@ public struct MessageItem: Identifiable, Hashable, Sendable {
     public struct KeyChange: Hashable, Sendable {
         /// Waiting for Accept: the row offers it, and the sender's messages are held.
         public var isPending: Bool
-        /// The same key with another device list (protocol §5 "Forks"). A code can't settle it; only Accept does.
+        /// The same key with another device list (protocol §5 "Forks"). A code can't settle it;
+        /// only Accept does.
         public var isDevicesOnly: Bool
-        /// Accepted by itself, because nobody on the account verified this friend: a quiet notice, never Accept.
+        /// Accepted by itself, because nobody on the account verified this friend: a quiet notice,
+        /// never Accept.
         public var isQuiet: Bool
         /// Which change waits (its list's hash): Accept takes this one and never a later one.
         public var changeID: String?
@@ -462,8 +466,8 @@ public struct MessageItem: Identifiable, Hashable, Sendable {
         }
     }
 
-    /// Where a mention's sent words sit (UTF-16 units of `text`). `currentName`: the person's name now, when the words
-    /// named them and they are still a member; nil keeps the sent words.
+    /// Where a mention's sent words sit (UTF-16 units of `text`). `currentName`: the person's name
+    /// now, when the words named them and they are still a member; nil keeps the sent words.
     public struct Mention: Hashable, Sendable {
         public let accountID: String
         public var handle: String?
@@ -508,7 +512,8 @@ public struct MessageItem: Identifiable, Hashable, Sendable {
     public var reactions: [Reaction]
     /// Own messages only.
     public var delivery: Delivery?
-    /// Own messages only: the people it has not reached because their key change waits for Accept, by shown name.
+    /// Own messages only: the people it has not reached because their key change waits for Accept,
+    /// by shown name.
     public var notDeliveredTo: [String] = []
     public var editCount: Int
     /// Earlier texts, oldest first, for "Edited" on tap.
@@ -520,11 +525,11 @@ public struct MessageItem: Identifiable, Hashable, Sendable {
     /// Marked hidden on this account (Hide): covered until shown.
     public var isHidden = false
     public var mentions: [Mention] = []
-    /// In a group: the members whose read position is this message. Never this account or the author, and empty with
-    /// Read Receipts off.
+    /// In a group: the members whose read position is this message. Never this account or the
+    /// author, and empty with Read Receipts off.
     public var seenBy: [Sender] = []
-    /// Plain Team's mark on a message it sent. Stored only for Plain Team's account; honoured only while its key is the
-    /// shipped one (`MessagesService.plainTeamTrusted`).
+    /// Plain Team's mark on a message it sent. Stored only for Plain Team's account; honoured only
+    /// while its key is the shipped one (`MessagesService.plainTeamTrusted`).
     public var team: TeamMark?
     /// Nil for none, or a void one (the message is then text).
     public var countdown: MessageCountdown?
@@ -564,7 +569,8 @@ public struct MessageItem: Identifiable, Hashable, Sendable {
     }
 }
 
-/// A countdown as the conversation shows it: the shared state, read against server time when the screen asked.
+/// A countdown as the conversation shows it: the shared state, read against server time when the
+/// screen asked.
 public struct MessageCountdown: Hashable, Sendable {
     public enum Phase: Hashable, Sendable { case running, ended, cancelled, replaced }
 
@@ -592,8 +598,8 @@ public struct MessageCountdown: Hashable, Sendable {
     public var isMine: Bool
     /// Own and not accepted by the server yet: the end is the tap's plus the duration.
     public var isProvisional: Bool
-    /// Handles of the members a Nudge would mention: those who answered Late or nothing. Filled only in the sender's own
-    /// view, from zero until settle.
+    /// Handles of the members a Nudge would mention: those who answered Late or nothing. Filled
+    /// only in the sender's own view, from zero until settle.
     public var nudgeHandles: [String]
 
     public init(
@@ -668,7 +674,8 @@ public enum HandleAvailability: Hashable, Sendable {
 /// Why an action did not happen. The UI picks the words; `message` is for logs only.
 public enum MessagesError: Error, Hashable, Sendable {
     case notSignedIn
-    /// No network, or the server did not answer. For actions with no outbox (sign-in, the handle step, a lookup).
+    /// No network, or the server did not answer. For actions with no outbox (sign-in, the handle
+    /// step, a lookup).
     case offline
     case handleUnavailable(HandleAvailability.Reason)
     /// Sign-up needs an invite code: show the field, then call again with the code.
@@ -686,8 +693,9 @@ public enum MessagesError: Error, Hashable, Sendable {
     case tooLong
     /// The action needs a sign-in from the last 5 minutes (Delete Account): reauthenticate first.
     case reauthRequired
-    /// "Sign in again" reached another account than the one whose messages are on this device; nothing was erased.
-    /// `confirmAccountSwitch()` erases and continues, `cancelAccountSwitch()` keeps the device as it was.
+    /// "Sign in again" reached another account than the one whose messages are on this device;
+    /// nothing was erased. `confirmAccountSwitch()` erases and continues, `cancelAccountSwitch()`
+    /// keeps the device as it was.
     case differentAccount
     /// "Sign in again" found no account for that sign-in: the person used another method before.
     case noAccount
@@ -696,8 +704,8 @@ public enum MessagesError: Error, Hashable, Sendable {
     case server(code: String)
 }
 
-/// What stands for a hidden message outside its chat: the list's line, a quote, a notification (docs/decisions.md,
-/// "Hidden messages"). The kind at most, never a count or a word of it.
+/// What stands for a hidden message outside its chat: the list's line, a quote, a notification
+/// (docs/decisions.md, "Hidden messages"). The kind at most, never a count or a word of it.
 public enum HiddenLines {
     public static let message = String(localized: "Hidden message")
     public static let photo = String(localized: "Photo")
@@ -709,9 +717,9 @@ public enum HiddenLines {
 /// A person as People Nearby showed them, reported with no message.
 public typealias ReportedProfile = ReportManifest.Profile
 
-/// The id a report names someone's reaction by, among message ids (docs/messages-moderation.md §5.1): the message (its
-/// client id and author, client ids being unique per sender), the reactor, and the emoji the sheet showed, so a
-/// reaction changed since is never sent in its place.
+/// The id a report names someone's reaction by, among message ids (docs/messages-moderation.md
+/// §5.1): the message (its client id and author, client ids being unique per sender), the reactor,
+/// and the emoji the sheet showed, so a reaction changed since is never sent in its place.
 public enum ReportedReactionID {
     private static let prefix = "reaction:"
 

@@ -4,12 +4,9 @@ import Foundation
 import MessagesCore
 import UserNotifications
 
-/// `NotificationCenterLike` adapter over `UNUserNotificationCenter` (build/l2-design-plan.md §3.2;
-/// docs/research/chat-timer-plan.md §13.3). Builds Time Sensitive countdown reminder requests with
-/// account-tagged identifiers (`countdown.<accountTag>.<key>`) and `plain.cd.redacted`, and parses
-/// both account-tagged and legacy 2-part (`countdown.<key>`) identifiers when reading.
+/// `NotificationCenterLike` over `UNUserNotificationCenter`. Reads both
+/// `countdown.<accountTag>.<key>` and the legacy `countdown.<key>` identifiers.
 public final class SystemNotificationCenter: NotificationCenterLike, @unchecked Sendable {
-    /// `userInfo` boolean flag marking a redacted reminder request or delivered row (§13.3, R17).
     public static let redactedKey = CountdownNotifications.redactedKey
 
     private let center: UNUserNotificationCenter
@@ -113,8 +110,7 @@ public final class SystemNotificationCenter: NotificationCenterLike, @unchecked 
         center.removeDeliveredNotifications(withIdentifiers: ids)
     }
 
-    /// Selects delivered notification identifiers whose `userInfo[CountdownNotifications.accountTagKey]`
-    /// equals `accountTag`, leaving non-countdown rows and other accounts' rows untouched.
+    /// Only countdown rows of `accountTag`.
     static func deliveredIdentifiersMatching(accountTag: String, in delivered: [UNNotification]) -> [String] {
         guard !accountTag.isEmpty, !CountdownAccountEffectsStore.isWildcardSignOutTag(accountTag) else { return [] }
         return delivered.compactMap { notification in
@@ -124,9 +120,6 @@ public final class SystemNotificationCenter: NotificationCenterLike, @unchecked 
         }
     }
 
-    /// Builds a Time Sensitive countdown reminder request matching `CountdownReminders.request`,
-    /// scoped by account tag via `CountdownEffects.reminderID(accountTag:key:)` and carrying
-    /// `plain.cd.redacted`.
     public static func makeRequest(_ payload: CountdownReminderPayload) -> UNNotificationRequest {
         let content = UNMutableNotificationContent()
         content.title = payload.title

@@ -2,15 +2,17 @@ import Foundation
 import MessagesCore
 import UserNotifications
 
-/// Countdowns in notifications: the answer buttons on a countdown's row, the reminder at zero, and the
-/// extension's row decoration.
+/// Countdowns in notifications: the answer buttons on a countdown's row, the reminder at zero, and
+/// the extension's row decoration.
 public enum CountdownNotifications {
-    /// A countdown message's row: In, Late, Can't, which answer without opening Plain, on a locked phone too.
+    /// A countdown message's row: In, Late, Can't, which answer without opening Plain, on a locked
+    /// phone too.
     public static let category = "countdown"
     public static let answerIn = "countdown.in"
     public static let answerLate = "countdown.late"
     public static let answerOut = "countdown.out"
-    /// The reminder at zero: a recipient's has no buttons; the sender's has Nudge, which opens the chat.
+    /// The reminder at zero: a recipient's has no buttons; the sender's has Nudge, which opens the
+    /// chat.
     public static let reminderCategory = "countdown.reminder"
     public static let senderReminderCategory = "countdown.reminder.mine"
     public static let nudgeAction = "countdown.nudge"
@@ -24,8 +26,8 @@ public enum CountdownNotifications {
     public static let endKey = "plain.e"
     /// `userInfo` flag marking a redacted reminder request or delivered row.
     public static let redactedKey = "plain.cd.redacted"
-    /// `userInfo` key: the opaque per-install tag of the account that decrypted the push, so a tap after an
-    /// account switch is ignored before touching the journal.
+    /// `userInfo` key: the opaque per-install tag of the account that decrypted the push, so a tap
+    /// after an account switch is ignored before touching the journal.
     public static let accountTagKey = "plain.cd.a"
 
     /// `"countdown.<accountTag>.<key>"`.
@@ -71,8 +73,8 @@ public enum CountdownNotifications {
 
     // MARK: The extension
 
-    /// The row's category, metadata and subtitle for a countdown that still runs by the sender's clock (the
-    /// extension has no server time; the app decides for real when a button is pressed).
+    /// The row's category, metadata and subtitle for a countdown that still runs by the sender's
+    /// clock (the extension has no server time; the app decides for real when a button is pressed).
     static func decorate(
         _ c: UNMutableNotificationContent,
         plan: NotificationPlan,

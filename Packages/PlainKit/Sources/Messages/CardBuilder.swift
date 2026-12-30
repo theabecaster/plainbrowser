@@ -80,8 +80,9 @@ public final class CardBuilder: Sendable {
     deinit { session.invalidateAndCancel() }
 
     /// Builds `url`'s card within `LinkFetchRules.totalSeconds`; on any failure the fallback card.
-    /// `textReady` gets the card once, off the main thread, as soon as its text is read; the returned
-    /// build has the picture too. A picture that fails or is late leaves the text card standing.
+    /// `textReady` gets the card once, off the main thread, as soon as its text is read; the
+    /// returned build has the picture too. A picture that fails or is late leaves the text card
+    /// standing.
     @concurrent
     public func build(
         _ url: URL, within seconds: Double? = nil, textReady: (@Sendable (CardBuild) -> Void)? = nil
@@ -200,8 +201,8 @@ public final class CardBuilder: Sendable {
             endPhase()
             endPhase = phase(Signposts.proofCardParse)
             let parseStart = ContinuousClock.now
-            // A sign-in page, the site's front page in the post's place, or another site's page reached
-            // through a known site's link says nothing of the link.
+            // A sign-in page, the site's front page in the post's place, or another site's page
+            // reached through a known site's link says nothing of the link.
             let read = OpenGraph.parse(String(decoding: page.data, as: UTF8.self))
             // A short or share link is the post it leads to (`CardRead.link`).
             let resolved = link ?? CardRead.link(original: url, final: page.final, tags: read)
@@ -224,8 +225,8 @@ public final class CardBuilder: Sendable {
                 build.parseMs = parseMs
             }
             endPhase()
-            // Reddit's short link (`redd.it`) ends on a post, whose title comes from the oEmbed: the page
-            // there is often a check page.
+            // Reddit's short link (`redd.it`) ends on a post, whose title comes from the oEmbed:
+            // the page there is often a check page.
             if link == nil, let final = page.final, final != url, let endpoint = CardRead.redditOEmbed(final),
                let answer = try? await fetch(endpoint, limit: 512 * 1024, stopAtHead: false).data,
                let oembed = try? JSONDecoder().decode(OEmbed.self, from: answer) {
@@ -304,9 +305,9 @@ public final class CardBuilder: Sendable {
         }
     }
 
-    /// The image as a JPEG thumbnail of the card's size (`LinkFetchRules.cardPixels`), decoded by ImageIO
-    /// after checking the declared size. Nil for anything that is not a sane image, and for a picture
-    /// ImageIO would decode whole (a GIF, a WebP) past `wholeDecodePixels`.
+    /// The image as a JPEG thumbnail of the card's size (`LinkFetchRules.cardPixels`), decoded by
+    /// ImageIO after checking the declared size. Nil for anything that is not a sane image, and for
+    /// a picture ImageIO would decode whole (a GIF, a WebP) past `wholeDecodePixels`.
     public static func thumbnail(_ data: Data, wholeDecodePixels: Int = LinkFetchRules.maxWholeDecodePixels) -> (Data, Double)? {
         let options = [kCGImageSourceShouldCache: false] as CFDictionary
         return CGImageSourceCreateWithData(data as CFData, options).flatMap { thumbnail($0, wholeDecodePixels: wholeDecodePixels) }

@@ -1,6 +1,7 @@
 import Foundation
 
-/// Made-up Notices for a fixtures run (`-PlainNotices <scenario>`) and for captures. Times are relative to the moment the server is made.
+/// Made-up Notices for a fixtures run (`-PlainNotices <scenario>`) and for captures. Times are
+/// relative to the moment the server is made.
 public enum NoticesFixtures {
     public static let argument = "-PlainNotices"
 
@@ -114,8 +115,8 @@ public enum NoticesFixtures {
             await server.add(removed, toast: true)
             await server.setDelay(.seconds(2))
         case "removed-held":
-            // Every list read waits until the test releases it (`releaseHeldReads`). A second unseen removal proves at most one toast shows per
-            // open.
+            // Every list read waits until the test releases it (`releaseHeldReads`). A second
+            // unseen removal proves at most one toast shows per open.
             await server.add(removed, toast: true)
             await server.add(removed2, toast: true)
             await server.hold("list", at: [.arrived])
@@ -129,7 +130,8 @@ public enum NoticesFixtures {
             await server.setDelay(.seconds(2))
         case "answer-later":
             await server.add(removed, seen: true)
-            // At the next open: a read while Notices is still in front would bring the answer there, and the open would owe no toast.
+            // At the next open: a read while Notices is still in front would bring the answer
+            // there, and the open would owe no toast.
             await server.answerNextAppeal(note: "The link went to a shop selling the same headphones.", afterLeaving: true)
         case "reverse-later":
             await server.add(removed, seen: true)

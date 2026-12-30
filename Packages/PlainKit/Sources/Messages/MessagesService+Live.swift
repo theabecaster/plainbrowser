@@ -5,11 +5,13 @@ import MessagesCore
 extension MessagesService {
     /// The real Messages, against the server this build belongs to (`FixedChoices.MessagesServer`).
     ///
-    /// Nothing runs until the first observer reads it and `setActive(true)` is called: no disk, no Keychain and no network at
-    /// launch. Make one per process, after the first frame. In a test-isolated run the Keychain is replaced by memory and the
-    /// files live under `TestIsolation`'s folder.
+    /// Nothing runs until the first observer reads it and `setActive(true)` is called: no disk, no
+    /// Keychain and no network at launch. Make one per process, after the first frame. In a
+    /// test-isolated run the Keychain is replaced by memory and the files live under
+    /// `TestIsolation`'s folder.
     ///
-    /// `countdownLabelShortener`: shortens a long countdown message for its Live Activity; nil cuts it at a word.
+    /// `countdownLabelShortener`: shortens a long countdown message for its Live Activity; nil cuts
+    /// it at a word.
     public static func live(bundle: Bundle = .main, countdownLabelShortener: (any CountdownLabelShortening)? = nil) -> MessagesService {
         #if DEBUG
         let debug = true
@@ -50,11 +52,12 @@ extension MessagesService {
         return URLSessionTransport()
     }
 
-    /// The app's Keychain store for this build's server, for readers that need no engine. Making it touches nothing.
+    /// The app's Keychain store for this build's server, for readers that need no engine. Making it
+    /// touches nothing.
     nonisolated static func liveSecretStore(bundle: Bundle, server: FixedChoices.MessagesServer) -> any SecretStore {
         let bundleID = bundle.bundleIdentifier ?? "dev.abrahamgonzalez.plainbrowser"
-        // The same Keychain groups, service and App Group folder as the extensions, so they read this app's token, keys and
-        // snapshot.
+        // The same Keychain groups, service and App Group folder as the extensions, so they read
+        // this app's token, keys and snapshot.
         let shared = MessagesSharedEnvironment.current(bundle: bundle, api: server.apiBaseURL, bundlePrefix: bundleID)
         let group = bundle.object(forInfoDictionaryKey: MessagesSharedEnvironment.Key.keychainGroup) as? String ?? ""
         let keychain = shared?.keychain ?? KeychainConfiguration(

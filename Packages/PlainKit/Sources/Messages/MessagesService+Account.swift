@@ -1,7 +1,8 @@
 import Foundation
 import MessagesCore
 
-// Sign-in methods, Delete Account, the profile and the share-profile checks (docs/messages-auth.md §5, §8).
+// Sign-in methods, Delete Account, the profile and the share-profile checks (docs/messages-auth.md
+// §5, §8).
 
 /// What a sign-in ceremony is for (docs/messages-auth.md §4.2, §5.2).
 public enum AuthPurpose: String, Hashable, Sendable {
@@ -46,12 +47,13 @@ public struct PasskeyRegistrationChallenge: Hashable, Sendable {
     }
 }
 
-/// The name and photo this account shows the people it talks to (protocol §9 `profile`), restored on every device that
-/// signs in (§9A).
+/// The name and photo this account shows the people it talks to (protocol §9 `profile`), restored
+/// on every device that signs in (§9A).
 public struct MessagesProfile: Hashable, Sendable {
     public var name: String
     public var photoJPEG: Data?
-    /// The account has no profile this device can read and nothing here to save: ask for the name once.
+    /// The account has no profile this device can read and nothing here to save: ask for the name
+    /// once.
     public var needsName: Bool
 
     /// The largest photo friends take (protocol §9 `profile`).
@@ -64,7 +66,8 @@ public struct MessagesProfile: Hashable, Sendable {
     }
 }
 
-/// A scanned or linked code, checked against the server's list and this device's pins. `add` acts on exactly this check.
+/// A scanned or linked code, checked against the server's list and this device's pins. `add` acts
+/// on exactly this check.
 public struct PersonCheck: Hashable, Sendable {
     public enum State: Hashable, Sendable {
         case new
@@ -116,12 +119,12 @@ public struct CodeScan: Hashable, Sendable {
 extension MessagesService {
     // MARK: Email (docs/messages-auth.md §4A)
 
-    /// Sends a 6-digit code to `email`. Throws `.server(code:)` with "email_invalid", "email_send_failed" or
-    /// "email_unavailable", or `.rateLimited` (a resend within 30 s).
+    /// Sends a 6-digit code to `email`. Throws `.server(code:)` with "email_invalid",
+    /// "email_send_failed" or "email_unavailable", or `.rateLimited` (a resend within 30 s).
     public func emailSignInStart(email: String) async throws { try await backend.emailSignInStart(email: email) }
 
-    /// Signs in with the code, or makes the account when the address has none. Throws `.server(code:)` with
-    /// "email_code_wrong" or "email_code_expired".
+    /// Signs in with the code, or makes the account when the address has none. Throws
+    /// `.server(code:)` with "email_code_wrong" or "email_code_expired".
     public func emailSignInFinish(email: String, code: String) async throws {
         try await backend.emailSignInFinish(email: email, code: code)
     }
@@ -130,8 +133,8 @@ extension MessagesService {
     public func emailReauthStart() async throws { try await backend.emailReauthStart() }
     public func emailReauthFinish(code: String) async throws { try await backend.emailReauthFinish(code: code) }
 
-    /// The last code the dev server sent to `email`, so the simulator can finish without a mailbox. Throws `.notAllowed`
-    /// elsewhere.
+    /// The last code the dev server sent to `email`, so the simulator can finish without a mailbox.
+    /// Throws `.notAllowed` elsewhere.
     public func developmentEmailCode(email: String) async throws -> String {
         try await backend.developmentEmailCode(email: email)
     }
@@ -142,8 +145,8 @@ extension MessagesService {
         try await backend.passkeySignInBegin(purpose: purpose)
     }
 
-    /// Finishes a passkey sign-in, or a reauth when the challenge was begun for one. Throws `.server(code:)` with auth §10's
-    /// code.
+    /// Finishes a passkey sign-in, or a reauth when the challenge was begun for one. Throws
+    /// `.server(code:)` with auth §10's code.
     public func passkeySignInFinish(
         challengeID: String, credentialID: Data, clientDataJSON: Data, authenticatorData: Data, signature: Data,
         userHandle: Data?
@@ -170,8 +173,9 @@ extension MessagesService {
 
     // MARK: Delete Account (docs/messages-auth.md §8)
 
-    /// Deletes the account on the server, then Messages' data and keys on this device. Throws `.reauthRequired` when the last
-    /// sign-in is older than 5 minutes: reauthenticate, then call again.
+    /// Deletes the account on the server, then Messages' data and keys on this device. Throws
+    /// `.reauthRequired` when the last sign-in is older than 5 minutes: reauthenticate, then call
+    /// again.
     public func deleteAccount() async throws { try await backend.deleteAccount() }
 
     public func appleNonce(purpose: AuthPurpose) async throws -> String { try await backend.appleNonce(purpose: purpose) }
@@ -182,8 +186,9 @@ extension MessagesService {
 
     // MARK: Profile
 
-    /// Sets the name and photo, saves them to the account (protocol §9A) and sends the name to accepted conversations. The
-    /// empty name clears it. Works before the account's keys exist: the engine saves it once they do.
+    /// Sets the name and photo, saves them to the account (protocol §9A) and sends the name to
+    /// accepted conversations. The empty name clears it. Works before the account's keys exist: the
+    /// engine saves it once they do.
     public func setProfile(name: String, photoJPEG: Data?) async throws {
         try await backend.setProfile(MessagesProfile(name: name, photoJPEG: photoJPEG))
     }
@@ -193,29 +198,32 @@ extension MessagesService {
 
     // MARK: Share profile (docs/research/messages-share-profile.md)
 
-    /// Looks a code's handle up and applies the trust rules. `k` is the code's 22 characters, or nil; `scanned` is true only for
-    /// Plain's own scanner. Nothing is pinned here. Throws `.notFound`, `.offline`, `.rateLimited`.
+    /// Looks a code's handle up and applies the trust rules. `k` is the code's 22 characters, or
+    /// nil; `scanned` is true only for Plain's own scanner. Nothing is pinned here. Throws
+    /// `.notFound`, `.offline`, `.rateLimited`.
     public func check(handle: String, k: String?, scanned: Bool) async throws -> PersonCheck {
         try await backend.check(handle: handle, k: k, scanned: scanned)
     }
 
-    /// Acts on a check: pins, opens the DM (creating it when new) and, for a scan that carried `n`, queues `met`. Returns the
-    /// conversation id. Throws `.notAllowed` for a check that is refused or no longer current.
+    /// Acts on a check: pins, opens the DM (creating it when new) and, for a scan that carried `n`,
+    /// queues `met`. Returns the conversation id. Throws `.notAllowed` for a check that is refused
+    /// or no longer current.
     public func add(_ check: PersonCheck, n: String?) async throws -> String {
         try await backend.add(check, n: n)
     }
 
-    /// Makes a live `n` for a code this device is about to draw: 22 characters, live 10 minutes, at most 4 at once, memory
-    /// only.
+    /// Makes a live `n` for a code this device is about to draw: 22 characters, live 10 minutes, at
+    /// most 4 at once, memory only.
     public func makeCodeNonce() async -> String { await backend.makeCodeNonce() }
-    /// This phone's meet code for its published id (`NearbyCard.meetCode`): an Add that carries it shows here live (`scans`,
-    /// `.nearby`).
+    /// This phone's meet code for its published id (`NearbyCard.meetCode`): an Add that carries it
+    /// shows here live (`scans`, `.nearby`).
     public func allowNearbyMeetCode(_ code: String) async { await backend.allowNearbyMeetCode(code) }
     /// The account id (lowercase) of each person who accepts this account's request, live.
     public var accepts: AsyncStream<String> { backend.accepts() }
     /// Whether the person accepted this account's DM; nil: no DM, or no answer.
     public func peerAccepted(accountID: String) async -> Bool? { await backend.peerAccepted(accountID: accountID) }
-    /// As `add`, and the person's phone is told live. Never verified: a network can be relayed, a code on a screen can't.
+    /// As `add`, and the person's phone is told live. Never verified: a network can be relayed, a
+    /// code on a screen can't.
     public func addFromNearby(_ check: PersonCheck, meetCode: String) async throws -> String {
         try await backend.addFromNearby(check, meetCode: meetCode)
     }

@@ -2,20 +2,24 @@ import BrowserCore
 import Foundation
 import MessagesCore
 
-// What the comment sheet and the notification tap ask of Messages. The sheet owns only the composing; the engine owns delivery, the
-// take-back after a Delete, Remove My Name's record and the 24-hour count, so they survive the sheet, a crash and a lost answer.
+// What the comment sheet and the notification tap ask of Messages. The sheet owns only the
+// composing; the engine owns delivery, the take-back after a Delete, Remove My Name's record and
+// the 24-hour count, so they survive the sheet, a crash and a lost answer.
 
-/// What a Post hands Messages before the request goes: the recipients freeze here. Try Again with the same draft hands the same value.
+/// What a Post hands Messages before the request goes: the recipients freeze here. Try Again with
+/// the same draft hands the same value.
 public struct CommentMentionDraft: Hashable, Sendable {
     /// The post's id, its retry key.
     public var commentID: UUID
     public var host: String
-    /// The page the capsule showed; nil when the writer left it out or it fails the rules (`CommentMentionRules.sendablePage`).
+    /// The page the capsule showed; nil when the writer left it out or it fails the rules
+    /// (`CommentMentionRules.sendablePage`).
     public var page: String?
-    /// Account ids, at most `FixedChoices.commentMentionsPerComment`. Nobody outside this set is ever told.
+    /// Account ids, at most `FixedChoices.commentMentionsPerComment`. Nobody outside this set is
+    /// ever told.
     public var recipients: [String]
-    /// The account that tapped Post: the post is sent only while it is signed in, and signed only as it. Nil: the account signed in when the post
-    /// reaches Messages.
+    /// The account that tapped Post: the post is sent only while it is signed in, and signed only
+    /// as it. Nil: the account signed in when the post reaches Messages.
     public var account: String?
 
     public init(commentID: UUID, host: String, page: String?, recipients: [String], account: String? = nil) {
@@ -29,14 +33,16 @@ public struct CommentMentionDraft: Hashable, Sendable {
 
 /// What a Delete tapped in the sheet comes to.
 public enum CommentDeleteOutcome: Hashable, Sendable {
-    /// Tapped more than 2 minutes after the comment's own time: the sheet deletes it, and Messages takes nothing back.
+    /// Tapped more than 2 minutes after the comment's own time: the sheet deletes it, and Messages
+    /// takes nothing back.
     case outsideWindow
     /// The mention cards are being taken back.
     case deleted
-    /// The comment is certainly still there: it comes back with "Couldn't delete." and the cards stay.
+    /// The comment is certainly still there: it comes back with "Couldn't delete." and the cards
+    /// stay.
     case notDeleted(CommentsError)
-    /// No definite answer yet: the comment stays hidden (`MessagesService.commentsDeleting`) while Messages repeats the delete. Every open
-    /// thread then reads the confirmation or refusal.
+    /// No definite answer yet: the comment stays hidden (`MessagesService.commentsDeleting`) while
+    /// Messages repeats the delete. Every open thread then reads the confirmation or refusal.
     case pending
 }
 
@@ -69,9 +75,11 @@ public struct CommentMentionTap: Hashable, Sendable {
 }
 
 extension MessagesService {
-    /// Posts a comment that mentions friends. The recipients freeze first; `post` then runs, and its answer decides every card: each frozen friend
-    /// still a friend, not blocked, and in the answer's `mentions` gets one card in your DM. An answer without `mentions` sends none. A lost
-    /// answer is settled later by reading the comment. It runs to the end even if the sheet closes meanwhile.
+    /// Posts a comment that mentions friends. The recipients freeze first; `post` then runs, and
+    /// its answer decides every card: each frozen friend still a friend, not blocked, and in the
+    /// answer's `mentions` gets one card in your DM. An answer without `mentions` sends none. A
+    /// lost answer is settled later by reading the comment. It runs to the end even if the sheet
+    /// closes meanwhile.
     public func postComment(
         _ draft: CommentMentionDraft, post: @escaping @Sendable () async throws(CommentsError) -> Comment
     ) async throws(CommentsError) -> Comment {
@@ -81,59 +89,69 @@ extension MessagesService {
         return try result.get()
     }
 
-    /// How many mention cards each friend got from this account in the last 24 hours, this comment's own rows left out (they are its
-    /// reservations). A friend at `FixedChoices.commentMentionsPerFriendPerDay` is left out of the strip.
+    /// How many mention cards each friend got from this account in the last 24 hours, this
+    /// comment's own rows left out (they are its reservations). A friend at
+    /// `FixedChoices.commentMentionsPerFriendPerDay` is left out of the strip.
     public func commentMentionCounts(for accountIDs: [String], excluding commentID: UUID? = nil) async -> [String: Int] {
         await backend.commentMentionCounts(accountIDs: accountIDs, excluding: commentID)
     }
 
-    /// Deletes one's own comment. Within 2 minutes of the comment's own time it repeats until the server answers for certain, and the mention
-    /// cards are taken back. Outside the window: `.outsideWindow`. `account`: the account that tapped; the request goes only while it is signed
-    /// in.
+    /// Deletes one's own comment. Within 2 minutes of the comment's own time it repeats until the
+    /// server answers for certain, and the mention cards are taken back. Outside the window:
+    /// `.outsideWindow`. `account`: the account that tapped; the request goes only while it is
+    /// signed in.
     public func deleteComment(_ id: UUID, host: String, tappedAt: Date = Date(), as account: String? = nil) async -> CommentDeleteOutcome {
         await backend.deleteComment(id, host: host, tappedAt: tappedAt, account: account)
     }
 
-    /// Remove My Name from a comment. `account`: the account that tapped; the request goes only while it is signed in.
+    /// Remove My Name from a comment. `account`: the account that tapped; the request goes only
+    /// while it is signed in.
     public func removeMyName(fromComment id: UUID, as account: String? = nil) async throws(CommentsError) {
         try await backend.removeMyName(fromComment: id, account: account).get()
     }
 
-    /// One page of the comments that show this account's name, newest first. `account`: the account that opened the list; an answer that comes
-    /// back after a Sign Out or an account switch is not given.
+    /// One page of the comments that show this account's name, newest first. `account`: the account
+    /// that opened the list; an answer that comes back after a Sign Out or an account switch is not
+    /// given.
     public func namesInComments(cursor: String? = nil, as account: String? = nil) async throws(CommentsError) -> CommentNamesPage {
         try await backend.namesInComments(cursor: cursor, account: account).get()
     }
 
-    /// The stored card a mention row names, when this account may still open it (not unsent, hidden or under Hide Media; an accepted DM; the
-    /// sender not blocked). Nil sends the tap down the chat path.
+    /// The stored card a mention row names, when this account may still open it (not unsent, hidden
+    /// or under Hide Media; an accepted DM; the sender not blocked). Nil sends the tap down the
+    /// chat path.
     public func commentMentionTarget(for tap: CommentMentionTap) async -> CommentMentionTarget? {
         await backend.commentMentionTarget(for: tap)
     }
 
-    /// A catch-up made after a mention row's tap, so the check that follows reads what the server has now. False when the server could not be
-    /// reached; the caller bounds the wait (`NotificationChoices.openWait`).
+    /// A catch-up made after a mention row's tap, so the check that follows reads what the server
+    /// has now. False when the server could not be reached; the caller bounds the wait
+    /// (`NotificationChoices.openWait`).
     public func catchUpForCommentMention() async -> Bool {
         await backend.commentMentionCatchUp()
     }
 
-    /// Clear History and Data: every row of comment mentions goes. False when they could not be removed.
+    /// Clear History and Data: every row of comment mentions goes. False when they could not be
+    /// removed.
     @discardableResult
     public func clearCommentMentions() async -> Bool {
         await backend.clearCommentMentions()
     }
 
-    // A pending Delete refused in the end. Each open thread reads the refusals through its own reader, and takes nothing from another thread. The
-    // confirmations, cancellations and removals below work the same way.
+    // A pending Delete refused in the end. Each open thread reads the refusals through its own
+    // reader, and takes nothing from another thread. The confirmations, cancellations and removals
+    // below work the same way.
 
-    /// Starts following refusals from now on. Call `endReadingCommentDeleteRefusals` when the thread closes.
+    /// Starts following refusals from now on. Call `endReadingCommentDeleteRefusals` when the
+    /// thread closes.
     public func beginReadingCommentDeleteRefusals() -> UUID {
         let reader = UUID()
         commentDeleteRefusalReaders[reader] = commentDeleteRefusalCount
         return reader
     }
 
-    /// The refusals since this reader last read, oldest first. One every open reader has read is forgotten.
+    /// The refusals since this reader last read, oldest first. One every open reader has read is
+    /// forgotten.
     public func readCommentDeleteRefusals(_ reader: UUID) -> [UUID] {
         guard let read = commentDeleteRefusalReaders[reader] else { return [] }
         let new = commentDeleteRefusals.filter { $0.count > read }.map { $0.comment }
@@ -147,8 +165,8 @@ extension MessagesService {
         forgetReadCommentDeleteRefusals()
     }
 
-    /// The comment leaves `commentsDeleting` at once, ahead of the engine's own publication, so a read from now on lists it. With no thread open
-    /// nothing is kept.
+    /// The comment leaves `commentsDeleting` at once, ahead of the engine's own publication, so a
+    /// read from now on lists it. With no thread open nothing is kept.
     func commentDeleteRefused(_ id: UUID) {
         if commentsDeleting.contains(id) { commentsDeleting.remove(id) }
         commentDeleteRefusalCount += 1

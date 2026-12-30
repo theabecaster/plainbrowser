@@ -2,12 +2,12 @@ import Foundation
 import MessagesCore
 import PlainShared
 
-// The countdown card's record from the notification extension, for a countdown that comes while Plain is
-// closed. The server starts the card by push-to-start; the extension, which decrypts the message's own push,
-// writes the record the card draws, under the same rules as Plain's (`computeRecord`): words, name and face
-// only under Show Previews Always or When Unlocked, never for a hidden message or Hide Media. It only adds a
-// record no one has written: Plain's own always wins. Under Never it takes the words and faces off every
-// record of the account instead.
+// The countdown card's record from the notification extension, for a countdown that comes while
+// Plain is closed. The server starts the card by push-to-start; the extension, which decrypts the
+// message's own push, writes the record the card draws, under the same rules as Plain's
+// (`computeRecord`): words, name and face only under Show Previews Always or When Unlocked, never
+// for a hidden message or Hide Media. It only adds a record no one has written: Plain's own always
+// wins. Under Never it takes the words and faces off every record of the account instead.
 
 public enum CountdownNSERecord {
     public struct Previews: Equatable, Sendable {
@@ -33,8 +33,9 @@ public enum CountdownNSERecord {
         case cleaned
     }
 
-    /// Nil when nothing may be written: no account, not a new countdown, a hidden message or Hide Media (no
-    /// `countdownWords`), Show Previews Never, a sender the plan does not name, or a countdown past its end.
+    /// Nil when nothing may be written: no account, not a new countdown, a hidden message or Hide
+    /// Media (no `countdownWords`), Show Previews Never, a sender the plan does not name, or a
+    /// countdown past its end.
     static func content(
         plan: NotificationPlan, accountTag: String, previews: Previews, wallNowMs: UInt64, avatars: URL?
     ) -> CountdownRecordContent? {
@@ -72,9 +73,10 @@ public enum CountdownNSERecord {
         return record
     }
 
-    /// Writes this push's countdown record, or under Never takes the words off every record of the account.
-    /// Show Previews and the signed-in account can change between the decision and the write, so both are
-    /// checked again with the record lock held. A key that already has a record, anyone's, is left.
+    /// Writes this push's countdown record, or under Never takes the words off every record of the
+    /// account. Show Previews and the signed-in account can change between the decision and the
+    /// write, so both are checked again with the record lock held. A key that already has a record,
+    /// anyone's, is left.
     public static func apply(
         plan: NotificationPlan?,
         accountTag: String?,
@@ -103,10 +105,11 @@ public enum CountdownNSERecord {
            markedKeys().isDisjoint(with: peek.values.filter { $0.accountTag == tag }.map(\.key)) {
             return .nothing
         }
-        // One hold: the new record first, then the account's records that are over, cancelled or replaced go
-        // (the privacy policy promises it), and under Never every record loses its words. The session, the plan and
-        // the extension's marks are read again inside, synchronously (`SharedFileLock`). Show Previews, an async
-        // read, is read just before (`now`) and just after.
+        // One hold: the new record first, then the account's records that are over, cancelled or
+        // replaced go (the privacy policy promises it), and under Never every record loses its
+        // words. The session, the plan and the extension's marks are read again inside,
+        // synchronously (`SharedFileLock`). Show Previews, an async read, is read just before
+        // (`now`) and just after.
         let done: (written: [String: Int], changed: Bool)? = store.updateCheckedNow(
             wait: lockWait, gate: gate, precheck: { sameSession() }
         ) { rev, records in
@@ -116,7 +119,8 @@ public enum CountdownNSERecord {
                 rev += 1
                 var stamped = record
                 stamped.rev = rev
-                // The clock offset Plain measured, so the card and the deletion place the server's times as Plain does.
+                // The clock offset Plain measured, so the card and the deletion place the server's
+                // times as Plain does.
                 if let offset = records.values.first(where: { $0.accountTag == tag && $0.serverMinusWallMs != 0 })?.serverMinusWallMs {
                     stamped.serverMinusWallMs = offset
                 }
@@ -134,10 +138,10 @@ public enum CountdownNSERecord {
         }
         guard let done, done.changed else { return .nothing }
         guard !done.written.isEmpty else { return now.showsWords ? .cleaned : .redacted }
-        // Show Previews changed while it wrote. Never: every record of the account loses its words. Otherwise the
-        // mark follows the setting on the records written here, while each is unchanged (Plain may have written its
-        // own since). Past the deadline the gate is closed and this writes nothing: Plain's next pass, or the next
-        // push, reads the setting again.
+        // Show Previews changed while it wrote. Never: every record of the account loses its words.
+        // Otherwise the mark follows the setting on the records written here, while each is
+        // unchanged (Plain may have written its own since). Past the deadline the gate is closed
+        // and this writes nothing: Plain's next pass, or the next push, reads the setting again.
         let after = await previews()
         guard after != now else { return .wrote }
         let written = done.written
@@ -157,7 +161,8 @@ public enum CountdownNSERecord {
         return .wrote
     }
 
-    /// What `plan` says for the account's other countdowns: a new one replaces its sender's own in the chat.
+    /// What `plan` says for the account's other countdowns: a new one replaces its sender's own in
+    /// the chat.
     static func cleaningPush(_ plan: NotificationPlan?) -> CountdownRecordCleaning.Push {
         guard let plan, let conversation = plan.conversation?.uuidString else { return .init() }
         switch plan.countdown {

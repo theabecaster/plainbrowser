@@ -1,7 +1,8 @@
 import BrowserCore
 import Foundation
 
-/// How Notices reach the server: any session of the account, banned or not bound to a device too (docs/messages-api.md §12b).
+/// How Notices reach the server: any session of the account, banned or not bound to a device too
+/// (docs/messages-api.md §12b).
 public protocol NoticesTransport: Sendable {
     var apiBaseURL: URL { get }
     var clientHeader: String { get }
@@ -10,7 +11,8 @@ public protocol NoticesTransport: Sendable {
 }
 
 public enum NoticesError: Error, Equatable, Sendable {
-    /// `404` on the list or the acknowledgment: this server has no Notices. The app hides everything.
+    /// `404` on the list or the acknowledgment: this server has no Notices. The app hides
+    /// everything.
     case unavailable
     /// `404` on one entry or its appeal: it is gone (retracted, or another account's).
     case notFound
@@ -21,8 +23,8 @@ public enum NoticesError: Error, Equatable, Sendable {
     case limited(until: Date)
     /// `409 changed`: the decision moved on. Show `notice`; the draft stays.
     case changed(ModerationNotice)
-    /// `409 moved`: the decision's target changed without a decision (`notice` is non-current). Apply `notice`; the draft stays with its
-    /// original target.
+    /// `409 moved`: the decision's target changed without a decision (`notice` is non-current).
+    /// Apply `notice`; the draft stays with its original target.
     case moved(ModerationNotice)
     /// `409 appeal_exists`: an appeal of this decision is in (a lost answer). Show `notice`.
     case appealExists(ModerationNotice)
@@ -61,7 +63,8 @@ public actor NoticesClient {
         let data = try await send(request("GET", address, body: nil), notFound: .unavailable)
         guard let page = try? JSONDecoder().decode(NoticesWire.List.self, from: data) else { throw .server }
         let notices = page.notices.map(NoticesWire.value)
-        // A page naming an entry twice is not used, nor one with a revision below 1, which no acknowledgment could name.
+        // A page naming an entry twice is not used, nor one with a revision below 1, which no
+        // acknowledgment could name.
         guard notices.count <= FixedChoices.noticesSeenBatch, Set(notices.map(\.id)).count == notices.count,
               notices.allSatisfy(Self.wellFormed) else { throw .server }
         // The unseen total decides whether the toast reads on: a page without it is not used.
@@ -76,22 +79,24 @@ public actor NoticesClient {
         return try Self.checked(NoticesWire.value(answer.notice), entry: id)
     }
 
-    /// `POST /v1/account/notices/seen`: sent before an entry is drawn at that revision. Answers each named entry as it now stands; a retracted
-    /// or unknown one is left out. At most 50 a call.
+    /// `POST /v1/account/notices/seen`: sent before an entry is drawn at that revision. Answers
+    /// each named entry as it now stands; a retracted or unknown one is left out. At most 50 a
+    /// call.
     public func seen(_ keys: [ModerationNotice.Key]) async throws(NoticesError) -> [ModerationNotice] {
         guard !keys.isEmpty else { return [] }
         let body = ["seen": keys.map { ["id": $0.id, "rev": $0.rev] as [String: Any] }]
         let data = try await send(request("POST", url("/v1/account/notices/seen"), body: body), notFound: .unavailable)
         guard let answer = try? JSONDecoder().decode(NoticesWire.Many.self, from: data) else { throw .server }
         let notices = answer.notices.map(NoticesWire.value)
-        // An answer naming an entry not asked for, or one twice, is not used, so it never takes an asked entry for gone.
+        // An answer naming an entry not asked for, or one twice, is not used, so it never takes an
+        // asked entry for gone.
         let ids = notices.map(\.id)
         guard Set(ids).count == ids.count, Set(ids).isSubset(of: keys.map(\.id)), notices.allSatisfy(Self.wellFormed) else { throw .server }
         return notices
     }
 
-    /// `POST /v1/account/notices/{id}/appeal`: one appeal per decision, named by its phase and revision so a draft written against a hold is
-    /// never spent on the removal after it.
+    /// `POST /v1/account/notices/{id}/appeal`: one appeal per decision, named by its phase and
+    /// revision so a draft written against a hold is never spent on the removal after it.
     public func appeal(_ id: String, text: String, phase: String, rev: Int) async throws(NoticesError) -> ModerationNotice {
         let body: [String: Any] = ["text": text, "phase": phase, "rev": rev]
         let data = try await send(request("POST", address("v1", "account", "notices", id, "appeal"), body: body), notFound: .notFound, entry: id)
@@ -105,8 +110,8 @@ public actor NoticesClient {
         return notice
     }
 
-    /// An entry a later call can name: an id of 1 to 64 characters and a revision of at least 1. The bound keeps a broken id from growing a
-    /// request.
+    /// An entry a later call can name: an id of 1 to 64 characters and a revision of at least 1.
+    /// The bound keeps a broken id from growing a request.
     static func wellFormed(_ notice: ModerationNotice) -> Bool {
         (1...FixedChoices.noticesIDMaxLength).contains(notice.id.count) && notice.rev >= 1
     }

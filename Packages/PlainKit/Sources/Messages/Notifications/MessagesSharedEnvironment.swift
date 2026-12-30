@@ -4,8 +4,9 @@ import MessagesCore
 import PlainShared
 import Synchronization
 
-/// What the app and its two extensions agree on: the Keychain groups, the App Group folder and the server. Every value comes from the
-/// process's own Info.plist, filled by project.yml, so Plain and Plain Dev never share a group, a Keychain item or a server.
+/// What the app and its two extensions agree on: the Keychain groups, the App Group folder and the
+/// server. Every value comes from the process's own Info.plist, filled by project.yml, so Plain and
+/// Plain Dev never share a group, a Keychain item or a server.
 public struct MessagesSharedEnvironment: Sendable {
     /// What the extension's countdown work needs, injectable for tests.
     public struct CountdownRemoval: Sendable {
@@ -77,8 +78,8 @@ public struct MessagesSharedEnvironment: Sendable {
         self.countdownRemoval = countdownRemoval
     }
 
-    /// Info.plist keys. The first two are in the app's and both extensions' Info.plists; the extensions also carry the app's bundle id and
-    /// the server, which the app knows by itself.
+    /// Info.plist keys. The first two are in the app's and both extensions' Info.plists; the
+    /// extensions also carry the app's bundle id and the server, which the app knows by itself.
     public enum Key {
         public static let appGroup = "PlainAppGroup"
         public static let keychainGroup = "PlainKeychainGroup"
@@ -86,8 +87,9 @@ public struct MessagesSharedEnvironment: Sendable {
         public static let bundlePrefix = "PlainAppBundleID"
     }
 
-    /// Nil when the process is not signed with the groups (unit tests on macOS, an unsigned build): Messages' extensions then fail closed. An
-    /// isolated test run gets a folder of its own. The app passes `api` and `bundlePrefix`; an extension reads its Info.plist.
+    /// Nil when the process is not signed with the groups (unit tests on macOS, an unsigned build):
+    /// Messages' extensions then fail closed. An isolated test run gets a folder of its own. The
+    /// app passes `api` and `bundlePrefix`; an extension reads its Info.plist.
     public static func current(bundle: Bundle = .main, api: URL? = nil, bundlePrefix: String? = nil) -> MessagesSharedEnvironment? {
         func value(_ key: String) -> String? {
             guard let s = bundle.object(forInfoDictionaryKey: key) as? String, !s.isEmpty else { return nil }
@@ -109,16 +111,18 @@ public struct MessagesSharedEnvironment: Sendable {
         )
     }
 
-    /// The app's own (default) Keychain group: the team prefix of the shared group, then the app's bundle id. Only the app uses it, for the
-    /// account key.
+    /// The app's own (default) Keychain group: the team prefix of the shared group, then the app's
+    /// bundle id. Only the app uses it, for the account key.
     static func appKeychainGroup(shared: String, bundlePrefix: String) -> String {
         guard let dot = shared.firstIndex(of: ".") else { return bundlePrefix }
         return String(shared[...dot]) + bundlePrefix
     }
 
-    /// The Darwin notification the extension posts after it writes or redacts a countdown card's record: a running Plain redraws the card.
+    /// The Darwin notification the extension posts after it writes or redacts a countdown card's
+    /// record: a running Plain redraws the card.
     public var countdownRecordNotification: String { Self.countdownRecordNotification(bundlePrefix: bundlePrefix) }
-    /// The same name from the app's side: `current()` reads keys only the extensions' Info.plists carry.
+    /// The same name from the app's side: `current()` reads keys only the extensions' Info.plists
+    /// carry.
     public static func countdownRecordNotification(bundlePrefix: String) -> String { bundlePrefix + ".countdown.record" }
     /// The Darwin notification the app posts after each snapshot write (protocol §14).
     public var trustNotification: String { bundlePrefix + ".messages.trust" }
@@ -126,8 +130,8 @@ public struct MessagesSharedEnvironment: Sendable {
     public var handoffNotification: String { bundlePrefix + ".messages.handoff" }
 }
 
-/// The App Group files of docs/messages-storage.md §3. The app writes the snapshot, its avatars and the session file; the Share extension
-/// writes handoff records; the extensions read the rest.
+/// The App Group files of docs/messages-storage.md §3. The app writes the snapshot, its avatars and
+/// the session file; the Share extension writes handoff records; the extensions read the rest.
 public struct MessagesSharedFiles: Sendable {
     public let root: URL
 
@@ -136,7 +140,8 @@ public struct MessagesSharedFiles: Sendable {
     public var trustSnapshot: URL { root.appending(path: "trust.snapshot") }
     public var avatars: URL { root.appending(path: "avatars", directoryHint: .isDirectory) }
     public var session: URL { root.appending(path: "session") }
-    /// Present while this phone is signed in and still setting Messages up: the Share sheet then does not ask to sign in.
+    /// Present while this phone is signed in and still setting Messages up: the Share sheet then
+    /// does not ask to sign in.
     public var settingUp: URL { root.appending(path: "setting-up") }
     public var sessionEndMark: URL { root.appending(path: "session-ended") }
     public var signOutMark: URL { root.appending(path: "sign-out") }
@@ -144,8 +149,8 @@ public struct MessagesSharedFiles: Sendable {
 
     private static let sharedSnapshotCache = SnapshotCache(reuseKeyWithinInstance: false)
 
-    /// The snapshot, verified against the Keychain's snapshot key and the ids the session token carries; nil fails closed (protocol §14).
-    /// Cached: see `SnapshotCache`.
+    /// The snapshot, verified against the Keychain's snapshot key and the ids the session token
+    /// carries; nil fails closed (protocol §14). Cached: see `SnapshotCache`.
     public func snapshot(secrets: any SecretStore, session: MessagesSessionFile) -> TrustSnapshot? {
         snapshot(secrets: secrets, session: session, cache: nil)
     }
@@ -186,8 +191,8 @@ struct SnapshotFileStat: Equatable, Sendable {
     }
 }
 
-/// Verified snapshots keyed by the file's `stat` and the session. Fails closed whenever `stat` fails, the file is missing, any `stat` field
-/// changed, or the snapshot key is unavailable.
+/// Verified snapshots keyed by the file's `stat` and the session. Fails closed whenever `stat`
+/// fails, the file is missing, any `stat` field changed, or the snapshot key is unavailable.
 public final class SnapshotCache: Sendable {
     private struct Entry: Sendable {
         let path: String
@@ -200,8 +205,9 @@ public final class SnapshotCache: Sendable {
     private let reuseKey: Bool
     private let state = Mutex<[String: Entry]>([:])
 
-    /// `reuseKeyWithinInstance`: true for the extension's single-push cache, which skips repeated `.snapshotKey` Keychain reads but still checks
-    /// `stat` and `session` on every call. False for process-wide caches, so the key is read live.
+    /// `reuseKeyWithinInstance`: true for the extension's single-push cache, which skips repeated
+    /// `.snapshotKey` Keychain reads but still checks `stat` and `session` on every call. False for
+    /// process-wide caches, so the key is read live.
     public init(reuseKeyWithinInstance: Bool = false) {
         self.reuseKey = reuseKeyWithinInstance
     }
@@ -272,14 +278,16 @@ public final class SnapshotCache: Sendable {
     }
 }
 
-/// `Messages/session` (docs/messages-storage.md S11.6): signed in or out, a generation that grows at every sign-in and sign-out, and the ids
-/// this device is bound to, where an extension reads them without a Keychain query of attributes. Published by durable rename, never written
-/// in place.
+/// `Messages/session` (docs/messages-storage.md S11.6): signed in or out, a generation that grows
+/// at every sign-in and sign-out, and the ids this device is bound to, where an extension reads
+/// them without a Keychain query of attributes. Published by durable rename, never written in
+/// place.
 public struct MessagesSessionFile: Equatable, Sendable {
     public static let version: UInt64 = 1
 
-    /// Why a device that is still signed in cannot use Messages. Not a sign-out: the session's generation stays, so what the Share extension
-    /// saved waits for the account instead of being dropped (a ban can be lifted).
+    /// Why a device that is still signed in cannot use Messages. Not a sign-out: the session's
+    /// generation stays, so what the Share extension saved waits for the account instead of being
+    /// dropped (a ban can be lifted).
     public enum Ended: String, Equatable, Sendable {
         /// The server ended the session (another phone, an expiry, a removed device).
         case signInAgain = "sign_in_again"
@@ -293,8 +301,8 @@ public struct MessagesSessionFile: Equatable, Sendable {
     /// Nil while the session works.
     public var ended: Ended?
 
-    /// The generation counter cannot advance without reusing an earlier one: extensions fail closed, while the app can still write the
-    /// signed-out file.
+    /// The generation counter cannot advance without reusing an earlier one: extensions fail
+    /// closed, while the app can still write the signed-out file.
     public var isGenerationExhausted: Bool { generation == .max }
 
     public init(signedIn: Bool, generation: UInt64, accountID: ID16?, deviceID: ID16?, ended: Ended? = nil) {
@@ -315,7 +323,8 @@ public struct MessagesSessionFile: Equatable, Sendable {
         var ended: String?
     }
 
-    /// `.absent` only on a confirmed missing file; `.unreadable` for any I/O, permission, decode or unsupported-version error.
+    /// `.absent` only on a confirmed missing file; `.unreadable` for any I/O, permission, decode or
+    /// unsupported-version error.
     public static func readThreeWay(_ url: URL) -> ThreeWayRead<MessagesSessionFile> {
         FileRead.read(at: url) { data in
             let f = try JSONDecoder().decode(File.self, from: data)
@@ -350,9 +359,11 @@ public struct MessagesSessionFile: Equatable, Sendable {
     }
 }
 
-/// `Messages/session-ended`: the Share extension's word that the server answered its send with `session_invalid` or `account_banned`. Only the
-/// extension writes it, only the app deletes it, once it has asked the server (`MessagesEngine.checkSessionEndMark`). It counts only for the
-/// session it was written under: the same generation and the same token, by its SHA-256, so the file holds nothing that signs in.
+/// `Messages/session-ended`: the Share extension's word that the server answered its send with
+/// `session_invalid` or `account_banned`. Only the extension writes it, only the app deletes it,
+/// once it has asked the server (`MessagesEngine.checkSessionEndMark`). It counts only for the
+/// session it was written under: the same generation and the same token, by its SHA-256, so the
+/// file holds nothing that signs in.
 public struct MessagesSessionEndMark: Equatable, Sendable {
     public static let version: UInt64 = 1
 
@@ -399,15 +410,17 @@ public struct MessagesSessionEndMark: Equatable, Sendable {
         try? readThreeWay(url).valueOrAbsent()
     }
 
-    /// Publishes the mark under the mark's lock: written beside the app's compare-and-remove, it could be removed unread. Without the lock in
-    /// time nothing is written; the sheet that heard the end still stops (`SessionEndLatch`), and Plain meets the same answer on its own next
+    /// Publishes the mark under the mark's lock: written beside the app's compare-and-remove, it
+    /// could be removed unread. Without the lock in time nothing is written; the sheet that heard
+    /// the end still stops (`SessionEndLatch`), and Plain meets the same answer on its own next
     /// call.
     @discardableResult
     public func publish(in files: MessagesSharedFiles) -> Bool {
         Self.withLock(files) { (try? write(to: files.sessionEndMark)) != nil } ?? false
     }
 
-    /// Removes the mark only if it is still `expected` (any mark when nil). Without the lock in time the mark stays for the next pass.
+    /// Removes the mark only if it is still `expected` (any mark when nil). Without the lock in
+    /// time the mark stays for the next pass.
     @discardableResult
     public static func remove(in files: MessagesSharedFiles, ifStill expected: MessagesSessionEndMark?) -> Bool {
         withLock(files) {
@@ -418,9 +431,10 @@ public struct MessagesSessionEndMark: Equatable, Sendable {
         } ?? false
     }
 
-    /// One writer or remover at a time across the app and the extension: an exclusive `flock` on `session-ended.lock`, which the kernel releases
-    /// when its process dies. A holder that is alive but suspended is waited on for `lockWait` at most: nil when the lock was not had. Never call
-    /// it on the main thread.
+    /// One writer or remover at a time across the app and the extension: an exclusive `flock` on
+    /// `session-ended.lock`, which the kernel releases when its process dies. A holder that is
+    /// alive but suspended is waited on for `lockWait` at most: nil when the lock was not had.
+    /// Never call it on the main thread.
     static func withLock<T>(_ files: MessagesSharedFiles, wait: Duration = lockWait, _ body: () -> T) -> T? {
         try? FileManager.default.createDirectory(at: files.root, withIntermediateDirectories: true)
         let fd = open(files.sessionEndMark.path + ".lock", O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
@@ -429,7 +443,8 @@ public struct MessagesSessionEndMark: Equatable, Sendable {
         return SharedFileLock.withLock(fd: fd, reason: "Plain Messages mark", wait: wait, body)
     }
 
-    /// Long enough for the other process's one small write, short enough that a frozen holder costs nothing anyone waits on.
+    /// Long enough for the other process's one small write, short enough that a frozen holder costs
+    /// nothing anyone waits on.
     static let lockWait: Duration = .milliseconds(300)
 
     public func write(to url: URL) throws {
@@ -440,9 +455,11 @@ public struct MessagesSessionEndMark: Equatable, Sendable {
     }
 }
 
-/// `Messages/sign-out`: Sign Out was requested here and shared-session invalidation is in progress or owed. Only the app writes and deletes
-/// it; extensions refuse access while it applies or is unreadable. It names the session by the owner's 16-byte token id
-/// (`AccountLifecycle.tokenID(of:)`), so the app can publish it even while Keychain `.session` is temporarily unreadable.
+/// `Messages/sign-out`: Sign Out was requested here and shared-session invalidation is in progress
+/// or owed. Only the app writes and deletes it; extensions refuse access while it applies or is
+/// unreadable. It names the session by the owner's 16-byte token id
+/// (`AccountLifecycle.tokenID(of:)`), so the app can publish it even while Keychain `.session` is
+/// temporarily unreadable.
 public struct MessagesSignOutMark: Equatable, Sendable {
     public static let version: UInt64 = 1
 
@@ -465,8 +482,9 @@ public struct MessagesSignOutMark: Equatable, Sendable {
         var token_id: String
     }
 
-    /// Whether the mark is about this session and this token id. Generation `0`, written while `Messages/session` was unreadable or exhausted,
-    /// applies to any signed-in generation with the same token id.
+    /// Whether the mark is about this session and this token id. Generation `0`, written while
+    /// `Messages/session` was unreadable or exhausted, applies to any signed-in generation with the
+    /// same token id.
     public func applies(to session: MessagesSessionFile, tokenID: ID16) -> Bool {
         guard session.signedIn else { return false }
         guard session.generation == generation || generation == 0 else { return false }
@@ -527,7 +545,8 @@ public struct MessagesSignOutMark: Equatable, Sendable {
     }
 }
 
-/// Durable rename: write under a temporary name, `fsync` the file, rename, `fsync` the parent directory. Protection: until first unlock.
+/// Durable rename: write under a temporary name, `fsync` the file, rename, `fsync` the parent
+/// directory. Protection: until first unlock.
 public enum DurableFile {
     public enum Failure: Error { case io(Int32) }
 

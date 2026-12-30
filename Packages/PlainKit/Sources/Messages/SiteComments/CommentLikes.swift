@@ -1,10 +1,12 @@
 import Foundation
 
-/// The comments this account likes, to draw the filled heart: a cache of the server's list (`GET /v1/comments/liked`). A tap's answer updates
-/// it at once, and a refresh never drops a tap answered while it ran. Kept for one account; Sign Out, another account and Clear History and
+/// The comments this account likes, to draw the filled heart: a cache of the server's list (`GET
+/// /v1/comments/liked`). A tap's answer updates it at once, and a refresh never drops a tap
+/// answered while it ran. Kept for one account; Sign Out, another account and Clear History and
 /// Data erase it.
 ///
-/// One small file in Plain's data folder, written off the main thread. In memory only until the app has named the folder (`use`).
+/// One small file in Plain's data folder, written off the main thread. In memory only until the app
+/// has named the folder (`use`).
 public actor CommentLikes {
     private struct Stored: Codable {
         var account: String
@@ -69,8 +71,9 @@ public actor CommentLikes {
         return now.timeIntervalSince(refreshedAt) >= interval
     }
 
-    /// Replaces the hearts of `account` with the server's list, up to `limit`. A tap answered while the pages came is kept as answered. A failure
-    /// changes nothing. Nothing is kept when another account signed in meanwhile.
+    /// Replaces the hearts of `account` with the server's list, up to `limit`. A tap answered while
+    /// the pages came is kept as answered. A failure changes nothing. Nothing is kept when another
+    /// account signed in meanwhile.
     @discardableResult
     public func refresh(
         account: String, fetch: @Sendable (_ cursor: String?) async throws -> (ids: [UUID], next: String?)

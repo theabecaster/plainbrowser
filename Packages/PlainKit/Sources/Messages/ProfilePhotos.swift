@@ -1,7 +1,8 @@
 import Foundation
 import Observation
 
-/// A profile photo as this device holds it: a JPEG file, and an id that changes when the photo does (the SHA-256 of its bytes, hex).
+/// A profile photo as this device holds it: a JPEG file, and an id that changes when the photo does
+/// (the SHA-256 of its bytes, hex).
 public struct ProfilePhotoFile: Hashable, Sendable {
     public let url: URL
     public let id: String
@@ -12,8 +13,9 @@ public struct ProfilePhotoFile: Hashable, Sendable {
     }
 }
 
-/// The photos of the people Messages knows, the user's own included, by account id (lowercase UUID), and of groups, by `groupKey`: the one
-/// place every avatar looks (docs/decisions.md, "Messages: profile photos"). A person with no photo is not in it.
+/// The photos of the people Messages knows, the user's own included, by account id (lowercase
+/// UUID), and of groups, by `groupKey`: the one place every avatar looks (docs/decisions.md,
+/// "Messages: profile photos"). A person with no photo is not in it.
 @MainActor
 @Observable
 public final class ProfilePhotos {
@@ -28,8 +30,9 @@ public final class ProfilePhotos {
         return files[account.lowercased()]
     }
 
-    /// The key a group's photo is kept under. Not the conversation id alone: whoever creates a group chooses its id, so one made with a friend's
-    /// account id would put its photo in that friend's place.
+    /// The key a group's photo is kept under. Not the conversation id alone: whoever creates a
+    /// group chooses its id, so one made with a friend's account id would put its photo in that
+    /// friend's place.
     public nonisolated static func groupKey(_ conversation: String) -> String { "group:" + conversation.lowercased() }
 
     public func file(forGroup conversation: String?) -> ProfilePhotoFile? {

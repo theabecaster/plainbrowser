@@ -1,8 +1,8 @@
 import Foundation
 import BrowserCore
 
-/// The JSON of docs/messages-api.md §12b, as sent. An enumerated value this build does not know becomes `.unknown`; unknown members are
-/// ignored.
+/// The JSON of docs/messages-api.md §12b, as sent. An enumerated value this build does not know
+/// becomes `.unknown`; unknown members are ignored.
 enum NoticesWire {
     struct Notice: Codable, Sendable {
         var id: String
@@ -23,8 +23,8 @@ enum NoticesWire {
         var appeal: Appeal?
         var can_appeal: Bool
         var appeal_until: Double?
-        // Always sent, as are `auto` and `changed_at` above: an answer without one is not used, because a default could let a second phone
-        // show the toast or close an appeal for good.
+        // Always sent, as are `auto` and `changed_at` above: an answer without one is not used,
+        // because a default could let a second phone show the toast or close an appeal for good.
         var seen: Bool
         var toast: Bool
         var claimed: Bool

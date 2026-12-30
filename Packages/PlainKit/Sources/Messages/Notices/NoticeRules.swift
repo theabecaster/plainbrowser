@@ -4,7 +4,8 @@ import Foundation
 public enum NoticeRules {
     // MARK: The toast
 
-    /// The kind of change a toast tells. A hold, a report's outcome and anything this build does not understand never get one.
+    /// The kind of change a toast tells. A hold, a report's outcome and anything this build does
+    /// not understand never get one.
     public enum ToastKind: Hashable, Sendable {
         case closed, removed, restored, reversed, reopened, answered
     }
@@ -27,7 +28,8 @@ public enum NoticeRules {
         }
     }
 
-    /// The gravest entry that deserves a toast and has not had one; the newest change first among equals.
+    /// The gravest entry that deserves a toast and has not had one; the newest change first among
+    /// equals.
     public static func toastCandidate(_ notices: [ModerationNotice]) -> ModerationNotice? {
         notices
             .filter { $0.current && $0.toast && !$0.seen && toastKind($0) != nil }
@@ -48,8 +50,8 @@ public enum NoticeRules {
 
     // MARK: The appeal's text
 
-    /// The text as the server will keep it (api §12b): line breaks become spaces; control, format and bidi characters are dropped; the
-    /// ends are trimmed.
+    /// The text as the server will keep it (api §12b): line breaks become spaces; control, format
+    /// and bidi characters are dropped; the ends are trimmed.
     public static func appealText(_ raw: String) -> String {
         var scalars = String.UnicodeScalarView()
         for scalar in raw.unicodeScalars {
@@ -84,8 +86,9 @@ public enum NoticeRules {
         return .fits
     }
 
-    /// Characters left, below zero when over, or nil while the counter should not show. Counting stops
-    /// `moderationAppealCounterOverLimit` past the limit, so a huge paste is never cleaned whole on every keystroke.
+    /// Characters left, below zero when over, or nil while the counter should not show. Counting
+    /// stops `moderationAppealCounterOverLimit` past the limit, so a huge paste is never cleaned
+    /// whole on every keystroke.
     public static func appealCounter(_ raw: String) -> Int? {
         let cap = FixedChoices.moderationAppealMaxCharacters + FixedChoices.moderationAppealCounterOverLimit
         let count = cleanedMeasure(raw, maxScalars: cap).scalars
@@ -95,7 +98,8 @@ public enum NoticeRules {
 
     private static let whitespace = CharacterSet.whitespacesAndNewlines
 
-    /// `appealText(raw)`'s scalar and UTF-8 byte counts, stopping once `maxScalars` or `maxBytes` is passed, without building the string.
+    /// `appealText(raw)`'s scalar and UTF-8 byte counts, stopping once `maxScalars` or `maxBytes`
+    /// is passed, without building the string.
     private static func cleanedMeasure(_ raw: String, maxScalars: Int, maxBytes: Int? = nil) -> (scalars: Int, bytes: Int) {
         var scalars = 0
         var bytes = 0
@@ -138,8 +142,8 @@ public enum NoticeRules {
         return (scalars, bytes)
     }
 
-    /// Whether an appeal answer's appeal state agrees with its decision's state. Anything else (including unknown values) is refused before
-    /// the draft is spent.
+    /// Whether an appeal answer's appeal state agrees with its decision's state. Anything else
+    /// (including unknown values) is refused before the draft is spent.
     public static func appealAnswerIsConsistent(_ notice: ModerationNotice) -> Bool {
         guard let appeal = notice.appeal else { return false }
         switch (appeal.state, notice.state) {
@@ -178,7 +182,8 @@ public enum NoticeRules {
             return .support
         case .unknown: return .support
         case .active:
-            // The target changed before the server made a new decision: never a restriction, never an appeal.
+            // The target changed before the server made a new decision: never a restriction, never
+            // an appeal.
             guard notice.current else { return .support }
         }
         if let appeal = notice.appeal {
@@ -196,13 +201,15 @@ public enum NoticeRules {
         notice.isUnderstood && notice.kind == .ban && notice.state == .active && notice.current
     }
 
-    /// Whether a reversed entry shows its present-tense line: only while the reversal is still its target's current decision.
+    /// Whether a reversed entry shows its present-tense line: only while the reversal is still its
+    /// target's current decision.
     public static func showsReversalLine(_ notice: ModerationNotice) -> Bool {
         guard notice.current, case .reversed(let restored) = standing(notice) else { return false }
         return restored
     }
 
-    /// Whether an entry shows its rule line: for a current active decision, and for a closed one that was appealed and answered.
+    /// Whether an entry shows its rule line: for a current active decision, and for a closed one
+    /// that was appealed and answered.
     public static func showsRuleLine(_ notice: ModerationNotice) -> Bool {
         guard notice.isUnderstood, notice.kind != .report, notice.rule != nil else { return false }
         if notice.state == .active { return notice.current }

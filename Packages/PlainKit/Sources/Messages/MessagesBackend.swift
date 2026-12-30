@@ -11,8 +11,8 @@ enum MessagesBackendEvent: Sendable {
     /// Every account this one blocked, friends or not.
     case blocked(Set<String>)
     case bannedRule(Int?)
-    /// The session's account id, nil signed out. Kept while banned, when `account` names none: a banned
-    /// account may still remove its name from comments.
+    /// The session's account id, nil signed out. Kept while banned, when `account` names none: a
+    /// banned account may still remove its name from comments.
     case sessionAccountID(String?)
     case signInMethod(SignInMethod?)
     case profile(MessagesProfile)
@@ -26,9 +26,9 @@ enum MessagesBackendEvent: Sendable {
     case codeFingerprint(String?)
     case setupStep(MessagesSetupStep)
     case sessionEnd(MessagesSessionEnd?)
-    /// Rows committed for these conversations, sent before the network acknowledgement so a waiting mention
-    /// tap or open gallery sees an unsend, delete or link-removing edit right away. `removedMessages`: by
-    /// conversation, the message ids whose gallery items may now be gone.
+    /// Rows committed for these conversations, sent before the network acknowledgement so a waiting
+    /// mention tap or open gallery sees an unsend, delete or link-removing edit right away.
+    /// `removedMessages`: by conversation, the message ids whose gallery items may now be gone.
     case messagesCommitted(conversationIDs: [String], removedMessages: [String: [UUID]])
 
     static func messagesCommitted(conversationIDs: [String]) -> Self {
@@ -49,7 +49,8 @@ enum MessagesBackendEvent: Sendable {
     /// A pending Delete was refused in the end: the comment is still there.
     case commentDeleteRefused(UUID)
     case commentDeleteConfirmed(UUID)
-    /// Pending Deletes discarded by Clear History and Data: open comment sheets show those comments again.
+    /// Pending Deletes discarded by Clear History and Data: open comment sheets show those comments
+    /// again.
     case commentDeletesCancelled([UUID])
     case commentNameRemoved(commentID: UUID, accountID: String)
     // Use Another Device.
@@ -78,8 +79,8 @@ enum NotificationReplyOutcome: Equatable, Sendable {
     case stale
 }
 
-/// The engine behind `MessagesService`: the real one (store, network, sync) or the fixtures. Every method
-/// runs off the main thread.
+/// The engine behind `MessagesService`: the real one (store, network, sync) or the fixtures. Every
+/// method runs off the main thread.
 protocol MessagesBackend: Sendable {
     /// One stream for the service's life. The current state is replayed to it at once.
     func events() -> AsyncStream<MessagesBackendEvent>
@@ -97,8 +98,8 @@ protocol MessagesBackend: Sendable {
         _ draft: CommentMentionDraft, post: @escaping @Sendable () async -> Result<Comment, CommentsError>
     ) async -> Result<Comment, CommentsError>
     func commentMentionCounts(accountIDs: [String], excluding commentID: UUID?) async -> [String: Int]
-    /// `account`: the account that tapped; the request goes only while it is signed in. Nil: the account
-    /// signed in when it reaches Messages.
+    /// `account`: the account that tapped; the request goes only while it is signed in. Nil: the
+    /// account signed in when it reaches Messages.
     func deleteComment(_ id: UUID, host: String, tappedAt: Date, account: String?) async -> CommentDeleteOutcome
     func removeMyName(fromComment id: UUID, account: String?) async -> Result<Void, CommentsError>
     /// Your Name in Comments: a page of the comments that show the account's name.
@@ -150,9 +151,10 @@ protocol MessagesBackend: Sendable {
     func accept(requestID: String) async throws
     func delete(requestID: String) async throws
     func setBlocked(_ blocked: Bool, accountID: String) async throws
-    /// Accept on a key change row: the person's new key becomes the pinned one (protocol §6), held messages
-    /// show, waiting ones go, and the account's other devices follow. `changeID` is the change the row
-    /// showed: a later one is not accepted with it. Throws when it was not stored: the row still asks.
+    /// Accept on a key change row: the person's new key becomes the pinned one (protocol §6), held
+    /// messages show, waiting ones go, and the account's other devices follow. `changeID` is the
+    /// change the row showed: a later one is not accepted with it. Throws when it was not stored:
+    /// the row still asks.
     func acceptKeyChange(accountID: String, changeID: String) async throws
 
     func blockedPeople() async throws -> [Friend]
@@ -160,11 +162,11 @@ protocol MessagesBackend: Sendable {
         conversationID: String, category: Int, note: String, reportedAccountIDs: [String], chosenMessageIDs: [String],
         contextMessageIDs: [String], seenThroughSeq: Int64?, profile: ReportedProfile?, answers: [ReportedAnswer]
     ) async throws -> Bool
-    /// When someone's current reaction was sent, if it is still `reaction.emoji` and this device keeps its
-    /// signed envelope (30 days); nil when a report could not send it.
+    /// When someone's current reaction was sent, if it is still `reaction.emoji` and this device
+    /// keeps its signed envelope (30 days); nil when a report could not send it.
     func reportableReaction(_ reaction: ReportedReactionID.Parts, conversationID: String) async -> Date?
-    /// The group lines a report can send: their signed envelope is kept on this device (30 days). Ids as
-    /// `MessageItem.id`.
+    /// The group lines a report can send: their signed envelope is kept on this device (30 days).
+    /// Ids as `MessageItem.id`.
     func reportableNoticeIDs(in conversationID: String) async -> Set<String>
     func readReceipts() async -> Bool
     func setReadReceipts(_ on: Bool) async throws
@@ -212,31 +214,33 @@ protocol MessagesBackend: Sendable {
     /// Nil removes the photo. True once the change is applied; false while it is still on its way.
     func setGroupPhoto(conversationID: String, jpeg: Data?) async throws -> Bool
 
-    /// The newest `limit` messages, oldest first, whether older ones exist, the highest conversation `seq` this
-    /// device has processed (a report's snapshot), and the id of the oldest item in the newest page
-    /// (`MessagesThread.dropEarlier` cuts there), when there is more than a page.
+    /// The newest `limit` messages, oldest first, whether older ones exist, the highest
+    /// conversation `seq` this device has processed (a report's snapshot), and the id of the oldest
+    /// item in the newest page (`MessagesThread.dropEarlier` cuts there), when there is more than a
+    /// page.
     func messages(conversationID: String, limit: Int) async -> (items: [MessageItem], hasEarlier: Bool, latestSeq: Int64, newestPage: String?)
-    /// The service makes `id`, so the bubble is on screen first. False: the message could not be stored.
+    /// The service makes `id`, so the bubble is on screen first. False: the message could not be
+    /// stored.
     @discardableResult
     func send(_ message: OutgoingMessage, id: String, sentAt: Date, conversationID: String) async -> Bool
     /// Stores a send and distinguishes cancellation during staging from a store failure.
     @discardableResult
     func sendOutcome(_ message: OutgoingMessage, id: String, sentAt: Date, conversationID: String) async -> SendStoreOutcome
-    /// Sends what the outbox holds now, with Plain in the background: true once no own message is left on its
-    /// way, false at the end of `seconds`.
+    /// Sends what the outbox holds now, with Plain in the background: true once no own message is
+    /// left on its way, false at the end of `seconds`.
     func sendDueNow(within seconds: TimeInterval) async -> Bool
-    /// The conversation a notification row names by its push ref, for a row the extension could not open. Waits
-    /// for the engine at a cold launch, and reads the queue for a conversation not stored yet. Nil when this
-    /// account holds no such conversation.
+    /// The conversation a notification row names by its push ref, for a row the extension could not
+    /// open. Waits for the engine at a cold launch, and reads the queue for a conversation not
+    /// stored yet. Nil when this account holds no such conversation.
     func conversationID(forPushThread thread: String) async -> String?
     /// The message a push names by its chat and its place there, as it may show now.
     func pushedMessage(conversationID: String, seq: UInt64) async -> PushedMessage
-    /// Keeps an inline reply that could not be stored as a message: as the conversation's draft, or, for a
-    /// conversation not found yet, until a connection finds it. False: nothing kept it.
+    /// Keeps an inline reply that could not be stored as a message: as the conversation's draft,
+    /// or, for a conversation not found yet, until a connection finds it. False: nothing kept it.
     func keepNotificationReply(_ text: String, conversationID: String?, pushThread: String) async -> Bool
-    /// Handles an inline notification reply inside one live session. `.stale` when `originAccount` is missing or
-    /// another account's. `answering`: what the notification was made with; once stored, the reply reads the
-    /// chat up to that message and no further.
+    /// Handles an inline notification reply inside one live session. `.stale` when `originAccount`
+    /// is missing or another account's. `answering`: what the notification was made with; once
+    /// stored, the reply reads the chat up to that message and no further.
     func replyFromNotification(
         _ text: String, conversationID: String?, pushThread: String, originAccount: String?, answering: NotificationRows.Made?,
         within seconds: TimeInterval
@@ -245,12 +249,13 @@ protocol MessagesBackend: Sendable {
     /// `mentions` are in `text`'s UTF-16 units.
     func edit(messageID: String, conversationID: String, text: String, mentions: [OutgoingMention]) async throws
     func unsend(messageID: String, conversationID: String) async throws
-    /// Unsends a stored message or cancels one not committed yet. True when the backend confirmed it.
+    /// Unsends a stored message or cancels one not committed yet. True when the backend confirmed
+    /// it.
     @discardableResult
     func unsendOutcome(messageID: String, conversationID: String) async throws -> Bool
     func react(emoji: String?, messageID: String, conversationID: String) async throws
-    /// Countdowns: an answer (nil takes it back), and the sender's +5 Min or Cancel Countdown, whose message
-    /// says `words`.
+    /// Countdowns: an answer (nil takes it back), and the sender's +5 Min or Cancel Countdown,
+    /// whose message says `words`.
     func answerCountdown(_ answer: CountdownAnswer?, messageID: String, conversationID: String) async throws
     func changeCountdown(messageID: String, conversationID: String, change: CountdownChange, words: String) async throws
     func countdownNudgeHandles(key: String, conversationID: String) async -> [String]
@@ -261,11 +266,12 @@ protocol MessagesBackend: Sendable {
     func countdownCatchUp() async
     func countdownKey(messageID: String, conversationID: String) async -> String?
     func deleteLocally(messageID: String, conversationID: String) async
-    /// Removes a stored message from this device or cancels one not committed yet. True when it is durably gone.
+    /// Removes a stored message from this device or cancels one not committed yet. True when it is
+    /// durably gone.
     @discardableResult
     func deleteLocallyOutcome(messageID: String, conversationID: String) async -> Bool
-    /// As `deleteLocallyOutcome`, only while `account` (the tap's) is still signed in, so a menu chosen before a
-    /// switch never deletes from the next account.
+    /// As `deleteLocallyOutcome`, only while `account` (the tap's) is still signed in, so a menu
+    /// chosen before a switch never deletes from the next account.
     func deleteForMe(messageID: String, conversationID: String, account: String) async -> Bool
     /// Loads an attachment that waits for a tap or failed for the network.
     func loadAttachment(messageID: String, index: Int, conversationID: String) async
@@ -273,10 +279,11 @@ protocol MessagesBackend: Sendable {
     func draft(conversationID: String) async -> String
     func setDraft(_ text: String, mentions: [OutgoingMention], conversationID: String) async
     func markRead(conversationID: String) async
-    /// The conversation is on screen (or left it): reads follow, and the server holds its pushes. `order` counts
-    /// what was said, over all conversations: an older word never undoes a newer.
+    /// The conversation is on screen (or left it): reads follow, and the server holds its pushes.
+    /// `order` counts what was said, over all conversations: an older word never undoes a newer.
     func setVisible(_ visible: Bool, conversationID: String, order: Int?) async
-    /// Call on every change of the composer's text. The engine decides when a signal goes (`TypingRules`).
+    /// Call on every change of the composer's text. The engine decides when a signal goes
+    /// (`TypingRules`).
     func setTyping(_ typing: Bool, conversationID: String) async
     func setMuted(until: Date?, conversationID: String) async throws
     func deleteConversation(conversationID: String) async throws
@@ -285,11 +292,12 @@ protocol MessagesBackend: Sendable {
     /// The pinned chats in the order the person put them, on every device.
     func setPinOrder(_ conversationIDs: [String]) async
     func setMarkedUnread(_ unread: Bool, conversationID: String) async
-    /// Hide Media for a chat, and a message's hidden mark (docs/decisions.md, "Hidden messages"). True when this
-    /// device's store took the change.
+    /// Hide Media for a chat, and a message's hidden mark (docs/decisions.md, "Hidden messages").
+    /// True when this device's store took the change.
     @discardableResult func setHidesMedia(_ on: Bool, conversationID: String) async -> Bool
     @discardableResult func setHidden(_ hidden: Bool, messageID: String, conversationID: String) async -> Bool
-    /// Whether the account has had this one-time moment, on any of its devices. True while signed out.
+    /// Whether the account has had this one-time moment, on any of its devices. True while signed
+    /// out.
     func isTaught(_ topic: String) async -> Bool
     func markTaught(_ topic: String) async
 
@@ -303,14 +311,14 @@ protocol MessagesBackend: Sendable {
     func setPlainTeamPicture(_ png: Data?) async
     /// The cloud provider while the server lets cloud answers run, else nil.
     func teamAssist() async -> TeamAssistOffer?
-    /// The erase of this phone's help log owed after a delete: its token, none, or unknown (the store cannot say
-    /// now). Call `teamHelpErased` once the file is gone.
+    /// The erase of this phone's help log owed after a delete: its token, none, or unknown (the
+    /// store cannot say now). Call `teamHelpErased` once the file is gone.
     func teamHelpEraseState() async -> TeamHelpEraseState
     /// The token of `teamHelpEraseState`, nil for none or unknown.
     func teamHelpEraseOwed() async -> String?
     func teamHelpErased(_ token: String) async
-    /// Who may open the help log, when the backend removes an account's files itself; nil: the service keeps its
-    /// own, always open.
+    /// Who may open the help log, when the backend removes an account's files itself; nil: the
+    /// service keeps its own, always open.
     nonisolated var teamLogGate: TeamLogGate? { get }
     /// A page of a tab of the chat's gallery, newest first.
     func galleryPage(_ tab: GalleryTab, conversationID: String, after cursor: GalleryCursor?, includeHidden: Bool) async -> GalleryPage
@@ -365,8 +373,8 @@ extension MessagesBackend {
         await deleteLocallyOutcome(messageID: messageID, conversationID: conversationID)
     }
 
-    // Comment mentions, for a backend without them: a post only posts, nothing is counted, a Delete is the
-    // sheet's own.
+    // Comment mentions, for a backend without them: a post only posts, nothing is counted, a Delete
+    // is the sheet's own.
     func postComment(
         _ draft: CommentMentionDraft, post: @escaping @Sendable () async -> Result<Comment, CommentsError>
     ) async -> Result<Comment, CommentsError> {

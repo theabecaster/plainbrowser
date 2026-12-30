@@ -1,8 +1,9 @@
 import Foundation
 
-/// One entry of the account's Notices (docs/messages-api.md §12b): what Plain did to the person's own comment or account, or,
-/// for a person who reported, whether Plain acted. A value this build does not know is kept as `.unknown`, and the entry then
-/// shows only its date and the support line. The server never sends a reporter, a report's words or a count of reports.
+/// One entry of the account's Notices (docs/messages-api.md §12b): what Plain did to the person's
+/// own comment or account, or, for a person who reported, whether Plain acted. A value this build
+/// does not know is kept as `.unknown`, and the entry then shows only its date and the support
+/// line. The server never sends a reporter, a report's words or a count of reports.
 public struct ModerationNotice: Identifiable, Hashable, Sendable {
     public enum Kind: Hashable, Sendable { case comment, ban, report, unknown(String) }
     public enum Phase: Hashable, Sendable { case hidden, removed, unknown(String) }
@@ -60,7 +61,8 @@ public struct ModerationNotice: Identifiable, Hashable, Sendable {
     public var seen: Bool
     /// This revision deserves a toast and no app has acknowledged it.
     public var toast: Bool
-    /// Of two phones that acknowledge at once, only the one whose acknowledgment counted shows the toast.
+    /// Of two phones that acknowledge at once, only the one whose acknowledgment counted shows the
+    /// toast.
     public var claimed: Bool
 
     public init(
@@ -113,7 +115,8 @@ public struct ModerationNotice: Identifiable, Hashable, Sendable {
         return true
     }
 
-    /// Messages' nine and Site Comments' two (FeatureUI's `MessagesRule`; a test keeps the two in step).
+    /// Messages' nine and Site Comments' two (FeatureUI's `MessagesRule`; a test keeps the two in
+    /// step).
     public static let knownRules = 1...11
 
     /// The comment's phase, or "ban".

@@ -19,9 +19,9 @@ extension MessagesService {
     /// The creator included (protocol §10).
     public nonisolated static let maxGroupMembers = 32
 
-    /// Creates a group with this account as its admin and returns its conversation id. The name may be empty. Throws
-    /// `.notAllowed` when the server refuses a member, `.notFound` for an account without keys, `.tooLong` over 32 members or
-    /// a name over 64 characters.
+    /// Creates a group with this account as its admin and returns its conversation id. The name may
+    /// be empty. Throws `.notAllowed` when the server refuses a member, `.notFound` for an account
+    /// without keys, `.tooLong` over 32 members or a name over 64 characters.
     public func createGroup(name: String, memberAccountIDs: [String]) async throws -> String {
         try await backend.createGroup(name: name, memberAccountIDs: memberAccountIDs)
     }
@@ -57,8 +57,8 @@ extension MessagesService {
         try await backend.renameGroup(conversationID: conversationID, name: name)
     }
 
-    /// Any member. A square JPEG, or nil to remove the photo. True once the group has it; false while it is still on its way.
-    /// With no network at the start it throws and nothing is sent.
+    /// Any member. A square JPEG, or nil to remove the photo. True once the group has it; false
+    /// while it is still on its way. With no network at the start it throws and nothing is sent.
     @discardableResult
     public func setGroupPhoto(_ conversationID: String, jpeg: Data?) async throws -> Bool {
         try await backend.setGroupPhoto(conversationID: conversationID, jpeg: jpeg)

@@ -1,8 +1,9 @@
 import Foundation
 import MessagesCore
 
-// What Plain shows, in a card of its own, for a push that arrives while it is in front. The server and the notification
-// extension have already judged the push; these rules only take away from that. Pure: no clock, no files, no UIKit.
+// What Plain shows, in a card of its own, for a push that arrives while it is in front. The server
+// and the notification extension have already judged the push; these rules only take away from
+// that. Pure: no clock, no files, no UIKit.
 
 public struct InAppPush: Equatable, Sendable {
     public enum Kind: Equatable, Sendable {
@@ -86,11 +87,12 @@ public struct InAppPush: Equatable, Sendable {
     func isSame(as other: InAppPush) -> Bool { identifier == other.identifier && deliveredAt == other.deliveredAt && seq == other.seq }
 }
 
-/// The message a push is about, found in the store by its chat and its place there, never another unread one.
+/// The message a push is about, found in the store by its chat and its place there, never another
+/// unread one.
 public enum PushedMessage: Equatable, Sendable {
     case missing
-    /// The app is past its place and has no message of someone else's there it can put into words: a reaction, a countdown's
-    /// change, one that could not be opened.
+    /// The app is past its place and has no message of someone else's there it can put into words:
+    /// a reaction, a countdown's change, one that could not be opened.
     case unnamed
     /// Read, unsent, or from someone blocked here.
     case over
@@ -105,7 +107,8 @@ public struct InAppNotice: Equatable, Sendable {
     public var title: String
     /// One message's words.
     public var body: String
-    /// The words with nothing of anyone in them, for a private or shared screen; nil: nothing shows there.
+    /// The words with nothing of anyone in them, for a private or shared screen; nil: nothing shows
+    /// there.
     public var neutralBody: String?
     /// Show Previews is Never: the neutral words everywhere.
     public var alwaysNeutral: Bool
@@ -186,7 +189,8 @@ public enum InAppNoticeRules {
     /// The card for a push, or nil: nothing shows. It can only say less than the push did.
     public static func notice(for push: InAppPush, app: App) -> InAppNotice? {
         guard let account = app.account, !app.alertsOff, !push.body.isEmpty else { return nil }
-        // Made for another account, or delivered before this return to Plain (the unread mark already says it).
+        // Made for another account, or delivered before this return to Plain (the unread mark
+        // already says it).
         if let origin = push.originAccount, origin.caseInsensitiveCompare(account) != .orderedSame { return nil }
         guard push.deliveredAt >= app.activeSince else { return nil }
         switch push.kind {
@@ -213,8 +217,9 @@ public enum InAppNoticeRules {
             body: push.body, neutralBody: NotificationChoices.genericBody, alwaysNeutral: app.previewsOff
         )
         if push.isUnopened {
-            // With Plain open the app often takes the message off the queue before the extension asks for it. Then that message's
-            // words, checked by the app's engine, or "New message" under the chat's name: never another message's words.
+            // With Plain open the app often takes the message off the queue before the extension
+            // asks for it. Then that message's words, checked by the app's engine, or "New message"
+            // under the chat's name: never another message's words.
             guard let chat = app.chat, !chat.isBlocked, app.message != .over else { return nil }
             // A push that names no message: only a chat with something unread has a new one.
             guard push.seq != nil || chat.unread > 0 else { return nil }
@@ -253,7 +258,8 @@ public enum InAppNoticeRules {
     }
 
     public struct Screen: Equatable, Sendable {
-        /// Active, its own window in front (a full-screen video and the private lock are windows of their own).
+        /// Active, its own window in front (a full-screen video and the private lock are windows of
+        /// their own).
         public var isFront = true
         public var isCovered = false
         public var isFullScreen = false
@@ -281,8 +287,8 @@ public enum InAppNoticeRules {
     }
 }
 
-/// One card at a time: a chat's newer message takes its card over in place, other chats follow one by one, and past `limit`
-/// the oldest waiting goes (the unread mark has it).
+/// One card at a time: a chat's newer message takes its card over in place, other chats follow one
+/// by one, and past `limit` the oldest waiting goes (the unread mark has it).
 public struct InAppNoticeQueue: Equatable, Sendable {
     public enum Change: Equatable, Sendable { case show, update, wait, tooLate }
 

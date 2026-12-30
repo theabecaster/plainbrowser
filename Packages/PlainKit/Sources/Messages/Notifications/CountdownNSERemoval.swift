@@ -1,19 +1,20 @@
 import Foundation
 import MessagesCore
 
-// Remove-only: never adds or moves a notification request, and never touches delivered rows. All disk and
-// lock I/O runs off the main thread.
+// Remove-only: never adds or moves a notification request, and never touches delivered rows. All
+// disk and lock I/O runs off the main thread.
 
 /// Removes pending local notification requests; tests inject a fake.
 public protocol CountdownPendingReminderRemoving: Sendable {
     func removePending(identifiers: [String])
 }
 
-/// Removes pending countdown reminders from the extension. A valid cancel (same sender, higher `seq`, before
-/// the stored end) removes that countdown's reminder. A newer countdown removes those its own sender still
-/// runs in that chat. A `+5` removes nothing.
+/// Removes pending countdown reminders from the extension. A valid cancel (same sender, higher
+/// `seq`, before the stored end) removes that countdown's reminder. A newer countdown removes those
+/// its own sender still runs in that chat. A `+5` removes nothing.
 public enum CountdownNSERemoval {
-    /// Whether a countdown push may remove a pending reminder: a cancel or a newer countdown, never a `+5`.
+    /// Whether a countdown push may remove a pending reminder: a cancel or a newer countdown, never
+    /// a `+5`.
     public static func mayRemoveReminders(_ countdown: CountdownPush) -> Bool {
         switch countdown {
         case .countdown: true
@@ -21,14 +22,15 @@ public enum CountdownNSERemoval {
         }
     }
 
-    /// Checks `plan` against the signed-in account's verification records: same account tag, conversation and
-    /// sender, a higher `seq`, and estimated server time before `endServerMs`. On a match it writes the removal
-    /// mark first, removes the reminder outside the lock, then again under the shared effect lock (bounded by
-    /// `CountdownChoices.nseEffectLockDeadlineMs` and `deadline`), or without it when the lock is not had.
+    /// Checks `plan` against the signed-in account's verification records: same account tag,
+    /// conversation and sender, a higher `seq`, and estimated server time before `endServerMs`. On
+    /// a match it writes the removal mark first, removes the reminder outside the lock, then again
+    /// under the shared effect lock (bounded by `CountdownChoices.nseEffectLockDeadlineMs` and
+    /// `deadline`), or without it when the lock is not had.
     ///
-    /// The time check is this phone's clock at the push, never the countdown's own `at`: the push comes after its
-    /// message was accepted, so "before the end now" implies "accepted before the end", the fold's condition for
-    /// a replace, and a reminder the fold keeps is never removed.
+    /// The time check is this phone's clock at the push, never the countdown's own `at`: the push
+    /// comes after its message was accepted, so "before the end now" implies "accepted before the
+    /// end", the fold's condition for a replace, and a reminder the fold keeps is never removed.
     public static func remove(
         for plan: NotificationPlan,
         accountTag: String?,

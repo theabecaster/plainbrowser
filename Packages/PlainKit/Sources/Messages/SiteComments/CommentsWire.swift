@@ -18,7 +18,8 @@ public struct Comment: Hashable, Sendable {
     public var likeCount: Int
     public var replyCount: Int
     public var isDeleted: Bool
-    /// Nil when the answer had no `mentions` member (the feature off, an older server): no card may go for it.
+    /// Nil when the answer had no `mentions` member (the feature off, an older server): no card may
+    /// go for it.
     public var mentions: [CommentMention]?
     public var isHidden: Bool
 
@@ -42,8 +43,8 @@ public struct Comment: Hashable, Sendable {
     }
 }
 
-/// One stored mention: the friend's account and current handle, where the words `@handle` sit in the body (UTF-16 units), and the name the
-/// writer's phone knew at Post.
+/// One stored mention: the friend's account and current handle, where the words `@handle` sit in
+/// the body (UTF-16 units), and the name the writer's phone knew at Post.
 public struct CommentMention: Hashable, Sendable {
     /// Lowercase.
     public var accountID: String
@@ -64,8 +65,8 @@ public struct CommentMention: Hashable, Sendable {
     public var range: NSRange { NSRange(location: start, length: length) }
 }
 
-/// One mention a post sends: the friend's account, the range of their `@handle` in the body as sent (UTF-16 units), and their name when it passes
-/// the name rules; never the handle as a name.
+/// One mention a post sends: the friend's account, the range of their `@handle` in the body as sent
+/// (UTF-16 units), and their name when it passes the name rules; never the handle as a name.
 public struct CommentMentionOut: Hashable, Sendable {
     public var accountID: String
     public var start: Int
@@ -152,7 +153,8 @@ public enum CommentsError: Error, Hashable, Sendable {
     case limited(seconds: Int)
 }
 
-/// One comment that shows this account's name: its site, who wrote it (the public handle) and when. Never the words or the page.
+/// One comment that shows this account's name: its site, who wrote it (the public handle) and when.
+/// Never the words or the page.
 public struct CommentNameRow: Identifiable, Equatable, Hashable, Sendable {
     public var commentID: UUID
     public var host: String
@@ -212,7 +214,8 @@ enum CommentsWire {
         let handle: String?
     }
 
-    /// One element of a list, or nil when it does not decode, so one broken mention never costs the comment.
+    /// One element of a list, or nil when it does not decode, so one broken mention never costs the
+    /// comment.
     struct Lossy<T: Decodable>: Decodable {
         let value: T?
         init(from decoder: any Decoder) throws { value = try? T(from: decoder) }
@@ -252,8 +255,8 @@ enum CommentsWire {
         }
     }
 
-    /// The stored mentions a reader can use: an account id, a range inside the body; at most `FixedChoices.commentMentionsPerComment`, one per
-    /// account, none overlapping.
+    /// The stored mentions a reader can use: an account id, a range inside the body; at most
+    /// `FixedChoices.commentMentionsPerComment`, one per account, none overlapping.
     static func mentions(_ wire: [WireMention], body: String) -> [CommentMention] {
         let units = body.utf16.count
         var out = [CommentMention]()

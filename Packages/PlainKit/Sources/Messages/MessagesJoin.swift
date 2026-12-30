@@ -73,7 +73,7 @@ public enum JoinOutcome: Hashable, Sendable {
     case notFinished
     /// The new device closed its code before the key reached it.
     case stopped
-    /// No word before the wait ran out (`messagesJoinAllowWait`): the new device may have the key and finish by
-    /// itself.
+    /// No word before the wait ran out (`messagesJoinAllowWait`): the new device may have the key
+    /// and finish by itself.
     case unconfirmed
 }

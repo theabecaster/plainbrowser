@@ -10,11 +10,11 @@ import UIKit
 #endif
 import UserNotifications
 
-/// The app's side of Messages' notifications: the device token, the inline reply, taps on rows, what shows while Plain is
-/// active, and clearing rows and the badge as the user reads.
+/// The app's side of Messages' notifications: the device token, the inline reply, taps on rows,
+/// what shows while Plain is active, and clearing rows and the badge as the user reads.
 ///
-/// The app target owns `UIApplication`: it passes `registerForRemoteNotifications` in and forwards the token to
-/// `didRegister(token:)`.
+/// The app target owns `UIApplication`: it passes `registerForRemoteNotifications` in and forwards
+/// the token to `didRegister(token:)`.
 @MainActor
 public final class MessagesNotifications: NSObject, UNUserNotificationCenterDelegate {
     public private(set) static var current: MessagesNotifications?
@@ -38,7 +38,8 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     private let openSite: @MainActor (_ host: String) -> Void
     private let siteUpdated: @MainActor () -> Void
     private let accountUpdated: @MainActor () -> Void
-    /// Runs when a tap is handled, before any async lookup, to capture the receiving window; returns the delivery closure.
+    /// Runs when a tap is handled, before any async lookup, to capture the receiving window;
+    /// returns the delivery closure.
     private let prepareOpen: (@MainActor () -> (@MainActor (_ conversationID: String) -> Void))?
     private let prepareOpenRequests: (@MainActor () -> (@MainActor () -> Void))?
     /// Resolves a push thread ref to its conversation id.
@@ -68,15 +69,16 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         await service.pushedMessage(conversationID: $0, seq: $1)
     }
     lazy var clearRows: @MainActor ([String]) -> Void = { [weak self] in self?.clear(conversations: $0) }
-    /// Shows a push that came while Plain is in front in the app's own card; set by the app once a window can.
+    /// Shows a push that came while Plain is in front in the app's own card; set by the app once a
+    /// window can.
     public var showInApp: (@MainActor (InAppNotice) -> Void)?
     /// Plain's notifications off, and Show Previews: Never, in the Settings app.
     var alertSettings: @MainActor () async -> (alertsOff: Bool, previewsOff: Bool) = {
         let settings = await UNUserNotificationCenter.current().notificationSettings()
         return (settings.alertSetting == .disabled, settings.showPreviewsSetting == .never)
     }
-    /// The pushes in the order they came, and the last one shown for each card: one that had to wait for its message never takes
-    /// the place of a newer one.
+    /// The pushes in the order they came, and the last one shown for each card: one that had to
+    /// wait for its message never takes the place of a newer one.
     private var inAppPushes = 0
     private var inAppShown: [String: Int] = [:]
     /// By chat, the push whose message was read or unsent while its notice waited or showed.
@@ -119,8 +121,8 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             effectsRunner: effectsRunner
         )
         current = n
-        // An isolated test run never asks for permission, registers a token, or touches the owner's badge and delivered
-        // notifications.
+        // An isolated test run never asks for permission, registers a token, or touches the owner's
+        // badge and delivered notifications.
         guard !TestIsolation.isActive else { return n }
         n.center.delegate = n
         n.center.setNotificationCategories(Set([category, commentMentionCategory, requestCategory] + CountdownNotifications.categories))
@@ -134,7 +136,8 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         ) { _ in
             Task { @MainActor in MessagesNotifications.current?.appBecameActive() }
         }
-        // A time change moves the App Group offset, Live Activity stale dates and pending reminders.
+        // A time change moves the App Group offset, Live Activity stale dates and pending
+        // reminders.
         n.timeObserver = NotificationCenter.default.addObserver(
             forName: Notification.Name("UIApplicationSignificantTimeChangeNotification"), object: nil, queue: .main
         ) { _ in
@@ -206,7 +209,8 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         )
     }
 
-    /// A mention card's row. No actions: a Reply under "Mentioned you on …" would read as a public reply.
+    /// A mention card's row. No actions: a Reply under "Mentioned you on …" would read as a public
+    /// reply.
     static var commentMentionCategory: UNNotificationCategory {
         UNNotificationCategory(
             identifier: NotificationChoices.commentMentionCategory, actions: [], intentIdentifiers: ["INSendMessageIntent"],
@@ -224,8 +228,9 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
 
     // MARK: The Share extension's records
 
-    /// Sends what the Share extension queued to the outbox. Call when the app becomes active; also runs when Messages becomes
-    /// ready and when the extension says it wrote a record. When not ready it only prunes expired records.
+    /// Sends what the Share extension queued to the outbox. Call when the app becomes active; also
+    /// runs when Messages becomes ready and when the extension says it wrote a record. When not
+    /// ready it only prunes expired records.
     public func importHandoff() {
         guard let environment, service.account != .loading, !service.isSignOutQuarantined else { return }
         if importing {
@@ -251,8 +256,8 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         )
     }
 
-    /// Sweeps after each snapshot the engine writes, whatever the list said: a row the extension delivered from the file before
-    /// it goes too.
+    /// Sweeps after each snapshot the engine writes, whatever the list said: a row the extension
+    /// delivered from the file before it goes too.
     private func watchSnapshot() {
         guard let environment else { return }
         CFNotificationCenterAddObserver(
@@ -330,8 +335,8 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         }
     }
 
-    /// With no account here, clears again at each return to Plain: a push sent before the server learned of the sign-out may have
-    /// badged the icon and left a row.
+    /// With no account here, clears again at each return to Plain: a push sent before the server
+    /// learned of the sign-out may have badged the icon and left a row.
     func clearIfSignedOut() {
         let badge = NotificationBadge.rule(
             account: service.account, connection: service.connection, unread: service.unreadCount,
@@ -345,8 +350,9 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         }
     }
 
-    /// Asks iOS for the device token when notifications are allowed, and never prompts. Runs when Messages becomes ready, each time
-    /// Plain becomes active (a grant made in the Settings app) and after the Passport's prompt.
+    /// Asks iOS for the device token when notifications are allowed, and never prompts. Runs when
+    /// Messages becomes ready, each time Plain becomes active (a grant made in the Settings app)
+    /// and after the Passport's prompt.
     public func registerIfAuthorized() {
         guard !TestIsolation.isActive, case .ready = service.account else { return }
         Task {
@@ -363,7 +369,8 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         clearIfSignedOut()
         registerIfAuthorized()
         importHandoff()
-        // Rows the extension delivered after the last sweep, from a snapshot written just before it.
+        // Rows the extension delivered after the last sweep, from a snapshot written just before
+        // it.
         sweepHidden()
         // A request row delivered while Plain was away, after its request was answered, goes now.
         clearedRequests = nil
@@ -418,15 +425,17 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
 
     // MARK: Clearing
 
-    /// Sweeps when what a chat hides changed: at the tap, ahead of the store, and again when the published list shows it, which comes
-    /// after the extension's snapshot was written (`MessagesEngine` writes it before it publishes the list).
+    /// Sweeps when what a chat hides changed: at the tap, ahead of the store, and again when the
+    /// published list shows it, which comes after the extension's snapshot was written
+    /// (`MessagesEngine` writes it before it publishes the list).
     private func followHiding() {
         let (listed, ahead) = hidingNow()
         guard listed != sweptListed || ahead != sweptAhead else { return }
         sweepHidden()
     }
 
-    /// Each chat's hiding: as the published list says, and with this device's changes the list may not show yet.
+    /// Each chat's hiding: as the published list says, and with this device's changes the list may
+    /// not show yet.
     private func hidingNow() -> (listed: [ID16: NotificationRows.Hiding], ahead: [ID16: NotificationRows.Hiding]) {
         var listed: [ID16: NotificationRows.Hiding] = [:]
         for c in service.conversations {
@@ -447,8 +456,9 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         return (listed, ahead)
     }
 
-    /// Removes every delivered row that shows what its chat hides now (`NotificationRows.revealing`). One sweep at a time; a change
-    /// meanwhile runs it once more. A row the extension delivers after this goes at the next one.
+    /// Removes every delivered row that shows what its chat hides now
+    /// (`NotificationRows.revealing`). One sweep at a time; a change meanwhile runs it once more. A
+    /// row the extension delivers after this goes at the next one.
     private func sweepHidden() {
         guard !TestIsolation.isActive else { return }
         guard !sweeping else {
@@ -468,8 +478,8 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         }
     }
 
-    /// Read here: a conversation whose unread count this process saw go to zero. A count that was never above zero says nothing: the
-    /// app may not have fetched yet what a push showed.
+    /// Read here: a conversation whose unread count this process saw go to zero. A count that was
+    /// never above zero says nothing: the app may not have fetched yet what a push showed.
     func followReads(clears: Bool) {
         let counts = Dictionary(service.conversations.map { ($0.id, $0.unreadCount) }, uniquingKeysWith: { a, _ in a })
         let read = counts.filter { $0.value == 0 && (lastUnread[$0.key] ?? 0) > 0 }.map(\.key)
@@ -487,7 +497,8 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         sweepHidden()
     }
 
-    /// Removes the delivered rows of these conversations. A row's thread is the conversation's push ref, recomputed here.
+    /// Removes the delivered rows of these conversations. A row's thread is the conversation's push
+    /// ref, recomputed here.
     private func clear(conversations ids: [String]) {
         guard let secrets, !ids.isEmpty else { return }
         // A row that arrives while this runs is a newer, unread message and stays.
@@ -503,8 +514,8 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         }
     }
 
-    /// Request rows go once their request is answered, here or on another device: judged only once the engine has caught up, so a
-    /// list still loading never clears a row.
+    /// Request rows go once their request is answered, here or on another device: judged only once
+    /// the engine has caught up, so a list still loading never clears a row.
     private func reconcileRequests() {
         guard case .ready = service.account, service.connection == .connected else { return }
         let asking = Set(service.requests.filter { $0.direction == .incoming }.map { $0.from.id.lowercased() })
@@ -513,8 +524,8 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         clearRequests(keeping: asking)
     }
 
-    /// Removes the request rows whose asker is not among `asking`. A row the extension could not open names no asker; it goes once
-    /// nothing waits.
+    /// Removes the request rows whose asker is not among `asking`. A row the extension could not
+    /// open names no asker; it goes once nothing waits.
     private func clearRequests(keeping asking: Set<String>) {
         let readAt = Date()
         Task.detached(priority: .utility) {
@@ -532,14 +543,16 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
 
     // MARK: UNUserNotificationCenterDelegate
 
-    // Both methods are the completion-handler forms, never `async` ones. The compiler calls an `async` method's completion handler
-    // where the method ends: off the main thread for a `nonisolated` one, and UIKit's handler for a response raises
-    // (NSInternalInconsistencyException) there, which crashes every tap on a notification. A main-actor `async` one does not compile:
-    // the system's objects are not Sendable. So `didReceive` retains the response into a main-actor task, reads what it needs there
-    // (UIKit's `targetScene` included), and each method calls its handler once on the main actor.
+    // Both methods are the completion-handler forms, never `async` ones. The compiler calls an
+    // `async` method's completion handler where the method ends: off the main thread for a
+    // `nonisolated` one, and UIKit's handler for a response raises
+    // (NSInternalInconsistencyException) there, which crashes every tap on a notification. A
+    // main-actor `async` one does not compile: the system's objects are not Sendable. So
+    // `didReceive` retains the response into a main-actor task, reads what it needs there (UIKit's
+    // `targetScene` included), and each method calls its handler once on the main actor.
 
-    /// While Plain is active the system presents nothing. Plain's own card shows the push (`InAppNoticeRules`); the account update is
-    /// read into Notices (`presented`).
+    /// While Plain is active the system presents nothing. Plain's own card shows the push
+    /// (`InAppNoticeRules`); the account update is read into Notices (`presented`).
     public nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
@@ -548,7 +561,8 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         let isAccountUpdate = NotificationChoices.isAccountUpdate(category: content.categoryIdentifier, userInfo: content.userInfo)
         let site = Self.site(category: content.categoryIdentifier, userInfo: content.userInfo)
         nonisolated(unsafe) let done = completionHandler
-        // The one exception: the reminder at zero shows while Plain is active, since Plain is often open on a page.
+        // The one exception: the reminder at zero shows while Plain is active, since Plain is often
+        // open on a page.
         let reminder = notification.request.identifier.hasPrefix(CountdownNotifications.reminderPrefix)
         let chat = content.userInfo[NotificationChoices.conversationKey] as? String
         let push = InAppPush(
@@ -620,8 +634,8 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         }
     }
 
-    /// While a notice whose push could not be opened waits or shows: "New message" gives way to its message's words once they are here,
-    /// and it goes once that message is read or unsent.
+    /// While a notice whose push could not be opened waits or shows: "New message" gives way to its
+    /// message's words once they are here, and it goes once that message is read or unsent.
     private func followInApp(_ notice: InAppNotice, in chat: String, seq: UInt64, number: Int, judged: @MainActor (PushedMessage) -> InAppNotice?) async {
         var awaitsWords = notice.awaitsWords
         let deadline = ContinuousClock.now + .seconds(FixedChoices.inAppNoticeFollowed)
@@ -831,8 +845,9 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             guard !text.isEmpty else { return }
             let interval = Signposts.signposter.beginInterval(Signposts.messagesNotificationReply)
             defer { Signposts.signposter.endInterval(Signposts.messagesNotificationReply, interval) }
-            // The outbox runs now, under a background task: Plain may be in the background or not running, where the loop that runs while
-            // Plain is active does not. A slow network leaves the reply in the outbox for the next run.
+            // The outbox runs now, under a background task: Plain may be in the background or not
+            // running, where the loop that runs while Plain is active does not. A slow network
+            // leaves the reply in the outbox for the next run.
             let end = keepAlive()
             defer { end() }
             let outcome = await service.replyFromNotification(
@@ -844,7 +859,8 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             Signposts.signposter.emitEvent(Signposts.messagesNotificationOpen)
             // Captured before any await: the thread lookup may drain a network queue.
             let deliver = prepareOpen?() ?? open
-            // A generic row's ref names its conversation, once the engine is up. None found: Plain opens where it was.
+            // A generic row's ref names its conversation, once the engine is up. None found: Plain
+            // opens where it was.
             let found: String? = if let direct { direct } else { await resolveThread(thread) }
             if let found { deliver(found) }
         default:
@@ -852,9 +868,10 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         }
     }
 
-    /// In, Late or Can't from a notification. `fromRow` only when the action came from the countdown reminder's own row
-    /// (`countdown.<tag>.<key>`); an action on the incoming message's notification passes `notificationID` instead, so it never consumes
-    /// a reminder that has not rung, and a rejected tap removes the row by its real identifier.
+    /// In, Late or Can't from a notification. `fromRow` only when the action came from the
+    /// countdown reminder's own row (`countdown.<tag>.<key>`); an action on the incoming message's
+    /// notification passes `notificationID` instead, so it never consumes a reminder that has not
+    /// rung, and a rejected tap removes the row by its real identifier.
     private func answerCountdown(_ answer: CountdownAnswer, response: ReceivedResponse) async {
         let parsedReminder = CountdownNotifications.parseReminderID(response.identifier)
         let isReminderRow = parsedReminder != nil && parsedReminder?.isLegacy == false
@@ -863,14 +880,16 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         } else {
             parsedReminder?.accountTag
         }
-        // Acts only with an account tag matching the signed-in account; untagged and legacy rows do nothing.
+        // Acts only with an account tag matching the signed-in account; untagged and legacy rows do
+        // nothing.
         guard let expectedAccountTag,
               !expectedAccountTag.isEmpty,
               !CountdownAccountEffectsStore.isWildcardSignOutTag(expectedAccountTag)
         else { return }
         let end = keepAlive()
         defer { end() }
-        // Tap intake, journal drain and outbox send share one deadline inside the ~30 s iOS grants a notification action.
+        // Tap intake, journal drain and outbox send share one deadline inside the ~30 s iOS grants
+        // a notification action.
         let deadline = ContinuousClock.now + .seconds(CountdownChoices.notificationAnswerBudgetSeconds)
         func remainingBudgetSeconds() -> TimeInterval {
             let remaining = ContinuousClock.now.duration(to: deadline)
@@ -953,7 +972,8 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         await runner.runPassAndWait()
     }
 
-    /// Opens the reminder's chat; the sender's Nudge first puts the mentions of who said Late or nothing into the chat's draft.
+    /// Opens the reminder's chat; the sender's Nudge first puts the mentions of who said Late or
+    /// nothing into the chat's draft.
     private func openReminder(_ response: ReceivedResponse) async {
         guard let conversation = response.conversation else { return }
         if response.action == CountdownNotifications.nudgeAction, let key = response.countdownKey {
@@ -967,8 +987,9 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         open(conversation)
     }
 
-    /// A reply that did not reach the outbox says so in one row: kept as the chat's draft, or, with nowhere to keep it, the words
-    /// themselves. A stale reply (another account or missing origin) posts nothing.
+    /// A reply that did not reach the outbox says so in one row: kept as the chat's draft, or, with
+    /// nowhere to keep it, the words themselves. A stale reply (another account or missing origin)
+    /// posts nothing.
     private func tellNotSent(_ outcome: MessagesService.NotificationReply, text: String, originAccount: String?) async {
         let content = UNMutableNotificationContent()
         content.title = NotificationChoices.replyNotSentTitle
@@ -995,9 +1016,11 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     }
 }
 
-/// The notification center's delegate from launch until Messages exists. iOS hands a cold launch's notification response only to a
-/// delegate set before launch finishes, and the app makes Messages after the first frame. A response makes Messages now (`start`, which
-/// installs `MessagesNotifications` as the delegate) and goes to it. Installing touches no disk, Keychain or network.
+/// The notification center's delegate from launch until Messages exists. iOS hands a cold launch's
+/// notification response only to a delegate set before launch finishes, and the app makes Messages
+/// after the first frame. A response makes Messages now (`start`, which installs
+/// `MessagesNotifications` as the delegate) and goes to it. Installing touches no disk, Keychain or
+/// network.
 @MainActor
 public final class MessagesLaunchReceiver: NSObject, UNUserNotificationCenterDelegate {
     private static var shared: MessagesLaunchReceiver?
@@ -1008,7 +1031,8 @@ public final class MessagesLaunchReceiver: NSObject, UNUserNotificationCenterDel
         self.start = start
     }
 
-    /// From `application(_:didFinishLaunchingWithOptions:)`. An isolated test run leaves the center alone.
+    /// From `application(_:didFinishLaunchingWithOptions:)`. An isolated test run leaves the center
+    /// alone.
     public static func install(start: @escaping @MainActor () -> Void) {
         guard !TestIsolation.isActive, UNUserNotificationCenter.current().delegate == nil else { return }
         let receiver = MessagesLaunchReceiver(start: start)
@@ -1016,7 +1040,8 @@ public final class MessagesLaunchReceiver: NSObject, UNUserNotificationCenterDel
         UNUserNotificationCenter.current().delegate = receiver
     }
 
-    // The completion-handler forms, as `MessagesNotifications`' are: the handler must run on the main thread.
+    // The completion-handler forms, as `MessagesNotifications`' are: the handler must run on the
+    // main thread.
     public nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
@@ -1040,7 +1065,8 @@ public final class MessagesLaunchReceiver: NSObject, UNUserNotificationCenterDel
     }
 }
 
-/// The part of the notification center that the badge rule drives, so tests never touch the real badge or rows.
+/// The part of the notification center that the badge rule drives, so tests never touch the real
+/// badge or rows.
 @MainActor
 protocol BadgeCenter: AnyObject {
     func setBadge(_ count: Int)
@@ -1062,14 +1088,16 @@ final class SystemBadgeCenter: BadgeCenter {
 
 /// What other modules call without holding the coordinator.
 public enum MessagesPush {
-    /// Gets the device token if notifications are now allowed. Never prompts. Safe to call at any time, any number of times.
+    /// Gets the device token if notifications are now allowed. Never prompts. Safe to call at any
+    /// time, any number of times.
     @MainActor public static func registerIfAuthorized() {
         MessagesNotifications.current?.registerIfAuthorized()
     }
 }
 
 extension NotificationChoices {
-    /// How long an inline reply keeps the app awake for its send (seconds). iOS gives a notification action about 30 s.
+    /// How long an inline reply keeps the app awake for its send (seconds). iOS gives a
+    /// notification action about 30 s.
     public static let replyWait = 15
 }
 #endif

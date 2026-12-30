@@ -1,6 +1,7 @@
 import Foundation
 
-/// Who a share goes to, in the order they were tapped. A pick stays picked while a search hides it, so Send names every pick, shown or not.
+/// Who a share goes to, in the order they were tapped. A pick stays picked while a search hides it,
+/// so Send names every pick, shown or not.
 public struct SharePicks<ID: Hashable & Sendable>: Equatable, Sendable {
     public private(set) var ids: [ID]
 

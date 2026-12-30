@@ -45,8 +45,9 @@ public struct SiteCommentsFeedPage: Sendable {
     public var hiddenCount = 0
 }
 
-/// One host's thread for one reader. Comments by blocked accounts are left out, friends' comments rise (ranked here, and looked up deeper in the
-/// thread without naming them), and the hearts this phone filled are remembered. An actor, so decoding and ranking run off the main thread.
+/// One host's thread for one reader. Comments by blocked accounts are left out, friends' comments
+/// rise (ranked here, and looked up deeper in the thread without naming them), and the hearts this
+/// phone filled are remembered. An actor, so decoding and ranking run off the main thread.
 public actor SiteCommentsFeed {
     private let client: CommentsClient
     private let likes: CommentLikes
@@ -58,8 +59,9 @@ public actor SiteCommentsFeed {
         self.viewer = viewer
     }
 
-    /// A page of top-level comments. The first page also brings friends' comments from deeper in the thread. Each page is ranked within itself, so
-    /// nothing on screen moves when the next one is appended.
+    /// A page of top-level comments. The first page also brings friends' comments from deeper in
+    /// the thread. Each page is ranked within itself, so nothing on screen moves when the next one
+    /// is appended.
     public func page(host: String, cursor: String?) async throws(CommentsError) -> SiteCommentsFeedPage {
         let answer = try await client.read(host: host, cursor: cursor)
         guard !answer.mode.isOff else { throw .off(answer.mode) }
@@ -165,8 +167,9 @@ public actor SiteCommentsFeed {
         }
     }
 
-    /// One `get` whenever the index holds enough distinct authors, with or without a friend among them. Only comments a friend really wrote join the
-    /// page: a tag is 4 bytes, so another author can share it.
+    /// One `get` whenever the index holds enough distinct authors, with or without a friend among
+    /// them. Only comments a friend really wrote join the page: a tag is 4 bytes, so another author
+    /// can share it.
     private func friendsDeeper(host: String, index: [CommentIndexEntry], viewer: SiteCommentsViewer) async -> [Comment] {
         let signposter = Signposts.signposter
         let interval = signposter.beginInterval(Signposts.commentsFriends, id: signposter.makeSignpostID())

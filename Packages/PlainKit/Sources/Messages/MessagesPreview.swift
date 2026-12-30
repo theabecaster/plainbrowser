@@ -15,8 +15,9 @@ extension MessagesService {
     }
 
     #if DEBUG
-    /// `-PlainTeamPreview <what>` beside `-PlainMessagesFixtures`: Plain Team's chat alone. `fresh`: after Start Fresh, with
-    /// no message in it. `new`: a new account, whose hello comes after 12 s.
+    /// `-PlainTeamPreview <what>` beside `-PlainMessagesFixtures`: Plain Team's chat alone.
+    /// `fresh`: after Start Fresh, with no message in it. `new`: a new account, whose hello comes
+    /// after 12 s.
     private func startPlainTeamPreviewIfAsked() {
         let arguments = ProcessInfo.processInfo.arguments
         guard let index = arguments.firstIndex(of: "-PlainTeamPreview"), index + 1 < arguments.count else { return }
@@ -66,8 +67,8 @@ extension MessagesService {
         await (backend as? PreviewBackend)?.debugFriendWithoutChat()
     }
 
-    /// Preview only: the chat with Plain Team, deleted here and started again. `cleared: false`: never deleted, but empty since
-    /// `date` (after Start Fresh).
+    /// Preview only: the chat with Plain Team, deleted here and started again. `cleared: false`:
+    /// never deleted, but empty since `date` (after Start Fresh).
     public func debugPreviewPlainTeamChatStartedAgain(
         conversationID: String, accountID: String, accountKey: String, date: Date = Date(), cleared: Bool = true
     ) async {
@@ -76,8 +77,8 @@ extension MessagesService {
         )
     }
 
-    /// Preview only: the chat with Plain Team as it starts, with its `welcome` at `date`. `asMessage`: in its thread too, not
-    /// only on its row.
+    /// Preview only: the chat with Plain Team as it starts, with its `welcome` at `date`.
+    /// `asMessage`: in its thread too, not only on its row.
     public func debugPreviewPlainTeamChat(
         conversationID: String, accountID: String, accountKey: String, welcome: String, date: Date, asMessage: Bool = false
     ) async {
@@ -88,8 +89,8 @@ extension MessagesService {
     #endif
 }
 
-/// The fixtures behind `MessagesService.preview()`. Times are relative to its creation, so captures stay stable within a
-/// run.
+/// The fixtures behind `MessagesService.preview()`. Times are relative to its creation, so captures
+/// stay stable within a run.
 actor PreviewBackend: MessagesBackend {
     static let me = MessagesAccount(id: "00000000-0000-7000-8000-000000000001", handle: "abe", memberNumber: 1)
 
@@ -341,8 +342,8 @@ actor PreviewBackend: MessagesBackend {
     private(set) var visibilityCallsForTests: [(visible: Bool, conversationID: String)] = []
     private(set) var typingCallsForTests: [(typing: Bool, conversationID: String)] = []
 
-    /// Grows the conversation's history to `count` messages, older than what it holds: every fifth with a reaction, every
-    /// seventh a reply.
+    /// Grows the conversation's history to `count` messages, older than what it holds: every fifth
+    /// with a reaction, every seventh a reply.
     func growForTests(conversationID: String, to count: Int) {
         guard var c = byID[conversationID], c.messages.count < count else { return }
         let me = MessageItem.Sender(accountID: Self.me.id, handle: Self.me.handle, isMe: true)

@@ -1,8 +1,8 @@
 import BrowserCore
 import Foundation
 
-/// The four Notices routes of docs/messages-api.md §12b, answered in memory as the server does, for tests and `-PlainNotices <scenario>`. It
-/// mirrors the contract, not the Go code.
+/// The four Notices routes of docs/messages-api.md §12b, answered in memory as the server does, for
+/// tests and `-PlainNotices <scenario>`. It mirrors the contract, not the Go code.
 public actor NoticesFixtureServer: NoticesTransport {
     public enum Failure: Sendable, Equatable {
         case offline, server, limited(seconds: Int)
@@ -44,7 +44,8 @@ public actor NoticesFixtureServer: NoticesTransport {
     /// Requests by route, before their delay.
     public private(set) var arrived: [String] = []
 
-    /// Where a held request waits: arrived (the server has not looked at it yet), or answered (its answer has not left).
+    /// Where a held request waits: arrived (the server has not looked at it yet), or answered (its
+    /// answer has not left).
     public enum Stage: Sendable, Hashable { case arrived, answered }
 
     public struct HeldRequest: Sendable, Equatable {
@@ -59,7 +60,8 @@ public actor NoticesFixtureServer: NoticesTransport {
 
     private var holds: [String: Set<Stage>] = [:]
     private var waiting: [(request: HeldRequest, continuation: CheckedContinuation<Void, Never>)] = []
-    /// Each route's requests wait at these stages from now on, those already on their way too (empty: none).
+    /// Each route's requests wait at these stages from now on, those already on their way too
+    /// (empty: none).
     public func hold(_ route: String, at stages: Set<Stage>) { holds[route] = stages.isEmpty ? nil : stages }
     public var heldRequests: [HeldRequest] { waiting.map(\.request) }
     public func release(_ id: Int) {
@@ -93,7 +95,8 @@ public actor NoticesFixtureServer: NoticesTransport {
         for item in released { item.continuation.resume() }
     }
     public private(set) var acknowledged: [ModerationNotice.Key] = []
-    /// The toasts this phone owes the person: entries its acknowledgment counted seen at a revision that deserved one.
+    /// The toasts this phone owes the person: entries its acknowledgment counted seen at a revision
+    /// that deserved one.
     public private(set) var toastsOwed: [ModerationNotice.Key] = []
     public private(set) var appealed: Set<String> = []
     /// The contract's 50; tests may page smaller.
@@ -112,7 +115,8 @@ public actor NoticesFixtureServer: NoticesTransport {
         public let present: [ModerationNotice.Key]
         /// A list answer that ends the list (no `next`).
         public let complete: Bool
-        /// Of the entries the answer holds: those seen, those with an appeal, and those whose appeal window started.
+        /// Of the entries the answer holds: those seen, those with an appeal, and those whose
+        /// appeal window started.
         public var seen: Set<String> = []
         public var appealed: Set<String> = []
         public var windowed: Set<String> = []
@@ -129,7 +133,8 @@ public actor NoticesFixtureServer: NoticesTransport {
 
     // MARK: Setting it up
 
-    /// `seen` marks it acknowledged at its revision (so its window runs); `toast` that this revision deserves a toast.
+    /// `seen` marks it acknowledged at its revision (so its window runs); `toast` that this
+    /// revision deserves a toast.
     public func add(_ notice: ModerationNotice, seen: Bool = false, toast: Bool = false, silent: Bool = false) {
         var entry = Entry(notice: notice)
         entry.seenRev = seen ? notice.rev : 0
@@ -139,7 +144,8 @@ public actor NoticesFixtureServer: NoticesTransport {
         entries.append(entry)
     }
 
-    /// Another phone acknowledges the entry first, so this phone's acknowledgment no longer claims its toast.
+    /// Another phone acknowledges the entry first, so this phone's acknowledgment no longer claims
+    /// its toast.
     public func seenOnAnotherPhone(_ id: String) {
         guard let index = entries.firstIndex(where: { $0.notice.id == id }) else { return }
         entries[index].seenRev = entries[index].notice.rev
@@ -166,7 +172,8 @@ public actor NoticesFixtureServer: NoticesTransport {
     /// The next appeal finds its hidden comment removed under `rule` (a draft written against a hold).
     public func removeOnNextAppeal(rule: Int) { removeOnAppeal = rule }
 
-    /// Gives an entry its new state, with a new revision. A new decision (a hold becoming a removal) clears its shown time.
+    /// Gives an entry its new state, with a new revision. A new decision (a hold becoming a
+    /// removal) clears its shown time.
     public func operatorChanges(_ id: String, toast: Bool = true, _ change: @Sendable (inout ModerationNotice) -> Void) {
         guard let index = entries.firstIndex(where: { $0.notice.id == id }) else { return }
         let phase = entries[index].notice.phase

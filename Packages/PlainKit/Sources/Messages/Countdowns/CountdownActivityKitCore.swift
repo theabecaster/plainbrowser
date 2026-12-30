@@ -1,17 +1,15 @@
 import Foundation
 import PlainShared
 
-// Testable ActivityKit adapter core in `Messages` (no `ActivityKit` import; compiles on macOS and
-// iOS). Keeps every handle returned by `request` until ended or no longer live so XPC sync lag in
-// `Activity<CountdownActivityAttributes>.activities` and post-`update` `activity.content` reads
-// cannot cause a newly started card to vanish or an `end` call to miss and leave an orphan.
+// The ActivityKit adapter's testable core (no `ActivityKit` import). It keeps every handle
+// `request` returned until it is ended or no longer live: `Activity.activities` and a post-`update`
+// `activity.content` lag, which could make a new card vanish or an `end` miss and leave an orphan.
 
-/// Abstraction over a single live ActivityKit handle (`Activity<CountdownActivityAttributes>` on
-/// iOS, controllable fake in tests).
+/// A live ActivityKit handle, or a fake in tests.
 public protocol CountdownActivityHandleLike: Sendable {
     var id: String { get }
     var attributes: CountdownActivityAttributes { get }
-    /// True while the activity is `.active` or `.stale`.
+    /// `.active` or `.stale`.
     var isLive: Bool { get }
     var state: CountdownActivityAttributes.ContentState { get }
     var staleDate: Date? { get }
@@ -23,11 +21,10 @@ public protocol CountdownActivityHandleLike: Sendable {
     func end(timestamp: Date) async
 }
 
-/// Abstraction over ActivityKit's system queries and start request (`ActivityAuthorizationInfo`
-/// and `Activity<CountdownActivityAttributes>` on iOS, controllable fake in tests).
+/// ActivityKit's system queries and start request, or a fake in tests.
 public protocol CountdownActivitySystemLike: Sendable {
     func areActivitiesEnabled() async -> Bool
-    /// The system's current activity list, which may lag behind recent `request` calls.
+    /// May lag behind recent `request` calls.
     func listed() -> [any CountdownActivityHandleLike]
     func request(
         attributes: CountdownActivityAttributes,
@@ -36,15 +33,12 @@ public protocol CountdownActivitySystemLike: Sendable {
     ) throws -> any CountdownActivityHandleLike
 }
 
-/// Pure-Swift `ActivityKitLike` core shared by `SystemActivityKit` on iOS and unit tests on macOS.
+/// The `ActivityKitLike` core shared by `SystemActivityKit` on iOS and unit tests on macOS.
 ///
-/// Uses `CountdownActivityMapping` exclusively so `accountTag`, `isPushed`, `localStartIntentID`,
-/// `endServerMs`, `zero`, and `stamp` come from persisted `attributes` (`c`, `a`, `o`) and
-/// `ContentState` (`e`, `z`, `w`) and map identically after a relaunch.
-///
-/// `metaByID` keeps only runtime-only draw tracking (`drawn`, `drawnWallMs`, `isStaleAtDraw`),
-/// which ActivityKit does not expose and Plain intentionally forgets across relaunches (§13.4
-/// "The redraw rule": the first pass after relaunch redraws every live card once).
+/// Everything persistent comes from the card's own `attributes` and `ContentState` through
+/// `CountdownActivityMapping`, so a card maps the same after a relaunch. `metaByID` holds only what
+/// ActivityKit does not expose (what was drawn, and when), and is forgotten across relaunches: the
+/// first pass then redraws every live card once.
 public actor CountdownActivityKitCore: ActivityKitLike {
     private struct CardRenderMeta: Sendable {
         var drawn: CountdownRecordContent?
@@ -129,10 +123,9 @@ public actor CountdownActivityKitCore: ActivityKitLike {
     }
 
     public func start(_ request: CountdownActivityStartRequest) async throws -> CountdownCardSnapshot {
-        // Never ask the system for a second card of the same countdown: reuse the live one.
-        // `Activity.activities` lags new requests, so a pass that missed the card used to start
-        // another, and another, until ActivityKit's request budget ran out.
-        // A card moved in place to this countdown by a replace counts as its card too.
+        // Never ask the system for a second card of the same countdown: `Activity.activities` lags
+        // new requests, and a pass that missed the card would start another until ActivityKit's
+        // request budget ran out. A card moved in place to this countdown counts too.
         let existing = Array(handlesByID.values).first { shows($0, request) }
             ?? system.listed().first { shows($0, request) }
         if let existing {
@@ -190,19 +183,16 @@ public actor CountdownActivityKitCore: ActivityKitLike {
             return nil
         }
 
-        // §13.4 Stamps / Writers: every update sends content and timestamp of the SAME stamp.
-        // Never re-read a pushed card's live `content.state` and pair it with an older caller
-        // timestamp; sending `content` at `content.stamp` ensures ActivityKit rejects a stale
-        // write if a server push already advanced `w`, and the caller's read-back loop retries
-        // with the new `(content, w)`.
+        // Every update sends content and timestamp of the same stamp. Never pair a pushed card's
+        // live state with an older timestamp: sent this way, ActivityKit rejects a stale write once
+        // a server push advanced `w`, and the caller retries with the new `(content, w)`.
         var state = CountdownActivityMapping.contentState(for: content)
         let sendStamp = content.stamp
         let currentStaleDate = effectiveContent(for: handle).staleDate
         let staleDate = CountdownActivityMapping.staleDate(forWallMs: staleWallMs) ?? currentStaleDate
         // The record this update draws, read before the write: its revision goes in the state
-        // (`ContentState.d`), so a card whose record changed since its last draw (an answer
-        // tapped on it) is sent a state that differs from the one it shows, at the same stamp.
-        // iOS may keep showing a card sent the very same state and stamp (owner, 2026-12-18).
+        // (`ContentState.d`), so a changed record sends a different state at the same stamp. iOS
+        // may keep showing a card sent the very same state and stamp.
         let wallNow = currentWallMs()
         let effectiveStaleMs = staleDate.map {
             CountdownActivityMapping.milliseconds(fromUnixSeconds: $0.timeIntervalSince1970)
@@ -241,10 +231,9 @@ public actor CountdownActivityKitCore: ActivityKitLike {
             )
         }
 
-        // Read-back stamp is equal to or lower than `sendStamp`: treat the update as applied.
-        // When ActivityKit's `content` lags behind `await update(...)` (returning the prior
-        // stamp or stale fields), build the snapshot from the sent content and remember it until
-        // the handle catches up so subsequent `liveActivities()` calls do not regress.
+        // Read-back at or below `sendStamp`: the update counts as applied. ActivityKit's `content`
+        // can lag `await update(...)`, so the snapshot is built from the sent content and
+        // remembered until the handle catches up.
         let snapshotState = state
         let snapshotStaleDate = staleDate
         if readState != snapshotState || readStaleDate != snapshotStaleDate {
@@ -280,9 +269,8 @@ public actor CountdownActivityKitCore: ActivityKitLike {
         AsyncStream { $0.finish() }
     }
 
-    /// Tracks an externally observed live handle (for example from `Activity.activityUpdates`)
-    /// before it appears in `system.listed()`, so `liveActivities()`, `update(...)`, and `end(...)`
-    /// see it immediately.
+    /// Tracks a handle seen elsewhere (`Activity.activityUpdates`) before `system.listed()` shows
+    /// it.
     public func adopt(_ handle: any CountdownActivityHandleLike) {
         guard handle.isLive else { return }
         if handlesByID[handle.id] == nil {
@@ -290,9 +278,8 @@ public actor CountdownActivityKitCore: ActivityKitLike {
         }
     }
 
-    /// Builds a snapshot for an ActivityKit event stream using the core's tracked draw metadata.
-    /// Drops any cached `lastAppliedByID` (and stale draw metadata) when the incoming state carries
-    /// a stamp higher than the cached applied update, so the runner sees the newer push and redraws.
+    /// Drops the cached `lastAppliedByID` and draw metadata when the incoming state has a higher
+    /// stamp, so the runner sees the newer push and redraws.
     public func snapshot(
         forID cardID: String,
         attributes: CountdownActivityAttributes,
@@ -309,7 +296,7 @@ public actor CountdownActivityKitCore: ActivityKitLike {
         )
     }
 
-    /// Fallback snapshot builder when the core actor is no longer alive (no runtime draw metadata).
+    /// For when the core actor is gone.
     public nonisolated static func snapshotWithoutMeta(
         cardID: String,
         attributes: CountdownActivityAttributes,
@@ -321,19 +308,17 @@ public actor CountdownActivityKitCore: ActivityKitLike {
 
     // MARK: Private Helpers
 
-    /// A live card of the request's account that shows the request's countdown now (its own, or
-    /// one moved to it in place by a replace).
+    /// A live card of the request's account that shows the request's countdown now, its own or one
+    /// moved to it.
     private func shows(_ handle: any CountdownActivityHandleLike, _ request: CountdownActivityStartRequest) -> Bool {
         handle.isLive && handle.attributes.a == request.accountTag
             && effectiveContent(for: handle).state.key(for: handle.attributes) == request.key
     }
 
-    /// Plain's own mark on the live card that shows `key` for `accountTag` (countdown-answer-pending:
-    /// an answer waiting or refused, `ContentState.p`, `t`, `f`). `change` gets the card's content as
-    /// this core last applied it (ActivityKit's read-back may lag) and returns the content to draw,
-    /// or nil to leave the card alone. Sent at the card's own stamp, never ahead of the server's; a
-    /// card with no stamp is left alone. Through this actor, so it is ordered with the runner's own
-    /// updates, whose content (built from the record) carries no marks. Returns what was drawn.
+    /// Draws Plain's own mark (an answer waiting or refused: `ContentState.p`, `t`, `f`) on the
+    /// live card that shows `key`. `change` gets the content as this core last applied it and
+    /// returns what to draw, or nil to leave the card alone. Sent at the card's own stamp, never
+    /// ahead of the server's; a card with no stamp is left alone. Returns what was drawn.
     @discardableResult
     public func mark(
         key: String,

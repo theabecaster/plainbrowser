@@ -4,9 +4,11 @@ import MessagesCore
 
 /// Site Comments' calls.
 ///
-/// **Reads carry no account, even when signed in.** They go over this client's own ephemeral `URLSession`, with no cookies, credentials or cache,
-/// so a read never shares a connection with Messages' signed-in stream and never has an `Authorization` header. The host goes in the request's
-/// body, never in its path or query, so no edge log holds it. Everything else is signed in, through `SiteCommentsSession.authorizedData`.
+/// **Reads carry no account, even when signed in.** They go over this client's own ephemeral
+/// `URLSession`, with no cookies, credentials or cache, so a read never shares a connection with
+/// Messages' signed-in stream and never has an `Authorization` header. The host goes in the
+/// request's body, never in its path or query, so no edge log holds it. Everything else is signed
+/// in, through `SiteCommentsSession.authorizedData`.
 public actor CommentsClient {
     private let session: any SiteCommentsSession & Sendable
     private let reads: URLSession
@@ -48,7 +50,8 @@ public actor CommentsClient {
         )
     }
 
-    /// Asks for the thread without the comments the site's owner hid, and how many there are. Without it the server answers the whole thread.
+    /// Asks for the thread without the comments the site's owner hid, and how many there are.
+    /// Without it the server answers the whole thread.
     private static let siteTools = "site_tools"
 
     /// A page of what a site's owner hid, newest first.
@@ -70,7 +73,8 @@ public actor CommentsClient {
         return (answer.replies.compactMap(\.value), answer.next)
     }
 
-    /// The live top-level comments among exactly `FixedChoices.commentFriendsLookup` ids (`CommentFriends`).
+    /// The live top-level comments among exactly `FixedChoices.commentFriendsLookup` ids
+    /// (`CommentFriends`).
     public func get(host: String, ids: [UUID]) async throws(CommentsError) -> [Comment] {
         let answer: CommentsWire.Get = try await read("/v1/comments/get", [
             "host": host, "ids": ids.map { $0.uuidString.lowercased() }, Self.siteTools: true,
@@ -100,7 +104,8 @@ public actor CommentsClient {
 
     // MARK: Writes (signed in)
 
-    /// Posts a comment or a reply. `id` is the retry key: the same id and words sent again answer the stored comment.
+    /// Posts a comment or a reply. `id` is the retry key: the same id and words sent again answer
+    /// the stored comment.
     /// - Parameter mentions: each friend's range of `@handle` in `text` as sent, in UTF-16 units.
     public func post(
         id: UUID, host: String, parent: UUID?, replyTo: String?, body text: String, mentions: [CommentMentionOut] = []
@@ -118,7 +123,8 @@ public actor CommentsClient {
         _ = try await write("DELETE", "/v1/comments/\(id.uuidString.lowercased())", nil)
     }
 
-    /// This account's mention leaves the comment, for good. The server answers 204 also when there was none, so a repeat is harmless.
+    /// This account's mention leaves the comment, for good. The server answers 204 also when there
+    /// was none, so a repeat is harmless.
     public func removeMention(_ id: UUID) async throws(CommentsError) {
         _ = try await write("DELETE", "/v1/comments/\(id.uuidString.lowercased())/mention", nil)
     }
@@ -143,7 +149,8 @@ public actor CommentsClient {
         return max(0, answer.hidden_count)
     }
 
-    /// A page of the comments this account likes, newest like first. It names no host, so the reads stay without an account.
+    /// A page of the comments this account likes, newest like first. It names no host, so the reads
+    /// stay without an account.
     public func liked(cursor: String?) async throws(CommentsError) -> (ids: [UUID], next: String?) {
         var request = try request("GET", "/v1/comments/liked", nil)
         if let cursor, var parts = request.url.flatMap({ URLComponents(url: $0, resolvingAgainstBaseURL: false) }) {

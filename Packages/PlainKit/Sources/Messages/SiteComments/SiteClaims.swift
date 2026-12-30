@@ -2,8 +2,9 @@ import BrowserCore
 import Foundation
 import Observation
 
-// Site claims (docs/messages-api.md §16b): a person proves a site is theirs with a DNS record, and can then manage its comments. Everything here
-// is about the signed-in account's own claims; no answer says who holds a site.
+// Site claims (docs/messages-api.md §16b): a person proves a site is theirs with a DNS record, and
+// can then manage its comments. Everything here is about the signed-in account's own claims; no
+// answer says who holds a site.
 
 public struct SiteClaim: Codable, Hashable, Sendable, Identifiable {
     public enum State: String, Codable, Sendable {
@@ -232,9 +233,10 @@ public struct SiteClaimsClient: SiteClaimsCalls {
 
 extension MessagesService: SiteClaimsAccount {}
 
-/// This account's claims, in one owner for the claim screen, the Passport's Sites and the thread's menus. The phone keeps a copy, so opening a
-/// thread sends no signed-in request that would tie the account to a site it does not claim. The copy is one small file, written off the main
-/// thread. Sign Out erases it; Clear History and Data leaves it.
+/// This account's claims, in one owner for the claim screen, the Passport's Sites and the thread's
+/// menus. The phone keeps a copy, so opening a thread sends no signed-in request that would tie the
+/// account to a site it does not claim. The copy is one small file, written off the main thread.
+/// Sign Out erases it; Clear History and Data leaves it.
 @MainActor @Observable public final class SiteClaims {
     private var stored: [SiteClaim] = []
     private var owner: String?
@@ -280,7 +282,8 @@ extension MessagesService: SiteClaimsAccount {}
         await file.use(directory: directory)
         await loading?.value
         guard let owner else { return }
-        // Asked for before the folder was known: what the server said is kept now, or the copy is read.
+        // Asked for before the folder was known: what the server said is kept now, or the copy is
+        // read.
         if isKnown { keep(stored, for: owner) } else { self.owner = nil; await prepare() }
     }
 

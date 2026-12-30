@@ -4,70 +4,59 @@ import os
 import PerfSignposts
 import PlainShared
 
-// Serial countdown effects runner and store-facts port (plan §5.2, §5.5; §13.3, §13.4, §13.7,
-// §13.9; R5 design (b)). Runs one non-reentrant pass loop driven by a dirty flag (no fixed sleeps;
-// ruling #7), while lock-free at-once removals and Can't/tap fast paths act immediately.
+// Serial countdown effects runner and its store-facts port. One non-reentrant pass loop driven by a
+// dirty flag, with no fixed sleeps; lock-free at-once removals and the Can't and tap fast paths act
+// immediately.
 
-/// Result of recording a countdown answer tap in the store / engine (§13.2, §13.7).
 public enum CountdownAnswerOutcome: Hashable, Sendable {
     case accepted, ignoredLate, ignoredNotAnswerable
 }
 
-/// Distinguished account identity state for orphan journal sweeping (F6).
-/// `.unavailable` (Keychain read failure or incomplete session) MUST NEVER sweep buckets.
+/// `.unavailable` (a Keychain read failure or an incomplete session) must never sweep journal
+/// buckets.
 public enum CountdownAccountIdentityState: Equatable, Hashable, Sendable {
     case signedIn(accountTag: String)
     case signedOut
     case unavailable
 }
 
-/// Snapshot of store-backed countdown facts read at the start of each pass or fast path.
+/// Store-backed countdown facts, read at the start of each pass or fast path.
 public struct CountdownFactsSnapshot: Hashable, Sendable {
     public var signedInAccountTag: String?, signOutOpenForAccountTag: String?
     public var isForeground: Bool, readLc: Int64, fullReadLc: Int64, nextLc: Int64, openConversationID: String?
     public var foldsByKey: [String: CountdownFoldSnapshot], localByKey: [String: CountdownLocalState]
-    /// Countdown keys whose conversation the signed-in account has left, even when no fold is held
-    /// on this phone (§13.4 row 8left, lead ruling 2026-12-13).
+    /// Countdowns whose conversation this account has left, held here or not.
     public var leftKeys: Set<String>
-    /// Countdown keys whose conversation or message was deleted in durable state, even when no
-    /// fold is held on this phone (`13.4#7`, model `Derived.answerable` `!f.deleted`).
+    /// Countdowns whose conversation or message was deleted, held here or not.
     public var deletedKeys: Set<String>
-    /// Conversation server IDs currently in `.deleted` state, so artifacts carrying `conversationID`
-    /// (such as App Group records) identify deleted conversations even without a fold.
+    /// So artifacts that carry a conversation id show their conversation is deleted even without a
+    /// fold.
     public var deletedConversationIDs: Set<String>
-    /// Conversations left, accounts blocked, and messages hidden ("conversation/message"), by
-    /// ID: the stops a record with no fold is checked against (an extension record Plain has not
-    /// read: `CountdownEffects.keepsUnreadRecord`).
+    /// Conversations left, accounts blocked, and messages hidden ("conversation/message"), by ID:
+    /// the stops a record with no fold is checked against (`CountdownEffects.keepsUnreadRecord`).
     public var leftConversationIDs: Set<String> = []
     public var blockedAccountIDs: Set<String> = []
     public var hiddenMessages: Set<String> = []
-    /// Countdown keys whose sender is blocked in durable state, even when no fold is held
-    /// (`13.4#7`, model `Derived.answerable` `!blocked`).
+    /// Countdowns whose sender is blocked, held here or not.
     public var blockedKeys: Set<String>
-    /// Engine session/store/token epoch at snapshot time so mutating ops drop or undo across
-    /// account switches and re-enrollments (B2).
+    /// Session epoch at snapshot time: mutating ops drop or undo when it has moved on.
     public var sessionEpoch: Int
-    /// Per-account generation read from `CountdownAccountEffectsStore` when this snapshot was
-    /// built so saves started before Sign Out cannot recreate erased history afterwards (L2 r2 F3).
+    /// `CountdownAccountEffectsStore`'s generation at snapshot time, so a save started before Sign
+    /// Out cannot recreate erased history.
     public var effectsGeneration: UInt64
-    /// Distinguished signed-in / confirmed signed-out / identity-unavailable state (F6).
     public var accountIdentity: CountdownAccountIdentityState
-    /// Earliest future G12 retention expiry boundary (ms, strictly greater than `serverNowMs`) for
-    /// unread actions, prunable terminal held actions, or suppression cuts (F1).
+    /// The earliest future retention expiry (ms, strictly greater than `serverNowMs`).
     public var nextRetentionBoundaryMs: UInt64?
-    /// Undrained Can't reminder-removal evidence persisted atomically with `.tap(.out)` journal
-    /// entries, replayed idempotently before `reconciled` on relaunch (F14).
+    /// Can't removals recorded in undrained `.tap(.out)` journal entries, replayed before
+    /// `reconciled` on relaunch.
     public var pendingCantRemovals: [CountdownPendingCantRemoval]
-    /// Keys that currently have durable SQLite local state rows (`countdown_local` /
-    /// `countdown_card_local`), excluding synthetic mark/consumed/goneBoot entries; used to keep
-    /// live keys during G12 NSE file sweeps (`nil` falls back to `Set(localByKey.keys)` unless
-    /// `storeReadFailed` is `true`, in which case the kept set is unknown and sweep is skipped).
+    /// Keys with durable local state rows, which the extension files' sweep keeps. `nil` falls back
+    /// to `localByKey.keys`, unless `storeReadFailed`: then the set is unknown and the sweep is
+    /// skipped.
     public var localStateRowKeys: Set<String>?
-    /// True when the durable store read failed while building this snapshot, so the runner must
-    /// treat durable row membership as unknown and skip destructive G12 NSE file sweeps.
+    /// Which rows exist is unknown: skip the destructive sweep of the extension's files.
     public var storeReadFailed: Bool
-    /// True when the facts source already applied NSE removal marks to `localByKey` so the runner
-    /// does not list the mark directory a second time in the same snapshot.
+    /// The source already applied the extension's removal marks to `localByKey`.
     public var nseMarksLoaded: Bool
 
     public init(
@@ -109,8 +98,7 @@ public struct CountdownFactsSnapshot: Hashable, Sendable {
     }
 }
 
-/// Account tag and session epoch captured at tap/op decision time so in-flight mutations never
-/// execute under a different account or session (B1, B2).
+/// The account and session captured when a tap or op was decided, so it never runs under another.
 public struct CountdownOpOwnership: Hashable, Sendable {
     public var accountTag: String?
     public var sessionEpoch: Int
@@ -152,7 +140,6 @@ public struct CountdownOpOwnership: Hashable, Sendable {
     }
 }
 
-/// Store/engine boundary consumed by `CountdownEffectsRunner`.
 public protocol CountdownFactsSource: Sendable {
     func snapshot() async -> CountdownFactsSnapshot
     func saveLocalState(
@@ -164,23 +151,20 @@ public protocol CountdownFactsSource: Sendable {
     func setSignOutOpen(for accountTag: String, keepingAccountTag: String?) async throws
     func completeSignOut(for accountTag: String) async throws
     func completeSignOut(for accountTag: String, keepingAccountTag: String?) async throws
-    /// Drops every orphan journal bucket whose account tag does not match `expectedIdentity`,
-    /// fenced by `(expectedIdentity, expectedSessionEpoch)` and serialized under the journal lock
-    /// (F6). Never sweeps when `expectedIdentity == .unavailable`; returns `false` when stale.
+    /// Drops every journal bucket of another account, fenced under the journal lock. Never sweeps
+    /// when `expectedIdentity == .unavailable`; `false` when stale.
     @discardableResult
     func sweepOrphanJournalBuckets(
         expectedIdentity: CountdownAccountIdentityState,
         expectedSessionEpoch: Int
     ) async -> Bool
-    /// Allocates the next strictly increasing `lc` from the signed-in account's journal bucket,
-    /// fenced by `expectedOwnership` inside the journal lock (F7).
+    /// The next strictly increasing `lc`, fenced by `expectedOwnership` inside the journal lock.
     func allocateTapLc(
         for accountTag: String,
         expectedOwnership: CountdownOpOwnership?
     ) async -> Int64?
-    /// Appends a `.tap` entry to `accountTag`'s journal bucket (using `preallocatedLc` when set),
-    /// fenced by `expectedOwnership` inside the journal lock (F7) and retaining any plain reaction
-    /// payload for ordered dispatch (F11).
+    /// Appends a `.tap` entry (at `preallocatedLc` when set), fenced by `expectedOwnership` inside
+    /// the journal lock.
     func appendJournalTap(
         accountTag: String,
         key: String,
@@ -196,50 +180,45 @@ public protocol CountdownFactsSource: Sendable {
         cantReminderRemoval: CountdownCantReminderRemoval?,
         expectedOwnership: CountdownOpOwnership?
     ) async -> CountdownJournalEntry?
-    /// Reads ONLY `accountTag`'s oldest pending journal entry (never another account's bucket).
+    /// `accountTag`'s oldest pending entry, never another account's.
     func headJournalEntry(for accountTag: String) async -> CountdownJournalEntry?
-    /// Removes a drained journal entry by `lc` from `accountTag`'s bucket.
-    /// Returns `true` when the journal trim succeeded (or the entry was already absent), and
-    /// `false` on I/O failure so the runner can stop instead of spinning (F17).
+    /// Removes a drained entry. `true` when it is gone, `false` on an I/O failure, so the runner
+    /// can stop instead of spinning.
     @discardableResult
     func removeJournalEntry(accountTag: String, lc: Int64) async -> Bool
-    /// Executes one atomic drain transaction via `CountdownOrder.drainDecision` and `CountdownActionStore`.
+    /// One atomic transaction.
     func drainJournalEntry(
         _ entry: CountdownJournalEntry,
         accountTag: String,
         expectedOwnership: CountdownOpOwnership?,
         hasOwnDeliveredRow: Bool
     ) async -> CountdownJournalDrainOutcome
-    /// Promotes all `unread = 1` actions for `accountTag` whose countdown is now held, each key
-    /// in one SQLite transaction in ascending `lc` order via `CountdownOrder.promoteDecision`.
+    /// Promotes unread actions whose countdown is now held, each key in one transaction in
+    /// ascending `lc` order.
     @discardableResult
     func promotePendingUnread(for accountTag: String) async -> Bool
-    /// Repairs any `leaves_seen > leaves_cut` entries via `CountdownOrder.leaveCutDecision`.
+    /// Repairs any `leaves_seen > leaves_cut`.
     @discardableResult
     func processPendingLeaveCuts(for accountTag: String) async -> Bool
-    /// Triggers a bounded queue read for a blocked journal tap at `throughLc`: raises `read_lc`
-    /// and `full_read_lc` on head reach, or `read_lc` ONLY on timeout/unreachable.
+    /// A bounded queue read for a journal tap that waits at `throughLc`: raises `read_lc`, and
+    /// `full_read_lc` only when it reached the head.
     @discardableResult
     func catchUpForTap(throughLc: Int64) async -> Bool
-    /// Requests a queue drain for Row 8 unmatched pushed cards; returns `true` only when a drain
-    /// that started after this request completed by reaching the queue's head (§13.4 row 8).
+    /// Requests a queue drain for unmatched pushed cards; `true` only when a drain that started
+    /// after this request reached the queue's head.
     @discardableResult
     func requestCatchUp() async -> Bool
-    /// Synchronous, non-blocking check of whether `key`'s current fold is hidden (never performs
-    /// disk I/O). Re-read inside atomic `recordStore.update(_:)` transforms so a stale unredacted
-    /// write never lands after Hide (L2 r2 F6 / #13).
+    /// Never blocks and reads no disk: checked again inside `recordStore.update(_:)`, so a stale
+    /// unredacted write never lands after Hide.
     func isFoldHiddenSync(for key: String) -> Bool
-    /// Cheap in-memory check for whether the signed-in account currently has live countdown work
-    /// (never snapshots SQLite or opens the intake journal).
+    /// In memory only: never reads SQLite or opens the journal.
     func isCountdownWorkLive() async -> Bool
-    /// Marks live countdown work active on the engine (called when a tap, card, or external
-    /// artifact wakes an idle session).
+    /// Called when a tap, card or external artifact wakes an idle session.
     func markCountdownWorkLive() async
-    /// Cheap check for durable on-disk countdown work (an open sign-out intent or an existing
-    /// `journal.json` file checked via `stat(2)` without opening the journal).
+    /// An open sign-out intent or an existing `journal.json`, checked without opening the journal.
     func hasDurableCountdownWorkOnDisk() async -> Bool
-    /// Runs G12 retention maintenance (`refreshProvisionalCuts` + `pruneExpired`) at sampled server
-    /// time `sampledNowMs`, waking the outbox if an expired unread dispatch barrier was removed (F1).
+    /// Retention maintenance at sampled server time; wakes the outbox if an expired unread tap was
+    /// holding it back.
     @discardableResult
     func runRetentionMaintenance(sampledNowMs: UInt64?) async -> CountdownRetentionResult
 }
@@ -329,8 +308,7 @@ public extension CountdownFactsSource {
     func runRetentionMaintenance(sampledNowMs: UInt64?) async -> CountdownRetentionResult { CountdownRetentionResult() }
 }
 
-/// Drives the pure `CountdownEffects` decision core against the four effect ports and the per-key
-/// effect lock (plan §5.2).
+/// Drives the pure `CountdownEffects` core against the effect ports and the per-key effect lock.
 public actor CountdownEffectsRunner {
     private typealias OpOwnership = CountdownOpOwnership
 
@@ -384,19 +362,17 @@ public actor CountdownEffectsRunner {
         case lockTimedOut
     }
 
-    /// Pass execution phases: card ends and reminder/row removals run across all keys BEFORE
-    /// record writes, reminder adds, redraws, and local card starts so a failing record write can
-    /// never starve an end or removal (L2 r2 G4).
+    /// Card ends and reminder and row removals run across all keys before record writes, adds,
+    /// redraws and starts, so a failing record write can never starve an end or removal.
     private enum PassWorkPhase {
         case endsAndRemovals
         case normalNonStart
         case cardStarts
     }
 
-    /// Lock-backed nonisolated mirror of known-hidden countdown keys so atomic `recordStore.update`
-    /// transforms can synchronously drop stale unredacted writes without disk I/O (L2 r2 F6 / #13).
-    /// Carries a monotonic generation bumped by explicit `handleHide` updates so an older snapshot
-    /// finishing afterwards never clears a newer Hide mark.
+    /// The known-hidden countdowns, readable synchronously inside a record write. The generation,
+    /// bumped by `handleHide`, keeps an older snapshot that finishes later from clearing a newer
+    /// Hide.
     private final class HiddenKeysBox: @unchecked Sendable {
         private let lock = NSLock()
         private var hiddenKeys: Set<String> = []
@@ -442,15 +418,12 @@ public actor CountdownEffectsRunner {
         var ctx: CountdownPhoneContext, accountIdentity: CountdownAccountIdentityState
         var keys: [String], inputsByKey: [String: CountdownKeyInput]
         var revCounter: Int, records: [String: CountdownRecordContent], liveCards: [CountdownCardSnapshot]
-        /// Per-key durable `stop_lc` observed when this snapshot began, so stop-intent closes and
-        /// reconciliation never touch a newer stop opened concurrently.
+        /// Each key's durable `stop_lc` when this snapshot began, so nothing touches a newer stop
+        /// opened since.
         var stopLcByKey: [String: Int64] = [:]
-        /// Earliest future G12 retention expiry boundary (ms) from durable action/cut tables (F1).
         var nextRetentionBoundaryMs: UInt64? = nil
-        /// Pending Can't reminder-removal evidence from undrained `.tap(.out)` entries (F14).
         var pendingCantRemovals: [CountdownPendingCantRemoval] = []
-        /// Keys that currently have durable local state rows (kept by G12 NSE file sweeps), or
-        /// `nil` when the store read failed so the sweep skips rather than deleting live files.
+        /// `nil` when the store read failed: the sweep of the extension's files then skips.
         var durableLocalRowKeys: Set<String>? = nil
         var allInputs: [CountdownKeyInput] { keys.compactMap { inputsByKey[$0] } }
         var totalLiveCards: Int { Set(liveCards.map(\.id)).count }
@@ -478,72 +451,59 @@ public actor CountdownEffectsRunner {
     private var lastDrawnByCardID: [String: LastDrawnKey] = [:]
     private var inFlightRedrawByCardID: [String: LastDrawnKey] = [:]
     private var attemptedCatchUpThisPass = false
-    /// The `nextLc` when each key's extension record without a fold was first seen in this run
-    /// (`CountdownKeyInput.recordSeenLc`; memory only: after a relaunch it is seen anew).
+    /// The `nextLc` when each key's extension record without a fold was first seen
+    /// (`CountdownKeyInput.recordSeenLc`; memory only).
     private var recordSeenLcByKey: [String: Int64] = [:]
-    /// R5: keys with an in-flight local Live Activity start, and FIFO taps queued behind it.
+    /// Keys with a local Live Activity start in flight, and the taps queued behind it.
     private var localStartInFlightKeys = Set<String>()
     private var waitingTaps: [String: [WaitingTap]] = [:]
     private var drainingWaitingTapKeys = Set<String>()
     private var inFlightCantStopTasks: [Int: Task<Void, Never>] = [:]
     private var nextWaitingTapID: Int = 1
-    /// Best-effort incoming message notification IDs keyed by journal `lc`, removed if that tap
-    /// drains as `.ignored` (not a reminder row, whose removal is durable via `row_answered_nothing`).
+    /// Incoming message notifications by journal `lc`, removed if that tap drains as `.ignored`.
+    /// Best effort.
     private var incomingNotificationIDByLc: [Int64: String] = [:]
-    /// Runner-tracked awaiting `notifications.add` calls and per-pass anti-spin guards.
+    /// `notifications.add` calls still awaited, and per-pass guards against spinning.
     private var inFlightAdds: [String: (total: Int, unredacted: Int)] = [:]
     private var removedPendingIDsThisPass = Set<String>(), removedDeliveredIDsThisPass = Set<String>()
     private var failedOpCountsThisPass: [FailedOpKey: Int] = [:]
     private var lockDeferredKeysThisPass = Set<String>()
-    /// Keys of `nseRecordKnownTag` whose verification record is known to be on disk, so the
-    /// backfill reads each record file once, not every pass. Cleared at Sign Out and when the
-    /// signed-in account changes.
+    /// Keys whose verification record is known to be on disk, so each file is read once, not every
+    /// pass. Cleared at Sign Out and account change.
     private var nseRecordKnownKeys = Set<String>()
     private var nseRecordKnownTag: String?
-    /// Bounded retry state for operations deferred by a transient lock timeout (F9).
     private var lockRetryTask: Task<Void, Never>?
     private var lockRetryAttempt: Int = 0
     private var deferredLockTimeoutThisPass = false
     private var signOutInterval: OSSignpostIntervalState?
-    /// Per-key FIFO async fence serializing durable local-state read-modify-writes (L2 r1 #6).
+    /// Per-key FIFO fence over durable local-state read-modify-writes.
     private var keyStateFenceHeld = Set<String>()
     private var keyStateFenceWaiters: [String: [CheckedContinuation<Void, Never>]] = [:]
-    /// Runner-wide FIFO async fence serializing `lc` allocation across all waiting taps so a later
-    /// tap never overtakes an earlier reservation in arrival order (`Properties.tapsTakenInOrder`, F4).
+    /// Runner-wide FIFO fence over `lc` allocation, so a later tap never overtakes an earlier one.
     private var lcAllocationFenceHeld = false
     private var lcAllocationFenceWaiters: [CheckedContinuation<Void, Never>] = []
-    /// Sign-out account tags whose durable open/close write failed and must be retried on the next
-    /// trigger without dropping recovery work (L2 r1 #5).
+    /// Sign-outs whose durable open or close failed: tried again on the next trigger.
     private var pendingSignOutRecoveryTags = Set<String>()
-    /// FIFO async barrier serializing sign-out / account-switch delivered-row cleanup against
-    /// every notification-center read/write in the runner so delivered-row removal finishes
-    /// (within its bounded wait) before any subsequent effect reads notification state.
+    /// FIFO barrier: an account's delivered rows are removed (within a bounded wait) before any
+    /// later effect reads or writes notifications.
     private var deliveredCleanupActive = false
     private var deliveredCleanupQueueWaiters: [CheckedContinuation<Void, Never>] = []
     private var deliveredCleanupDrainWaiters: [CheckedContinuation<Void, Never>] = []
     private var activeDeliveredCleanupGates: [UUID: CountdownBoundedVoidGate] = [:]
     #if DEBUG
-    /// Test-only gate pausing scheduled background passes so tests can observe lock-free triggers
-    /// (`hide.atOnce`, leave's `removeFirst`) before any pass runs (L2 r1 F5).
+    /// Test-only gate that pauses scheduled passes.
     private var passesHeld = false
-    /// Test-only timeout override for bounded delivered-notification cleanup on sign-out / switch.
     private var deliveredNotificationCleanupTimeoutSeconds: TimeInterval = CountdownChoices.deliveredNotificationCleanupTimeoutSeconds
-    /// Test-only callback invoked when a notification-state reader suspends behind an active
-    /// delivered-row cleanup barrier.
+    /// Test hook: a notification reader waits behind the cleanup barrier.
     private var onDeliveredCleanupWaiterHook: (@Sendable () -> Void)?
-    /// Test-only hook invoked during Can't inside `cantFirstRemoval` while its FIFO slot is
-    /// reserved and before it becomes ready (F4 arrival-order pin).
+    /// Test hook: inside `cantFirstRemoval`, while its FIFO slot is reserved.
     private var beforeCantFirstRemovalHook: (@Sendable (String) async -> Void)?
-    /// Test-only hook invoked during Can't after durable stop (`stop_lc`/`stop_mark`) write and
-    /// immediately before appending `.tap(.out)` to the journal (R1b crash-before-append pin).
+    /// Test hook: after Can't's durable stop, before its journal append.
     private var beforeCantJournalAppendHook: (@Sendable (String, Int64) async -> Void)?
-    /// Test-only hook invoked during Can't right after appending `.tap(.out)` to the journal and
-    /// immediately before persisting the reminder-removal result to `countdown_local` (F14 crash pin).
+    /// Test hook: after Can't's journal append, before its reminder result is saved.
     private var beforeCantReminderResultHook: (@Sendable (String, Int64) async -> Void)?
-    /// Test-only hook invoked in `runOnePass()` right after Step 2's `captureSnapshot()` completes
-    /// (stale-ownership removal pin).
+    /// Test hook: right after a pass's first `captureSnapshot()`.
     private var afterPassCaptureSnapshotHook: (@Sendable () async -> Void)?
-    /// Test-only override for `CountdownEffectLock` ordinary op acquisition deadline in ms (F9).
     private var ordinaryEffectLockDeadlineMsOverride: UInt64?
     #endif
     private(set) var passesRunCount = 0
@@ -585,12 +545,9 @@ public actor CountdownEffectsRunner {
     public var scheduledBoundaryServerMs: UInt64? { scheduledBoundary }
     public var isStartRefused: Bool { startRefused }
     #if DEBUG
-    /// Number of serial runner passes started by this runner instance.
     public var debugPassesRunCount: Int { passesRunCount }
     var pendingSignOutRecoveryCount: Int { pendingSignOutRecoveryTags.count }
 
-    /// Test-only gate: holds or resumes scheduled background passes without blocking lock-free
-    /// triggers (`handleHide`, `handleLeave`, `handleCant`; L2 r1 F5).
     func setPassesHeld(_ held: Bool) {
         passesHeld = held
         if !held, dirty, !isLoopRunning, !isStopped {
@@ -599,30 +556,22 @@ public actor CountdownEffectsRunner {
         }
     }
 
-    /// Test-only hook invoked during Can't inside `cantFirstRemoval` while its FIFO reservation is
-    /// held and before it becomes ready (F4 arrival-order pin).
     func setBeforeCantFirstRemovalHook(_ hook: (@Sendable (String) async -> Void)?) {
         beforeCantFirstRemovalHook = hook
     }
 
-    /// Test-only hook invoked during Can't after durable stop write and right before appending
-    /// `.tap(.out)` to the journal (R1b crash-before-append pin).
     func setBeforeCantJournalAppendHook(_ hook: (@Sendable (String, Int64) async -> Void)?) {
         beforeCantJournalAppendHook = hook
     }
 
-    /// Test-only hook invoked during Can't right after journal append and before persisting the
-    /// reminder-removal result to SQLite (F14 crash-between-append-and-result pin).
     func setBeforeCantReminderResultHook(_ hook: (@Sendable (String, Int64) async -> Void)?) {
         beforeCantReminderResultHook = hook
     }
 
-    /// Test-only hook invoked in `runOnePass()` right after Step 2's `captureSnapshot()` completes.
     func setAfterPassCaptureSnapshotHook(_ hook: (@Sendable () async -> Void)?) {
         afterPassCaptureSnapshotHook = hook
     }
 
-    /// Test-only override for `CountdownEffectLock` ordinary op deadline in milliseconds (F9).
     public func setOrdinaryEffectLockDeadlineMs(_ ms: UInt64?) {
         ordinaryEffectLockDeadlineMsOverride = ms
     }
@@ -639,9 +588,8 @@ public actor CountdownEffectsRunner {
         }
     }
 
-    /// Registers this runner to react to server-time samples from the runner's actor executor,
-    /// keeping `ServerTime`'s lock off the main thread, then handles any sample already taken
-    /// before registration (L2 r1 #15).
+    /// Registers from the runner's executor, so `ServerTime`'s lock is never taken on the main
+    /// thread, then handles a sample already taken.
     public func observeServerTime(_ serverTime: ServerTime = .shared) async {
         serverTime.onSample = { [weak self] in
             guard let self else { return }
@@ -685,8 +633,7 @@ public actor CountdownEffectsRunner {
         while !isStopped, !Task.isCancelled, let task = loopTask { await task.value }
     }
 
-    /// Awaits both the serial pass loop and any in-flight tap-triggered bounded queue catch-up
-    /// (plus the follow-up drain pass it schedules) until completely quiescent.
+    /// Waits for the pass loop and any queue catch-up, with the pass it schedules.
     public func waitUntilSettled() async {
         while !isStopped, !Task.isCancelled {
             if let task = loopTask {
@@ -705,10 +652,8 @@ public actor CountdownEffectsRunner {
         }
     }
 
-    /// Awaits the serial pass loop, any in-flight tap-triggered bounded queue catch-up (plus the
-    /// follow-up drain pass it schedules), and any Can't stop tasks, bounded by `seconds` (F3).
-    /// Returns `true` when quiescent before the deadline, or `false` if the deadline elapsed first
-    /// (leaving the runner's underlying tasks running without cancelling them).
+    /// As above, and Can't's stop tasks, for at most `seconds`. `false` when the time ran out; the
+    /// work goes on.
     @discardableResult
     public func waitUntilSettled(within seconds: TimeInterval) async -> Bool {
         let clampedSeconds = max(0, seconds)
@@ -748,8 +693,7 @@ public actor CountdownEffectsRunner {
 
     // MARK: Trigger Entry Points (plan §5.2 items 1–14)
 
-    /// Checks external countdown artifacts and durable on-disk intents without snapshotting SQLite
-    /// or opening an absent intake journal.
+    /// Reads no SQLite and opens no absent journal.
     private func hasExternalCountdownArtifacts() async -> Bool {
         if !pendingSignOutRecoveryTags.isEmpty { return true }
         let durableOnDisk = await facts.hasDurableCountdownWorkOnDisk()
@@ -785,12 +729,10 @@ public actor CountdownEffectsRunner {
         triggerPass("launch")
     }
 
-    /// The cards' look changed outside their records (the person picked another app icon, whose
-    /// colors the card wears): every card Plain started draws once more, with its own content and
-    /// stamp (an unchanged content at the same stamp redraws a local card, chat-timer-plan C14).
-    /// A card the server started is left alone: its stamps are the server's and ActivityKit does
-    /// not draw an update at the same stamp on it (docs/research/notes.md, "A countdown card while
-    /// Plain is closed"), so it takes the new colors at its next push. No push, no new state.
+    /// The cards' look changed outside their records (another app icon, whose colors the card
+    /// wears): every card Plain started draws once more, with its own content and stamp. A card the
+    /// server started is left alone: ActivityKit does not draw an update at the same stamp on it,
+    /// so it takes the new colors at its next push.
     public func redrawLiveCards() async {
         guard !isStopped else { return }
         let localCards = await activityKit.liveActivities().filter { !$0.isPushed }
@@ -810,8 +752,7 @@ public actor CountdownEffectsRunner {
         triggerPass("foreground")
     }
 
-    /// Passive readiness trigger when the account becomes ready: stays idle when no countdown
-    /// work or external artifacts exist.
+    /// The account became ready: stays idle when there is no countdown work.
     public func handleReady() async {
         let workLive = await facts.isCountdownWorkLive()
         if !workLive {
@@ -827,8 +768,8 @@ public actor CountdownEffectsRunner {
     }
     public func handleBoundary() async { triggerPass("boundary") }
 
-    /// Live Activity card button tap (§13.4, §13.7, F5): drops the tap unless `cardAccountTag`
-    /// (`attributes.a`) is non-empty, non-wildcard, and matches the currently signed-in account tag.
+    /// A Live Activity button's tap, dropped unless `cardAccountTag` (`attributes.a`) is the
+    /// signed-in account's.
     @discardableResult
     public func handleCardAnswer(_ answer: CountdownAnswer, for key: String, cardAccountTag: String?) async -> Bool {
         guard let cardAccountTag,
@@ -874,7 +815,7 @@ public actor CountdownEffectsRunner {
         }
         let momentServerMs = clock.sampledServerNowMs()
         let tappedWallMs = clock.wallNowMs()
-        // Reserve FIFO arrival position synchronously BEFORE the first await (F4, Reducer.swift:1101-1115).
+        // Reserve the arrival position before the first await.
         let wasDeferredAtArrival = localStartInFlightKeys.contains(key) || !(waitingTaps[key]?.isEmpty ?? true)
         let waitID = allocateWaitingTapID()
         waitingTaps[key, default: []].append(WaitingTap(
@@ -906,7 +847,7 @@ public actor CountdownEffectsRunner {
         }
         await facts.markCountdownWorkLive()
         resetPassGuards()
-        // Can't's lock-free first removal stays immediate (F4, §13.7.firstRemoval).
+        // Can't's first removal is immediate and lock-free.
         let first = await cantFirstRemoval(for: key, ownership: ownership, invokeDebugHook: true)
         updateWaitingTap(id: waitID, for: key) { tap in
             tap.fired = first.fired
@@ -968,7 +909,7 @@ public actor CountdownEffectsRunner {
         }
         let momentServerMs = clock.sampledServerNowMs()
         let tappedWallMs = clock.wallNowMs()
-        // Reserve FIFO arrival position synchronously BEFORE the first await (F4, Reducer.swift:1101-1115).
+        // Reserve the arrival position before the first await.
         let wasDeferredAtArrival = !(waitingTaps[key]?.isEmpty ?? true)
         let waitID = allocateWaitingTapID()
         waitingTaps[key, default: []].append(WaitingTap(
@@ -1029,10 +970,8 @@ public actor CountdownEffectsRunner {
         return true
     }
 
-    /// A plain emoji reaction (or removal) on a countdown (plan §5.2 item 6, F11).
-    /// When `payload` is provided, routes through the same ordered FIFO intake and post-tap read
-    /// gate as countdown answers, retaining the emoji/removal payload for ordered dispatch.
-    /// When `payload` is `nil`, refreshes local reminder/card effects behind any waiting taps.
+    /// A plain emoji reaction (or removal) on a countdown. With `payload` it goes through the same
+    /// ordered intake as an answer; without, it only refreshes effects behind any waiting taps.
     @discardableResult
     public func handlePlainReaction(
         key: String,
@@ -1040,7 +979,7 @@ public actor CountdownEffectsRunner {
     ) async -> Bool {
         let momentServerMs = clock.sampledServerNowMs()
         let tappedWallMs = clock.wallNowMs()
-        // Reserve FIFO arrival position synchronously BEFORE the first await (F4, F11).
+        // Reserve the arrival position before the first await.
         let wasDeferredAtArrival = !(waitingTaps[key]?.isEmpty ?? true)
         let waitID = allocateWaitingTapID()
         waitingTaps[key, default: []].append(WaitingTap(
@@ -1100,10 +1039,9 @@ public actor CountdownEffectsRunner {
         hiddenKeysBox.noteHideChange(isHiddenNow, for: key)
         var showing: [String] = []
         if isHiddenNow {
-            // Atomically redact every record that shows `key` (its own, and a replaced countdown's
-            // whose card waits to be moved to it) AND advance `revCounter` even when no record
-            // exists yet so any in-flight stale `.full` write built before Hide is rejected inside
-            // `recordStore.update(_:)` (L2 r2 F6 / #13).
+            // Redact every record that shows `key`, and advance `revCounter` even when there is
+            // none yet, so an unredacted write built before Hide is rejected inside
+            // `recordStore.update(_:)`.
             showing = await redactRecordsShowing([key], alwaysBumpRev: true)
         }
         await removeFirst(keys: [key], reach: .hide)
@@ -1112,10 +1050,8 @@ public actor CountdownEffectsRunner {
         schedulePass()
     }
 
-    /// Redacts, in one record-store step, every record that shows one of `keys`: the countdown's
-    /// own, and a replaced countdown's record that shows it while that card waits for its server's
-    /// move (owner, 2026-12-15). Words, names and face go; the next pass rewrites or deletes them
-    /// as the rules say. Returns the record keys that show one of `keys`.
+    /// Redacts, in one step, every record that shows one of `keys`: the countdown's own, and a
+    /// replaced countdown's while its card waits for its server's move. Returns those record keys.
     @discardableResult
     private func redactRecordsShowing(_ keys: Set<String>, alwaysBumpRev: Bool = false) async -> [String] {
         guard !keys.isEmpty else { return [] }
@@ -1134,8 +1070,8 @@ public actor CountdownEffectsRunner {
         return result ?? []
     }
 
-    /// Reconciles armed countdown records against what rang while Plain was away while the account
-    /// store is still open, BEFORE destructive sign-out steps remove it (L2 r1 #5).
+    /// Records what rang while Plain was away, while the account's store is still open: before Sign
+    /// Out removes it.
     public func reconcileArmedBeforeSignOut(accountTag: String) async {
         guard !isStopped, !accountTag.isEmpty else { return }
         let snap = await captureSnapshot()
@@ -1147,8 +1083,7 @@ public actor CountdownEffectsRunner {
         let targetTag = accountTag.isEmpty ? CountdownAccountEffectsStore.anyAccountSignOutTag : accountTag
         resetPassGuards()
         if signOutInterval == nil { signOutInterval = Signposts.signposter.beginInterval(Signposts.messagesCountdownSignOut) }
-        // Reconcile any still-readable armed records against what rang while Plain was away
-        // BEFORE deleting App Group records or removing notifications (L2 r1 #5).
+        // What rang while Plain was away, before records or notifications go.
         let preSnap = await captureSnapshot()
         if !isStopped, !CountdownAccountEffectsStore.isWildcardSignOutTag(targetTag),
            preSnap.ctx.signedInAccountTag == targetTag {
@@ -1162,7 +1097,7 @@ public actor CountdownEffectsRunner {
             try await facts.setSignOutOpen(for: targetTag, keepingAccountTag: keepTagForOpen)
             pendingSignOutRecoveryTags.remove(targetTag)
         } catch {
-            // Persistence failed: keep recovery work queued for retry rather than dropping it (L2 r1 #5).
+            // Not persisted: tried again later, never dropped.
             pendingSignOutRecoveryTags.insert(targetTag)
             if Self.isLockTimeoutError(error) {
                 deferredLockTimeoutThisPass = true
@@ -1174,21 +1109,18 @@ public actor CountdownEffectsRunner {
         let keepTag = CountdownAccountEffectsStore.isWildcardSignOutTag(targetTag)
             ? afterOpenFacts.signedInAccountTag
             : nil
-        // Best-effort fast record delete here; `closeSignOutIfClean` enforces verified deletion
-        // before completing sign-out and keeps the intent open on failure (L2 r2 F4b).
+        // Best effort: `closeSignOutIfClean` verifies the deletion and keeps the intent open on
+        // failure.
         try? await recordStore.removeRecordsForSignOut(signOutTag: targetTag, keepingAccountTag: keepTag)
         await deleteNSEFilesForSignOut(signOutTag: targetTag, keepingAccountTag: keepTag)
-        // Remove the old account's delivered countdown notifications (tagged with `accountTagKey`)
-        // off the main thread with a bounded wait, leaving non-countdown rows and other accounts'
-        // rows untouched (lead ruling: mismatched-tag rows at the source).
+        // Bounded, and off the main thread.
         await removeDeliveredCountdownNotificationsBounded(forAccountTag: targetTag)
         await removeFirst(keys: nil, reach: .owned)
         schedulePass()
     }
 
-    /// Removes delivered countdown notifications whose `userInfo[CountdownNotifications.accountTagKey]`
-    /// equals `accountTag` off the main thread with a bounded wait, leaving non-countdown rows and
-    /// other accounts' rows untouched (called when `applyAdoptedSession` replaces a session).
+    /// Removes that account's delivered countdown rows, with a bounded wait. Called when a session
+    /// replaces another.
     public func handleRemoveDeliveredCountdownNotifications(forAccountTag accountTag: String) async {
         await removeDeliveredCountdownNotificationsBounded(forAccountTag: accountTag)
     }
@@ -1293,14 +1225,9 @@ public actor CountdownEffectsRunner {
         triggerPass("timeChange")
     }
 
-    /// Runs one full reconcile pass from durable state over every key the phone holds any artifact
-    /// for (every live card, pending reminder, delivered reminder row, App Group record, local state
-    /// row) as well as every held fold, ending cards and cancelling/removing reminders and rows
-    /// that durable state no longer justifies (left chats `13.4#8left`, blocked senders `13.4#7`,
-    /// deleted conversations with no fold held `13.4#7`, hidden chats `hide.atOnce` / redaction,
-    /// and signed-out account artifacts `13.4#8a`). Returns `true` only once the reconcile pass
-    /// completes on this runner (`false` if stopped, cancelled, or while passes are held; L2 r2
-    /// part G follow-up 2).
+    /// Runs one full pass from durable state over every key the phone holds any artifact or fold
+    /// for. Returns `true` only once the pass completes on this runner (`false` if stopped,
+    /// cancelled, or while passes are held).
     @discardableResult
     public func handleFullReconcile() async -> Bool {
         guard !isStopped, !Task.isCancelled else { return false }
@@ -1309,22 +1236,18 @@ public actor CountdownEffectsRunner {
         let preSnap = await captureSnapshot()
         guard !isStopped, !Task.isCancelled else { return false }
 
-        // Apply the Hide rule at once across all currently hidden folds: redact any unredacted
-        // App Group records atomically and remove unredacted pending/delivered notifications via
-        // `.hide` reach before the serial pass runs (model §13.3, §13.4, §13.9, R17).
+        // Hide applies at once, before the serial pass.
         let hiddenKeys = preSnap.keys.filter { preSnap.inputsByKey[$0]?.fold?.isHidden == true }
         if !hiddenKeys.isEmpty {
             for key in hiddenKeys {
                 hiddenKeysBox.noteHideChange(true, for: key)
             }
-            // Every record that shows a hidden countdown, a waiting handoff record included.
             await redactRecordsShowing(Set(hiddenKeys), alwaysBumpRev: true)
             await removeFirst(keys: hiddenKeys, reach: .hide)
         }
 
-        // Remove any pending/delivered notifications immediately owed by stops (leave, block,
-        // deleted conversation, sign-out) without waiting for the lock, and mark all live cards
-        // for redraw so every surviving card matches current durable state.
+        // Removals owed by stops do not wait for the lock, and every surviving card is redrawn from
+        // durable state.
         await removeFirst(keys: nil, reach: .owned)
         guard !isStopped, !Task.isCancelled else { return false }
         for card in await activityKit.liveActivities() {
@@ -1349,16 +1272,15 @@ public actor CountdownEffectsRunner {
         case .started(let card):
             await facts.markCountdownWorkLive()
             resetPassGuards()
-            // Sighting is persisted and unconditional ends (8a/stop/8left) run inside the pass
-            // BEFORE any unmatched-push catch-up is requested (L2 r1 #7, #8).
+            // The pass persists the sighting and runs unconditional ends before it asks for any
+            // catch-up.
             emitEvent(Signposts.messagesCountdownActivityStart, card.isPushed ? "push" : "local")
         case .stateChanged:
             await facts.markCountdownWorkLive()
             resetPassGuards()
         case .contentUpdated(let card):
-            // Ignore echoes of Plain's own update (completed or currently in flight) matching
-            // `(recordRev, w)` before resetting pass guards so an echo arriving during
-            // `activityKit.update` never triggers a repeat redraw or clears failure caps (L2 r1 #12).
+            // Plain's own update echoed back, matched by `(recordRev, w)`: it must not trigger
+            // another redraw or clear the failure caps.
             let (_, records) = await recordStore.readAll()
             let currentRecordRev: Int? = records[card.key].flatMap {
                 CountdownActivityRecord.matchesAccountTag($0.accountTag, cardAccountTag: card.accountTag) ? $0.rev : nil
@@ -1432,8 +1354,8 @@ public actor CountdownEffectsRunner {
             attemptedCatchUpThisPass = false
         }
 
-        // Retry persisting any queued sign-out recovery intents that previously hit a write failure
-        // (L2 r1 #5); failures stay queued for the next trigger without spinning in this pass.
+        // Sign-out intents whose write failed are tried again; a failure waits for the next
+        // trigger.
         if !pendingSignOutRecoveryTags.isEmpty {
             let recoveryFacts = await facts.snapshot()
             for tag in pendingSignOutRecoveryTags.sorted() {
@@ -1451,19 +1373,17 @@ public actor CountdownEffectsRunner {
             }
         }
 
-        // Step 1: drain R5 waiting taps first (never overtaken by a queue step).
+        // Step 1: waiting taps first, never overtaken by a queue step.
         await drainReadyWaitingTaps(awaitCantStopEffects: true)
 
-        // Step 2: snapshot phone context, system lists, records, and durable facts.
-        // Sweep orphan journal buckets whenever the signed-in account changes (or on first pass),
-        // fenced by `(accountIdentity, sessionEpoch)` so stale snapshots or Keychain read failures
-        // never drop another account's bucket (F6).
+        // Step 2: snapshot. Other accounts' journal buckets are swept on the first pass and when
+        // the signed-in account changes, fenced by `(accountIdentity, sessionEpoch)`, so a stale
+        // snapshot or a Keychain failure never drops one.
         var snap = await captureSnapshot()
         if await sweepOrphansIfNeeded(for: snap.accountIdentity, sessionEpoch: snap.ctx.sessionEpoch) {
             snap = await captureSnapshot()
         }
-        // F1: G12 retention maintenance runs at launch, first clock sample, and expiry boundaries
-        // (gated on sampled server time, G2), anchoring provisional cuts and pruning expired rows.
+        // Retention runs at launch, at the first clock sample and at expiry boundaries.
         if let sampledNow = snap.ctx.serverNowMs, CountdownEffects.signedIn(snap.ctx) {
             let retention = await facts.runRetentionMaintenance(sampledNowMs: sampledNow)
             if retention.didMutate {
@@ -1483,11 +1403,9 @@ public actor CountdownEffectsRunner {
         let passInterval = Signposts.signposter.beginInterval(Signposts.messagesCountdownPass, "\(snap.keys.count, privacy: .public)")
         defer { Signposts.signposter.endInterval(Signposts.messagesCountdownPass, passInterval) }
 
-        // Step 3: reconcile every key against system lists and persist before any call (also
-        // persists unmatched pushed card first sightings BEFORE any catch-up is requested; L2 r1 #8).
+        // Step 3: reconcile every key against the system's lists and persist, before any call.
         snap = await reconcileAll(snap)
 
-        // Step 4: run scope .first across all keys, then close signOutOpen when clean.
         let maxSteps = max(config.minPassSteps, snap.keys.count * config.passStepsPerKey)
         var stepCount = 0
         while stepCount < maxSteps {
@@ -1499,8 +1417,7 @@ public actor CountdownEffectsRunner {
         if shouldAbortPass() { return }
         snap = await closeSignOutIfClean(snap)
 
-        // Step 5 (.leaveCut): repair leaves_seen > leaves_cut via CountdownOrder.leaveCutDecision
-        // (Reducer.swift:156, 1458-1464).
+        // Step 5: repair leaves not yet cut.
         if let signedInTag = snap.ctx.signedInAccountTag,
            !signedInTag.isEmpty,
            CountdownEffects.signedIn(snap.ctx),
@@ -1511,16 +1428,14 @@ public actor CountdownEffectsRunner {
             snap = await reconcileAll(afterLeaveCut)
         }
 
-        // Step 6 (.drain): drain ONLY the signed-in account's journal bucket in lc order
-        // (Reducer.swift:159-165). If the head tap waits for read_lc > head.lc, trigger a bounded
-        // read without blocking the pass and fall through to .promote and .pass.
+        // Step 6: drain only the signed-in account's journal, in `lc` order. A head tap that waits
+        // for a read triggers a bounded one without blocking the pass.
         var journalRemovalFailedThisPass = false
         if let signedInTag = snap.ctx.signedInAccountTag, !signedInTag.isEmpty {
             drainLoop: while stepCount < maxSteps {
                 if shouldAbortPass() { return }
                 guard let head = await facts.headJournalEntry(for: signedInTag) else { break drainLoop }
-                // Never drain or dispatch a later reservation past an earlier one that is still
-                // unpublished in FIFO arrival order (F4, Properties.tapsTakenInOrder).
+                // Never past an earlier reservation that is still unpublished.
                 if hasUnpublishedEarlierReservation(beforeLc: head.lc, for: snap.ctx) {
                     break drainLoop
                 }
@@ -1557,9 +1472,9 @@ public actor CountdownEffectsRunner {
                     let afterDrain = await captureSnapshot()
                     snap = await reconcileAll(afterDrain)
                     if !removed {
-                        // Separate progress from a failed journal removal (F17): stop draining this
-                        // pass and do not mark runnable journal work so a persistent I/O failure
-                        // cannot spin; the next trigger retries the idempotent drain + trim.
+                        // Stop draining, and do not mark work as runnable, so a lasting I/O failure
+                        // cannot spin; the drain and trim are idempotent and run again at the next
+                        // trigger.
                         journalRemovalFailedThisPass = true
                         break drainLoop
                     }
@@ -1575,8 +1490,7 @@ public actor CountdownEffectsRunner {
         }
         if shouldAbortPass() { return }
 
-        // Step 7 (.promote): promote unread actions whose countdown is now held in one transaction
-        // per key in ascending lc order (Reducer.swift:166, 1436-1457).
+        // Step 7: promote unread actions whose countdown is now held.
         if let signedInTag = snap.ctx.signedInAccountTag,
            !signedInTag.isEmpty,
            CountdownEffects.signedIn(snap.ctx),
@@ -1587,9 +1501,7 @@ public actor CountdownEffectsRunner {
             snap = await reconcileAll(afterPromote)
         }
 
-        // Step 8: multi-countdown budget/room + scope .pass until quiescent. Card ends and
-        // reminder/row removals run across all keys BEFORE record writes/adds/redraws/starts so a
-        // failing record write can never starve an end or removal (L2 r1 #7, L2 r2 G4).
+        // Step 8: the pass proper, until quiescent (`PassWorkPhase` gives the order).
         while stepCount < maxSteps {
             if shouldAbortPass() { return }
             let allInputs = snap.allInputs
@@ -1631,10 +1543,8 @@ public actor CountdownEffectsRunner {
             await backfillMissingVerificationRecords(in: &snap)
         }
 
-        // If the pass hit its per-pass step limit while non-failed, non-lock-deferred work (including
-        // drainable journal entries, F17) still remains runnable, schedule a continuation pass so
-        // remaining work finishes without an external trigger; ops that hit `maxOpFailuresPerPass`,
-        // deferred locks, or a failed journal removal wait for the next trigger (L2 r1 #16, G4, F17).
+        // The step limit was hit with runnable work left: schedule another pass. Failed ops,
+        // deferred locks and a failed journal removal wait for the next trigger.
         let stillHasRunnableWork: Bool
         if stepCount >= maxSteps, !Task.isCancelled, !isStopped {
             stillHasRunnableWork = await hasRunnableWork(
@@ -1647,9 +1557,8 @@ public actor CountdownEffectsRunner {
         if stillHasRunnableWork {
             dirty = true
         } else if !attemptedCatchUpThisPass, !Task.isCancelled, !isStopped {
-            // Unmatched pushed cards of the signed-in account (after sighting and after all
-            // unconditional 8a/stop/8left ends): request catch-up and mark satisfied only once
-            // a qualifying drain (started after sighting) actually completed (L2 r1 #7, #8).
+            // Unmatched pushed cards: satisfied only once a drain that started after the sighting
+            // completed.
             let outstandingCards = Self.outstandingUnmatchedCards(in: snap, satisfied: catchUpSatisfiedCardIDs)
             if !outstandingCards.isEmpty {
                 attemptedCatchUpThisPass = true
@@ -1659,9 +1568,8 @@ public actor CountdownEffectsRunner {
                     var shouldContinue = false
                     for item in outstandingCards {
                         let liveCard = postSnap.liveCards.first { $0.id == item.cardID }
-                        // An overlapping full drain that already reached head satisfies Row 8
-                        // (`fullReadLc >= seenLc`) even when `requestCatchUp()` returned `false`
-                        // because a drain was already in progress (`queueDrains > 0`).
+                        // An overlapping drain may have reached the head even when
+                        // `requestCatchUp()` returned `false`.
                         if postSnap.ctx.fullReadLc >= item.seenLc {
                             catchUpSatisfiedCardIDs.insert(item.cardID)
                             shouldContinue = true
@@ -1678,8 +1586,8 @@ public actor CountdownEffectsRunner {
             }
         }
 
-        // An extension record Plain has not read yet (`keepsUnreadRecord`): one catch-up read, so
-        // it is matched with its message or, once a full read passes it with none, deleted.
+        // An extension record Plain has not read yet: one catch-up read matches it with its message
+        // or lets it go.
         if !attemptedCatchUpThisPass, !Task.isCancelled, !isStopped,
            snap.allInputs.contains(where: { CountdownEffects.keepsUnreadRecord($0, snap.ctx) }) {
             attemptedCatchUpThisPass = true
@@ -1692,9 +1600,9 @@ public actor CountdownEffectsRunner {
             }
         }
 
-        // Step 6: reschedule single boundary task for the earliest future effect or retention boundary (F1).
+        // One task, for the earliest future boundary.
         let effectBoundary = CountdownEffects.nextBoundaryMs(snap.allInputs, snap.ctx, config)
-        // A kept unread extension record goes once it is over: a pass then (its end, server time).
+        // A kept unread extension record goes once it is over.
         let unreadOver = snap.allInputs.compactMap {
             CountdownEffects.keepsUnreadRecord($0, snap.ctx) ? $0.record?.effectiveOverServerMs : nil
         }.min()
@@ -1771,8 +1679,8 @@ public actor CountdownEffectsRunner {
             if !CountdownEffects.signedIn(snap.ctx) || snap.ctx.readLc > head.lc {
                 return true
             }
-            // Head tap waits on the post-tap read barrier: kick off bounded catch-up instead of
-            // scheduling an immediate continuation pass that would only see `.blockedWaitingForRead`.
+            // The head tap waits for a read: catch up instead of scheduling a pass that would only
+            // see `.blockedWaitingForRead`.
             startTapCatchUpIfNeeded(throughLc: head.lc)
             return false
         }
@@ -1830,10 +1738,8 @@ public actor CountdownEffectsRunner {
         }
     }
 
-    /// Selects the next runnable work for `key` in `phase`, skipping ops that already hit
-    /// `CountdownChoices.maxOpFailuresPerPass` in this pass without letting a failed reminder op
-    /// (`remAdd`) starve independent `cardStep` work or letting a failing record write starve card
-    /// ends and reminder removals (§13.6, L2 r2 G4).
+    /// Skips ops that already hit `CountdownChoices.maxOpFailuresPerPass` in this pass, without
+    /// letting a failed reminder op starve the card work.
     private func nextRunnableWork(
         for input: CountdownKeyInput, ctx: CountdownPhoneContext, totalLive: Int,
         scope: CountdownScope, phase: PassWorkPhase, inBudget: Bool
@@ -1894,7 +1800,7 @@ public actor CountdownEffectsRunner {
         sessionEpoch: Int,
         force: Bool = false
     ) async -> Bool {
-        // Keychain read failure / incomplete session MUST NEVER sweep orphan buckets (F6).
+        // An unreadable identity must never sweep buckets.
         guard identity != .unavailable else { return false }
         let targetTag: String? = switch identity {
         case .signedIn(let tag): tag
@@ -1908,8 +1814,7 @@ public actor CountdownEffectsRunner {
             expectedSessionEpoch: sessionEpoch
         )
         guard swept else {
-            // Stale snapshot (account/epoch moved on) or identity became unavailable: retry on a
-            // fresh pass without advancing sweep state.
+            // Stale snapshot, or the identity became unavailable: a fresh pass tries again.
             dirty = true
             return false
         }
@@ -1963,9 +1868,8 @@ public actor CountdownEffectsRunner {
             headStillBlocked = false
         }
         if headStillBlocked && generation == tapCatchUpResetGeneration {
-            // Bounded stop rule: catch-up finished without advancing `read_lc` past `targetLc`
-            // (offline / no-op read that never started), and no external trigger arrived meanwhile.
-            // Wait for the next external trigger (`resetPassGuards()`) instead of spinning.
+            // The catch-up did not advance `read_lc` past `targetLc` (offline): wait for the next
+            // external trigger instead of spinning.
             tapCatchUpExhaustedLc = targetLc
             return
         }
@@ -1989,7 +1893,6 @@ public actor CountdownEffectsRunner {
         } else {
             hiddenKeysBox.replaceIfUnchanged(from: factsSnap.foldsByKey, expectedGeneration: hiddenGenBefore)
         }
-        // A card photo a write could not remove is tried again at every pass.
         await recordStore.repairOwedPhotos()
         let notifSettings = await notifications.settings()
         let pendingList = await notifications.pendingRequests()
@@ -2070,7 +1973,7 @@ public actor CountdownEffectsRunner {
                 senderBlocked: factsSnap.blockedKeys.contains(key)
             )
             if let record = records[key], record.fromExtension, factsSnap.foldsByKey[key] == nil {
-                // Its stops by ID (no fold, maybe no countdown row): left, blocked, hidden.
+                // Its stops by ID: it has no fold, and maybe no countdown row.
                 if factsSnap.leftConversationIDs.contains(record.conversationID) { inputsByKey[key]?.conversationLeft = true }
                 if let sender = record.senderID, factsSnap.blockedAccountIDs.contains(where: { $0.lowercased() == sender.lowercased() }) {
                     inputsByKey[key]?.senderBlocked = true
@@ -2085,12 +1988,10 @@ public actor CountdownEffectsRunner {
             }
         }
         recordSeenLcByKey = recordSeenLcByKey.filter { keySet.contains($0.key) }
-        // A replaced countdown's card that changes in place to the countdown that replaced it
-        // (owner, 2026-12-15): marked on both inputs from this one snapshot, so the replaced one
-        // never ends it and the new one never starts a second card. Several replaces read in one
-        // snapshot (A by B by C) hand a card to the last, the one that runs; when more than one
-        // of them still has a card, the nearest to it wins (its channel is the one a server
-        // moves: a fallback ended the earlier ones' channels).
+        // A replaced countdown's card that changes in place to the one that replaced it: marked on
+        // both inputs from this one snapshot, so the first never ends it and the second never
+        // starts another. In a chain (A by B by C) the card goes to the last; when several still
+        // have one, the nearest wins, since its channel is the one a server moves.
         var offers: [(depth: Int, from: String, to: String)] = []
         var laterByKey: [String: [String]] = [:]
         for key in sortedKeys {
@@ -2114,12 +2015,10 @@ public actor CountdownEffectsRunner {
             if card.isPushed { inputsByKey[offer.from]?.recordFold = b.fold }
             inputsByKey[offer.to]?.inheritedCard = card
         }
-        // A card past zero whose sender's later countdown in the chat shows a card
-        // now ends at once instead of at settle (TestFlight b84): a card of its own that its rules
-        // keep (a pushed one the server moved there counts as its own), or a local card Plain is
-        // moving there. Never before: a later one with no card (not answered, refused, cancelled
-        // first) leaves this card as it was, and a pushed card that only waits for its server's
-        // move does not count, since the server may move another card or end that one.
+        // A card past zero ends at once when its sender's later countdown in the chat shows a card
+        // now: one its own rules keep, or a local card Plain is moving there. A pushed card that
+        // only waits for its server's move does not count: the server may move another card or end
+        // that one.
         for (key, later) in laterByKey where inputsByKey[key]?.handoffCardID == nil {
             let shown = later.contains { k in
                 guard let b = inputsByKey[k] else { return false }
@@ -2165,9 +2064,8 @@ public actor CountdownEffectsRunner {
     private func reconcileAll(_ initial: PassSnapshot) async -> PassSnapshot {
         var snap = initial
         let ownership = OpOwnership(snap.ctx)
-        // F14: replay any pending Can't reminder-removal evidence persisted atomically inside
-        // `.tap(.out)` journal entries BEFORE ordinary missing-request reconciliation runs, using
-        // `cantRemAppliedLc` as an idempotent completion marker.
+        // Replay Can't removals from the journal before a missing request is reconciled;
+        // `cantRemAppliedLc` marks those already applied.
         if !snap.pendingCantRemovals.isEmpty, ownership.hasAccount {
             let sortedPending = snap.pendingCantRemovals.sorted { $0.lc < $1.lc }
             for pending in sortedPending {
@@ -2215,8 +2113,7 @@ public actor CountdownEffectsRunner {
                 defer { releaseKeyStateFence(for: key) }
                 let latestFacts = await facts.snapshot()
                 if latestFacts.localByKey[key]?.stopLc != snap.stopLcByKey[key] {
-                    // A stop opened or lifted concurrently while this snapshot was in flight: do
-                    // not apply stale system lists over the newer stop state; let a fresh pass run.
+                    // A stop opened or lifted meanwhile: stale system lists must not overwrite it.
                     dirty = true
                 } else if ownership.matches(latestFacts) {
                     var currentInput = input
@@ -2284,11 +2181,9 @@ public actor CountdownEffectsRunner {
         return snap
     }
 
-    /// True when `reconcileAll` must not create a brand-new durable `CountdownLocalState` row for
-    /// `key`: no row exists yet and either nobody is signed in or this account holds no fold for
-    /// `key` and reconciliation recorded nothing beyond bumping `seenBoot` from 0 (e.g., another
-    /// account's leftover card, pending reminder, delivered row, or App Group record; G12,
-    /// L2 r1 F2, L2 r2 part G follow-up 5).
+    /// True when `reconcileAll` must not create a local state row for `key`: there is none, and
+    /// either nobody is signed in or this account holds no fold and nothing but `seenBoot` changed
+    /// (another account's leftovers).
     private static func shouldSkipCreatingLocalState(
         for key: String,
         latestFacts: CountdownFactsSnapshot,
@@ -2328,8 +2223,8 @@ public actor CountdownEffectsRunner {
         do {
             try await recordStore.removeRecordsForSignOut(signOutTag: signOutTag, keepingAccountTag: keepTag)
         } catch {
-            // Failed App Group record delete must NOT complete sign-out: keep the durable intent
-            // open and retry on the next pass/launch (L2 r2 F4b / #5).
+            // A failed record delete must not complete sign-out: the intent stays open for the next
+            // pass or launch.
             return initial
         }
         await deleteNSEFilesForSignOut(signOutTag: signOutTag, keepingAccountTag: keepTag)
@@ -2349,7 +2244,6 @@ public actor CountdownEffectsRunner {
             try await facts.completeSignOut(for: signOutTag, keepingAccountTag: keepTag)
             pendingSignOutRecoveryTags.remove(signOutTag)
         } catch {
-            // Keep recovery work queued if durable completion fails (L2 r1 #5).
             pendingSignOutRecoveryTags.insert(signOutTag)
             if Self.isLockTimeoutError(error) {
                 deferredLockTimeoutThisPass = true
@@ -2432,11 +2326,9 @@ public actor CountdownEffectsRunner {
         waitingTaps[key] = queue.isEmpty ? nil : queue
     }
 
-    /// Allocates journal `lc` values across ALL waiting taps in strict runner-wide FIFO arrival
-    /// order (stopping at the first unready entry) so a later tap can never receive a lower `lc`
-    /// than an earlier tap still suspended inside intake (`cantFirstRemoval`; F4, R5,
-    /// `Properties.tapsTakenInOrder`). Returns `false` when allocation deferred on a transient
-    /// journal lock timeout while ownership remained valid.
+    /// Allocates `lc` values across all waiting taps in runner-wide arrival order, stopping at the
+    /// first unready one, so a later tap never gets a lower `lc` than one still in intake. `false`
+    /// when a journal lock timeout deferred it while ownership stayed valid.
     @discardableResult
     private func allocateWaitingTapLcsInFIFOOrder() async -> Bool {
         await acquireLcAllocationFence()
@@ -2470,8 +2362,8 @@ public actor CountdownEffectsRunner {
                             tap.lcAllocationDone = true
                         }
                     } else {
-                        // Fail-closed: if ownership is still valid (e.g. journal.lock timed out),
-                        // keep the waiting tap queued for bounded retry instead of dropping it (F9).
+                        // Still this account (a lock timeout, say): the tap stays queued for retry
+                        // instead of being dropped.
                         let latestFacts = await facts.snapshot()
                         if ownership.matchesSignedIn(latestFacts) {
                             deferredLockTimeoutThisPass = true
@@ -2532,11 +2424,10 @@ public actor CountdownEffectsRunner {
                 do {
                     drainingWaitingTapKeys.insert(key)
                     defer { drainingWaitingTapKeys.remove(key) }
-                    // Peek head and remove ONLY AFTER journal publication finishes so concurrent
-                    // taps never jump ahead of an earlier unpublished entry (F4, L2 r1 #6).
-                    // Post-publication Can't stop effects (lock-free card ends, lock/deadline fast
-                    // path, record rewrite) run AFTER removing the waiting entry and releasing
-                    // `drainingWaitingTapKeys` so a stalled stop effect never blocks a newer Can't.
+                    // The head leaves the queue only after its journal publication, so no tap jumps
+                    // ahead of an unpublished one. Can't's stop effects run after that, and after
+                    // `drainingWaitingTapKeys` is released, so a stalled one never blocks a newer
+                    // Can't.
                     drainKeyLoop: while !isStopped, !localStartInFlightKeys.contains(key) {
                         if !lcAllocationDeferredThisDrain {
                             let allocated = await allocateWaitingTapLcsInFIFOOrder()
@@ -2654,9 +2545,8 @@ public actor CountdownEffectsRunner {
                 if needsPlainReactionRemoveFirst, !isStopped {
                     await removeFirst(keys: [key], reach: .pending)
                 }
-                // Run cosmetic fast redraw AFTER releasing `drainingWaitingTapKeys` and only when
-                // no newer tap has arrived on `key`, so a subsequent Can't never blocks behind an
-                // earlier answer's effect-lock redraw.
+                // Cosmetic, so only after `drainingWaitingTapKeys` is released and with no newer
+                // tap: a later Can't never waits behind it.
                 if let redrawOwnership = pendingFastRedrawOwnership, !isStopped, (waitingTaps[key]?.isEmpty ?? true) {
                     await syncRecordAndFastRedraw(for: key, ownership: redrawOwnership)
                 }
@@ -2688,10 +2578,9 @@ public actor CountdownEffectsRunner {
         }
     }
 
-    /// Post-publication Can't stop effects (§13.7, R5 design (b)): issues every lock-free 13.4#8a
-    /// card end concurrently, then closes stop intents under the lock/deadline and rewrites the
-    /// App Group record. Runs outside `drainingWaitingTapKeys` so a stalled end or fast path never
-    /// blocks a subsequent Can't.
+    /// Can't's stop effects: every lock-free card end at once, then the stop's intents under the
+    /// lock or its deadline, then the record. Runs outside `drainingWaitingTapKeys`, so a stalled
+    /// end never blocks a later Can't.
     private func finishCantStopEffects(_ work: CantPostPublishWork) async {
         guard !isStopped else { return }
         if !work.stopEndTargets.isEmpty {
@@ -2712,7 +2601,6 @@ public actor CountdownEffectsRunner {
         await rewriteRecordIfPresent(for: work.key, ownership: work.ownership)
     }
 
-    /// Can't first removal without the lock (`13.7.firstRemoval`, `record: false`; R1b/G8).
     private func cantFirstRemoval(
         for key: String,
         ownership: OpOwnership,
@@ -2738,11 +2626,10 @@ public actor CountdownEffectsRunner {
         return (fired, rang)
     }
 
-    /// Ordered Can't publication (§13.7, R1b, R5, F4): lock-free first removal -> durable stop
-    /// (`stop_lc` and `stop_mark` together, leaving `rem` unchanged so a crash before journal
-    /// append consumes an armed reminder on relaunch) -> append `.tap(.out)` to the journal ->
-    /// record reminder removal. Returns the post-publication stop work (lock-free 13.4#8a card
-    /// ends, lock/deadline fast path, record rewrite) to run after releasing the FIFO queue.
+    /// Can't, in order: the lock-free first removal; the durable stop (`stop_lc` and `stop_mark`,
+    /// leaving `rem`, so a crash before the append consumes an armed reminder on relaunch); the
+    /// `.tap(.out)` journal entry; the reminder's result. Returns the stop work to run once the
+    /// FIFO queue is released.
     private func publishCant(
         tapID: Int,
         key: String,
@@ -2778,16 +2665,15 @@ public actor CountdownEffectsRunner {
             $0.accountTag == nil || $0.accountTag == freshSnap.ctx.signedInAccountTag
         } ?? false
         let firedNow = priorFired || second.fired || CountdownEffects.firedEvidence(freshInput, freshSnap.ctx)
-        // `fromRow` / `rang` applies only to the countdown reminder's own row, never to the
-        // incoming countdown message notification (L2 r1 #11).
+        // Only the countdown reminder's own row counts as having rung, never the incoming message's
+        // notification.
         let rangNow = fromRow || priorRang || second.rang || ownDeliveredRow
 
         let tapLc = preallocatedLc
         guard !isStopped else { return .dropped }
 
-        // 1. Durably persist stop_lc and stop_mark together BEFORE journal append, leaving
-        //    `local.rem` untouched until the journal append succeeds so a crash before append
-        //    consumes an armed reminder via `reconciled` (R1b / G8).
+        // 1. The durable stop, before the journal append. `local.rem` stays as it is until the
+        //    append succeeds.
         var persistedLocal: CountdownLocalState?
         do {
             await acquireKeyStateFence(for: key)
@@ -2820,15 +2706,13 @@ public actor CountdownEffectsRunner {
         guard !isStopped else { return .dropped }
         #endif
 
-        // Re-verify ownership right before appending to the journal so a sign-out or account
-        // switch during durable stop persistence never recreates the signed-out account's bucket
-        // or appends under a stale session epoch (B1, B2, F7).
+        // Ownership again, right before the append: a sign-out or switch meanwhile must not
+        // recreate the old account's bucket.
         let preAppendFacts = await facts.snapshot()
         guard !isStopped, ownership.matchesSignedIn(preAppendFacts) else { return .dropped }
 
-        // 2. Append `.tap(.out)` to the journal at `tapLc` WITH the reminder-removal evidence
-        //    persisted atomically inside the same `journal.lock` publish (`Reducer.swift:1196-1200`,
-        //    F7, F14), then persist the idempotent completion marker + reminder result to SQLite.
+        // 2. The journal entry carries the removal evidence in the same publish; then the
+        //    completion marker and the result go to SQLite.
         let foldHeld = freshInput.fold?.held == true
         let removalEvidence = CountdownCantReminderRemoval(fired: firedNow, rang: rangNow)
         guard let appended = await facts.appendJournalTap(
@@ -2999,9 +2883,8 @@ public actor CountdownEffectsRunner {
     }
 
     private func closeStopIntentsUnderLock(key: String, stopLc: Int64, ownership: OpOwnership) async {
-        // Clear same-key pass-guard IDs from lock-free `cantFirstRemoval` so a racing add landing
-        // with the same identifier before lock acquisition is never masked during the locked §13.7
-        // second check; genuinely queued removals remain visible via `portInFlight`.
+        // Clear this key's guard ids from the lock-free removal, so an add that lands with the same
+        // id before the lock is taken is not masked.
         removedPendingIDsThisPass = removedPendingIDsThisPass.filter { CountdownEffects.parseReminderID($0)?.key != key }
         removedDeliveredIDsThisPass = removedDeliveredIDsThisPass.filter { CountdownEffects.parseReminderID($0)?.key != key }
         for _ in 0..<CountdownChoices.maxStopFastPathSteps {
@@ -3036,11 +2919,10 @@ public actor CountdownEffectsRunner {
         }
     }
 
-    /// Stop fast path at its lock deadline (§13.7): removes and ends without the lock (`13.7.stopDeadline`).
+    /// The stop at its lock deadline: removes and ends without the lock.
     private func stopWithoutLock(key: String, stopLc: Int64, ownership: OpOwnership) async {
-        // Clear same-key pass-guard IDs from earlier lock-free removals so a racing add with the
-        // same identifier is never masked on the §13.7 deadline path (`portInFlight` still guards
-        // queued removals).
+        // Clear this key's guard ids from earlier lock-free removals, so a racing add with the same
+        // id is not masked.
         removedPendingIDsThisPass = removedPendingIDsThisPass.filter { CountdownEffects.parseReminderID($0)?.key != key }
         removedDeliveredIDsThisPass = removedDeliveredIDsThisPass.filter { CountdownEffects.parseReminderID($0)?.key != key }
         stopLoop: for _ in 0..<CountdownChoices.maxStopFastPathSteps {
@@ -3133,10 +3015,9 @@ public actor CountdownEffectsRunner {
             defer { releaseKeyStateFence(for: atOnce.key) }
             let latestFacts = await facts.snapshot()
             guard ownership.matches(latestFacts), !deliveredCleanupActive else {
-                // Ownership/session epoch moved on or delivered-row cleanup started since `ctx`
-                // was captured: do not remove the notification without recording its removal
-                // result, or the next reconcile could misread the missing pending request as
-                // `.consumed`. Let a fresh pass re-evaluate once cleanup finishes.
+                // Ownership moved on, or a delivered-row cleanup started: do not remove a request
+                // without recording the result, or the next reconcile could read the missing
+                // request as `.consumed`.
                 dirty = true
                 return false
             }
@@ -3180,8 +3061,8 @@ public actor CountdownEffectsRunner {
         ownership: OpOwnership
     ) async -> RecordWriteOutcome {
         let latestFacts = await facts.snapshot()
-        // Words are checked against the countdown the record shows (`desired.key`): its own, or
-        // the replacing one while this key's pushed card waits to be moved.
+        // Words are checked against the countdown the record shows: its own, or the replacing one
+        // while this key's pushed card waits.
         let shownKey = desired.key
         guard ownership.matchesSignedIn(latestFacts),
               let ownFold = latestFacts.foldsByKey[key], ownFold.held,
@@ -3190,20 +3071,19 @@ public actor CountdownEffectsRunner {
         if latestFold.isHidden {
             hiddenKeysBox.markHidden(shownKey)
         }
-        // Drop immediately if the fold became hidden after an unredacted record was built (L2 r2 F6).
+        // Hidden after an unredacted record was built.
         if desired.words == .full && (builtHidden || latestFold.isHidden) {
             return .droppedHidden
         }
         let factsRef = self.facts
         let hiddenBox = self.hiddenKeysBox
-        // Atomic read-modify-write checking hidden state, prior redaction, and `revCounter` inside
-        // the transform so a stale fold write never overwrites Hide or leaks words (L2 r2 F6 / #13),
-        // surfacing disk errors so the pass counts failures and defers (L2 r2 G4).
+        // Hidden state, earlier redaction and `revCounter` are checked inside the transform, so a
+        // stale write never overwrites Hide. Disk errors surface, so the pass counts them.
         do {
-            // Show Previews read again right before the write and right after it (never with the
-            // record lock held: SharedFileLock allows no wait on the system inside a hold). A
-            // switch before the write lands nothing; one during it gets the next pass at once,
-            // which takes the words off (owner, 2026-12-15).
+            // Show Previews is read right before the write and right after it, never with the
+            // record lock held (`SharedFileLock` allows no wait on the system). A switch before the
+            // write lands nothing; one during it gets the next pass at once, which takes the words
+            // off.
             let allows: @Sendable (CountdownNotificationSettings) -> Bool = { now in
                 guard desired.words == .full else { return true }
                 guard now.showPreviewsAlways || now.showPreviewsWhenUnlocked else { return false }
@@ -3237,7 +3117,6 @@ public actor CountdownEffectsRunner {
                 records[key] = stamped
                 return .wrote
             }) else {
-                // The setting changed since this pass read it: the next pass decides again.
                 return .retryRevisionChanged
             }
             return written
@@ -3314,9 +3193,9 @@ public actor CountdownEffectsRunner {
             }
         case .writeRecord(let recordKey, let content):
             guard ownership.hasAccount, content.accountTag == ownership.accountTag else { return }
-            // A redaction with no held fold to compute from (Show Previews Never while an
-            // unmatched pushed card waits): the stored record loses its words and face in place.
-            // Only ever removes words, so no revision or hidden check can make it wrong.
+            // A redaction with no held fold to compute from: the stored record loses its words and
+            // face in place. It only removes words, so no revision or hidden check can make it
+            // wrong.
             if content.words == .redacted, snapshot.inputsByKey[recordKey]?.fold.map({ !$0.held }) ?? true {
                 do {
                     try await recordStore.update { revCounter, records in
@@ -3375,8 +3254,8 @@ public actor CountdownEffectsRunner {
                 }
                 if failedWrite { break }
             }
-            // Count failed record writes toward `CountdownChoices.maxOpFailuresPerPass` so a
-            // persistently failing record store defers to the next trigger instead of spinning (L2 r2 G4).
+            // Counted, so a record store that keeps failing defers to the next trigger instead of
+            // spinning.
             failedOpCountsThisPass[.writeRecord(recordKey), default: 0] += 1
         case .deleteRecord(let recordKey):
             let expectedRev = snapshot.revCounter
@@ -3415,12 +3294,10 @@ public actor CountdownEffectsRunner {
                     )
                 }
             } catch CountdownEffectLock.Failure.timedOut {
-                // Fail closed and defer for bounded automatic retry once the contending holder
-                // releases the lock (F9).
+                // Tried again once the other holder lets go.
                 lockDeferredKeysThisPass.insert(key)
                 deferredLockTimeoutThisPass = true
             } catch CountdownEffectLock.Failure.lockUnavailable {
-                // Ordinary ops defer when the lock file cannot be opened (retry next pass; L2 r1 #14).
                 lockDeferredKeysThisPass.insert(key)
             } catch {}
         }
@@ -3464,12 +3341,10 @@ public actor CountdownEffectsRunner {
         }
     }
 
-    /// Locked in-place move of a replaced countdown's local card to `key`, the sender's countdown
-    /// that replaced it (owner, 2026-12-15): one update of the SAME activity to the new end, zero
-    /// off and the pointer `k`, never an end and a start. It takes a fresh verification stamp
-    /// (verified as a start is). Then the card's tracking moves from `fromKey` to `key`. A card
-    /// that is gone is left to the ordinary rules (the next pass ends or starts as before). Pushed
-    /// cards are never moved here: their server moves them (`CountdownEffects.handoff`).
+    /// Moves a replaced countdown's local card to `key`, the one that replaced it: one update of
+    /// the same activity (new end, zero off, the pointer `k`), at a fresh verified stamp, never an
+    /// end and a start. The card's tracking then moves from `fromKey` to `key`. Pushed cards are
+    /// moved by their server (`CountdownEffects.handoff`).
     private func executeCardRetargetUnderLock(
         key: String, fromKey: String, cardID: String, rule: String, ownership: OpOwnership
     ) async {
@@ -3515,8 +3390,8 @@ public actor CountdownEffectsRunner {
         guard ownership.matchesSignedIn(postSnap.ctx) else { return }
         let bootSession = postSnap.ctx.bootSession
         let seenLc = postSnap.ctx.nextLc
-        // The replaced countdown lets the card go as its own (never "gone"), then the new one
-        // takes it as seen, and a local card as verified.
+        // The replaced countdown lets the card go as its own (never "gone"), then the new one takes
+        // it as seen and verified.
         await mutateLocalState(for: fromKey, ownership: ownership, onlyIfChanged: true) { current in
             Self.clearCardTracking(cardID, in: &current, clearStopEnd: false)
             current.verifiedCardIDs.removeAll { $0 == cardID }
@@ -3530,9 +3405,8 @@ public actor CountdownEffectsRunner {
         }
     }
 
-    /// Locked Live Activity redraw (§13.4 "The redraw rule", L2 r1 #12): every update sends
-    /// content and timestamp of the SAME stamp, retries when the read-back `w` advances, and
-    /// records the last successfully drawn `(recordRev, stamp)` to ignore self-echoes.
+    /// Sends content and timestamp of the same stamp, retries when the read-back `w` advances, and
+    /// records the last drawn `(recordRev, stamp)` to ignore self-echoes.
     private func executeCardRedrawUnderLock(
         key: String, cardID: String, rule: String, fallbackStaleWallMs: UInt64, ownership: OpOwnership
     ) async {
@@ -3549,7 +3423,6 @@ public actor CountdownEffectsRunner {
                 freshContent.endServerMs = fold.endServerMs
                 if let now = freshSnap.ctx.serverNowMs { freshContent.zero = now >= fold.endServerMs }
             }
-            // Content and timestamp always carry the exact same stamp (§13.4 Stamps).
             let sentStamp = freshContent.stamp
             let freshStale = CountdownEffects.staleWallMs(freshSnap.ctx, endServerMs: freshContent.endServerMs)
                 ?? card.staleWallMs ?? fallbackStaleWallMs
@@ -3576,7 +3449,6 @@ public actor CountdownEffectsRunner {
                 failedOpCountsThisPass.removeValue(forKey: .cardRedraw(cardID))
                 return
             }
-            // If read-back `w` advanced while our update was in flight, retry at the new `w`.
             if readback.content.stamp != sentStamp {
                 inFlightRedrawByCardID.removeValue(forKey: cardID)
                 continue
@@ -3600,9 +3472,8 @@ public actor CountdownEffectsRunner {
             if drawnConverged && contentConverged && staleConverged {
                 failedOpCountsThisPass.removeValue(forKey: .cardRedraw(cardID))
             } else {
-                // Non-converging update (e.g. ActivityKit dropped/clamped the update or could not
-                // read the App Group record): count toward `maxOpFailuresPerPass` so the pass
-                // settles cleanly instead of spinning forever, and retries on the next trigger.
+                // Not converging (ActivityKit dropped the update, or the record could not be read):
+                // counted, so the pass settles instead of spinning.
                 failedOpCountsThisPass[.cardRedraw(cardID), default: 0] += 1
             }
             return
@@ -3611,9 +3482,8 @@ public actor CountdownEffectsRunner {
         failedOpCountsThisPass[.cardRedraw(cardID), default: 0] += 1
     }
 
-    /// Locked reminder add (G13, B2): fresh snapshot & ownership check -> re-derive payload ->
-    /// intent write -> outside call -> post-await ownership re-check & undo if switched ->
-    /// read-back & persist -> post-add second check (§13.3).
+    /// Reminder add: fresh snapshot and ownership check, payload, durable intent, the call,
+    /// ownership again (undo if switched), read-back, second check.
     private func executeRemAddUnderLock(
         _ initialPayload: CountdownReminderPayload, rule: String, key: String, ownership: OpOwnership, isReplace: Bool
     ) async {
@@ -3691,9 +3561,8 @@ public actor CountdownEffectsRunner {
                 return
             }
         }
-        // Check the NSE removal mark under the key's effect lock immediately before
-        // `notifications.add` (the extension writes the mark before acquiring the lock, §13.3).
-        // When set, record the reminder as consumed without calling `notifications.add`.
+        // The extension writes its removal mark before it takes the lock, so the mark is read under
+        // the lock, right before `notifications.add`.
         if let nseFiles {
             let markTag = payload.accountTag
             let markedBeforeAdd = await CountdownNSEFiles.offMain {
@@ -3709,8 +3578,7 @@ public actor CountdownEffectsRunner {
                 return
             }
         }
-        // Re-check ownership right after the intent write and immediately before `notifications.add`,
-        // in the same actor turn as the call (zero `await` between check and call; L2 r2 F2 / B2).
+        // Ownership in the same actor turn as the call: no `await` between check and call.
         let preAddFacts = await facts.snapshot()
         guard !isStopped, ownership.matchesSignedIn(preAddFacts) else { return }
         if preAddFacts.localByKey[key]?.nseMark == true {
@@ -3732,8 +3600,8 @@ public actor CountdownEffectsRunner {
         let postSnap = await captureSnapshot()
         guard !isStopped else { return }
         guard ownership.matchesSignedIn(postSnap.ctx) else {
-            // Ownership changed while `notifications.add` was in flight: undo any landed request at
-            // once without mutating the new account's local state (B2).
+            // Ownership changed during `notifications.add`: undo a landed request without touching
+            // the new account's local state.
             let landedForOldOwner = !failed || (postSnap.inputsByKey[key]?.pendingRequest?.id == payload.id)
             if landedForOldOwner {
                 markAndRemoveNotifications(pendingID: payload.id, deliveredID: nil)
@@ -3763,7 +3631,6 @@ public actor CountdownEffectsRunner {
         } else {
             emit(Signposts.messagesCountdownReminder, rule: rule)
         }
-        // Post-add second check (§13.3).
         if case .now(let atOnce)? = CountdownEffects.effectWork(postInput, postSnap.ctx, totalLiveCards: 0, config, scope: .atOnce, reach: .pending) {
             emit(Signposts.messagesCountdownAtOnce, rule: atOnce.why.afterAddRule)
             await removeAtOnce(atOnce, input: postInput, ctx: postSnap.ctx, record: true, emitSignpost: false)
@@ -3807,8 +3674,8 @@ public actor CountdownEffectsRunner {
             $0.key == key && !removedDeliveredIDsThisPass.contains($0.id)
                 && ($0.accountTag == nil || $0.accountTag == ownership.accountTag)
         }
-        // Merge ONLY the removal result fields into CURRENT durable local state under the fence
-        // and close `stopRemoveOpen` ONLY when this op's durable `stop_lc` still matches.
+        // Merge only the removal's result into the current durable state, and close
+        // `stopRemoveOpen` only when this op's `stop_lc` still matches.
         let postState: (rem: CountdownRemState, stopMark: Bool)? = await mutateLocalState(
             for: key, ownership: ownership
         ) { current in
@@ -3832,9 +3699,8 @@ public actor CountdownEffectsRunner {
         if stop {
             guard let stopLc, freshSnap.input(for: key).local.stopLc == stopLc else { return }
         }
-        // A card planned to end for this countdown that a move has since made another one's (a
-        // replace or a new countdown after zero took it in place) is not ended: the next pass
-        // decides for it under its new countdown. Account-wide ends and stops go on regardless.
+        // A card planned to end here that a move has since given to another countdown is not ended:
+        // the next pass decides. Account-wide ends and stops go on.
         let accountWide: Set<String> = [
             CountdownEffectsRule.cardWrongAccountOrStop, CountdownEffectsRule.cardConversationLeft, CountdownEffectsRule.signOutEnd,
         ]
@@ -3926,12 +3792,10 @@ public actor CountdownEffectsRunner {
             }
         }
         guard intentSaved else { return }
-        // Re-check ownership right after the intent write and immediately before `activityKit.start`,
-        // in the same actor turn as the call (zero `await` between check and call; L2 r2 F2 / B2).
+        // Ownership in the same actor turn as the call: no `await` between check and call.
         let preStartFacts = await facts.snapshot()
         guard !isStopped, ownership.matchesSignedIn(preStartFacts) else { return }
-        // The effect lock was dropped mid-op (background time out): no card now; the saved start
-        // intent leaves it owed for the next pass.
+        // The file lock was dropped mid-op: no card now; the saved start intent leaves it owed.
         guard CountdownEffectLock.holdIntact else { return }
 
         guard let started = try? await activityKit.start(req) else {
@@ -3950,8 +3814,8 @@ public actor CountdownEffectsRunner {
         let afterStartSnap = await captureSnapshot()
         guard !isStopped else { return }
         guard ownership.matchesSignedIn(afterStartSnap.ctx) else {
-            // Ownership changed while `activityKit.start` was in flight: end the landed card at
-            // once without mutating the new account's local state (Model/Effects.swift:195-196, row 8a).
+            // Ownership changed during `activityKit.start`: end the landed card without touching
+            // the new account's local state.
             emit(Signposts.messagesCountdownActivityEnd, rule: CountdownEffectsRule.cardWrongAccountOrStop)
             try? await activityKit.end(cardID: started.id, timestampSeconds: CountdownEffects.endStampSeconds(for: started, config))
             return
@@ -3967,8 +3831,8 @@ public actor CountdownEffectsRunner {
 
         let postSnap = await captureSnapshot()
         guard ownership.matchesSignedIn(postSnap.ctx) else {
-            // Ownership changed while verification update was in flight: end the landed card at
-            // once without mutating the new account's local state (Model/Effects.swift:195-196, row 8a).
+            // Ownership changed during the verification update: end the landed card without
+            // touching the new account's local state.
             emit(Signposts.messagesCountdownActivityEnd, rule: CountdownEffectsRule.cardWrongAccountOrStop)
             try? await activityKit.end(cardID: started.id, timestampSeconds: CountdownEffects.endStampSeconds(for: readback ?? started, config))
             return
@@ -3996,7 +3860,6 @@ public actor CountdownEffectsRunner {
         var postInput = postSnap.inputsByKey[key] ?? CountdownKeyInput(key: key)
         postInput.local = mergedLocal
 
-        // Post-start check under the SAME lock (R5 / §13.3).
         let d = CountdownEffects.desired(postInput, postSnap.ctx, totalLiveCards: postSnap.totalLiveCards, config)
         guard d.ends.contains(where: { $0.id == started.id && $0.rule == CountdownEffectsRule.cardWrongAccountOrStop }) else { return }
         await mutateLocalState(for: key, ownership: ownership, onlyIfChanged: true) { current in
@@ -4037,8 +3900,8 @@ public actor CountdownEffectsRunner {
             guard nextFire < (grace.overflow ? UInt64.max : grace.partialValue) else { return nil }
             intervalMs = nextStepMs; fireServerMs = nextFire
         }
-        // The context of this very submission: under Show Previews Never the neutral words only
-        // (the same rule as `makeReminderPayload`, so the pass sees no difference to replace).
+        // The context of this very submission, by the same rule as `makeReminderPayload`, so the
+        // pass sees no difference to replace.
         let neutral = CountdownEffects.previewsNever(ctx)
         let redacted = initial.redacted || CountdownEffects.reminderRedacted(fold, ctx)
         return CountdownReminderPayload(
@@ -4065,10 +3928,9 @@ public actor CountdownEffectsRunner {
     private func triggerPass(_ label: String) { emitEvent(Signposts.messagesCountdownPass, label); resetPassGuards(); schedulePass() }
     private func removeOwnedAndSchedule(keys: [String]?) async {
         resetPassGuards()
-        // A blocked sender's, a left or deleted chat's words leave every card at once, a waiting
-        // handoff record included (the pass then ends the cards and deletes the records).
-        // Callers often name no keys (the whole chat or sender): the facts say which countdowns
-        // are now in a deleted or left chat or from a blocked sender.
+        // A blocked sender's, or a left or deleted chat's, words leave every card at once, a
+        // waiting handoff record included. Callers often name no keys: the facts then say which
+        // countdowns are affected.
         if let keys {
             await redactRecordsShowing(Set(keys))
         } else {
@@ -4158,9 +4020,9 @@ public actor CountdownEffectsRunner {
         }
     }
 
-    /// Re-reads the CURRENT durable local state under the per-key state fence, verifies ownership
-    /// and optional durable `requiredStopLc`, applies a field-level mutation, and persists only if
-    /// changed (never writes back an old whole-state snapshot; L2 r1 #6).
+    /// Re-reads the current durable state under the per-key fence, checks ownership and
+    /// `requiredStopLc`, applies one mutation, and saves only if changed: never writes back an old
+    /// whole-state snapshot.
     @discardableResult
     private func mutateLocalState<T>(
         for key: String,
@@ -4176,7 +4038,7 @@ public actor CountdownEffectsRunner {
         let latestFacts = await facts.snapshot()
         if let ownership, !ownership.matches(latestFacts) { return nil }
         // A failed store read shows no local rows: saving `before` would overwrite the key's real
-        // state with a default one. Callers that opt in save nothing; the next pass reads again.
+        // state with a default one.
         if requireGoodRead, latestFacts.storeReadFailed { return nil }
         let before = latestFacts.localByKey[key] ?? CountdownLocalState()
         if let requiredStopLc, before.stopLc != requiredStopLc {
@@ -4328,10 +4190,10 @@ public actor CountdownEffectsRunner {
         await CountdownNSEFiles.offMain {
             nseFiles.sweep(accountTag: accountTag, keeping: keeping)
         }
-        // Files of another account tag are left by a Sign Out that raced the extension. Delete them
-        // only while the latest facts still show this account signed in with a good read, and only
-        // when older than `nseForeignFileMinAgeMs`, so an account that signed in during this pass
-        // never loses a fresh record or mark.
+        // Another account's files, left by a Sign Out that raced the extension: deleted only while
+        // this account is still signed in with a good read, and only when older than
+        // `nseForeignFileMinAgeMs`, so an account that signed in during this pass never loses a
+        // fresh record or mark.
         let latest = await facts.snapshot()
         guard !isStopped, !latest.storeReadFailed, latest.signedInAccountTag == accountTag else { return }
         await CountdownNSEFiles.offMain {

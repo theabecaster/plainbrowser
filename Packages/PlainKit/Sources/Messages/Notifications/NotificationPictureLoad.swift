@@ -3,10 +3,12 @@ import ImageIO
 import MessagesCore
 import UniformTypeIdentifiers
 
-/// Fetches and opens a notification's photo in the extension, within its 24 MB and its 30 seconds: the sealed object streams to a file with its
-/// sealed size as the limit, is checked whole (length, SHA-256), opened chunk by chunk to a file, and downscaled by ImageIO without decoding the
-/// whole picture. Anything that fails or takes longer than `NotificationChoices.pictureTimeout` leaves the row as text. The sealed and opened
-/// files go at once; iOS moves the picture into its own store.
+/// Fetches and opens a notification's photo in the extension, within its 24 MB and its 30 seconds:
+/// the sealed object streams to a file with its sealed size as the limit, is checked whole (length,
+/// SHA-256), opened chunk by chunk to a file, and downscaled by ImageIO without decoding the whole
+/// picture. Anything that fails or takes longer than `NotificationChoices.pictureTimeout` leaves
+/// the row as text. The sealed and opened files go at once; iOS moves the picture into its own
+/// store.
 public enum NotificationPictureLoad {
     /// The downscaled picture's file, or nil.
     public typealias Load = @Sendable (NotificationPicture) async -> URL?
@@ -27,7 +29,8 @@ public enum NotificationPictureLoad {
         }
     }
 
-    /// Removes only files older than the extension's whole run (30 s, with margin): another push may still be worked on in the same process.
+    /// Removes only files older than the extension's whole run (30 s, with margin): another push
+    /// may still be worked on in the same process.
     static func sweep(_ folder: URL, olderThan age: TimeInterval = 120, now: Date = Date()) {
         sweep(folder, olderThan: age, now: now, modificationDate: { url in
             try? FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date
@@ -54,7 +57,8 @@ public enum NotificationPictureLoad {
         timeout: TimeInterval = NotificationChoices.pictureTimeout,
         sleep: @escaping @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
     ) async -> URL? {
-        // Never waits for the loser: a download that ignores its cancel still lets the row go out on time.
+        // Never waits for the loser: a download that ignores its cancel still lets the row go out
+        // on time.
         let once = Once()
         return await withCheckedContinuation { (done: CheckedContinuation<URL?, Never>) in
             let work = Task {
@@ -121,9 +125,11 @@ public enum NotificationPictureLoad {
         return downscaled(opened, to: stem.appendingPathExtension("jpg"))
     }
 
-    /// A JPEG of at most `NotificationChoices.picturePixels` on its long side, by ImageIO's thumbnail path: never the whole picture in memory.
+    /// A JPEG of at most `NotificationChoices.picturePixels` on its long side, by ImageIO's
+    /// thumbnail path: never the whole picture in memory.
     static func downscaled(_ source: URL, to destination: URL) -> URL? {
-        // Checked from the header, before any decoding: a modified client could seal a tiny file that decodes huge.
+        // Checked from the header, before any decoding: a modified client could seal a tiny file
+        // that decodes huge.
         guard let image = CGImageSourceCreateWithURL(source as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
               CGImageSourceGetCount(image) > 0, let type = CGImageSourceGetType(image) as String?,
               [UTType.jpeg, .png, .heic].contains(where: { $0.identifier == type }),

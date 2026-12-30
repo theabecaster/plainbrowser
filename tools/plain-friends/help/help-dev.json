@@ -16761,6 +16761,23 @@
      "text": "One message Plain cannot read or store no longer stops the ones after it."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "edit-unsend",
+     "text": "A message you unsend while it is still sending no longer goes out when the server asks Plain to send it again."
+    },
+    {
+     "kind": "Fixed",
+     "article": "chat-list",
+     "text": "A message sent just before you delete its chat on another device no longer stays on this one."
+    }
+   ]
   }
  ]
 }

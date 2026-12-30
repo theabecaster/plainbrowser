@@ -610,6 +610,40 @@ extension MessagesEngine {
         await stop(t.ana, t.ben)
     }
 
+    /// Ben has the photo, its answer was lost, and Ana unsent it before the cut-over: held here, it
+    /// is not dropped, or Ben would keep it.
+    @Test func anUnsentPhotoWithNoAnswerIsStillUnsentPastTheCutOver() async throws {
+        let t = try await asked(proofsFrom: .max)
+        let id = try #require(ID16(uuidString: t.conversation)), benID = try #require(ID16(uuidString: t.benID))
+        let store = try #require(await t.ana.engine.store)
+        let now = await t.ana.engine.nowMs
+        await server.pretendAccepted(id, member: benID)
+        try await store.write { db in
+            try MessagesEngine.applyAccept(conversationRow: try #require(try db.conversationRowID(id)), by: benID, nowMs: now, in: db)
+        }
+        await server.setHoldSelfCopies(of: "ana", true)
+        await server.loseAnswer("POST /v1/bundles", times: .max)
+        let picks = MediaTests.Picks()
+        let photo = await media.send([OutgoingAttachment(kind: .photo, file: picks.photo())], from: t.ana, in: t.conversation)
+        try await eventually("Ben has the photo", seconds: 30) {
+            await t.ben.engine.messages(conversationID: t.conversation, limit: 10).items.contains { $0.id == photo }
+        }
+        try await t.ana.engine.unsend(messageID: photo, conversationID: t.conversation)
+        await t.ana.engine.setActive(false)
+        try await eventually("offline") { await t.ana.probe.connection != .connected }
+        await t.ana.engine.setAcceptProofFrom(0)
+        await server.loseAnswer("POST /v1/bundles", times: 0)
+        let attempts: @Sendable () async -> Int64? = {
+            (try? await store.read { db in try db.int("SELECT attempts FROM outbox WHERE kind = 0 AND state = 2") }) ?? nil
+        }
+        let before = try #require(await attempts())
+        try await connect(t.ana)
+        try await eventually("held") { (await attempts() ?? 0) > before }
+        _ = await t.ben.send("hi", in: t.conversation)
+        try await eventually("unsent on Ben's", seconds: 30) { await t.ben.texts(in: t.conversation).contains("<unsent>") }
+        await stop(t.ana, t.ben)
+    }
+
     // MARK: Accepted before, in a group
 
     /// Ana opens a DM later, and the server shows Ben no request for it.

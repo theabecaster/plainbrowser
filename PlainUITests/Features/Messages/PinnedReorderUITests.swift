@@ -1,22 +1,18 @@
 #if DEBUG
 import XCTest
 
-/// Pinned chats move by a hold and a drag (owner, 2026-12-18): the held tile lifts, the others
-/// make room, the drop keeps the new place, and the place outlives a relaunch. On made-up data
-/// (`-PlainMessagesDesign standard`) in a store that survives relaunches (`-PlainTestStore`;
-/// `-PlainMessagesKeepPinOrder` keeps the made-up pins there, as the account keeps real ones:
-/// the engine's side is `PinOrderTests`). Debug builds.
-///
-/// With `PLAIN_CAPTURE=1`, `testCapturePinnedReorder` takes the matrix's shots before and after
-/// the drop; `scripts/matrix.sh --record` records the lift, the drag and the drop between them.
+/// On made-up data (`-PlainMessagesDesign standard`) in a store that survives relaunches
+/// (`-PlainTestStore`; `-PlainMessagesKeepPinOrder` keeps the made-up pins there, as the account
+/// keeps real ones: the engine's side is `PinOrderTests`). Debug builds.
+/// With `PLAIN_CAPTURE=1`, `testCapturePinnedReorder` takes the matrix's shots before and after the
+/// drop; `scripts/matrix.sh --record` records the lift, the drag and the drop between them.
 @MainActor
 final class PinnedReorderUITests: XCTestCase {
     override func setUp() async throws {
         continueAfterFailure = false
     }
 
-    /// The first pinned chat dragged onto the last place: it lands last, the others move up one,
-    /// and after a relaunch the order is the same.
+    /// The first one dragged onto the last place: the others move up one.
     func testADraggedPinnedChatKeepsItsPlaceAfterARelaunch() throws {
         var app = launch(reset: true)
         let before = try pinnedOrder(app)
@@ -31,10 +27,9 @@ final class PinnedReorderUITests: XCTestCase {
         XCTAssertTrue(waitForOrder(expected, in: app), "the same order after a relaunch: \(expected), shown \((try? pinnedOrder(app)) ?? [])")
     }
 
-    /// A hold without moving still opens the tile's menu (Pin's place: Unpin), as before. Menu
-    /// only, so `-PlainUITestNoMenuDrag` (docs/decisions.md, "UI test idle stalls"): with the drag
-    /// on, UIKit keeps the lift paused under the menu and XCUITest waits 60 s for idle per step.
-    /// The drag tests show the menu giving way to the lift.
+    /// Menu only, so `-PlainUITestNoMenuDrag` (docs/decisions.md, "UI test idle stalls"): with the
+    /// drag on, UIKit keeps the lift paused under the menu and XCUITest waits 60 s for idle per
+    /// step. The drag tests show the menu giving way to the lift.
     func testAHoldWithoutMovingOpensTheMenu() throws {
         let app = launch(reset: true, ["-PlainUITestNoMenuDrag"])
         let first = try XCTUnwrap(try pinnedOrder(app).first)
@@ -44,7 +39,7 @@ final class PinnedReorderUITests: XCTestCase {
         XCTAssertEqual(try pinnedOrder(app).first, first, "nothing moved")
     }
 
-    /// The matrix's shots: the pinned grid before the drag and after the drop.
+    /// For the matrix: before the drag and after the drop.
     func testCapturePinnedReorder() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let app = launch(reset: true)
@@ -74,7 +69,7 @@ final class PinnedReorderUITests: XCTestCase {
         return app
     }
 
-    /// The pinned tiles' names (the first part of each label), in reading order.
+    /// The first part of each label, in reading order.
     private func pinnedOrder(_ app: XCUIApplication) throws -> [String] {
         let tiles = app.descendants(matching: .any).matching(identifier: "messages.pinned").allElementsBoundByIndex
             .filter { $0.exists && !$0.frame.isEmpty }
@@ -89,7 +84,7 @@ final class PinnedReorderUITests: XCTestCase {
             .matching(NSPredicate(format: "label BEGINSWITH %@", name + ",")).firstMatch
     }
 
-    /// Holds `from` until it lifts, moves onto `onto` slowly, rests there, and lets go.
+    /// Holds until it lifts, moves slowly, rests there, and lets go.
     private func drag(_ from: XCUIElement, onto: XCUIElement) throws {
         XCTAssertTrue(from.waitFor(timeout: 5) && onto.exists, "both tiles")
         let start = from.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))

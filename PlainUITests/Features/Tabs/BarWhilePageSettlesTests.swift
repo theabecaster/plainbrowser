@@ -1,10 +1,8 @@
 import XCTest
 
-/// A press on the bar while the page settles is never lost (b86 and b88 full sets, iPhone Duo:
-/// "New Private Tab" is not in the tabs menu). The press began 0.13 s after the page showed; the
-/// menu's lift started and dissolved, because the bar's items were set again under the finger as
-/// the page finished. Each round loads a page and presses at once, as a person who long-presses Tabs
-/// the moment a page appears.
+/// A press on the bar the moment a page appears is never lost: the bar's items set again under the
+/// finger as the page finishes would dissolve the menu's lift. Each round loads a page and presses
+/// at once.
 @MainActor
 final class BarWhilePageSettlesTests: XCTestCase {
     private var server: TestServer!
@@ -20,7 +18,6 @@ final class BarWhilePageSettlesTests: XCTestCase {
         return app
     }
 
-    /// A long press on Tabs the moment the page shows opens the tabs menu, every time.
     func testTheTabsMenuOpensWhileThePageSettles() throws {
         let app = try launch()
         var missed: [Int] = []
@@ -38,7 +35,6 @@ final class BarWhilePageSettlesTests: XCTestCase {
         XCTAssertEqual(missed, [], "the tabs menu did not open in rounds \(missed) of \(rounds)")
     }
 
-    /// A tap on Tabs the moment the page shows opens the switcher, every time.
     func testTheSwitcherOpensWhileThePageSettles() throws {
         let app = try launch()
         // The phone bar has no Tabs button (its grabber is a swipe, not a tap).

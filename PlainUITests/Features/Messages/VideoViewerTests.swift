@@ -1,16 +1,16 @@
 #if DEBUG
 import XCTest
 
-/// A video in a chat plays in Plain (owner, 2026-12-22): picked in Files it goes as a video, a tap
-/// on its middle while it is still on its way plays it, and a swipe down closes it as it plays.
-/// The made-up conversation (`-PlainMessagesDesign media`), so nothing leaves the simulator.
+/// Picked in Files it goes as a video, a tap on its middle while it is still on its way plays it,
+/// and a swipe down closes it as it plays. The made-up conversation (`-PlainMessagesDesign media`),
+/// so nothing leaves the simulator.
 @MainActor
 final class VideoViewerTests: XCTestCase {
     override func setUp() async throws { continueAfterFailure = false }
 
     override func tearDown() async throws { XCUIDevice.shared.orientation = .portrait }
 
-    /// From Files, through the tray, and played before it has gone: it goes all the same.
+    /// It goes all the same.
     func testAVideoFromFilesPlaysWhileItIsSent() throws {
         let app = launch(["-PlainPickFiles", "one", "-PlainSlowUploads"])
         app.buttons["chat.composer.attach"].firstMatch.tap()
@@ -49,8 +49,8 @@ final class VideoViewerTests: XCTestCase {
         XCTAssertFalse(bubble.label.contains("Sending"), bubble.label)
     }
 
-    /// What waits in the tray opens before it is sent (owner, 2026-12-23): the same viewer, with
-    /// nothing a message has, and the words, the picks and the keyboard as they were after it.
+    /// The same viewer, with nothing a message has, and the words, the picks and the keyboard as
+    /// they were after it.
     func testAPickOpensFromTheTrayBeforeItIsSent() throws {
         let app = launch(["-PlainPickFiles", "mixed"])
         let field = app.textViews["chat.composer.field"].firstMatch
@@ -100,7 +100,7 @@ final class VideoViewerTests: XCTestCase {
         XCTAssertNotEqual(field.value as? String, "Look")
     }
 
-    /// Pictures of one pick at a time, upright and on its side, with the keyboard.
+    /// One pick at a time, upright and on its side, with the keyboard.
     func testOnePickInTheTray() throws {
         for what in ["upright", "one", "photo"] {
             let app = launch(["-PlainPickFiles", what])
@@ -135,7 +135,7 @@ final class VideoViewerTests: XCTestCase {
         }
     }
 
-    /// One close button upright and on its side, with the controls shown and hidden.
+    /// Upright and on its side, with the controls shown and hidden.
     func testOneCloseButtonInEveryState() throws {
         for what in ["upright", "one"] {
             let app = launch(["-PlainPickFiles", what])

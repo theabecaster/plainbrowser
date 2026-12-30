@@ -1,16 +1,13 @@
 import XCTest
 
-/// What iOS really draws for each App Icon choice, beside what Plain shows of it: for every
-/// choice, in the simulator's current appearance, the Home Screen icon after Settings >
-/// App Icon changed it, the launch splash on the next cold launch, Settings > App Icon after that
-/// relaunch, and the intro's mark and icon step. For design review of the icons
-/// (docs/decisions.md, "App icons: the Home Screen shows the picker's art").
-///
-/// Screenshots only, on request (`PLAIN_CAPTURE=1`, like CaptureTests) and on a simulator only:
-/// it changes the real Home Screen icon (`-PlainRealAppIcon`, a Debug simulator hook in
-/// `AppIcons`). Set the appearance first with `xcrun simctl ui <udid> appearance dark|light` and
-/// name the shots with `TEST_RUNNER_PLAIN_CAPTURE_TAG` (`XCUIDevice.appearance` did not reach
-/// SpringBoard on iOS 27.2). Export the attachments with `xcrun xcresulttool export attachments`.
+/// What iOS really draws for each App Icon choice, beside what Plain shows of it, in the
+/// simulator's current appearance (docs/decisions.md, "App icons: the Home Screen shows the
+/// picker's art").
+/// Screenshots only, on request (`PLAIN_CAPTURE=1`, like CaptureTests) and on a simulator only: it
+/// changes the real Home Screen icon (`-PlainRealAppIcon`, a Debug simulator hook in `AppIcons`).
+/// Set the appearance first with `xcrun simctl ui <udid> appearance dark|light` and name the shots
+/// with `TEST_RUNNER_PLAIN_CAPTURE_TAG` (`XCUIDevice.appearance` does not reach SpringBoard on iOS
+/// 27.2). Export the attachments with `xcrun xcresulttool export attachments`.
 @MainActor
 final class IconCaptureTests: XCTestCase {
     private let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
@@ -33,7 +30,6 @@ final class IconCaptureTests: XCTestCase {
     func testCaptureIcons() {
         let tag = ProcessInfo.processInfo.environment["PLAIN_CAPTURE_TAG"] ?? "current"
         for choice in choices {
-            // 1. Settings > App Icon picks it, as a person would.
             let app = launch([])
             pick(choice, in: app)
             shot("\(choice)-\(tag)-1-settings", app.screenshot())
@@ -44,13 +40,12 @@ final class IconCaptureTests: XCTestCase {
             pause(1.5)
             homeIcon(choice, tag: tag)
 
-            // 3. The next cold launch: the splash, held so it can be seen.
+            // The splash is held so it can be seen.
             let again = launch(["-PlainSplash", "-PlainSplashHold", "3"], waitForSearch: false)
             pause(1.2)
             shot("\(choice)-\(tag)-3-splash", again.screenshot())
             again.terminate()
 
-            // 4. Settings > App Icon after the relaunch: the same choice is checked.
             let third = launch([])
             openAppIcon(third)
             let row = third.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "\(L(choice)):")).firstMatch
@@ -59,7 +54,6 @@ final class IconCaptureTests: XCTestCase {
             shot("\(choice)-\(tag)-4-settings-relaunch", third.screenshot())
             third.terminate()
 
-            // 5. The intro: its mark (the promise step), the icon step and the mark on the last step.
             let intro = launch(["-PlainShowIntro", "-PlainForceDefaultBrowserPrompts"], waitForSearch: false)
             let next = intro.buttons["introNext"]
             XCTAssertTrue(next.waitFor(timeout: 6))
@@ -130,7 +124,6 @@ final class IconCaptureTests: XCTestCase {
         pause(1)
     }
 
-    /// Finds Plain on the Home Screen's pages and keeps the icon and the whole page.
     private func homeIcon(_ choice: String, tag: String) {
         var swipes = 0
         var found = iconOnThisPage()
@@ -150,8 +143,8 @@ final class IconCaptureTests: XCTestCase {
         for _ in 0..<swipes { springboard.swipeRight() }
     }
 
-    /// Plain's icon on the Home Screen page that shows. An iPad's Dock has a second one, among the apps
-    /// used last: with two of a name, XCUITest calls neither hittable.
+    /// An iPad's Dock has a second one, among the apps used last: with two of a name, XCUITest
+    /// calls neither hittable.
     private func iconOnThisPage() -> XCUIElement? {
         let dock = springboard.otherElements["Multitasking Dock"].firstMatch
         let dockFrame = dock.exists ? dock.frame : .null

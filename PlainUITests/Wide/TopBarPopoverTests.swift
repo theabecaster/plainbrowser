@@ -1,8 +1,7 @@
 import XCTest
 
-/// The page menu under a top bar (the Duo's inner screen, an iPad) and what it hands on, Share and
-/// Save Package's card: each opens inside the window, held upright, on its side, and turned while
-/// it is open (page-menu-max-land, 2026-12-21). They hang from More; an anchor that is not on
+/// The page menu under a top bar, Share and Save Package's card: each opens inside the window, held
+/// upright, on its side, and turned while it is open. They hang from More; an anchor that is not on
 /// screen ends the app or puts them out of reach. The Duo turns only through Device Hub: there the
 /// first test runs as it is held, and the turns skip.
 @MainActor
@@ -34,7 +33,7 @@ final class TopBarPopoverTests: XCTestCase {
         XCTAssertTrue(turned, "the window turns", file: file, line: line)
     }
 
-    /// `element` shows, rests, and is all inside the window.
+    /// It shows, rests, and is all inside the window.
     private func assertInside(_ element: XCUIElement, _ app: XCUIApplication, _ what: String, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertTrue(element.waitFor(timeout: 5), "\(what) shows", file: file, line: line)
         XCTAssertTrue(element.waitForStableFrame(), "\(what) rests", file: file, line: line)
@@ -43,7 +42,7 @@ final class TopBarPopoverTests: XCTestCase {
         XCTAssertTrue(window.contains(frame), "\(what) is inside the window: \(frame) in \(window)", file: file, line: line)
     }
 
-    /// Turned while it was open: the app still runs, and `element` stays up, inside the window.
+    /// Turned while it was open: the app still runs.
     private func assertStillOpenInside(_ element: XCUIElement, _ app: XCUIApplication, _ what: String, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertEqual(app.state, .runningForeground, "\(what): the app is still running", file: file, line: line)
         assertInside(element, app, what, file: file, line: line)
@@ -59,13 +58,13 @@ final class TopBarPopoverTests: XCTestCase {
     }
 
     private func close(_ element: XCUIElement, _ app: XCUIApplication, _ what: String) {
-        // On the page, a quarter of the way down: under the bar and above the naming card's keyboard,
-        // which reaches past the middle of an iPad on its side.
+        // A quarter of the way down: under the bar and above the naming card's keyboard, which
+        // reaches past the middle of an iPad on its side.
         app.tapInWindow(CGVector(dx: 0.05, dy: 0.25))
         XCTAssertTrue(element.waitForAbsence(timeout: 3), "a tap outside closes \(what)")
     }
 
-    /// Menu, Share, then Save Package, as the window is held now.
+    /// As the window is held now.
     private func walk(_ app: XCUIApplication, _ held: String) {
         openMenu(app, held)
         app.buttons["menu.share"].tap()

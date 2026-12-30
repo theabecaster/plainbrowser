@@ -1,12 +1,10 @@
 import XCTest
 
-/// Captures of a chat's top bar and its Info (lane chat-details-design, 2026-12-18): every state
-/// the two show, for the before and after sheets. A DM with a photo and without, a muted one,
-/// one with almost nothing in it, a group with a photo and its members, a long name, a chat with
-/// thousands of items, and Plain Team's; then the push and the pop at a quarter speed, so the
-/// title's move is seen frame by frame. It skips itself unless `PLAIN_CAPTURE=1` reaches the
-/// runner. Run it through `scripts/matrix.sh --rows 17,17-dark,duo-outer,duo-outer-dark
-/// -only-testing:PlainUITests/ChatDetailsCaptureTests` (the inner rows on a fold host).
+/// A chat's top bar and its Info in every state, then the push and the pop at a quarter speed, so
+/// the title's move is seen frame by frame. It skips itself unless `PLAIN_CAPTURE=1` reaches the
+/// runner. Run it through
+/// `scripts/matrix.sh --rows 17,17-dark,duo-outer,duo-outer-dark -only-testing:PlainUITests/ChatDetailsCaptureTests`
+/// (the inner rows on a fold host).
 @MainActor
 final class ChatDetailsCaptureTests: XCTestCase {
     override func setUp() async throws {
@@ -28,7 +26,6 @@ final class ChatDetailsCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// Run club: a group with a photo, the user its admin; Info, then scrolled to the gallery.
     func testCapture2Group() throws {
         let app = launch("standard", extra: ["-PlainMessagesGroupPhoto", "preset"])
         openChat(app, named: "Run club")
@@ -44,7 +41,6 @@ final class ChatDetailsCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// The longest names the fixtures have: a person and a group without a photo.
     func testCapture3LongNames() throws {
         let app = launch("crowd")
         for (name, shotName) in [("Tomás Okonkwo-Bright", "long-dm"), ("Saturday football", "long-group")] {
@@ -58,7 +54,7 @@ final class ChatDetailsCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// Trail crew: a group of six with 3,000 items in its gallery.
+    /// 3,000 items.
     func testCapture4ManyItems() throws {
         let app = launch("gallery")
         openChat(app, named: "Trail")
@@ -68,7 +64,6 @@ final class ChatDetailsCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// Plain Team's help chat: its header and its Info.
     func testCapture5PlainTeam() throws {
         let app = launch("team")
         openChat(app, named: "Plain Team")
@@ -78,7 +73,7 @@ final class ChatDetailsCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// The push into a chat and the pop back, at a quarter speed: the title's move, frame by frame.
+    /// At a quarter speed.
     func testCapture6Transition() throws {
         let app = launch("standard", extra: ["-PlainAnimationSpeed", "0.25"])
         let row = chatRow(app, named: "Ana Reyes")
@@ -144,11 +139,9 @@ final class ChatDetailsCaptureTests: XCTestCase {
         pause(1)
     }
 
-    /// Shots as fast as the screen gives them, for `seconds`.
-    /// Info's bar takes the chat's name once the header scrolls under it (a crossfade, here at a
-    /// quarter speed): the rest state, then small held drags up, each followed by a burst whose
-    /// names carry the milliseconds since the drag ended, so two frames mid-fade can be picked
-    /// about 150 ms apart (lead design review, 2026-12-18).
+    /// Info's bar takes the chat's name once the header scrolls under it: the rest state, then
+    /// small held drags up, each followed by a burst whose names carry the milliseconds since the
+    /// drag ended, so two frames mid-fade can be picked.
     func testCapture7BarTitleFade() throws {
         // A tenth of the speed: the 0.2 s crossfade takes 2 s, so frames land inside it.
         let app = launch("gallery", extra: ["-PlainAnimationSpeed", "0.1"])
@@ -208,8 +201,7 @@ final class ChatDetailsCaptureTests: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(seconds))
     }
 
-    /// A tap at the middle of `element`'s frame, in the window's coordinates, so it lands on the
-    /// Duo's inner screen too (`ChatGalleryCaptureTests.tapAtFrame`).
+    /// In the window's coordinates, so it lands on the Duo's inner screen too.
     private func tapAtFrame(_ app: XCUIApplication, _ element: XCUIElement) {
         let window = app.windows.firstMatch
         let frame = element.frame

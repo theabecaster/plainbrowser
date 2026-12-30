@@ -1,7 +1,6 @@
 import Foundation
 
-/// The test server's calendar file, contact card and 3D model (`/special`), for
-/// WebContentTests. The same files as WebEngineTests' SystemFileTests.
+/// For WebContentTests. The same files as WebEngineTests' SystemFileTests.
 enum SystemTestFiles {
     static let event = Data("""
         BEGIN:VCALENDAR\r

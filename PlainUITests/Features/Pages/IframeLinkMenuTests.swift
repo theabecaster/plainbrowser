@@ -1,9 +1,7 @@
 import XCTest
 
-/// The link menu's image items (Save Image, Copy Image) with real presses: on a picture inside an
-/// iframe, and on a page that dispatches presses of its own to hide them. The simulator's
-/// synthesized long press doesn't always open WebKit's link menu; then a test skips (the logic
-/// is covered by WebEngineTests' `CompletenessTests`).
+/// Save Image and Copy Image with real presses: on a picture inside an iframe, and on a page that
+/// dispatches presses of its own to hide them.
 @MainActor
 final class IframeLinkMenuTests: XCTestCase {
     private var server: TestServer!
@@ -35,9 +33,8 @@ final class IframeLinkMenuTests: XCTestCase {
         Thread.sleep(forTimeInterval: 1)
     }
 
-    /// Long-presses the picture named `label` and waits for the link menu (its Copy Link item).
-    /// Fails when two long presses didn't open it: a menu that never opens is a regression, not a
-    /// reason to skip (a skip here once hid every check below).
+    /// Its Copy Link item shows. Fails when two long presses didn't open it: a menu that never
+    /// opens is a regression, not a reason to skip.
     private func openMenu(on label: String, in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) throws {
         let image = app.webViews.images[label]
         let target = image.waitFor(timeout: 3) ? image : app.webViews.links.firstMatch
@@ -49,7 +46,7 @@ final class IframeLinkMenuTests: XCTestCase {
         XCTFail("the link menu didn't open after two long presses on \(label)", file: file, line: line)
     }
 
-    /// A linked picture inside an iframe gets Copy Image, as one in the page itself does.
+    /// As one in the page itself does.
     func testImageInAnIframeHasImageItems() throws {
         let app = try launch()
         go(app, to: "/framed-photo", heading: "Framed Photo")
@@ -58,7 +55,6 @@ final class IframeLinkMenuTests: XCTestCase {
         attachMainScreen("f1-iframe-image-menu")
     }
 
-    /// A page that dispatches a press of its own after the real one can't hide the image items.
     func testDispatchedPressesCannotHideImageItems() throws {
         let app = try launch()
         go(app, to: "/photo-decoy", heading: "Photo Decoy")
@@ -67,8 +63,8 @@ final class IframeLinkMenuTests: XCTestCase {
         attachMainScreen("f2-decoy-image-menu")
     }
 
-    /// The control: with dispatched presses counted (`-PlainSyntheticPresses`, tests only), the
-    /// same page does hide them, so the test above checks the real-press rule and nothing else.
+    /// The control: with dispatched presses counted (`-PlainSyntheticPresses`, tests only) the same
+    /// page does hide them, so the test above checks the real-press rule and nothing else.
     func testDispatchedPressesCountOnlyWithTheTestFlag() throws {
         let app = try launch(["-PlainSyntheticPresses"])
         go(app, to: "/photo-decoy", heading: "Photo Decoy")

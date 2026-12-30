@@ -1,11 +1,9 @@
 import PerfSignposts
 import XCTest
 
-/// Typing with the mention suggestions open stays smooth (group-mentions, 2026-12-09): `@` in Run
-/// club, then letters that narrow the list and Backspace that widens it, five times. It measures
-/// the hitch ratio and the suggestions' own interval (`messages.mention.suggest`, the keystroke to
-/// the list at rest). Run by name; the hitch metric reports nothing on a simulator, so its numbers
-/// come from the device pass.
+/// `@` in Run club, then letters that narrow the list and Backspace that widens it, five times. It
+/// measures the hitch ratio and the suggestions' own interval (`messages.mention.suggest`, the
+/// keystroke to the list at rest). Run by name; the hitch metric reports nothing on a simulator.
 @MainActor
 final class MentionsPerfTests: XCTestCase {
     func testTypingWithSuggestions() throws {

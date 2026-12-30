@@ -1,9 +1,8 @@
 import XCTest
 
-/// Messages, easy to find (owner, 2026-12-07): the bar's Messages button in every bar state, with
-/// and without unread (its dot), selected while Messages is on screen, the side pane's picker on
-/// every section, and a link from a thread opening beside the pane. Skips itself unless `PLAIN_CAPTURE=1`
-/// reaches the runner. Run it through
+/// The bar's Messages button in every bar state, with and without unread, the side pane's picker on
+/// every section, and a link from a thread opening beside the pane. Skips itself unless
+/// `PLAIN_CAPTURE=1` reaches the runner. Run it through
 /// `scripts/matrix.sh --rows 17,17-dark,se,duo-outer,duo-inner,duo-inner-dark,ipad-mini -only-testing:PlainUITests/MessagesEntryCaptureTests`.
 @MainActor
 final class MessagesEntryCaptureTests: XCTestCase {
@@ -20,8 +19,8 @@ final class MessagesEntryCaptureTests: XCTestCase {
         server?.stop()
     }
 
-    /// The bar's states on a page, collapsed, editing, private and the start screen, with unread
-    /// ("standard": Ana's 2) and without ("empty").
+    /// On a page, collapsed, editing, private and the start screen, with unread ("standard": Ana's
+    /// 2) and without ("empty").
     func testCapture1BarStates() throws {
         for scenario in ["standard", "empty"] {
             let unread = scenario == "standard" ? "unread" : "read"
@@ -29,7 +28,6 @@ final class MessagesEntryCaptureTests: XCTestCase {
             var app = launch(scenario, [])
             app.go(to: server.address("/long"), heading: "Long Read")
             let glyph = app.buttons["bar.messages"].firstMatch
-            // Always in the bar; its dot says what is unread.
             XCTAssertTrue(glyph.waitFor(timeout: 20), "the bar has Messages")
             pause(2)
             if scenario == "standard" {
@@ -75,8 +73,7 @@ final class MessagesEntryCaptureTests: XCTestCase {
         }
     }
 
-    /// On a wide screen: the glyph opens Messages in the side pane and is selected there; a
-    /// second tap hides the pane.
+    /// On a wide screen: a second tap hides the pane.
     func testCapture2GlyphOpensThePane() throws {
         let app = launch("standard", [])
         app.go(to: server.address("/long"), heading: "Long Read")
@@ -89,7 +86,6 @@ final class MessagesEntryCaptureTests: XCTestCase {
         let pane = app.descendants(matching: .any)["sidePane"].firstMatch
         // A phone's full-screen Messages takes the bar with it (its Done goes back).
         guard glyph.exists else { return }
-        // Selected while Messages is on screen; a second tap goes back to the page.
         XCTAssertTrue(glyph.isSelected, "the button is selected while Messages is on screen")
         if pane.exists {
             glyph.tap()
@@ -104,8 +100,7 @@ final class MessagesEntryCaptureTests: XCTestCase {
         shot("entry-glyph-closed")
     }
 
-    /// The side pane's picker with each section selected (the owner's "squished" titles), at the
-    /// default and an accessibility text size.
+    /// At the default and an accessibility text size.
     func testCapture3PickerSections() throws {
         for size in ["default", "AX3"] {
             var extra = ["-PlainSidePane", "reader"]
@@ -126,8 +121,8 @@ final class MessagesEntryCaptureTests: XCTestCase {
         }
     }
 
-    /// The picker's motion for a screen recording: Reader, History, Messages, Find, then a tap
-    /// mid-flight (`-PlainPaneWalk`). A shot every 0.1 s while it walks.
+    /// Reader, History, Messages, Find, then a tap mid-flight (`-PlainPaneWalk`), a shot every 0.1
+    /// s, for a screen recording.
     func testCapture4PickerWalk() throws {
         try walk(width: "narrow")
         // Half: room for the words, so they fade out and in as the pill moves.
@@ -150,8 +145,8 @@ final class MessagesEntryCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// A card in a thread beside the page: with the pane at full width it steps down to Narrow;
-    /// already Narrow, the page arrives from under it. Frames before, during and after.
+    /// Beside the page: with the pane at full width it steps down to Narrow; already Narrow, the
+    /// page arrives from under it.
     func testCapture5LinkMakesWay() throws {
         let app = launch("standard", ["-PlainOpen", server.address("/long"), "-PlainMessagesOpen", "conversation:3"])
         let conversation = app.descendants(matching: .any)["chat.conversation"].firstMatch
@@ -193,8 +188,8 @@ final class MessagesEntryCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// The phone bar with somewhere forward: on a narrow phone (the SE) no Forward in the row,
-    /// and Back's long press lists the page forward after the pages back.
+    /// On a narrow phone (the SE) no Forward in the row, and Back's long press lists the page
+    /// forward after the pages back.
     func testCapture6ForwardOnANarrowPhone() throws {
         let app = launch("standard", [])
         app.go(to: server.address("/a"), heading: "Page A")
@@ -205,11 +200,9 @@ final class MessagesEntryCaptureTests: XCTestCase {
         back.tap()
         app.waitForPage("Page B")
         pause(2)
-        // Back and forward both: on a narrow phone, Back alone in the row.
         shot("forward-bar")
         back.press(forDuration: 1.0)
         pause(1.5)
-        // Its long press lists the page forward after the page back.
         shot("forward-back-menu")
         app.tapOutsideOverlay()
         pause(1)

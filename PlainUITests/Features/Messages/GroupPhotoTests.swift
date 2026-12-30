@@ -1,10 +1,9 @@
 import XCTest
 
-/// A group's photo in its Info (docs/decisions.md, "Messages: group photos"): the picture is the
-/// control, a photo goes through the crop circle and lands, Remove Photo takes it away, and a
-/// photo that can't be sent changes nothing and says so. On the fixtures
-/// (`-PlainMessagesDesign standard`); `-PlainMessagesGroupPhoto crop` opens the crop circle on a
-/// made-up photo, as the system's picker can't be driven.
+/// docs/decisions.md, "Messages: group photos": the picture is the control, and a photo that can't
+/// be sent changes nothing and says so. On the fixtures (`-PlainMessagesDesign standard`);
+/// `-PlainMessagesGroupPhoto crop` opens the crop circle on a made-up photo, as the system's picker
+/// can't be driven.
 @MainActor
 final class GroupPhotoTests: XCTestCase {
     override func setUp() async throws {
@@ -14,7 +13,6 @@ final class GroupPhotoTests: XCTestCase {
     func testChangeAndRemoveInInfo() throws {
         let app = launch("crop")
         openRunClubInfo(app)
-        // The crop circle, then the photo lands: the control says Change Photo.
         let choose = app.buttons["photoCropChoose"].firstMatch
         XCTAssertTrue(choose.waitFor(timeout: 12), "the crop circle shows")
         // The cover is still coming up: a tap before it rests is lost.

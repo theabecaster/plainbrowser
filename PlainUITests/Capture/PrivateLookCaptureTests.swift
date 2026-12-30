@@ -1,9 +1,8 @@
 import XCTest
 
-/// Screenshots of private's look (docs/decisions.md, "Private in black paper"): a
-/// regular page and start screen for comparison, then the private search sheet, start screen,
-/// page, page menu, tabs menu, switcher and lock, and, on a wide window, the sidebar. For design
-/// review, not a test of behavior: it skips itself unless `PLAIN_CAPTURE=1` reaches the runner.
+/// docs/decisions.md, "Private in black paper", with a regular page and start screen for
+/// comparison. For design review, not a test of behavior: it skips itself unless `PLAIN_CAPTURE=1`
+/// reaches the runner.
 /// `scripts/matrix.sh --rows 17,17-dark,duo-inner -only-testing:PlainUITests/PrivateLookCaptureTests`.
 @MainActor
 final class PrivateLookCaptureTests: XCTestCase {
@@ -64,8 +63,7 @@ final class PrivateLookCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// The private start screen at large text, beside a row of another size, and a toast on private
-    /// paper. The dark app has rows of its own (`17-dark`, `duo-outer-dark`, `duo-inner-dark`).
+    /// The dark app has rows of its own (`17-dark`, `duo-outer-dark`, `duo-inner-dark`).
     func testCapturePrivateLargeTextAndToast() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         continueAfterFailure = true
@@ -85,7 +83,7 @@ final class PrivateLookCaptureTests: XCTestCase {
         app.launchArguments += ["-PlainInMemoryStore", "-PlainPrivate"]
         app.launch()
         XCTAssertTrue(app.buttons["start.regularTab"].waitFor(timeout: 15))
-        // A short notice, on private paper: a finished download brings one.
+        // A finished download brings a notice.
         app.submit("http://" + server.address("/downloads"))
         let attachment = app.webViews.links["Attachment"].firstMatch
         XCTAssertTrue(attachment.waitFor(timeout: 10))
@@ -96,8 +94,8 @@ final class PrivateLookCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// Private beside dark pages, where its black paper is nearest to what is round it: a page of the
-    /// paper's own black under a blacker header, and a black player; then the same page in a regular tab.
+    /// Where its black paper is nearest to what is round it: a page of the paper's own black under
+    /// a blacker header, and a black player; then the same page in a regular tab.
     func testCapturePrivateOverBlackPages() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         continueAfterFailure = true
@@ -127,7 +125,6 @@ final class PrivateLookCaptureTests: XCTestCase {
         }
     }
 
-    /// The sidebar in private, and a regular page beside it for comparison.
     func testCapturePrivateSidebar() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         try skipUnlessAWideWindowIsPossible()

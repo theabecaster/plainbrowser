@@ -1,12 +1,10 @@
 import UIKit
 import XCTest
 
-/// "Add to Apple Wallet" on a page (owner, TestFlight, 2026-12-07: "it just downloaded the file
-/// and didn't add it to my wallet"), against the test server's `/wallet` page. PassKit reads only
+/// "Add to Apple Wallet" on a page, against the test server's `/wallet` page. PassKit reads only
 /// passes signed through Apple, so the app reads the test passes with a stand-in
 /// (`-PlainTestWalletPasses`) and shows a stand-in sheet where the system's Add sheet would be;
-/// what is real is everything around it: the pass is no download, the page stays, a tab opened
-/// only for the pass goes, and a pass Wallet can't read is saved with a toast that says so.
+/// what is real is everything around it.
 @MainActor
 final class WalletPassTests: XCTestCase {
     private var server: TestServer!
@@ -29,7 +27,7 @@ final class WalletPassTests: XCTestCase {
         link.tap()
     }
 
-    /// The Add sheet came up for `passes`; Add closes it.
+    /// It came up for `passes`; Add closes it.
     private func addFromSheet(_ app: XCUIApplication, passes: String, capture: String? = nil,
                               file: StaticString = #filePath, line: UInt = #line) {
         let title = app.staticTexts["wallet.standIn.title"]
@@ -44,8 +42,7 @@ final class WalletPassTests: XCTestCase {
         app.descendants(matching: .any).matching(identifier: "toast").firstMatch
     }
 
-    /// A pass and a bundle each bring up the Add sheet; neither becomes a download, and the page
-    /// stays on screen.
+    /// A pass and a bundle; the page stays on screen.
     func testPassesGoToTheAddSheetNotToDownloads() throws {
         let app = try launch()
         tapLink(app, "Add to Apple Wallet")
@@ -63,8 +60,7 @@ final class WalletPassTests: XCTestCase {
         app.tapOutsideOverlay()
     }
 
-    /// A link that opens a new tab only for the pass: after the sheet, that blank tab is gone and
-    /// the page with the link shows again.
+    /// The blank tab goes after the sheet, and the page with the link shows again.
     func testATabOpenedForThePassCloses() throws {
         let app = try launch()
         tapLink(app, "Pass in a new tab")
@@ -73,7 +69,6 @@ final class WalletPassTests: XCTestCase {
         attachMainScreen("wallet-after-new-tab")
     }
 
-    /// A pass Wallet can't read is saved as a download, and the toast says why.
     func testAPassWalletCannotReadIsSavedWithAClearToast() throws {
         let app = try launch()
         tapLink(app, "Broken pass")

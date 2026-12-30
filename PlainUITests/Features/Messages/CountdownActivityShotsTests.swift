@@ -1,10 +1,9 @@
 #if DEBUG
 import XCTest
 
-/// Design proof for the countdown Live Activity (countdown-activity-v2): every presentation the
-/// system shows (Lock Screen, compact, minimal, expanded) in light and dark, from cards the probe
-/// starts with real-looking records (`-PlainActivityProbe show`). Screenshots only; the lead reads
-/// them. On the iPhone Duo's outer screen the island is narrow (`isDynamicIslandLimitedInWidth`).
+/// Every presentation the system shows (Lock Screen, compact, minimal, expanded) in light and dark,
+/// from cards the probe starts (`-PlainActivityProbe show`). Screenshots only, to be read by eye.
+/// On the iPhone Duo's outer screen the island is narrow (`isDynamicIslandLimitedInWidth`).
 @MainActor
 final class CountdownActivityShotsTests: XCTestCase {
     override func setUp() async throws {
@@ -18,9 +17,9 @@ final class CountdownActivityShotsTests: XCTestCase {
 
     func testEveryPresentationDark() throws { try presentations(in: [.dark]) }
 
-    // The card in each app icon's colors (countdown-card-colors): one test per icon and
-    // appearance, three looks each (In chosen, unanswered, Now), so each stays far under the
-    // test's time allowance. "two" puts a second card up, so the island shows the minimal form.
+    // The card in each app icon's colors: one test per icon and appearance, three looks each, so
+    // each stays far under the test's time allowance. "two" puts a second card up, so the island
+    // shows the minimal form.
     func testDawnLight() throws { try icon("Dawn", .light) }
     func testDawnDark() throws { try icon("Dawn", .dark) }
     func testNightLight() throws { try icon("Night", .light) }
@@ -35,7 +34,7 @@ final class CountdownActivityShotsTests: XCTestCase {
     }
 
     private func presentations(in appearances: [XCUIDevice.Appearance], styles fixed: [String]? = nil) throws {
-        // A design capture (minutes of screenshots): on request only, as the other captures.
+        // Minutes of screenshots: on request only, as the other captures.
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         // `PLAIN_SHOTS_STYLES` narrows the looks (a device run takes "two" alone); "<look>@<icon>"
         // draws it in that app icon's colors ("answer@Coral").
@@ -112,9 +111,8 @@ final class CountdownActivityShotsTests: XCTestCase {
         _ = phase("end")
     }
 
-    /// The island's time ticks in its gradient (owner, 2026-12-16; b84 to b88 froze it): the
-    /// compact island, narrow on the iPhone Duo's outer screen, shot twice ten seconds apart;
-    /// the times read off the two shots must differ (checked on the contact sheet).
+    /// The compact island shot twice ten seconds apart; the times read off the two shots must
+    /// differ (checked on the contact sheet).
     func testTheIslandTimeTicks() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         answerTheFirstCardQuestion()
@@ -143,8 +141,7 @@ final class CountdownActivityShotsTests: XCTestCase {
         _ = phase("end")
     }
 
-    /// The longest countdown (4:15:00) shows its whole time in the expanded island: the system's
-    /// text for the island holds the full "4:14:5x", never an ellipsis.
+    /// 4:15:00: the system's text for the island holds the full "4:14:5x", never an ellipsis.
     func testLongestTimeIsWholeInTheExpandedIsland() throws {
         let app = show("max")
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
@@ -170,10 +167,9 @@ final class CountdownActivityShotsTests: XCTestCase {
     // MARK: Helpers
 
     /// On a freshly reset simulator the first card waits for the system's question ("Allow Live
-    /// Activities?"): until it is answered the island does not expand (on the Duo's outer screen
-    /// the press opens Control Center instead), and answering it paints the card yellow for longer
-    /// than a shot waits. So one card goes up first, the question is answered on the Lock Screen,
-    /// and the looks are photographed after that. No-op once answered.
+    /// Activities?"): until it is answered the island does not expand, and answering it paints the
+    /// card yellow for longer than a shot waits. So one card goes up first, the question is
+    /// answered on the Lock Screen, and the looks are photographed after that. No-op once answered.
     private func answerTheFirstCardQuestion() {
         let app = show("open")
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
@@ -195,10 +191,9 @@ final class CountdownActivityShotsTests: XCTestCase {
         app.terminate()
     }
 
-    /// Whether the probe's card is on screen: its one combined element, whose label starts with the
-    /// card's headline (the probe's made-up senders, "You" as a word, never "YouTube", or
-    /// "Countdown" without the words). The compact and minimal island expose no text to the test; their shots are read on
-    /// the sheet.
+    /// The probe's card is one combined element, whose label starts with the card's headline ("You"
+    /// as a word, never "YouTube"). The compact and minimal island expose no text to the test;
+    /// their shots are read on the sheet.
     private func cardShows(in springboard: XCUIApplication) -> Bool {
         let headline = NSPredicate(
             format: "label BEGINSWITH 'Ana' OR label BEGINSWITH 'Leo' OR label BEGINSWITH 'Marta' OR label == 'You' OR label BEGINSWITH 'You,' OR label BEGINSWITH 'You ' OR label BEGINSWITH 'Countdown' OR label BEGINSWITH 'Your countdown'"
@@ -227,7 +222,7 @@ final class CountdownActivityShotsTests: XCTestCase {
         return app
     }
 
-    /// Lets the system draw the card (no event to wait for outside the app's process).
+    /// There is no event to wait for outside the app's process.
     private func settle(_ seconds: TimeInterval) {
         RunLoop.current.run(until: Date().addingTimeInterval(seconds))
     }

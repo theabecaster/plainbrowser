@@ -1,11 +1,11 @@
 #if DEBUG
 import XCTest
 
-/// The phone check before every TestFlight cut (`scripts/phone-check.sh`, docs/testing.md "The
-/// phone check"): what a simulator cannot prove, on the test iPhone. Each test proves that the
-/// hardware answered, from the app's own counts (`-PlainHardwareProbe`, the `hardwareProbe`
-/// label), and prints one `PHONECHECK` line with them. The Passport's live motion is
-/// `PassportFlipTests/testOnAPhoneWithItsOwnMotion`. On a simulator these skip: it has none of it.
+/// What a simulator cannot prove, on the test iPhone, before every TestFlight cut
+/// (`scripts/phone-check.sh`, docs/testing.md "The phone check"). Each test proves that the
+/// hardware answered, from the app's own counts (`-PlainHardwareProbe`, the `hardwareProbe` label),
+/// and prints one `PHONECHECK` line with them. The Passport's live motion is
+/// `PassportFlipTests/testOnAPhoneWithItsOwnMotion`. On a simulator these skip.
 @MainActor
 final class PhoneCheckTests: XCTestCase {
     override func setUp() async throws {
@@ -15,8 +15,8 @@ final class PhoneCheckTests: XCTestCase {
         continueAfterFailure = false
     }
 
-    /// A held message lifts (the system plays the hold's own haptic), its Copy plays Plain's haptic,
-    /// and the haptic engine starts.
+    /// The system plays the hold's own haptic, its Copy plays Plain's, and the haptic engine
+    /// starts.
     func testAHeldMessagePlaysItsHaptic() throws {
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainHardwareProbe", "-PlainMessagesDesign", "seen", "-PlainMessagesOpen", "list", "-PlainNoLaunchSearch"]
@@ -54,7 +54,6 @@ final class PhoneCheckTests: XCTestCase {
         XCTAssertEqual(app.state, .runningForeground)
     }
 
-    /// A countdown's Live Activity starts on the phone (its id), takes its first update, and ends.
     func testACountdownLiveActivityStartsAndEnds() throws {
         // Whatever happens below, no probe activity is left for the next cut.
         addTeardownBlock { @MainActor in _ = self.phase("end") }
@@ -68,7 +67,7 @@ final class PhoneCheckTests: XCTestCase {
         XCTAssertTrue(ended.contains("live=0"), "the activity did not end: \(ended)")
     }
 
-    /// The Passport's scanner runs the camera: frames arrive.
+    /// Frames arrive.
     func testTheScannerGetsCameraFrames() throws {
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainHardwareProbe", "-PlainPassport", "scanner"]
@@ -104,8 +103,8 @@ final class PhoneCheckTests: XCTestCase {
         return counts
     }
 
-    /// One phase of the countdown activity probe (`-PlainActivityProbe`, the app's own
-    /// `SystemActivityKit` with no account or server): its line once it says `done`.
+    /// `-PlainActivityProbe`: the app's own `SystemActivityKit` with no account or server. Its line
+    /// once it says `done`.
     private func phase(_ name: String) -> String {
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainActivityProbe", name]

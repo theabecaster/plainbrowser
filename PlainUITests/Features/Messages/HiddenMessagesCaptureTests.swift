@@ -1,11 +1,10 @@
 #if DEBUG
 import XCTest
 
-/// Captures of hidden messages (hidden-media lane, 2026-12-08) on the made-up data
-/// (`-PlainMessagesDesign hidden`), and frame strips of their motions (`-PlainHiddenWalk` with
-/// `-PlainAnimationSpeed`). It skips itself unless `PLAIN_CAPTURE=1` reaches the runner. Run it
-/// through `scripts/matrix.sh --rows 17,17-dark,se,duo-outer,17-ax3,17-motion
-/// -only-testing:PlainUITests/HiddenMessagesCaptureTests`.
+/// On the made-up data (`-PlainMessagesDesign hidden`), with frame strips of the motions
+/// (`-PlainHiddenWalk` with `-PlainAnimationSpeed`). It skips itself unless `PLAIN_CAPTURE=1`
+/// reaches the runner. Run it through
+/// `scripts/matrix.sh --rows 17,17-dark,se,duo-outer,17-ax3,17-motion -only-testing:PlainUITests/HiddenMessagesCaptureTests`.
 @MainActor
 final class HiddenMessagesCaptureTests: XCTestCase {
     override func setUp() async throws {
@@ -14,7 +13,6 @@ final class HiddenMessagesCaptureTests: XCTestCase {
         executionTimeAllowance = 900
     }
 
-    /// The covered conversation, a cover's menu, Show All, Hide Again, Info's Hide Media, the list.
     func testCapture1Stills() throws {
         let app = launch()
         let history = app.descendants(matching: .any)["chat.messages"].firstMatch
@@ -50,8 +48,7 @@ final class HiddenMessagesCaptureTests: XCTestCase {
         pause(1.2)
         shot("hidden-message-menu")
         // Closed by key, not by a point: on the Duo's inner screen XCUITest takes the device as
-        // portrait while the app is landscape, and a point tap landed on the menu's reactions
-        // (duo-inner, 2026-12-10).
+        // portrait while the app is landscape, and a point tap lands on the menu's reactions.
         let reply = app.buttons["Reply"].firstMatch
         close(reply, in: app, what: "the message menu")
 
@@ -64,7 +61,7 @@ final class HiddenMessagesCaptureTests: XCTestCase {
         XCTAssertTrue(hideMedia.waitFor(timeout: 5), "Info shows Hide Media")
         pause(1)
         shot("hidden-info")
-        // Its Done, an element tap (a point tap missed on the Duo's inner screen, above).
+        // An element tap: a point tap misses on the Duo's inner screen, as above.
         let done = app.buttons["Done"].firstMatch
         XCTAssertTrue(done.waitFor(timeout: 3), "Info has Done")
         done.tap()
@@ -78,8 +75,8 @@ final class HiddenMessagesCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// Frame strips at 12% speed: Hide closing over a message, a cover opening off one, and Hide
-    /// Again covering every shown one.
+    /// At 12% speed: Hide closing over a message, a cover opening off one, and Hide Again covering
+    /// every shown one.
     func testCapture2MotionStrips() throws {
         let app = launch(extra: ["-PlainHiddenWalk", "-PlainAnimationSpeed", "0.12", "-PlainMediaWalkLead", "30"])
         XCTAssertTrue(app.descendants(matching: .any)["chat.messages"].firstMatch.waitFor(timeout: 30))
@@ -108,8 +105,8 @@ final class HiddenMessagesCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// Frame strips at 12% speed of the reveal (hidden-rework): the cover highest on screen shown
-    /// alone, then Show All, then Hide Again (`-PlainHiddenWalk reveal`).
+    /// At 12% speed: the cover highest on screen shown alone, then Show All, then Hide Again
+    /// (`-PlainHiddenWalk reveal`).
     func testCapture3RevealStrips() throws {
         let app = launch(extra: ["-PlainHiddenWalk", "reveal", "-PlainAnimationSpeed", "0.12", "-PlainMediaWalkLead", "30"])
         XCTAssertTrue(app.descendants(matching: .any)["chat.messages"].firstMatch.waitFor(timeout: 30))
@@ -140,9 +137,9 @@ final class HiddenMessagesCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// The interruptions (ui-motion §4.3), slowed: a captioned photo's caption edited longer while
-    /// its cover opens, then Hide Again and the same photo shown again while its cover closes.
-    /// Each move goes on from where it is drawn: no snap, no pop.
+    /// Slowed: a captioned photo's caption edited longer while its cover opens, then Hide Again and
+    /// the same photo shown again while its cover closes. Each move goes on from where it is drawn:
+    /// no snap, no pop.
     func testCapture4InterruptStrips() throws {
         let app = launch(extra: ["-PlainHiddenWalk", "interrupt", "-PlainAnimationSpeed", "0.12", "-PlainMediaWalkLead", "30"])
         XCTAssertTrue(app.descendants(matching: .any)["chat.messages"].firstMatch.waitFor(timeout: 30))
@@ -155,7 +152,7 @@ final class HiddenMessagesCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// Frames of the window from `from` to `to` seconds after `start`, as fast as they come.
+    /// From `from` to `to` seconds after `start`, as fast as they come.
     private func stripFrames(_ app: XCUIApplication, _ name: String, start: Date, from: Double, to: Double) {
         while Date().timeIntervalSince(start) < from { pause(0.03) }
         var frame = 0
@@ -184,9 +181,9 @@ final class HiddenMessagesCaptureTests: XCTestCase {
         app.launch()
         // Beside the page (a wide window) the launch opens the address field's search over the
         // chat. Its Cancel, else Command-period: on the Duo's inner screen XCUITest takes the
-        // device as portrait while the app is landscape, so the tap can miss (duo-inner, 2026-12-10).
-        // With the strips' slowed animations (-PlainAnimationSpeed 0.12) the search may still be
-        // coming in when the first key arrives and ignore it, so the key is tried again.
+        // device as portrait while the app is landscape, so the tap can miss. With the strips'
+        // slowed animations (-PlainAnimationSpeed 0.12) the search may still be coming in when the
+        // first key arrives and ignore it, so the key is tried again.
         let cancel = app.buttons["search.cancel"].firstMatch
         if cancel.waitFor(timeout: 3) {
             if cancel.isHittable { cancel.tap() }
@@ -198,14 +195,10 @@ final class HiddenMessagesCaptureTests: XCTestCase {
         return app
     }
 
-    /// A touch outside it, as a person closes it, then Command-period, then a swipe down: what
-    /// `element` belongs to closes. Escape is not sent: it closed no menu in any run, because while
-    /// a menu is up nothing in the app holds the keys, while a touch outside closed it on every
-    /// row (17, duo-inner, duo-inner-portrait; 48f13f17f, 2026-12-11,
-    /// build/hidden-rework-proof/final3/matrix-duo-final).
+    /// A touch outside it, then Command-period, then a swipe down. Escape is not sent: while a menu
+    /// is up nothing in the app holds the keys, so it closes none.
     private func close(_ element: XCUIElement, in app: XCUIApplication, what: String) {
         if element.exists {
-            // On the chat's name under the dim: a touch outside the menu.
             app.descendants(matching: .any)["chat.title"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         }
         if element.exists, !element.waitForNonExistence(timeout: 2) { app.typeKey(".", modifierFlags: .command) }
@@ -216,8 +209,8 @@ final class HiddenMessagesCaptureTests: XCTestCase {
     private func covers(_ app: XCUIApplication) -> [XCUIElement] {
         _ = app.descendants(matching: .any)["chat.cover"].firstMatch.waitFor(timeout: 5)
         // Whole inside the history as it is drawn: in the Duo inner screen's pane the history
-        // starts lower than a phone's, and a cover cut by its top edge was picked (duo-inner,
-        // 2026-12-11, 2 of 2: the press showed that message instead of opening its menu).
+        // starts lower than a phone's, and a press on a cover cut by its top edge can miss the
+        // menu.
         let history = app.descendants(matching: .any)["chat.messages"].firstMatch.frame
         return app.descendants(matching: .any).matching(identifier: "chat.cover").allElementsBoundByIndex
             .filter { $0.exists && !$0.frame.isEmpty && history.contains($0.frame) }

@@ -1,8 +1,8 @@
 import XCTest
 
-/// The first steps of the App Review notes, in one go on a clean start: the introduction left with
-/// Not Now, the address field it ends in put away, Messages, and the email sign-in. Each part has
-/// its own tests; this is the way from one to the next, which a reviewer takes with no help.
+/// In one go on a clean start: the introduction left with Not Now, the address field it ends in put
+/// away, Messages, and the email sign-in. Each part has its own tests; this is the way from one to
+/// the next, which a reviewer takes with no help.
 @MainActor
 final class ReviewWalkTests: XCTestCase {
     override func setUp() {

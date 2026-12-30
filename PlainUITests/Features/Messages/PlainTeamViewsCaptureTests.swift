@@ -1,11 +1,7 @@
 import XCTest
 
-/// Every view Plain Team's chat can show, for the design read of its look (team-chat-ui, owner
-/// 2026-12-18): the list row, the chat with each answer state and the welcome, the report sheet,
-/// the other lines (a place that can't open here, a report on its way and one that did not go, the
-/// day's limit), the chat opened before its welcome came and after the wait, the AI writing, the
-/// device card and its fold, no network, a changed key, and Info. Two shots apart where something
-/// moves. Debug builds; skips itself unless `PLAIN_CAPTURE=1`. Run it with
+/// Every view Plain Team's chat can show, for design review; two shots apart where something moves.
+/// Debug builds; skips itself unless `PLAIN_CAPTURE=1`. Run it with
 /// `scripts/matrix.sh --rows 17,17-dark,duo-outer,duo-outer-dark -only-testing:PlainUITests/PlainTeamViewsCaptureTests`.
 @MainActor
 final class PlainTeamViewsCaptureTests: XCTestCase {
@@ -25,7 +21,6 @@ final class PlainTeamViewsCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// The chat at its newest, its top (the welcome), and the report sheet.
     func testViews1Chat() throws {
         let app = launch("team")
         openPlainTeam(app)
@@ -58,8 +53,8 @@ final class PlainTeamViewsCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// Opened before the welcome came: at once and half a second later (the wait's motion), then
-    /// past the wait, with nothing come.
+    /// Before the welcome came: at once and half a second later (the wait's motion), then past the
+    /// wait, with nothing come.
     func testViews3Empty() throws {
         let app = launch("team", extra: ["-PlainFixtureTeamEmpty"])
         openPlainTeam(app)
@@ -71,7 +66,7 @@ final class PlainTeamViewsCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// A question while the AI writes (two shots apart), then its answer.
+    /// Two shots apart, then its answer.
     func testViews4Writing() throws {
         let app = launch("team-ai", extra: ["-PlainTeamAnswerDelay", "4", "-PlainFixtureTeamAccountChoice", "yes"])
         openPlainTeam(app)
@@ -87,7 +82,6 @@ final class PlainTeamViewsCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// The device card, then folded to Shared.
     func testViews5Device() throws {
         let app = launch("team-device")
         openPlainTeam(app)
@@ -102,7 +96,6 @@ final class PlainTeamViewsCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// No network: the unavailable line with Send to the Team.
     func testViews6Offline() throws {
         let app = launch("team-offline")
         openPlainTeam(app)
@@ -113,7 +106,6 @@ final class PlainTeamViewsCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// Plain Team's key changed: its labels and the notice.
     func testViews7Untrusted() throws {
         let app = launch("team-untrusted")
         openPlainTeam(app)
@@ -122,7 +114,6 @@ final class PlainTeamViewsCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// Info on the chat.
     func testViews8Info() throws {
         let app = launch("team")
         openPlainTeam(app)

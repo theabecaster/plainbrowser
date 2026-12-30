@@ -1,9 +1,8 @@
 import XCTest
 
-/// The haptics, end to end (docs/research/haptics.md §6.2): each gesture or action plays exactly
-/// the kinds listed, once, with no double fire, read from the app's `-PlainHapticLog`. The
-/// simulator has no Taptic Engine, so this checks what plays and when in order, not the feel; the
-/// owner's Duo checklist covers that (docs/research/haptics-checklist.md).
+/// Each gesture or action plays exactly the kinds listed, once, read from the app's
+/// `-PlainHapticLog`. The simulator has no Taptic Engine, so this checks what plays and when, not
+/// the feel.
 @MainActor
 final class HapticsTests: XCTestCase {
     private var server: TestServer!
@@ -35,15 +34,13 @@ final class HapticsTests: XCTestCase {
         item.tap()
     }
 
-    /// Two tabs, Page A then Page B (on screen).
     private func twoTabs(_ app: XCUIApplication) {
         go(app, to: "/a", heading: "Page A")
         newTab(app)
         go(app, to: "/b", heading: "Page B")
     }
 
-    /// Drags from `start` by `offset`, at `speed` pt/s, holding `hold` seconds before lifting
-    /// (0: a flick that lifts while moving).
+    /// `speed` in pt/s, holding `hold` seconds before lifting (0: a flick that lifts while moving).
     private func drag(from start: XCUICoordinate, by offset: CGVector, speed: CGFloat, hold: TimeInterval) {
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(offset), withVelocity: XCUIGestureVelocity(speed), thenHoldForDuration: hold)
     }
@@ -56,7 +53,7 @@ final class HapticsTests: XCTestCase {
 
     // MARK: The search field's options
 
-    /// Each option is felt once per tap, with its circle: a light tap on, a tick off.
+    /// With its circle: a light tap on, a tick off.
     func testTheFieldsOptionsAreFeltOnceEachWay() throws {
         continueAfterFailure = false
         let app = XCUIApplication.introSeen()
@@ -75,8 +72,7 @@ final class HapticsTests: XCTestCase {
 
     // MARK: Bar swipe
 
-    /// A slow swipe arms once at half the width and lands silently; a flick that never armed
-    /// ticks once as it commits.
+    /// At half the width, landing silently; a flick that never armed ticks as it commits.
     func testBarSwipeArmsOnceAndAFlickTicksOnce() throws {
         let app = try launch()
         twoTabs(app)
@@ -93,7 +89,7 @@ final class HapticsTests: XCTestCase {
         XCTAssertTrue(app.webViews.staticTexts["Page B"].waitFor(timeout: 5))
     }
 
-    /// Past the last tab the New Tab card arms once, and the new tab opens silently.
+    /// Past the last tab.
     func testNewTabCardArmsOnceAndOpensSilently() throws {
         let app = try launch()
         go(app, to: "/a", heading: "Page A")
@@ -109,8 +105,8 @@ final class HapticsTests: XCTestCase {
     func testSwipeUpArmsOnceAndOpensTheGallerySilently() throws {
         let app = try launch()
         twoTabs(app)
-        // A top bar has no swipe up (docs/state-rules.md, "A top bar has no swipe up": the Duo's
-        // inner screen and iPad-size windows); Tabs is the way to the switcher there.
+        // A top bar has no swipe up (docs/state-rules.md, "A top bar has no swipe up"); Tabs is the
+        // way to the switcher there.
         let pill = app.buttons["addressPill"].firstMatch
         XCTAssertTrue(pill.waitFor(timeout: 2))
         try XCTSkipIf(pill.frame.midY < app.windowFrame.midY, "the bar is on top here, and up from a top bar opens no switcher (docs/state-rules.md)")
@@ -123,7 +119,6 @@ final class HapticsTests: XCTestCase {
 
     // MARK: Gallery cards
 
-    /// A card lifted past its close line arms, and the release closes it with the soft close.
     func testCardPastTheLineArmsThenClosesSoftly() throws {
         let app = try launch()
         twoTabs(app)
@@ -142,7 +137,7 @@ final class HapticsTests: XCTestCase {
         XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: one, object: gallery)], timeout: 4), .completed)
     }
 
-    /// A short held drag that never reaches the line plays nothing, and the card stays.
+    /// It never reaches the line, and the card stays.
     func testShortCardDragIsSilent() throws {
         let app = try launch()
         twoTabs(app)
@@ -157,7 +152,6 @@ final class HapticsTests: XCTestCase {
         }
     }
 
-    /// Reopen from the gallery's toast plays a light tap as the card comes back.
     func testGalleryReopenTaps() throws {
         let app = try launch()
         twoTabs(app)
@@ -178,7 +172,7 @@ final class HapticsTests: XCTestCase {
         XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: two, object: gallery)], timeout: 4), .completed)
     }
 
-    /// Close All: the dialog is silent, the destructive choice plays one soft close for the batch.
+    /// The dialog is silent, the destructive choice plays one soft close for the batch.
     func testGalleryCloseAllClosesOnceAfterItsDialog() throws {
         let app = try launch()
         twoTabs(app)
@@ -196,7 +190,6 @@ final class HapticsTests: XCTestCase {
         app.expectHaptics(["close"]) { confirm.tap() }
     }
 
-    /// Reopen on the bar's toast, after Close Tab from the tabs menu: a light tap.
     func testBarToastReopenTaps() throws {
         let app = try launch()
         twoTabs(app)
@@ -212,7 +205,7 @@ final class HapticsTests: XCTestCase {
 
     // MARK: Page sheet
 
-    /// Site Settings > Desktop Site: a tick, then the reload.
+    /// A tick, then the reload.
     func testSiteToggleTicks() throws {
         let app = try launch()
         go(app, to: "/a", heading: "Page A")
@@ -225,8 +218,7 @@ final class HapticsTests: XCTestCase {
         app.expectHaptics(["selection"]) { desktop.tap() }
     }
 
-    /// A refused page plays nothing when it fails (the page says so); Reload that fails again
-    /// plays the warning once.
+    /// A refused page plays nothing when it fails (the page says so).
     func testTryAgainThatFailsAgainWarns() throws {
         let app = try launch()
         let closed = try TestServer()
@@ -245,8 +237,8 @@ final class HapticsTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["The site refused the connection."].waitFor(timeout: 5))
     }
 
-    /// A tick per zoom step, a light tap at 100% (the detent). Zoom is the first row of the page
-    /// sheet's Site Settings, which stays open between steps.
+    /// A light tap at 100% (the detent). Zoom is the first row of the page sheet's Site Settings,
+    /// which stays open between steps.
     func testZoomTicksPerStepAndTapsAtActualSize() throws {
         let app = try launch()
         go(app, to: "/a", heading: "Page A")
@@ -275,7 +267,7 @@ final class HapticsTests: XCTestCase {
 
     // MARK: Refusals and outcomes
 
-    /// Return in an empty field bumps once (the rate limit itself is HapticTests').
+    /// The rate limit itself is HapticTests'.
     func testReturnInAnEmptyFieldBumps() throws {
         let app = try launch()
         let field = app.textFields["searchField"]
@@ -283,7 +275,7 @@ final class HapticsTests: XCTestCase {
         app.expectHaptics(["nothingThere"]) { field.typeText("\n") }
     }
 
-    /// A small download is done before its start's tap is due: one success, with its toast.
+    /// It is done before its start's tap is due.
     func testSmallDownloadSucceedsOnceWithItsToast() throws {
         let app = try launch()
         go(app, to: "/files", heading: "Files")
@@ -293,7 +285,7 @@ final class HapticsTests: XCTestCase {
         XCTAssertTrue(app.buttons["toastButton"].waitFor(timeout: 3), "the downloaded toast")
     }
 
-    /// Scrolling a page, with the chrome collapsing and coming back, plays nothing.
+    /// With the chrome collapsing and coming back.
     func testScrollingIsSilent() throws {
         let app = try launch()
         go(app, to: "/article", heading: "The Quiet Page")

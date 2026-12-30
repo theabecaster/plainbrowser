@@ -1,8 +1,6 @@
 import XCTest
 
-/// Tabs end to end: the gallery over the tab store, flick to close and Reopen, the bar swipe,
-/// every tab back after a relaunch, and a private tab leaving no history. Pages come from the
-/// local TestServer.
+/// Tabs end to end. Pages come from the local TestServer.
 @MainActor
 final class TabsTests: XCTestCase {
     private var server: TestServer!
@@ -23,7 +21,7 @@ final class TabsTests: XCTestCase {
         "http://" + server.address(path)
     }
 
-    /// Picks `item` from the tabs button's menu (a long press).
+    /// A long press.
     private func tabsMenu(_ app: XCUIApplication, pick item: String, file: StaticString = #filePath, line: UInt = #line) {
         app.openTabsMenu(file: file, line: line)
         // Items with a subtitle read as "title, subtitle": match the start. In a regular window
@@ -36,7 +34,7 @@ final class TabsTests: XCTestCase {
         action.tap()
     }
 
-    /// Opens `paths` each in its own tab, the first in the launch tab.
+    /// Each in its own tab, the first in the launch tab.
     private func openTabs(_ app: XCUIApplication, _ pages: [(path: String, heading: String)]) {
         for (index, page) in pages.enumerated() {
             if index > 0 { tabsMenu(app, pick: "New Tab") }
@@ -56,8 +54,8 @@ final class TabsTests: XCTestCase {
         gallery.descendants(matching: .any).matching(identifier: "tabCard").matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
     }
 
-    /// Waits until the gallery says it holds `count` tabs (its accessibility value), cards off
-    /// screen included: XCUITest lists only the cells on screen.
+    /// From the gallery's accessibility value, cards off screen included: XCUITest lists only the
+    /// cells on screen.
     private func waitForTabCount(_ gallery: XCUIElement, _ count: Int, timeout: TimeInterval = 4) -> Bool {
         let value = count == 1 ? "1 tab" : "\(count) tabs"
         let predicate = NSPredicate(format: "value == %@", value)
@@ -86,23 +84,22 @@ final class TabsTests: XCTestCase {
         XCTAssertTrue(waitForTabCount(gallery, 3))
         XCTAssertTrue(card(gallery, "Plain Test A").waitFor(timeout: 2), "Page A came back")
 
-        // Opening a card shows its page with its history.
         card(gallery, "Plain Test A").tap()
         app.waitForPage("Page A")
         XCTAssertFalse(gallery.exists)
         XCTAssertEqual(app.buttons["addressPill"].addressShown, address("/a"))
     }
 
-    /// Drags `element` up by `distance` points from its middle at `speed` pt/s, then holds for
-    /// `hold` seconds before lifting (0: a flick that lifts while moving).
+    /// From its middle at `speed` pt/s, holding `hold` seconds before lifting (0: a flick that
+    /// lifts while moving).
     private func dragUp(_ element: XCUIElement, by distance: CGFloat, speed: CGFloat, hold: TimeInterval) {
         let start = element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
         let end = start.withOffset(CGVector(dx: 0, dy: -distance))
         start.press(forDuration: 0.05, thenDragTo: end, withVelocity: XCUIGestureVelocity(speed), thenHoldForDuration: hold)
     }
 
-    /// A card follows a short drag and, let go without a flick, comes back: the tab stays. A short
-    /// quick flick closes it (the release is projected, as in the app switcher).
+    /// Let go without a flick, the tab stays. The flick's release is projected, as in the app
+    /// switcher.
     func testGalleryCardDragReturnsAndAShortFlickCloses() throws {
         let app = try launch()
         openTabs(app, [("/a", "Page A"), ("/b", "Page B")])
@@ -121,17 +118,15 @@ final class TabsTests: XCTestCase {
         XCTAssertTrue(waitForTabCount(gallery, 1), "a short, quick flick up closes the tab")
     }
 
-    /// Each card has a × as well as the flick: a tap closes that tab alone, and the flick still
-    /// works on the cards that are left.
     func testCardCloseButtonClosesThatTabOnlyAndTheFlickStillWorks() throws {
         let app = try launch()
         openTabs(app, [("/a", "Page A"), ("/b", "Page B"), ("/c", "Page C")])
         let gallery = openGallery(app)
         XCTAssertTrue(waitForTabCount(gallery, 3))
 
-        // Page A's card is focused with two cards over it: its × shows in the part that is uncovered.
-        // Two swipes: a flick moves about one card since the cascade decelerates at `.fast` (a
-        // second one at the first card only rubber-bands).
+        // Page A's card is focused with two cards over it: its × shows in the part that is
+        // uncovered. Two swipes: the cascade decelerates at `.fast`, so a flick moves about one
+        // card (a second one at the first card only rubber-bands).
         gallery.swipeRight(velocity: .fast)
         gallery.swipeRight(velocity: .fast)
         let close = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Close Plain Test A")).firstMatch
@@ -152,7 +147,7 @@ final class TabsTests: XCTestCase {
         let pill = app.buttons["addressPill"]
         XCTAssertEqual(pill.addressShown, address("/b"))
         // The bar settles after a load (its height springs); a swipe during that is not read as a
-        // swipe on the pill, and nothing on screen marks the end (measured: fails without this).
+        // swipe on the pill, and nothing on screen marks the end.
         pause(1)
 
         // Finger to the right: the previous tab.

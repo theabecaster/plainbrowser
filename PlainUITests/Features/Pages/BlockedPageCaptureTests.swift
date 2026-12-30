@@ -1,8 +1,7 @@
 import XCTest
 
-/// A page Plain's pages list blocks (a `$document` rule; WebKit error 104): the error page says
-/// so with Go Back and Open Anyway, and Open Anyway opens it (docs/decisions.md, "Open Anyway on a
-/// page Plain blocked"). Shots for the device matrix: `blocked-page`, `blocked-page-opened`.
+/// A `$document` rule of the pages list (WebKit error 104): docs/decisions.md, "Open Anyway on a
+/// page Plain blocked". Shots for the device matrix: `blocked-page`, `blocked-page-opened`.
 @MainActor
 final class BlockedPageCaptureTests: XCTestCase {
     private var server: TestServer!
@@ -46,8 +45,7 @@ final class BlockedPageCaptureTests: XCTestCase {
         shot("blocked-page-opened")
     }
 
-    /// Types `address` into the address field and goes: the pill opens the field where the
-    /// field isn't already showing (wide screens show it).
+    /// The pill opens the field where the field isn't already showing (wide screens show it).
     private func type(_ address: String, in app: XCUIApplication) {
         let field = app.textFields["searchField"]
         if !(field.exists && field.hasKeyboardFocus) {

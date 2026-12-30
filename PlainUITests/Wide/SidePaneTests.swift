@@ -1,11 +1,9 @@
 import XCTest
 
-/// The Duo's inner screen: the side pane (Reader, Find, History beside the page) and windows
-/// (Open in New Window, New Window, switching).
-///
-/// They need the iPhone Duo simulator unfolded (`scripts/duo-fold.sh <sim> Open`). Elsewhere (an
-/// iPhone, the Duo's outer screen) they skip. Every window a test opens is a scene of the isolated
-/// run: the app marks it, and a normal launch removes it (`SceneState.isTestSession`).
+/// Reader, Find and History beside the page, and windows. They need the iPhone Duo simulator
+/// unfolded (`scripts/duo-fold.sh <sim> Open`); elsewhere they skip. Every window a test opens is a
+/// scene of the isolated run: the app marks it, and a normal launch removes it
+/// (`SceneState.isTestSession`).
 @MainActor
 final class SidePaneTests: XCTestCase {
     private var server: TestServer!
@@ -24,7 +22,6 @@ final class SidePaneTests: XCTestCase {
         return app
     }
 
-    /// More, then `item`.
     private func more(_ app: XCUIApplication, pick item: String, file: StaticString = #filePath, line: UInt = #line) {
         app.buttons["more"].firstMatch.tap()
         let action = app.buttons[item]
@@ -51,7 +48,7 @@ final class SidePaneTests: XCTestCase {
         let heading = app.webViews.staticTexts["Long Read"]
         XCTAssertLessThan(heading.frame.maxX, pane.frame.minX + 1, "the page is beside the pane, not under it")
 
-        // Every segment has its name for VoiceOver, the selected one in words too.
+        // The selected one in words too.
         let picker = app.descendants(matching: .any)["sidePane.picker"].firstMatch
         XCTAssertEqual((0..<3).map { picker.buttons.element(boundBy: $0).label }, ["Reader", "Find", "History"])
 
@@ -79,8 +76,7 @@ final class SidePaneTests: XCTestCase {
         wait({ !pane.exists }, "Hide Side Pane closes it")
     }
 
-    /// Show the page (owner, 2026-12-10): with the pane over the whole width, an address typed in
-    /// the bar brings its page into view: the pane steps back to its width beside it.
+    /// The pane steps back to its width beside the page.
     func testAnAddressTypedUnderFullWidthShowsThePage() throws {
         let app = try launch()
         app.go(to: server.address("/a"), heading: "Page A")
@@ -106,8 +102,8 @@ final class SidePaneTests: XCTestCase {
         attachEveryScreen("show-page-2-page-back")
     }
 
-    /// A page with no article: the pane never opens on Reader (it could only say it has nothing);
-    /// it opens on Find, and Reader's segment is dimmed, its state saying it cannot read this page.
+    /// A page with no article: the pane opens on Find, and Reader's segment is dimmed, its state
+    /// saying it cannot read this page.
     func testThePaneOpensOnAToolThatWorksForThePage() throws {
         let app = try launch()
         app.go(to: server.address("/a"), heading: "Page A")
@@ -118,14 +114,14 @@ final class SidePaneTests: XCTestCase {
         wait({ reader.exists && !reader.isEnabled }, "Reader is dimmed on a page with no article")
         XCTAssertTrue(app.descendants(matching: .any)["sidePane.findField"].waitFor(timeout: 3), "the pane opened on Find")
         XCTAssertFalse(app.staticTexts["This page has no article to read."].exists, "no empty Reader")
-        // At rest, not a frame of the slide in: the whole header row is on screen, Close included.
+        // Not a frame of the slide in: the whole header row is on screen, Close included.
         pane.waitForStableFrame()
         let close = app.buttons["sidePane.close"].firstMatch
         XCTAssertTrue(close.exists && close.isHittable, "the pane's Close is on screen")
         let width = pane.frame.width
         attachEveryScreen("pane-reader-1-no-article")
 
-        // A page with an article: Reader comes back by itself, its segment no longer dimmed.
+        // Reader comes back by itself.
         app.go(to: server.address("/article"), heading: "The Quiet Page")
         wait({ reader.isEnabled }, "Reader is offered again on a page with an article")
         XCTAssertTrue(app.descendants(matching: .any)["sidePane.readerView"].waitFor(timeout: 10), "the pane went back to Reader")
@@ -147,8 +143,8 @@ final class SidePaneTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["sidePane.findField"].waitFor(timeout: 3), "Find on Page opens the pane's Find")
     }
 
-    /// History's and Find's search fields are one field in the pane: the same height, the same
-    /// leading edge, and History's Clear… ends on the margin its field starts on.
+    /// The same height and the same leading edge, and History's Clear… ends on the margin its field
+    /// starts on.
     func testHistoryAndFindFieldsMatchAndClearKeepsTheMargin() throws {
         let app = try launch()
         app.go(to: server.address("/a"), heading: "Page A")
@@ -169,7 +165,7 @@ final class SidePaneTests: XCTestCase {
         let findField = app.descendants(matching: .any)["sidePane.findField"]
         XCTAssertTrue(findField.waitFor(timeout: 3))
         findField.waitForStableFrame()
-        // Both text fields sit after a magnifying glass inside a 36 pt capsule 16 pt from the edge.
+        // After a magnifying glass inside a 36 pt capsule 16 pt from the edge.
         XCTAssertEqual(findField.frame.minX, historyFrame.minX, accuracy: 2, "the two fields' text starts at the same place")
         XCTAssertEqual(findField.frame.midY, historyFrame.midY, accuracy: 2, "the two fields sit at the same height")
         attachEveryScreen("pane-find")
@@ -179,8 +175,7 @@ final class SidePaneTests: XCTestCase {
         let app = try launch()
         app.go(to: server.address("/article"), heading: "The Quiet Page")
         more(app, pick: "menu.sidePane")
-        // The pane at rest first: while it slides its controls take no touch (b91: a tap on the
-        // moving Reader landed as the pane went on, on Messages).
+        // The pane at rest first: while it slides its controls take no touch.
         let pane = app.otherElements["sidePane"]
         XCTAssertTrue(pane.waitFor(timeout: 3))
         pane.waitForStableFrame()
@@ -191,8 +186,8 @@ final class SidePaneTests: XCTestCase {
     func testNewWindowOpensASecondSceneAndTheTabsMenuSwitches() throws {
         let app = try launch()
         app.go(to: server.address("/a"), heading: "Page A")
-        // The tabs menu's New Window (the link menu's Open in New Window is the same request; its
-        // live preview keeps XCTest waiting for idle, so it is checked in LinkMenuRulesTests).
+        // The link menu's Open in New Window is the same request; its live preview keeps XCTest
+        // waiting for idle, so it is checked in LinkMenuRulesTests.
         app.openTabsMenu()
         let open = app.buttons["menu.newWindow"]
         try XCTSkipUnless(open.waitFor(timeout: 3), "the system takes no new window here")
@@ -204,7 +199,7 @@ final class SidePaneTests: XCTestCase {
              "the new window opened on search")
         field.typeText(server.address("/b") + "\n")
         XCTAssertTrue(app.webViews.staticTexts["Page B"].waitFor(timeout: 10), "the new window loads its own page")
-        // More lists the other window (the tabs menu too, once this window has a second tab).
+        // The tabs menu too, once this window has a second tab.
         app.buttons["more"].firstMatch.tap()
         let others = app.buttons["menu.otherWindows"]
         XCTAssertTrue(others.waitFor(timeout: 3), "More lists the other windows")
@@ -215,8 +210,8 @@ final class SidePaneTests: XCTestCase {
         XCTAssertTrue(app.webViews.staticTexts["Page A"].waitFor(timeout: 10), "the first window came forward")
     }
 
-    /// Walks two windows for screenshots taken from outside (`simctl io screenshot`, the inner
-    /// display): it pauses in each state. Runs on request only (`TEST_RUNNER_PLAIN_CAPTURE=1`).
+    /// For screenshots taken from outside (`simctl io screenshot`, the inner display): it pauses in
+    /// each state. On request only (`TEST_RUNNER_PLAIN_CAPTURE=1`).
     func testCaptureTwoWindows() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let app = try launch()
@@ -244,8 +239,7 @@ final class SidePaneTests: XCTestCase {
         pause(4)
     }
 
-    /// A swipe toward the edge on a Messages row shows the row's leading actions; the pane stays
-    /// (it closed the whole pane, final batch 2026-12-06). Elsewhere on the pane the swipe closes it.
+    /// It shows the row's leading actions. Elsewhere on the pane the swipe closes it.
     func testARowsSwipeTowardTheEdgeKeepsThePane() throws {
         continueAfterFailure = false
         let app = XCUIApplication.introSeen()
@@ -263,7 +257,6 @@ final class SidePaneTests: XCTestCase {
         app.swipeRow(row, towardTrailing: true)
         RunLoop.current.run(until: Date().addingTimeInterval(1))
         XCTAssertTrue(app.showsInWindow(list), "the pane stays open")
-        // Its leading actions: Pin or Unpin, Mark Read or Mark Unread.
         let leading = app.buttons.matching(NSPredicate(format: "label IN %@", ["Pin", "Unpin", "Mark Read", "Mark Unread"])).firstMatch
         XCTAssertTrue(leading.waitForExistence(timeout: 3) && app.showsInWindow(leading), "the row's leading actions show")
         // The capture's order: the other way, a tap that puts the actions away, then this way again.

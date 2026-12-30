@@ -2,9 +2,9 @@ import PerfSignposts
 import XCTest
 
 /// The swipe up from the bar into the switcher, traced frame by frame in the app
-/// (`-PlainGalleryTrace`, docs/research/tab-gallery-feel.md): scripted fingers at several speeds,
-/// each run's table attached to the result as `trace-<name>`, and the hitch metric for the
-/// gesture on a device. Measurement only: it skips unless `PLAIN_FEEL=1`.
+/// (`-PlainGalleryTrace`): scripted fingers at several speeds, each run's table attached to the
+/// result as `trace-<name>`, and the hitch metric for the gesture on a device. Measurement only: it
+/// skips unless `PLAIN_FEEL=1`.
 @MainActor
 final class GalleryFeelCaptureTests: XCTestCase {
     private func launch() throws -> XCUIApplication {
@@ -35,7 +35,7 @@ final class GalleryFeelCaptureTests: XCTestCase {
         return app
     }
 
-    /// The last run's table, once a run newer than `after` has ended.
+    /// Once a run newer than `after` has ended.
     private func trace(_ app: XCUIApplication, after: String?) -> String? {
         let mark = app.otherElements["plainGalleryTrace"]
         let deadline = Date().addingTimeInterval(4)
@@ -59,7 +59,7 @@ final class GalleryFeelCaptureTests: XCTestCase {
         add(attachment)
     }
 
-    /// Back on the page, whatever the last gesture left.
+    /// Whatever the last gesture left.
     private func backToPage(_ app: XCUIApplication) {
         let done = app.buttons["galleryDone"]
         if done.waitFor(timeout: 1.5) {
@@ -105,7 +105,7 @@ final class GalleryFeelCaptureTests: XCTestCase {
         }
     }
 
-    /// The hitch metric, and the run's own intervals: `gallery.show` (the pan beginning to the
+    /// The run's own intervals beside the hitch metric: `gallery.show` (the pan beginning to the
     /// page at rest on its card, the finger's travel included) and `gallery.showFirstFrame` (the
     /// pan beginning to the first frame the page moved in: the set-up a finger waits for).
     private func metrics(_ app: XCUIApplication) -> [any XCTMetric] {
@@ -116,8 +116,7 @@ final class GalleryFeelCaptureTests: XCTestCase {
         ]
     }
 
-    /// The hitch time ratio over the swipe up and its settle (a device reports it; a simulator
-    /// reports nothing).
+    /// Over the swipe up and its settle. A device reports the ratio; a simulator reports nothing.
     func testSwipeUpHitches() throws {
         let app = try launch()
         let options = XCTMeasureOptions()
@@ -131,7 +130,7 @@ final class GalleryFeelCaptureTests: XCTestCase {
         }
     }
 
-    /// The same for a slow drag, where every frame of the finger shows.
+    /// Every frame of the finger shows.
     func testSlowSwipeUpHitches() throws {
         let app = try launch()
         let options = XCTMeasureOptions()

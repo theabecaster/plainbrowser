@@ -1,10 +1,10 @@
 import XCTest
 
-/// Walks the intro slowly for screen recordings and design review, attaching a screenshot of each
-/// step. Runs only when `PLAIN_CAPTURE=1` reaches the runner (see CaptureTests).
+/// Slowly, for screen recordings and design review. Runs only when `PLAIN_CAPTURE=1` reaches the
+/// runner (see CaptureTests).
 @MainActor
 final class IntroCaptureTests: XCTestCase {
-    /// Every screen (the Duo's inner one shows only while open), named by size when there are two.
+    /// The Duo's inner screen shows only while open.
     private func shot(_ name: String, _ app: XCUIApplication) {
         for screen in XCUIScreen.screens {
             let image = screen.screenshot()
@@ -25,8 +25,7 @@ final class IntroCaptureTests: XCTestCase {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let app = XCUIApplication.isolated()
         app.launchArguments += ["-PlainInMemoryStore", "-PlainShowIntro", "-PlainForceDefaultBrowserPrompts", "-PlainAlternateIcons", "on"]
-        // The music runs (output at zero), as it does for a real user: the captures show the intro
-        // with it, and with the music's glyph.
+        // The music runs with its output at zero, so the captures show its glyph.
         app.launchArguments += ["-PlainSoundtrack", "silent", "-PlainIntroHaptics", "fake"]
         // `TEST_RUNNER_PLAIN_CAPTURE_AI` adds the Browse for Me step in that state (`available`).
         if let ai = ProcessInfo.processInfo.environment["PLAIN_CAPTURE_AI"] { app.launchArguments += ["-PlainAIAvailability", ai] }
@@ -37,7 +36,6 @@ final class IntroCaptureTests: XCTestCase {
         XCTAssertTrue(next.waitFor(timeout: 5))
         pause(1.6)
         shot("1-promise", app)
-        // The music glyph Off, then On again (its two looks).
         let music = app.descendants(matching: .any)["introMusicToggle"].firstMatch
         if music.exists {
             music.tap()
@@ -86,8 +84,7 @@ final class IntroCaptureTests: XCTestCase {
         shot("9-search", app)
     }
 
-    /// The tour's last look at Skip, the setup pages (the default page asking and answered, the
-    /// account page) and Settings' row. `matrix.sh --record` shows the answer arriving.
+    /// `matrix.sh --record` shows the answer arriving.
     func testCaptureSetupPages() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let app = XCUIApplication.isolated()
@@ -154,7 +151,6 @@ final class IntroCaptureTests: XCTestCase {
         shot("setup-4-settings", settings)
     }
 
-    /// Settings > About > Intro Music: the music's credits as rows (never captured before).
     func testCaptureAboutCredits() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let app = XCUIApplication.isolated()
@@ -163,8 +159,7 @@ final class IntroCaptureTests: XCTestCase {
         XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 8))
         openSettings(app)
         let about = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", L("About"))).firstMatch
-        // Wait for the list, not a row in it: rows below the first screen (About; Import too,
-        // since AutoFill came above it) are made only once scrolled to.
+        // The list, not a row in it: rows below the first screen are made only once scrolled to.
         let sheet = app.otherElements["settingsSheet"]
         XCTAssertTrue(sheet.collectionViews.firstMatch.waitFor(timeout: 3), "Settings opened")
         for _ in 0..<8 where !(about.exists && about.isHittable) { app.scroll(sheet) }
@@ -181,12 +176,11 @@ final class IntroCaptureTests: XCTestCase {
         shot("11b-about-credits-end", app)
     }
 
-    /// The music's one glyph beside Skip, on and off, for the device matrix.
     func testCaptureMusicGlyph() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let app = XCUIApplication.isolated()
-        // The silent soundtrack and the haptic companion with a recorder in place of the Taptic
-        // Engine: the glyph shows as on a real phone.
+        // The silent soundtrack and a recorder in place of the Taptic Engine: the glyph shows as on
+        // a real phone.
         app.launchArguments += ["-PlainInMemoryStore", "-PlainShowIntro", "-PlainAlternateIcons", "on", "-PlainSoundtrack", "silent", "-PlainIntroHaptics", "fake"]
         app.launch()
         let next = app.buttons["introNext"]
@@ -204,9 +198,8 @@ final class IntroCaptureTests: XCTestCase {
         shot("h3-inside", app)
     }
 
-    /// The device's volume at zero (owner, 2026-12-17), for the device matrix: the glyph Off, the
-    /// volume slider opening beside it (two shots apart), the glyph On once the volume is up,
-    /// and the row after the slider tucked away.
+    /// The volume slider opens beside the glyph (two shots apart), and tucks away once the volume
+    /// is up.
     func testCaptureVolumeAtZero() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let app = XCUIApplication.isolated()
@@ -231,9 +224,8 @@ final class IntroCaptureTests: XCTestCase {
         shot("v4-slider-tucked", app)
     }
 
-    /// The Browse for Me step in one availability state, for the device matrix:
-    /// `TEST_RUNNER_PLAIN_CAPTURE_AI` is the `-PlainAIAvailability` value (default `available`),
-    /// `PLAIN_CAPTURE_TAG` names the shots.
+    /// In one availability state: `TEST_RUNNER_PLAIN_CAPTURE_AI` is the `-PlainAIAvailability`
+    /// value (default `available`), `PLAIN_CAPTURE_TAG` names the shots.
     func testCaptureBrowseForMe() throws {
         let environment = ProcessInfo.processInfo.environment
         try XCTSkipUnless(environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
@@ -265,8 +257,7 @@ final class IntroCaptureTests: XCTestCase {
         }
     }
 
-    /// The start screen with the default-browser card (forced on), its card in the switcher, the
-    /// start screen once the card is closed, and the private start screen.
+    /// The card is forced on.
     func testCaptureEmptyTabCard() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let app = XCUIApplication.isolated()
@@ -304,8 +295,7 @@ final class IntroCaptureTests: XCTestCase {
     }
 }
 
-/// The launch after a kill on a setup page that no longer applies: splash, then the browser. Proof is
-/// the recording (`scripts/matrix.sh --record`).
+/// Splash, then the browser. Proof is the recording (`scripts/matrix.sh --record`).
 final class IntroResumeCaptureTests: XCTestCase {
     @MainActor func testCaptureResumeWithNothingLeft() {
         continueAfterFailure = false
@@ -335,7 +325,7 @@ extension XCUIApplication {
     }
 }
 
-/// Settings, from the bar's More menu (the search field closed first).
+/// The search field closes first.
 @MainActor
 private func openSettings(_ app: XCUIApplication) {
     let field = app.textFields["searchField"]

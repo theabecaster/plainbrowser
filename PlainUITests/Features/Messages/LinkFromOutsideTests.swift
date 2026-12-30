@@ -1,13 +1,9 @@
 import XCTest
 
-/// A link from outside Plain while a chat is open (owner, 2026-12-18: "if I open the app by
-/// clicking a link, even if what I had before had messages showing, it should collapse messages
-/// and show the page of the link in its tab properly, so when I click a link my messages aren't
-/// exposed"). The link's page comes in front in its tab, its address in the bar; Messages in every
-/// form steps away (the full-screen chat, the side pane on the Duo's inner screen, at any width),
-/// the chat's keyboard goes, and Messages opened again is on the same chat with the draft kept.
-/// A cold launch from a link never shows the chat left in the pane, not even for a moment.
-///
+/// A link from outside Plain while a chat is open: its page comes in front in its tab, its address
+/// in the bar; Messages in every form steps away with the chat's keyboard, so a link never exposes
+/// the messages; opened again it is on the same chat with the draft kept. A cold launch from a link
+/// never shows the chat left in the pane, not even for a moment.
 /// Frames, two shots apart in time (on request only, `TEST_RUNNER_PLAIN_CAPTURE=1`, which
 /// `scripts/matrix.sh` sets):
 /// `scripts/matrix.sh --quick --rows 17,duo-inner,duo-outer -only-testing:PlainUITests/LinkFromOutsideTests`.
@@ -26,8 +22,8 @@ final class LinkFromOutsideTests: XCTestCase {
         server?.stop()
     }
 
-    /// A chat open (the full-screen chat on a phone, the side pane beside the page on a wide
-    /// screen) with a draft typed: the link's page comes in front, and Messages comes back as it was.
+    /// The full-screen chat on a phone, the side pane beside the page on a wide screen, with a
+    /// draft typed.
     func testALinkPutsItsPageInFrontOfTheChat() throws {
         let app = launch()
         let wide = try openChatWithDraft(app, fullWidth: false)
@@ -36,8 +32,8 @@ final class LinkFromOutsideTests: XCTestCase {
         app.terminate()
     }
 
-    /// The same over a chat with the whole width (the side pane at Full Width, wide screens; elsewhere
-    /// it skips: the chat there is the full-screen one above).
+    /// The side pane at Full Width, wide screens; elsewhere it skips: the chat there is the
+    /// full-screen one above.
     func testALinkPutsItsPageInFrontOfAFullWidthChat() throws {
         let app = launch()
         guard try openChatWithDraft(app, fullWidth: true) else {
@@ -49,8 +45,8 @@ final class LinkFromOutsideTests: XCTestCase {
         app.terminate()
     }
 
-    /// Plain launched by a link, left with a chat open: the link's page is the first thing on
-    /// screen, no chat at any check on the way, and Messages opens again on its own.
+    /// Left with a chat open: the link's page is the first thing on screen, no chat at any check on
+    /// the way, and Messages opens again on its own.
     func testAColdLaunchFromALinkNeverShowsTheChat() throws {
         var app = launch(["-PlainTestStore", "-PlainResetStore"])
         _ = try openChatWithDraft(app, fullWidth: false, typesDraft: false)
@@ -99,8 +95,8 @@ final class LinkFromOutsideTests: XCTestCase {
         return app
     }
 
-    /// Messages from the bar, its first chat, and a draft typed with the keyboard up. With
-    /// `fullWidth`, the pane takes the whole width. Returns whether the chat is in the side pane.
+    /// Its first chat, and a draft typed with the keyboard up. With `fullWidth`, the pane takes the
+    /// whole width. Returns whether the chat is in the side pane.
     @discardableResult
     private func openChatWithDraft(_ app: XCUIApplication, fullWidth: Bool, typesDraft: Bool = true) throws -> Bool {
         let messages = app.buttons["bar.messages"].firstMatch
@@ -141,8 +137,8 @@ final class LinkFromOutsideTests: XCTestCase {
         return wide
     }
 
-    /// The link arrives from outside while Plain runs (another app's open, as Plain the default
-    /// browser): shots as it comes in, then the page in front.
+    /// While Plain runs, as another app opens it in the default browser: shots as it comes in, then
+    /// the page in front.
     private func followLink(_ app: XCUIApplication, _ path: String, heading: String, name: String) {
         XCUIDevice.shared.system.open(link(path))
         answerOpen()
@@ -158,8 +154,6 @@ final class LinkFromOutsideTests: XCTestCase {
         shot(app, "\(name)-4-rest")
     }
 
-    /// The page is in front: no chat element can be reached, the bar says Messages is closed and
-    /// shows the link's address.
     private func assertPageInFront(_ app: XCUIApplication, path: String) {
         XCTAssertFalse(messagesReachable(app), "no message shows")
         let messages = app.buttons["bar.messages"].firstMatch
@@ -172,7 +166,7 @@ final class LinkFromOutsideTests: XCTestCase {
                       "the bar shows the link's address: \(String(describing: pill.value))")
     }
 
-    /// Messages from the bar again: the same chat, the draft still in its field.
+    /// The same chat, the draft still in its field.
     private func reopenMessages(_ app: XCUIApplication) {
         let messages = app.buttons["bar.messages"].firstMatch
         tap(app, messages)
@@ -188,8 +182,8 @@ final class LinkFromOutsideTests: XCTestCase {
         app.descendants(matching: .any)["chat.conversation"].firstMatch
     }
 
-    /// A chat or Messages' list a finger could reach on screen (`evenUnhittable`: or one on screen
-    /// under something, still in view).
+    /// A finger could reach it on screen (`evenUnhittable`: or it is on screen under something,
+    /// still in view).
     private func messagesReachable(_ app: XCUIApplication, evenUnhittable: Bool = false) -> Bool {
         let window = app.windows.firstMatch.frame
         for id in ["chat.conversation", "messages.list", "chat.composer.field"] {
@@ -201,8 +195,8 @@ final class LinkFromOutsideTests: XCTestCase {
         return false
     }
 
-    /// The app under test's own scheme (`plainbrowser`, or `plainbrowser.dev`): a link as another
-    /// app hands it over (`from=app`, as iOS gives Plain the default browser's links).
+    /// In the app under test's own scheme (`plainbrowser`, or `plainbrowser.dev`), as another app
+    /// hands it over (`from=app`, as iOS gives Plain the default browser's links).
     private func link(_ path: String) -> URL {
         var components = URLComponents(string: "\(Self.scheme)://open")!
         components.queryItems = [
@@ -223,8 +217,8 @@ final class LinkFromOutsideTests: XCTestCase {
         if confirm.waitFor(timeout: 3) { confirm.tap() }
     }
 
-    /// A tap at the element's frame in the window (the Duo's inner screen reports the app's frame
-    /// in the screen's portrait axes).
+    /// At its frame in the window: the Duo's inner screen reports the app's frame in the screen's
+    /// portrait axes.
     private func tap(_ app: XCUIApplication, _ element: XCUIElement) {
         let window = app.windows.firstMatch
         let frame = element.frame

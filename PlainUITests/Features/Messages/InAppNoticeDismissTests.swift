@@ -1,8 +1,8 @@
 #if DEBUG
 import XCTest
 
-/// The in-app notice goes on the first try (owner, 2026-12-22): a slow small swipe up or aside, a
-/// flick each way, and a finger that catches it while it is still being put on.
+/// On the first try: a slow small swipe up or aside, a flick each way, and a finger that catches it
+/// while it is still being put on.
 @MainActor
 final class InAppNoticeDismissTests: XCTestCase {
     func testEverySwipeDismissesAtTheFirstTry() throws {
@@ -46,7 +46,7 @@ final class InAppNoticeDismissTests: XCTestCase {
         }
     }
 
-    /// A tap that lands as the sticker does was meant for the page.
+    /// It was meant for the page.
     func testATapAsItComesDoesNothing() throws {
         let (server, app, card) = try launch(["-PlainStickerSlow"])
         defer { server.stop() }
@@ -72,8 +72,7 @@ final class InAppNoticeDismissTests: XCTestCase {
         XCTAssertTrue(messages.waitForExistence(timeout: 5), "a tap opens the chat")
     }
 
-    /// A message that comes as Plain is back from another app and an address is being typed waits
-    /// for the field to close, then shows.
+    /// An address is being typed: it waits for the field to close, then shows.
     func testOneThatWaitsAsPlainComesBackStillShows() throws {
         let (server, app, card) = try launch()
         defer { server.stop() }
@@ -90,7 +89,6 @@ final class InAppNoticeDismissTests: XCTestCase {
         XCTAssertTrue(card.waitForExistence(timeout: 5), "the one that waited never came")
     }
 
-    /// A finger already down on the page when the sticker comes under it stays the page's.
     func testAFingerAlreadyDownStaysThePages() throws {
         let (server, app, card) = try launch()
         defer { server.stop() }

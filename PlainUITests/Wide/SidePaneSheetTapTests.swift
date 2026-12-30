@@ -1,11 +1,10 @@
 #if DEBUG
 import XCTest
 
-/// A single tap on a control in the side pane while the start-page search sheet is open dismisses
-/// the sheet and acts on the tapped control in the same tap (focusing a text field or activating a
-/// button), instead of only closing the sheet. Wide screens only (the Duo's inner screen, an iPad);
-/// elsewhere it skips.
-/// Captures: scripts/matrix.sh --rows duo-inner,ipad-pro-land -only-testing:PlainUITests/SidePaneSheetTapTests
+/// A tap on a control in the side pane while the start page's search sheet is open dismisses the
+/// sheet and acts on the control in the same tap. Wide screens only (the Duo's inner screen, an
+/// iPad); elsewhere it skips. Captures: scripts/matrix.sh --rows duo-inner,ipad-pro-land
+/// -only-testing:PlainUITests/SidePaneSheetTapTests
 @MainActor
 final class SidePaneSheetTapTests: XCTestCase {
     override func setUp() async throws {
@@ -15,7 +14,6 @@ final class SidePaneSheetTapTests: XCTestCase {
     func testOneTapOnThePaneFieldClosesTheSheetAndFocusesTheField() throws {
         let (app, searchField, searchRows, composerField) = try launchWithPaneAndStartPageSearchSheet()
 
-        // One tap on the composer field must dismiss the search sheet and focus the field together.
         app.tapMiddle(of: composerField)
 
         XCTAssertTrue(
@@ -45,7 +43,6 @@ final class SidePaneSheetTapTests: XCTestCase {
         XCTAssertFalse(historySegment.isSelected, "sidePane.section.history was already selected before the tap")
         historySegment.waitForStableFrame()
 
-        // One tap on History must dismiss the search sheet and switch the side pane to History.
         app.tapMiddle(of: historySegment)
 
         XCTAssertTrue(
@@ -95,7 +92,7 @@ final class SidePaneSheetTapTests: XCTestCase {
         XCTAssertFalse(historySegment.isSelected, "sidePane.section.history was already selected before the tap")
         historySegment.waitForStableFrame()
 
-        // Close the launch search sheet first so tapping addressPill drives an animated open.
+        // So that tapping addressPill drives an animated open.
         let searchField = app.textFields["searchField"].firstMatch
         let searchRows = app.descendants(matching: .any)["search.rows"].firstMatch
         if (searchField.exists && searchField.hasKeyboardFocus) || searchRows.exists {
@@ -179,7 +176,6 @@ final class SidePaneSheetTapTests: XCTestCase {
             "sidePane was already full width before tapping sidePane.expand (\(pane.frame), window \(window))"
         )
 
-        // One tap on Full Width must dismiss the search sheet and expand the side pane to full width.
         app.tapMiddle(of: expand)
 
         XCTAssertTrue(
@@ -204,9 +200,7 @@ final class SidePaneSheetTapTests: XCTestCase {
         shot("pane-tap-4-full-width")
     }
 
-    /// The side pane back open at launch beside the launch search (no Cancel on the iPad mini):
-    /// one tap on a chat row in the pane's list ends the search AND opens the chat (ship-gaps-2,
-    /// 2026-12-16: the first tap only ended the search).
+    /// The side pane back open at launch beside the launch search (no Cancel on the iPad mini).
     func testOneTapOnAChatRowWithTheLaunchSearchUpOpensTheChat() throws {
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainMessagesDesign", "standard", "-PlainMessagesOpen", "list"]
@@ -238,9 +232,7 @@ final class SidePaneSheetTapTests: XCTestCase {
         shot("pane-launch-1-chat-open")
     }
 
-    /// The same with the list's Start Fresh (a phone without the account key): one tap ends the
-    /// launch search AND opens the Passport with its question (ship-gaps-2, 2026-12-16: "the
-    /// Passport did not open on its ask").
+    /// On a phone without the account key: the Passport opens with its question.
     func testOneTapOnStartFreshWithTheLaunchSearchUpOpensThePassport() throws {
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainMessagesDesign", "setup-fresh", "-PlainMessagesOpen", "list", "-PlainPassport", "setup-list"]
@@ -274,9 +266,8 @@ final class SidePaneSheetTapTests: XCTestCase {
         shot("pane-launch-3-passport")
     }
 
-    /// The baseline for the one-tap test above: with the launch search ended first (Escape), Start
-    /// Fresh opens the Passport with its question. Tells a tap the search swallowed from a
-    /// Passport that does not open on this screen at all.
+    /// The baseline for the one-tap test above: it tells a tap the search swallowed from a Passport
+    /// that does not open on this screen at all.
     func testStartFreshWithTheSearchEndedOpensThePassport() throws {
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainMessagesDesign", "setup-fresh", "-PlainMessagesOpen", "list", "-PlainPassport", "setup-list"]
@@ -302,8 +293,6 @@ final class SidePaneSheetTapTests: XCTestCase {
         shot("pane-launch-6-passport-baseline")
     }
 
-    /// The launch search beside the side pane has a visible way out: Cancel, and a tap on it ends
-    /// the search (ship-gaps-2, 2026-12-16: on the Duo's inner screen a keyboard and no Cancel).
     func testTheLaunchSearchBesideThePaneHasCancel() throws {
         let (app, searchField) = try launchWithPaneAndTheLaunchSearch()
         let cancel = app.buttons["search.cancel"].firstMatch
@@ -318,7 +307,6 @@ final class SidePaneSheetTapTests: XCTestCase {
         shot("pane-launch-5-ended")
     }
 
-    /// Command-period ends the launch search beside the side pane, as everywhere else.
     func testCommandPeriodEndsTheLaunchSearchBesideThePane() throws {
         let (app, searchField) = try launchWithPaneAndTheLaunchSearch()
         app.typeKey(".", modifierFlags: .command)
@@ -345,9 +333,8 @@ final class SidePaneSheetTapTests: XCTestCase {
         return (app, searchField)
     }
 
-    /// A drag on the divider's handle with the sheet up closes the sheet as it starts and moves
-    /// the pane in the same drag (the handle sits outside the pane's view, so the sheet lets it
-    /// through by itself).
+    /// The sheet closes as the drag starts. The handle sits outside the pane's view, so the sheet
+    /// lets it through by itself.
     func testOneDragOnTheDividerWithTheSheetUpMovesThePane() throws {
         let (app, searchField, searchRows, _) = try launchWithPaneAndStartPageSearchSheet()
 
@@ -359,8 +346,8 @@ final class SidePaneSheetTapTests: XCTestCase {
         pane.waitForStableFrame()
         let widthBefore = pane.frame.width
         let window = app.windows.firstMatch.frame
-        // Far into the page: past every rest's line, so the pane ends at Full Width (or its
-        // widest rest) whatever rests this width has, never back where it was.
+        // Past every rest's line, so the pane ends at Full Width (or its widest rest) whatever
+        // rests this width has.
         let paneAtTrailing = abs(pane.frame.maxX - window.maxX) <= 1
         let travel = (window.width - widthBefore) * 0.9
         let dx: CGFloat = paneAtTrailing ? -travel : travel
@@ -374,7 +361,6 @@ final class SidePaneSheetTapTests: XCTestCase {
             "searchField still held keyboard focus after the drag on sidePane.divider"
         )
         XCTAssertTrue(waitUntil(timeout: 5) { !searchRows.exists }, "search.rows did not disappear after the drag")
-        // At rest, not a frame of the motion: the pane stays wider.
         pane.waitForStableFrame()
         XCTAssertGreaterThan(
             pane.frame.width, widthBefore + 20,

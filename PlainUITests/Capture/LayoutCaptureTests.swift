@@ -1,8 +1,8 @@
 import XCTest
 
-/// The paper lists and the screens beside them, each one time, for a before and after of a shared
-/// spacing, card or row change (docs/ui-reference.md, "Paper lists"). Captures only: it skips
-/// itself unless `PLAIN_CAPTURE=1` reaches the runner. Run it through
+/// The paper lists and the screens beside them, for a before and after of a shared spacing, card or
+/// row change (docs/ui-reference.md, "Paper lists"). Captures only: it skips itself unless
+/// `PLAIN_CAPTURE=1` reaches the runner. Run it through
 /// `scripts/matrix.sh --rows se,se-ax3,17-dark,duo-outer,ipad-mini -only-testing:PlainUITests/LayoutCaptureTests`.
 @MainActor
 final class LayoutCaptureTests: XCTestCase {
@@ -15,7 +15,6 @@ final class LayoutCaptureTests: XCTestCase {
         server = try startTestServer()
     }
 
-    /// The Passport and Settings, top and end, and two screens under Settings.
     func testCapturePassportAndSettings() throws {
         let app = launch(["-PlainAutoFillSeed", "address,cards", "-PlainPassport", "home"])
         let passport = app.otherElements["passportSheet"]
@@ -70,7 +69,6 @@ final class LayoutCaptureTests: XCTestCase {
         attachEveryScreen("settings-symbol-tap")
     }
 
-    /// The page sheet over a long host, the switcher's bar, then the lists the page sheet opens.
     func testCapturePageSheetAndLists() throws {
         let app = launch(["-PlainInMemoryStore", "-PlainSeedFavorites", "-PlainSeedArchive"])
         let field = app.textFields["searchField"]
@@ -149,7 +147,6 @@ final class LayoutCaptureTests: XCTestCase {
         attachEveryScreen("site-comments")
     }
 
-    /// The first run's two setup pages and the email step.
     func testCaptureSetup() throws {
         let app = XCUIApplication.isolated()
         app.launchArguments += ["-PlainInMemoryStore", "-PlainShowIntro", "-PlainForceDefaultBrowserPrompts", "-PlainIntroMessages",
@@ -172,7 +169,7 @@ final class LayoutCaptureTests: XCTestCase {
         attachEveryScreen("setup-email")
     }
 
-    /// The locked private screen, upright and on its side (the Duo is not turned here).
+    /// The Duo is not turned here.
     func testCapturePrivateLock() throws {
         let app = launch(["-PlainOpenPrivate", "http://" + server.address("/a"), "-PlainPrivateLock", "faceID", "-PlainPrivateLockAnswer", "cancel"])
         XCTAssertTrue(app.webViews.staticTexts["Page A"].waitFor(timeout: 15))

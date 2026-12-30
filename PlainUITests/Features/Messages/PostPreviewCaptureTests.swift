@@ -1,9 +1,9 @@
 import XCTest
 
-/// Captures of real post cards, one per platform, built by the app's own card builder from live
-/// public links at test time (`-PlainMessagesDesign previews`; docs/research/post-previews.md).
-/// It needs the network, and skips itself unless `PLAIN_CAPTURE=1` reaches the runner. Run it
-/// through `scripts/matrix.sh --rows se,se-dark,17,17-dark -only-testing:PlainUITests/PostPreviewCaptureTests`.
+/// One per platform, built by the app's own card builder from live public links at test time
+/// (`-PlainMessagesDesign previews`). It needs the network, and skips itself unless
+/// `PLAIN_CAPTURE=1` reaches the runner. Run it through
+/// `scripts/matrix.sh --rows se,se-dark,17,17-dark -only-testing:PlainUITests/PostPreviewCaptureTests`.
 /// A link whose site gives nothing shows its fallback card: the capture is the record either way.
 @MainActor
 final class PostPreviewCaptureTests: XCTestCase {

@@ -1,10 +1,9 @@
 #if DEBUG
 import XCTest
 
-/// Every Messages and sign-in text field with the keyboard up, in every state that adds lines
-/// (errors, the typo suggestion, resend, the counter), for the keyboard layout pass on every
-/// matrix row (docs/device-matrix.md). Debug builds only (the scenes are Debug hooks); it skips
-/// itself unless `PLAIN_CAPTURE=1` reaches the runner. Run it through
+/// Every Messages and sign-in text field with the keyboard up, in every state that adds lines, on
+/// every matrix row (docs/device-matrix.md). Debug builds only; it skips itself unless
+/// `PLAIN_CAPTURE=1` reaches the runner. Run it through
 /// `scripts/matrix.sh --rows se,duo-outer -only-testing:PlainUITests/KeyboardCaptureTests`.
 /// `PLAIN_KEYBOARD_SCENES` (comma separated shot names) narrows a run.
 @MainActor
@@ -17,7 +16,7 @@ final class KeyboardCaptureTests: XCTestCase {
         executionTimeAllowance = 900
     }
 
-    /// Onboarding's Messages step: each part of the sign-in, keyboard up.
+    /// Each part of the sign-in.
     func testKeyboard1Intro() throws {
         for scene in Self.signInScenes where wanted("kb-intro-\(scene)") {
             let app = XCUIApplication.isolated()
@@ -30,7 +29,7 @@ final class KeyboardCaptureTests: XCTestCase {
         }
     }
 
-    /// The update intro's Messages slide: the same form on the update's page.
+    /// The same form on the update's page.
     func testKeyboard2UpdateIntro() throws {
         for scene in ["email-typo", "email-late", "handle-taken"] where wanted("kb-update-\(scene)") {
             let app = XCUIApplication.isolated()
@@ -43,7 +42,6 @@ final class KeyboardCaptureTests: XCTestCase {
         }
     }
 
-    /// The Passport sheet's one-page sign-in.
     func testKeyboard3Sheet() throws {
         for scene in Self.signInScenes where wanted("kb-sheet-\(scene)") {
             let app = XCUIApplication.introSeen()
@@ -55,7 +53,7 @@ final class KeyboardCaptureTests: XCTestCase {
         }
     }
 
-    /// The Passport home: the profile's name, and Add a Friend's search.
+    /// The profile's name, and Add a Friend's search.
     func testKeyboard4PassportHome() throws {
         if wanted("kb-profile-name") {
             let app = XCUIApplication.introSeen()
@@ -85,7 +83,7 @@ final class KeyboardCaptureTests: XCTestCase {
         }
     }
 
-    /// The chat composer: empty, replying, editing, near and over the limit, and a group's name.
+    /// Empty, replying, editing, near and over the limit, and a group's name.
     func testKeyboard5Chat() throws {
         // Reply on Ana's last own message, Edit on Run club's (the group's last word is the
         // user's and minutes old, so its menu offers Edit). Each raises the keyboard itself.
@@ -147,7 +145,6 @@ final class KeyboardCaptureTests: XCTestCase {
         }
     }
 
-    /// Report's note.
     func testKeyboard6Report() throws {
         guard wanted("kb-report") else { return }
         let app = XCUIApplication.introSeen()
@@ -171,7 +168,7 @@ final class KeyboardCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// Site Comments' composer, replying, its counter and limit, and its report's note.
+    /// Replying, its counter and limit, and its report's note.
     func testKeyboard7SiteComments() throws {
         let server = try TestServer()
         try server.start()
@@ -200,7 +197,7 @@ final class KeyboardCaptureTests: XCTestCase {
         }
     }
 
-    /// The address field while Messages shares the screen (the side pane on a wide window).
+    /// The side pane on a wide window.
     func testKeyboard8AddressBesideMessages() throws {
         guard wanted("kb-address-messages") else { return }
         let app = launchMessages("standard", open: "list")
@@ -222,7 +219,7 @@ final class KeyboardCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// New Message's search with a name typed, and New Group's name with two people picked.
+    /// The search with a name typed, and New Group's name with two people picked.
     func testKeyboard9NewMessage() throws {
         guard wanted("kb-new-message") || wanted("kb-new-group") else { return }
         let app = launchMessages("standard", open: "list")
@@ -277,7 +274,7 @@ final class KeyboardCaptureTests: XCTestCase {
             }
             for _ in 0..<4 where !(name.exists && name.isHittable) {
                 // A row in view, else the sheet's middle: after the first swipe the first row can
-                // be out of the list's tree, and a swipe on it failed the test (iPhone SE).
+                // be out of the list's tree, and a swipe on it fails the test.
                 let row = people.allElementsBoundByIndex.first { $0.exists && !$0.frame.isEmpty && $0.isHittable }
                 if let row {
                     row.swipeDown()
@@ -305,7 +302,7 @@ final class KeyboardCaptureTests: XCTestCase {
         return app
     }
 
-    /// Opens the conversation titled `title` from the list (pinned or a row).
+    /// Pinned or a row.
     private func open(_ title: String, in app: XCUIApplication) -> Bool {
         let list = app.descendants(matching: .any)["messages.list"].firstMatch
         guard list.waitFor(timeout: 30) else { return false }

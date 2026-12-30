@@ -1,12 +1,9 @@
 import XCTest
 
-/// Private as a clear mode on wide screens (docs/decisions.md, "Private as a clear mode on wide
-/// screens, in Night and Horizon"): the strip and the sidebar list one mode's tabs, never the two
-/// mixed, with no switch of their own (owner, 2026-11-28: the tab switcher's Private | Tabs is
-/// the control; docs/research/private-mode-edges.md, revision 2); a split shows one mode.
-///
-/// They need a regular-width window: the Duo's inner screen unfolded (`scripts/duo-fold.sh <sim>
-/// Open`) or an iPad-size resizable window. Elsewhere they skip.
+/// docs/decisions.md, "Private as a clear mode on wide screens, in Night and Horizon": the strip
+/// and the sidebar list one mode's tabs, never the two mixed; a split shows one mode. They need a
+/// regular-width window: the Duo's inner screen unfolded (`scripts/duo-fold.sh <sim> Open`) or an
+/// iPad-size resizable window. Elsewhere they skip.
 @MainActor
 final class PrivateWideTests: XCTestCase {
     private var server: TestServer!
@@ -31,7 +28,7 @@ final class PrivateWideTests: XCTestCase {
         return app
     }
 
-    /// Skips unless the window is regular width (the strip and the sidebar show only there).
+    /// The strip and the sidebar show only there.
     private func requireWide(_ app: XCUIApplication, landscape: Bool = false) throws {
         let width = app.windows.firstMatch.frame.width
         try XCTSkipUnless(width >= (landscape ? 900 : 640), "needs a regular-width window (window is \(Int(width)) pt wide)")
@@ -45,7 +42,7 @@ final class PrivateWideTests: XCTestCase {
         }
         field.typeText(server.address(path) + "\n")
         guard app.webViews.staticTexts[heading].waitFor(timeout: 10) else {
-            // What the screen showed instead, for the triage (the inner screen is not `main`).
+            // What the screen showed instead (the inner screen is not `main`).
             for (index, screen) in XCUIScreen.screens.enumerated() {
                 let attachment = XCTAttachment(screenshot: screen.screenshot())
                 attachment.name = "missing-\(heading)-\(index)"
@@ -91,8 +88,8 @@ final class PrivateWideTests: XCTestCase {
         app.buttons["addressPill"].label == "Private Address"
     }
 
-    /// Closes the search field with its Cancel (on wide screens the card reaches the bottom, so
-    /// no page shows outside it to tap).
+    /// With its Cancel: on wide screens the card reaches the bottom, so no page shows outside it to
+    /// tap.
     private func closeSearch(_ app: XCUIApplication) {
         let cancel = app.buttons["search.cancel"]
         XCTAssertTrue(cancel.waitFor(timeout: 3))
@@ -112,9 +109,7 @@ final class PrivateWideTests: XCTestCase {
 
     // MARK: The strip
 
-    /// The switcher is the way between the modes on the strip layout: the tabs button opens it,
-    /// its Private side lists the private tabs, its Tabs side the regular ones. The strip lists
-    /// the shown mode's tabs from its second page tab.
+    /// On the strip layout the tabs button opens the switcher.
     func testTheStripShowsOneModeAndTheSwitcherMovesBetween() throws {
         let app = try launch()
         try requireWide(app)
@@ -128,7 +123,7 @@ final class PrivateWideTests: XCTestCase {
         XCTAssertTrue(app.buttons["newTabMenu.private"].waitFor(timeout: 3))
         app.buttons["newTabMenu.private"].tap()
         go(app, to: "/c", heading: "Page C")
-        // The row is part of the bar (D7 A): in private it lists the one private page.
+        // The row is part of the bar, so it shows with one page.
         wait("in private, one private page: the row lists it alone") { self.isPrivate(app) && tabs.count == 1 }
         app.buttons["newTab"].firstMatch.tap()
         go(app, to: "/long", heading: "Long Read")
@@ -167,8 +162,8 @@ final class PrivateWideTests: XCTestCase {
 
     // MARK: Split
 
-    /// A split shows one mode: going private in a split ends it (the other pane's tab stays open
-    /// in its list), and coming back through the switcher shows the one regular page.
+    /// Going private ends it (the other pane's tab stays open in its list), and coming back through
+    /// the switcher shows the one regular page.
     func testASplitEndsWhenTheModeChanges() throws {
         let app = try launch()
         try requireWide(app, landscape: true)
@@ -188,13 +183,12 @@ final class PrivateWideTests: XCTestCase {
 
         app.openSwitcher()
         XCTAssertTrue(app.buttons["galleryRegular"].waitFor(timeout: 3))
-        // A and B are one split: one entry, counted once (owner, 2026-12-01).
+        // One entry, counted once.
         XCTAssertEqual(app.buttons["galleryRegular"].value as? String, "1 tab", "A and B are still open, one split")
     }
 
-    /// F17 (docs/research/tab-model-2026-11-30.md): an empty pane never closes its partner. From
-    /// a split of a page and an empty pane, a private tab shows alone; back in regular, the page
-    /// and its empty half come back side by side.
+    /// From a split of a page and an empty pane, a private tab shows alone; back in regular, the
+    /// page and its empty half come back side by side.
     func testAnEmptyPaneNeverClosesItsPartner() throws {
         let app = try launch()
         try requireWide(app, landscape: true)
@@ -204,7 +198,7 @@ final class PrivateWideTests: XCTestCase {
         let width = app.windows.firstMatch.frame.width
         wait("page A in the right pane, the left one empty", timeout: 10) { a.exists && a.frame.minX > width / 3 }
 
-        // The empty pane: a touch on its paper focuses it (and may open its field).
+        // A touch on its paper focuses it (and may open its field).
         app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.6)).tap()
         if app.buttons["search.cancel"].waitFor(timeout: 3) { closeSearch(app) }
         wait("the empty pane has the focus") { !self.pillShows(app, "/a") }
@@ -227,17 +221,17 @@ final class PrivateWideTests: XCTestCase {
 
     // MARK: Closing the field never changes the mode (docs/research/private-mode-edges.md)
 
-    /// The private start screen with the private chrome, the regular page gone.
+    /// With the private chrome, the regular page gone.
     private func expectPrivateStart(_ app: XCUIApplication, _ why: String, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertTrue(app.staticTexts["start.privateTitle"].waitFor(timeout: 3), "\(why): the private start screen", file: file, line: line)
         XCTAssertTrue(isPrivate(app), "\(why): the bar says private", file: file, line: line)
         XCTAssertFalse(app.webViews.staticTexts["Page A"].exists, "\(why): not back on the regular page", file: file, line: line)
     }
 
-    /// The owner's steps on the inner screen: a regular page, New Private Tab from the tabs menu
-    /// and from the "+" long press, the field closed untouched with Cancel: still private. (The
-    /// keys' close, ⌘. and Escape, is the same `dismissSearchSheet`; it runs in PrivateModeTests on
-    /// the screens where the simulator's typed keys arrive.)
+    /// New Private Tab from the tabs menu and from the "+" long press over a regular page, the
+    /// field closed untouched with Cancel: still private. The keys' close (⌘. and Escape) is the
+    /// same `dismissSearchSheet`; it runs in PrivateModeTests on the screens where the simulator's
+    /// typed keys arrive.
     func testOwnerStepsStayPrivateWide() throws {
         let app = try launch()
         try requireWide(app)
@@ -262,10 +256,9 @@ final class PrivateWideTests: XCTestCase {
         }
     }
 
-    /// The sidebar's ways in: the Private row (none open) and its long press's New Private Tab.
-    /// The sidebar layout: in through the tabs menu, closed untouched, still private (the sidebar
-    /// goes: no private page to list); out through the switcher (the tabs button shows or hides
-    /// the sidebar there, so its long press's Show All Tabs), back on the regular tab seen last.
+    /// In through the tabs menu, closed untouched, still private; out through the switcher, back on
+    /// the regular tab seen last. The tabs button shows or hides the sidebar there, so the way to
+    /// the switcher is its long press's Show All Tabs.
     func testSidebarEntriesStayPrivate() throws {
         let app = try launch(["-PlainInMemoryStore", "-PlainTabLayout", "left"])
         try requireWide(app)
@@ -292,9 +285,7 @@ final class PrivateWideTests: XCTestCase {
         wait("the regular rows again") { self.sideRows(app).count == 2 }
     }
 
-    /// No Private | Tabs on the strip or in the sidebar (owner, 2026-11-28): the switcher's is
-    /// the mode control. The strip lists the shown mode from its second page tab: one private page
-    /// beside regular ones shows no strip.
+    /// The switcher's Private | Tabs is the mode control.
     func testNoModeSwitchOnTheStripOrInTheSidebar() throws {
         for layout in ["above", "left"] {
             let app = try launch(["-PlainInMemoryStore", "-PlainTabLayout", layout])
@@ -304,15 +295,14 @@ final class PrivateWideTests: XCTestCase {
             go(app, to: "/b", heading: "Page B")
             let list = layout == "above" ? stripTabs(app) : sideRows(app)
             wait("\(layout): two regular tabs listed") { list.count == 2 }
-            // The sidebar's footer has its Private switch since 2026-12-01 (owner: "private mode
-            // can be toggled from the side menu"); the strip still has none.
+            // The sidebar's footer has its own Private switch.
             for id in ["tabStrip.private", "tabStrip.regular", "sideTabs.regular"] {
                 XCTAssertFalse(app.descendants(matching: .any)[id].exists, "\(layout): no \(id)")
             }
             tabsMenu(app, pick: "New Private Tab")
             go(app, to: "/c", heading: "Page C")
-            // The row is part of the bar (D7 A) and the sidebar its tab half (2026-12-01): both
-            // list the one private page.
+            // The row is part of the bar and the sidebar its tab half: both list the one private
+            // page.
             wait("\(layout): one private page, listed") { self.isPrivate(app) && list.count == 1 }
             app.buttons[layout == "above" ? "newTab" : "sideTabs.newTab"].firstMatch.tap()
             go(app, to: "/long", heading: "Long Read")
@@ -321,8 +311,8 @@ final class PrivateWideTests: XCTestCase {
         }
     }
 
-    /// A regular split, New Private Tab, closed untouched: one private pane on its start screen;
-    /// A and B stay open in the regular list.
+    /// New Private Tab over a regular split, closed untouched: one private pane on its start
+    /// screen; A and B stay open in the regular list.
     func testSplitEntryStaysPrivate() throws {
         let app = try launch()
         try requireWide(app, landscape: true)
@@ -337,15 +327,14 @@ final class PrivateWideTests: XCTestCase {
         closeSearch(app)
         expectPrivateStart(app, "from a split")
         XCTAssertFalse(b.exists, "the split ended")
-        // A and B are still open: the switcher's Tabs side counts them.
         tabsMenu(app, pick: "Show All Tabs")
         XCTAssertTrue(app.buttons["galleryRegular"].waitFor(timeout: 3))
-        // A and B are one split: one entry, counted once (owner, 2026-12-01).
+        // One entry, counted once.
         XCTAssertEqual(app.buttons["galleryRegular"].value as? String, "1 tab", "A and B are still open, one split")
     }
 
-    /// The reverse on the inner screen, and the same mode: a private "+" goes back to its private
-    /// page; New Tab from the long press, closed untouched, stays regular.
+    /// The reverse on the inner screen: New Tab from the long press, closed untouched, stays
+    /// regular.
     func testNewTabFromPrivateStaysRegularWide() throws {
         let app = try launch()
         try requireWide(app)
@@ -354,8 +343,7 @@ final class PrivateWideTests: XCTestCase {
         go(app, to: "/b", heading: "Page B")
         app.buttons["newTab"].firstMatch.tap()
         closeSearch(app)
-        // An untouched New Tab stays (owner D1, 2026-11-30): the private "+" rests on its private
-        // start screen; it no longer goes back to Page B.
+        // An untouched New Tab stays: the private "+" rests on its private start screen.
         wait("the private '+' stays, private") { app.staticTexts["start.privateTitle"].exists && self.isPrivate(app) }
 
         app.buttons["newTab"].firstMatch.press(forDuration: 1.0)
@@ -369,8 +357,8 @@ final class PrivateWideTests: XCTestCase {
 
     // MARK: Captures
 
-    /// The owner's steps on a wide screen for review, with `PLAIN_CAPTURE=1` only (the strip, the
-    /// sidebar, then a split): New Private Tab over a regular page, the sheet, Cancel.
+    /// For review, with `PLAIN_CAPTURE=1` only (the strip, the sidebar, then a split): New Private
+    /// Tab over a regular page, the sheet, Cancel.
     func testCaptureOwnerStepsWide() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let tag = ProcessInfo.processInfo.environment["PLAIN_CAPTURE_TAG"].map { "\($0)-" } ?? ""
@@ -413,9 +401,8 @@ final class PrivateWideTests: XCTestCase {
         attachEveryScreen("\(tag)ow-split-3-closed")
     }
 
-    /// Screenshots of wide private states for design review, with `PLAIN_CAPTURE=1` only:
-    /// `PLAIN_CAPTURE_TAG` prefixes each (the row: inner landscape or portrait, light or dark).
-    /// Each state is its own launch (`-PlainOpen`, `-PlainOpenPrivate`, `-PlainTabLayout`,
+    /// For design review, with `PLAIN_CAPTURE=1` only: `PLAIN_CAPTURE_TAG` prefixes each. Each
+    /// state is its own launch (`-PlainOpen`, `-PlainOpenPrivate`, `-PlainTabLayout`,
     /// `-PlainSidebar`), and each private one has its regular twin with the same tabs.
     func testCaptureWidePrivateStates() throws {
         let environment = ProcessInfo.processInfo.environment
@@ -443,17 +430,16 @@ final class PrivateWideTests: XCTestCase {
             if let sidebar { arguments += ["-PlainSidebar", sidebar] }
             if let privatePages { arguments += ["-PlainOpenPrivate", privatePages] }
             let app = try launch(arguments)
-            // Every page opened (they open one at a time past four), the last private one on screen.
-            // The list shows from the mode's second page tab: one private page has none.
+            // Every page opened (they open one at a time past four), the last private one on
+            // screen.
             let list = layout == "above" ? stripTabs(app) : sideRows(app)
             let listed = count > 1 ? count : 0
             wait("all \(count) private pages open", timeout: 40) { list.count == listed && self.isPrivate(app) }
             // Settle before the shot.
             pause(2)
             attachEveryScreen("\(tag)-\(name)-private")
-            // Its regular twin, through the switcher (the one mode control): the same tabs open.
-            // The tabs button opens it, except beside a sidebar (it shows and hides the sidebar
-            // there): then the tabs menu's Show All Tabs.
+            // Its regular twin, with the same tabs. Beside a sidebar the tabs button shows and
+            // hides it, so the way to the switcher there is the tabs menu's Show All Tabs.
             if layout == "above" || listed < 2 {
                 app.openSwitcher()
             } else {
@@ -470,8 +456,8 @@ final class PrivateWideTests: XCTestCase {
             app.terminate()
         }
 
-        // The private start screen and the focused field in private, with the strip; then the
-        // entry from a regular page frame by frame (as fast as the runner can take them).
+        // With the strip; then the entry from a regular page frame by frame (as fast as the runner
+        // can take them).
         var app = try launch(["-PlainInMemoryStore", "-PlainTabLayout", "above", "-PlainOpen", two])
         tabsMenu(app, pick: "New Private Tab")
         // Settle before the shot.
@@ -493,8 +479,7 @@ final class PrivateWideTests: XCTestCase {
         for index in 0..<4 { attachEveryScreen("\(tag)-entry-\(index)") }
         app.terminate()
 
-        // A private split: two private pages side by side (five pages: they open one at a time,
-        // each loaded before the next).
+        // Five pages: they open one at a time, each loaded before the next.
         app = try launch([
             "-PlainInMemoryStore", "-PlainTabLayout", "above", "-PlainOpen", two,
             "-PlainOpenPrivate", ["/article", "/long", "/light-site"].map(url).joined(separator: ","), "-PlainSplit",

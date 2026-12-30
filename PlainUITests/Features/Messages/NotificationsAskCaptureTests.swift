@@ -1,8 +1,7 @@
 import XCTest
 
-/// Captures of the notifications ask (docs/research/notification-permission.md): the Turn On card
-/// after a sign-up's print on the Passport sheet and on the intro's Messages step, the
-/// conversation's one line (the second chance), and the Passport's row after a no. iOS's answer
+/// The Turn On card after a sign-up's print on the Passport sheet and on the intro's Messages step,
+/// the conversation's one line (the second chance), and the Passport's row after a no. iOS's answer
 /// is scripted with `-PlainSystemAccess notifications=…`, so no system prompt shows. Debug builds
 /// only; it skips itself unless `PLAIN_CAPTURE=1` reaches the runner. Run it through
 /// `scripts/matrix.sh --rows 17,17-dark,se,duo-outer,duo-inner -only-testing:PlainUITests/NotificationsAskCaptureTests`.
@@ -13,7 +12,7 @@ final class NotificationsAskCaptureTests: XCTestCase {
         continueAfterFailure = true
     }
 
-    /// The sheet: the print, then the card; Not Now, then the Passport with its row.
+    /// The print, then the card; Not Now, then the Passport with its row.
     func testCapture1SheetCard() throws {
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainPassport", "print", "-PlainSystemAccess", "notifications=notAsked"]
@@ -28,7 +27,7 @@ final class NotificationsAskCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// The Passport's row after a no: "Off", and a tap opens Plain's notification settings.
+    /// After a no: "Off", and a tap opens Plain's notification settings.
     func testCapture2RowOff() throws {
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainPassport", "home", "-PlainSystemAccess", "notifications=denied"]
@@ -41,7 +40,7 @@ final class NotificationsAskCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// The intro's Messages step: the print where the fields were, then the card.
+    /// The print where the fields were, then the card.
     func testCapture3IntroCard() throws {
         let app = XCUIApplication.isolated()
         app.launchArguments += [

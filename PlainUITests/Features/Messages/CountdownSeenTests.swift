@@ -1,18 +1,17 @@
 #if DEBUG
 import XCTest
 
-/// Who has read a countdown (fix-seen-face-twice; docs/state-rules.md, "Messages: who has read a
-/// group message") on the made-up data (`-PlainMessagesDesign countdownSeen`): a person whose
-/// answer face shows under a countdown has no seen face under it too. Debug builds.
+/// docs/state-rules.md, "Messages: who has read a group message", on the made-up data
+/// (`-PlainMessagesDesign countdownSeen`): a person whose answer face shows under a countdown has
+/// no seen face under it too. Debug builds.
 @MainActor
 final class CountdownSeenTests: XCTestCase {
     override func setUp() async throws {
         continueAfterFailure = false
     }
 
-    /// Games: the user's own countdown, Leo answered In and read it, Sam read it. Then Sam
-    /// answers In and Leo changes to Late (`playCountdownSeen`). Game night: who answered read on
-    /// to Ana's, whose capsules show.
+    /// Games: the user's own countdown, Leo answered In and read it, Sam read it. Then Sam answers
+    /// In and Leo changes to Late (`playCountdownSeen`).
     func testAnswerAndSeenFaces() throws {
         let app = launch()
         XCTAssertTrue(open("Games", in: app), "Games opens")
@@ -55,8 +54,7 @@ final class CountdownSeenTests: XCTestCase {
         shot("countdown-seen-read-on")
     }
 
-    /// The moment an answer is tapped: the In capsule travels to the 👍 chip (a strip of frames,
-    /// at a quarter speed). Game night: Ana's countdown, unanswered.
+    /// The In capsule travels to the 👍 chip as it is tapped: a strip of frames, at a quarter speed.
     func testAnswerTravelsToItsChip() throws {
         let app = launch(["-PlainAnimationSpeed", "0.25"])
         XCTAssertTrue(open("Game night", in: app), "Game night opens")
@@ -84,7 +82,7 @@ final class CountdownSeenTests: XCTestCase {
         return app
     }
 
-    /// Opens a conversation from the list (a pinned tile, or a row).
+    /// A pinned tile, or a row.
     private func open(_ title: String, in app: XCUIApplication) -> Bool {
         let list = app.descendants(matching: .any)["messages.list"].firstMatch
         guard list.waitFor(timeout: 30) else { return false }

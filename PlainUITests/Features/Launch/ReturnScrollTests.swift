@@ -1,13 +1,10 @@
 import XCTest
 
-/// The page still scrolls after the app leaves and comes back (owner, 2026-12-17, b98/b99 on the
-/// Duo: back from the Home Screen the page stood still while buttons still worked, until a
-/// restart). A short time away keeps everything as it was; a long time away opens a fresh search
-/// over the page, and once it is put away the page scrolls again.
+/// After a short time away, and after a long one, which opens a fresh search over the page.
 @MainActor
 final class ReturnScrollTests: XCTestCase {
     private var server: TestServer!
-    /// Five hours: past `FixedChoices.freshSearchAfter` (4 hours).
+    /// Past `FixedChoices.freshSearchAfter` (4 hours).
     private static let longAway = ["-PlainAwayOffset", "18000"]
 
     override func setUp() async throws {
@@ -56,20 +53,19 @@ final class ReturnScrollTests: XCTestCase {
         assertPageScrolls(app, "after the fresh search closed by a tap on the page")
     }
 
-    /// The system ended Plain while it was away (it does, in the background): coming back is a
-    /// launch, with the page's picture over the restored page until the live page has painted.
-    /// The picture takes every touch while it holds, so it must go.
+    /// The system ended Plain while it was away: coming back is a launch, with the page's picture
+    /// over the restored page until the live page has painted. The picture takes every touch while
+    /// it holds, so it must go.
     func testAPageRestoredAtLaunchScrolls() throws {
         try assertRestoredPageScrolls("/long")
     }
 
-    /// The same with an address whose query WebKit and Foundation write differently (`|`).
+    /// Its query is one that WebKit and Foundation write differently (`|`).
     func testAPageWithAnUnusualAddressRestoredAtLaunchScrolls() throws {
         try assertRestoredPageScrolls("/long?q=a|b")
     }
 
-    /// While the picture still waits on a slow page, a finger on it ends the wait: the picture
-    /// goes at that touch and the page is the person's, never a frozen screen.
+    /// While the picture still waits on a slow page, a touch ends the wait: never a frozen screen.
     func testATouchOnTheHeldPictureLetsThePageGo() throws {
         let first = XCUIApplication.introSeen()
         first.launchArguments += ["-PlainTestStore", "-PlainResetStore"]
@@ -89,10 +85,8 @@ final class ReturnScrollTests: XCTestCase {
         XCTAssertTrue(waitUntil(timeout: 1.5) { !picture.exists || !picture.isHittable }, "a touch on the picture lets it go")
     }
 
-    /// Return after return, the bar comes back exactly as it was: one layout, the pill where it
-    /// rested, the page scrolling. Once (b99, the Duo's outer screen, 10:57) a return brought the
-    /// vertical bar and the bottom pill at once, the pill too wide and under the bar, and the page
-    /// frozen; another return fixed it.
+    /// One layout, never the vertical bar and the bottom pill at once, the pill where it rested,
+    /// the page scrolling.
     func testTheBarComesBackAsItWasAfterEveryReturn() throws {
         let app = launch([])
         let pill = app.buttons["addressPill"].firstMatch
@@ -147,7 +141,6 @@ final class ReturnScrollTests: XCTestCase {
         return app
     }
 
-    /// A swipe up moves the page: its heading goes up by more than a little.
     private func assertPageScrolls(_ app: XCUIApplication, _ when: String, file: StaticString = #filePath, line: UInt = #line) {
         let page = app.webViews.firstMatch
         XCTAssertTrue(page.waitFor(timeout: 5), "a page \(when)", file: file, line: line)

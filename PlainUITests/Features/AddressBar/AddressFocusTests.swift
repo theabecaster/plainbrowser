@@ -1,9 +1,7 @@
 import XCTest
 
-/// The focused address bar (docs/decisions.md, "Address focus and the page sheet" and "The page's
-/// address in the field"): never empty, the page's address opens selected with Copy inside the
-/// field, editing part of it stays in its tab, Copy copies, a copied link is offered, and private
-/// tabs show no history. Typing over it loads in the same tab too: TypeInPlaceTests.
+/// docs/decisions.md, "Address focus and the page sheet" and "The page's address in the field".
+/// Typing over the address loads in the same tab too: TypeInPlaceTests.
 @MainActor
 final class AddressFocusTests: XCTestCase {
     private var server: TestServer!
@@ -26,9 +24,8 @@ final class AddressFocusTests: XCTestCase {
         return field
     }
 
-    /// Puts the caret at the end of the field's text, as a tap past the text does (just before
-    /// Copy; the test addresses are short): the opening selection goes, and what is typed next
-    /// edits the address.
+    /// As a tap past the text does (just before Copy; the test addresses are short): the opening
+    /// selection goes, and what is typed next edits the address.
     private func placeCaretAtEnd(_ field: XCUIElement, _ app: XCUIApplication) {
         let copy = app.buttons["field.copy"]
         XCTAssertTrue(copy.waitFor(timeout: 2))
@@ -44,7 +41,6 @@ final class AddressFocusTests: XCTestCase {
         let app = try launch(["-PlainSeedFavorites", "-PlainSeedHistory"])
         app.go(to: server.address("/a"), heading: "Page A", timeout: 15)
         let field = focus(app)
-        // The field opens with the page's address and Copy inside it.
         XCTAssertEqual(field.value as? String, "http://" + server.address("/a"), "the page's address in the field")
         XCTAssertTrue(app.buttons["field.copy"].waitFor(timeout: 1), "Copy inside the field")
         XCTAssertTrue(app.buttons["favorite.0"].exists, "favorites above the keyboard")
@@ -53,8 +49,7 @@ final class AddressFocusTests: XCTestCase {
         XCTAssertFalse(app.buttons["focus.hint"].exists)
     }
 
-    /// The address opens all selected: the first keystroke replaces it, and Copy gives way to the
-    /// field's own controls.
+    /// The first keystroke replaces it, and Copy gives way to the field's own controls.
     func testTheAddressOpensSelected() throws {
         let app = try launch()
         app.go(to: server.address("/a"), heading: "Page A", timeout: 15)
@@ -68,7 +63,6 @@ final class AddressFocusTests: XCTestCase {
         XCTAssertFalse(app.buttons["field.copy"].exists)
     }
 
-    /// The caret put in the address and part of it changed: an edit of this page, in its tab.
     func testEditingTheAddressLoadsInTheSameTab() throws {
         let app = try launch()
         app.go(to: server.address("/a"), heading: "Page A", timeout: 15)
@@ -99,7 +93,6 @@ final class AddressFocusTests: XCTestCase {
         XCTAssertEqual(field.value as? String, "http://" + server.address("/a"))
         XCTAssertFalse(address.exists, "the sheet went down as the field came up")
         XCTAssertTrue(app.buttons["field.copy"].exists, "Copy inside the field")
-        // The caret waits at the end: what is typed edits this page, in its tab.
         pause(0.6)
         field.typeText(XCUIKeyboardKey.delete.rawValue + "b\n")
         app.waitForPage("Page B", timeout: 15)
@@ -108,7 +101,6 @@ final class AddressFocusTests: XCTestCase {
         XCTAssertTrue(app.buttons["forward"].isEnabled, "the same tab went to B")
     }
 
-    /// Copy inside the field copies the page's address and says so; another page offers it.
     func testCopiedLinkIsOfferedOnAnotherPage() throws {
         let app = try launch()
         app.go(to: server.address("/a"), heading: "Page A", timeout: 15)
@@ -117,7 +109,7 @@ final class AddressFocusTests: XCTestCase {
         XCTAssertTrue(copy.waitFor(timeout: 1))
         copy.tap()
         XCTAssertEqual(copy.label, "Copied", "the check mark answers the copy")
-        // Still on A: its own address is not offered.
+        // Its own address is not offered.
         XCTAssertFalse(app.buttons["focus.copiedLink"].exists, "the page on screen is never offered")
         XCTAssertEqual(field.value as? String, "http://" + server.address("/a"), "the address stays, selected")
         field.typeText(server.address("/b") + "\n")

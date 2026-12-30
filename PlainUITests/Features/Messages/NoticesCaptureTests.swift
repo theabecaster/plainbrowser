@@ -1,13 +1,9 @@
 #if DEBUG
 import XCTest
 
-/// Captures of Notices for design review and the matrix (`-PlainNotices <scenario>`): the list
-/// with every kind of entry, the toast, the appeal's field and its states, the banned Passport,
-/// a report's outcome; and, with `PLAIN_STRIP=1`, frame strips of the toast arriving, an
-/// appeal being sent, Notices opening from the Passport and closing, and the banned Passport as
-/// its entry arrives, at a quarter speed
-/// (`-PlainAnimationSpeed 0.25`). Skips itself unless `PLAIN_CAPTURE=1` reaches the runner.
-/// Run it through
+/// For design review and the matrix (`-PlainNotices <scenario>`); with `PLAIN_STRIP=1`, frame
+/// strips at a quarter speed (`-PlainAnimationSpeed 0.25`). Skips itself unless `PLAIN_CAPTURE=1`
+/// reaches the runner. Run it through
 /// `scripts/matrix.sh --rows se,17,max,duo-outer -only-testing:PlainUITests/NoticesCaptureTests`.
 @MainActor
 final class NoticesCaptureTests: XCTestCase {
@@ -16,15 +12,15 @@ final class NoticesCaptureTests: XCTestCase {
         continueAfterFailure = true
     }
 
-    /// The list: a removal just told, a hold, a waiting appeal, an answer, a reversal and a
-    /// report's outcome; then scrolled to its end; then a text opened whole.
+    /// A removal just told, a hold, a waiting appeal, an answer, a reversal and a report's outcome;
+    /// then scrolled to its end; then a text opened whole.
     func testCapture1List() throws {
         let app = passport("home", notices: "notices")
         open(app)
         pause(1.5)
         attachEveryScreen("notices-list")
-        // Swipe the list itself and check it moved: a swipe on the window left the Duo inner
-        // screen's list where it was, and the capture passed with the top shown twice.
+        // Swipe the list itself and check it moved: a swipe on the window leaves the Duo inner
+        // screen's list where it was.
         let list = app.descendants(matching: .any)["notices"].firstMatch
         // The top entry, the waiting appeal on blog.example, by its own id: a bare
         // "notice.title" would find the next row once this one scrolls away.
@@ -42,7 +38,7 @@ final class NoticesCaptureTests: XCTestCase {
         attachEveryScreen("notices-report")
     }
 
-    /// The toast at the open, over the start screen.
+    /// At the open, over the start screen.
     func testCapture2Toast() throws {
         let app = shell("removed")
         let toast = app.buttons["toastButton"]
@@ -51,7 +47,7 @@ final class NoticesCaptureTests: XCTestCase {
         attachEveryScreen("notices-toast")
     }
 
-    /// The appeal: the field with words, sending, failed, limited, sent.
+    /// The field with words, sending, failed, limited, sent.
     func testCapture3Appeal() throws {
         let app = passport("home", notices: "slow")
         open(app)
@@ -80,15 +76,14 @@ final class NoticesCaptureTests: XCTestCase {
             XCTAssertTrue(failure.waitFor(timeout: 10), "the \(scenario) line")
             pause(0.8)
             attachEveryScreen(name)
-            // At the accessibility text sizes Cancel is under the fold: it scrolls into reach
-            // (the 17-ax3 and se-ax3 matrix rows prove it; elsewhere it is in reach at once).
+            // At the accessibility text sizes Cancel is under the fold: it scrolls into reach.
             let list = app.descendants(matching: .any)["notices"].firstMatch
             XCTAssertTrue(scrollsIntoReach(entry.buttons["notice.cancel"], in: list), "Cancel scrolls into reach")
             app.terminate()
         }
     }
 
-    /// The banned Passport: the notice with its appeal, the field, sent; an answer.
+    /// The notice with its appeal, the field, sent; an answer.
     func testCapture4Banned() throws {
         let app = passport("banned", notices: "banned")
         _ = app.buttons["notice.appeal"].waitFor(timeout: 10)
@@ -119,9 +114,8 @@ final class NoticesCaptureTests: XCTestCase {
         assertLeavingScrollsIntoReach(answered)
     }
 
-    /// Frame strips (`PLAIN_STRIP=1`): the toast arriving, an appeal sent (field to "Appeal
-    /// sent"), and Notices opening and closing, at a quarter speed, a shot as fast as the runner
-    /// takes them.
+    /// `PLAIN_STRIP=1`: the toast arriving, an appeal sent (field to "Appeal sent"), and Notices
+    /// opening and closing, at a quarter speed, a shot as fast as the runner takes them.
     func testCapture9Strips() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_STRIP"] == "1", "strips run on request only")
         let app = XCUIApplication.introSeen()
@@ -164,9 +158,8 @@ final class NoticesCaptureTests: XCTestCase {
 
     // MARK: Helpers
 
-    /// Swipes `scrollable` up until `element` can be tapped, at most four swipes, and says whether
-    /// it got there. The accessibility text sizes push the last controls under the fold, which is
-    /// fine only while they scroll into reach.
+    /// At most four swipes up; says whether it got there. The accessibility text sizes push the
+    /// last controls under the fold, which is fine only while they scroll into reach.
     private func scrollsIntoReach(_ element: XCUIElement, in scrollable: XCUIElement) -> Bool {
         var swipes = 0
         while !(element.exists && element.isHittable), swipes < 4 {
@@ -177,16 +170,15 @@ final class NoticesCaptureTests: XCTestCase {
         return element.exists && element.isHittable
     }
 
-    /// The banned Passport's Sign Out and Delete Account scroll into reach (under the fold at
-    /// the accessibility text sizes; the 17-ax3 and se-ax3 matrix rows prove it).
+    /// Sign Out and Delete Account are under the fold at the accessibility text sizes.
     private func assertLeavingScrollsIntoReach(_ app: XCUIApplication, line: UInt = #line) {
         let sheet = app.descendants(matching: .any)["bannedNotice"].firstMatch
         XCTAssertTrue(scrollsIntoReach(app.buttons["banned.signOut"], in: sheet), "Sign Out scrolls into reach", line: line)
         XCTAssertTrue(scrollsIntoReach(app.buttons["banned.deleteAccount"], in: sheet), "Delete Account scrolls into reach", line: line)
     }
 
-    /// The entry's arrow while it reads "Sending". A query, so asking after the arrow is gone
-    /// answers false instead of failing the test as reading `label` would.
+    /// A query, so asking after the arrow is gone answers false instead of failing the test as
+    /// reading `label` would.
     private func sending(in entry: XCUIElement) -> XCUIElement {
         entry.buttons.matching(NSPredicate(format: "identifier == %@ AND label == %@", "notice.send", L("Sending"))).firstMatch
     }

@@ -1,13 +1,12 @@
 import XCTest
 
-/// A turn of the phone keeps the reader's place: on its side and back upright, the page is at the
-/// same scroll position to the point, and WebKit only ever lays it out at the widths the screen
-/// has (no width from one orientation's insets on the other's frame mid-turn, which reflowed the
-/// page and lost its place). The page (`TestServer`'s `/turn`) reports both.
-///
+/// A turn of the phone and back: the page is at the same scroll position to the point, and WebKit
+/// only ever lays it out at the widths the screen has (no width from one orientation's insets on
+/// the other's frame mid-turn, which reflows the page and loses its place). The page
+/// (`TestServer`'s `/turn`) reports both.
 /// An iPhone turns through XCUIDevice. The Duo turns only with Device Hub: with
-/// `TEST_RUNNER_PLAIN_TURN_EXTERNAL=1` the test prints `TURNMARK` and waits while the job turns
-/// the simulator (`scripts/duo-fold.sh <name> "Rotate Right"`, four times, ending upright).
+/// `TEST_RUNNER_PLAIN_TURN_EXTERNAL=1` the test prints `TURNMARK` and waits while the job turns the
+/// simulator (`scripts/duo-fold.sh <name> "Rotate Right"`, four times, ending upright).
 @MainActor
 final class RotationTests: XCTestCase {
     private var server: TestServer!
@@ -22,7 +21,7 @@ final class RotationTests: XCTestCase {
         return app
     }
 
-    /// The page's report: its scroll position and width once it rests.
+    /// Its scroll position and width once it rests.
     private func rest(_ app: XCUIApplication) -> (scroll: Double, width: Int)? {
         let text = app.webViews.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Turn scroll'")).firstMatch
         guard text.waitFor(timeout: 5) else { return nil }
@@ -31,8 +30,8 @@ final class RotationTests: XCTestCase {
         return (scroll, width)
     }
 
-    /// The widths the page stayed at for 100 ms or more (`widths`), or every width a resize
-    /// brought however briefly (`every`), in order.
+    /// The widths it stayed at for 100 ms or more (`widths`), or every width a resize brought
+    /// however briefly (`every`), in order.
     private func widths(_ app: XCUIApplication, _ kind: String = "Widths") -> [Int] {
         let text = app.webViews.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", kind)).firstMatch
         guard text.waitFor(timeout: 5) else { return [] }
@@ -79,10 +78,9 @@ final class RotationTests: XCTestCase {
         XCTAssertTrue(widths(app, "Every").dropFirst(earlier).contains { $0 != before.width }, "the page never turned")
         XCTAssertEqual(after.width, before.width, "back upright at the width it had")
         XCTAssertEqual(after.scroll, before.scroll, "the reader's place is kept to the point")
-        // Upright and on its side: it rests at two widths, never at a third from one orientation's
-        // insets on the other's frame (that one lasted the whole turn). WebKit hears of a web
-        // view's new frame and of its new insets in two messages, so a width between them can
-        // pass for a moment; public API has no way to hand it both at once.
+        // It rests at two widths, never at a third from one orientation's insets on the other's
+        // frame. WebKit hears of a web view's new frame and of its new insets in two messages, so a
+        // width between them can pass for a moment; public API has no way to hand it both at once.
         // On the Duo the job turns it all the way round, through both sides, whose safe areas
         // differ (the vertical bar's side): two landscape widths there, so only the end is checked.
         if !external {
@@ -90,9 +88,9 @@ final class RotationTests: XCTestCase {
         }
     }
 
-    /// On its side, either way round, the page is laid out between the safe area's sides with the
-    /// page's own background beside it (docs/decisions.md, "A phone on its side"): the content box
-    /// keeps the same margin left and right, and the page's width plus those insets is the window.
+    /// Either way round, with the page's own background beside it (docs/decisions.md, "A phone on
+    /// its side"): the content box keeps the same margin left and right, and the page's width plus
+    /// those insets is the window.
     func testOnItsSideThePageSitsBetweenTheSafeAreasSides() throws {
         try skipIfDuoRotation()
         // The pane probe says the window's safe area sides, as UIKit has them.

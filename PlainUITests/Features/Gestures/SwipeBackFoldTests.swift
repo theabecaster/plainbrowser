@@ -1,10 +1,9 @@
 import XCTest
 
-/// The swipe back in a sheet through a fold: on the closed Duo it starts at the glass edge, beside
-/// the card; unfolded, the card is centered and it starts at the card's own edge (docs/decisions.md,
-/// "The swipe back from the glass edge in a sheet").
-///
-/// The Duo folds only with Device Hub: see `AddressFieldFoldTests` for the steps the job presses.
+/// On the closed Duo it starts at the glass edge, beside the card; unfolded, the card is centered
+/// and it starts at the card's own edge (docs/decisions.md, "The swipe back from the glass edge in
+/// a sheet"). The Duo folds only with Device Hub: see `AddressFieldFoldTests` for the steps the job
+/// presses.
 @MainActor
 final class SwipeBackFoldTests: XCTestCase {
     func testSettingsGoesBackClosedUnfoldedAndClosedAgain() throws {
@@ -68,7 +67,6 @@ final class SwipeBackFoldTests: XCTestCase {
         swipe(from: 1, width: window.frame.width)
         XCTAssertTrue(duck.waitForAbsence(timeout: 3) && engine.exists, "folded shut, the swipe from the glass edge goes back")
 
-        // Closed while unfolded: the next sheet, folded shut, has its swipe back too.
         push()
         fold(3, "O") { $0.width > 900 }
         window.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: 0.6)).tap()

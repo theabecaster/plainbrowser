@@ -1,9 +1,8 @@
 #if DEBUG
 import XCTest
 
-/// A message's menu while the user is typing: the keyboard goes down for the menu, as in
-/// Messages, and comes back when the menu closes (it stayed up behind the dimming, design round
-/// 2026-12-06). Debug builds (the made-up Messages data, `-PlainMessagesDesign`).
+/// The keyboard goes down for the menu, as in Messages, and comes back when the menu closes. Debug
+/// builds (the made-up Messages data, `-PlainMessagesDesign`).
 @MainActor
 final class MessageMenuKeyboardTests: XCTestCase {
     override func setUp() async throws {
@@ -27,9 +26,9 @@ final class MessageMenuKeyboardTests: XCTestCase {
         pause(0.8)
         shot("kb-chat-menu")
 
-        // A tap on the dimmed history closes the menu: the keyboard is back for the draft.
-        // On the history's leading side, from its own corner (own messages' menus open at the
-        // trailing side; an offset from the app's lands elsewhere in landscape).
+        // A tap on the dimmed history closes the menu. On the history's leading side, from its own
+        // corner (own messages' menus open at the trailing side; an offset from the app's lands
+        // elsewhere in landscape).
         let history = app.descendants(matching: .any).matching(identifier: "chat.messages").allElementsBoundByIndex
             .first { $0.isHittable } ?? app.descendants(matching: .any)["chat.messages"].firstMatch
         history.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.3)).tap()
@@ -37,8 +36,8 @@ final class MessageMenuKeyboardTests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["chat.menu.reply"].firstMatch.exists, "the menu closed")
     }
 
-    /// Opens Run club from the list (a pinned tile, or a row at the largest sizes): its last
-    /// message is the user's and short, so it is in view over the keyboard on every screen.
+    /// A pinned tile, or a row at the largest sizes: its last message is the user's and short, so
+    /// it is in view over the keyboard on every screen.
     private func openRunClub(in app: XCUIApplication) -> Bool {
         let list = app.descendants(matching: .any)["messages.list"].firstMatch
         guard list.waitFor(timeout: 30) else { return false }

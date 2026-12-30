@@ -1,10 +1,8 @@
 #if DEBUG
 import XCTest
 
-/// A message that comes for the chat on screen is read, and no notice shows for it, whichever way
-/// the chat came there (owner, 2026-12-23: every message in the open chat stayed unread and gave a
-/// notice). The app says what each of its parts holds (`-PlainOnScreenProbe`).
-///
+/// Whichever way the chat came on screen, a message that comes for it is read and gives no notice.
+/// The app says what each of its parts holds (`-PlainOnScreenProbe`).
 /// The Duo folds only with Device Hub: with `TEST_RUNNER_PLAIN_DUO_STEPS=1` a test prints
 /// `DUOSTEP <n> <C|O>` and waits while the job presses it (`scripts/duo-fold.sh`).
 @MainActor
@@ -92,7 +90,7 @@ final class ChatOnScreenTests: XCTestCase {
         return app
     }
 
-    /// A message comes for the chat in front: read, and no notice.
+    /// Read, and no notice.
     private func arrive(_ app: XCUIApplication, _ what: String) {
         // The move that brought it has ended.
         pause(1.5)
@@ -116,8 +114,7 @@ final class ChatOnScreenTests: XCTestCase {
         pause(12)
     }
 
-    /// What the person sees next (owner, 2026-12-23): the pane closed, the Messages button has no
-    /// dot, and the chat's row counts nothing.
+    /// The pane closed, the Messages button has no dot, and the chat's row counts nothing.
     private func nothingIsLeftUnread(_ app: XCUIApplication, _ what: String) {
         let name = what.replacingOccurrences(of: " ", with: "-"), button = app.buttons["bar.messages"].firstMatch
         app.buttons["sidePane.close"].firstMatch.tap()

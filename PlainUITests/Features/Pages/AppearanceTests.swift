@@ -1,8 +1,8 @@
 import XCTest
 
-/// Settings > Appearance (System, Light, Dark; saved), and the dark pages perf and capture runs.
-/// The opt-in (suggestion, indicator, Site Settings) is in DarkPagesUITests; the darkening itself
-/// in WebEngineTests (DarkPagesTests).
+/// Settings > Appearance, and the dark pages perf and capture runs. The opt-in (suggestion,
+/// indicator, Site Settings) is in DarkPagesUITests; the darkening itself in WebEngineTests
+/// (DarkPagesTests).
 @MainActor
 final class AppearanceTests: XCTestCase {
     private var server: TestServer!
@@ -36,7 +36,6 @@ final class AppearanceTests: XCTestCase {
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Appearance'")).firstMatch
     }
 
-    /// Settings > Appearance > `choice`, then Done.
     private func chooseAppearance(_ app: XCUIApplication, _ choice: String) {
         openSettings(app)
         let row = appearanceRow(app)
@@ -51,7 +50,7 @@ final class AppearanceTests: XCTestCase {
         app.buttons["Done"].tap()
     }
 
-    /// Settings > Page Appearance > Dark, then Done (no page appearance is chosen at first).
+    /// Settings > Page Appearance > Dark (no page appearance is chosen at first).
     private func turnOnDarkPages(_ app: XCUIApplication) {
         openSettings(app)
         let row = app.buttons["settings.pageAppearance"]
@@ -62,9 +61,9 @@ final class AppearanceTests: XCTestCase {
         app.buttons["Done"].tap()
     }
 
-    /// Picks `appearance` ("dark", "light", "off") for this site from the control in the pill, or
-    /// from Site Settings where the phone bar's narrow pill gave the glyph's room to the host
-    /// (docs/state-rules.md, "A host too long for the pill").
+    /// "dark", "light" or "off" for this site, from the control in the pill, or from Site Settings
+    /// where the phone bar's narrow pill gave the glyph's room to the host (docs/state-rules.md, "A
+    /// host too long for the pill").
     private func pickPageAppearance(_ app: XCUIApplication, _ appearance: String) {
         let control = app.buttons["pill.pageAppearance"]
         if control.waitFor(timeout: 5) {
@@ -83,7 +82,6 @@ final class AppearanceTests: XCTestCase {
         item.tap()
     }
 
-    /// The page menu's items, by label, while it is open.
     private func openPageMenu(_ app: XCUIApplication) {
         let more = app.buttons["more"]
         XCTAssertTrue(more.waitFor(timeout: 2))
@@ -122,10 +120,9 @@ final class AppearanceTests: XCTestCase {
         chooseAppearance(app, "System")
     }
 
-    /// Scroll proxy for dark pages (docs/research/dark-mode.md): frames the page drew while a
-    /// fast scroll ran, and how many took over 25 ms, darkened and with dark pages off. The
-    /// simulator has no hitch metric; the device perf gate's `hitchMsPerS` is the real number.
-    /// Runs on request: `TEST_RUNNER_PLAIN_DARK_PERF=1`.
+    /// Frames the page drew while a fast scroll ran, and how many took over 25 ms, darkened and
+    /// with dark pages off. The simulator has no hitch metric; the device perf gate's `hitchMsPerS`
+    /// is the real number. Runs on request: `TEST_RUNNER_PLAIN_DARK_PERF=1`.
     func testScrollFramesWithAndWithoutDarkPages() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_DARK_PERF"] == "1", "perf proxy runs on request only")
         let app = try launch()
@@ -164,9 +161,9 @@ final class AppearanceTests: XCTestCase {
         chooseAppearance(app, "System")
     }
 
-    /// The device number for dark pages: `XCTHitchMetric` while scrolling the light-only page,
-    /// darkened and with dark pages off (one `measure` per test). The simulator reports no hitch
-    /// data. Runs on request (`TEST_RUNNER_PLAIN_DARK_PERF=1`), on the device by the lead.
+    /// `XCTHitchMetric` while scrolling the light-only page, darkened and with dark pages off (one
+    /// `measure` per test). The simulator reports no hitch data. Runs on request, on a device
+    /// (`TEST_RUNNER_PLAIN_DARK_PERF=1`).
     func testScrollHitchesDarkened() throws { try measureScrollHitches(darkPagesOff: false) }
     func testScrollHitchesDarkPagesOff() throws { try measureScrollHitches(darkPagesOff: true) }
 
@@ -192,9 +189,9 @@ final class AppearanceTests: XCTestCase {
         chooseAppearance(app, "System")
     }
 
-    /// Screenshots for review: Settings with Appearance, the app light and dark, a site with its
-    /// own dark design, a light-only site darkened, and the same with dark pages off. Runs on
-    /// request: `TEST_RUNNER_PLAIN_CAPTURE=1`.
+    /// Settings with Appearance, the app light and dark, a site with its own dark design, a
+    /// light-only site darkened, and the same with dark pages off. Runs on request:
+    /// `TEST_RUNNER_PLAIN_CAPTURE=1`.
     func testCaptureAppearance() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let app = try launch(["-PlainInMemoryStore", "-PlainSeedFavorites"])

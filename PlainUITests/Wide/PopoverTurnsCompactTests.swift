@@ -1,10 +1,8 @@
 import XCTest
 
-/// The page menu and Save Package's card open as popovers in a wide window that turns compact: an
-/// iPad window made narrow, the Duo folded to its outer screen (card-side-close, 2026-12-21).
-/// Each becomes its bottom sheet, with a handle and the page above it, or closes: never a cover over
-/// the whole window with no way out. Widened again with it open, it still closes.
-///
+/// The page menu and Save Package's card open as popovers in a wide window that turns compact: each
+/// becomes its bottom sheet, with a handle and the page above it, or closes, never a cover over the
+/// whole window with no way out.
 /// The iPad's window is made narrow by the system's own grabber, and put back after. The Duo folds
 /// only with Device Hub: with `TEST_RUNNER_PLAIN_DUO_STEPS=1` the test prints `DUOSTEP <n> <C|O>`
 /// and waits while the job presses it (`scripts/duo-fold.sh`); elsewhere that test skips.
@@ -97,8 +95,8 @@ final class PopoverTurnsCompactTests: XCTestCase {
         return openCard(app)
     }
 
-    /// Still running; `element` closed itself, or shows inside the window without covering it and a
-    /// tap outside closes it.
+    /// `element` closed itself, or shows inside the window without covering it and a tap outside
+    /// closes it.
     private func assertAWayOut(_ element: XCUIElement, _ app: XCUIApplication, _ what: String, underMore: Bool = false) {
         XCTAssertEqual(app.state, .runningForeground, "\(what): the app is still running")
         pause(1)

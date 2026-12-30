@@ -1,10 +1,7 @@
 import UIKit
 import XCTest
 
-/// docs/state-rules.md, "Closing a tab": one close for every surface (×, swipe, ⌘W, menus, Back on
-/// a link-opened tab's first page, a page's `window.close()`), Next only for the tab on screen,
-/// undo from every close, and no tab undo in private (docs/research/tab-model-2026-11-30.md,
-/// lane 2). Pages come from the local TestServer.
+/// docs/state-rules.md, "Closing a tab". Pages come from the local TestServer.
 @MainActor
 final class TabCloseTests: XCTestCase {
     private var server: TestServer!
@@ -19,7 +16,7 @@ final class TabCloseTests: XCTestCase {
         return app
     }
 
-    /// Picks an item from the tabs slot's long-press menu.
+    /// From its long press.
     private func tabsMenu(_ app: XCUIApplication, pick item: String, file: StaticString = #filePath, line: UInt = #line) {
         app.openTabsMenu(file: file, line: line)
         let action = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", item)).firstMatch
@@ -27,7 +24,7 @@ final class TabCloseTests: XCTestCase {
         action.tap()
     }
 
-    /// Opens the tabs menu and checks whether `identifier` is in it, then closes it.
+    /// Opens the menu, then closes it.
     private func tabsMenuHas(_ app: XCUIApplication, _ identifier: String) -> Bool {
         app.openTabsMenu()
         XCTAssertTrue(app.buttons["menu.closeTab"].waitFor(timeout: 3), "the tabs menu opened")
@@ -50,7 +47,7 @@ final class TabCloseTests: XCTestCase {
         return fastWait(for: [expectation], timeout: 4) == .completed
     }
 
-    /// Closes the search sheet by hand: its grabber, or Cancel where the field sits in a top bar.
+    /// By hand: its grabber, or Cancel where the field sits in a top bar.
     private func closeSearch(_ app: XCUIApplication) {
         let grabber = app.buttons["search.close"]
         let cancel = app.buttons["search.cancel"]
@@ -64,15 +61,15 @@ final class TabCloseTests: XCTestCase {
         pause(0.5)
     }
 
-    /// The app under test's link scheme (`plainbrowser`, or `plainbrowser.dev`): `open?url=` is
-    /// the way a link from another app or a widget arrives (`perform(.open)`).
+    /// `plainbrowser`, or `plainbrowser.dev`: `open?url=` is the way a link from another app or a
+    /// widget arrives (`perform(.open)`).
     private static let scheme: String = {
         guard let scheme = Bundle(for: TabCloseTests.self).object(forInfoDictionaryKey: "PlainLinkScheme") as? String,
               scheme.hasPrefix("plainbrowser") else { preconditionFailure("PlainUITests/Info.plist has no PlainLinkScheme") }
         return scheme
     }()
 
-    /// Opens `path` in Plain as a link from another app does, and waits for its page.
+    /// As a link from another app.
     private func arrive(_ app: XCUIApplication, _ path: String, heading: String) {
         var components = URLComponents(string: "\(Self.scheme)://open")!
         components.queryItems = [URLQueryItem(name: "url", value: "http://" + server.address(path))]
@@ -82,7 +79,7 @@ final class TabCloseTests: XCTestCase {
         app.waitForPage(heading)
     }
 
-    /// The switcher's count for the list on screen, then back to the page.
+    /// For the list on screen, then back to the page.
     private func expectTabCount(_ app: XCUIApplication, _ count: Int, file: StaticString = #filePath, line: UInt = #line) {
         let gallery = openSwitcher(app)
         XCTAssertTrue(waitForTabCount(gallery, count), "expected \(count); found \(String(describing: gallery.value))", file: file, line: line)
@@ -92,14 +89,14 @@ final class TabCloseTests: XCTestCase {
 
     // MARK: Lane 3: always a tab
 
-    /// Closing the last tab leaves an empty tab, never "no tab": its start screen with the
-    /// search field, as before, and Reopen fills it instead of adding a tab beside it.
+    /// Never "no tab": its start screen with the search field, and Reopen fills it instead of
+    /// adding a tab beside it.
     func testTheLastCloseLeavesAnEmptyTabThatReopenFills() throws {
         let app = try launch()
         app.submit(server.address("/a"))
         app.waitForPage("Page A")
         tabsMenu(app, pick: "Close Tab")
-        // The start screen with no tabs, at rest: no field opens by itself (owner, 2026-12-07).
+        // The start screen with no tabs, at rest: no field opens by itself.
         XCTAssertTrue(app.otherElements["emptyTab"].waitFor(timeout: 3), "an empty tab, not nothing")
         let field = app.textFields["searchField"]
         Thread.sleep(forTimeInterval: 0.8)
@@ -113,8 +110,7 @@ final class TabCloseTests: XCTestCase {
         expectTabCount(app, 1)
     }
 
-    /// Content arriving from another app fills the window's fallback, but never an empty tab the
-    /// user opened.
+    /// Never an empty tab the user opened.
     func testALinkFromAnotherAppFillsOnlyTheFallback() throws {
         let app = try launch()
         app.submit(server.address("/a"))
@@ -124,7 +120,7 @@ final class TabCloseTests: XCTestCase {
         arrive(app, "/b", heading: "Page B")
         expectTabCount(app, 1)
 
-        // A New Tab the user opened stays theirs: the link opens beside it.
+        // It stays theirs: the link opens beside it.
         app.tapNewTab()
         closeSearch(app)
         XCTAssertTrue(app.otherElements["emptyTab"].waitFor(timeout: 3))
@@ -132,8 +128,7 @@ final class TabCloseTests: XCTestCase {
         expectTabCount(app, 3)
     }
 
-    /// A relaunch after private shows the regular tab seen last, never a start screen over
-    /// restored tabs (F2).
+    /// Never a start screen over restored tabs.
     func testRelaunchAfterPrivateShowsTheRegularTabSeenLast() throws {
         continueAfterFailure = false
         server = try startTestServer()
@@ -164,8 +159,7 @@ final class TabCloseTests: XCTestCase {
 
     // MARK: Lane 6: private rules (owner answers D2, D3, D8, D10, D11)
 
-    /// Leave Private is in More on a private page too (D2 = B), and leaving touches nothing in
-    /// private: the private page waits in its list.
+    /// Leaving touches nothing in private: the private page waits in its list.
     func testLeavePrivateIsInMoreOnEveryPrivateTab() throws {
         let app = try launch()
         app.submit(server.address("/a"))
@@ -188,8 +182,8 @@ final class TabCloseTests: XCTestCase {
         XCTAssertTrue(gallery.waitForNonExistence(timeout: 3))
     }
 
-    /// Close All asks once in both modes with the same words (D8 = A), and acts only on the mode on
-    /// screen: in private it closes every private tab, stays private, and the regular tab waits.
+    /// It acts only on the mode on screen: in private it closes every private tab, stays private,
+    /// and the regular tab waits.
     func testCloseAllAsksTheSameInBothModesAndKeepsTheOtherMode() throws {
         let app = try launch()
         app.submit(server.address("/a"))
@@ -230,8 +224,7 @@ final class TabCloseTests: XCTestCase {
         XCTAssertTrue(gallery.waitForNonExistence(timeout: 3))
     }
 
-    /// A link from another app while the window is private opens in a new private tab, and the
-    /// window stays private (D11 = B).
+    /// In a new private tab.
     func testALinkFromAnotherAppInPrivateStaysPrivate() throws {
         let app = try launch()
         app.submit(server.address("/a"))
@@ -251,9 +244,9 @@ final class TabCloseTests: XCTestCase {
     // MARK: Captures (the matrix's sheets; the design review reads them)
 
 
-    /// The visible changes: More's Leave Private on a private page, Close All's question in
-    /// private, the private start screen after the last private tab closed, and the start screen
-    /// with nothing open after the last regular tab closed.
+    /// More's Leave Private on a private page, Close All's question in private, the private start
+    /// screen after the last private tab closed, and the start screen with nothing open after the
+    /// last regular tab closed.
     func testCaptureTabModel() throws {
         let app = try launch()
         app.submit(server.address("/a"))
@@ -294,8 +287,8 @@ final class TabCloseTests: XCTestCase {
 
     // MARK: Lane 2: one close
 
-    /// The closer page's button calls `window.close()`. Tapped by its point: XCUITest can report a
-    /// page's button not hittable while the page settles, though it takes the tap.
+    /// It calls `window.close()`. Tapped by its point: XCUITest can report a page's button not
+    /// hittable while the page settles, though it takes the tap.
     private func tapCloseThisTab(_ app: XCUIApplication) {
         let button = app.webViews.buttons["Close this tab"]
         XCTAssertTrue(button.waitFor(timeout: 5))
@@ -303,8 +296,7 @@ final class TabCloseTests: XCTestCase {
         button.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
     }
 
-    /// Back on a link-opened tab's first page closes it like any close: no toast (it is
-    /// navigation), and Reopen Closed Tab brings it back.
+    /// No toast: it is navigation.
     func testBackOnAChildClosesItWithoutAToastAndReopenBringsItBack() throws {
         let app = try launch()
         app.submit(server.address("/opener"))
@@ -318,8 +310,7 @@ final class TabCloseTests: XCTestCase {
         app.waitForPage("Page B")
     }
 
-    /// A page's `window.close()` closes its tab as Close Tab does: the opener shows, no toast, and
-    /// Reopen Closed Tab brings it back.
+    /// As Close Tab does: the opener shows, no toast.
     func testWindowCloseIsACloseWithUndo() throws {
         let app = try launch()
         app.submit(server.address("/closer-opener"))
@@ -334,9 +325,8 @@ final class TabCloseTests: XCTestCase {
         app.waitForPage("Closer Page")
     }
 
-    /// ⌘Z undoes Back's close and `window.close()`'s, as every other close. Skips when the
-    /// simulator delivers no key to this launch (the test Macs drop typed keys for every launch
-    /// after a run's first key test: docs/decisions.md, "⌘-key UI tests on the Duo simulator").
+    /// As every other close. Skips when the simulator delivers no key to this launch
+    /// (docs/decisions.md, "⌘-key UI tests on the Duo simulator").
     func testCommandZUndoesBackAndWindowClose() throws {
         let app = try launch()
         app.submit(server.address("/opener"))
@@ -362,8 +352,7 @@ final class TabCloseTests: XCTestCase {
         app.waitForPage("Closer Page")
     }
 
-    /// Next applies only to the tab on screen: closing another tab's card in the switcher leaves
-    /// the page on screen as it was, and the switcher's own Reopen brings exactly that card back.
+    /// The switcher's own Reopen brings exactly that card back.
     func testClosingATabOffScreenChangesNothingOnScreen() throws {
         let app = try launch()
         app.submit(server.address("/a"))
@@ -390,7 +379,7 @@ final class TabCloseTests: XCTestCase {
         XCTAssertFalse(app.webViews.staticTexts["Page B"].exists)
     }
 
-    /// A swipe down takes a toast away before its time, and does not press its button.
+    /// Before its time, and does not press its button.
     func testASwipeDownTakesTheToastAway() throws {
         let app = try launch()
         app.submit(server.address("/a"))
@@ -408,8 +397,8 @@ final class TabCloseTests: XCTestCase {
         app.waitForPage("Page A")
     }
 
-    /// Tab undo is off in private: after a regular close, a private tab's menus offer no Reopen
-    /// Closed Tab (it would leave private for a regular tab).
+    /// After a regular close a private tab's menus offer no Reopen Closed Tab: it would leave
+    /// private for a regular tab.
     func testTabUndoIsOffInPrivate() throws {
         let app = try launch()
         app.submit(server.address("/a"))
@@ -433,10 +422,9 @@ final class TabCloseTests: XCTestCase {
         XCTAssertFalse(app.buttons["menu.reopenClosedTab"].exists, "More has no Reopen Closed Tab")
     }
 
-    /// A phone on its side: the tabs menu held open, then closed by a tap on the page, closes no
-    /// tab, and More's next tap opens the page sheet, not the menu's Close Tab (b121's matrix,
-    /// 17-land and max-land: the dismissing tap went to the simulator's Dynamic Island, the menu
-    /// stayed, and the tap on More landed on Close Tab, which covers More on a phone's side).
+    /// The menu is held open: the tap closes no tab, and More's next tap opens the page sheet, not
+    /// the menu's Close Tab, which covers More on a phone's side. A dismissing tap at the
+    /// simulator's Dynamic Island goes to the island, and the menu stays.
     func testATapOnThePageClosesTheTabsMenuSidewaysAndKeepsTheTab() throws {
         try skipIfDuoRotation()
         addTeardownBlock { XCUIDevice.shared.orientation = .portrait }
@@ -462,8 +450,8 @@ final class TabCloseTests: XCTestCase {
 
     // MARK: Lane 10: Close Other Tabs
 
-    /// Launches with `pages` open (the last on screen), then `privatePages`, in Tab Layout `layout`
-    /// when given; `split` puts the last two side by side (wide windows, landscape on an iPad).
+    /// `pages` open (the last on screen), then `privatePages`, in Tab Layout `layout` when given;
+    /// `split` puts the last two side by side (wide windows, landscape on an iPad).
     private func launchOpen(
         _ pages: [String], privatePages: [String] = [], layout: String? = nil, split: Bool = false
     ) throws -> XCUIApplication {
@@ -497,7 +485,7 @@ final class TabCloseTests: XCTestCase {
         }
     }
 
-    /// Picks Close Other Tabs in the menu open now and answers its question (`count` > 1).
+    /// In the menu open now; answers its question (`count` > 1).
     private func closeOthers(_ app: XCUIApplication, count: Int, private isPrivate: Bool = false, file: StaticString = #filePath, line: UInt = #line) {
         let item = app.buttons["menu.closeOtherTabs"]
         XCTAssertTrue(item.waitFor(timeout: 3), "Close Other Tabs is not in the menu", file: file, line: line)
@@ -522,8 +510,8 @@ final class TabCloseTests: XCTestCase {
         XCTAssertFalse(app.buttons["confirm.closeOtherTabs"].exists, "one: it never asks", file: file, line: line)
     }
 
-    /// The tabs menu: Close Other Tabs between Close Tab and Close All, asks with the count, and
-    /// the batch is one Reopen ("Reopen 2 Tabs") that brings all of it back.
+    /// Between Close Tab and Close All; the batch is one Reopen ("Reopen 2 Tabs") that brings all
+    /// of it back.
     func testCloseOtherTabsFromTheTabsMenuAsksAndIsOneUndo() throws {
         let app = try launchOpen(["/a", "/b", "/c"])
         app.waitForPage("Page C")
@@ -549,7 +537,7 @@ final class TabCloseTests: XCTestCase {
         expectTabCount(app, 3)
     }
 
-    /// With one other tab it closes at once, offering that one back; with none it is not offered.
+    /// At once, offering that one back; with no other tab it is not offered.
     func testCloseOtherTabsWithOneOtherDoesNotAsk() throws {
         let app = try launchOpen(["/a", "/b"])
         app.waitForPage("Page B")
@@ -563,8 +551,8 @@ final class TabCloseTests: XCTestCase {
         XCTAssertFalse(tabsMenuHas(app, "menu.closeOtherTabs"), "nothing else to close: no item")
     }
 
-    /// A card's menu in the switcher: the card kept takes the screen when the tab on screen
-    /// closed, and the switcher's own Reopen names the count.
+    /// The card kept takes the screen when the tab on screen closed, and the switcher's own Reopen
+    /// names the count.
     func testCloseOtherTabsFromASwitcherCard() throws {
         // Only the card's menu, no drag: without the lift under it, which stays paused while the
         // menu shows and keeps XCUITest from ever seeing the app idle (`TestIsolation.disablesMenuDrag`).
@@ -605,8 +593,8 @@ final class TabCloseTests: XCTestCase {
         app.waitForPage("Page B")
     }
 
-    /// Private: only the private list, it asks the same way, and nothing comes back (tab undo is
-    /// off in private). The regular tab is untouched and the window stays private.
+    /// Only the private list; it asks the same way, and nothing comes back (tab undo is off in
+    /// private). The window stays private.
     func testCloseOtherPrivateTabsKeepsTheRegularOnesAndOffersNoUndo() throws {
         let app = try launchOpen(["/a"], privatePages: ["/b", "/c", "/opener"])
         app.waitForPage("Opener Page")
@@ -627,7 +615,7 @@ final class TabCloseTests: XCTestCase {
         app.otherElements["tabStrip"].descendants(matching: .any).matching(identifier: "stripTab")
     }
 
-    /// A strip tab's menu (Tab Layout Above, wide screens): the tab kept off screen takes the window.
+    /// Tab Layout Above, wide screens: the tab kept off screen takes the window.
     func testCloseOtherTabsFromAStripTab() throws {
         try skipUnlessAWideWindowIsPossible()
         let app = try launchOpen(["/a", "/b", "/c"], layout: "above")
@@ -646,7 +634,7 @@ final class TabCloseTests: XCTestCase {
         XCTAssertEqual(app.buttons["toastButton"].label, "Reopen 2 Tabs")
     }
 
-    /// A sidebar row's menu (Tab Layout Left).
+    /// Tab Layout Left.
     func testCloseOtherTabsFromASidebarRow() throws {
         try skipUnlessAWideWindowIsPossible()
         let app = try launchOpen(["/a", "/b", "/c"], layout: "left")
@@ -665,8 +653,8 @@ final class TabCloseTests: XCTestCase {
         app.waitForPage("Page B")
     }
 
-    /// A split keeps its partner: Close Other Tabs on the split's entry closes only the tab
-    /// outside it, at once (one to close), and both pages stay side by side.
+    /// On the split's entry it closes only the tab outside it, at once (one to close), and both
+    /// pages stay side by side.
     func testCloseOtherTabsKeepsTheSplitPartner() throws {
         try skipUnlessAWideWindowIsPossible()
         let app = try launchOpen(["/a", "/b", "/c"], layout: "above", split: true)

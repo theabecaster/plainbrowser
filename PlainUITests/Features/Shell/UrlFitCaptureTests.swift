@@ -1,9 +1,8 @@
 import XCTest
 
-/// The resting pill's host on every phone width (owner, 2026-12-07: "the url gets truncated
-/// weird"): a short host, developer.apple.com, a long subdomain, a page that is not secure, the
-/// reader, and the same in a private tab. Loads real sites, so it needs the network. Skips itself
-/// unless `PLAIN_CAPTURE=1` reaches the runner. Run it through
+/// The resting pill's host: a short one, developer.apple.com, a long subdomain, a page that is not
+/// secure, the reader, and the same in a private tab. Loads real sites, so it needs the network.
+/// Skips itself unless `PLAIN_CAPTURE=1` reaches the runner. Run it through
 /// `scripts/matrix.sh --rows se,17,max,duo-outer -only-testing:PlainUITests/UrlFitCaptureTests`.
 @MainActor
 final class UrlFitCaptureTests: XCTestCase {
@@ -60,8 +59,8 @@ final class UrlFitCaptureTests: XCTestCase {
         }
     }
 
-    /// Sites of growing length on the narrowest pill (the SE's): whole, drawn smaller, then
-    /// fading at the head. Run with `--rows se,se-dark,17`.
+    /// On the narrowest pill (the SE's): whole, drawn smaller, then fading at the head. Run with
+    /// `--rows se,se-dark,17`.
     func testCaptureSiteLengths() throws {
         for (prefix, extra) in [("site", [String]()), ("site-private", ["-PlainPrivate"])] {
             let app = XCUIApplication.introSeen()

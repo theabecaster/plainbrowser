@@ -1,9 +1,8 @@
 import XCTest
 
-/// Captures of a group's photo (docs/decisions.md, "Messages: group photos"): the list, the
-/// conversation's header and Info with and without one, the photo menu, the photo going and the
-/// line when it can't, and frame strips of a new photo landing in Info, the header and the list.
-/// Debug builds only; it skips itself unless `PLAIN_CAPTURE=1` reaches the runner. Run it through
+/// docs/decisions.md, "Messages: group photos": stills of every place it shows, and frame strips of
+/// a new photo landing in Info, the header and the list. Debug builds only; it skips itself unless
+/// `PLAIN_CAPTURE=1` reaches the runner. Run it through
 /// `scripts/matrix.sh --quick -only-testing:PlainUITests/GroupPhotoCaptureTests`.
 @MainActor
 final class GroupPhotoCaptureTests: XCTestCase {
@@ -12,7 +11,7 @@ final class GroupPhotoCaptureTests: XCTestCase {
         continueAfterFailure = true
     }
 
-    /// The list, the conversation and Info: a group with a photo, then one without (today's look).
+    /// A group with a photo, then one without.
     func testCapture1Places() throws {
         for mode in ["preset", "none"] {
             let app = launch(mode)
@@ -34,8 +33,7 @@ final class GroupPhotoCaptureTests: XCTestCase {
         }
     }
 
-    /// The list's search results, and Send in Plain's grid on a page: a group with a photo
-    /// shows it in both.
+    /// The list's search results, and Send in Plain's grid on a page.
     func testCapture3SearchAndSend() throws {
         let app = launch("preset")
         let search = app.descendants(matching: .any).matching(identifier: "messages.search").firstMatch

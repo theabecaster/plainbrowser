@@ -1,13 +1,9 @@
 import UIKit
 import XCTest
 
-/// A split is one card in the wide switcher (docs/research/tab-model-2026-11-30.md, F5 and
-/// section 6.1): its two pages side by side at a seam, one × (Close Split), one menu, one swipe;
-/// closing it is one close that Reopen brings back as the split; a split on screen survives a
-/// relaunch.
-///
-/// They need a window a split fits in: the Duo's inner screen unfolded (`scripts/duo-fold.sh
-/// <sim> Open`) or an iPad, which the test turns to landscape itself. Elsewhere they skip.
+/// A split is one card in the wide switcher. They need a window a split fits in: the Duo's inner
+/// screen unfolded (`scripts/duo-fold.sh <sim> Open`) or an iPad, which the test turns to landscape
+/// itself. Elsewhere they skip.
 @MainActor
 final class SplitCardTests: XCTestCase {
     private var server: TestServer!
@@ -64,7 +60,7 @@ final class SplitCardTests: XCTestCase {
         app.descendants(matching: .any).matching(identifier: "tabCard")
     }
 
-    /// Each tab shown once (B last), then B opened in the other pane: C | B, B focused.
+    /// C | B, B focused, each tab shown once.
     private func openSplit(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         let tabs = stripTabs(app)
         wait("three tabs in the strip", timeout: 30, file: file, line: line) { tabs.count == 3 && self.heading(app, "C").exists }
@@ -92,7 +88,7 @@ final class SplitCardTests: XCTestCase {
 
     // MARK: One card
 
-    /// The split's two pages sit side by side at a seam as one card, with one ×: Close Split.
+    /// Its two pages sit side by side at a seam; the × is Close Split.
     func testASplitIsOneCardWithOneClose() throws {
         let app = try launch()
         openSplit(app)
@@ -105,16 +101,15 @@ final class SplitCardTests: XCTestCase {
         XCTAssertEqual(c.frame.midY, b.frame.midY, accuracy: 1, "one row")
         let seam = b.frame.minX - c.frame.maxX
         XCTAssertLessThan(seam, 10, "the halves read as one card (seam \(seam))")
-        // One card wide (owner, 2026-12-01: "One card wide, same scale").
+        // One card wide.
         XCTAssertEqual(b.frame.maxX - c.frame.minX, a.frame.width, accuracy: 3, "the split takes one card's width")
         attachEveryScreen("split-card")
-        // A tap on a half brings the split back with that half focused.
+        // With that half focused.
         c.tap()
         let pageC = heading(app, "C"), pageB = heading(app, "B")
         wait("the split shows again", timeout: 10) { pageC.exists && pageB.exists && pageC.frame.maxX <= pageB.frame.minX }
     }
 
-    /// Close Split closes both as one close; the switcher's Reopen brings the split back whole.
     func testCloseSplitIsOneCloseAndReopenBringsTheSplitBack() throws {
         let app = try launch()
         openSplit(app)
@@ -131,7 +126,7 @@ final class SplitCardTests: XCTestCase {
         }
     }
 
-    /// The split card's menu: Separate Tabs makes two cards of their own.
+    /// Separate Tabs makes two cards of their own.
     func testTheSplitCardsMenuSeparates() throws {
         let app = try launch()
         openSplit(app)
@@ -148,7 +143,6 @@ final class SplitCardTests: XCTestCase {
         }
     }
 
-    /// Close Other Tabs on a split card keeps the whole card: both halves stay, A goes.
     func testCloseOtherTabsOnASplitCardKeepsBothHalves() throws {
         let app = try launch()
         openSplit(app)
@@ -166,9 +160,8 @@ final class SplitCardTests: XCTestCase {
         }
     }
 
-    /// The split card drags as one, by either half, as the strip and the sidebar move a split
-    /// whole: dropped on A's place, both halves land there together, still one card, and the list
-    /// keeps them side by side.
+    /// By either half, as the strip and the sidebar move a split whole: dropped on A's place, both
+    /// halves land there together.
     func testTheSplitCardDragsAsOne() throws {
         let app = try launch(dragsCards: true)
         openSplit(app)
@@ -186,7 +179,6 @@ final class SplitCardTests: XCTestCase {
                 && app.buttons.matching(identifier: "closeSplit").count == 1
         }
         attachEveryScreen("split-card-dragged")
-        // The strip reads the same list: the split's entry first, then A.
         app.buttons["galleryDone"].tap()
         let strip = app.otherElements["tabStrip"]
         let entry = strip.descendants(matching: .any).matching(identifier: "stripSplit").firstMatch
@@ -196,7 +188,6 @@ final class SplitCardTests: XCTestCase {
 
     // MARK: Relaunch
 
-    /// A split on screen comes back on screen after a relaunch, and stays one card.
     func testASplitOnScreenSurvivesARelaunch() throws {
         var app = try launch(extra: ["-PlainTestStore", "-PlainResetStore"])
         openSplit(app)
@@ -211,8 +202,8 @@ final class SplitCardTests: XCTestCase {
         wait("one split card") { app.buttons.matching(identifier: "closeSplit").count == 1 }
     }
 
-    /// A split of two sleeping pages (a relaunch left it off screen) opened from its card over a
-    /// slow network: each half shows its card's picture until its page answers, never an empty sheet.
+    /// A relaunch left the split off screen; opened from its card over a slow network, never an
+    /// empty sheet.
     func testASleepingSplitShowsItsPicturesUntilItsPagesAnswer() throws {
         var app = try launch(pages: ["/c", "/launch-slow", "/launch-slow"], extra: ["-PlainTestStore", "-PlainResetStore"])
         let tabs = stripTabs(app)

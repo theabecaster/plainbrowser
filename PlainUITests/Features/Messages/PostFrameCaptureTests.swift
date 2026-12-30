@@ -1,9 +1,8 @@
 import XCTest
 
-/// Captures of the post frame on real posts (the link sets of docs/research/messages-proofs.md),
-/// with checks of what the frame does on the way: the platform's embed under Plain's header, the
-/// player after a real tap, Open in <platform> and Back to the frame, the fallback, "Tap to
-/// reload", and a card's way in and back. It needs the network and skips itself unless
+/// On real posts, with checks of what the frame does on the way: the platform's embed under Plain's
+/// header, the player after a real tap, Open in <platform> and Back to the frame, the fallback,
+/// "Tap to reload", and a card's way in and back. It needs the network and skips itself unless
 /// `PLAIN_CAPTURE=1` reaches the runner. Run it through
 /// `scripts/matrix.sh --rows 17 -only-testing:PlainUITests/PostFrameCaptureTests`.
 @MainActor
@@ -13,8 +12,7 @@ final class PostFrameCaptureTests: XCTestCase {
         continueAfterFailure = true
     }
 
-    /// An Instagram post: the embed shows, Show Website goes to the full site in the tab, and
-    /// Back returns to the frame.
+    /// Show Website goes to the full site in the tab, and Back returns to the frame.
     func testCapture1InstagramPostOpenAndBack() throws {
         let app = launch("https://www.instagram.com/p/BJBGjUSDf2T/", author: "National Geographic")
         let frame = app.descendants(matching: .any)["postFrame"].firstMatch
@@ -40,7 +38,7 @@ final class PostFrameCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// A reel: the embed shows, and the platform's player runs after a real tap.
+    /// The platform's player runs after a real tap.
     func testCapture2InstagramReel() throws {
         let app = launch("https://www.instagram.com/reel/DDmBy_zRria/", author: "sunshinenateastro")
         let frame = app.descendants(matching: .any)["postFrame"].firstMatch
@@ -53,7 +51,7 @@ final class PostFrameCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// TikTok: the player fills the frame's stage and plays after a real tap.
+    /// The player fills the frame's stage and plays after a real tap.
     func testCapture3TikTok() throws {
         let app = launch("https://www.tiktok.com/@nba/video/7255379108241198378", author: nil)
         let frame = app.descendants(matching: .any)["postFrame"].firstMatch
@@ -66,7 +64,7 @@ final class PostFrameCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// X: the post's own embed frame, sized by its message.
+    /// The post's own embed frame, sized by its message.
     func testCapture4X() throws {
         let app = launch("https://x.com/NASA/status/1383221042504638464", author: "NASA")
         let frame = app.descendants(matching: .any)["postFrame"].firstMatch
@@ -76,8 +74,7 @@ final class PostFrameCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// A post Instagram will not show (deleted): its real page takes Post View's place by
-    /// itself (owner, 2026-12-08: never a broken frame).
+    /// A deleted post: its real page takes Post View's place by itself.
     func testCapture5Fallback() throws {
         let app = launch("https://www.instagram.com/p/CU5Ok8WhUNm/", author: nil)
         let frame = app.descendants(matching: .any)["postFrame"].firstMatch
@@ -90,7 +87,7 @@ final class PostFrameCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// The embed's process ends: "Tap to reload", and a tap brings the post back.
+    /// The embed's process ends.
     func testCapture6TapToReload() throws {
         let app = launch("https://www.instagram.com/p/BJBGjUSDf2T/", author: "National Geographic", extra: ["-PlainPostFrameKill"])
         let reload = app.buttons["postFrame.reload"].firstMatch
@@ -104,7 +101,6 @@ final class PostFrameCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// A card in a conversation zooms into its frame, and Back returns to the conversation.
     func testCapture7CardToFrameAndBack() throws {
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainMessagesDesign", "standard", "-PlainMessagesOpen", "conversation:3"]
@@ -132,7 +128,7 @@ final class PostFrameCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// A relaunch brings the tab back in its frame, from the stored post: not the full site.
+    /// From the stored post, not the full site.
     func testCapture8FrameComesBackAfterRelaunch() throws {
         var app = XCUIApplication.isolated()
         app.launchArguments += [
@@ -158,10 +154,10 @@ final class PostFrameCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// The sites added on 2026-12-08 (post-view-2), on real posts: each shows in Post View, or
-    /// falls back to its page by itself. `shown` says what must stay in Post View. Threads and
-    /// Facebook answer a post they will not show with the same signs as a post they show; their
-    /// document tells it, so those fall back too (`EmbedDocumentCheck`).
+    /// On real posts: each shows in Post View, or falls back to its page by itself. `shown` says
+    /// what must stay in Post View. Threads and Facebook answer a post they will not show with the
+    /// same signs as a post they show; their document tells it, so those fall back too
+    /// (`EmbedDocumentCheck`).
     func testCapture9NewSites() throws {
         executionTimeAllowance = 420
         let posts: [(name: String, address: String, shown: Bool)] = [
@@ -188,8 +184,8 @@ final class PostFrameCaptureTests: XCTestCase {
         }
     }
 
-    /// Facebook's landscape video: 16:9 at full width on Plain's ground, no black below it. Run
-    /// it on the matrix's dark row too (`scripts/matrix.sh --rows 17-dark -only-testing:` this).
+    /// A landscape video: 16:9 at full width on Plain's ground, no black below it. Run it on the
+    /// matrix's dark row too (`scripts/matrix.sh --rows 17-dark -only-testing:` this).
     func testCapture9FacebookDark() throws {
         let app = launch("https://www.facebook.com/facebook/videos/10153231379946729/", author: nil)
         XCTAssertTrue(app.descendants(matching: .any)["postFrame"].firstMatch.waitFor(timeout: 30))
@@ -198,8 +194,8 @@ final class PostFrameCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// Threads' post, opened five times: the post fits the frame's width each time (it laid
-    /// out once at a web view not yet placed, wider than the frame, in one run of two).
+    /// It fits the frame's width each time: laid out at a web view not yet placed, it can come out
+    /// wider than the frame.
     func testCapture9ThreadsFiveTimes() throws {
         executionTimeAllowance = 300
         for run in 1...5 {

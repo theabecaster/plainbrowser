@@ -1,8 +1,7 @@
 import XCTest
 
-/// Hide Distracting Items through the page sheet (state rules §4), and Full Page's answer. The
-/// engine side (selectors, refusals, the start script, private tabs, the PDF) is tested in
-/// WebEngineTests (HiddenItemsTests).
+/// Through the page sheet, and Full Page's answer. The engine side (selectors, refusals, the start
+/// script, private tabs, the PDF) is tested in WebEngineTests (HiddenItemsTests).
 @MainActor
 final class HideItemsTests: XCTestCase {
     private var server: TestServer!

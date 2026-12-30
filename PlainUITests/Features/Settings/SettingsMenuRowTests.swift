@@ -1,7 +1,7 @@
 import XCTest
 
-/// A Settings row that picks from a menu is one target, edge to edge: a tap on its symbol or at its
-/// far end opens the menu, as one on its words does.
+/// One target, edge to edge: a tap on its symbol or at its far end opens the menu, as one on its
+/// words does.
 @MainActor
 final class SettingsMenuRowTests: XCTestCase {
     override func setUp() async throws {

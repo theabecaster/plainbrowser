@@ -1,12 +1,10 @@
 import XCTest
 
-/// The phone bar's grabber (owner, 2026-12-11; lead, variant B; docs/state-rules.md, "The phone
-/// bar"): the tabs slot drawn as a grabber inside the pill. It takes no touch: the swipe up from
-/// the bar opens the switcher, More's hold the tabs menu, the page sheet's All Tabs the tap.
-/// The swipe up's first points move the page before the pan begins, and every other touch ends
-/// them (the bar log, `-PlainBarLog`: `lift`, `swipe`, `rest-<why>`). The taught swipe up shows at
-/// most three times, once a launch, never after a swipe (`-PlainSwitcherHint` turns it on here).
-/// The Duo's bars and the top bar keep the Tabs button: each test skips off the phone bar.
+/// docs/state-rules.md, "The phone bar": the grabber inside the pill takes no touch. The swipe up's
+/// first points move the page before the pan begins, and every other touch ends them (the bar log,
+/// `-PlainBarLog`: `lift`, `swipe`, `rest-<why>`). The taught swipe up shows at most three times,
+/// once a launch, never after a swipe (`-PlainSwitcherHint` turns it on here). The Duo's bars and
+/// the top bar keep the Tabs button: each test skips off the phone bar.
 @MainActor
 final class PhoneBarGrabberTests: XCTestCase {
     private var server: TestServer!
@@ -40,7 +38,7 @@ final class PhoneBarGrabberTests: XCTestCase {
         return log
     }
 
-    /// The log's events since `count`.
+    /// Since `count`.
     private func events(_ log: XCUIElement, since count: Int) -> [String] {
         let parts = (log.value as? String ?? "0").split(separator: " ", maxSplits: 1)
         let now = parts.first.flatMap { Int($0) } ?? 0
@@ -52,7 +50,7 @@ final class PhoneBarGrabberTests: XCTestCase {
         (log.value as? String ?? "0").split(separator: " ").first.flatMap { Int($0) } ?? 0
     }
 
-    /// No first points left lifted: every `lift` is followed by its end (`swipe` or `rest-…`).
+    /// Every `lift` is followed by its end (`swipe` or `rest-…`).
     private func assertNothingLeftLifted(_ events: [String], file: StaticString = #filePath, line: UInt = #line) {
         var lifted = false
         for event in events {
@@ -71,9 +69,8 @@ final class PhoneBarGrabberTests: XCTestCase {
 
     // MARK: The way in
 
-    /// The grabber inside the pill takes no touch and has no element of its own: the address
-    /// carries the tab count, as the Tabs button's value did, and Show All Tabs; no "tabs" button
-    /// on the phone bar.
+    /// The grabber takes no touch and has no element of its own: the address has the count and Show
+    /// All Tabs; no "tabs" button on the phone bar.
     func testTheAddressCarriesTheTabCount() throws {
         let app = try launch()
         try open(app, "/a", "Page A")
@@ -83,8 +80,7 @@ final class PhoneBarGrabberTests: XCTestCase {
         XCTAssertFalse(app.tabsButton.exists, "no tabs button on the phone bar")
     }
 
-    /// A swipe up from the pill is the swipe up: the page follows from its first points, the
-    /// swipe takes it over, the switcher opens.
+    /// The page follows from its first points, the swipe takes it over, the switcher opens.
     func testSwipeUpFromThePillOpensTheSwitcher() throws {
         let app = try launch()
         try open(app, "/a", "Page A")
@@ -101,7 +97,6 @@ final class PhoneBarGrabberTests: XCTestCase {
         backToThePage(app, heading: "Page A")
     }
 
-    /// The page sheet's Show All Tabs is the tap into the switcher.
     func testThePageSheetShowsAllTabs() throws {
         let app = try launch()
         try open(app, "/a", "Page A")
@@ -117,8 +112,7 @@ final class PhoneBarGrabberTests: XCTestCase {
         XCTAssertTrue(gallery.waitFor(timeout: 5), "the switcher opens")
     }
 
-    /// A hold on More opens the tabs menu, as Tabs' long press did; a tap on More is the page
-    /// sheet as before.
+    /// A tap on More is the page sheet.
     func testHoldingMoreOpensTheTabsMenu() throws {
         let app = try launch(["-PlainUITestNoMenuDrag"])
         try open(app, "/a", "Page A")
@@ -128,8 +122,7 @@ final class PhoneBarGrabberTests: XCTestCase {
         XCTAssertFalse(app.otherElements["pageSheet"].exists, "a hold is not a tap")
     }
 
-    /// Start joins (lead, 2026-12-11): with another tab, Start's address carries the tab count and
-    /// More's hold is the tabs menu.
+    /// Start's address carries the tab count too.
     func testStartWithAnotherTabHasTheTabsMenuOnMore() throws {
         let app = try launch(["-PlainUITestNoMenuDrag"])
         try open(app, "/a", "Page A")
@@ -149,8 +142,7 @@ final class PhoneBarGrabberTests: XCTestCase {
 
     // MARK: The first points end cleanly
 
-    /// A sideways swipe on the pill switches tabs: the swipe up's first points never start, and
-    /// nothing is left lifted.
+    /// The swipe up's first points never start, and nothing is left lifted.
     func testASidewaysTabSwipeNeverLiftsThePage() throws {
         let app = try launch(["-PlainUITestNoMenuDrag"])
         try open(app, "/a", "Page A")
@@ -168,7 +160,6 @@ final class PhoneBarGrabberTests: XCTestCase {
         assertNothingLeftLifted(seen)
     }
 
-    /// A tap on the pill opens the field: nothing lifts.
     func testAPillTapNeverLiftsThePage() throws {
         let app = try launch()
         try open(app, "/a", "Page A")
@@ -180,8 +171,7 @@ final class PhoneBarGrabberTests: XCTestCase {
         XCTAssertFalse(seen.contains("lift"), "a tap never lifts: \(seen)")
     }
 
-    /// A finger that starts up the pill and then holds: the page lifted a few points, then the
-    /// hold's page sheet takes the touch and the page settles back.
+    /// The page lifted a few points, then the hold's page sheet takes the touch.
     func testAHoldAfterTheFirstPointsSettlesThePageBack() throws {
         let app = try launch()
         try open(app, "/a", "Page A")
@@ -200,8 +190,8 @@ final class PhoneBarGrabberTests: XCTestCase {
         assertNothingLeftLifted(seen)
     }
 
-    /// The small pill (the bar collapsed by a scroll) takes taps only: a drag up on it never
-    /// lifts the page, as the first points never run while the bar is collapsing or collapsed.
+    /// The small pill takes taps only: the first points never run while the bar is collapsing or
+    /// collapsed.
     func testTheFirstPointsNeverRunOnACollapsedBar() throws {
         let app = try launch()
         try open(app, "/long", "Long Read")
@@ -221,9 +211,9 @@ final class PhoneBarGrabberTests: XCTestCase {
 
     // MARK: The taught swipe up
 
-    /// It shows right after the person puts a tab behind the page: at most three times, once a
-    /// launch. The test store keeps the count across relaunches, and the tabs a relaunch restores
-    /// never start it (the next hold on a link still opens its menu).
+    /// Right after the person puts a tab behind the page, once a launch. The test store keeps the
+    /// count across relaunches, and the tabs a relaunch restores never start it (the next hold on a
+    /// link still opens its menu).
     func testTheTaughtSwipeUpShowsAtMostThreeTimes() throws {
         var shown = 0
         for launchIndex in 0..<4 {
@@ -263,7 +253,6 @@ final class PhoneBarGrabberTests: XCTestCase {
         XCTAssertEqual(shown, 3)
     }
 
-    /// Once a swipe up has opened the switcher, it never shows again.
     func testTheTaughtSwipeUpNeverShowsAfterASwipe() throws {
         let app = try launch(["-PlainSwitcherHint", "-PlainUITestNoMenuDrag"])
         try open(app, "/a", "Page A")
@@ -278,8 +267,7 @@ final class PhoneBarGrabberTests: XCTestCase {
         XCTAssertFalse(waitUntil(timeout: 4) { self.events(log, since: before).contains("hint") }, "retired by the swipe")
     }
 
-    /// A link the person taps that opens a new tab is an act too: once the new tab's page has
-    /// loaded and the screen is quiet, it shows there.
+    /// Once the screen is quiet too: a link the person taps is an act of theirs.
     func testALinksNewTabShowsItOnceLoaded() throws {
         let app = try launch(["-PlainSwitcherHint"])
         app.submit(server.address("/opener"))
@@ -293,8 +281,8 @@ final class PhoneBarGrabberTests: XCTestCase {
                       "shown on the new tab: \(events(log, since: before))")
     }
 
-    /// New Tab is an act that ends when the new tab shows its first page: the field, the typing
-    /// and the go are part of it. Once the page has loaded and the screen is quiet, it shows.
+    /// New Tab is an act that ends when the new tab shows its first page: the field, the typing and
+    /// the go are part of it.
     func testANewTabShowsItOnceItsFirstPageLoads() throws {
         let app = try launch(["-PlainSwitcherHint"])
         try open(app, "/a", "Page A")
@@ -309,8 +297,7 @@ final class PhoneBarGrabberTests: XCTestCase {
         XCTAssertFalse(events(log, since: before).contains { $0.hasPrefix("hint-skip-") }, "the typing never skipped it")
     }
 
-    /// A touch after the new tab's page has loaded and before the moment skips it, and it never
-    /// starts later on its own. The settle is stretched to 3 s so the tap lands in it.
+    /// It never starts later on its own. The settle is stretched to 3 s so the tap lands in it.
     func testATapRightAfterANewTabsPageLoadsSkipsIt() throws {
         let app = try launch(["-PlainSwitcherHint", "-PlainSwitcherHintSettle", "3"])
         try open(app, "/a", "Page A")
@@ -327,9 +314,8 @@ final class PhoneBarGrabberTests: XCTestCase {
                        "never later on its own: \(events(log, since: before))")
     }
 
-    /// A touch between the act and its moment (here a drag on the page) skips it, and it never
-    /// starts later on its own; the next tab the person opens is the next try. The settle is
-    /// stretched to 3 s so the drag lands before the moment.
+    /// Here a drag on the page; it never starts later on its own. The settle is stretched to 3 s so
+    /// the drag lands before the moment.
     func testATouchBeforeTheMomentSkipsItUntilTheNextTab() throws {
         let app = try launch(["-PlainSwitcherHint", "-PlainUITestNoMenuDrag", "-PlainSwitcherHintSettle", "3"])
         try open(app, "/a", "Page A")
@@ -348,13 +334,12 @@ final class PhoneBarGrabberTests: XCTestCase {
                       "the next tab is the next try: \(events(log, since: next))")
     }
 
-    /// It never costs a touch: a hold on a link that lands early, midway or late in the motion's
-    /// rise (`FixedChoices.switcherHintRise`, 0.32 s) is the page's, and opens the link's menu.
-    /// The app logs where in the motion each touch landed (`hint-touch-<ms>`). A synthesized hold
-    /// lands 0 to 300 ms later than asked (measured 2026-12-11 on se, 17 and Pro Max), so the test
-    /// cannot place one to the millisecond: it aims each try at the band still missing, from the
-    /// lateness seen so far, until a landing falls in each band: under 100 ms, 100 to 220 ms, 220
-    /// to 400 ms. Every hold, in a band or not, must open the menu and leave nothing lifted.
+    /// A hold on a link that lands early, midway or late in the motion's rise
+    /// (`FixedChoices.switcherHintRise`, 0.32 s) opens the link's menu. The app logs where in the
+    /// motion each touch landed (`hint-touch-<ms>`). A synthesized hold lands 0 to 300 ms later
+    /// than asked, so the test aims each try at the band still missing, from the lateness seen so
+    /// far, until a landing falls in each band: under 100 ms, 100 to 220 ms, 220 to 400 ms. Every
+    /// hold, in a band or not, must open the menu and leave nothing lifted.
     func testAHoldDuringTheTaughtMotionIsThePages() throws {
         // Up to fifteen launches, about 12 s each: more than the default 2 min.
         executionTimeAllowance = 300
@@ -408,7 +393,7 @@ final class PhoneBarGrabberTests: XCTestCase {
         add(note)
     }
 
-    /// Page A's "Go to B" link, opened in the background: a second tab, the hint's moment.
+    /// Page A's "Go to B" link: a second tab, the hint's moment.
     private func openBInBackground(_ app: XCUIApplication) {
         let link = app.webViews.links["Go to B"]
         XCTAssertTrue(link.waitFor(timeout: 5))
@@ -418,8 +403,7 @@ final class PhoneBarGrabberTests: XCTestCase {
             link.press(forDuration: 1.2)
             if item.waitFor(timeout: 6) { break }
         }
-        // The bar's log since launch says what the page was doing when the hold missed (a taught
-        // swipe up running over it, for one).
+        // The bar's log since launch says what the page was doing when the hold missed.
         XCTAssertTrue(item.exists, "the link menu offers Open in Background; the bar's log since launch: \(events(log(app), since: 0))")
         item.tap()
     }

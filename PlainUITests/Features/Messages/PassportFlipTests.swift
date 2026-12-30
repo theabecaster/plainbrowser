@@ -1,9 +1,7 @@
 import XCTest
 
-/// The Passport card's turn (docs/decisions.md, "Passport: the card turns as paper"): a tap turns
-/// it to the code and back, a sideways drag turns it either way, and VoiceOver's value follows the
-/// face that is up. With `-PlainFlipProbe` (Debug) each turn's main-thread cost is printed as
-/// `FLIPPROBE` lines for the lane's before-and-after table. Scene: `-PlainPassport home`.
+/// docs/decisions.md, "Passport: the card turns as paper". With `-PlainFlipProbe` (Debug) each
+/// turn's main-thread cost is printed as `FLIPPROBE` lines. Scene: `-PlainPassport home`.
 @MainActor
 final class PassportFlipTests: XCTestCase {
     override func setUp() {
@@ -37,8 +35,8 @@ final class PassportFlipTests: XCTestCase {
         return lines
     }
 
-    /// The new card, not dev's: the renderer drew every turn the probe measured (`cardFrames`
-    /// above 0) and the card is drawn by it now (`STATE card=drawn`).
+    /// It drew every turn the probe measured (`cardFrames` above 0) and the card is drawn by it now
+    /// (`STATE card=drawn`).
     private func assertTheRendererDrew(_ app: XCUIApplication, turns: Int = 1, file: StaticString = #filePath, line: UInt = #line) {
         let lines = printProbe(app)
         XCTAssertTrue(lines.contains("STATE card=drawn"), "the card is not drawn by its renderer: \(lines.last ?? "no probe")", file: file, line: line)
@@ -50,7 +48,7 @@ final class PassportFlipTests: XCTestCase {
         }
     }
 
-    /// A sideways drag across most of the card, slow enough not to be a flick.
+    /// Across most of the card, slow enough not to be a flick.
     private func drag(_ card: XCUIElement, rightward: Bool) {
         let from = card.coordinate(withNormalizedOffset: CGVector(dx: rightward ? 0.15 : 0.85, dy: 0.5))
         let to = card.coordinate(withNormalizedOffset: CGVector(dx: rightward ? 0.9 : 0.1, dy: 0.5))
@@ -75,8 +73,7 @@ final class PassportFlipTests: XCTestCase {
         assertTheRendererDrew(app, turns: 4)
     }
 
-    /// The fallback, on purpose: with the renderer off (`-PlainCardLive`) dev's live card turns, and
-    /// the probe says no turn was the renderer's.
+    /// With `-PlainCardLive`: the probe says no turn was the renderer's.
     func testTheLiveCardTurnsWhenTheRendererIsOff() {
         let (app, card) = launch(["-PlainFlipProbe", "-PlainCardLive"])
         pause(1)
@@ -90,8 +87,7 @@ final class PassportFlipTests: XCTestCase {
     }
 
     /// The Passport opening, then the phone turning in the hand, then lying still
-    /// (`-PlainTiltReplay`'s recorded-style samples): the probe's three windows, and a strip of the
-    /// sheen moving.
+    /// (`-PlainTiltReplay`'s samples): the probe's three windows, and a strip of the sheen moving.
     func testTheCardWhileTiltingAndLyingStill() {
         let app = XCUIApplication.introSeen()
         // Opened 4 s after launch, on a settled app, as a person opens it.
@@ -107,8 +103,8 @@ final class PassportFlipTests: XCTestCase {
         printProbe(app)
     }
 
-    /// The opening's cost with the card and with its place empty (`-PlainProbeNoCard`), on a
-    /// settled app: the difference is the card's.
+    /// With the card's place empty (`-PlainProbeNoCard`), on a settled app: the difference is the
+    /// card's cost.
     func testTheOpeningWithAndWithoutTheCard() {
         for empty in [false, true, false, true] {
             let app = XCUIApplication.introSeen()
@@ -124,7 +120,7 @@ final class PassportFlipTests: XCTestCase {
         }
     }
 
-    /// The print in the intro's Messages step: its stamp and lines arriving (`passport.print`).
+    /// In the intro's Messages step: its stamp and lines arriving (`passport.print`).
     func testThePrint() {
         let app = XCUIApplication.isolated()
         app.launchArguments += ["-PlainShowIntro", "-PlainIntroMessages", "-PlainIntroStart", "messages", "-PlainIntroPassport", "print", "-PlainFlipProbe"]
@@ -133,8 +129,8 @@ final class PassportFlipTests: XCTestCase {
         printProbe(app)
     }
 
-    /// For the lead's eye: the drawn card held at 30, 60, 90, 120 and 150 degrees
-    /// (`-PlainCardAngles`, Debug), one shot each.
+    /// The drawn card held at 30, 60, 90, 120 and 150 degrees (`-PlainCardAngles`, Debug), one shot
+    /// each.
     func testCaptureHeldAngles() {
         let (app, card) = launch(["-PlainFlipProbe", "-PlainCardAngles", "30,60,90,120,150"])
         // The angles start 5 s after the pictures are in, 1 s apart; first the card turns to its
@@ -152,8 +148,8 @@ final class PassportFlipTests: XCTestCase {
         }
     }
 
-    /// For the difference image: the live card, then the drawn one, at rest, still and tilted
-    /// (`-PlainCardLive`, `-PlainTiltFixed`, Debug).
+    /// For the difference image: at rest, still and tilted (`-PlainCardLive`, `-PlainTiltFixed`,
+    /// Debug).
     func testCaptureLiveBesideDrawn() {
         for (icon, tilt) in [("dawn", "0,0"), ("dawn", "0.45,-0.3"), ("night", "0.45,-0.3"), ("coral", "0.45,-0.3")] {
             for live in [true, false] {
@@ -170,8 +166,8 @@ final class PassportFlipTests: XCTestCase {
 
     // MARK: Crash safety (the card's renderer: its display link, drawables and thread)
 
-    /// Leaving the app in the middle of a turn and of a tilt, and coming back: the card is whole
-    /// and still turns. (Locking the phone takes the same path: the app leaves the foreground.)
+    /// The card is whole and still turns. Locking the phone takes the same path: the app leaves the
+    /// foreground.
     func testLeavingTheAppMidTurnAndMidTilt() {
         let (app, card) = launch(["-PlainTiltReplay"])
         pause(1)
@@ -188,9 +184,9 @@ final class PassportFlipTests: XCTestCase {
         XCTAssertEqual(app.state, .runningForeground)
     }
 
-    /// The phone's own motion, no replay or fixed tilt (b91 ended on the first motion sample on every
-    /// real phone; a simulator has none, so this matters on the test iPhone): open, 20 s of samples,
-    /// a turn there and back, the Passport closed and opened 5 times, the app sent away and back.
+    /// No replay or fixed tilt; a simulator has no motion, so this matters on a phone: open, 20 s
+    /// of samples, a turn there and back, the Passport closed and opened 5 times, the app sent away
+    /// and back.
     func testOnAPhoneWithItsOwnMotion() {
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainPassport", "installed", "-PlainFlipProbe"]
@@ -239,8 +235,7 @@ final class PassportFlipTests: XCTestCase {
         XCTAssertEqual(app.state, .runningForeground, "the app ended after coming back")
     }
 
-    /// Closing the Passport in the middle of a turn, and opening and closing it ten times quickly,
-    /// some before its pictures are made.
+    /// Some before its pictures are made.
     func testClosingMidTurnAndOpeningTenTimes() {
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainPassport", "installed"]
@@ -268,8 +263,7 @@ final class PassportFlipTests: XCTestCase {
         XCTAssertEqual(app.state, .runningForeground)
     }
 
-    /// A memory warning in the middle of a turn, Low Power Mode (no motion), and the screen turning
-    /// while the card turns.
+    /// Low Power Mode means no motion.
     func testMemoryWarningLowPowerAndRotationMidTurn() {
         let (app, card) = launch(["-PlainCardMemoryWarningInTurn", "-PlainLowPower"])
         pause(1)
@@ -286,8 +280,8 @@ final class PassportFlipTests: XCTestCase {
         XCTAssertEqual(app.state, .runningForeground)
     }
 
-    /// The first tap of an opening waits for the back's code just short of edge-on: how long, over
-    /// ten turns to the back with a new code each (`codeHeldMs` in the probe's lines).
+    /// An opening's first tap waits for the back's code just short of edge-on: how long, over ten
+    /// turns to the back with a new code each (`codeHeldMs` in the probe's lines).
     func testTheFirstTapsWaitForTheCode() {
         // One opening, a new code each time the back comes up (`-PlainCodeEachTime`), so each turn
         // to the back is a first one.
@@ -303,8 +297,8 @@ final class PassportFlipTests: XCTestCase {
         assertTheRendererDrew(app, turns: 20)
     }
 
-    /// The code late (a slow phone, or issuing it fails for a while): the turn waits 0.4 s, then
-    /// shows the back as dev does without its code, and the code comes in when it is there.
+    /// A slow phone, or issuing it fails for a while: the turn waits 0.4 s, then shows the back
+    /// without its code, and the code comes in when it is there.
     func testALateCodeComesInAfterTheTurn() {
         // A new code issued by the tap (`-PlainCodeEachTime`), drawn 1.5 s late.
         let (app, card) = launch(["-PlainFlipProbe", "-PlainCodeEachTime", "-PlainCardCodeDelay", "1.5"])
@@ -325,7 +319,7 @@ final class PassportFlipTests: XCTestCase {
         assertTheRendererDrew(app)
     }
 
-    /// Whether the middle of the card holds the code's dark modules.
+    /// By its dark modules in the middle of the card.
     private static func hasCode(_ shot: XCUIScreenshot, in frame: CGRect) -> Bool {
         guard let image = shot.image.cgImage else { return false }
         let scale = CGFloat(image.width) / shot.image.size.width
@@ -343,8 +337,8 @@ final class PassportFlipTests: XCTestCase {
         return dark > crop.width * crop.height / 10
     }
 
-    /// The first turn of a launch, to the back: as smooth as every other (owner's first touch).
-    /// `-PlainProfileMe` lets a profiler find the app; the shots show the turn.
+    /// To the back: as smooth as every other. `-PlainProfileMe` lets a profiler find the app; the
+    /// shots show the turn.
     func testTheFirstTurnOfALaunch() {
         let (app, card) = launch(["-PlainFlipProbe", "-PlainProfileMe"])
         let state = app.descendants(matching: .any)["flipProbe"].firstMatch
@@ -356,18 +350,17 @@ final class PassportFlipTests: XCTestCase {
         assertTheRendererDrew(app)
         // As light as every other turn. Measured in instructions, not wall time: the main thread
         // never waits for the renderer in a turn, so a frame's milliseconds over its instructions
-        // are the test Mac's load (the same 75 M instructions took 6 ms on a quiet Mac and 18 to
-        // 48 ms on one at load 58 to 125, 2026-12-16). Every turn's frames do at most about 75 M;
-        // the stall this guards against was 564 M.
+        // are the test Mac's load. Every turn's frames do at most about 75 M; the stall this guards
+        // against is 564 M.
         let turn = printProbe(app).first { $0.contains("kind=tap") } ?? ""
         let fields = turn.components(separatedBy: "mainMI p50=").dropFirst().first ?? ""
         let most = fields.components(separatedBy: "max=").dropFirst().first.flatMap { Double($0.prefix { $0 == "." || $0.isNumber }) } ?? 999
         XCTAssertLessThanOrEqual(most, 150, "a main-thread frame over 150 M instructions in the first turn: \(turn)")
     }
 
-    /// The way before 2026-12-16 (`-PlainCardWaitingFirstFrame`): the first frame of the first turn
-    /// drawn on the main thread, with its waits timed (`waitLinkMs`, `waitLockMs`,
-    /// `drawableEncodeMs`, `waitScheduledMs` in the probe's line). A measure, no budget.
+    /// With `-PlainCardWaitingFirstFrame` the first frame of the first turn is drawn on the main
+    /// thread, with its waits timed (`waitLinkMs`, `waitLockMs`, `drawableEncodeMs`,
+    /// `waitScheduledMs` in the probe's line). A measure, no budget.
     func testTheFirstFrameWaits() {
         let (app, card) = launch(["-PlainFlipProbe", "-PlainCardWaitingFirstFrame"])
         let state = app.descendants(matching: .any)["flipProbe"].firstMatch
@@ -378,8 +371,8 @@ final class PassportFlipTests: XCTestCase {
         assertTheRendererDrew(app)
     }
 
-    /// A renderer late to a turn by 1, 3 and 10 refreshes (`-PlainCardLateFrames`): the card stays
-    /// on screen as it was until the first frame, then turns from there; never no card.
+    /// Late by 1, 3 and 10 refreshes (`-PlainCardLateFrames`): the card stays on screen as it was
+    /// until the first frame, then turns from there; never no card.
     func testALateRendererKeepsTheCard() {
         for late in [1, 3, 10] {
             let (app, card) = launch(["-PlainFlipProbe", "-PlainCardLateFrames", "\(late)"])
@@ -398,8 +391,8 @@ final class PassportFlipTests: XCTestCase {
         }
     }
 
-    /// Something other than the page in the card's place (the card, or its edge when it is
-    /// edge-on): the page there is one colour, sampled just above the card.
+    /// The card, or its edge when it is edge-on, in its place: the page there is one colour,
+    /// sampled just above the card.
     private static func showsACard(_ shot: XCUIScreenshot, in frame: CGRect) -> Bool {
         guard let image = shot.image.cgImage else { return false }
         let scale = CGFloat(image.width) / shot.image.size.width

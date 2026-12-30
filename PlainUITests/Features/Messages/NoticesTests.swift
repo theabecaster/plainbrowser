@@ -1,11 +1,8 @@
 #if DEBUG
 import XCTest
 
-/// Moderation notices and appeals (docs/research/mod-notices-design.md §4, docs/state-rules.md
-/// "Notices") on the made-up server (`-PlainNotices <scenario>`): the toast once per change and
-/// never again, Show into Notices, the list, an appeal sent, failed, limited and answered, a
-/// decision that moved on, the banned Passport's appeal, and a server without Notices. Debug
-/// builds (the scenarios are Debug hooks).
+/// On the made-up server (`-PlainNotices <scenario>`). Debug builds (the scenarios are Debug
+/// hooks).
 @MainActor
 final class NoticesTests: XCTestCase {
     override func setUp() async throws {
@@ -14,8 +11,8 @@ final class NoticesTests: XCTestCase {
 
     // MARK: The toast
 
-    /// A removed comment: one toast at the open, Show opens Notices on the entry; the next open
-    /// says nothing (the server was told it was seen).
+    /// Show opens Notices on the entry; the next open says nothing (the server was told it was
+    /// seen).
     func testRemovalToastShowsOnceAndOpensNotices() throws {
         let app = launchShell("removed")
         let toast = app.staticTexts["Plain removed your comment on example.com"]
@@ -36,9 +33,8 @@ final class NoticesTests: XCTestCase {
         XCTAssertFalse(toast.waitFor(timeout: 6), "a seen change never toasts again")
     }
 
-    /// With the tab gallery up while the activation's read lands, the toast waits until the
-    /// gallery closes, then shows once in the same open (decision 127-2). A second unseen removal
-    /// waits for the next open (review 132-5).
+    /// The activation's read lands with the gallery up: the toast shows once in the same open. A
+    /// second unseen removal waits for the next open.
     func testToastWaitsForTheGalleryToClose() throws {
         let server = try startTestServer()
         let app = XCUIApplication.introSeen()
@@ -85,8 +81,8 @@ final class NoticesTests: XCTestCase {
         XCTAssertTrue(secondToast.waitFor(timeout: 15), "the second removal's toast shows in the new open")
     }
 
-    /// Under a top bar, a cold launch into search (address field focused, keyboard up) shows the
-    /// Notices toast above the keyboard and hittable, not hidden under it (I1).
+    /// On a cold launch into search (address field focused, keyboard up) it is hittable, not hidden
+    /// under the keyboard.
     func testRemovalToastShowsAboveTheKeyboardUnderATopBar() throws {
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainMessagesFixtures", "-PlainNotices", "removed-held"]
@@ -151,7 +147,7 @@ final class NoticesTests: XCTestCase {
         XCTAssertTrue(toastButton.exists && toastButton.isHittable, "the toast's Show button is hittable above the keyboard")
     }
 
-    /// A hold is listed, quietly: no toast, the row on the Passport, Appeal at once.
+    /// The row on the Passport, Appeal at once.
     func testHoldIsListedWithoutToast() throws {
         let app = launchShell("hidden")
         XCTAssertFalse(app.buttons["toastButton"].waitFor(timeout: 6), "a hold has no toast")
@@ -167,8 +163,8 @@ final class NoticesTests: XCTestCase {
 
     // MARK: Appeals
 
-    /// Appeal opens the field in place; the arrow waits for ten characters; sent, the entry says
-    /// "Appeal sent"; at the next open the answer arrives with its toast and the operator's note.
+    /// Appeal opens the field in place; the arrow waits for ten characters; at the next open the
+    /// answer arrives with its toast and the operator's note.
     func testAppealSentThenAnswered() throws {
         let app = launchShell("answer-later")
         openPassportFromSettings(app)
@@ -195,7 +191,6 @@ final class NoticesTests: XCTestCase {
         XCTAssertTrue(answered.descendants(matching: .any).matching(identifier: "notice.support").firstMatch.exists, "the support line: never a dead end")
     }
 
-    /// A reversed appeal keeps its record and shows the moderator's note alongside the reversal line.
     func testReversalShowsTheNote() throws {
         let app = launchShell("reverse-later")
         openPassportFromSettings(app)
@@ -220,7 +215,6 @@ final class NoticesTests: XCTestCase {
         XCTAssertTrue(note.label.contains("Our mistake: the link was the site's own store."), "the note's text: \(note.label)")
     }
 
-    /// A send that fails keeps the words with one line; Try Again (the arrow) sends.
     func testAppealFailureKeepsTheTextAndSendsAgain() throws {
         let app = launchPassport("home", notices: "fails")
         openNotices(app)
@@ -234,7 +228,7 @@ final class NoticesTests: XCTestCase {
         XCTAssertTrue(entry.descendants(matching: .any)["notice.waiting"].waitFor(timeout: 10), "the second send goes")
     }
 
-    /// The server's limit: one line with the time it lifts; the words stay.
+    /// One line with the time it lifts; the words stay.
     func testRateLimitSaysWhen() throws {
         let app = launchPassport("home", notices: "limited")
         openNotices(app)
@@ -246,8 +240,7 @@ final class NoticesTests: XCTestCase {
         XCTAssertFalse(entry.descendants(matching: .any)["notice.waiting"].exists, "nothing was sent")
     }
 
-    /// A draft written against a hold meets the removal: the new decision shows, the draft stays,
-    /// and it can be sent against the removal.
+    /// A draft written against a hold meets the removal: it can be sent against the removal.
     func testDecisionThatMovedOnKeepsTheDraft() throws {
         let app = launchPassport("home", notices: "changed")
         openNotices(app)
@@ -262,20 +255,15 @@ final class NoticesTests: XCTestCase {
 
     // MARK: A banned account
 
-    /// The banned Passport: what the ban stops, the review link opening the appeal in place,
-    /// "Appeal sent", the account's other entries one row away, Sign Out and Delete Account.
+    /// What the ban stops, the review link opening the appeal in place, "Appeal sent", the
+    /// account's other entries one row away, Sign Out and Delete Account.
     func testBannedAccountAppealsInPlace() throws {
-        // A ceiling, not a wait. On a loaded iPad simulator XCUITest's typing can leave its wait
-        // for the app to idle stuck at 60 s before every later action ("App animations complete
-        // notification not received") while the app's main thread is idle (spindump). Seen on
-        // origin/dev too: AutoFillTests typing into the search field, 2026-12-10. Here the typing
-        // and up to three idle-waiting actions after it (send, a retried send, Notices) come to
-        // about 265 s with launch and checks. 300 s is the runner's cap (scripts/test.sh). No
-        // plan runs this class on an iPad; the lane's iPad checks do (docs/testing.md, "Raise a
-        // deadline only for a wait on something outside Plain").
-        // TEMPORARY: a workaround, not the fix. The `ci-green` lane owns the root cause of this
-        // iPad typing stall (build/flaky.log, 2026-12-10T09:30 and 11:05) and removes this line
-        // with its fix.
+        // A ceiling, not a wait, and a workaround. On a loaded iPad simulator XCUITest's typing can
+        // leave its wait for the app to idle stuck at 60 s before every later action ("App
+        // animations complete notification not received") while the app's main thread is idle. Here
+        // the typing and up to three idle-waiting actions after it come to about 265 s with launch
+        // and checks. 300 s is the runner's cap (scripts/test.sh). See docs/testing.md, "Raise a
+        // deadline only for a wait on something outside Plain".
         executionTimeAllowance = 300
         let app = launchPassport("banned", notices: "banned")
         XCTAssertTrue(app.descendants(matching: .any)["bannedNotice"].waitFor(timeout: 10))
@@ -308,7 +296,7 @@ final class NoticesTests: XCTestCase {
         XCTAssertTrue(answered.staticTexts["“The reply named a person and their street.”"].exists)
     }
 
-    /// The answered ban's "Questions: …/support" opens the page in a tab: the Passport closes.
+    /// The answered ban's "Questions: …/support": the Passport closes.
     func testSupportLineOpensInATab() throws {
         let app = launchPassport("banned", notices: "banned-answered")
         let support = app.links["notice.support"].firstMatch
@@ -326,7 +314,7 @@ final class NoticesTests: XCTestCase {
 
     // MARK: A server without Notices
 
-    /// The routes off (or an old server): no row, no toast, the banned Passport keeps its link.
+    /// Or an old server: no row, no toast, the banned Passport keeps its link.
     func testServerWithoutNoticesShowsNothing() throws {
         let home = launchPassport("home", notices: "off")
         XCTAssertTrue(home.descendants(matching: .any)["passportProfile"].waitFor(timeout: 10))
@@ -372,9 +360,8 @@ final class NoticesTests: XCTestCase {
         entry.descendants(matching: .any)["notice.title"].firstMatch
     }
 
-    /// The entry's title when it starts with `prefix`. A query, so it answers false while the
-    /// entry is briefly replaced (a changed decision shows a pending row until it is acknowledged)
-    /// instead of failing the test as reading `label` would.
+    /// A query, so it answers false while the entry is briefly replaced (a changed decision shows a
+    /// pending row until it is acknowledged) instead of failing the test as reading `label` would.
     private func titled(_ prefix: String, _ entry: XCUIElement) -> XCUIElement {
         entry.descendants(matching: .any).matching(NSPredicate(format: "identifier == %@ AND label BEGINSWITH %@", "notice.title", prefix)).firstMatch
     }
@@ -386,7 +373,6 @@ final class NoticesTests: XCTestCase {
         XCTAssertTrue(notices(app).waitFor(timeout: 10), "Notices opens")
     }
 
-    /// Settings' first row opens the Passport.
     private func openPassportFromSettings(_ app: XCUIApplication) {
         let field = app.textFields["searchField"]
         if field.waitFor(timeout: 3), field.hasKeyboardFocus { app.closeSearchSheet() }
@@ -400,8 +386,7 @@ final class NoticesTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["passport"].firstMatch.waitFor(timeout: 10), "the Passport opens")
     }
 
-    /// Back out of Notices, Done on the Passport, then Done on Settings if it was under it:
-    /// nothing may stay up, or the next open's toast waits for it.
+    /// Nothing may stay up, or the next open's toast waits for it.
     private func closePassport(_ app: XCUIApplication) {
         let passport = app.descendants(matching: .any)["passport"].firstMatch
         for _ in 0..<4 where passport.exists {
@@ -421,14 +406,13 @@ final class NoticesTests: XCTestCase {
         }
     }
 
-    /// The arrow's tap, made where the arrow rests: an iPad's keyboard can rise after the typing
-    /// and slide the sheet under a tap (`tapWhenSettled`). The caller asserts the outcome.
+    /// Made where the arrow rests: an iPad's keyboard can rise after the typing and slide the sheet
+    /// under a tap (`tapWhenSettled`). The caller asserts the outcome.
     private func send(_ arrow: XCUIElement, in scope: XCUIElement, app: XCUIApplication, landed: () -> Bool) {
         let failure = scope.descendants(matching: .any)["notice.failure"].firstMatch
         arrow.tapWhenSettled(label: "Send Appeal", failure: failure, keyboard: app.keyboards.firstMatch, landed: landed)
     }
 
-    /// Appeal, then the words into its field.
     private func type(_ text: String, into entry: XCUIElement, in app: XCUIApplication) {
         let appeal = entry.buttons["notice.appeal"]
         XCTAssertTrue(appeal.waitFor(timeout: 10), "Appeal is offered")

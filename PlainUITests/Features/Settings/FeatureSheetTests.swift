@@ -1,8 +1,6 @@
 import XCTest
 
-/// The sheets the shell presents: Settings (the engine change reaches the next search), History
-/// (visits show and search finds them, a row opens its page) and favorites (added from the page
-/// menu, shown above the keyboard, edited from the strip).
+/// The sheets the shell presents: Settings, History and favorites.
 @MainActor
 final class FeatureSheetTests: XCTestCase {
     private var server: TestServer!
@@ -23,7 +21,7 @@ final class FeatureSheetTests: XCTestCase {
         XCTAssertTrue(app.webViews.staticTexts[heading].waitFor(timeout: 30), "page \"\(heading)\" did not show")
     }
 
-    /// Opens the address field when it is closed, then types `text`.
+    /// Opens the address field first when it is closed.
     private func type(_ app: XCUIApplication, _ text: String) {
         let field = app.textFields["searchField"]
         if !(field.exists && field.hasKeyboardFocus) {
@@ -33,7 +31,7 @@ final class FeatureSheetTests: XCTestCase {
         field.typeText(text)
     }
 
-    /// Opens the page menu from More (the glass bar, or the Duo's vertical bar) and picks `item`.
+    /// From More (the glass bar, or the Duo's vertical bar).
     private func pageMenu(_ app: XCUIApplication, pick item: String) {
         let more = app.buttons["more"]
         XCTAssertTrue(more.waitFor(timeout: 2))
@@ -43,8 +41,8 @@ final class FeatureSheetTests: XCTestCase {
         action.tap()
     }
 
-    /// The archive in sections by when tabs moved there (the seed puts tabs in all four), newest
-    /// first, with the footer once under the last; one tap on a row brings its tab back.
+    /// The seed puts tabs in all four sections, newest first, with the footer once under the last;
+    /// one tap on a row brings its tab back.
     func testArchiveGroupsTabsByWhenTheyWereArchived() throws {
         let app = try launch(["-PlainSeedArchive"])
         // A page, so More is the page sheet; a cold simulator's first page can take a while.
@@ -148,8 +146,7 @@ final class FeatureSheetTests: XCTestCase {
         XCTAssertEqual(app.buttons["addressPill"].addressShown, "http://" + server.address("/a"))
     }
 
-    /// The Favorites sheet opens a favorite on a tap (clarity audit 7); rename is in its row's
-    /// swipe and menu, not on the tap.
+    /// Rename is in its row's swipe and menu, not on the tap.
     func testFavoritesSheetOpensAFavoriteOnATap() throws {
         let app = try launch()
         go(app, to: "/a", heading: "Page A")
@@ -168,8 +165,7 @@ final class FeatureSheetTests: XCTestCase {
         XCTAssertFalse(app.otherElements["favoritesSheet"].exists)
     }
 
-    /// No line under the list explains the actions (lead's design read, 2026-12-16): each is
-    /// where people look. While editing, a tap on a row renames it, as the swipe right does.
+    /// While editing, a tap on a row renames it, as the swipe right does.
     func testEditingFavoritesATapRenamesAndNoHintShows() throws {
         let app = try launch()
         go(app, to: "/a", heading: "Page A")
@@ -223,17 +219,16 @@ final class FeatureSheetTests: XCTestCase {
         XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: removed, object: nil)], timeout: 3), .completed)
     }
 
-    /// Done and Back sit in the sheet's top corners, lined up with the edges of the list's cards
-    /// under them, on every screen (owner feedback: on the Duo's inner screen Done sat far in from
-    /// the edge). History's Clear lines up the same way.
+    /// Done and Back line up with the edges of the list's cards under them, on every screen.
+    /// History's Clear lines up the same way.
     func testSheetDoneSitsInTheTrailingCorner() throws {
         let app = try launch()
         // Every sheet is measured and captured even when one is off.
         continueAfterFailure = true
         go(app, to: "/a", heading: "Page A")
         var cards: (minX: CGFloat, maxX: CGFloat)?
-        // The window's rule, not the sheet's size class: Settings is a form sheet, compact inside
-        // a regular window. History is in the side pane where the top bar is.
+        // The window's rule, not the sheet's size class: Settings is a form sheet, compact inside a
+        // regular window.
         let regular = app.chromeOnTop
         for (item, identifier) in [("menu.settings", "settingsSheet"), ("History", "historySheet")] {
             pageMenu(app, pick: item)
@@ -290,8 +285,8 @@ final class FeatureSheetTests: XCTestCase {
         }
     }
 
-    /// Every screen the app can show, named `<name>-<width>x<height>`: on the Duo the one that is
-    /// off is black, and the matrix keeps the one that shows something.
+    /// Named `<name>-<width>x<height>`: on the Duo the one that is off is black, and the matrix
+    /// keeps the one that shows something.
     private func shotEveryScreen(_ name: String) {
         for screen in XCUIScreen.screens {
             let image = screen.screenshot()

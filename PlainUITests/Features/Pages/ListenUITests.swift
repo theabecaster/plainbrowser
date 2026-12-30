@@ -1,9 +1,8 @@
 import XCTest
 
-/// Listen to Page through the UI, with the app's silent scripted voice (an isolated run: no
-/// audio session, no lock screen, the real sentence timing). The rules, the text and the player
-/// are tested in BrowserCoreTests and ListenTests; the voice, the lock screen and calls on the
-/// device.
+/// With the app's silent scripted voice (an isolated run: no audio session, no lock screen, the
+/// real sentence timing). The rules, the text and the player are tested in BrowserCoreTests and
+/// ListenTests; the voice, the lock screen and calls on the device.
 @MainActor
 final class ListenUITests: XCTestCase {
     private var server: TestServer!
@@ -20,7 +19,7 @@ final class ListenUITests: XCTestCase {
         return app
     }
 
-    /// The page sheet: More, or a hold on the pill where More is not on screen.
+    /// More, or a hold on the pill where More is not on screen.
     private func openPageSheet(_ app: XCUIApplication) {
         let more = app.buttons["more"]
         if more.waitFor(timeout: 2), more.isHittable { more.tap() } else { app.buttons["addressPill"].press(forDuration: 0.8) }
@@ -34,8 +33,7 @@ final class ListenUITests: XCTestCase {
 
     private func glyph(_ app: XCUIApplication) -> XCUIElement { app.buttons["pill.listen"] }
 
-    /// From the page sheet: the glyph shows in the pill, playing; its menu pauses, plays and stops.
-    /// While the page is read, the sheet's row is the same controls.
+    /// The glyph shows in the pill, playing; its menu pauses, plays and stops.
     func testListenFromThePageSheet() throws {
         let app = try launch()
         app.go(to: server.address("/article"), heading: "The Quiet Page")
@@ -85,8 +83,8 @@ final class ListenUITests: XCTestCase {
         XCTAssertTrue(glyph.waitForNonExistence(timeout: 3), "Stop takes the glyph away")
     }
 
-    /// Speed, opened from the page sheet's controls while the voice goes on: each sentence's
-    /// update keeps Speed's own choices on screen (it never swaps in the root controls).
+    /// Each sentence's update keeps Speed's own choices on screen: it never swaps in the root
+    /// controls.
     func testSpeedStaysOpenWhileItReads() throws {
         let app = try launch()
         app.go(to: server.address("/article"), heading: "The Quiet Page")
@@ -109,7 +107,7 @@ final class ListenUITests: XCTestCase {
         XCTAssertTrue(choices.firstMatch.exists && choices.firstMatch.isHittable, "Speed's choices are still the ones on screen")
     }
 
-    /// Leaving the page (a link) stops the voice; a page with no article has no Listen.
+    /// A page with no article has no Listen.
     func testLeavingThePageStopsIt() throws {
         let app = try launch()
         app.go(to: server.address("/article"), heading: "The Quiet Page")
@@ -126,18 +124,15 @@ final class ListenUITests: XCTestCase {
 
     // MARK: Captures
 
-    /// Screenshots for design review: the row, the glyph playing and paused, its menu, the sheet
-    /// while it reads, a private tab. Skips itself unless `PLAIN_CAPTURE=1` reaches the runner;
+    /// For design review. Skips itself unless `PLAIN_CAPTURE=1` reaches the runner;
     /// `PLAIN_CAPTURE_TAG` names the shots.
     func testCaptureListen() throws {
         try captureShots()
     }
 
-    /// A frame strip of the glyph arriving and leaving: Listen started by the app itself 10 s after
-    /// the article shows and stopped 6 s later (`-PlainListenAfter`). At full speed: a slowed
-    /// window keeps XCUITest waiting for it to settle, past both moves (Reduce Motion most of
-    /// all), and frames 65 ms apart already show a fade's steps. Skips itself unless
-    /// `PLAIN_CAPTURE=1`.
+    /// The glyph arriving and leaving: Listen started by the app itself 10 s after the article
+    /// shows and stopped 6 s later (`-PlainListenAfter`). At full speed: a slowed window keeps
+    /// XCUITest waiting for it to settle, past both moves. Skips itself unless `PLAIN_CAPTURE=1`.
     func testCaptureListenFrames() throws {
         let environment = ProcessInfo.processInfo.environment
         try XCTSkipUnless(environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
@@ -221,7 +216,7 @@ final class ListenUITests: XCTestCase {
         shot("9-private")
     }
 
-    /// Frames as fast as the simulator gives them, for `seconds`.
+    /// As fast as the simulator gives them, for `seconds`.
     private func strip(_ name: String, seconds: TimeInterval) {
         let start = Date()
         var index = 0

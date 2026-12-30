@@ -1,10 +1,8 @@
 import XCTest
 
-/// The pill's package glyph (packages-from-page, owner 2026-12-19): on a carrier's tracking page
-/// with a code in its address, beside Site Comments; a tap opens Add Package with the code and its
-/// carrier filled in and the name focused; saved, the glyph fills. A page that is no carrier's
-/// tracking page shows none. The carriers are local stand-ins (`-PlainPackagePagesTestSite`): no
-/// live carrier site.
+/// On a carrier's tracking page with a code in its address, beside Site Comments; a tap opens Add
+/// Package with the code and its carrier filled in and the name focused; saved, the glyph fills.
+/// The carriers are local stand-ins (`-PlainPackagePagesTestSite`): no live carrier site.
 @MainActor
 final class PillPackageTests: XCTestCase {
     private var server: TestServer!
@@ -71,7 +69,7 @@ final class PillPackageTests: XCTestCase {
         XCTAssertFalse(glyph.exists, "a private tab has none")
     }
 
-    /// Shots for the matrix (`PLAIN_CAPTURE=1`): the glyph beside Site Comments, then filled.
+    /// For the matrix (`PLAIN_CAPTURE=1`): beside Site Comments, then filled.
     func testCapturePillPackage() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         continueAfterFailure = true

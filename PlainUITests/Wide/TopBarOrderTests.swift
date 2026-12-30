@@ -1,12 +1,9 @@
 import XCTest
 
-/// Back and Forward on the top bar, frame by frame (owner, 2026-12-02: "the top bar mode the back
-/// and forward buttons were swapped for a second and misaligned"). The bar log (`-PlainBarLog`)
-/// watches the two as drawn every frame (`BarLog.watchOrder`): Back must lead Forward and share
-/// its center line through every transition. A frame that breaks either logs `swap` or
-/// `misaligned`, which these tests read after each transition.
-///
-/// They need a top bar: the Duo's inner screen unfolded or an iPad. Elsewhere they skip.
+/// Back must lead Forward and share its center line in every frame: the bar log (`-PlainBarLog`)
+/// watches the two as drawn (`BarLog.watchOrder`), and a frame that breaks either logs `swap` or
+/// `misaligned`. They need a top bar: the Duo's inner screen unfolded or an iPad. Elsewhere they
+/// skip.
 @MainActor
 final class TopBarOrderTests: XCTestCase {
     private var server: TestServer!
@@ -25,8 +22,8 @@ final class TopBarOrderTests: XCTestCase {
         return app
     }
 
-    /// The bar log's events since the last read: every `swap` or `misaligned` fails, named for
-    /// the transition just run. The log keeps the last 8, so each transition is read on its own.
+    /// Every `swap` or `misaligned` since the last read fails, named for the transition just run.
+    /// The log keeps the last 8, so each transition is read on its own.
     private func check(_ app: XCUIApplication, after transition: String, file: StaticString = #filePath, line: UInt = #line) {
         // The transition's springs settle.
         pause(1.2)
@@ -47,9 +44,7 @@ final class TopBarOrderTests: XCTestCase {
 
     private var seen = 0
 
-    /// Every transition the top bar goes through on a page, in Above and in Left: launch, history
-    /// arriving, Back and Forward, the collapse and the regrow, the switcher, a new tab and a tab
-    /// switch, a layout switch, a rotation.
+    /// In Above and in Left.
     func testBackLeadsForwardThroughEveryTransition() throws {
         try skipIfDuoRotation()
         let app = try launch("above")
@@ -97,8 +92,8 @@ final class TopBarOrderTests: XCTestCase {
         }
     }
 
-    /// Above to Left and back, through Settings: the tabs slot moves to the sidebar's toggle
-    /// before Back and back again, and Back and Forward keep their order the whole way.
+    /// Above to Left and back, through Settings: the tabs slot moves to the sidebar's toggle before
+    /// Back and back again.
     func testBackLeadsForwardThroughALayoutSwitch() throws {
         let app = try launch("above")
         app.go(to: server.address("/a"), heading: "Page A")

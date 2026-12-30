@@ -1,9 +1,8 @@
 import XCTest
 
-/// The options at the search field's trailing end, through every change they have, for recordings
-/// (`scripts/matrix.sh --record`) and shots: resting, armed, listening, words landing, stopped with
-/// words, cleared. Both options keep their places while dictation listens
-/// (docs/state-rules.md, "The search field's options").
+/// Through every change they have, for recordings (`scripts/matrix.sh --record`) and shots. Both
+/// options keep their places while dictation listens (docs/state-rules.md, "The search field's
+/// options").
 @MainActor
 final class FieldOptionsCaptureTests: XCTestCase {
     func testTheOptionsThroughEveryChange() throws { try run([]) }
@@ -12,7 +11,7 @@ final class FieldOptionsCaptureTests: XCTestCase {
         try run(["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
     }
 
-    /// Nothing is heard, so only the button moves: each option on and off in the empty field.
+    /// Nothing is heard, so only the button moves.
     func testEachOptionOnAndOff() throws { try turn("", []) }
     func testEachOptionOnAndOffAtALargeTextSize() throws {
         try turn("large-", ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])

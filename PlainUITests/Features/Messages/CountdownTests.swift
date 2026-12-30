@@ -1,21 +1,17 @@
 #if DEBUG
 import XCTest
 
-/// Countdowns on messages (docs/research/chat-timer-plan.md §4.1; docs/state-rules.md, "Messages:
-/// countdowns") on the made-up data (`-PlainMessagesDesign countdown`): the ring and the time, the
-/// capsules folding into a face, the hold on Send, + › Countdown, +5 Min and Cancel, Nudge, the
-/// flip to "Now". Debug builds.
-///
-/// With `PLAIN_CAPTURE=1` the frame-strip walks run too: a capsule folding into its face, and
-/// Leo's countdown reaching zero, at a quarter speed.
+/// On the made-up data (`-PlainMessagesDesign countdown`). Debug builds.
+/// With `PLAIN_CAPTURE=1` the frame-strip walks run too: a capsule folding into its face, and Leo's
+/// countdown reaching zero, at a quarter speed.
 @MainActor
 final class CountdownTests: XCTestCase {
     override func setUp() async throws {
         continueAfterFailure = false
     }
 
-    /// Game night: the user's own countdown shows its faces and Ana's shows the three capsules;
-    /// In answers, and the capsules give way to the faces with the user's among them.
+    /// The user's own countdown shows its faces and Ana's the three capsules; In answers, and the
+    /// capsules give way to the faces with the user's among them.
     func testAnswerFromTheBubble() throws {
         let app = launch()
         XCTAssertTrue(open("Game night", in: app), "Game night opens")
@@ -32,7 +28,6 @@ final class CountdownTests: XCTestCase {
         shot("countdown-answered")
     }
 
-    /// Hold Send: the presets; a pick sends the message with that countdown.
     func testHoldSendSendsWithACountdown() throws {
         let app = launch()
         // Run club: no countdown runs there (Game night has Ana's, so its presets are dimmed).
@@ -54,7 +49,7 @@ final class CountdownTests: XCTestCase {
         shot("countdown-sent")
     }
 
-    /// + › Countdown: the chip, then Send with nothing typed sends "On in 20 min".
+    /// Send with nothing typed sends "On in 20 min".
     func testPlusMenuCountdownWithNoWords() throws {
         let app = launch()
         XCTAssertTrue(open("Run club", in: app), "Run club opens")
@@ -74,9 +69,8 @@ final class CountdownTests: XCTestCase {
         XCTAssertTrue(bubble(saying: LF("On in %@", "20 min"), and: L("Countdown"), in: app).waitFor(timeout: 5), "an empty message says it")
     }
 
-    /// Owner, 2026-12-15: while someone else's countdown runs in a chat (Ana's in Game night),
-    /// Countdown stays, dimmed, saying whose and the time left: holding Send shows the presets
-    /// dimmed under that line, and + has a dimmed Countdown row with it. Send still sends the words.
+    /// Ana's runs in Game night: Countdown stays, dimmed, saying whose and the time left, over
+    /// Send's presets and in +. Send still sends the words.
     func testCountdownDimmedWhileSomeoneElsesRuns() throws {
         let app = launch()
         XCTAssertTrue(open("Game night", in: app), "Game night opens")
@@ -117,8 +111,7 @@ final class CountdownTests: XCTestCase {
         shot("countdown-plus-blocked")
     }
 
-    /// The list (owner, 2026-12-14: "show the countdowns in the thread list"): Leo's chat, whose
-    /// countdown runs, shows its ring and time in place of the row's time.
+    /// Leo's chat shows its ring and time in place of the row's time.
     func testListRowShowsTheRunningCountdown() throws {
         let app = launch()
         let list = app.descendants(matching: .any)["messages.list"].firstMatch
@@ -131,7 +124,6 @@ final class CountdownTests: XCTestCase {
         shot("countdown-list-row")
     }
 
-    /// The sender's menu: +5 Min, then Cancel Countdown; the record says Cancelled.
     func testSenderAddsFiveThenCancels() throws {
         let app = launch()
         XCTAssertTrue(open("Game night", in: app), "Game night opens")
@@ -150,7 +142,7 @@ final class CountdownTests: XCTestCase {
         XCTAssertTrue(bubble(saying: "I'm on", and: L("Countdown cancelled"), in: app).waitFor(timeout: 5), "cancelled")
     }
 
-    /// Nudge from zero: the mentions of who said Late or nothing go into the composer.
+    /// The mentions of who said Late or nothing go into the composer.
     func testNudgeFillsTheComposer() throws {
         let app = launch()
         XCTAssertTrue(open("Game night", in: app), "Game night opens")
@@ -166,7 +158,6 @@ final class CountdownTests: XCTestCase {
         shot("countdown-nudge")
     }
 
-    /// Leo's countdown reaches zero on screen: the time turns to "Now".
     func testZeroFlipsToNow() throws {
         let app = launch()
         XCTAssertTrue(open("Leo Park", in: app), "Leo's chat opens")
@@ -177,8 +168,7 @@ final class CountdownTests: XCTestCase {
         shot("countdown-now")
     }
 
-    /// Tapping a countdown Live Activity opens its chat link: Messages opens on that conversation
-    /// with the countdown message visible, both on a cold launch and while Plain is running.
+    /// Both on a cold launch and while Plain is running, with the countdown message visible.
     func testCountdownLinkOpensChatAtTheMessage() throws {
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainMessagesDesign", "countdown"]
@@ -205,8 +195,8 @@ final class CountdownTests: XCTestCase {
         XCTAssertTrue(bubble(saying: "On in 1 min", and: L("Countdown"), in: app).waitFor(timeout: 10), "the second countdown message is visible")
     }
 
-    /// The matrix capture of the countdown states: running, ended and Now, the answer menu,
-    /// answered, cancelled, and the composer's start menu.
+    /// For the matrix: running, ended and Now, the answer menu, answered, cancelled, and the
+    /// composer's start menu.
     func testCaptureCountdownStates() throws {
         let app = launch()
         XCTAssertTrue(open("Game night", in: app), "Game night opens")
@@ -218,7 +208,6 @@ final class CountdownTests: XCTestCase {
         pause(1)
         shot("countdown-1-running")
 
-        // Scroll up to the ended record and the Now bubble, then return to the bottom.
         let ended = bubble(saying: "Rocket League at 9", and: L("Countdown ended"), in: app)
         for _ in 0..<6 where !(ended.exists && ended.isHittable) {
             history.swipeDown()
@@ -240,7 +229,6 @@ final class CountdownTests: XCTestCase {
         }
         XCTAssertTrue(capsule.waitFor(timeout: 5), "back at the bottom with Ana's countdown")
 
-        // Long-press Ana's countdown bubble to show its answer menu, then answer through the menu.
         let ana = bubble(saying: "Squads in 10", and: L("Countdown"), in: app)
         XCTAssertTrue(ana.waitFor(timeout: 5), "Ana's countdown bubble is ready")
         ana.press(forDuration: 1.0)
@@ -261,7 +249,6 @@ final class CountdownTests: XCTestCase {
         pause(1)
         shot("countdown-4-answered")
 
-        // Long-press the user's own running countdown and cancel it.
         let own = bubble(saying: "I'm on", and: L("Countdown"), in: app)
         for _ in 0..<4 where !(own.exists && own.isHittable) {
             history.swipeDown()
@@ -278,8 +265,8 @@ final class CountdownTests: XCTestCase {
         pause(1)
         shot("countdown-5-cancelled")
 
-        // Hold Send with text in the composer to show the presets menu: in Run club, where no
-        // countdown runs (Ana's still runs in Game night, so they are dimmed there).
+        // In Run club, where no countdown runs: Ana's still runs in Game night, so the presets are
+        // dimmed there.
         app.terminate()
         let again = launch()
         XCTAssertTrue(open("Run club", in: again), "Run club opens")
@@ -296,7 +283,7 @@ final class CountdownTests: XCTestCase {
         shot("countdown-6-start-menu")
     }
 
-    /// The frame strips: a capsule folding into its face, and zero's flip, at a quarter speed.
+    /// At a quarter speed.
     func testCaptureStrips() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let app = launch(["-PlainAnimationSpeed", "0.25"])
@@ -325,7 +312,7 @@ final class CountdownTests: XCTestCase {
 
     // MARK: Helpers
 
-    /// The app under test's scheme from this bundle's Info.plist, matching `SystemTests`.
+    /// From this bundle's Info.plist, matching `SystemTests`.
     private static let scheme: String = {
         guard let scheme = Bundle(for: CountdownTests.self).object(forInfoDictionaryKey: "PlainLinkScheme") as? String,
               scheme.hasPrefix("plainbrowser") else { preconditionFailure("PlainUITests/Info.plist has no PlainLinkScheme") }

@@ -1,8 +1,7 @@
 import XCTest
 
-/// Post View in a tab (docs/research/post-viewing.md, "Post View"; owner, 2026-12-08): a post's
-/// link that stays in Plain shows the platform's embed under Plain's header, with Show Website
-/// always on screen. The local test server stands in for the platforms
+/// A post's link that stays in Plain shows the platform's embed under Plain's header, with Show
+/// Website always on screen. The local test server stands in for the platforms
 /// (`-PlainPostViewTestSite`): `/post-links` links to the posts, `/embed/...` are their embeds.
 @MainActor
 final class PostViewTests: XCTestCase {
@@ -27,8 +26,8 @@ final class PostViewTests: XCTestCase {
         return app
     }
 
-    /// Runs `action`, then waits for the app to note `event` once more: the moment itself (a page
-    /// loaded, Post View shown, the embed loaded), whatever the load on the Mac.
+    /// The app notes `event` once more after `action`: the moment itself (a page loaded, Post View
+    /// shown, the embed loaded), whatever the load on the Mac.
     private func after(_ app: XCUIApplication, _ event: String, _ what: String, file: StaticString = #filePath,
                        line: UInt = #line, _ action: () -> Void) throws {
         let before = try XCTUnwrap(app.noted(event), "the test marker notes \(event)", file: file, line: line)
@@ -49,15 +48,14 @@ final class PostViewTests: XCTestCase {
         app.descendants(matching: .any)["postFrame"].firstMatch
     }
 
-    /// Every screen that shows something, named by size (`attachEveryScreen`): on the Duo the
-    /// one in use may not be `main`.
+    /// Every screen that shows something, named by size (`attachEveryScreen`): on the Duo the one
+    /// in use may not be `main`.
     private func shot(_ name: String) {
         attachEveryScreen(name)
     }
 
-    /// A tapped post link: Post View in the tab, with the embed, Show Website and the pill's
-    /// "Post View"; a tap on the embed's own link to the post keeps it; Show Website loads the
-    /// post's page; Back returns to the page the link was on.
+    /// A tap on the embed's own link to the post keeps Post View; Show Website loads the post's
+    /// page; Back returns to the page the link was on.
     func testPostLinkShowsPostViewThenWebsite() throws {
         let app = try launch()
         let embedsBefore = try XCTUnwrap(app.noted("postFrameLoaded"), "the test marker notes embed loads")
@@ -98,8 +96,8 @@ final class PostViewTests: XCTestCase {
         XCTAssertFalse(postView(app).exists)
     }
 
-    /// History, opened: the list its rows are in. Callers wait for the visit's `pageLoaded` or
-    /// `postFrameLoaded` note first, and `ShellHistoryStore` flushes queued visits before reading.
+    /// The list its rows are in. Callers wait for the visit's `pageLoaded` or `postFrameLoaded`
+    /// note first, and `ShellHistoryStore` flushes queued visits before reading.
     private func openHistory(_ app: XCUIApplication) -> XCUIElement {
         app.buttons["more"].tap()
         let history = app.buttons["History"]
@@ -115,8 +113,7 @@ final class PostViewTests: XCTestCase {
         list.staticTexts.matching(NSPredicate(format: "label == %@", title)).count
     }
 
-    /// Opening a post in Post View is one visit in History, as its page would have been, and
-    /// Show Website on it is the same open, not a second visit.
+    /// As its page would have been; Show Website on it is the same open, not a second visit.
     func testPostViewRecordsOneVisit() throws {
         let app = try launch(waitForStore: true)
         try after(app, "postFrameLoaded", "the embed loaded") { app.webViews.links["Shared post"].tap() }
@@ -129,9 +126,8 @@ final class PostViewTests: XCTestCase {
         XCTAssertEqual(rows(list, titled: "Post Website"), 0, "Show Website added no second visit")
     }
 
-    /// A post's address typed in the address bar: Post View too, and one visit. Every load Plain
-    /// starts (a typed address, a link from another app or a chat) took the page it replaced
-    /// for the post itself until 2026-12-08, so it loaded the website.
+    /// And one visit. A load Plain starts (a typed address, a link from another app or a chat) must
+    /// not take the page it replaces for the post itself.
     func testTypedPostShowsPostView() throws {
         let app = try launch(waitForStore: true)
         let embeds = try XCTUnwrap(app.noted("postFrameLoaded"), "the test marker notes embed loads")
@@ -144,10 +140,9 @@ final class PostViewTests: XCTestCase {
         XCTAssertEqual(rows(list, titled: "Instagram post"), 1, "one visit for one post typed")
     }
 
-    /// A post's link that arrives from outside Plain (a widget's link here; another app with
-    /// Plain as the default browser takes the same path, `open(externalURL:)`): the post's own
-    /// page, never Post View (owner, 2026-12-09: "Real page for outside links"; Apple's rule for a
-    /// default browser). The same post tapped on a page inside Plain still opens Post View.
+    /// Never Post View, as Apple's rule for a default browser asks. A widget's link here; another
+    /// app with Plain as the default browser takes the same path, `open(externalURL:)`. The same
+    /// post tapped on a page inside Plain still opens Post View.
     func testALinkFromOutsideLoadsThePostsPage() throws {
         let app = try launch()
         guard let scheme = Bundle(for: PostViewTests.self).object(forInfoDictionaryKey: "PlainLinkScheme") as? String,
@@ -170,7 +165,7 @@ final class PostViewTests: XCTestCase {
         XCTAssertTrue(postView(app).waitFor(timeout: 5))
     }
 
-    /// A post that falls back to its page is one visit too: the page's.
+    /// The page's.
     func testFallbackRecordsOneVisit() throws {
         let app = try launch(waitForStore: true)
         let loads = try XCTUnwrap(app.noted("pageLoaded"), "the test marker notes page loads")
@@ -183,7 +178,7 @@ final class PostViewTests: XCTestCase {
         XCTAssertEqual(rows(list, titled: "Instagram post"), 0, "the stand-in left no visit of its own")
     }
 
-    /// Back on Post View shows the page its link was tapped on, as it was.
+    /// The page its link was tapped on shows as it was.
     func testBackLeavesPostView() throws {
         let app = try launch()
         try after(app, "postView", "Post View took the page's place") { app.webViews.links["Shared post"].tap() }
@@ -195,7 +190,7 @@ final class PostViewTests: XCTestCase {
         XCTAssertFalse(postView(app).exists)
     }
 
-    /// A post the platform will not show: its real page takes Post View's place by itself.
+    /// By itself, for a post the platform will not show.
     func testUnavailablePostFallsBackToItsPage() throws {
         let app = try launch()
         let loads = try XCTUnwrap(app.noted("pageLoaded"), "the test marker notes page loads")
@@ -212,7 +207,7 @@ final class PostViewTests: XCTestCase {
         XCTAssertTrue(postView(app).waitFor(timeout: 5), "Post View shows")
     }
 
-    /// Scrolls the post up until it moves no more: its end.
+    /// Until it moves no more.
     private func scrollToEnd(of line: XCUIElement, in app: XCUIApplication) {
         var last = CGFloat.infinity
         for _ in 0..<12 {
@@ -224,8 +219,7 @@ final class PostViewTests: XCTestCase {
         }
     }
 
-    /// A long post runs behind the address bar, as a page does, and at the end of its scroll its
-    /// last line rests above the bar and answers a tap (owner, 2026-12-27).
+    /// It runs behind the bar, as a page does, and its last line answers a tap.
     func testLongPostEndsAboveTheBar() throws {
         let app = try launch()
         try openPost("Long post", in: app)
@@ -241,8 +235,8 @@ final class PostViewTests: XCTestCase {
         try after(app, "postFrameSamePost", "the last line answers a tap") { line.tap() }
     }
 
-    /// Where a post ends against the bar, for the device matrix: a long post at its top and end, a
-    /// dark one, one shorter than the screen, and a video that fills its frame. Runs on request.
+    /// For the device matrix: a long post at its top and end, a dark one, one shorter than the
+    /// screen, and a video that fills its frame. Runs on request.
     func testCaptureUnderBar() throws {
         executionTimeAllowance = 300
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
@@ -266,10 +260,10 @@ final class PostViewTests: XCTestCase {
         try capture("Video post", "video")
     }
 
-    /// The same in the post viewer over a chat, where no bar rests at the bottom: the post ends, and
-    /// the player stands, above the home indicator. The card's zoom and the way back run at a tenth
-    /// of their speed for the row's recording (`scripts/matrix.sh --record`): a tap returns only once
-    /// the motion has ended, so no shot here shows it. Runs on request.
+    /// In the post viewer over a chat no bar rests at the bottom: the post ends, and the player
+    /// stands, above the home indicator. The card's zoom and the way back run at a tenth of their
+    /// speed for the row's recording (`scripts/matrix.sh --record`): a tap returns only once the
+    /// motion has ended, so no shot here shows it. Runs on request.
     func testCaptureUnderBarInViewer() throws {
         executionTimeAllowance = 300
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
@@ -310,8 +304,7 @@ final class PostViewTests: XCTestCase {
         }
     }
 
-    /// The viewer over a chat, right to left: on the closed Duo the column can be on the other side.
-    /// Runs on request.
+    /// Over a chat: on the closed Duo the column can be on the other side. Runs on request.
     func testCaptureViewerRightToLeft() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         continueAfterFailure = false
@@ -334,8 +327,8 @@ final class PostViewTests: XCTestCase {
         shot("viewer-rtl")
     }
 
-    /// The viewer while its post loads, then turned on its side and back: the card's picture and the
-    /// spinner follow the screen. Runs on request.
+    /// While its post loads, then turned on its side and back: the card's picture and the spinner
+    /// follow the screen. Runs on request.
     func testCaptureViewerWaiting() throws {
         executionTimeAllowance = 300
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
@@ -396,9 +389,9 @@ final class PostViewTests: XCTestCase {
         shot("question-over-website")
     }
 
-    /// The motion, slowed ten times (`-PlainAnimationSpeed 0.1`), as a strip of frames: the
-    /// link's page crossfading to Post View, Show Website holding Post View's picture until the
-    /// page has drawn and crossfading to it, and Back. Runs on request (`PLAIN_CAPTURE=1`).
+    /// Slowed ten times (`-PlainAnimationSpeed 0.1`), as a strip of frames: the link's page
+    /// crossfading to Post View, Show Website holding Post View's picture until the page has drawn
+    /// and crossfading to it, and Back. Runs on request (`PLAIN_CAPTURE=1`).
     func testCaptureMotionStrip() throws {
         // Four motions at a tenth of their speed.
         executionTimeAllowance = 300
@@ -415,7 +408,6 @@ final class PostViewTests: XCTestCase {
         XCTAssertTrue(postView(app).waitFor(timeout: 10))
         pause(2)
         shot("2-post-view")
-        // Back over Post View: the page the link was on, crossfaded.
         app.buttons["back"].firstMatch.tap()
         strip("3-back", frames: 8)
         XCTAssertTrue(app.webViews.links["Shared post"].waitFor(timeout: 10))
@@ -432,9 +424,8 @@ final class PostViewTests: XCTestCase {
     }
 
     /// The three ways out of Post View at full speed, for a screen recording of the simulator
-    /// (`xcrun simctl io recordVideo`): Back over the links page, Show Website, and a post the
-    /// platform will not show falling back to its page. Each step rests 3 s so the recording's
-    /// frames around it are easy to find. Runs on request (`PLAIN_CAPTURE=1`).
+    /// (`xcrun simctl io recordVideo`). Each step rests 3 s so the recording's frames around it are
+    /// easy to find. Runs on request (`PLAIN_CAPTURE=1`).
     func testCaptureCrossfades() throws {
         executionTimeAllowance = 240
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
@@ -460,8 +451,8 @@ final class PostViewTests: XCTestCase {
         pause(3)
     }
 
-    /// Post View's screens for the device matrix (`scripts/matrix.sh -only-testing:` this test):
-    /// Post View over a page, and the website after Show Website. Runs on request.
+    /// For the device matrix (`scripts/matrix.sh -only-testing:` this test): Post View over a page,
+    /// and the website after Show Website. Runs on request.
     func testCaptureScreens() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let app = try launch()

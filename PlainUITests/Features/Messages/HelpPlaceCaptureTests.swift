@@ -1,10 +1,10 @@
 import XCTest
 
-/// Captures of Plain Team's place marks (docs/research/team-friend-design.md §6.3) for design
-/// review: a marked Settings row and a marked page sheet tile, and frame strips of a place opening
-/// with its mark (`-PlainAnimationSpeed`: the window's animations, the marks and the waits between
-/// steps run that much slower). It skips itself unless `PLAIN_CAPTURE=1` reaches the runner. Run
-/// it through `scripts/matrix.sh --rows 17,17-motion -only-testing:PlainUITests/HelpPlaceCaptureTests`.
+/// For design review: a marked Settings row and a marked page sheet tile, and frame strips of a
+/// place opening with its mark (`-PlainAnimationSpeed` slows the window's animations, the marks and
+/// the waits between steps). It skips itself unless `PLAIN_CAPTURE=1` reaches the runner. Run it
+/// through
+/// `scripts/matrix.sh --rows 17,17-motion -only-testing:PlainUITests/HelpPlaceCaptureTests`.
 @MainActor
 final class HelpPlaceCaptureTests: XCTestCase {
     private var server: TestServer!
@@ -16,15 +16,14 @@ final class HelpPlaceCaptureTests: XCTestCase {
         server = try startTestServer()
     }
 
-    /// The mark at its height: Settings scrolled to AutoFill, More with Find on Page.
+    /// Settings scrolled to AutoFill, More with Find on Page.
     func testCaptureMarks() {
         shotAtMark("settings.autofill", name: "help-mark-settings")
         shotAtMark("page.find", name: "help-mark-sheet", pages: ["/article"])
     }
 
-    /// Frame strips: AutoFill in Settings (Settings rising over Messages, the row scrolled to and
-    /// pulsing) and Content Blocking (Messages going, the page sheet, Site Settings' menu with the
-    /// item marked). On the `17-motion` row they are the Reduce Motion form.
+    /// AutoFill in Settings, and Content Blocking on the page. On the `17-motion` row they are the
+    /// Reduce Motion form.
     func testCaptureStrips() {
         strip("settings.autofill", name: "settings")
         strip("page.contentBlocking", name: "blocking", pages: ["/article"])
@@ -47,7 +46,7 @@ final class HelpPlaceCaptureTests: XCTestCase {
         return (0..<probes.count).contains { HelpPlaceDriver.probedPlace(probes.element(boundBy: $0)) == id }
     }
 
-    /// The window at the mark's height: slowed to a quarter, the shot comes as the probe shows.
+    /// Slowed to a quarter, the shot comes as the probe shows.
     private func shotAtMark(_ id: String, name: String, pages: [String] = []) {
         let app = launch(id, pages: pages, speed: "0.25")
         XCTAssertTrue(waitUntil(timeout: 60) { probe(app, id) }, "\(id) marked")

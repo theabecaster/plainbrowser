@@ -1,8 +1,8 @@
 import XCTest
 
-/// The quick ways to a new tab without the switcher (docs/research/new-tab.md): the bar's "+",
-/// its long press for the other kind, and the swipe past the last tab. Each lands on a new tab
-/// with its search field focused. Pages come from the local TestServer.
+/// Without the switcher: the bar's "+", its long press for the other kind, and the swipe past the
+/// last tab. Each lands on a new tab with its search field focused. Pages come from the local
+/// TestServer.
 @MainActor
 final class NewTabTests: XCTestCase {
     private var server: TestServer!
@@ -31,9 +31,8 @@ final class NewTabTests: XCTestCase {
         XCTAssertTrue(app.webViews.staticTexts[heading].firstMatch.waitFor(timeout: 10), "page \"\(heading)\" did not show")
     }
 
-    /// Closes the search sheet by hand, as a person would on any screen: its grabber, or Cancel
-    /// where the field sits in the top bar (the Duo's inner screen). Waits for one of them to be
-    /// tappable, then for the field to let go of the keyboard.
+    /// By hand: its grabber, or Cancel where the field sits in the top bar (the Duo's inner
+    /// screen). Waits for one of them to be tappable, then for the field to let go of the keyboard.
     private func closeSheet(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         let grabber = app.buttons["search.close"]
         let cancel = app.buttons["search.cancel"]
@@ -49,7 +48,7 @@ final class NewTabTests: XCTestCase {
                        "the sheet closed", file: file, line: line)
     }
 
-    /// The new tab's field has the keyboard, and it is empty: a new tab, not this page's address.
+    /// Focused and empty: a new tab, not this page's address.
     private func expectNewTabField(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         let field = app.textFields["searchField"]
         let focused = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hasKeyboardFocus == true"), object: field)
@@ -58,7 +57,7 @@ final class NewTabTests: XCTestCase {
         XCTAssertTrue(text.isEmpty || text == field.placeholderValue, "the field starts empty, got \(text)", file: file, line: line)
     }
 
-    /// Opens the gallery and checks how many tabs the shown list holds (its accessibility value).
+    /// From the gallery's accessibility value for the shown list.
     private func expectTabCount(_ app: XCUIApplication, _ count: Int, file: StaticString = #filePath, line: UInt = #line) {
         app.openSwitcher()
         let gallery = app.scrollViews["tabGallery"]
@@ -68,8 +67,7 @@ final class NewTabTests: XCTestCase {
         XCTAssertEqual(fastWait(for: [counted], timeout: 4), .completed, "expected \(value)", file: file, line: line)
     }
 
-    /// New Tab from a page: the bar's "+" on the Duo, the page sheet's chip on a phone, whose bar
-    /// has none (owner, 2026-11-29).
+    /// On the Duo; on a phone, whose bar has none, the page sheet's chip.
     func testBarPlusOpensANewTabWithTheField() throws {
         let app = try launch()
         go(app, to: "/a", heading: "Page A")
@@ -85,9 +83,8 @@ final class NewTabTests: XCTestCase {
         expectTabCount(app, 2)
     }
 
-    /// With no tabs New Tab is there and adds them, regular and private (owner, 2026-12-22: "when
-    /// I close all tabs in regular mode, there's no way to add more empty tabs"): the first makes
-    /// the empty tab on screen the user's, each next one adds a tab. The start screen keeps its buttons.
+    /// Regular and private: the first makes the empty tab on screen the user's, each next one adds
+    /// a tab. The start screen keeps its buttons.
     func testNewTabWithNoTabsAddsTabs() throws {
         try addTabsFromNoTabs(launch(), leavingBy: "start.privateTab", name: "regular")
     }
@@ -127,8 +124,7 @@ final class NewTabTests: XCTestCase {
         expectTabCount(app, 4)
     }
 
-    /// New Tab from Start adds a tab (owner, 2026-11-29: "we should be able to open many new tabs
-    /// as we want"): the "+" on the Duo, the page sheet's chip on a phone, as on a page.
+    /// The "+" on the Duo, the page sheet's chip on a phone, as on a page.
     func testNewTabFromStartAddsATab() throws {
         let app = try launch()
         go(app, to: "/a", heading: "Page A")
@@ -138,7 +134,6 @@ final class NewTabTests: XCTestCase {
         app.textFields["searchField"].typeText("x")
         closeSheet(app)
         XCTAssertTrue(app.otherElements["emptyTab"].waitFor(timeout: 3), "the new tab's start screen")
-        // From Start, the same New Tab: a third tab, not the one on screen again.
         app.tapNewTab()
         expectNewTabField(app)
         go(app, to: "/b", heading: "Page B")
@@ -171,8 +166,7 @@ final class NewTabTests: XCTestCase {
         expectTabCount(app, 2)
     }
 
-    /// New Tab over an empty tab adds another: an empty tab is a tab, and the user may open as
-    /// many as they want (owner, 2026-11-29; it reused the empty tab until then).
+    /// An empty tab is a tab, and the user may open as many as they want.
     func testNewTabOverAnEmptyTabAddsAnother() throws {
         let app = try launch()
         go(app, to: "/a", heading: "Page A")
@@ -185,12 +179,10 @@ final class NewTabTests: XCTestCase {
         expectTabCount(app, 3)
     }
 
-    /// New Tab from a page, its field closed untouched: it stays on its start screen and the page
-    /// does not come back (until 2026-11-30 the close cancelled the New Tab). Then New Tab again
-    /// from that New Tab and closed the same way: every New Tab stays (owner, 2026-11-30: "if i tap new tab button in a new tab out
-    /// of the switcher it acts funny"; "It stays"). Three tabs, the last on screen. With the bar's
-    /// own New Tab, not ⌘T: on the Duo's inner screen a key typed right after a sheet closes is
-    /// lost by the simulator.
+    /// New Tab from a page, its field closed untouched, rests on its start screen and the page does
+    /// not come back; then New Tab again from that New Tab, closed the same way. Three tabs, the
+    /// last on screen. With the bar's own New Tab, not ⌘T: on the Duo's inner screen a key typed
+    /// right after a sheet closes is lost by the simulator.
     func testNewTabFromANewTabStaysWhenItsFieldCloses() throws {
         let app = try launch()
         go(app, to: "/a", heading: "Page A")
@@ -206,8 +198,8 @@ final class NewTabTests: XCTestCase {
         expectTabCount(app, 3)
     }
 
-    /// The owner's path: an empty tab opened from its card in the switcher, then New Tab on it and
-    /// its field closed untouched: the new tab stays on screen, and the empty one stays too.
+    /// An empty tab opened from its card, then New Tab on it and its field closed untouched: both
+    /// stay.
     func testNewTabOnAnEmptyTabFromTheSwitcherStays() throws {
         let app = try launch()
         go(app, to: "/a", heading: "Page A")
@@ -232,9 +224,8 @@ final class NewTabTests: XCTestCase {
         expectTabCount(app, 3)
     }
 
-    /// The switcher opened from a fresh New Tab (the switcher's "+", its field closed with nothing
-    /// typed: no way back from there, so it rests on its start screen): the new tab is a "New Tab"
-    /// card, the one selected, and a tap on it goes back into it (owner, 2026-11-29).
+    /// The New Tab comes from the switcher's "+", its field closed with nothing typed: its card is
+    /// the one selected, and a tap on it goes back into it.
     func testSwitcherFromAFreshNewTabShowsItsCard() throws {
         let app = try launch()
         go(app, to: "/a", heading: "Page A")
@@ -260,8 +251,8 @@ final class NewTabTests: XCTestCase {
         expectTabCount(app, 2)
     }
 
-    /// The switcher from the only tab, an empty one: its card alone, selected and centred, as one
-    /// page tab's card rests (state rules §6, "Lone card").
+    /// Its card alone, selected and centred, as one page tab's card rests (docs/state-rules.md §6,
+    /// "Lone card").
     func testLoneNewTabCardRestsCentred() throws {
         let app = try launch()
         // First run: no tab. ⌘T makes the first one (no way back: nothing was on screen), its field
@@ -294,7 +285,6 @@ final class NewTabTests: XCTestCase {
         XCTAssertTrue(app.otherElements["emptyTab"].waitFor(timeout: 3))
     }
 
-    /// Three New Tabs are three tabs and three cards, each a "New Tab" card.
     func testThreeNewTabsMakeThreeCards() throws {
         let app = try launch()
         closeSheet(app)

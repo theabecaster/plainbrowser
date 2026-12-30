@@ -1,7 +1,6 @@
 import XCTest
 
-/// The shell's interactions against local pages (TestServer): type and go, suggestion tap,
-/// back and forward, pull to refresh, and the toolbar collapsing on scroll.
+/// Against local pages (TestServer).
 @MainActor
 final class ShellTests: XCTestCase {
     private var server: TestServer!
@@ -18,7 +17,7 @@ final class ShellTests: XCTestCase {
     }
 
 
-    /// A long tracking address never pushes the pill past the screen, resting or editing.
+    /// Resting or editing.
     func testLongAddressStaysInsideTheScreen() throws {
         let app = try launch()
         let screen = app.windows.firstMatch.frame
@@ -101,7 +100,6 @@ final class ShellTests: XCTestCase {
         app.waitForPage("Load 2")
     }
 
-    /// Waits for `condition`, polling the app.
     private func waitUntil(
         _ what: String, timeout: TimeInterval = 4, file: StaticString = #filePath, line: UInt = #line,
         _ condition: @escaping () -> Bool
@@ -113,8 +111,8 @@ final class ShellTests: XCTestCase {
         XCTAssertEqual(result, .completed, "timed out waiting for: \(what)", file: file, line: line)
     }
 
-    /// A drag on the page that stops before the finger lifts, so the page does not coast:
-    /// `from` and `to` are heights in the web view (0 top, 1 bottom).
+    /// It stops before the finger lifts, so the page does not coast: `from` and `to` are heights in
+    /// the web view (0 top, 1 bottom).
     private func drag(_ app: XCUIApplication, from: CGFloat, to: CGFloat) {
         let webView = app.webViews.firstMatch
         let start = webView.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: from))
@@ -122,15 +120,15 @@ final class ShellTests: XCTestCase {
         start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.3)
     }
 
-    /// The pill is gone: the bar is hidden (it sinks away and leaves the accessibility tree).
+    /// The hidden bar sinks away and leaves the accessibility tree.
     private func isHidden(_ pill: XCUIElement) -> Bool {
         !pill.exists || !pill.isHittable
     }
 
-    /// These tests are the bottom bar's: one that hides while reading, with the page's last line
-    /// and a fixed footer above it and its home-indicator edge to tap. Where the bar is at the top
-    /// (a top band: the iPad, the Duo's inner screen), read from the app on screen and never from
-    /// the device, they skip: the top bar's own are testTopBarCollapsesWhileReadingAndComesBackWhole, StickyHeaderTests and TopBarOrderTests.
+    /// These tests are the bottom bar's. Where the bar is at the top (the iPad, the Duo's inner
+    /// screen), read from the app on screen and never from the device, they skip: the top bar's own
+    /// are testTopBarCollapsesWhileReadingAndComesBackWhole, StickyHeaderTests and
+    /// TopBarOrderTests.
     private func skipWhereTheBarIsAtTheTop(_ app: XCUIApplication) throws {
         try XCTSkipIf(app.buttons["topBand"].exists, "the bar is at the top here: no bottom bar to hide, clear or tap")
     }
@@ -152,7 +150,7 @@ final class ShellTests: XCTestCase {
         XCTAssertFalse(app.textFields["searchField"].exists)
     }
 
-    /// Reading on: past the pill the bar hides, and a move up brings the whole bar back.
+    /// Past the pill the bar hides, and a move up brings the whole bar back.
     func testBarHidesWhileReadingAndComesBackOnScrollUp() throws {
         let app = try launch()
         app.submit(server.address("/long"))
@@ -172,15 +170,11 @@ final class ShellTests: XCTestCase {
         waitUntil("bar back whole") { pill.exists && abs(pill.frame.height - expanded) < 1 }
     }
 
-    /// The top bar's own version (the Duo's inner screen, the iPad): reading on, it collapses (the
-    /// pill and the band shrink; it never hides), a move up brings the pill back whole. No nudge
-    /// rule here: between expanded and collapsed the bar follows the finger 1:1 (`ChromeRest`), so
-    /// a nudge regrows it by its own length (the iPad's 10 pt collapse came back whole on a 10 pt
-    /// nudge); the 24 pt reveal is the hidden bar's (`chromeRevealDistance`), which a top bar never
-    /// is. Mid-page the strip comes back with it once the move up passes 8 pt (owner, 2026-12-18).
-    /// The bottom bar's hide test passed on the Duo's inner screen only
-    /// because XCUITest calls the collapsed pill not hittable (2026-12-16: pill 44 to 33.6 pt,
-    /// band 74 to 45 pt, still on screen).
+    /// On the Duo's inner screen and the iPad: the pill and the band shrink, and never hide. No
+    /// nudge rule here: between expanded and collapsed the bar follows the finger 1:1
+    /// (`ChromeRest`), so a nudge regrows it by its own length; the 24 pt reveal is the hidden
+    /// bar's (`chromeRevealDistance`), which a top bar never is. Mid-page the strip comes back with
+    /// it once the move up passes 8 pt.
     func testTopBarCollapsesWhileReadingAndComesBackWhole() throws {
         let app = try launch()
         app.submit(server.address("/long"))
@@ -203,7 +197,7 @@ final class ShellTests: XCTestCase {
         waitUntil("bar back whole") { abs(pill.frame.height - expanded) < 1 && band.frame.height > collapsedBand + 4 }
     }
 
-    /// A tap on the bottom edge (the home-indicator zone) brings a hidden bar back.
+    /// The home-indicator zone.
     func testTapOnTheBottomEdgeBringsAHiddenBarBack() throws {
         let app = try launch()
         app.submit(server.address("/long"))
@@ -220,7 +214,7 @@ final class ShellTests: XCTestCase {
         XCTAssertFalse(app.textFields["searchField"].exists)
     }
 
-    /// Reaching the end of the page brings the bar back, and the page's last line clears it.
+    /// The page's last line clears it.
     func testPageEndBringsTheBarBack() throws {
         let app = try launch()
         app.submit(server.address("/long"))
@@ -240,9 +234,8 @@ final class ShellTests: XCTestCase {
         waitUntil("last line above the bar") { last.exists && last.frame.maxY <= pill.frame.minY + 1 }
     }
 
-    /// The page's bottom inset follows the bar's resting state: a fixed footer sits above the
-    /// expanded bar, moves down with the pill, further down to the home indicator when the bar
-    /// hides, and comes back up with the bar.
+    /// The page's bottom inset follows the bar's resting state: down with the pill, further down to
+    /// the home indicator when the bar hides, and back up with the bar.
     func testFixedFooterClearsTheRestingBar() throws {
         let app = try launch()
         app.submit(server.address("/footer"))

@@ -1,8 +1,6 @@
 import XCTest
 
-/// Shots of AutoFill for the device matrix (docs/device-matrix.md): the suggestion bar for an
-/// address and for a card, a filled checkout, a provider's frame, the offer to save, and
-/// Settings > AutoFill with its editors. Names: `autofill-*`.
+/// For the device matrix (docs/device-matrix.md). Names: `autofill-*`.
 @MainActor
 final class AutoFillCaptureTests: XCTestCase {
     private var server: TestServer!
@@ -55,8 +53,8 @@ final class AutoFillCaptureTests: XCTestCase {
         attachEveryScreen("autofill-card-filled")
     }
 
-    /// The capsule as it first shows, still arriving with the page moving clear of it, and the
-    /// name on card's capsule beside the Pay button.
+    /// Still arriving with the page moving clear of it, and the name on card's capsule beside the
+    /// Pay button.
     func testCaptureFirstShow() throws {
         let app = try launch()
         open("/checkout-card", in: app)
@@ -142,8 +140,7 @@ final class AutoFillCaptureTests: XCTestCase {
         app.buttons["menu.settings"].tap()
         let row = app.buttons["settings.autoFill"]
         // Further down the list than a short screen shows. The sheet is swiped, not the first
-        // collection view: on a wide screen that is the tab strip, and Settings never scrolled
-        // (matrix row duo-inner, 2026-12-11).
+        // collection view: on a wide screen that is the tab strip, and Settings never scrolled.
         let sheet = app.otherElements["settingsSheet"]
         XCTAssertTrue(sheet.waitFor(timeout: 3))
         for _ in 0..<5 where !row.waitFor(timeout: 2) { sheet.swipeUp() }
@@ -166,8 +163,7 @@ final class AutoFillCaptureTests: XCTestCase {
         attachEveryScreen("autofill-address-editor")
     }
 
-    /// Settings > AutoFill in each of its states (owner, 2026-12-09: "too wordy"): nothing saved,
-    /// a new card, a saved address opened, and a device with no passcode.
+    /// Nothing saved, a new card, a saved address opened, and a device with no passcode.
     func testCaptureSettingsStates() throws {
         var app = launchToSettings(seed: "")
         XCTAssertTrue(reveal(app.buttons["autoFill.addCard"], in: app))
@@ -198,7 +194,7 @@ final class AutoFillCaptureTests: XCTestCase {
         attachEveryScreen("autofill-settings-no-passcode-end")
     }
 
-    /// Scrolls Settings until `element` is on screen (the accessibility text sizes push rows down).
+    /// The accessibility text sizes push rows down.
     private func reveal(_ element: XCUIElement, in app: XCUIApplication) -> Bool {
         _ = element.waitFor(timeout: 3)
         for _ in 0..<5 where !(element.exists && element.isHittable) {
@@ -207,7 +203,6 @@ final class AutoFillCaptureTests: XCTestCase {
         return element.waitFor(timeout: 2) && element.isHittable
     }
 
-    /// Plain with `seed` saved, on Settings > AutoFill, from the start screen.
     private func launchToSettings(seed: String, extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainAutoFillSeed", seed] + extra

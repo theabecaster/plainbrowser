@@ -1,9 +1,8 @@
 import UIKit
 import XCTest
 
-/// An empty tab's card (docs/decisions.md, "Empty-tab cards are drawn at rest"): the switcher
-/// from a New Tab's open field, the card always the resting start screen, in the appearance of
-/// the moment, and the same picture after a relaunch.
+/// docs/decisions.md, "Empty-tab cards are drawn at rest": always the resting start screen, in the
+/// appearance of the moment, and the same picture after a relaunch.
 @MainActor
 final class EmptyTabCardTests: XCTestCase {
     private var server: TestServer!
@@ -37,8 +36,7 @@ final class EmptyTabCardTests: XCTestCase {
             .matching(NSPredicate(format: "label == 'New Tab'")).firstMatch
     }
 
-    /// Page A's card, which the cascade keeps mostly under the selected New Tab: a tap on its
-    /// uncovered edge.
+    /// The cascade keeps it mostly under the selected New Tab: a tap on its uncovered edge.
     private func openPageCard(_ app: XCUIApplication) {
         let page = gallery(app).descendants(matching: .any).matching(identifier: "tabCard")
             .matching(NSPredicate(format: "label BEGINSWITH 'Plain Test A'")).firstMatch
@@ -48,7 +46,7 @@ final class EmptyTabCardTests: XCTestCase {
         XCTAssertTrue(app.webViews.staticTexts["Page A"].firstMatch.waitFor(timeout: 5), "Page A's card opened")
     }
 
-    /// Settings > Appearance > `choice`: Plain's own setting, over the system's.
+    /// Plain's own setting, over the system's.
     private func chooseAppearance(_ app: XCUIApplication, _ choice: String) {
         app.buttons["more"].tap()
         let settings = app.buttons["menu.settings"]
@@ -69,7 +67,7 @@ final class EmptyTabCardTests: XCTestCase {
         try app.typeKeyReachingPlain("\\", modifierFlags: [.command, .shift])
     }
 
-    /// The card's picture once the switcher has settled.
+    /// Once the switcher has settled.
     private func cardImage(_ app: XCUIApplication) -> UIImage {
         let card = newTabCard(app)
         XCTAssertTrue(card.waitFor(timeout: 3))
@@ -78,8 +76,8 @@ final class EmptyTabCardTests: XCTestCase {
         return card.screenshot().image
     }
 
-    /// The mean difference of two pictures per channel, 0 to 255, at a coarse size, so the
-    /// layout (where the mark and the button are) counts and single pixels do not.
+    /// The mean per channel, 0 to 255, at a coarse size, so the layout (where the mark and the
+    /// button are) counts and single pixels do not.
     private func difference(_ a: UIImage, _ b: UIImage) -> Double {
         let side = 48
         func pixels(_ image: UIImage) -> [UInt8] {
@@ -98,7 +96,7 @@ final class EmptyTabCardTests: XCTestCase {
         return Double(total) / Double(side * side * 3)
     }
 
-    /// How light the middle of a card is, 0 to 1.
+    /// Of the middle of a card, 0 to 1.
     private func lightness(_ image: UIImage) -> Double {
         let side = 16
         var data = [UInt8](repeating: 0, count: side * side * 4)
@@ -112,8 +110,8 @@ final class EmptyTabCardTests: XCTestCase {
         return Double(total) / Double(8 * 12 * 3 * 255)
     }
 
-    /// ⌘⇧\ from a New Tab with its field up: the field closes into the switcher, the New Tab is
-    /// its selected card, and a tap on it goes back to its start screen.
+    /// ⌘⇧\: the field closes into the switcher, the New Tab is its selected card, and a tap on it
+    /// goes back to its start screen.
     func testShowAllTabsKeyFromANewTabsOpenField() throws {
         let app = try launch()
         app.go(to: server.address("/a"), heading: "Page A")
@@ -141,8 +139,7 @@ final class EmptyTabCardTests: XCTestCase {
         XCTAssertTrue(gallery(app).waitFor(timeout: 3), "the switcher opens over a page's open field")
     }
 
-    /// The switcher at once from a New Tab's open field (no idle moment before it): the card is
-    /// the resting start screen, the same picture the start screen gives at rest.
+    /// With no idle moment before the switcher: the same picture the start screen gives at rest.
     func testNewTabCardUnderTheOpenFieldIsTheRestingStartScreen() throws {
         let app = try launch()
         app.go(to: server.address("/a"), heading: "Page A")
@@ -162,8 +159,8 @@ final class EmptyTabCardTests: XCTestCase {
         XCTAssertLessThan(diff, 6, "the card under the open field is the resting start screen (difference \(diff))")
     }
 
-    /// An empty tab's card follows the appearance: switched to Dark while it is off screen, its
-    /// card is Dark the next time the switcher opens.
+    /// Switched to Dark while the tab is off screen, its card is Dark the next time the switcher
+    /// opens.
     func testNewTabCardFollowsTheAppearance() throws {
         let app = try launch()
         app.go(to: server.address("/a"), heading: "Page A")
@@ -191,8 +188,7 @@ final class EmptyTabCardTests: XCTestCase {
         XCTAssertLessThan(lightness(dark), lightness(light) - 0.3, "the New Tab card turned Dark with the appearance")
     }
 
-    /// After a relaunch an empty tab's card is its start screen (not the card's paper and mark),
-    /// the same picture its start screen gives when it opens.
+    /// Not the card's paper and mark.
     func testNewTabCardAfterARelaunchIsItsStartScreen() throws {
         var app = try launch(["-PlainTestStore", "-PlainResetStore"])
         app.go(to: server.address("/a"), heading: "Page A")
@@ -232,9 +228,8 @@ final class EmptyTabCardTests: XCTestCase {
         XCTAssertLessThan(diff, 6, "the restored card is its start screen (difference \(diff))")
     }
 
-    /// The default-browser card (forced on: its entitlement is not decided) takes the start
-    /// screen's sentence and Search button, and is in the empty tab's card, drawn at rest as it
-    /// shows; closed, it leaves the screen and the card.
+    /// The card (forced on) takes the start screen's sentence and Search button; closed, it leaves
+    /// the screen and the empty tab's card.
     func testDefaultBrowserCardIsInTheNewTabCard() throws {
         let app = try launch(["-PlainInMemoryStore", "-PlainForceDefaultBrowserPrompts"])
         app.go(to: server.address("/a"), heading: "Page A")
@@ -278,10 +273,9 @@ final class EmptyTabCardTests: XCTestCase {
         XCTAssertLessThan(after, 6, "closed, the empty tab's card is drawn without it (difference \(after))")
     }
 
-    /// A web link from another app retires the default-browser card: iOS sends those only to the
-    /// default browser (TestFlight, 2026-12-07: the card showed where Plain already was it).
-    /// `XCUIApplication.open` hands Plain the link as a cold launch, the in-memory store starting
-    /// over, so the card's first showing is the proof it would be there without the link.
+    /// iOS sends web links only to the default browser. `XCUIApplication.open` hands Plain the link
+    /// as a cold launch, the in-memory store starting over, so the card's first showing is the
+    /// proof it would be there without the link.
     func testAWebLinkFromAnotherAppRetiresTheDefaultBrowserCard() throws {
         let app = try launch(["-PlainInMemoryStore", "-PlainForceDefaultBrowserPrompts"])
         app.go(to: server.address("/a"), heading: "Page A")
@@ -300,7 +294,7 @@ final class EmptyTabCardTests: XCTestCase {
         XCTAssertFalse(offer.exists, "the link retired the card")
     }
 
-    /// The middle of a card's picture, without its ring and title.
+    /// Without its ring and title.
     private func inset(_ image: UIImage) -> UIImage {
         guard let cg = image.cgImage else { return image }
         let rect = CGRect(x: cg.width / 8, y: cg.height / 6, width: cg.width * 3 / 4, height: cg.height * 2 / 3)

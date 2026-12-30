@@ -1,8 +1,7 @@
 #if DEBUG
 import XCTest
 
-/// Site Comments' composer keeps its taps: the thread scrolls on behind it, and nothing there may
-/// answer a tap on the composer (a grey Post opened the menu of the comment behind it). On the
+/// The thread scrolls on behind the composer, and nothing there may answer a tap on it. On the
 /// scripted thread (`-PlainTestComments <state>`), with a comment's action line behind the point
 /// that is tapped.
 @MainActor
@@ -30,7 +29,7 @@ final class SiteCommentsComposerTests: XCTestCase {
         XCTAssertFalse(app.buttons[L("Copy Text")].waitFor(timeout: 2), "a hold on the grey Post opened the menu of the comment behind it")
     }
 
-    /// A drag that starts on the composer is the thread's: up scrolls it, down pulls the keyboard away.
+    /// Up scrolls it, down pulls the keyboard away.
     func testADragFromTheGreyPostMovesTheThread() throws {
         let app = launch("post-limit")
         app.textViews["siteComments.field"].firstMatch.tap()
@@ -47,7 +46,7 @@ final class SiteCommentsComposerTests: XCTestCase {
         XCTAssertTrue(post.exists, "the sheet stays")
     }
 
-    /// Past the limit: the counter, over a comment's heart.
+    /// Past the limit, over a comment's heart.
     func testTheCounterLikesNothingBehindIt() throws {
         let app = launch("over-limit")
         let post = app.buttons["siteComments.post"].firstMatch
@@ -66,7 +65,7 @@ final class SiteCommentsComposerTests: XCTestCase {
         XCTAssertEqual(heart.isSelected, before, "the counter's tap liked the comment behind it")
     }
 
-    /// The enabled Post, with the same comment behind it, posts.
+    /// With the same comment behind it.
     func testPostStillPosts() throws {
         let app = launch("counter")
         let post = app.buttons["siteComments.post"].firstMatch
@@ -88,15 +87,13 @@ final class SiteCommentsComposerTests: XCTestCase {
     private static let own = "The new page is so easy to read."
     private static let next = "Welcome! What do you think of it?"
 
-    /// One's own comment, alone in the thread, deleted from its ••• button; the read after it
-    /// brings two others'. The field takes the next comment.
+    /// One's own comment, alone in the thread; the read after the delete brings two others'.
     func testTheFieldAfterADeleteFromTheButton() {
         let app = launchThread("own-alone")
         delete(in: app, byHold: false, leaving: 2)
         postNext(in: app)
     }
 
-    /// The same from a hold on the comment, with the keyboard up before.
     func testTheFieldAfterADeleteFromAHoldWithTheKeyboardUp() {
         let app = launchThread("own-alone")
         app.textViews["siteComments.field"].firstMatch.tap()
@@ -107,7 +104,7 @@ final class SiteCommentsComposerTests: XCTestCase {
         post("And one more.", in: app)
     }
 
-    /// The same, with Plain left and opened again before and after the Delete.
+    /// Plain left and opened again before and after the Delete.
     func testTheFieldAfterADeleteBetweenTwoTripsToAnotherApp() {
         let app = launchThread("own-alone")
         leaveAppAndReturn(app)
@@ -116,7 +113,7 @@ final class SiteCommentsComposerTests: XCTestCase {
         postNext(in: app)
     }
 
-    /// Refused after a moment: the comment comes back, and the field still takes words.
+    /// The comment comes back, and the field still takes words.
     func testTheFieldAfterARefusedDelete() {
         let app = launchThread("delete-refused")
         delete(in: app, byHold: false, leaving: 1)
@@ -124,7 +121,7 @@ final class SiteCommentsComposerTests: XCTestCase {
         postNext(in: app)
     }
 
-    /// Post, delete and post again in a thread with no comments.
+    /// In a thread with no comments.
     func testPostDeleteAndPostAgain() {
         let app = launchThread("empty")
         for byHold in [false, true] {
@@ -134,7 +131,6 @@ final class SiteCommentsComposerTests: XCTestCase {
         postNext(in: app)
     }
 
-    /// Opens the scripted thread and waits for its field.
     private func launchThread(_ state: String) -> XCUIApplication {
         let app = open(state)
         XCTAssertTrue(app.textViews["siteComments.field"].firstMatch.waitForStableFrame(timeout: 30), "\(state): the thread opens")
@@ -146,7 +142,7 @@ final class SiteCommentsComposerTests: XCTestCase {
             .containing(NSPredicate(format: "label CONTAINS %@", words)).firstMatch
     }
 
-    /// Deletes one's own comment and waits until `left` comments are in the thread.
+    /// One's own; until `left` comments are in the thread.
     private func delete(in app: XCUIApplication, byHold: Bool, leaving left: Int, file: StaticString = #filePath, line: UInt = #line) {
         let row = comment(Self.own, in: app)
         XCTAssertTrue(row.waitForStableFrame(timeout: 10), "one's own comment", file: file, line: line)
@@ -170,8 +166,7 @@ final class SiteCommentsComposerTests: XCTestCase {
         post(Self.next, in: app, file: file, line: line)
     }
 
-    /// Taps where "Add a comment" is drawn (a finger's way: the text view may be elsewhere), types
-    /// and posts.
+    /// Where "Add a comment" is drawn (a finger's way: the text view may be elsewhere).
     private func post(_ words: String, in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         let sheet = app.descendants(matching: .any)["siteCommentsSheet"].firstMatch
         let field = app.textViews.matching(NSPredicate(format: "label == %@", L("Add a comment"))).firstMatch
@@ -193,7 +188,7 @@ final class SiteCommentsComposerTests: XCTestCase {
         return app
     }
 
-    /// Plain on the test page, with the scripted thread opening over it.
+    /// The test page, with the scripted thread opening over it.
     private func open(_ state: String) -> XCUIApplication {
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainTestComments", state, "-PlainTestCommentsHost", "nytimes.com", "-PlainTestCommentsOpen"]
@@ -205,7 +200,7 @@ final class SiteCommentsComposerTests: XCTestCase {
         return app
     }
 
-    /// A tap at `point`, with a comment's ellipsis button behind it, opens no menu.
+    /// A tap at `point`, with a comment's ellipsis button behind it.
     private func expectNoMenu(
         at point: () -> CGPoint, _ place: String, in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line
     ) throws {
@@ -215,7 +210,7 @@ final class SiteCommentsComposerTests: XCTestCase {
         XCTAssertFalse(app.buttons[L("Copy Text")].waitFor(timeout: 2), "\(place) opened the menu of the comment behind it", file: file, line: line)
     }
 
-    /// Scrolls the thread until an element with `identifier` has its middle at `y`.
+    /// Until an element with `identifier` has its middle at `y`.
     private func put(
         _ identifier: String, behind y: () -> CGFloat, in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line
     ) throws -> XCUIElement {

@@ -2,13 +2,12 @@
 import PerfSignposts
 import XCTest
 
-/// Hidden messages' moves on a 120 Hz phone (hidden-rework): Show All and Hide Again from the
-/// header, and a tap on one cover then Hide Again, five times, with the hitch metric and the moves'
-/// own intervals (`messages.hidden.revealMove`, `messages.hidden.coverMove`, layout to rest).
-/// Measurement only: it skips unless `PLAIN_FEEL=1`, and the hitch metric reports nothing on a
-/// simulator, so its numbers come from the device pass (build/hidden-rework-proof/HANDOFF.md,
-/// "120 Hz check"). Debug build: `-PlainPrivateLockAnswer` answers the ask, as the phone's real
-/// Face ID would stop the test.
+/// On a 120 Hz phone: Show All and Hide Again from the header, and a tap on one cover then Hide
+/// Again, five times, with the hitch metric and the moves' own intervals
+/// (`messages.hidden.revealMove`, `messages.hidden.coverMove`, layout to rest). Measurement only:
+/// it skips unless `PLAIN_FEEL=1`, and the hitch metric reports nothing on a simulator. Debug
+/// build: `-PlainPrivateLockAnswer` answers the ask, as the phone's real Face ID would stop the
+/// test.
 @MainActor
 final class HiddenMessagesFeelTests: XCTestCase {
     override func setUp() async throws {

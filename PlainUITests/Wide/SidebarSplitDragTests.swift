@@ -1,14 +1,11 @@
 import XCTest
 
-/// The sidebar's split gestures (owner, 2026-12-02: "the sidebar mode should allow me to hover a
-/// tab over another one and make them one split session as well as some other gesture to split
-/// them back into individuals"): a tab dragged onto the middle of another row becomes one split
-/// with it, the target on the left, the dragged tab on the right and focused; between two rows the
-/// drag still reorders; a split's row refuses a tab; a pinch apart on a split's row separates it;
-/// ⌘Z undoes both.
-///
-/// They need a window a split fits in: the Duo's inner screen unfolded (`scripts/duo-fold.sh <sim>
-/// Open`) or an iPad, which the test turns to landscape itself. Elsewhere they skip.
+/// A tab dragged onto the middle of another row becomes one split with it, the target on the left,
+/// the dragged tab on the right and focused; between two rows the drag still reorders; a split's
+/// row refuses a tab; a pinch apart on a split's row separates it.
+/// They need a window a split fits in: the Duo's inner screen unfolded
+/// (`scripts/duo-fold.sh <sim> Open`) or an iPad, which the test turns to landscape itself.
+/// Elsewhere they skip.
 @MainActor
 final class SidebarSplitDragTests: XCTestCase {
     private var server: TestServer!
@@ -67,14 +64,14 @@ final class SidebarSplitDragTests: XCTestCase {
         app.webViews.staticTexts["Page \(name)"]
     }
 
-    /// The point on a row where its tile is: the row is as wide as the titled sidebar, and the
-    /// rail clips it, so its middle can be under the page.
+    /// The row is as wide as the titled sidebar and the rail clips it, so its middle can be under
+    /// the page.
     private func tile(_ element: XCUIElement, dy: CGFloat = 0.5) -> XCUICoordinate {
         element.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: dy)).withOffset(CGVector(dx: 26, dy: 0))
     }
 
-    /// Shows each tab once, `names` in that order: a tab opened behind another loads its page
-    /// (and gets its title) only when it first shows.
+    /// In that order: a tab opened behind another loads its page (and gets its title) only when it
+    /// first shows.
     private func loadRows(_ app: XCUIApplication, _ names: [String] = ["A", "B", "C"], file: StaticString = #filePath, line: UInt = #line) {
         wait("\(names.count) rows", timeout: 30, file: file, line: line) { self.rows(app).count == names.count }
         for (index, name) in names.enumerated() {
@@ -86,16 +83,14 @@ final class SidebarSplitDragTests: XCTestCase {
         }
     }
 
-    /// Holds `from`'s row, moves onto the middle of `onto`'s and rests there past the dwell, then
-    /// lets go.
+    /// Rests there past the dwell, then lets go.
     private func drag(_ from: XCUIElement, onto: XCUICoordinate, rest: TimeInterval = 0.8) {
         tile(from).press(forDuration: 0.8, thenDragTo: onto, withVelocity: .slow, thenHoldForDuration: rest)
     }
 
-    /// Drags C's row up onto A's. Upward, away from the lifted row's menu: XCUITest's synthetic
-    /// drag keeps that menu up, under the row, until the drop, and a drag that ends downward lets
-    /// go on its Open in Other Pane, which also makes a split (2026-12-02: the downward combines
-    /// these tests made were that menu item, never the drop).
+    /// Upward, away from the lifted row's menu: XCUITest's synthetic drag keeps that menu up, under
+    /// the row, until the drop, and a drag that ends downward lets go on its Open in Other Pane,
+    /// which also makes a split.
     private func combineCOntoA(_ app: XCUIApplication) {
         drag(row(app, "Plain Test C"), onto: tile(row(app, "Plain Test A")))
     }
@@ -119,8 +114,7 @@ final class SidebarSplitDragTests: XCTestCase {
         let app = try launch()
         loadRows(app)
         let a = row(app, "Plain Test A"), c = row(app, "Plain Test C")
-        // The top quarter of the first row: the gap above it, never onto it. (Upward, away from
-        // the row's menu, which XCUITest's long press shows under the row.)
+        // The gap above it, never onto it.
         let gap = tile(a, dy: 0.1)
         drag(c, onto: gap, rest: 0.5)
         wait("C moved to the top, three rows, no split") {
@@ -141,9 +135,9 @@ final class SidebarSplitDragTests: XCTestCase {
         XCTAssertEqual(splits(app).count, 1)
         XCTAssertEqual(split.label, "Split, Plain Test A and Plain Test C", "the split keeps its two tabs")
         XCTAssertTrue(row(app, "Plain Test B").exists && rows(app).count == 1, "B is still a tab of its own")
-        // The split dragged onto a tab (no split of three) is not driven here: B is the row under
-        // the split, and a downward synthetic drag lets go on the split's lifted menu
-        // (`combineCOntoA`). `SidebarCombine.intent`'s `pairs` refuses it (SidebarCombineTests).
+        // The split dragged onto a tab (no split of three) is not driven here: a downward synthetic
+        // drag lets go on the split's lifted menu (`combineCOntoA`). `SidebarCombine.intent`'s
+        // `pairs` refuses it (SidebarCombineTests).
     }
 
     func testAPrivateTabCombinesInThePrivateList() throws {
@@ -158,8 +152,8 @@ final class SidebarSplitDragTests: XCTestCase {
 
     // MARK: Separate
 
-    /// Shows B alone, so the split is parked and the sidebar back at its titled width: XCUITest
-    /// pinches at an element's middle, which the rail (a split on screen) leaves under the page.
+    /// Shows B alone, so the sidebar is back at its titled width: XCUITest pinches at an element's
+    /// middle, which the rail (a split on screen) leaves under the page.
     private func parkSplit(_ app: XCUIApplication, _ split: XCUIElement) {
         row(app, "Plain Test B").tap()
         wait("page B alone, the rows titled", timeout: 10) {
@@ -184,9 +178,8 @@ final class SidebarSplitDragTests: XCTestCase {
         attachEveryScreen("separated")
     }
 
-    /// ⌘Z undoes Split Tabs and ⇧⌘Z does it again; the same for Separate Tabs. Each step's
-    /// opposite is registered as it runs, so the user can go back and forth. The drag's lifted
-    /// menu held the keys at the drop: the browser takes them back once it ends.
+    /// ⌘Z and ⇧⌘Z: each step's opposite is registered as it runs. The drag's lifted menu held the
+    /// keys at the drop: the browser takes them back once it ends.
     func testUndoAndRedoASplitAndASeparate() throws {
         let app = try launch()
         loadRows(app)
@@ -214,9 +207,9 @@ final class SidebarSplitDragTests: XCTestCase {
         wait("Redo Separate: three tabs", until: isSeparate)
     }
 
-    /// Open in Other Pane from a row's menu starts a split: the same Split Tabs undo and redo. A
-    /// test of its own, with no drag lift under the menu: XCUITest waits 60 s for the app to idle
-    /// before each step while one is held there (docs/decisions.md, "UI test idle stalls").
+    /// From a row's menu: the same Split Tabs undo and redo. A test of its own, with no drag lift
+    /// under the menu: XCUITest waits 60 s for the app to idle before each step while one is held
+    /// there (docs/decisions.md, "UI test idle stalls").
     func testUndoAndRedoOpenInOtherPane() throws {
         let app = try launch(extra: ["-PlainUITestNoMenuDrag"])
         loadRows(app)
@@ -239,10 +232,9 @@ final class SidebarSplitDragTests: XCTestCase {
 
     // MARK: Captures
 
-    /// The rows in right-to-left (titled, then the rail) and at the largest accessibility size,
-    /// for reading: mirrored rows, the × capped with the title.
+    /// Titled, then the rail: mirrored rows, the × capped with the title.
     func testCaptureTheRowsInRightToLeftAndAtTheLargestSize() throws {
-        // Shots only, no checks: a capture, on request like the others.
+        // Shots only, no checks: on request.
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let app = try launch(extra: SidePaneDividerTests.rightToLeft)
         wait("three rows", timeout: 30) { self.rows(app).count == 3 }

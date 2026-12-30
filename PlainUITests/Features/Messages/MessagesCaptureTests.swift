@@ -1,8 +1,8 @@
 import XCTest
 
-/// Captures of the Messages interface on its made-up data (`-PlainMessagesDesign`), every screen
-/// and state, for design review; with a few checks of what the screens do on the way. It skips
-/// itself unless `PLAIN_CAPTURE=1` reaches the runner. Run it through
+/// On its made-up data (`-PlainMessagesDesign`), every screen and state, for design review; with a
+/// few checks of what the screens do on the way. It skips itself unless `PLAIN_CAPTURE=1` reaches
+/// the runner. Run it through
 /// `scripts/matrix.sh --rows 17,17-dark,se-ax3,duo-outer,duo-inner -only-testing:PlainUITests/MessagesCaptureTests`.
 @MainActor
 final class MessagesCaptureTests: XCTestCase {
@@ -19,8 +19,7 @@ final class MessagesCaptureTests: XCTestCase {
         server?.stop()
     }
 
-    /// The list, a row's swipes, a conversation, a message's menu, a reply, the composer's card,
-    /// the info sheet and New Message, in one launch.
+    /// In one launch.
     func testCapture1ListAndConversation() throws {
         let app = launch(scenario: "standard", open: "list")
         let list = app.descendants(matching: .any)["messages.list"].firstMatch
@@ -89,7 +88,7 @@ final class MessagesCaptureTests: XCTestCase {
         onScreen(app.descendants(matching: .any).matching(identifier: "chat.title")).tap()
         pause(1)
         shot("group-info-medium")
-        // A group's members are their own screen, from Info's Members row (chat-gallery lane).
+        // A group's members are their own screen, from Info's Members row.
         let members = app.descendants(matching: .any)["chat.info.members"].firstMatch
         if members.waitFor(timeout: 5) { members.tap() }
         XCTAssertTrue(app.buttons["chat.info.add"].firstMatch.waitFor(timeout: 8), "the admin can add people")
@@ -123,8 +122,8 @@ final class MessagesCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// The states one conversation each shows: a message that did not leave, one that waits, a
-    /// card nothing could be read from, and the long history.
+    /// A message that did not leave, one that waits, a card nothing could be read from, and the
+    /// long history.
     func testCapture2ConversationStates() throws {
         for (index, name) in [(5, "failed"), (3, "waiting-muted"), (6, "fallback-sending"), (4, "long")] {
             let app = launch(scenario: "standard", open: "conversation:\(index)")
@@ -156,7 +155,6 @@ final class MessagesCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// The page sheet's Messages chip and Send in Plain, on a page.
     func testCapture4PageSheetAndSend() throws {
         let app = launch(scenario: "standard", open: nil)
         let field = app.textFields["searchField"]
@@ -189,8 +187,7 @@ final class MessagesCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// The engine's own preview through the adapter (`-PlainMessagesFixtures`): the list, a
-    /// conversation, and a card's tab and its way back.
+    /// The engine's own preview through the adapter (`-PlainMessagesFixtures`).
     func testCapture5ServicePreview() throws {
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainMessagesFixtures", "-PlainMessagesOpen", "list", "-PlainNoLaunchSearch"]
@@ -214,8 +211,8 @@ final class MessagesCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// A message's menu on the engine's preview: Report… on someone else's recent message (the
-    /// report sheet's rule; never on one it could not send).
+    /// On the engine's preview, on someone else's recent message: never on one the report sheet
+    /// could not send.
     func testCapture8ServiceMessageMenuReport() throws {
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainMessagesFixtures", "-PlainMessagesOpen", "list", "-PlainNoLaunchSearch"]
@@ -240,8 +237,7 @@ final class MessagesCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// A conversation's Info on the engine's preview: Report and Block are there, without a
-    /// menu (review package 4), and Block asks first.
+    /// On the engine's preview: Report and Block are there, and Block asks first.
     func testCapture7ServiceInfoSafety() throws {
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainMessagesFixtures", "-PlainMessagesOpen", "list", "-PlainNoLaunchSearch"]
@@ -263,7 +259,7 @@ final class MessagesCaptureTests: XCTestCase {
             from.press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)))
             pause(1)
         }
-        // Report and Block are in the bar's menu (chat-gallery lane).
+        // Report and Block are in the bar's menu.
         let more = app.buttons["chat.info.more"].firstMatch
         if more.waitFor(timeout: 5) { more.tap() }
         XCTAssertTrue(app.buttons["chat.info.menu.block"].firstMatch.waitFor(timeout: 8), "Info has Block")
@@ -276,7 +272,6 @@ final class MessagesCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// A card opens its post in a tab, and Back on that tab returns to the conversation.
     func testCapture6CardOpensAndBackReturns() throws {
         let app = launch(scenario: "standard", open: "conversation:3")
         let conversation = app.descendants(matching: .any)["chat.conversation"].firstMatch
@@ -300,8 +295,8 @@ final class MessagesCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// The delivery states (`-PlainMessagesDesign delivery`): the server out of reach, a group the
-    /// user was removed from with its notices, and drafts near and past the text limit.
+    /// `-PlainMessagesDesign delivery`: the server out of reach, a group the user was removed from
+    /// with its notices, and drafts near and past the text limit.
     func testCapture7DeliveryStates() throws {
         let app = launch(scenario: "delivery", open: "list")
         XCTAssertTrue(app.descendants(matching: .any)["messages.banner"].firstMatch.waitFor(timeout: 30), "unreachable is said")
@@ -340,8 +335,7 @@ final class MessagesCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// A friend's name everywhere (owner feedback 2026-12-07, "show the persons name always"):
-    /// the list, the chat's header, and its Info with the name large and the username under it.
+    /// In the list, the chat's header, and its Info with the name large and the username under it.
     func testCapture9FriendName() throws {
         let app = launch(scenario: "standard", open: "list")
         XCTAssertTrue(app.descendants(matching: .any)["messages.list"].firstMatch.waitFor(timeout: 30), "Messages opens on its list")
@@ -363,7 +357,6 @@ final class MessagesCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// Retry answers at once (owner 2026-12-07: "the ui for retry needs to feel more responsive"):
     /// "Not sent · Retry", then "Sending…" with its spinner the moment Retry is chosen, then, with
     /// the server out of reach, "Couldn't send · Try Again".
     func testCapture10Retry() throws {
@@ -404,8 +397,7 @@ final class MessagesCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// A request the other person has not accepted (owner 2026-12-07: "cant send messages they
-    /// aren't going through to Gabriela"): the header says so once, the request's link card went
+    /// The other person has not accepted: the header says so once, the request's link card went
     /// without its picture, and the text and the photo sent after it wait with the clock, "Sends
     /// when Gabriela accepts", never "Not sent". Her accept lets them go.
     func testCapture11PendingRequest() throws {
@@ -448,7 +440,6 @@ final class MessagesCaptureTests: XCTestCase {
         if !held.element(boundBy: 2).waitFor(timeout: 4), send.exists, send.isHittable { send.tap() }
         XCTAssertTrue(held.element(boundBy: 2).waitFor(timeout: 5), "a new message waits as well")
         shot("pending-request-sent")
-        // She accepts: the line under her name goes and the messages go.
         let delivered = own.matching(NSPredicate(format: "label CONTAINS %@", L("Delivered"))).firstMatch
         XCTAssertTrue(delivered.waitFor(timeout: 10), "accepted: what waited went")
         XCTAssertEqual(held.count, 0, "nothing waits any more")
@@ -458,7 +449,7 @@ final class MessagesCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// A tap on a message that did not go offers Retry and Delete on the message.
+    /// It offers Retry and Delete on the message.
     func testCapture12FailedTap() throws {
         let app = launch(scenario: "delivery", open: "list")
         XCTAssertTrue(app.descendants(matching: .any)["messages.list"].firstMatch.waitFor(timeout: 30))
@@ -495,9 +486,9 @@ final class MessagesCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// A friend's key change: a verified friend's (the list's mark, the DM's card and waiting
-    /// composer, Accept and the settled line with what waited, the same change in a group), and
-    /// an unverified friend's, taken by itself with the quiet notice.
+    /// A verified friend's (the list's mark, the DM's card and waiting composer, Accept and the
+    /// settled line with what waited, the same change in a group), and an unverified friend's,
+    /// taken by itself with the quiet notice.
     func testCapture8KeyChange() throws {
         let app = launch(scenario: "keychange", open: "list")
         XCTAssertTrue(app.descendants(matching: .any)["messages.list"].firstMatch.waitFor(timeout: 30))

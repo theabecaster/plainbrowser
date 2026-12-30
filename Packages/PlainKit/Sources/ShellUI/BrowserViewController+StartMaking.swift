@@ -6,26 +6,23 @@ import UIKit
 
 // MARK: - The start screen in the paper: a new tab's is made, search presses it in
 
-/// The start screen's parts go into the paper as the search sheet comes and are pressed up out of it
-/// as the sheet leaves. A new tab's start screen is made the same way in front of the person, and its
-/// sheet comes a moment later (docs/decisions.md, "The start screen, pressed into the paper").
+/// The start screen's parts sink into the paper as the search sheet comes and rise as it leaves; a new tab's are made the
+/// same way (docs/decisions.md, "The start screen, pressed into the paper").
 extension BrowserViewController {
-    /// Opens the field of a tab that just came, its start screen made first where that is seen
-    /// (`StartMaking`). The keyboard never waits.
+    /// The keyboard never waits for the start screen.
     func openField(on door: StartMaking.Door) {
-        // Another new tab while the last one's sheet still waits: tabs in a row don't.
+        // Tabs opened in a row don't wait for each other's sheet.
         if isEditingAddress { bringSheetNow() }
         makeStartScreen(door)
         let opens = !isEditingAddress
         beginAddressEditing()
-        // The ink is felt by itself, and is the only thing that is. The swipe was felt as its card armed.
+        // The ink is the only thing felt. The swipe was felt as its card armed.
         if opens, modeFillUI.ink != nil || door == .swipe { tabsUI.start.sinksUnfelt() }
-        // The field did not open (a surface covers the bar): the start screen is made all the same.
+        // The field did not open (a surface covers the bar).
         if !isEditingAddress { makeStartScreenNow() }
     }
 
-    /// The start screen that came through `door` is blank paper from here, to be made on the first
-    /// frame that shows it. Nothing where it is simply there.
+    /// Blank paper from here, made on the first frame that shows it.
     func makeStartScreen(_ door: StartMaking.Door) {
         let start = tabsUI.start, now = CACurrentMediaTime()
         let canPlay = tabsUI.isLaunchDone && !start.isHidden && !isEditingAddress && privateLockUI.shield == nil
@@ -39,16 +36,15 @@ extension BrowserViewController {
         tabsUI.lastStartMaking = now
         sheetUI.waitsForMaking = true
         guard making == .made else { return }
-        // No sheet to pace it: the next turn, once this one's work is on screen.
+        // No sheet to pace it: once this turn's work is on screen.
         DispatchQueue.main.async { [weak self] in self?.makeStartScreenNow() }
     }
 
-    /// The blank paper is on screen: the start screen is made from now, and the sheet's wait runs.
     func makeStartScreenNow() {
         guard sheetUI.waitsForMaking else { return }
         sheetUI.waitsForMaking = false
         let now = CACurrentMediaTime()
-        // A page, the switcher, a sheet or the lock came over it first: nobody sees it made.
+        // Something came over it first: nobody sees it made.
         guard !tabsUI.start.isHidden, !isShowingGallery, presentedViewController == nil, privateLockUI.shield == nil else {
             sheetUI.notBefore = nil
             return tabsUI.start.makeUnseen()
@@ -57,14 +53,12 @@ extension BrowserViewController {
         tabsUI.start.make(at: now)
     }
 
-    /// A new tab's sheet is still to come: a tap anywhere asks for it, though its views already stand
-    /// where they will be.
+    /// A tap anywhere asks for the sheet, though its views already stand where they will be.
     var sheetIsStillToCome: Bool {
         isEditingAddress && (sheetUI.waitsForMaking || (sheetUI.notBefore ?? 0) > CACurrentMediaTime())
     }
 
-    /// A key, a paste, dictation or a tap: the sheet that waits for a new tab's start screen comes
-    /// now. What was typed is in the field already; only the sheet waited. False when none waits.
+    /// A key, a paste, dictation or a tap: the waiting sheet comes now. False when none waits.
     @discardableResult
     func bringSheetNow() -> Bool {
         let ui = sheetUI
@@ -77,8 +71,7 @@ extension BrowserViewController {
 
     // MARK: Pictures
 
-    /// Makes the relief's pictures at idle, for a start screen of either mode: a new tab of the
-    /// other one is made of paper too. One copy laid out a turn, the pictures off the main thread.
+    /// At idle, for both modes. One copy laid out a turn, the pictures off the main thread.
     func prepareImprints() {
         guard EmptyTabView.imprintPlays, view.window != nil else { return }
         let shown = showsPrivateMode
@@ -89,23 +82,19 @@ extension BrowserViewController {
     }
 
     private func prepareImprint(private isPrivate: Bool) {
-        // Asked for before Plain left the screen: made again when it is back.
         guard EmptyTabView.imprintPlays, view.window?.windowScene?.activationState != .background else { return }
         #if DEBUG
-        // For films and tests of a start screen the paper can't take.
         if ProcessInfo.processInfo.arguments.contains("-PlainNoReliefPictures") { return }
         #endif
         let profile = session.tabs.activeProfile
-        // Everything the pictures show is in the look's key; the paper in them is their own.
         let key = startLookKey(private: isPrivate, profile: profile)
         guard tabsUI.imprintKeys[isPrivate] != key, let copy = restingStartCopy(private: isPrivate, profile: profile) else { return }
         tabsUI.imprintKeys[isPrivate] = key
         tabsUI.start.prepareImprint(from: copy)
     }
 
-    /// The pictures go with a memory warning, and in the background where they lie in Plain's memory (a
-    /// full disk, `StartReliefArt.onDisk`) or are still being made. They are made again at idle. The
-    /// keyboard's own dictation counts as a key.
+    /// The pictures go with a memory warning, and in the background unless they lie on disk (`StartReliefArt.onDisk`). They
+    /// are made again at idle.
     func observeImprints() {
         let center = NotificationCenter.default
         center.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in

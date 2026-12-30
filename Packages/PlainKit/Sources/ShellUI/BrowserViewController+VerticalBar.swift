@@ -8,9 +8,7 @@ import WebKit
 // MARK: - The vertical bar's ground (the Duo's outer screen)
 
 extension BrowserViewController {
-    /// Gives the vertical bar's ground the color at the page's edge (`VerticalBarGround`), and
-    /// watches the page for a change of it. Called with the rules and when the bar comes or goes;
-    /// nothing per frame.
+    /// Called with the rules and when the bar comes or goes; nothing per frame.
     func updateVerticalBarGround() {
         guard !verticalBarGround.isHidden else {
             verticalBarPageColor = nil
@@ -28,12 +26,11 @@ extension BrowserViewController {
         applyVerticalBarPageColor()
     }
 
-    /// The system's capsule in the column, dark while the column is Coal: left to itself it takes the app's
-    /// style, and by day stands pale on Coal with black glyphs. Regular while Messages fills the window: its
-    /// paper is over the column.
-    /// The bar is drawn beside the toolbar, not in it, and hears neither the toolbar's style nor its
-    /// appearances (iOS 27.2). Plain's own Messages button stands in it, so the bar is the last view above
-    /// that button that does not hold the page too. Not found, the capsule keeps the app's style.
+    /// The system's capsule in the column, dark while the column is Coal: left to itself it takes the app's style, and by day
+    /// stands pale on Coal with black glyphs.
+    /// The bar is drawn beside the toolbar, not in it, and hears neither the toolbar's style nor its appearances (iOS 27.2).
+    /// Plain's own Messages button stands in it, so the bar is the last view above that button that does not hold the page
+    /// too. Not found, the capsule keeps the app's style.
     func updateVerticalBarStyle() {
         if let button = barItems[.messages]?.customView, let window = view.window, button.window === window {
             let above = sequence(first: button) { $0.superview }
@@ -44,7 +41,6 @@ extension BrowserViewController {
         bar.overrideUserInterfaceStyle = style
     }
 
-    /// The start screen's wash under the column, where the start screen shows beside it.
     func updateVerticalBarWash() {
         let start = tabsUI.start
         guard !verticalBarGround.isHidden, !isShowingGallery, !start.isHidden, start.window != nil else {
@@ -54,16 +50,14 @@ extension BrowserViewController {
         verticalBarGround.setStartWash(frame.minY...frame.maxY)
     }
 
-    /// The web view whose edge the bar's column meets: the reader over the page, else the page;
-    /// none on the start screen or under the switcher.
+    /// The reader over the page, else the page; none on the start screen or under the switcher.
     private var verticalBarGroundPage: WKWebView? {
         guard !isShowingGallery, let tab = currentTab, !session.tabs.isEmpty(tab.id) else { return nil }
         return engineUI.reader.webView ?? session.pool.webView(for: tab)
     }
 
-    /// The page's edge color, else the private start screen's Coal: the column meets either through the
-    /// seam's short ramp. A page's is faint; the start screen's starts at all of its Coal
-    /// (`verticalBarStartSeamBleed`), so it meets the column's lifted Coal without a hard vertical line.
+    /// The page's edge color, else the private start screen's Coal, which starts at full strength so it meets the column
+    /// without a hard line (`verticalBarStartSeamBleed`).
     private func applyVerticalBarPageColor() {
         let start = tabsUI.start
         let startBeside = !isShowingGallery && !start.isHidden && start.window != nil

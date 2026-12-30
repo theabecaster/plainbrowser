@@ -135,7 +135,7 @@ func (s *Service) sendStep(ctx context.Context, o outRow, mark bool) error {
 				return err
 			}
 		}
-		// The decision's lock first, then the row (design §6's order).
+		// The decision's lock first, then the row.
 		ev, current, err := modevents.LockSend(ctx, tx, o.event)
 		if err != nil || ev == nil {
 			return err

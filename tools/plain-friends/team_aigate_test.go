@@ -39,7 +39,7 @@ func newGateFixture(t *testing.T) *gateFixture {
 		}
 	}
 	g.setHelp(t, baseHelp())
-	gates, err := os.ReadFile("eval/gates.json") // the committed bar, 0.97 (owner, 2026-12-16)
+	gates, err := os.ReadFile("eval/gates.json") // the committed bar
 	if err != nil {
 		t.Fatal(err)
 	}

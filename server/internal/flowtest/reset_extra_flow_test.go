@@ -272,7 +272,7 @@ func TestARequestRacingTheFirstStartFreshStillGetsTheProof(t *testing.T) {
 
 // A replacement retiring a key another account retired earlier still writes
 // this account's row in retired_account_keys, so it counts in this account's
-// run and daily limit (review round 23).
+// run and daily limit.
 func TestAReplacementRetiringAKeyRetiredElsewhereStillCounts(t *testing.T) {
 	e := newDeviceEnv(t)
 	ana, owner := e.emailPerson("ana@example.com", "ana")
@@ -296,8 +296,7 @@ func TestAReplacementRetiringAKeyRetiredElsewhereStillCounts(t *testing.T) {
 }
 
 // A proof row older than auth.BoundLife that SweepEnded has not removed yet
-// is neither reported as a proof by endedAnswer nor accepted by provesRunStart
-// (review round 23).
+// is neither reported as a proof by endedAnswer nor accepted by provesRunStart.
 func TestAProofPastBoundLifeIsIgnoredEvenBeforeSweep(t *testing.T) {
 	e := newDeviceEnv(t)
 	ana, owner := e.emailPerson("ana@example.com", "ana")

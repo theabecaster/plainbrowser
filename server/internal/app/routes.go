@@ -144,7 +144,7 @@ func (a *App) routes() http.Handler {
 	app("PUT /v1/comments/{id}/pin", cm.HandlePin)
 	app("DELETE /v1/comments/{id}/pin", cm.HandleUnpin)
 	app("POST /v1/comments/{id}/report", cm.HandleReport)
-	// Site claims (site-claim-design §5.3). Hosts travel in bodies, never in paths.
+	// Site claims. Hosts travel in bodies, never in paths.
 	sc := a.Claims
 	app("POST /v1/sites/claims", sc.HandleStart)
 	app("GET /v1/sites/claims", sc.HandleList)

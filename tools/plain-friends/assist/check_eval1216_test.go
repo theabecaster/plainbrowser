@@ -131,7 +131,7 @@ func TestNewerVersionNamesInTheBuild08(t *testing.T) {
 	check := func(lang, text string) Checked {
 		return Check(Reply{Kind: KindAnswer, Text: text}, Request{Lang: lang, Releases: rel}, h)
 	}
-	// REL-035-es as smoke 3 got it: "Plain 1.0" stopped the reply.
+	// REL-035-es: "Plain 1.0" must not stop the reply.
 	c := check("es", "En Plain 0.8 no está esa opción; cambiar el icono está en Plain 1.0, en Settings › App Icon. Actualiza Plain en el App Store para tenerla.")
 	if !c.Send || strings.Contains(c.Text, "App Icon") || !strings.Contains(c.Text, "Actualiza") {
 		t.Fatalf("REL-035-es: want the App Icon sentence gone and the update kept: %+v", c)
@@ -140,7 +140,7 @@ func TestNewerVersionNamesInTheBuild08(t *testing.T) {
 	if c := check("es", "Está en Plain 1.0, en Settings › App Icon, y el buscador está en Settings › Search Engine. Actualiza Plain."); c.Send {
 		t.Fatalf("a sentence with a second answer was cut: %+v", c)
 	}
-	// REL-036 as smoke 3 got it: a newer version named, no word of updating.
+	// REL-036: a newer version named, no word of updating.
 	c = check("en", "Translate Page is in Plain 0.9; your version doesn’t have it yet. Change your search engine in Settings › Search Engine.")
 	if !c.Send || !strings.HasPrefix(c.Text, h.Line("newer", "en")+" ") || !strings.Contains(c.Text, "Settings › Search Engine") {
 		t.Fatalf("REL-036: want the newer-version line first and both answers: %+v", c)

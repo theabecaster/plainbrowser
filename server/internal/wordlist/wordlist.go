@@ -25,7 +25,7 @@ import (
 // Var is the variable that holds production's list.
 const Var = "PLAIN_BLOCKED_WORDS"
 
-// The limits of a list (design §2). A value past one is refused, never cut.
+// The limits of a list. A value past one is refused, never cut.
 const (
 	MaxEncoded    = 64 << 10  // bytes of the variable's value
 	MaxDecoded    = 256 << 10 // bytes of the list once gunzipped

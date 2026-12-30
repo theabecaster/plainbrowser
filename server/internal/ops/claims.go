@@ -12,7 +12,7 @@ import (
 	"plainbrowser.com/server/internal/ids"
 )
 
-// claimsRun is plain-server claims … (site-claim-design §2.7).
+// claimsRun is plain-server claims ….
 func (e *Env) claimsRun(ctx context.Context, pos []string, flags map[string]string) error {
 	if e.Claims == nil {
 		return errors.New("claims: not available here")

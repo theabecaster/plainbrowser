@@ -961,7 +961,7 @@ func (s *Service) DeleteAccountData(ctx context.Context, tx pgx.Tx, account ids.
 	if err := comments.DeleteAccountTx(ctx, tx, account); err != nil {
 		return err
 	}
-	// Site claims (site-claim-design §5.4): its claims end and lose the account.
+	// Site claims: its claims end and lose the account.
 	if s.ClaimsDelete != nil {
 		if err := s.ClaimsDelete(ctx, tx, account); err != nil {
 			return err

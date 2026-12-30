@@ -90,7 +90,6 @@ func TestDispatchRechecksConsent(t *testing.T) {
 	}
 }
 
-// Round 2, finding 9.
 func TestIdentityAndNavigationClaims(t *testing.T) {
 	h := seedHelp(t)
 	for _, text := range []string{
@@ -136,7 +135,7 @@ func TestIdentityAndNavigationClaims(t *testing.T) {
 	}
 }
 
-// Round 2, finding 10: small talk as help-eval.py decides it.
+// Small talk as help-eval.py decides it.
 func TestSmallTalkRule(t *testing.T) {
 	h := seedHelp(t)
 	cases := map[string]string{

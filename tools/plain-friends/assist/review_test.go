@@ -149,7 +149,7 @@ func TestSettleKeepsUnknownAttempts(t *testing.T) {
 	}
 }
 
-// Finding 14: error bodies are never kept: only the status and request id.
+// Error bodies are never kept: only the status and request id.
 func TestStatusErrorHoldsNoBody(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		io.Copy(io.Discard, r.Body)
@@ -207,7 +207,7 @@ func TestQuestionDeadline(t *testing.T) {
 	}
 }
 
-// Finding 13: Maintain purges even with layer 2 off.
+// Maintain purges even with layer 2 off.
 func TestMaintainWhenOff(t *testing.T) {
 	c := newClock()
 	f := &fakeAnswerer{}
@@ -230,7 +230,7 @@ func TestMaintainWhenOff(t *testing.T) {
 	}
 }
 
-// Finding 15: the per-minute limit holds across midnight.
+// The per-minute limit holds across midnight.
 func TestPerMinuteAcrossMidnight(t *testing.T) {
 	c := newClock()
 	y, m, d := c.Now().UTC().Date() // tomorrow: still ahead of the wall clock
@@ -249,7 +249,7 @@ func TestPerMinuteAcrossMidnight(t *testing.T) {
 	}
 }
 
-// Finding 9: filters see through Unicode tricks and lower-case paths.
+// Filters see through Unicode tricks and lower-case paths.
 func TestFilterBypasses(t *testing.T) {
 	h := seedHelp(t)
 	for _, text := range []string{

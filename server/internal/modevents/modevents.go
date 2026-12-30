@@ -50,7 +50,6 @@ import (
 	"plainbrowser.com/server/internal/ids"
 )
 
-// The fixed numbers of design §7.
 const (
 	// AppealWindow is how long a decision can be appealed, from the first
 	// time an app acknowledged showing it.
@@ -1013,7 +1012,7 @@ func repairStaleBan(ctx context.Context, tx pgx.Tx, e *Event, banned bool, now t
 	return dropHolds(ctx, tx, e.ID)
 }
 
-// The fixed answers of design §5.
+// AnswerCodes are the fixed answers to an appeal.
 var AnswerCodes = []string{"kept", "rule", "context"}
 
 // Uphold keeps a removal or a ban: the appeal is answered with a fixed code and

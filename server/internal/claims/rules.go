@@ -234,7 +234,7 @@ func Classify(msg []byte, name string) Result {
 				return Result{Kind: Broken}
 			}
 			joined := strings.Join(txt.TXT, "")
-			total += len(joined) // every TXT in the answer counts (§9.1 L16)
+			total += len(joined) // every TXT in the answer counts
 			if total > maxTXTBytes {
 				return Result{Kind: Broken}
 			}

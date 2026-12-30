@@ -164,7 +164,7 @@ type enrollRequest struct {
 	AccountKey B64            `json:"account_key"`
 	List       SignedList     `json:"list"`
 	Prekeys    []SignedPrekey `json:"prekeys"`
-	// Joins: this build can scan a join code (key-recovery-design §4.5).
+	// Joins: this build can scan a join code.
 	Joins bool `json:"joins"`
 	// Ended: Start Fresh only. Tokens of this phone's sessions that a Start
 	// Fresh ended, as proof for one more (auth §7.8). Read only when the daily

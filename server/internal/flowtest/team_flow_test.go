@@ -677,7 +677,7 @@ func TestTeamBlockBeforeGreetingIsForever(t *testing.T) {
 	}
 }
 
-// Finding 5: the day's 200 hold across runs at once.
+// The day's 200 hold across runs at once.
 func TestTeamBackfillCapConcurrent(t *testing.T) {
 	e, team, _ := teamEnv(t)
 	var people []*person

@@ -21,7 +21,7 @@ func TestTextProblems(t *testing.T) {
 		{"Settings › Archive Tabs › Never.", true},
 		{"En tu Passport, al final: Delete Account. Te pregunta antes de borrar nada.", true},
 		{"No, I'm not a person. I answer automatically, and I'll share things with the team.", true},
-		{"No, I'm not a person. I'll pass things to Abe.", false}, // names Abe (owner, 2026-12-17)
+		{"No, I'm not a person. I'll pass things to Abe.", false}, // names Abe
 		{"No, no soy una persona: respondo automáticamente.", true},
 		{"Sorry about that. I'll share it with the team.", true},
 		{"Sorry about that. I'll pass it to Abe.", false},

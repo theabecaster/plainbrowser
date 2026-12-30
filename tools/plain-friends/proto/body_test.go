@@ -161,7 +161,7 @@ func TestBodyNullIsMalformed(t *testing.T) {
 	}
 }
 
-// Gap 2: member names match exactly. A name in another case is an unknown
+// Member names match exactly. A name in another case is an unknown
 // member: the body reads as if the member were absent, so a required one
 // is malformed, and a case variant beside the real member changes nothing.
 func TestBodyNamesAreExact(t *testing.T) {

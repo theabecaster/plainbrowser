@@ -447,7 +447,7 @@ func (s *Service) dropAppleIdentity(ctx context.Context, tx pgx.Tx, account ids.
 	return err
 }
 
-// handleBlocked reports whether the word list refuses the handle (audit A6).
+// handleBlocked reports whether the word list refuses the handle.
 func (s *Service) handleBlocked(h string) bool {
 	return s.HandleBlocked != nil && s.HandleBlocked(h)
 }

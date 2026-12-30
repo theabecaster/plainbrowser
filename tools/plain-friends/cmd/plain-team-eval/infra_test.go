@@ -88,7 +88,7 @@ func TestASickServerIsAskedOnceMore(t *testing.T) {
 	}
 }
 
-// A rubric longer than the grader takes stops the run before it starts (smoke 5).
+// A rubric longer than the grader takes stops the run before it starts.
 func TestALongRubricStopsTheRun(t *testing.T) {
 	dir := t.TempDir()
 	row := `{"id":"L-es","suite":"smoke","cat":"voice","lang":"es","q":"hola","kind":["answer"],"rubric":"` + strings.Repeat("x", assist.MaxGradeRubric+1) + `"}`

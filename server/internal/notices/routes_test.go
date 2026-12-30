@@ -312,7 +312,7 @@ func TestBannedSessionRoutes(t *testing.T) {
 		"POST /v1/auth/team": true,
 		// The agents' CLI signs in with its secret too (404 where it is not set).
 		"POST /v1/auth/agent": true,
-		// The provider the privacy policy names, for the bot's check-config (audit B3).
+		// The provider the privacy policy names, for the bot's check-config.
 		"GET /v1/team/provider": true,
 	}
 	// Covered by passkey_flow_test: its finish checks the ceremony before

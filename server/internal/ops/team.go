@@ -117,7 +117,7 @@ func (e *Env) teamStatus(ctx context.Context) error {
 	return nil
 }
 
-// teamBackfill greets existing accounts (§7.4), logged.
+// teamBackfill greets existing accounts, logged.
 func (e *Env) teamBackfill(ctx context.Context, account string, dryRun bool) error {
 	var only *ids.ID
 	if account != "" {

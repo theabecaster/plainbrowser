@@ -46,9 +46,9 @@ const (
 	// inside the queue's 30 days (wire §6); an account away longer is greeted
 	// the hour it comes back.
 	backfillSeen = 14 * 24 * time.Hour
-	// BackfillPerDay: existing accounts greeted a UTC day (§7.4).
+	// BackfillPerDay: existing accounts greeted a UTC day.
 	BackfillPerDay = 200
-	// The watchdog's lines (§8.4).
+	// The watchdog's lines.
 	teamQueueLate    = 15 * time.Minute
 	teamGreetingLate = 2 * time.Hour
 )
@@ -424,7 +424,7 @@ func (s *Service) greetAgain(ctx context.Context, team, account ids.ID, rearm bo
 	})
 }
 
-// The watchdog's problem codes (§8.4).
+// The watchdog's problem codes.
 const (
 	TeamNoDevice     = "no_device"     // Plain Team has no signed-in device
 	TeamStreamClosed = "stream_closed" // no device of Plain Team holds an open event stream

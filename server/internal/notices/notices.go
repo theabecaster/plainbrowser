@@ -31,7 +31,6 @@ import (
 	"plainbrowser.com/server/internal/ratelimit"
 )
 
-// The limits of design §7.
 const (
 	pageSize        = 50
 	seenMax         = 50

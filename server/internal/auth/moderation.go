@@ -413,7 +413,7 @@ func (s *Service) rewriteBanObject(ctx context.Context, tx pgx.Tx, a *account, h
 	return err == nil || did, did, err
 }
 
-// Unbanning is what the operator believes and asks (design §5).
+// Unbanning is what the operator believes and asks.
 type Unbanning struct {
 	// Rev is the revision of the ban's decision the operator read; nil when
 	// they saw none.
@@ -568,7 +568,7 @@ func (s *Service) unban(ctx context.Context, tx pgx.Tx, resp *UnbanResult, touch
 		if err := modevents.CheckRev(ev, u.Rev); err != nil {
 			return err
 		}
-		// Everything is checked before the object goes (design §6).
+		// Everything is checked before the object goes.
 		if u.RequireAppeal {
 			ap, err := modevents.AppealOf(ctx, tx, ev.ID, modevents.PhaseBan, true)
 			if err != nil {

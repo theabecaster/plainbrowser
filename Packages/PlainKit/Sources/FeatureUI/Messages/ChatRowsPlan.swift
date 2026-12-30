@@ -3,12 +3,10 @@ import BrowserCore
 import CoreGraphics
 import Foundation
 
-/// What showing a new set of rows takes, worked out next to the rows' measure: off the main thread
-/// for a long history, so a message that comes in costs the main thread what it changed, not the
-/// whole history (chat-send-scroll lane, owner 2026-12-10: "ensure its smooth and performant").
-/// Every pass over the rows (the change's shape, the rows changed in place, the messages that came
-/// in, the index by message, the rows' tops) is done here; `apply` swaps the results in and
-/// touches only the rows on screen.
+/// What showing a new set of rows takes, worked out next to the rows' measure (off the main thread
+/// for a long history), so a message that comes in costs the main thread what it changed, not the
+/// whole history. Every pass over the rows is done here; `apply` swaps the results in and touches
+/// only the rows on screen.
 nonisolated struct ChatRowsPlan: @unchecked Sendable {
     enum Shape: Equatable {
         /// The same rows: some changed in place (`changedInPlace`).
@@ -38,13 +36,13 @@ nonisolated struct ChatRowsPlan: @unchecked Sendable {
     var settles = false
     /// "Sent" (or "Not sent") came under an own message that had no line: the chat makes its room.
     var lineArrives = false
-    /// Messages that came in below the first row that stayed: how many, the newest, and the
-    /// newest of the user's own among them.
+    /// Messages that came in below the first row that stayed: how many, the newest, and the newest of
+    /// the user's own among them.
     var freshCount = 0
     var freshNewest: UUID?
     var freshOwn: UUID?
-    /// Key change rows and whether each still waits (the accept's haptic), by message: the
-    /// screen looks up only the rows it accepted, never all of them (Codex review on 9931d0444).
+    /// Key change rows and whether each still waits (the accept's haptic), by message: the screen looks
+    /// up only the rows it accepted.
     var keyChanges: [UUID: Bool] = [:]
     /// Messages whose photos or file are on their way up or down (`ConversationViewController.moves`):
     /// the only ones whose rings the screen watches.
@@ -53,11 +51,11 @@ nonisolated struct ChatRowsPlan: @unchecked Sendable {
     var expanded: Set<UUID> = []
     /// The first and last row ids, for the earlier page's signpost.
     var firstRow: ChatTimeline.RowID?
-    /// The message currently showing a `.delivery` footer (`ChatTimeline.Status.delivery`), if any:
-    /// a new own send clears it, so the send-tail fast path includes it when nearby.
+    /// The message showing a `.delivery` footer, if any: a new own send clears it, so the send-tail fast
+    /// path includes it when nearby.
     var lastDeliveryMessage: UUID?
-    /// The message currently showing a `.waitingForAccept` line (`showsLine == true`), if any: a
-    /// new held send clears its line, so the send-tail fast path includes it when nearby.
+    /// The message showing a `.waitingForAccept` line, if any: a new held send clears it, so the
+    /// send-tail fast path includes it when nearby.
     var lastHeldLineMessage: UUID?
     /// The user's messages on their way, as the rows show them.
     var sending = Sending()
@@ -143,9 +141,8 @@ nonisolated struct ChatRowsPlan: @unchecked Sendable {
             keyChanges: keyChanges, moving: moving, firstRow: new.first?.id,
             lastDeliveryMessage: lastDeliveryMessage, lastHeldLineMessage: lastHeldLineMessage, sending: sending
         )
-        // Whatever else came or went with it: under a finger no row closes (review N1). Only a row
-        // that would have been kept (`keptRow`): a cover or a new status always shows at once, and
-        // measuring again would only give it again (review A1).
+        // Whatever else came or went with it, no row closes under a finger. Only a row that would have been
+        // kept (`keptRow`): a cover or a new status always shows at once.
         plan.closesSendRow = old.contains { a in
             guard a.footerIsSendRow, a.cover == nil, let i = index[a.id.message] else { return false }
             return new[i].cover == nil && new[i].hasNoStatus && new[i].height < a.height
@@ -157,9 +154,8 @@ nonisolated struct ChatRowsPlan: @unchecked Sendable {
                 let a = old[i], b = new[i]
                 let hasSeen = !a.seenFaces.isEmpty || a.seenMoreText != nil || !b.seenFaces.isEmpty || b.seenMoreText != nil
                 let seen = hasSeen && ConversationViewController.seenIDs(a) != ConversationViewController.seenIDs(b)
-                // A bar gives way to words as tall as it, and "Waiting to send" to "Sent": a cell
-                // kept off screen must hear of it too, or it comes back with its bar and its ×
-                // (review A3).
+                // A bar gives way to words as tall as it, and "Waiting to send" to "Sent": a cell kept off screen
+                // must hear of it too, or it comes back with its bar and its ×.
                 let footerMoved = (a.footerBar == nil) != (b.footerBar == nil) || a.footerText != b.footerText
                 if a.height != b.height || a.cover != b.cover || seen || footerMoved { plan.changedInPlace.append(i) }
                 if seen { plan.seenMoved = true }
@@ -174,9 +170,8 @@ nonisolated struct ChatRowsPlan: @unchecked Sendable {
         }
         if new.count > old.count, zip(old, new).allSatisfy({ $0.id == $1.id }) {
             plan.shape = .appended(from: old.count)
-            // Fast path for append (e.g. new send): `old` matches `new[0..<old.count]`, so only the
-            // appended tail can contain fresh messages. Avoid allocating a full `Set(old)` when the
-            // tail is small.
+            // Fast path for an append (a send): `old` matches `new[0..<old.count]`, so only the tail can hold
+            // fresh messages, and no full `Set(old)` is needed.
             if !old.isEmpty {
                 let tailCount = new.count - old.count
                 if tailCount <= 8 {
@@ -192,10 +187,9 @@ nonisolated struct ChatRowsPlan: @unchecked Sendable {
                 }
             }
         } else if !old.isEmpty, !new.isEmpty {
-            // Fast path for a sliding window (e.g. 1 message arriving at the 3,000-row cap drops
-            // 1–2 rows from the top, optionally gains a leading day/time separator at `new[0]`,
-            // and appends 1–2 rows at the bottom): verify the shifted overlap without allocating
-            // and hashing a 3,000-element `Set`.
+            // Fast path for a sliding window (a message arriving at the 3,000-row cap drops 1–2 rows from the
+            // top, may gain a leading separator, and appends 1–2 at the bottom): the shifted overlap is checked
+            // without hashing 3,000 rows.
             let oldWindow = old.prefix(8)
             for newStart in 0..<min(2, new.count) {
                 let anchorID = new[newStart].id
@@ -221,12 +215,10 @@ nonisolated struct ChatRowsPlan: @unchecked Sendable {
         // it, and is not counted).
         var kept = Set<ChatTimeline.RowID>(minimumCapacity: old.count)
         for row in old { kept.insert(row.id) }
-        // Where the fresh rows begin: after the first row that stayed, by id. The window always
-        // holds the oldest message a screen shows (`MessagesThread` leases), so some row stays
-        // through any change but one: the screen's anchor gave way (thousands came in at the
-        // cap) or all it showed was deleted; then all of the new window is fresh. No guess by
-        // date (lead, 2026-12-11, class C; Codex review on 7e097947e: a reconnect's whole new
-        // window counted nothing).
+        // The fresh rows begin after the first row that stayed, by id. The window always holds the oldest
+        // message a screen shows (`MessagesThread` leases), so no row stays only when the anchor gave way
+        // (thousands came in at the cap) or all it showed was deleted; then all of the new window is fresh.
+        // Never a guess by date.
         let freshFrom: Int? = if let firstKept = new.firstIndex(where: { kept.contains($0.id) }) {
             firstKept + 1
         } else {

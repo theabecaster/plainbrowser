@@ -6,11 +6,10 @@ import PerfSignposts
 import SwiftUI
 import UIKit
 
-// Info's rows (docs/research/chat-gallery-design.md §3): SwiftUI views hosted in the UIKit list
-// (`ChatInfoViewController`), and the state they share with the sheet around them.
+// Info's rows: SwiftUI views hosted in the UIKit list (`ChatInfoViewController`), and the state they
+// share with the sheet around them.
 
-/// What Info's rows, its bar and its alerts share: the name being typed, Hide Media's answer on
-/// its way, and the questions up.
+/// What Info's rows, its bar and its alerts share.
 @MainActor
 @Observable
 final class ChatInfoState {
@@ -31,9 +30,9 @@ final class ChatInfoState {
     /// Safety's items for a member who is not the user (Report…, Block), read each time the row's
     /// menu is drawn so Block follows the person's state. The shell's; none without it.
     @ObservationIgnored var memberActions: (ChatMember) -> [UIMenuElement] = { _ in [] }
-    /// Info's list is short (a landscape form sheet, a small phone): the header sits in one row,
-    /// picture beside the name, so the tabs and a row of tiles show at the first height. From
-    /// the list's height, never the device (lead, captures-3).
+    /// Info's list is short (a landscape form sheet, a small phone): the header sits in one row, picture
+    /// beside the name, so the tabs and a row of tiles show at the first height. From the list's height,
+    /// never the device.
     var compactHeader = false
     /// The header's name has scrolled under the sheet's bar: the bar shows it (`placeBarTitle`).
     var barShowsName = false
@@ -45,8 +44,8 @@ final class ChatInfoState {
         nameAtOpen = name
     }
 
-    /// The name the field opened with: closing with it untouched never renames the group back
-    /// over a rename another member made meanwhile (bug audit W1).
+    /// The name the field opened with: closing with it untouched never renames the group back over a
+    /// rename another member made meanwhile.
     private(set) var nameAtOpen = ""
 
     var summary: ChatSummary? { model.summary(conversation) }
@@ -79,7 +78,7 @@ final class ChatInfoState {
         }
     }
 
-    /// The name and the photo are any member's to change (owner, 2026-12-09).
+    /// The name and the photo are any member's to change.
     var canEdit: Bool {
         guard let summary else { return false }
         return model.capabilities.contains(.groups) && summary.isGroup && !summary.isReadOnly && model.members(of: conversation).contains { $0.isMe }
@@ -90,9 +89,8 @@ final class ChatInfoState {
     }
 }
 
-/// The picture, the name in New York and the username or the member count: the screen's
-/// identity, centred, as every chat app's details screen is (docs/research/chat-details-design.md
-/// §2). A group's picture is its photo's control, with its camera badge.
+/// The picture, the name and the username or the member count. A group's picture is its photo's
+/// control, with its camera badge.
 struct ChatInfoHeaderRow: View {
     let state: ChatInfoState
 
@@ -113,8 +111,7 @@ struct ChatInfoHeaderRow: View {
         } else if let summary = state.summary {
             VStack(spacing: Spacing.m) {
                 GroupPhotoControl(model: state.model, summary: summary, canEdit: state.canEdit)
-                // The person's name, large, with the username under it (the Passport's header); a
-                // name that arrives (their accept) replaces the handle in place.
+                // A name that arrives (their accept) replaces the handle in place.
                 VStack(spacing: Spacing.xxs) {
                     name(summary, font: .system(.title, design: .serif).weight(.semibold))
                         .multilineTextAlignment(.center)
@@ -157,8 +154,8 @@ struct ChatInfoNameRow: View {
                 .focused($focused)
                 .submitLabel(.done)
                 .onSubmit { state.rename() }
-                // Back in the field is a new try: a rename that did not go through can be sent
-                // again with the same name (review §4).
+                // Back in the field is a new try: a rename that did not go through can be sent again with the same
+                // name.
                 .onChange(of: focused) { _, focused in if focused { state.renamedTo = nil } }
                 .foregroundStyle(Style.ink)
                 .accessibilityLabel(MessagesWording.groupName)
@@ -169,8 +166,8 @@ struct ChatInfoNameRow: View {
     }
 }
 
-/// A group's members as one row: the first faces and a chevron. The list is its own screen
-/// (lead's review, 2026-12-10: the gallery stays near the first height).
+/// A group's members as one row: the first faces and a chevron. The list is its own screen, so the
+/// gallery stays near the first height.
 struct ChatInfoMembersRow: View {
     let state: ChatInfoState
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -180,9 +177,8 @@ struct ChatInfoMembersRow: View {
         Button {
             state.showsMembers = true
         } label: {
-            // At the accessibility sizes the word needs the row: no faces (they are decoration;
-            // the count is read as the value). Two faces still broke it as "Mem-bers" at AX3 on
-            // the Duo's outer screen (captures-7), and a ViewThatFits kept the two (captures-8).
+            // At the accessibility sizes the word needs the row, so no faces: even two break it as "Mem-bers"
+            // on a narrow screen, and a ViewThatFits keeps them. The count is read as the value.
             row(members.filter { !$0.isMe }.prefix(typeSize.isAccessibilitySize ? 0 : 4))
                 .contentShape(Rectangle())
         }
@@ -211,10 +207,8 @@ struct ChatInfoMembersRow: View {
     }
 }
 
-/// The chat's options as one row of tiles that fills the width under the header (docs/research/
-/// chat-details-design.md §4): Mute and Hide Media, each a lifted card, the symbol over its word,
-/// as the page sheet's tiles. An option that is on wears the accent's wash and its filled symbol.
-/// Plain Team's help chat has nothing to hide: Mute alone.
+/// The chat's options as one row of tiles under the header: Mute and Hide Media. Plain Team's help
+/// chat has nothing to hide: Mute alone.
 struct ChatInfoActionsRow: View {
     @Bindable var state: ChatInfoState
     @Environment(\.scenePhase) private var scenePhase
@@ -243,8 +237,7 @@ struct ChatInfoActionsRow: View {
             .accessibilityIdentifier("chat.info.unmute")
         } else {
             Menu {
-                // A group's mute still lets mentions through: said where the choice is made,
-                // as the list's Mute menu says it (no footer under the tile).
+                // A group's mute still lets mentions through: said where the choice is made.
                 if summary.isGroup {
                     Section(MessagesWording.mutedGroupNote) { muteChoices }
                 } else {
@@ -267,7 +260,7 @@ struct ChatInfoActionsRow: View {
     /// Hide Media (docs/state-rules.md, "Messages: hidden messages"): on at once; off only once the
     /// device's owner is confirmed (`ChatInfoState.setHidesMedia`).
     private func hideMedia(_ summary: ChatSummary) -> some View {
-        // A Toggle, so VoiceOver hears a switch and its state, as the row's was.
+        // A Toggle, so VoiceOver hears a switch and its state.
         Toggle(isOn: Binding(get: { state.hidesMediaSet ?? summary.hidesMedia }, set: { state.setHidesMedia($0) })) {
             Text(MessagesWording.hideMedia)
         }
@@ -295,8 +288,8 @@ struct ChatInfoTileToggleStyle: ToggleStyle {
     }
 }
 
-/// One of Info's tiles: a lifted card, the symbol over its word (the page sheet's tile, docs/ui-
-/// reference.md); on, the accent's wash behind a filled symbol.
+/// One of Info's tiles: a lifted card, the symbol over its word; on, the accent's wash behind a
+/// filled symbol.
 struct ChatInfoTile: View {
     let title: String
     let symbol: String
@@ -329,8 +322,7 @@ struct ChatInfoTile: View {
     static let radius: CGFloat = 16
 }
 
-/// A tile under the finger gives `Motion.pressScale` on `quick` (docs/ui-motion.md): feedback, not
-/// a bounce; nothing moves under Reduce Motion.
+/// A tile under the finger shrinks a little; nothing moves under Reduce Motion.
 struct ChatInfoTileStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -343,8 +335,8 @@ struct ChatInfoTileStyle: ButtonStyle {
 
 // MARK: - Members
 
-/// A group's members, pushed from Info's Members row: each member, Add People (admins), and
-/// Remove by a swipe or a hold (admins), as Info listed them before.
+/// A group's members, pushed from Info's Members row: each member, Add People, and Remove by a swipe
+/// or a hold (both for admins).
 struct ChatMembersView: View {
     @Bindable var state: ChatInfoState
 
@@ -407,8 +399,8 @@ struct ChatMembersView: View {
             }
         }
         .contextMenu {
-            // Report… and Block, as a DM's ••• has them (App Review 1.2): someone in a group can
-            // rename it, change its picture or react, and is reported and blocked from here.
+            // Report… and Block, as a DM's ••• has them (App Review 1.2): someone in a group can rename it,
+            // change its picture or react.
             if !member.isMe {
                 ForEach(Array(ChatInfoView.leaves(state.memberActions(member)).enumerated()), id: \.offset) { _, action in
                     Button(role: action.attributes.contains(.destructive) ? .destructive : nil) {

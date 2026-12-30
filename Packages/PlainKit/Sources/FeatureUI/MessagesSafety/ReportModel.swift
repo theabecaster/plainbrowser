@@ -6,8 +6,7 @@ import MessagesCore
 import Observation
 import PerfSignposts
 
-/// The report sheet's state (docs/messages-moderation.md §5, §12): the messages that can go, the
-/// reporter's choice among them, the category, the note, and Send's outcome.
+/// The report sheet's state (docs/messages-moderation.md §5, §12).
 @Observable
 public final class ReportModel {
     public enum Phase: Equatable {
@@ -26,8 +25,8 @@ public final class ReportModel {
     }
 
     public let target: ReportTarget
-    /// What a People Nearby row showed, which goes with the report whatever is chosen: a person
-    /// with no message to send can still be reported (report-gaps). Nil for any other target.
+    /// What a People Nearby row showed, which goes with the report whatever is chosen: a person with no
+    /// message to send can still be reported. Nil for any other target.
     public let profile: ReportedProfile?
     public private(set) var phase: Phase = .loading
     /// The messages that can go, oldest first.
@@ -70,7 +69,7 @@ public final class ReportModel {
 
     public var canSend: Bool { (phase == .ready || phase == .failed) && category != nil && (!selection.chosen.isEmpty || profile != nil) }
 
-    /// The messages the preview lists: exactly the ones that go.
+    /// Exactly the messages that go.
     public var sent: [MessageItem] {
         let ids = Set(selection.sent)
         return candidates.filter { ids.contains($0.id) }
@@ -88,8 +87,8 @@ public final class ReportModel {
         phase = .loading
         let thread = engine.thread(for: conversationID)
         self.thread = thread
-        // The thread reads its first window at once; a report opened from a profile may come
-        // before it. The wait ends with the sheet (the task is cancelled) or after 15 s.
+        // The thread reads its first window at once; a report opened from a profile may come before it.
+        // The wait ends with the sheet (the task is cancelled) or after 15 s.
         for _ in 0..<300 where !thread.isLoaded {
             guard (try? await Task.sleep(for: .milliseconds(50))) != nil else { return }
         }
@@ -97,8 +96,8 @@ public final class ReportModel {
             phase = .loadFailed
             return
         }
-        // A reaction is reported by its own envelope: the sheet lists it as a line of its own,
-        // its emoji the words, at the time it was sent, among the messages around it.
+        // A reaction is reported by its own envelope: a line of its own, its emoji the words, at the time
+        // it was sent, among the messages around it.
         var reaction: MessageItem?
         if case .reaction(let conversation, let message, let author, let reactor, let emoji) = target {
             let id = ReportedReactionID.make(messageID: message, authorID: author, reactorID: reactor.id, emoji: emoji)
@@ -110,20 +109,18 @@ public final class ReportModel {
                 )
             }
         }
-        // A group's new name or photo goes by its own envelope: only a line whose envelope this
-        // device keeps is listed (report-gaps). Read before the snapshot below, so nothing lands
-        // between the snapshot and the list it makes.
+        // A group's new name or photo is listed only when this device keeps its envelope. Read before the
+        // snapshot below, so nothing lands between the snapshot and the list it makes.
         let lines = thread.messages.contains { $0.isGroupLine } ? await engine.reportableNoticeIDs(in: conversationID) : []
-        // Plain Team's answers are in its chat's help log, not in the thread (team-report).
+        // Plain Team's answers are in its chat's help log, not in the thread.
         let team = engine.conversations.first { $0.id == conversationID }?.peer
         let shown = team == nil ? [] : await engine.teamAnswers(in: conversationID)
         guard !Task.isCancelled else { return }
         let date = now()
         // Only what this sheet showed is sent: an edit landing while it is open stays out.
         seenThroughSeq = thread.latestSeq
-        // A hidden message never shows here, nor around a chosen one: the report's sheet and its
-        // nearby messages would show what its cover hides (docs/state-rules.md, "Messages: hidden
-        // messages"). Unhide it first to report it.
+        // A hidden message never shows here, nor around a chosen one: the sheet would show what its cover
+        // hides (docs/state-rules.md, "Messages: hidden messages"). Unhide it first to report it.
         let hidden = engine.hiddenIDs(in: conversationID, among: thread.messages)
         candidates = Self.reportable(thread.messages, hidden: hidden, groupLines: lines, now: date)
         answers = shown
@@ -153,9 +150,8 @@ public final class ReportModel {
         messages.filter { $0.isReportable(now: now) && !hidden.contains($0.id.lowercased()) && (!$0.isGroupLine || groupLines.contains($0.id)) }
     }
 
-    /// The loaded window's messages that are hidden now, read live: one hidden while the sheet is
-    /// open (another window, another device) leaves it (`dropHidden`).
-    /// Ids lowercased; a Hide set on this device that is not published yet counts.
+    /// The loaded window's messages that are hidden now, read live: one hidden while the sheet is open
+    /// leaves it (`dropHidden`). Ids lowercased.
     public var hiddenNow: Set<String> {
         guard let thread, let conversationID = target.conversationID else { return [] }
         return engine.hiddenIDs(in: conversationID, among: thread.messages)
@@ -204,14 +200,14 @@ public final class ReportModel {
                 reportedAccountIDs: reported, chosenMessageIDs: selection.chosen, contextMessageIDs: selection.context,
                 seenThroughSeq: seenThroughSeq, profile: profile, answers: answers.filter { going.contains($0.id) }
             )
-            // The report is safe on the device by now. A failed block is said on the done screen
-            // with Block again; the report is never sent twice.
+            // The report is safe on the device by now: a failed block is said on the done screen with Block
+            // again, and the report is never sent twice.
             guard await blockAlong() else { return }
             Haptic.success.play()
             phase = .done(queued: !sent)
         } catch MessagesError.rateLimited {
-            // Over the daily limit: the report did not go and is not kept (the sheet says so),
-            // but the block asked for with it still happens.
+            // Over the daily limit the report did not go and is not kept, but the block asked for with it
+            // still happens.
             Haptic.failed.play()
             guard await blockAlong() else { return }
             phase = .limited
@@ -239,8 +235,7 @@ public final class ReportModel {
         return true
     }
 
-    /// Block from the sheet: when a report can't go (none to send, over the limit), or again
-    /// after the block sent with a report failed.
+    /// Block from the sheet: when a report can't go, or again after the block sent with it failed.
     public func block() async -> Bool {
         guard let person, !blocked else { return false }
         let state = Signposts.signposter.beginInterval(Signposts.messagesBlock)

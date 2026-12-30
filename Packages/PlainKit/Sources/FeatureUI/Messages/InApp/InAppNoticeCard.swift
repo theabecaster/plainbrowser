@@ -4,10 +4,9 @@ import DesignSystem
 import Messages
 import UIKit
 
-/// A message that arrives while Plain is in front (docs/research/in-app-notices.md): a sticker put
-/// on the page at the top of the window. The card keeps its place, its words, its gestures and its
-/// accessibility; `NoticeStickerFace` draws it, and nothing is drawn while it lies still. Where
-/// there is no Metal the same sticker shows as a still view.
+/// A message that arrives while Plain is in front: a sticker put on the page at the top of the
+/// window. The card keeps its place, its words, its gestures and its accessibility;
+/// `NoticeStickerFace` draws it. Where there is no Metal the same sticker shows as a still view.
 public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
     public enum Leaving: Sendable { case time, hurried, thrown(velocity: CGFloat), opened, atOnce }
 
@@ -48,9 +47,8 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
     private let pan = UIPanGestureRecognizer()
     private let tap = UITapGestureRecognizer()
     private var isArmed = false
-    /// When it lies still. A finger on its way to a link as the card lands must not open a chat, so a
-    /// tap that began before this does nothing; a swipe, a flick and a hold are meant for it at any
-    /// time (owner and lead, 2026-12-22).
+    /// When it lies still. A finger on its way to a link as the card lands must not open a chat, so a tap
+    /// that began before this does nothing; a swipe, a flick and a hold are meant for it at any time.
     public private(set) var stillAt = CFTimeInterval.infinity
     private var isTapMeant = false
     /// Where the finger came down. A pan counts only from where it was recognized, some 10 pt later.
@@ -148,8 +146,8 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
     public func show(_ new: Content) {
         let old = content
         content = new
-        // A newer message in place: the sticker crosses the words over. The still view changes them
-        // at once: a fade of it left the old second line hanging under the shorter sheet.
+        // A newer message in place: the sticker crosses the words over. The still view changes them at once:
+        // a fade would leave the old second line hanging under the shorter sheet.
         title.text = new.title
         title.isHidden = new.title.isEmpty
         body.text = new.body
@@ -194,7 +192,7 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
         }
     }
 
-    /// Draws its picture out of sight. The notice waits for it: nobody is waiting for the notice.
+    /// Draws its picture out of sight; the notice waits for it.
     public func prepareToArrive(within limit: TimeInterval = FixedChoices.inAppNoticePictureWait) async {
         guard sticker != nil else { return }
         layoutIfNeeded()
@@ -262,7 +260,7 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
     }
 
     public override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        // Its own from the first moment it is seen (owner, 2026-12-22); until then the page's.
+        // Its own from the first moment it is seen; until then the page's.
         isPressedOn ? super.hitTest(point, with: event) : nil
     }
 

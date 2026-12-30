@@ -15,9 +15,9 @@ nonisolated final class NoticeStickerKit: @unchecked Sendable {
     let shade: MTLRenderPipelineState
     let sheet: MTLRenderPipelineState
     private typealias Pair = (shade: MTLRenderPipelineState, sheet: MTLRenderPipelineState)
-    /// Those for the sheet that leaves by itself. Built after the rest, which a notice waits for.
-    /// It ages at one sample a pixel, as the shader softens the cut itself. It falls at four: the
-    /// line where it folds over itself has nothing else to soften it.
+    /// Those for the sheet that leaves by itself, built after the rest, which a notice waits for. It ages
+    /// at one sample a pixel, as the shader softens the cut itself. It falls at four: nothing else
+    /// softens the line where it folds over itself.
     private let leaving = Mutex<(ages: Pair, falls: Pair)?>(nil)
     let shadeDepth: MTLDepthStencilState
     let sheetDepth: MTLDepthStencilState
@@ -224,8 +224,7 @@ nonisolated struct NoticeStickerPicture: @unchecked Sendable {
     }
 }
 
-/// Draws one sticker from its own thread. Its display link runs only while something moves: while
-/// it lies flat the link is paused.
+/// Draws one sticker from its own thread. Its display link is paused while the sticker lies flat.
 ///
 /// `@unchecked Sendable`: what the main thread sets is behind `state`; the link and the targets
 /// belong to the render thread.
@@ -276,9 +275,8 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
     /// How far a finger's push gives: a sheet on a wall has nowhere to go but its own thickness.
     private static let deep: Float = 1.1
 
-    /// Made, sized and let go on the main thread only: a layer changed anywhere else commits there,
-    /// and a commit lays out every window. The render thread asks for drawables, draws and presents.
-    /// Nil once that thread is done.
+    /// Made, sized and let go on the main thread only: a layer changed anywhere else commits there, and a
+    /// commit lays out every window. Nil once the render thread is done.
     private(set) var layer: CAMetalLayer? = CAMetalLayer()
     private let kit: NoticeStickerKit
     private let state: Mutex<State>

@@ -6,29 +6,25 @@ import PerfSignposts
 import UIKit
 import os
 
-/// The quick reactions a double tap on a message opens (Messages' tapback): one row of emoji on
-/// a card just above the message (below it when there is no room), the user's own marked. A pick
-/// reacts (again: takes it back) and closes; a tap anywhere else closes. No haptic: the reaction
-/// shows on the message. The emoji button alone has one, its circle's (`OnCircle`).
+/// The quick reactions a double tap on a message opens: one row of emoji on a card just above the
+/// message (below it when there is no room), the user's own marked. A pick reacts (again: takes it
+/// back) and closes; a tap anywhere else closes. No haptic: the reaction shows on the message.
 ///
-/// With `anyEmoji`, the row ends in the emoji button (any-emoji-reactions, as Messages' grey face
-/// at the end of its Tapback row): it opens the system's emoji keyboard, the card stays over the
-/// message (lifted above the keyboard where the keyboard would cover it), and the emoji typed is
-/// the reaction. The message menu's own emoji button opens the card straight in that state.
+/// With `anyEmoji`, the row ends in the emoji button: it opens the system's emoji keyboard, the card
+/// stays over the message, and the emoji typed is the reaction. The message menu's own emoji button
+/// opens the card straight in that state.
 final class ChatTapbackView: UIView, UITextFieldDelegate {
-    /// The emoji button's face (Messages' grey face at the end of its Tapback row). One screen
-    /// uses it, the conversation (its menu and this card), so it stays a literal (ui-motion §2.1).
+    /// The emoji button's face. One screen uses it, the conversation, so it stays a literal.
     static let anyEmojiSymbol = "face.smiling"
     var onPick: (String) -> Void = { _ in }
     var onDismiss: () -> Void = {}
-    /// The emoji keyboard's top in this view's space, as it comes: the conversation brings the
-    /// message into view above it (the history scrolls for the keyboard and may take it away).
+    /// The emoji keyboard's top in this view's space, as it comes: the conversation brings the message
+    /// into view above it.
     var onKeyboard: (CGFloat) -> Void = { _ in }
     let card = UIView()
     private let row = UIStackView()
     private let catcher = UIControl()
-    /// Each reaction's width: a full tap target, narrowed only where the row would not fit
-    /// (the Duo's side pane: the heart was cut at the pane's edge, design review 2026-12-07).
+    /// Each reaction's width: a full tap target, narrowed only where the row would not fit.
     private var widths: [NSLayoutConstraint] = []
     /// The emoji button, when the row has one.
     private var moreButton: AnyEmojiButton?
@@ -40,8 +36,8 @@ final class ChatTapbackView: UIView, UITextFieldDelegate {
     private var own = false
     private var pickerInterval: OSSignpostIntervalState?
     private(set) var isPicking = false
-    /// The user's own reaction on the message: typed again on the keyboard, it stays (only the
-    /// row's own button takes a reaction back).
+    /// The user's own reaction on the message: typed again on the keyboard, it stays (only the row's own
+    /// button takes a reaction back).
     private let selected: String?
     /// The row's emoji that can give way where even 36 pt reactions do not fit, last first:
     /// never the user's own, never the emoji button.
@@ -137,10 +133,9 @@ final class ChatTapbackView: UIView, UITextFieldDelegate {
         container.addSubview(self)
         let safe = container.safeAreaLayoutGuide.layoutFrame
         var size = card.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
-        // A narrow pane (the Duo's side pane cut the heart at its edge): the margins tighten to
-        // 4 pt and the row's gaps close, every reaction keeping its 44 pt target. Only a container
-        // narrower than that (under ~284 pt, none Plain shows today) narrows the reactions, never
-        // below 36 pt, each still taking its whole slot of the row (Codex review).
+        // In a narrow pane the margins tighten to 4 pt and the row's gaps close, every reaction keeping its
+        // 44 pt target. Only a container under ~284 pt narrows the reactions, never below 36 pt, each still
+        // taking its whole slot of the row.
         var margin = Spacing.m
         if size.width > safe.width - 2 * margin {
             margin = Spacing.xs
@@ -152,8 +147,8 @@ final class ChatTapbackView: UIView, UITextFieldDelegate {
                 for width in widths { width.constant = side }
                 size = card.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
             }
-            // Narrower still (seven at 36 pt need about 264 pt): the row's lowest-ranked emoji
-            // give way, last first; the emoji button reaches every emoji (Codex review 1).
+            // Narrower still (seven at 36 pt need about 264 pt): the row's lowest-ranked emoji give way, last
+            // first; the emoji button reaches every emoji.
             while size.width > safe.width - 2 * margin, yielding.count > 1, let last = yielding.popLast() {
                 if let i = row.arrangedSubviews.firstIndex(of: last), i < widths.count { widths.remove(at: i) }
                 last.removeFromSuperview()
@@ -170,7 +165,7 @@ final class ChatTapbackView: UIView, UITextFieldDelegate {
         if below { y = anchor.maxY + Spacing.s }
         card.frame = CGRect(x: x, y: y, width: size.width, height: size.height)
         card.layer.shadowPath = UIBezierPath(roundedRect: card.bounds, cornerRadius: 26).cgPath
-        // Grows from the message's edge, as a popover from its button (ui-motion §3).
+        // Grows from the message's edge, as a popover from its button.
         let origin = CGPoint(x: own ? card.bounds.maxX : 0, y: below ? 0 : card.bounds.maxY)
         card.layer.anchorPoint = CGPoint(x: origin.x / card.bounds.width, y: origin.y / card.bounds.height)
         card.frame = CGRect(x: x, y: y, width: size.width, height: size.height)
@@ -190,8 +185,7 @@ final class ChatTapbackView: UIView, UITextFieldDelegate {
 
     // MARK: Any emoji
 
-    /// The emoji keyboard comes up; the button shows picked while it is up. Typing an emoji
-    /// reacts with it and closes; a tap outside closes.
+    /// The emoji keyboard comes up; the button shows picked while it is up.
     func pickAny() {
         guard let moreButton, !isPicking, superview != nil else { return }
         isPicking = true
@@ -203,9 +197,8 @@ final class ChatTapbackView: UIView, UITextFieldDelegate {
         focusField(tries: 4)
     }
 
-    /// The field takes the keyboard. Just after a menu closes, the menu's window can still hold
-    /// the focus: a few short tries, then the row stays as it is (as the composer's own return
-    /// after a menu, `restoreKeyboardAfterMenu`).
+    /// The field takes the keyboard. Just after a menu closes, the menu's window can still hold the
+    /// focus: a few short tries, then the row stays as it is.
     private func focusField(tries: Int) {
         guard isPicking, window != nil else { return }
         if field.becomeFirstResponder() { return }
@@ -213,9 +206,8 @@ final class ChatTapbackView: UIView, UITextFieldDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in self?.focusField(tries: tries - 1) }
     }
 
-    /// The card stays with its message (the history scrolls for the keyboard): above it, below
-    /// it where there is no room above, and never under the keyboard, riding just above it where
-    /// the message itself is covered.
+    /// The card stays with its message: above it, below it where there is no room above, and never under
+    /// the keyboard, riding just above it where the message itself is covered.
     @objc private func keyboardMoves(_ note: Notification) {
         guard isPicking, let window, let end = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
         let keyboard = convert(window.convert(end, from: window.screen.coordinateSpace), from: window)
@@ -254,8 +246,8 @@ final class ChatTapbackView: UIView, UITextFieldDelegate {
         }
     }
 
-    /// No keyboard came (a refusal, a hardware keyboard's own panel): the row is as it was, and
-    /// the button can be tried again (Codex review 1).
+    /// No keyboard came (a refusal, a hardware keyboard's own panel): the row is as it was, and the
+    /// button can be tried again.
     private func stopPicking() {
         NotificationCenter.default.removeObserver(self, name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
         endPickerInterval()
@@ -263,8 +255,8 @@ final class ChatTapbackView: UIView, UITextFieldDelegate {
         moreButton?.setOn(false)
     }
 
-    /// An emoji that cannot be a reaction (past the protocol's 32 bytes: a kiss with two skin
-    /// tones) or a letter: the emoji button shakes; nothing is sent.
+    /// An emoji that cannot be a reaction (past the protocol's 32 bytes: a kiss with two skin tones) or
+    /// a letter: the emoji button shakes; nothing is sent.
     private func refuse() {
         guard let moreButton, !Motion.prefersCrossfade else { return }
         let shake = CAKeyframeAnimation(keyPath: "transform.translation.x")
@@ -360,10 +352,9 @@ final class AnyEmojiButton: UIButton {
     }
 }
 
-/// The field the emoji keyboard types into: it asks the system for the emoji keyboard
-/// (`textInputMode`, the public way to name a keyboard; UIKit has no emoji keyboard type). When the
-/// person turned the emoji keyboard off, the keyboard they use comes, and its globe key reaches
-/// emoji as anywhere.
+/// The field the emoji keyboard types into: it asks for that keyboard through `textInputMode`, as
+/// UIKit has no emoji keyboard type. When the person turned the emoji keyboard off, the keyboard they
+/// use comes.
 final class EmojiField: UITextField {
     override var textInputMode: UITextInputMode? {
         UITextInputMode.activeInputModes.first { $0.primaryLanguage == "emoji" } ?? super.textInputMode
@@ -378,7 +369,7 @@ final class EmojiField: UITextField {
         inlinePredictionType = .no
         tintColor = .clear
         textColor = .clear
-        // No bar of suggestions above the keys: the keyboard is the picker, nothing more.
+        // No bar of suggestions above the keys.
         inputAssistantItem.leadingBarButtonGroups = []
         inputAssistantItem.trailingBarButtonGroups = []
     }
@@ -386,8 +377,7 @@ final class EmojiField: UITextField {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    // No caret: it is never seen, and its endless blink kept the app from ever being still while
-    // the keyboard was up (the idle probe, 2026-12-19: `_uitcvba` on the field's cursor view).
+    // No caret: it is never seen, and its blink keeps the app from being idle while the keyboard is up.
     override func caretRect(for position: UITextPosition) -> CGRect { .zero }
 
     override func becomeFirstResponder() -> Bool {

@@ -4,22 +4,21 @@ import DesignSystem
 import PerfSignposts
 import UIKit
 
-// The package strip (docs/research/tracking-codes.md §7.2; packages-polish, owner 2026-12-19):
-// the carrier, the code and a package glyph that fills in the accent once saved. A message that
-// is only a code is the strip alone, in place of its bubble; a code inside other words is the
-// same strip as a chip where the code is written. A tap on its words tracks the package; a tap
-// on the glyph saves it with a name (or, saved, opens it).
+// The package strip: the carrier, the code and a package glyph that fills in the accent once saved.
+// A message that is only a code is the strip alone, in place of its bubble; a code inside other
+// words is the same strip as a chip where the code is written. A tap on its words tracks the
+// package; a tap on the glyph saves it with a name (or, saved, opens it).
 
 nonisolated extension ChatRowLayout {
     /// Inside a strip: the words' inset from its leading edge, and the glyph's slot at its trailing end.
     static let packageStripInset: CGFloat = 12
-    /// A message that is only a code: the strip's height, as the strip under a bubble was.
+    /// A message that is only a code: the strip's height.
     static func packageStripHeight(_ fonts: ChatFonts) -> CGFloat {
         ceil(max(fonts.packageCarrier.lineHeight, fonts.packageCode.lineHeight)) + 14
     }
 
-    /// A chip in a line of text: never taller than the words' own line, so the line it sits on
-    /// does not grow and the label lays the lines out where the chips' frames say.
+    /// A chip in a line of text: never taller than the words' own line, so the label lays the lines out
+    /// where the chips' frames say.
     static func packageChipHeight(_ fonts: ChatFonts) -> CGFloat {
         min(ceil(max(fonts.packageCarrier.lineHeight, fonts.packageCode.lineHeight)) + 6, floor(fonts.body.lineHeight) - packageChipLineGap)
     }
@@ -51,13 +50,13 @@ nonisolated extension ChatMeasurer {
         return PackageCodes.recognize(text, apple: apple ?? [], excluding: links)
     }
 
-    /// One clear picture for every chip's placeholder: the attachment only holds the chip's room
-    /// in the line; the chip itself is a view over it (`ChatPackageStripView`), so its glyph can fill.
+    /// Every chip's placeholder: the attachment only holds the chip's room in the line; the chip itself
+    /// is a view over it (`ChatPackageStripView`), so its glyph can fill.
     private static let chipPlaceholder = UIImage()
 
-    /// Glue between a chip and the punctuation that touches it (U+2060 WORD JOINER: no width, no
-    /// break on either side). A chip's attachment character may break before and after it, so a
-    /// "," after a chip wrapped onto a line of its own (fix-chip-punctuation-wrap, 2026-12-20).
+    /// Glue between a chip and the punctuation that touches it (U+2060 WORD JOINER: no width, no break
+    /// on either side): a chip's attachment may break before and after it, and a "," after it would
+    /// start a line of its own.
     static let chipGlue: unichar = 0x2060
 
     /// Punctuation that never starts a line, glued to the chip before it.
@@ -65,12 +64,11 @@ nonisolated extension ChatMeasurer {
     /// Punctuation that never ends a line, glued to the chip after it.
     private static let glueBeforeChip = CharacterSet(charactersIn: "([{«“‘¿¡（「『")
 
-    /// Puts a chip's room in place of each of the first `packageChipsPerMessage` codes in
-    /// `string` (an attachment as wide as the chip), and moves every range after a replaced code
-    /// to where its text now is: the links', the mentions' and the codes'. Punctuation that touches
-    /// a chip is glued to it (`chipGlue`), so it wraps with the chip, as it does with a word; the
-    /// glue has no width and the body's font, so the line keeps its height. Returns each chip's
-    /// code with its attachment's index.
+    /// Puts a chip's room in place of each of the first `packageChipsPerMessage` codes in `string` (an
+    /// attachment as wide as the chip), and moves every range after a replaced code (links, mentions,
+    /// codes) to where its text now is. Punctuation that touches a chip is glued to it (`chipGlue`), in
+    /// the body's font so the line keeps its height. Returns each chip's code with its attachment's
+    /// index.
     static func packageChips(
         in string: NSMutableAttributedString, codes: inout [PackageCode], links: inout [(range: NSRange, url: URL)],
         mentions: inout [(range: NSRange, mention: ChatMention)], baseAttrs: [NSAttributedString.Key: Any], fonts: ChatFonts, maxWidth: CGFloat
@@ -101,8 +99,8 @@ nonisolated extension ChatMeasurer {
         for (offset, code) in chipped.enumerated().reversed() {
             let attachment = NSTextAttachment()
             attachment.image = chipPlaceholder
-            // A chip as wide as the line leaves room for the punctuation glued to it, or the
-            // line would break between them after all.
+            // A chip as wide as the line leaves room for the punctuation glued to it, or the line would break
+            // between them after all.
             var glued = 0 as CGFloat
             if replaced[offset].lead > 0 { glued += punctuationWidth(code.range.location - 1) }
             if replaced[offset].length > 1 + replaced[offset].lead { glued += punctuationWidth(NSMaxRange(code.range)) }
@@ -115,8 +113,7 @@ nonisolated extension ChatMeasurer {
             if chip.length < replaced[offset].length { chip.append(glue) }
             string.replaceCharacters(in: code.range, with: chip)
         }
-        // Where each range now starts: every replaced code before it changed the length by what
-        // replaced it (the chip's one character, and its glue).
+        // Where each range now starts: every replaced code before it changed the length.
         func moved(_ range: NSRange) -> NSRange {
             var shift = 0
             for (offset, code) in chipped.enumerated() where NSMaxRange(code.range) <= range.location {
@@ -142,8 +139,8 @@ nonisolated extension ChatMeasurer {
         return chips
     }
 
-    /// Where each chip's attachment is drawn in the text laid out `width` wide, in the text's
-    /// own coordinates: TextKit as the label lays it out (no line padding), off the main thread.
+    /// Where each chip's attachment is drawn in the text laid out `width` wide, in the text's own
+    /// coordinates: TextKit as the label lays it out (no line padding), off the main thread.
     static func packageChipFrames(_ string: NSAttributedString, chips: [(code: PackageCode, index: Int)], width: CGFloat) -> [CGRect] {
         let storage = NSTextStorage(attributedString: string)
         let manager = NSLayoutManager()
@@ -158,8 +155,7 @@ nonisolated extension ChatMeasurer {
             let glyph = manager.glyphIndexForCharacter(at: chip.index)
             let line = manager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
             let bounds = attachment.bounds
-            // Centered in its line, which the chip never makes taller (`packageChipHeight`): the
-            // placeholder is clear, so the chip view only has to sit in the room it keeps.
+            // Centered in its line, which the chip never makes taller (`packageChipHeight`).
             let y = (line.minY + (line.height - bounds.height) / 2).rounded()
             return CGRect(x: line.minX + manager.location(forGlyphAt: glyph).x, y: y, width: bounds.width, height: bounds.height)
         }
@@ -174,7 +170,6 @@ nonisolated extension ChatTimeline.Row {
 }
 
 /// One strip: the carrier and the code on the leading side, the package glyph at the trailing end.
-/// The whole message when it is only a code; a chip where a code is written among other words.
 final class ChatPackageStripView: UIView {
     private(set) var code: PackageCode?
     private let carrierLabel = UILabel()
@@ -226,8 +221,7 @@ final class ChatPackageStripView: UIView {
         setNeedsLayout()
     }
 
-    /// The glyph's state: `shippingbox` in ink, `shippingbox.fill` in the accent once saved, the
-    /// change a symbol replace (a crossfade under Reduce Motion).
+    /// The glyph's state: `shippingbox` in ink, `shippingbox.fill` in the accent once saved.
     func setSaved(_ saved: Bool, name: String?, animated: Bool) {
         let changed = saved != isSaved
         isSaved = saved
@@ -256,10 +250,9 @@ final class ChatPackageStripView: UIView {
         let glyphFrame = CGRect(x: rtl ? 0 : bounds.width - side, y: 0, width: side, height: side)
         glyph.frame = glyphFrame
         carrierLabel.sizeToFit()
-        // The code is what matters: at the largest text sizes in a narrow strip the carrier gives
-        // way (truncated) so at least half the room is the code's.
-        // 4 pt between the code and the glyph's slot (`packageStripWidth` leaves it), so a code
-        // cut in its middle never runs into the glyph.
+        // At the largest text sizes in a narrow strip the carrier gives way (truncated) so at least half the
+        // room is the code's. 4 pt between the code and the glyph's slot (`packageStripWidth` leaves it), so
+        // a cut code never runs into the glyph.
         let room = max(0, bounds.width - side - inset - 6 - 4)
         let carrierWidth = min(carrierLabel.bounds.width, max(room / 2, room - codeLabel.intrinsicContentSize.width))
         let codeWidth = max(0, room - carrierWidth)

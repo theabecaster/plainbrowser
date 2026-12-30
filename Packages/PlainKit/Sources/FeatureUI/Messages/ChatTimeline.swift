@@ -1,10 +1,9 @@
 import BrowserCore
 import Foundation
 
-/// A conversation's history as the screen lists it: the messages, with the lines between them
-/// (a day, a time after a long silence) and what each bubble shows because of its neighbors
-/// (the sender's name on the first of a run, the avatar and the tail of space on the last, the
-/// delivery state under the user's last message). Pure: no geometry, no UIKit.
+/// A conversation's history as the screen lists it: the messages, the lines between them (a day, a
+/// time after a long silence) and what each bubble shows because of its neighbors (name, avatar,
+/// space, delivery state). Pure: no geometry, no UIKit.
 nonisolated struct ChatTimeline: Sendable {
     nonisolated struct RowID: Hashable, Sendable {
         enum Part: UInt8, Sendable { case separator, message }
@@ -32,25 +31,25 @@ nonisolated struct ChatTimeline: Sendable {
         case retrying
         /// Retry was tapped and the send failed again: "Couldn't send · Try Again".
         case failedAgain
-        /// Not sent, in a chat that never takes it (the chat with Plain Team): "Not sent" with no
-        /// Retry, which could only fail again; Delete is in its menu.
+        /// Not sent, in a chat that never takes it (the chat with Plain Team): no Retry, which could only
+        /// fail again; Delete is in its menu.
         case refused
         /// Sent, but not to these people yet: on every such message, not only the last.
         case notDelivered([String])
-        /// Held until the other person accepts the user's request: the clock on every such
-        /// message, and under the last of them the line, "Sends when Ana accepts" (`name` is who).
+        /// Held until the other person accepts the user's request: the clock on every such message, and
+        /// under the last of them "Sends when Ana accepts" (`name` is who).
         case waitingForAccept(name: String?, showsLine: Bool)
-        /// Photos, a video or a file on their way up: the bar, in the row "Delivered" takes over.
-        /// On every such message, not only the last.
+        /// Photos, a video or a file on their way up: the bar, on every such message, in the row "Delivered"
+        /// takes over.
         case uploading
-        /// Sent after an upload that still goes, and waiting for it (a chat keeps its order):
-        /// "Waiting to send", under every photo, video or file that waits and the last message.
+        /// Waiting for an earlier upload (a chat keeps its order): "Waiting to send", under every photo,
+        /// video or file that waits and the last message.
         case waitingTurn
         /// An upload that ended above a newer message while the person moved the history: the bar's
         /// row stays, empty, until they let go (`ConversationViewController.mayMove`).
         case keptRow
-        /// Someone's photos or videos not all here: the bar's row stands from the first frame, with
-        /// the bar while they load (`loads`). The row stays, empty, until the chat is next opened.
+        /// Someone's photos or videos not all here: the bar's row stands from the first frame, with the bar
+        /// while they load (`loads`), and stays, empty, until the chat is next opened.
         case receiving(loads: Bool)
     }
 
@@ -84,15 +83,15 @@ nonisolated struct ChatTimeline: Sendable {
     }
 
     /// - Parameter now: for "Today" and "Yesterday".
-    /// - Parameter retrying: messages whose Retry was just tapped; `failedAgain`: those whose
-    ///   Retry failed again.
+    /// - Parameter retrying: messages whose Retry was just tapped; `failedAgain`: those whose Retry
+    ///   failed again.
     /// - Parameter acceptName: who a held message waits for (a DM's other person).
-    /// - Parameter uploadAhead: an earlier message than `messages` has is still going up (the
-    ///   tail of a chat measured alone).
+    /// - Parameter uploadAhead: an earlier message than `messages` has is still going up (the tail of a
+    ///   chat measured alone).
     /// - Parameter keepsRow: messages whose bar's row stays when its upload ends.
     /// - Parameter waited: messages that said "Waiting to send": they say it until they are sent.
-    /// - Parameter takesRetries: false in a chat that refuses every message for good (the chat
-    ///   with Plain Team): a failed message there is `.refused`, with no Retry.
+    /// - Parameter takesRetries: false in a chat that refuses every message for good (the chat with
+    ///   Plain Team): a failed message there is `.refused`.
     init(
         messages: [ChatMessage], isGroup: Bool, now: Date, calendar: Calendar = .current,
         retrying: Set<UUID> = [], failedAgain: Set<UUID> = [], acceptName: String? = nil, takesRetries: Bool = true,
@@ -100,20 +99,17 @@ nonisolated struct ChatTimeline: Sendable {
     ) {
         guard !messages.isEmpty else { return }
         rows.reserveCapacity(messages.count + messages.count / 8)
-        // The user's last message that left (or tried to): its state shows under it. A failed one
-        // always shows its line.
+        // The user's last message that left (or tried to) shows its state; a failed one always does.
         let lastOwn = messages.lastIndex { $0.isOwn && $0.kind == .message }
         // The last message held for an accept says so in words; the ones before it show the clock.
         let lastHeld = messages.lastIndex { $0.isOwn && $0.kind == .message && $0.delivery == .waitingForAccept && $0.notDeliveredTo.isEmpty }
 
-        // Precompute `now`'s day boundary and year once, and cache the active message's calendar
-        // day interval `[dayStart, dayEnd)` + formatted day label so consecutive messages on the
-        // same day check day boundaries with two floating-point comparisons instead of two ICU
-        // `Calendar.isDate(_:inSameDayAs:)` calls per message.
+        // `now`'s day boundary and year, and the current message's calendar day and its label, are worked
+        // out once: two comparisons per message instead of two ICU calls.
         let nowStart = calendar.startOfDay(for: now)
         let nowYear = calendar.component(.year, from: now)
-        // `MessagesDates` formats weekday/monthDay/full in the system time zone, so only cache
-        // `dayLabel` across a calendar day when `calendar` uses the system time zone.
+        // `MessagesDates` formats in the system time zone, so `dayLabel` holds for a whole calendar day only
+        // when `calendar` uses that zone.
         let canCacheDayLabel = calendar.timeZone == TimeZone.current
         let firstInterval = calendar.dateInterval(of: .day, for: messages[0].date)
         var dayStart = firstInterval?.start.timeIntervalSinceReferenceDate ?? .infinity
@@ -144,9 +140,7 @@ nonisolated struct ChatTimeline: Sendable {
                 ))
             }
 
-            // Look ahead once to compute whether `next` starts a new section: `nextSeparated` for
-            // `index` is identical to `separated` for `index + 1` (`isDate(_:inSameDayAs:)` is
-            // symmetric and the time gap is the same).
+            // `next`'s separator is worked out once: `nextSeparated` here is `separated` at `index + 1`.
             let next = index + 1 < messages.count ? messages[index + 1] : nil
             let nextSeparated: Bool
             var nextDayStart = dayStart
@@ -203,7 +197,7 @@ nonisolated struct ChatTimeline: Sendable {
                     } else if index == lastOwn, delivery == .sending, uploadAhead || waited.contains(message.id), !message.isCovered {
                         status = .waitingTurn
                     } else if index == lastOwn, !(isGroup && delivery == .read) {
-                        // A group says who read it with faces, not a word (group-seen).
+                        // A group says who read it with faces, not a word.
                         status = .delivery(delivery)
                     }
                     if status == nil, !message.isCovered, keepsRow.contains(message.id) { status = .keptRow }

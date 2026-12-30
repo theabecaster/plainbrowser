@@ -12,12 +12,9 @@ import WebEngine
 
 // MARK: - AutoFill
 
-/// One window's AutoFill: the suggestion bar, the offer it stands for, and what was offered to
-/// save this launch.
 final class AutoFillUIState: Observable {
     private let observation = ObservationRegistrar()
     lazy var bar = AutoFillBar()
-    /// The offer the bar shows, and the tab it is for.
     private var _shown: (tab: UUID, offer: AutoFillOffer)?
     var shown: (tab: UUID, offer: AutoFillOffer)? {
         get {
@@ -28,38 +25,31 @@ final class AutoFillUIState: Observable {
             observation.withMutation(of: self, keyPath: \.shown) { _shown = newValue }
         }
     }
-    /// The read of the store for the newest offer.
     var load: Task<Void, Never>?
     /// Save offers made this launch (`AutoFillRules.key`): each set of details is offered once.
     var asked = Set<String>()
     var isInstalled = false
-    /// Ties to the root view's keyboard guide: active only while the bar shows (an active tie to
-    /// it binds the root view's layout to keyboard animations).
+    /// Active only while the bar shows: a tie to the root view's keyboard guide binds the root view's layout to
+    /// keyboard animations.
     var keyboardTies: [NSLayoutConstraint] = []
-    /// A line the bar says in place of its suggestions for a moment.
     var note: Task<Void, Never>?
-    /// Numbers the save offers: the one on screen, and the last one answered with Save. An offer
-    /// that leaves unanswered counts as passed.
+    /// Numbers the save offers: one that leaves unanswered counts as passed.
     var saveOffer = 0
     var answeredSaveOffer = 0
-    /// What a sent form held, while its offer waits behind a sheet or the tab switcher. Emptied
-    /// when the offer is made or its time is up, so a card's number never waits in memory.
+    /// What a sent form held, while its offer waits behind a sheet or the tab switcher. Emptied when the offer
+    /// is made or its time is up, so a card's number never waits in memory.
     var waitingToSave: [(capture: AutoFillCapture, replacing: UUID?)] = []
     var waitingToSaveExpiry: Task<Void, Never>?
-    /// The page given room under it for the bar (`UIScrollView.autoFillBarRoom`), taken back when
-    /// the bar goes.
+    /// The page given room under it for the bar, taken back when the bar goes.
     weak var roomedPage: UIScrollView?
-    /// Between `keyboardWillChangeFrame` and `keyboardDidChangeFrame`: the page and WebKit's own
-    /// scroll to the field are not where they will rest, so the bar waits to measure and arrive.
+    /// Between `keyboardWillChangeFrame` and `keyboardDidChangeFrame` the page and WebKit's own scroll to the
+    /// field are not where they will rest, so the bar waits.
     var keyboardMoving = false
-    /// Some keyboard is on screen, as its last frame said.
     var keyboardUp = false
     var keyboardObservers: [any NSObjectProtocol] = []
-    /// The bar's arrival (or its next reveal) waiting for the keyboard to settle, and the turn
-    /// that started it: a newer offer or a hide drops an older one.
+    /// The bar's arrival waiting for the keyboard to settle; a newer offer or a hide drops an older one.
     var arrival: Task<Void, Never>?
     var arrivalTurn = 0
-    /// The tab the bar is for (`shown`), to measure again when the keyboard moves.
     weak var shownTab: Tab?
 
     isolated deinit {
@@ -70,11 +60,9 @@ final class AutoFillUIState: Observable {
 extension BrowserViewController {
     var autoFillStore: any AutoFillStoring { session.stores.autoFill }
 
-    /// Settings > AutoFill reads and writes the app's one store.
     func installAutoFill() {
         sheets.autoFillModel = AutoFillSettingsModel(store: autoFillStore)
-        // One notification per keyboard move, never per frame: the bar measures the page only once
-        // it rests (`arriveAutoFillBar`).
+        // One notification per keyboard move, never per frame.
         let center = NotificationCenter.default
         autoFillUI.keyboardObservers = [
             center.addObserver(forName: UIResponder.keyboardWillChangeFrameNotification, object: nil, queue: .main) { [weak self] note in
@@ -87,8 +75,7 @@ extension BrowserViewController {
             },
         ]
         #if DEBUG
-        // `-PlainAutoFillKeychainProbe` (`AutoFillDeviceTests`): the real Keychain's answers to a
-        // test card and address, shown as one label the test reads.
+        // The real Keychain's answers to a test card and address, as one label `AutoFillDeviceTests` reads.
         if ProcessInfo.processInfo.arguments.contains("-PlainAutoFillKeychainProbe") {
             Task { [weak self] in
                 let report = await KeychainAutoFillStore.probe()
@@ -105,14 +92,12 @@ extension BrowserViewController {
         #endif
     }
 
-    /// The name the user set in the Passport, when there is one: where a first address starts.
     var autoFillSuggestedName: String? {
         guard let name = MessagesEntry.service?.profile.name.trimmingCharacters(in: .whitespaces), !name.isEmpty else { return nil }
         return name
     }
 
-    /// The offers the user let pass in a row, kept across launches
-    /// (`FixedChoices.autoFillSaveOffersBeforeQuiet`). A count, nothing about what was offered.
+    /// The offers the user let pass in a row, kept across launches. A count, nothing about what was offered.
     private static let passedKey = "autoFill.saveOffersPassed"
 
     private var canShowAutoFill: Bool {
@@ -122,8 +107,7 @@ extension BrowserViewController {
 
     // MARK: The suggestion bar
 
-    /// A recognized field of a page took the keyboard, or gave it up. The store is read off the
-    /// main thread; the bar shows only if the offer is still the tab's when the read returns.
+    /// The store is read off the main thread; the bar shows only if the offer is still the tab's by then.
     public func tab(_ tab: Tab, offersAutoFill offer: AutoFillOffer?) {
         autoFillUI.load?.cancel()
         guard let offer, tab === currentTab || isShownInOtherPane(tab.id), canShowAutoFill else {
@@ -141,9 +125,8 @@ extension BrowserViewController {
         }
     }
 
-    /// One suggestion per saved address or card. With no card saved, a card field offers to add
-    /// one (never in a private tab, which saves nothing); with no address saved, nothing: the
-    /// keyboard's own suggestions are there, and a sent form offers to save.
+    /// With no card saved, a card field offers to add one (never in a private tab, which saves nothing). With no
+    /// address saved, nothing: the keyboard's own suggestions are there.
     static func suggestions(for offer: AutoFillOffer, store: any AutoFillStoring, offersAdding: Bool) async -> [AutoFillBar.Suggestion] {
         switch offer.group {
         case .address:
@@ -174,7 +157,6 @@ extension BrowserViewController {
             return cards.map { card in
                 AutoFillBar.Suggestion(
                     action: .card(card.id), glyph: .card, title: cards.count > 1 ? card.title : card.shortTitle,
-                    // Another site's frame: the suggestion says where the card goes.
                     detail: offer.frameSite, accessibilityLabel: AutoFillRules.cardLabel(card, site: offer.frameSite)
                 )
             }
@@ -187,19 +169,18 @@ extension BrowserViewController {
             autoFillUI.isInstalled = true
             bar.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(bar)
-            // Over the keyboard's top edge; with no keyboard on screen (a hardware one), where a
-            // toast sits, clear of the bar.
+            // With no keyboard on screen (a hardware one), where a toast sits.
             let rides = bar.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor, constant: -Spacing.s)
             rides.priority = .defaultHigh
             autoFillUI.keyboardTies = [
                 bar.bottomAnchor.constraint(lessThanOrEqualTo: view.keyboardLayoutGuide.topAnchor, constant: -Spacing.s),
                 rides,
             ]
-            // Rests at the safe area's bottom while hidden and untied so layout is never ambiguous.
+            // While hidden and untied, so layout is never ambiguous.
             let rest = bar.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -Spacing.s)
             rest.priority = .defaultLow
             NSLayoutConstraint.activate([
-                // Over the pages, not the whole window: clear of the Duo's bar down the side.
+                // Clear of the Duo's bar down the side.
                 bar.centerXAnchor.constraint(equalTo: panes.view.centerXAnchor),
                 bar.widthAnchor.constraint(lessThanOrEqualTo: panes.view.widthAnchor, constant: -Spacing.l * 2),
                 bar.bottomAnchor.constraint(lessThanOrEqualTo: tabsUI.toast.bottomAnchor),
@@ -226,20 +207,18 @@ extension BrowserViewController {
         arriveAutoFillBar(for: tab)
     }
 
-    /// Brings the bar in, or keeps it, with the page moved so the bar covers neither the focused
-    /// field nor the control after it nor the form's submit button. The page is measured only once
-    /// the keyboard rests (before, WebKit's own scroll and the visual viewport are still moving).
-    /// The page and the bar then move in one animation by the same distance, so they never meet.
+    /// Moves the page so the bar covers neither the focused field, nor the control after it, nor the submit
+    /// button. Measured only once the keyboard rests. The page and the bar move in one animation by the same
+    /// distance, so they never meet.
     private func arriveAutoFillBar(for tab: Tab) {
         autoFillUI.arrival?.cancel()
         autoFillUI.arrivalTurn &+= 1
         let turn = autoFillUI.arrivalTurn
-        // With no keyboard yet the field's focus is ahead of it: a moment for it to start rising
-        // (a hardware keyboard may never show one).
+        // The field's focus comes ahead of its keyboard; a hardware keyboard may never show one.
         let waitsForKeyboard = autoFillUI.keyboardMoving || !autoFillUI.keyboardUp
         autoFillUI.arrival = Task { [weak self, weak tab] in
             if waitsForKeyboard {
-                // `keyboardSettledForAutoFill` ends the wait early; at most this long.
+                // `keyboardSettledForAutoFill` ends the wait early.
                 try? await Task.sleep(for: FixedChoices.autoFillKeyboardWait)
             }
             guard let self, let tab, !Task.isCancelled, autoFillUI.arrivalTurn == turn else { return }
@@ -247,8 +226,7 @@ extension BrowserViewController {
         }
     }
 
-    /// Only this window's keyboard counts: on an iPad another window's keyboard says nothing about
-    /// this page.
+    /// Only this window's keyboard counts: an iPad can have another window's.
     private func keyboardMovedForAutoFill(to end: CGRect?, moving: Bool) {
         guard let window = view.window, window.isKeyWindow else { return }
         autoFillUI.keyboardMoving = moving
@@ -257,16 +235,14 @@ extension BrowserViewController {
             autoFillUI.keyboardUp = end.height > 0 && frame.intersects(view.bounds)
         }
         if moving {
-            // A measure taken now would be of a page still moving: it is dropped, and the bar waits
-            // for the keyboard to rest again.
+            // A measure taken now would be of a page still moving.
             if autoFillUI.shown != nil, let tab = autoFillUI.shownTab { arriveAutoFillBar(for: tab) }
         } else {
             keyboardSettledForAutoFill()
         }
     }
 
-    /// The keyboard came to rest: a bar waiting for it arrives now, and a bar on screen keeps the
-    /// field clear after the keyboard changed size (a number pad after a text field, a rotation).
+    /// A bar on screen keeps the field clear after the keyboard changed size (a number pad, a rotation).
     private func keyboardSettledForAutoFill() {
         guard let shown = autoFillUI.shown, let tab = autoFillUI.shownTab, tab.id == shown.tab, autoFillUI.keyboardUp else { return }
         autoFillUI.arrival?.cancel()
@@ -283,12 +259,10 @@ extension BrowserViewController {
         view.layoutIfNeeded()
         let page = session.pool.scrollView(for: tab)
         if autoFillUI.roomedPage !== page { autoFillUI.roomedPage?.autoFillBarRoom = 0 }
-        // Set before the measure, so the move can use the room. Never less while the bar shows: a
-        // page moved into the room stays where it is.
+        // Never less while the bar shows: a page moved into the room stays where it is.
         if let page { page.autoFillBarRoom = max(page.autoFillBarRoom, bar.bounds.height + Spacing.s * 2) }
         autoFillUI.roomedPage = page
-        // The bar's center and not its frame, which an arrival's or a leave's transform moves. In
-        // the page's own coordinates, a small gap left above the bar.
+        // The bar's center, not its frame, which an arrival's or a leave's transform moves.
         guard let page else { return }
         let barTop = bar.center.y - bar.bounds.height / 2
         let keyboardTop = view.keyboardLayoutGuide.layoutFrame.minY
@@ -296,14 +270,13 @@ extension BrowserViewController {
             bottom: page.convert(CGPoint(x: 0, y: barTop - Spacing.xs), from: view).y,
             keyboard: page.convert(CGPoint(x: 0, y: keyboardTop), from: view).y
         )
-        // nil: the focus moved on while the page was measured; its own offer measures again.
+        // nil: the focus moved on while the page was measured.
         guard let offer = autoFillUI.shown?.offer, autoFillUI.shown?.tab == tab.id,
               let target = await tab.autoFillRevealOffset(for: offer, band: band), !Task.isCancelled,
               autoFillUI.arrivalTurn == turn, autoFillUI.shown?.tab == tab.id, session.pool.scrollView(for: tab) === page
         else { return }
         let lift = max(0, target - page.contentOffset.y)
-        // A page too short to scroll that far (a checkout's last step) gets the rest as room
-        // under it too, while the bar shows.
+        // A page too short to scroll that far gets the rest as room under it.
         let end = page.contentSize.height + page.adjustedContentInset.bottom - page.bounds.height
         // Never more room than the page's visible height, however often it asks.
         if target > end + 0.5 { page.autoFillBarRoom = min(page.autoFillBarRoom + target - end, page.bounds.height) }
@@ -333,16 +306,13 @@ extension BrowserViewController {
         }
     }
 
-    /// The bar goes when its page is no longer what is on screen: another tab, the switcher, the
-    /// search field, a sheet, the private lock.
     func endAutoFillIfLeft() {
         guard let shown = autoFillUI.shown else { return }
         let stays = (currentTab?.id == shown.tab || isShownInOtherPane(shown.tab)) && canShowAutoFill
         if !stays { hideAutoFillBar() }
     }
 
-    /// The bar says one line in place of its suggestions, then goes: a fill that could not
-    /// happen is said where the user tapped (a toast would sit under the keyboard).
+    /// A fill that could not happen is said where the user tapped: a toast would sit under the keyboard.
     private func noteInAutoFillBar(_ message: String) {
         autoFillUI.bar.say(message)
         autoFillUI.note?.cancel()
@@ -370,8 +340,7 @@ extension BrowserViewController {
                 if outcome.filled == 0 { noteInAutoFillBar(AutoFillRules.nothingFilledMessage) } else { hideAutoFillBar() }
             }
         case .card(let id):
-            // The system's ask can take the keyboard, and the focus with it: the engine keeps
-            // the form for the answer.
+            // The system's ask can take the keyboard, and the focus with it.
             guard tab.holdAutoFill(offer) else { return hideAutoFillBar() }
             let interval = Signposts.signposter.beginInterval(Signposts.autoFillTap)
             autoFillUI.bar.isBusy = true
@@ -388,7 +357,6 @@ extension BrowserViewController {
                     Signposts.signposter.endInterval(Signposts.autoFillTap, interval, "card \(outcome.filled)")
                     if outcome.filled == 0 { noteInAutoFillBar(AutoFillRules.nothingFilledMessage) } else { hideAutoFillBar() }
                 } catch AutoFillStoreError.cancelled {
-                    // The user said no: the suggestion is still there.
                     Signposts.signposter.endInterval(Signposts.autoFillTap, interval, "cancelled")
                     self?.autoFillUI.bar.isBusy = false
                 } catch AutoFillStoreError.notFound {
@@ -412,17 +380,16 @@ extension BrowserViewController {
 
     // MARK: The offer to save
 
-    /// A form the user filled by hand was sent and its page moved on. One toast asks, once per
-    /// set of details per launch; never for a private tab (the engine never reports one), and
-    /// not at all once the user has let several offers pass in a row.
+    /// Asks once per set of details per launch, never for a private tab (the engine never reports one), and not
+    /// at all once the user has let several offers pass in a row.
     public func tab(_ tab: Tab, sent captures: [AutoFillCapture]) {
         guard FixedChoices.autoFillSavesInPrivate || !tab.isPrivate,
               tab === currentTab || isShownInOtherPane(tab.id) else { return }
         let store = autoFillStore
         let passed = TestIsolation.defaults.integer(forKey: Self.passedKey)
         let asked = autoFillUI.asked
-        // The offer is made while the sent page's tab is still on screen and soon, or not at all.
-        // What the form held is dropped with it.
+        // While the sent page's tab is still on screen and soon, or not at all. What the form held is dropped
+        // with the offer.
         let deadline = ContinuousClock.now + FixedChoices.autoFillSaveOfferWait
         let tabID = tab.id
         Task { [weak self] in
@@ -470,7 +437,6 @@ extension BrowserViewController {
             self?.autoFillUI.answeredSaveOffer = number
             self?.save(offers)
         }
-        // Let pass: enough in a row end the offers.
         Task { [weak self] in
             try? await Task.sleep(for: duration + .seconds(1))
             guard let self, autoFillUI.answeredSaveOffer != number else { return }
@@ -501,7 +467,6 @@ extension BrowserViewController {
             }
             guard let self else { return }
             Signposts.signposter.emitEvent(Signposts.autoFillSave, "\(saved ? "saved" : "failed", privacy: .public)")
-            // The save shows nowhere else on screen: the toast says where it went.
             showToastWhenFree(isFailure: !saved) { [weak self] in
                 self?.tabsUI.toast.show(
                     saved ? AutoFillRules.savedMessage : AutoFillRules.saveFailedMessage, haptic: saved ? .success : .failed,

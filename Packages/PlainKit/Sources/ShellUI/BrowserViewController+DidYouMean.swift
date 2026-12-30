@@ -5,34 +5,26 @@ import PerfSignposts
 import UIKit
 import WebEngine
 
-/// An address the person typed or pasted, kept until its load ends: only such a load is
-/// corrected when its site can't be found, never a link, a redirect or a page's own request.
+/// An address the person typed or pasted, kept until its load ends: only such a load is corrected, never a
+/// link, a redirect or a page's own request.
 struct TypedAddress: Equatable {
-    /// What the person typed (or the pasted address), which a search looks for.
     var text: String
     var url: URL
 }
 
-/// The "Did you mean" page a tab shows over the address it tried.
 struct DidYouMeanPage: Equatable {
     var typed: TypedAddress
-    /// The sites offered, best first.
+    /// Best first.
     var suggestions: [URL]
 }
 
-/// What the browser keeps for typed addresses whose site can't be found, per tab.
 final class AddressCorrectionState {
-    /// Typed or pasted loads still on their way.
     var typed: [UUID: TypedAddress] = [:]
-    /// The checks running (history read, lookups), off the main thread.
     var checks: [UUID: Task<Void, Never>] = [:]
-    /// The "Did you mean" pages shown.
     var pages: [UUID: DidYouMeanPage] = [:]
-    /// The tab whose page failed while the device was offline, and what was typed there: back
-    /// online, it loads again.
+    /// The tab whose page failed while the device was offline: back online, it loads again.
     var offline: (tab: UUID, typed: TypedAddress?)?
-    /// The failed load that could go again since the network came back, while the person was flying
-    /// the lost page: it waits for their tap.
+    /// The failed load that could go again, while the person was flying the lost page: it waits for their tap.
     var ready: BrowserViewController.LostPageID?
     /// Made on first use: most sessions never show it.
     private(set) var madeView: DidYouMeanView?
@@ -44,7 +36,6 @@ final class AddressCorrectionState {
         return made
     }
 
-    /// Forgets everything about `tab`'s last typed load: a new load started, or the tab left.
     func forget(_ tab: UUID) {
         typed[tab] = nil
         checks.removeValue(forKey: tab)?.cancel()
@@ -52,22 +43,17 @@ final class AddressCorrectionState {
     }
 }
 
-/// A typed or pasted address whose site can't be found is never a dead end: Plain goes to the
-/// site meant when it is sure, offers the likely ones on a "Did you mean" page, or searches for
-/// what was typed (docs/decisions.md, "An address that can't be found: correct, suggest or
-/// search").
+/// A typed or pasted address whose site can't be found (docs/decisions.md, "An address that can't be found:
+/// correct, suggest or search").
 extension BrowserViewController {
     // MARK: Typed loads
 
-    /// The address bar is about to load `url` in `tab`, typed or pasted as `typed`, or a link
-    /// (nil). Whatever the tab kept from an earlier typed load goes.
+    /// `typed` is nil for a link. Whatever the tab kept from an earlier typed load goes.
     func noteAddressLoad(_ url: URL, typed text: String?, in tab: Tab) {
         engineUI.corrections.forget(tab.id)
         if let text { engineUI.corrections.typed[tab.id] = TypedAddress(text: text, url: url) }
     }
 
-    /// Follows the tab on screen's loads: a failure may start a check, a new load drops the last
-    /// one's page and check, and a load that ended well is no longer a typed address to correct.
     func followTypedAddress(of tab: Tab, from old: TabSnapshot?, to new: TabSnapshot) {
         let corrections = engineUI.corrections
         if new.isFailed, old?.isFailed != true || old?.loadFailures != new.loadFailures {
@@ -81,13 +67,11 @@ extension BrowserViewController {
         }
     }
 
-    /// The tab's load failed: when it is the typed address and its site can't be found, the check
-    /// starts. Called once per failure, before the page state updates.
+    /// Called once per failure, before the page state updates.
     private func loadDidFail(in tab: Tab) {
         let corrections = engineUI.corrections
         corrections.checks.removeValue(forKey: tab.id)?.cancel()
-        // Only the typed address's own load: a redirect or a page's own navigation that replaced it
-        // is another address.
+        // A redirect or a page's own navigation that replaced the typed address is another address.
         guard let typed = corrections.typed.removeValue(forKey: tab.id), let error = tab.loadError,
               let tried = error.url, Self.sameAddress(tried, typed.url)
         else { return }
@@ -102,7 +86,7 @@ extension BrowserViewController {
         guard isPublic else { return }
         let signposter = Signposts.signposter
         let interval = signposter.beginInterval(Signposts.addressCorrection)
-        // History stays out of a private tab: only the ending rules and the well-known sites.
+        // History stays out of a private tab.
         let isPrivate = tab.isPrivate, profile = tab.profileID, data = self.data
         let failure = tab.loadFailures
         corrections.checks[tab.id] = Task { [weak self, weak tab] in
@@ -124,14 +108,12 @@ extension BrowserViewController {
         }
     }
 
-    /// Opens the corrected site, shows the page or searches.
     private func apply(_ outcome: HostCorrection.Outcome, typed: TypedAddress, failure: Int, in tab: Tab) {
         // Still the same failed load: no newer load started or failed meanwhile.
         guard let error = tab.loadError, !tab.isLoading, tab.loadFailures == failure, error.failure == .notFound,
               let tried = error.url, Self.sameAddress(tried, typed.url)
         else { return updatePageState() }
         // The network went while Plain checked: the lookups failed for that, not for the names.
-        // The offline page shows, and the typed address loads again once back online.
         guard session.pool.systemAccess.isOnline else {
             engineUI.corrections.offline = (tab.id, typed)
             return updatePageState()
@@ -162,8 +144,7 @@ extension BrowserViewController {
         }
     }
 
-    /// The toast that says what Plain did instead. Only for the tab on screen. `shorter` shows
-    /// where the message would take more than two lines, so it is never cut (`Toast.shorter`).
+    /// Only for the tab on screen. `shorter` shows where the message would take more than two lines.
     private func showCorrectionNote(_ message: String, shorter: String, in tab: Tab) {
         guard tab === currentTab else { return }
         showToastWhenFree { [weak self, weak tab] in
@@ -174,12 +155,10 @@ extension BrowserViewController {
 
     // MARK: The page
 
-    /// Shows the "Did you mean" page for `tab` when it has one for its failed load, or holds
-    /// the error page back while the check runs. Returns false when neither applies.
+    /// Also holds the error page back while the check runs. Returns false when neither applies.
     func showsAddressCorrection(for tab: Tab, error: LoadError) -> Bool {
         let corrections = engineUI.corrections
         if corrections.checks[tab.id] != nil {
-            // The check takes a moment: the page the load left stays, as during the load.
             hideDidYouMean()
             return true
         }
@@ -229,7 +208,6 @@ extension BrowserViewController {
         view.onReload = { [weak self] in
             guard let self, let tab = currentTab, let page = engineUI.corrections.pages[tab.id] else { return }
             Signposts.signposter.emitEvent(Signposts.didYouMeanAction, "retry")
-            // Still the typed address: if it still can't be found, the page comes back.
             noteAddressLoad(page.typed.url, typed: page.typed.text, in: tab)
             engineUI.retry.begin(tab.id, address: page.typed.url, failures: tab.loadFailures)
             tab.load(page.typed.url)
@@ -238,13 +216,12 @@ extension BrowserViewController {
 
     // MARK: Back online
 
-    /// The device is online again: the page that failed for want of the network loads again,
-    /// once, if it is still the one on screen and still failed.
+    /// The page that failed for want of the network loads again, once, if it is still on screen and failed.
     public func poolDidReconnect(_ pool: WebViewPool) {
         guard let tab = currentTab, engineUI.corrections.offline?.tab == tab.id, let error = tab.loadError,
               !tab.isLoading, [.offline, .notFound].contains(error.failure), !isShowingGallery
         else { return }
-        // Someone is flying the lost page: a quiet line says it, and the page opens on their tap.
+        // Someone is flying the lost page: it opens on their tap.
         if engineUI.madePageState?.isPlaying == true {
             engineUI.corrections.ready = .init(tab: tab.id, failures: tab.loadFailures)
             return updatePageState()
@@ -253,9 +230,7 @@ extension BrowserViewController {
         reloadFailedPage(tab, address: error.url ?? tab.url)
     }
 
-    /// Loads a failed page again (Reload, back online, cellular data back on). Every retry goes
-    /// this way: an address that was typed stays typed, so it is still corrected if its site can't
-    /// be found, and the offline note is used once.
+    /// Every retry goes this way: an address that was typed stays typed, so it is still corrected.
     func reloadFailedPage(_ tab: Tab, address: URL?) {
         let offline = engineUI.corrections.offline
         engineUI.corrections.offline = nil
@@ -266,13 +241,12 @@ extension BrowserViewController {
         if let address { tab.load(address) } else { tab.reload() }
     }
 
-    /// The page failed while the device is offline: notes it, so it loads again once back online.
+    /// So it loads again once back online.
     func noteOfflineFailure(of tab: Tab) {
         if engineUI.corrections.offline?.tab != tab.id { engineUI.corrections.offline = (tab.id, nil) }
     }
 
-    /// The same address, as WebKit reports a failed one: the host in any case, the path with or
-    /// without its last slash, the same query.
+    /// WebKit reports a failed address with the host in any case and the path with or without its last slash.
     static func sameAddress(_ a: URL, _ b: URL) -> Bool {
         guard sameHost(a, b) else { return false }
         func path(_ url: URL) -> String {
@@ -289,7 +263,7 @@ extension BrowserViewController {
 }
 
 extension HostCorrection.Outcome {
-    /// The outcome's name for the signpost, without the hosts.
+    /// For the signpost, without the hosts.
     var signpostName: String {
         switch self {
         case .go: "go"

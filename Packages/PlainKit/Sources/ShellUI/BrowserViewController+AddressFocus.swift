@@ -8,48 +8,36 @@ import WebEngine
 /// What the focused address bar offers before typing, and what its text means
 /// (docs/decisions.md, "Address focus and the page sheet").
 final class AddressFocusState {
-    /// Favorites and recent pages, read off the main thread ahead of the next focus, so the
-    /// field's first frame has them.
+    /// Favorites and recent pages, read ahead of the next focus, so the field's first frame has them.
     var content = FocusContent.empty
-    /// `content` has been read for the window's profile at least once. Until then an empty
-    /// content says nothing about what the profile keeps (the start screen's Import offer waits).
+    /// Until `content` has been read once, an empty one says nothing about what the profile keeps.
     var contentLoaded = false
     var loadTask: Task<Void, Never>?
     let copiedLink = CopiedLinkWatcher()
-    /// What the text means while the field opened on the page's address: untouched (Copy inside
-    /// it), a new query or an edit of this page. Every one loads in the same tab. Nil for a field
-    /// that opened without the page's address: a new tab, the start screen, a results page's query.
+    /// What the text means while the field opened on the page's address. Nil for a field that opened without it:
+    /// a new tab, the start screen, a results page's query.
     var intent: AddressFieldIntent?
-    /// The address the field opened with, which the intent compares against.
     var openedAddress: String?
-    /// The field's text is selected as it opens (the pill); the page sheet's Edit puts the caret
-    /// at the end instead.
+    /// The page sheet's Edit puts the caret at the end instead.
     var selectsAllOnOpen = true
-    /// The text as it opened, waiting to be selected until the sheet is at rest: a selection drawn
-    /// mid-motion shows its handles riding along. It already counts as selected: a keystroke
-    /// replaces all of it.
+    /// The text as it opened, waiting to be selected until the sheet is at rest: a selection drawn mid-motion
+    /// shows its handles riding along. A keystroke already replaces all of it.
     var pendingSelection: String?
-    /// Browse for Me was armed from the empty field's button: Return browses instead of searching.
     var browseArmed = false
-    /// The field's microphone: speech to text on the phone only.
     let dictation = FieldDictation()
     /// Dictation became available while the field moved: its microphone shows once it is at rest.
     var microphoneWaits = false
     /// Bumped by every visit noted in memory, so a read that started before it never replaces it.
     var visitGeneration = 0
-    /// The open tabs' folded words for "Switch to Tab" rows (`OpenTabSearch.Index`): a tab is
-    /// folded once and again only when its address or title changes.
+    /// A tab is folded once and again only when its address or title changes.
     var openTabs = OpenTabSearch.Index()
-    /// A fold of `openTabs` is under way, and another change came during it.
     var isFoldingOpenTabs = false
     var foldsOpenTabsAgain = false
-    /// The open tabs the rows showed for the typed text (nil before typing): a fold that lands
-    /// with other matches puts the rows right.
+    /// The open tabs the rows showed for the typed text (nil before typing).
     var shownTabMatches: [OpenTabSearch.Candidate]?
-    /// The field's inline completion, made once the pill is wired (`installInlineCompletion`).
     var completion: InlineCompletionController?
     #if DEBUG
-    /// Number of times `beginAddressEditing()` was invoked on this window (unit tests).
+    /// For unit tests.
     var debugBeginAddressEditingCount = 0
     #endif
 }
@@ -57,7 +45,7 @@ final class AddressFocusState {
 // MARK: - The focused field's content
 
 extension BrowserViewController {
-    /// The rows under the empty (or untouched) field, nearest first. Built from memory only.
+    /// The rows before typing, nearest first. From memory only.
     func focusItems() -> [SheetItem] {
         let signposter = Signposts.signposter
         let interval = signposter.beginInterval(Signposts.focusContent)
@@ -70,8 +58,7 @@ extension BrowserViewController {
             items.append(.copiedLink(offer.url))
         }
         if let ask = defaultAskItem { items.append(ask) }
-        // Unread Reading List pages were saved on purpose, so private tabs show them too, as they
-        // show favorites.
+        // Unread Reading List pages were saved on purpose, so private tabs show them too.
         var taken = Set([page].compactMap { $0 }.map(AddressBarSuggestions.addressKey))
         for saved in focusUI.content.unread.prefix(FixedChoices.focusReadingList) {
             guard taken.insert(AddressBarSuggestions.addressKey(saved.url)).inserted else { continue }
@@ -95,8 +82,6 @@ extension BrowserViewController {
             .prefix(FixedChoices.focusRecentPages)
         items += recent.map { SheetItem.recent(url: $0.url, title: $0.title) }
         items += closed
-        // Nothing kept yet: one sentence says what will show here, so the sheet is never an empty
-        // card.
         let keepsNothing = recent.isEmpty && closed.isEmpty && focusUI.content.favorites.isEmpty
             && focusUI.content.unread.isEmpty
         if keepsNothing, focusUI.copiedLink.offer(excluding: page) == nil {
@@ -105,16 +90,14 @@ extension BrowserViewController {
         return items
     }
 
-    /// Reads favorites and recent pages off the main thread for the next focus; an open field
-    /// takes them in as they land.
+    /// Off the main thread, for the next focus; an open field takes them in as they land.
     func refreshFocusContent() {
         focusUI.loadTask?.cancel()
         let generation = focusUI.visitGeneration
         focusUI.loadTask = Task { [weak self, data] in
             let signposter = Signposts.signposter
             let interval = signposter.beginInterval(Signposts.focusContentLoad)
-            // `focusContent` first writes the history still buffered, so the read includes every visit
-            // noted before it began.
+            // `focusContent` first writes the history still buffered.
             let content = await data.focusContent()
             signposter.endInterval(Signposts.focusContentLoad, interval)
             guard let self, !Task.isCancelled else { return }
@@ -132,24 +115,21 @@ extension BrowserViewController {
         }
     }
 
-    /// Updates the rows the field shows before typing, if it shows them now. Never a typed
-    /// query's suggestions: that would replay its completion.
+    /// Never a typed query's suggestions: that would replay its completion.
     func refreshFocusRowsIfShown() {
         guard isEditingAddress else { return }
         let text = pill.textField.text ?? ""
         let untouched = text.isEmpty || text == pageAddress?.absoluteString
         guard untouched || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            // A page that redirected behind an untouched field leaves `text != pageAddress` while
-            // favorites still show: apply a favorites header change without searching for the old
-            // address.
+            // A page that redirected behind an untouched field leaves `text != pageAddress` while favorites still
+            // show: no search for the old address.
             if sheet.showsFavorites { sheet.applyHeaderNow() }
             return
         }
         queryChanged()
     }
 
-    /// A page was recorded in history (regular tabs only): it leads the recent pages at once,
-    /// before the history writer saves it. A title arriving later names it.
+    /// The page leads the recent pages at once, before the history writer saves it. Regular tabs only.
     func noteVisit(url: URL, title: String?) {
         guard LiveAddressBarData.isRecordable(url) else { return }
         let key = AddressBarSuggestions.addressKey(url)
@@ -193,8 +173,6 @@ extension BrowserViewController {
                 return true
             }
             focusUI.copiedLink.markUsed()
-            // As a typed address: corrected if its site can't be found, and without its click
-            // identifiers.
             let clean = LinkTracking.cleanedNoting(url, for: .navigation, at: "open")
             dismissPostViewer()
             load(clean, kind: .typed, typed: clean.absoluteString)
@@ -213,8 +191,7 @@ extension BrowserViewController {
         return true
     }
 
-    /// Copies the page's address, or `address`: the one the field shows, even if the page moved on
-    /// behind the sheet.
+    /// `address`: the one the field shows, even if the page moved on behind the sheet.
     func copyPageAddress(_ address: URL? = nil) {
         guard let address = address ?? pageAddress else { return Haptic.nothingThere.play() }
         Signposts.signposter.emitEvent(Signposts.copyLink)
@@ -227,8 +204,6 @@ extension BrowserViewController {
 
     // MARK: The page's address in the field
 
-    /// The field's intent changed: Copy and the hint follow it. What is submitted loads in this
-    /// tab whatever the intent.
     func setFieldIntent(_ next: AddressFieldIntent) {
         guard next != focusUI.intent else { return }
         let decided = focusUI.intent == .pageAddress
@@ -240,12 +215,10 @@ extension BrowserViewController {
         updateFieldAccessory()
     }
 
-    /// The field's Copy: the address it shows.
     func copyFieldAddress() {
         copyPageAddress(focusUI.openedAddress.flatMap(URL.init(string:)))
     }
 
-    /// The page sheet's Edit: the page's address in the field with the caret at its end.
     func beginEditingPageAddress() {
         guard let url = pageAddress, !isEditingAddress else { return }
         bringPageForwardForItsBar()
@@ -263,10 +236,8 @@ extension BrowserViewController {
 
 // MARK: - Copied link
 
-/// Watches the pasteboard for a web address to offer as "Open Copied Link", without reading it:
-/// `detectPatterns` says whether there is one and shows no paste alert. The address is known
-/// only when Plain copied it; another app's link is read on the tap (the system Paste button,
-/// or the alert).
+/// Offers a copied web address without reading the pasteboard: `detectPatterns` says whether there is one
+/// and shows no paste alert. Another app's link is read only on the tap.
 @MainActor
 final class CopiedLinkWatcher {
     struct Offer: Equatable {
@@ -282,7 +253,6 @@ final class CopiedLinkWatcher {
     private var usedCount = Int.min
     private var plainCopy: Offer?
 
-    /// The offer for the focused field, unless it was used, is stale, or is the page on screen.
     func offer(excluding page: URL?) -> Offer? {
         if Self.fixtureForeignLink { return Offer(changeCount: -1, url: nil) }
         guard let offer = offerNow, offer.changeCount != usedCount,
@@ -294,8 +264,7 @@ final class CopiedLinkWatcher {
         return offer
     }
 
-    /// Checks the pasteboard if it changed since the last check. Cheap: a change count, then the
-    /// pattern check off the main thread.
+    /// Cheap: a change count, then the pattern check off the main thread.
     func refresh() {
         let board = UIPasteboard.plain
         let count = board.changeCount
@@ -323,21 +292,18 @@ final class CopiedLinkWatcher {
         }
     }
 
-    /// Plain just copied `url`: it knows the address, so the row can show it.
     func noteCopied(_ url: URL) {
         plainCopy = Offer(changeCount: UIPasteboard.plain.changeCount, url: url)
         refresh()
     }
 
-    /// The offer was opened: it is not offered again until something new is copied.
+    /// Not offered again until something new is copied.
     func markUsed() {
         usedCount = offerNow?.changeCount ?? checkedCount
     }
 
-    /// `-PlainFixtureForeignLink` (Debug builds in the simulator, captures): another app's link is
-    /// always on offer, which isolated runs never show (their pasteboard is private). The Paste
-    /// button is inert, and a paste is refused (`SuggestionRow.paste(itemProviders:)`): the general
-    /// pasteboard stays out of reach.
+    /// `-PlainFixtureForeignLink` (Debug builds in the simulator): another app's link is always on offer. The
+    /// Paste button is inert: the general pasteboard stays out of reach.
     static let fixtureForeignLink: Bool = {
         #if DEBUG && targetEnvironment(simulator)
         ProcessInfo.processInfo.arguments.contains("-PlainFixtureForeignLink")

@@ -11,8 +11,8 @@ import PerfSignposts
 public protocol CommentNamesSource: AnyObject {
     /// The signed-in account's id, kept through a ban (a banned account can still remove its name).
     var sessionAccountID: String? { get }
-    /// The list can be read: the account is signed in and this phone is ready, or it is banned
-    /// (it can still remove its name). Observable: the Passport's row waits for it.
+    /// The list can be read: the account is signed in and this phone is ready, or it is banned (it can
+    /// still remove its name). Observable.
     var canListNames: Bool { get }
     func namesInComments(cursor: String?, as account: String?) async throws(CommentsError) -> CommentNamesPage
     func removeMyName(fromComment id: UUID, as account: String?) async throws(CommentsError)
@@ -20,16 +20,14 @@ public protocol CommentNamesSource: AnyObject {
 
 extension MessagesService: CommentNamesSource {
     public var canListNames: Bool {
-        // The ban is recorded before its rule is read; a failed rule lookup must not hide the
-        // list from a banned account (Codex round 46, item 4).
+        // The ban is recorded before its rule is read; a failed rule lookup must not hide the list from a
+        // banned account.
         account.isReady || (account == .banned && sessionAccountID != nil)
     }
 }
 
-/// Passport > Your Name in Comments (docs/research/comment-mentions-design.md §1.4a): every
-/// comment that shows this account's name, newest first, each with Remove My Name. It owns the
-/// rows, the paging and the removals. Every read and removal is bound to the account that
-/// opened the list.
+/// Passport > Your Name in Comments: every comment that shows this account's name, newest first, each
+/// with Remove My Name. Every read and removal is bound to the account that opened the list.
 @MainActor
 @Observable
 public final class PassportNamesModel {
@@ -53,15 +51,15 @@ public final class PassportNamesModel {
     /// A removal the server refused: the row is back, and the alert says so.
     public var removalFailed = false
 
-    /// The Passport row's value: "None", the count, or blank while it loads or while any removal
-    /// is outstanding (Codex round 51, item 7).
+    /// The Passport row's value: "None", the count, or blank while it loads or while any removal is
+    /// outstanding.
     public var value: String? {
         guard phase == .loaded, !countStale, removing.isEmpty, let count else { return nil }
         return count == 0 ? String(localized: "None") : count.formatted()
     }
 
-    /// The row shows while the list can be read (signed in and this phone ready, or banned)
-    /// and the server has it (its first read did not say there is none).
+    /// The row shows while the list can be read and the server has it (its first read did not say there
+    /// is none).
     public var isAvailable: Bool { phase != .unavailable && source.canListNames }
 
     /// More rows wait past the last one loaded: the list is not at its end.
@@ -74,45 +72,40 @@ public final class PassportNamesModel {
     @ObservationIgnored private var cursor: String?
     /// The account the list was read for; nil until the first read.
     @ObservationIgnored private var account: String?
-    /// Which read is the current one: a reopen, a Try Again or an account change makes an
-    /// earlier answer stale. Reads only: a removal outlives a reread (Codex round 34, item 2).
+    /// Which read is the current one: a reopen, a Try Again or an account change makes an earlier answer
+    /// stale. Reads only: a removal outlives a reread.
     @ObservationIgnored private var generation = 0
     /// Which account's list this is: an account change makes every read and removal still out
     /// belong to no one.
     @ObservationIgnored private var epoch = 0
-    /// Monotonically increasing counter bumped whenever `load()` or `loadMore()` starts a read.
+    /// Bumped whenever `load()` or `loadMore()` starts a read.
     @ObservationIgnored private var readStarted = 0
     /// Removals still out, and removals the server took (keyed by `readStarted` when the removal
-    /// settled), for this account: a read started at or before the removal settled never shows
-    /// that row again, while a fresh read started afterwards can show a new comment reusing the id
-    /// (independent round 31, item 2; Codex round 44, item 2). Tracked by Observation so `value`
-    /// hides the count as soon as a removal starts and restores it when all settle (Codex round
-    /// 51, item 7).
+    /// settled): a read started at or before then never shows that row again, while one started
+    /// afterwards can show a new comment reusing the id. Observed, so `value` hides the count while a
+    /// removal is out.
     private var removing: [UUID: CommentNameRow] = [:]
     @ObservationIgnored private var removed: [UUID: Int] = [:]
-    /// A first page is being read: paging waits for its cursor (Codex round 35, item 1).
+    /// A first page is being read: paging waits for its cursor.
     @ObservationIgnored private var readsFirstPage = false
     /// Paging was asked while a first page was out.
     @ObservationIgnored private var pagingWanted = false
-    /// A reread came back while a removal was out: its count may hold that removal or not, so
-    /// the list is read again once every removal has settled (Codex round 35, item 3).
+    /// A reread came back while a removal was out: its count may hold that removal or not, so the list is
+    /// read again once every removal has settled.
     @ObservationIgnored private var countUnsure = false
-    /// How many removals have settled for this list: a read that saw one settle meanwhile is
-    /// not sure of its count either (Codex round 36, item 2).
+    /// How many removals have settled for this list: a read that saw one settle meanwhile is not sure of
+    /// its count either.
     @ObservationIgnored private var settled = 0
-    /// The oldest row the loaded pages reached, removed or not: the cursor stands past it, so a
-    /// refused row up to it goes back here, never left to a page that will not bring it (Codex
-    /// round 36, item 1).
+    /// The oldest row the loaded pages reached, removed or not: the cursor stands past it, so a refused
+    /// row up to it goes back here, as no later page will bring it.
     @ObservationIgnored private var reached: CommentNameRow?
-    /// The oldest row the loaded pages reached (tests: the loaded range).
+    /// For tests: the loaded range.
     var loadedThrough: CommentNameRow? { reached }
-    /// Each row's place in the server's own order, as the pages gave it (removed rows keep
-    /// theirs): a refused row goes back by it, never by times the app only has to the
-    /// millisecond (Codex round 37, item 1: the server orders by the microsecond). A row with a
-    /// place is within the loaded range by definition.
+    /// Each row's place in the server's own order, as the pages gave it (removed rows keep theirs): a
+    /// refused row goes back by it, never by times, which the server orders by the microsecond and the
+    /// app has only to the millisecond. A row with a place is within the loaded range by definition.
     @ObservationIgnored private var places: [UUID: Int] = [:]
-    /// The count waits for a read that could not be made: the row shows no value until one
-    /// succeeds (Codex round 37, item 2).
+    /// The count waits for a read that could not be made: the row shows no value until one succeeds.
     private var countStale = false
     /// Following the account and the phone's readiness (`startFollowing`).
     @ObservationIgnored private var follows = false
@@ -123,9 +116,8 @@ public final class PassportNamesModel {
         self.source = source
     }
 
-    /// The app's one list per Messages service: every Passport opening shows the same one, so
-    /// one model follows the account for the app's life and nothing piles up per opening (Codex
-    /// round 34, item 4).
+    /// The app's one list per Messages service: every Passport opening shows the same one, so nothing
+    /// piles up per opening.
     private static var shared: [ObjectIdentifier: PassportNamesModel] = [:]
 
     public static func shared(for source: any CommentNamesSource) -> PassportNamesModel {
@@ -137,11 +129,9 @@ public final class PassportNamesModel {
         return model
     }
 
-    /// Follows the signed-in account and the phone's readiness (independent round 30, item 1;
-    /// Codex round 33, item 4): an account change forgets the last account's rows at once and
-    /// drops every read and removal still out; once the list can be read, it is. The
-    /// observation holds the model weakly and is registered again after each change, so no task
-    /// waits and nothing outlives the model past the next change.
+    /// Follows the signed-in account and the phone's readiness: an account change forgets the last
+    /// account's rows at once and drops every read and removal still out; once the list can be read, it
+    /// is. The observation holds the model weakly and is registered again after each change.
     public func startFollowing() {
         guard !follows else { return }
         follows = true
@@ -203,8 +193,7 @@ public final class PassportNamesModel {
         phase = .loading
     }
 
-    /// Rows a removal is taking, or took after `read` started, never come back from that read
-    /// (Codex round 44, item 2).
+    /// Rows a removal is taking, or took after `read` started, never come back from that read.
     private func shown(_ list: [CommentNameRow], read: Int) -> [CommentNameRow] {
         list.filter { row in
             guard removing[row.commentID] == nil else { return false }
@@ -213,12 +202,11 @@ public final class PassportNamesModel {
         }
     }
 
-    /// The first page, for the account signed in now. A page request still out belongs to the
-    /// read it was made for: paging starts over with this one (Codex round 34, item 1).
+    /// The first page, for the account signed in now. A page request still out belongs to the read it was
+    /// made for: paging starts over with this one.
     public func load() async {
-        // Another account than the list's: everything of the last one goes first, before
-        // anything waits (Codex round 35, item 2: a refresh that ran before the observer kept
-        // the old rows on a failed read).
+        // Another account than the list's: everything of the last one goes first, before anything waits, so a
+        // failed read never keeps the old rows.
         if !isOwn(source.sessionAccountID), account != nil || phase != .loading { forget() }
         generation += 1
         let mine = generation
@@ -226,9 +214,8 @@ public final class PassportNamesModel {
         let read = readStarted
         let account = source.sessionAccountID
         self.account = account
-        // A next page still out, or one that failed, is dropped with the old read, but not its
-        // demand: the new first page pages on by itself, as its last row may be the one already
-        // on screen (Codex round 43, item 1; Codex round 44, item 3).
+        // A next page still out, or one that failed, is dropped with the old read, but not its demand: the
+        // last row may already be on screen, and would not ask again.
         if isPaging || pagingFailed { pagingWanted = true }
         isPaging = false
         pagingFailed = false
@@ -251,14 +238,13 @@ public final class PassportNamesModel {
             places = [:]
             for (index, row) in page.rows.enumerated() { places[row.commentID] = index }
             countStale = false
-            // A removal still out may or may not be in the server's count: taken as not yet,
-            // and read again once it settles; one that settled while this read was out, now.
+            // A removal still out may or may not be in the server's count: taken as not yet, and read again once
+            // it settles; one that settled while this read was out, now.
             count = max(0, (page.count ?? page.rows.count) - removing.count)
             phase = .loaded
             if !removing.isEmpty {
-                // Hide the count while any removal is still out: the server's count may already
-                // omit it, so subtracting `removing.count` could show "None" beside a row until
-                // the reread once removals settle (Codex round 45, item 4).
+                // The count is hidden while any removal is out: the server's may already omit it, and subtracting it
+                // again could show "None" beside a row.
                 countUnsure = true
                 countStale = true
             } else if settled != settledBefore {
@@ -270,10 +256,8 @@ public final class PassportNamesModel {
             phase = .unavailable
         } catch {
             guard mine == generation else { return }
-            // Failed or offline: "Couldn't load." with Try Again (design §1.4a), over a list
-            // kept from before too, so an old list (an old "None" above all) never stands as
-            // all there is (independent round 40, item 3). Paging asked meanwhile waits for
-            // the read that succeeds.
+            // Failed or offline: "Couldn't load." with Try Again, over a kept list too, so an old one never
+            // stands as all there is. Paging asked meanwhile waits for the read that succeeds.
             phase = .failed
             pagingWanted = false
         }
@@ -281,8 +265,8 @@ public final class PassportNamesModel {
 
     /// The next page, as the last rows come on screen; once at a time.
     public func loadMore() async {
-        // Asked while a first page is out: kept, and asked again on its cursor once it lands
-        // (Codex round 38, item 1: the last row was already on screen and never appeared again).
+        // Asked while a first page is out: kept, and asked again on its cursor once it lands, as the last row
+        // is already on screen and will not appear again.
         if readsFirstPage { pagingWanted = true; return }
         guard phase == .loaded, let cursor, !isPaging else { return }
         let mine = generation
@@ -309,10 +293,9 @@ public final class PassportNamesModel {
         }
     }
 
-    /// Remove My Name: the row leaves at once; a refusal brings it back and says so. A comment
-    /// deleted or hidden since the list loaded answers as a removal (the server's answer is the
-    /// same for every comment), so its row simply goes. A reread while it is out neither brings
-    /// the row back nor drops its outcome; an account change does drop it.
+    /// Remove My Name: the row leaves at once; a refusal brings it back and says so. A comment deleted or
+    /// hidden since the list loaded answers as a removal, so its row simply goes. A reread while it is
+    /// out neither brings the row back nor drops its outcome; an account change does drop it.
     public func remove(_ row: CommentNameRow) async {
         guard let index = rows.firstIndex(of: row) else { return }
         rows.remove(at: index)
@@ -330,11 +313,9 @@ public final class PassportNamesModel {
         settled += 1
         switch outcome {
         case .success:
-            // Done, or gone meanwhile (the server answers a removal the same for every comment):
-            // nothing shows the name, which is what was asked. A "not found" is no such answer:
-            // a server without the route removed nothing (independent round 38, item 2). Scoped
-            // to reads already started when this removal settled, so a later fresh read can show
-            // a new comment that reused this id (Codex round 44, item 2).
+            // Done, or gone meanwhile (the server answers a removal the same for every comment): nothing shows
+            // the name. A "not found" is no such answer: a server without the route removed nothing. Scoped to
+            // reads already started, so a later one can show a new comment that reused this id.
             removed[row.commentID] = readStarted
             if let at = rows.firstIndex(of: row) { rows.remove(at: at) }
         case .failure:
@@ -344,9 +325,8 @@ public final class PassportNamesModel {
             removalFailed = true
             Haptic.failed.play()
         }
-        // The count a reread gave while removals were out is read again once all have settled.
-        // Mark `countStale` before clearing the last entry in `removing` so `value` stays nil
-        // without flashing a stale count (Codex round 51, item 7).
+        // The count is read again once all removals have settled. `countStale` is set before the last entry
+        // leaves `removing`, so `value` stays nil without flashing a stale count.
         let needsRefresh = removing.count == 1 && removing[row.commentID] != nil && countUnsure
         if needsRefresh {
             countUnsure = false
@@ -358,9 +338,8 @@ public final class PassportNamesModel {
         }
     }
 
-    /// A refused removal's row, back in its place by the server's order as the pages gave it:
-    /// other removals out at the same time may have moved every index since (Codex code round
-    /// 33, item 3).
+    /// A refused removal's row, back in its place by the server's order: other removals out at the same
+    /// time may have moved every index since.
     private func putBack(_ row: CommentNameRow) {
         guard !rows.contains(row), let place = places[row.commentID] else { return }
         let index = rows.firstIndex { (places[$0.commentID] ?? .max) > place } ?? rows.count
@@ -374,9 +353,9 @@ public final class PassportNamesModel {
 }
 
 #if DEBUG
-/// Your Name in Comments on a scripted account (`-PlainPassport names`): three comments, the
-/// first the scripted Site Comments thread's own (`-PlainTestComments shared` on `nytimes.com`),
-/// so a tap opens the sheet at it. Remove My Name always works.
+/// Your Name in Comments on a scripted account (`-PlainPassport names`): three comments, the first
+/// the scripted Site Comments thread's own (`-PlainTestComments shared` on `nytimes.com`), so a tap
+/// opens the sheet at it. Remove My Name always works.
 final class CommentNamesFixtureSource: CommentNamesSource {
     let sessionAccountID: String? = "00000000-0000-7000-8000-00000000000a"
     let canListNames = true

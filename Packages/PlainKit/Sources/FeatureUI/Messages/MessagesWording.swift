@@ -1,7 +1,7 @@
 import Foundation
 import os
 
-/// Every string of the Messages interface (`messages-placement.md` §9, "String inventory").
+/// Every string of the Messages interface.
 nonisolated enum MessagesWording {
     static let title = String(localized: "Messages")
     static let done = String(localized: "Done")
@@ -10,15 +10,15 @@ nonisolated enum MessagesWording {
     static let newGroup = String(localized: "New Group")
     /// New Group's line until two people are picked.
     static let pickTwo = String(localized: "Pick 2 or more people.")
-    /// New Group's line once there are enough: the same place, so the list never moves.
+    /// The same place as `pickTwo`, once there are enough, so the list never moves.
     static func picked(_ count: Int) -> String { String(localized: "\(count) people") }
     /// New Message's rows, spoken: a tap opens the conversation.
     static let opensConversation = String(localized: "Opens your conversation.")
     static let search = String(localized: "Search")
     static let emptyList = String(localized: "Messages from friends show up here.")
 
-    // Setting up a phone (review N4), in the words a first-time person follows: what is
-    // happening, and what to do. The Passport's setup rows and the intro say the same.
+    // Setting up a phone, in words a first-time person follows. The Passport's setup rows and the intro
+    // say the same.
     static func setupTitle(_ setup: ChatSetup) -> String {
         switch setup {
         case .publishing: String(localized: "Setting up Messages")
@@ -28,8 +28,7 @@ nonisolated enum MessagesWording {
         }
     }
 
-    /// The card's one line (key-recovery-design §0.1, the tightened words): none while setup
-    /// works, the one fact that decides what to do otherwise.
+    /// The card's one line: none while setup works, the one fact that decides what to do otherwise.
     static func setupDetail(_ setup: ChatSetup) -> String? {
         switch setup {
         case .publishing, .waitingForKey: nil
@@ -41,8 +40,8 @@ nonisolated enum MessagesWording {
 
     /// The list's way to the Passport's setup rows with too many devices (Try Again).
     static let setupOptions = String(localized: "Open Passport")
-    // Start Fresh (docs/research/new-device-keys.md §3.3): the one action of a phone without the
-    // account key, the same words wherever it is offered, and one honest line before it runs.
+    // Start Fresh: the one action of a phone without the account key, the same words wherever it is
+    // offered, and one honest line before it runs.
     static let startFresh = String(localized: "Start Fresh")
     static func startFreshTitle(isPad: Bool) -> String {
         isPad ? String(localized: "Start fresh on this iPad?") : String(localized: "Start fresh on this iPhone?")
@@ -78,14 +77,13 @@ nonisolated enum MessagesWording {
     static func typingSpoken(_ people: [ChatPerson]) -> String? {
         typing(people, isGroup: true)
     }
-    /// A group's faces under a message (group-seen): the menu's title, and what VoiceOver hears,
-    /// every name (the faces show four).
+    /// A group's faces under a message: the menu's title, and what VoiceOver hears, every name (the faces
+    /// show four).
     static let seenByTitle = String(localized: "Seen by")
     static func seenBy(_ people: [ChatPerson]) -> String? {
         guard !people.isEmpty else { return nil }
         return String(localized: "Seen by \(people.map(\.name).formatted(.list(type: .and)))")
     }
-    /// The faces' count past the pile: "+3".
     /// VoiceOver's "Seen by" action: each name with its handle, one person after another.
     static func seenByList(_ people: [ChatPerson]) -> String {
         people.map { [$0.name, $0.handleLine].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ") }.joined(separator: "; ")
@@ -93,24 +91,23 @@ nonisolated enum MessagesWording {
 
     static func seenMore(_ count: Int) -> String { "+\(count)" }
     static let waitingToSend = String(localized: "Waiting to send")
-    /// Under a message held until the other person accepts the request. It goes by itself then:
-    /// nothing failed and nothing is asked (owner 2026-12-07). Without a name: a held message
-    /// whose conversation has none to show.
+    /// Under a message held until the other person accepts the request: it goes by itself then. Without a
+    /// name: a held message whose conversation has none to show.
     static func sendsWhenAccepted(by name: String?) -> String {
         name.map { String(localized: "Sends when \($0) accepts") } ?? String(localized: "Sends when they accept")
     }
-    /// Under the person's name in a conversation's header while they have not accepted the
-    /// user's request: once, in place of nothing, gone at the accept.
+    /// Under the person's name in a conversation's header while they have not accepted the user's
+    /// request.
     static let hasNotAccepted = String(localized: "Hasn't accepted yet")
     static let notSent = String(localized: "Not sent")
-    /// Retry tapped: the message is going again (owner 2026-12-07: Retry "feels stuck").
+    /// Retry tapped: the message is going again.
     static let sendingAgain = String(localized: "Sending…")
     /// Retry tapped and the message failed again.
     static let couldNotSend = String(localized: "Couldn't send")
     static let retry = String(localized: "Retry")
 
-    /// Own messages that have not reached someone whose identity change waits for Accept. They go
-    /// by themselves after Accept, so the line names who, and asks nothing.
+    /// Own messages that have not reached someone whose identity change waits for Accept. They go by
+    /// themselves after it, so the line names who, and asks nothing.
     static func notDelivered(to names: [String]) -> String {
         switch names.count {
         case 0: return notSent
@@ -119,7 +116,7 @@ nonisolated enum MessagesWording {
         default: return String(localized: "Not delivered to \(names[0]) and \(names.count - 1) others")
         }
     }
-    /// After "Not delivered to …": goes to the key change row whose Accept lets it through (review N6).
+    /// After "Not delivered to …": goes to the key change row whose Accept lets it through.
     static let review = String(localized: "Review")
     /// Review found no waiting key change: it was accepted meanwhile, on this device or another.
     static let keyChangeSettled = String(localized: "Already accepted. It's on its way.")
@@ -139,16 +136,15 @@ nonisolated enum MessagesWording {
     static let yesterday = String(localized: "Yesterday")
     static let jumpToLatest = String(localized: "Latest message")
     static let reply = String(localized: "Reply")
-    /// VoiceOver's actions on a message (review M31): the reaction by its emoji, which VoiceOver
-    /// reads by name, and a link by its site.
+    /// VoiceOver's actions on a message: the reaction by its emoji, which VoiceOver reads by name, and a
+    /// link by its site.
     static func react(_ emoji: String) -> String { String(localized: "React \(emoji)") }
     static func removeReaction(_ emoji: String) -> String { String(localized: "Remove \(emoji)") }
-    /// The quick reactions' last button: the emoji keyboard, to react with any emoji
-    /// (any-emoji-reactions). VoiceOver reads it; the button shows a face.
+    /// The quick reactions' last button: the emoji keyboard. VoiceOver reads it; the button shows a face.
     static let moreEmoji = String(localized: "More Emoji", comment: "The button after the quick reactions that opens the emoji keyboard. es: Más emojis")
     /// VoiceOver's action that opens who reacted.
     static let reactionsTitle = String(localized: "Reactions")
-    /// The reactions' card's first filter: every reaction (reaction-details).
+    /// The reactions' card's first filter: every reaction.
     static let reactionsAll = String(localized: "All", comment: "The reactions' card: the filter that shows every reaction")
     /// The reactions' card, for people this phone cannot name: "Someone", "3 people".
     static func reactionsUnnamed(_ count: Int) -> String {
@@ -159,11 +155,10 @@ nonisolated enum MessagesWording {
     static let copyLink = String(localized: "Copy Link")
     static let edit = String(localized: "Edit")
     static let editing = String(localized: "Editing")
-    /// iMessage's word for it: a message can be taken back for 2 minutes.
+    /// A message can be taken back for 2 minutes.
     static let unsend = String(localized: "Undo Send")
     static let delete = String(localized: "Delete")
-    /// A message that left: gone from this account's phones only; Undo Send is the one that
-    /// takes it back from everyone (owner, 2026-12-11).
+    /// A message that left: gone from this account's phones only; Undo Send takes it back from everyone.
     static let deleteForMe = String(localized: "Delete for Me")
     static let cancel = String(localized: "Cancel")
     static let open = String(localized: "Open")
@@ -237,13 +232,13 @@ nonisolated enum MessagesWording {
     /// VoiceOver: the list row's mark for an unread mention of the user.
     static let mentionedYou = String(localized: "Mentions you")
     static let addMessage = String(localized: "Add a message")
-    /// Send in Plain's note was longer than fits with the link: the link stays whole (review M7).
+    /// Send in Plain's note was longer than fits with the link: the link stays whole.
     static let noteCut = String(localized: "Your note was shortened to fit.")
     static let sendTo = String(localized: "Send To")
     static let webPost = String(localized: "Link")
     static let readOnly = String(localized: "You can't send messages here.")
 
-    // Photos, videos and files (media-ui lane, 2026-12-07).
+    // Photos, videos and files.
     static let attach = String(localized: "Add Photos or Files")
     static let photos = String(localized: "Photos")
     static let camera = String(localized: "Camera")
@@ -308,7 +303,7 @@ nonisolated enum MessagesWording {
         return bytes > 0 ? "\(kind) · \(size(bytes))" : kind
     }
 
-    // A chat's gallery in Info (chat-gallery lane, docs/research/chat-gallery-design.md §10).
+    // A chat's gallery in Info.
     static let more = String(localized: "More")
     static let galleryMedia = String(localized: "Media")
     static let galleryLinks = String(localized: "Links")
@@ -347,8 +342,8 @@ nonisolated enum MessagesWording {
     }
     static let readOnlyLeft = String(localized: "You left this group.")
     static let readOnlyRemoved = String(localized: "You were removed from this group.")
-    /// With its next step (review §4): nothing brings this group back (protocol §10 rule 9), a
-    /// new group with the same people does.
+    /// With its next step: nothing brings this group back (protocol §10 rule 9), a new group with the
+    /// same people does.
     static let readOnlyUnverifiable = String(localized: "Can't verify this group. Start a new one.")
     static let groupFull = String(localized: "A group holds up to 32 people.")
 
@@ -361,8 +356,7 @@ nonisolated enum MessagesWording {
         }
     }
 
-    // A friend's key change (docs/research/messages-key-change.md): calm, one plain reason,
-    // and what Accept does.
+    // A friend's key change: calm, one plain reason, and what Accept does.
     static let acceptKey = String(localized: "Accept")
     static let checkCode = String(localized: "Check Code")
     static let checkCodeHint = String(localized: "Scan their code to make sure it's them.")
@@ -377,8 +371,8 @@ nonisolated enum MessagesWording {
             : String(localized: "Usually a new phone or a reinstall. Accept, and waiting messages go through.")
     }
 
-    /// The quiet notice: an unverified friend's new key, taken by itself ("hold only verified
-    /// friends"). Nothing waits, so it says only what happened and how to be sure.
+    /// The quiet notice: an unverified friend's new key, taken by itself. Nothing waits, so it says only
+    /// what happened and how to be sure.
     static func keyChangedQuiet(_ name: String, devicesOnly: Bool) -> String {
         devicesOnly ? String(localized: "\(name)'s devices changed.") : String(localized: "\(name)'s key changed.")
     }
@@ -456,12 +450,11 @@ nonisolated enum MessagesWording {
     }
 }
 
-/// Dates as the list and the conversation say them. The formatters are made once: creating one
-/// costs about a millisecond.
+/// Dates as the list and the conversation say them. The formatters are made once: creating one costs
+/// about a millisecond.
 nonisolated enum MessagesDates {
-    /// Time formatting has minute granularity (at most 1,440 strings for one locale and time zone).
-    /// Caching by local minute-of-day turns thousands of formatter calls during chat measurement
-    /// into lock-guarded array lookups, while resetting whenever locale, 12h/24h, or time zone
+    /// Times cached by local minute of day (at most 1,440 strings for one locale and time zone), so a
+    /// chat's measure costs lookups, not formatter calls. Resets when the locale, 12h/24h or the time zone
     /// changes.
     nonisolated struct TimeCache: @unchecked Sendable {
         var formatter: DateFormatter
@@ -485,7 +478,7 @@ nonisolated enum MessagesDates {
             byMinute = Array(repeating: nil, count: 1440)
         }
 
-        /// Explicit time zone and locale instance for deterministic DST and 12h/24h tests.
+        /// A fixed time zone and locale, for tests.
         init(timeZone: TimeZone, locale: Locale) {
             timeZoneID = timeZone.identifier
             localeID = locale.identifier
@@ -596,8 +589,7 @@ nonisolated enum MessagesDates {
         return formatter
     }()
 
-    /// Thread-safe, minute-bucketed short time formatting (at most 1,440 formatted strings per
-    /// locale/time zone).
+    /// Thread-safe, from the minute cache.
     static func time(_ date: Date) -> String {
         timeCache.withLock { $0.format(date) }
     }

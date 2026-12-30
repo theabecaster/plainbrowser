@@ -6,11 +6,9 @@ import PerfSignposts
 import SwiftUI
 import UIKit
 
-// Messages' low-frequency screens, in SwiftUI on Plain's paper sheets (AGENTS.md: SwiftUI for
-// low-frequency screens): a conversation's info and the people picker. Send in Plain is in
-// SendPageView.swift.
+// Messages' low-frequency screens, in SwiftUI on Plain's paper sheets: a conversation's info and the
+// people picker. Send in Plain is in SendPageView.swift.
 
-/// An avatar in a SwiftUI row.
 struct ChatAvatar: UIViewRepresentable {
     var person: ChatPerson?
     var summary: ChatSummary?
@@ -24,10 +22,9 @@ struct ChatAvatar: UIViewRepresentable {
 
 // MARK: - Info
 
-/// A conversation's Info (docs/research/chat-gallery-design.md §3): who it is with, a group's
-/// name and members, Mute and Hide Media, then the chat's gallery, Media, Links and Files, in
-/// one list (`ChatInfoViewController`). Report, Block and Leave Group or Delete Conversation are
-/// the bar's ••• menu, opposite Done.
+/// A conversation's Info: who it is with, a group's name and members, Mute and Hide Media, then the
+/// chat's gallery, in one list (`ChatInfoViewController`). Report, Block and Leave Group or Delete
+/// Conversation are the bar's ••• menu.
 struct ChatInfoView: View {
     let model: any MessagesUIModel
     let conversation: UUID
@@ -73,8 +70,8 @@ struct ChatInfoView: View {
         ChatInfoList(state: state, host: host, onFold: onFold)
             .ignoresSafeArea(.container, edges: .bottom)
             .paperSheet()
-            // No word for the screen: the header below names the chat, and the bar takes the
-            // name once it scrolls away (chat-details-design §4).
+            // No word for the screen: the header below names the chat, and the bar takes the name once it
+            // scrolls away.
             .sheetTitle(state.summary?.title ?? "", shows: state.barShowsName, onDone: {
                 state.rename()
                 onDone()
@@ -184,17 +181,17 @@ struct ChatInfoList: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: ChatInfoViewController, context: Context) {}
 }
 
-/// The group size the picker stops at (`messages.md` §5: up to 32 members).
+/// The group size the picker stops at.
 nonisolated enum MessagesGroupLimit {
     static let members = 32
 }
 
 // MARK: - People picker
 
-/// What a tap in the people picker does (owner, 2026-12-06): in New Message one person opens the
-/// conversation with them at once, as in iMessage. A group is its own step: New Group turns the
-/// rows into checkmarks, and Create makes it from two or more people. Add People picks as many
-/// as the group has room for. Pure, so the routing is tested without a screen.
+/// What a tap in the people picker does: in New Message one person opens the conversation with them
+/// at once. New Group turns the rows into checkmarks, and Create makes it from two or more people.
+/// Add People picks as many as the group has room for. Pure, so the routing is tested without a
+/// screen.
 nonisolated struct PeoplePicking: Equatable, Sendable {
     enum Mode: Equatable, Sendable {
         case new
@@ -250,8 +247,8 @@ nonisolated struct PeoplePicking: Equatable, Sendable {
         }
     }
 
-    /// Return on the group's name makes the group once Create can (owner, 2026-12-05: Return
-    /// performs the form's action). Before two people are picked it only closes the keyboard.
+    /// Return on the group's name makes the group once Create can; before two people are picked it only
+    /// closes the keyboard.
     var returnCreates: Bool { mode == .new && canConfirm }
 
     mutating func tap(_ id: UUID) -> Outcome {
@@ -292,9 +289,9 @@ struct PeoplePickerView: View {
     var onFind: ((String) -> Void)?
     /// Add People: the people picked.
     var onPick: ([UUID], String?) -> Void = { _, _ in }
-    /// New Message: makes the conversation (one person) or the group (several, with its name),
-    /// and is true once it exists and opens. False: the picks and the name stay for another try,
-    /// and the failure line says why.
+    /// New Message: makes the conversation (one person) or the group (several, with its name), and is
+    /// true once it exists and opens. False: the picks and the name stay for another try, and the
+    /// failure line says why.
     var onStart: (([UUID], String?) async -> Bool)?
 
     @State private var query = ""
@@ -322,23 +319,22 @@ struct PeoplePickerView: View {
         _picking = State(initialValue: PeoplePicking(mode: mode, allowsGroups: model.capabilities.contains(.groups)))
     }
 
-    /// Who the picker offers: for a group or Add Members, friends and the people asked who have
-    /// not answered yet; for a new conversation with one person, friends and Plain Team while it
-    /// can be reached, so its chat comes back after a delete (lead, 2026-12-16: never
-    /// "Add @plain.team"). Plain Team is never offered for a group.
+    /// Who the picker offers: for a group or Add Members, friends and the people asked who have not
+    /// answered yet; for a new conversation with one person, friends and Plain Team while it can be
+    /// reached, so its chat comes back after a delete.
     nonisolated static func offered(
         friends: [ChatPerson], requested: [ChatPerson], plainTeam: ChatPerson?, plainTeamID: UUID?, picksSeveral: Bool
     ) -> [ChatPerson] {
-        // Plain Team is a friend while its chat exists: taken out of every list, then offered
-        // only as itself, for a chat with one person, while it can be reached (Codex, 2026-12-16).
+        // Plain Team is a friend while its chat exists: taken out of every list, then offered only as
+        // itself, for a chat with one person, while it can be reached.
         let teamID = plainTeamID ?? plainTeam?.id
         let people = friends.filter { $0.id != teamID }
         if picksSeveral { return people + requested.filter { asked in asked.id != teamID && !people.contains { $0.id == asked.id } } }
         return people + (plainTeam.map { [$0] } ?? [])
     }
 
-    /// Friends, and for a group the people asked who have not answered yet: a group invite
-    /// reaches them as a request (api §8; docs/research/add-friends-redesign.md §3.5).
+    /// Friends, and for a group the people asked who have not answered yet: a group invite reaches them
+    /// as a request.
     private var candidates: [ChatPerson] {
         let excluded: Set<UUID> = if case .add(let excluding, _) = mode { excluding } else { [] }
         let people = Self.offered(
@@ -361,13 +357,12 @@ struct PeoplePickerView: View {
             if picking.isGroup {
                 Section {
                     TextField(MessagesWording.groupNameOptional, text: $groupName)
-                        // Return is Create once two people are picked; before that it closes the
-                        // keyboard, and the line under the field says what Create waits for.
+                        // Return is Create once two people are picked; before that it closes the keyboard.
                         .submitLabel(.done)
                         .onSubmit { if picking.returnCreates, starting == nil { confirm() } }
                         .accessibilityIdentifier("messages.people.groupName")
                 } footer: {
-                    // What Create waits for, then how many are picked: one line that stays.
+                    // One line that stays: what Create waits for, then how many are picked.
                     Text(picking.picked.count < 2 ? MessagesWording.pickTwo : MessagesWording.picked(picking.picked.count))
                         .foregroundStyle(Style.inkSecondary)
                         .contentTransition(.numericText())
@@ -375,8 +370,7 @@ struct PeoplePickerView: View {
                 }
                 .paperRows()
             }
-            // Someone who is not a friend yet, and a group: the two ways on from a plain pick,
-            // right here (not only on the empty list).
+            // Someone who is not a friend yet, and a group: here too, not only on the empty list.
             if query.isEmpty, picking.offersGroup || (!picking.isGroup && onAddFriend != nil) {
                 Section {
                     if picking.offersGroup, model.friends.count >= 2 {
@@ -544,8 +538,8 @@ struct PeoplePickerView: View {
         }
     }
 
-    /// The conversation is made with the sheet still up: a failure keeps the people and the name
-    /// (review §4, "a failed group creation throws them away"), and its line shows over the sheet.
+    /// The conversation is made with the sheet still up: a failure keeps the people and the name, and
+    /// its line shows over the sheet.
     private func start(_ people: [UUID], name: String?, as kind: Starting) {
         guard let onStart else { return onPick(people, name) }
         starting = kind

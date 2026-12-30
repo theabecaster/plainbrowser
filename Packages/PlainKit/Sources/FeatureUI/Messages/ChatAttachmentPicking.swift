@@ -7,12 +7,11 @@ import PhotosUI
 import UIKit
 import UniformTypeIdentifiers
 
-/// The composer's ways in. The + menu: the system photo picker (no photo-library
-/// permission: it runs out of process and hands over copies), the camera, and Files. Photos and
-/// videos pasted into the field or dropped on the composer come in here too (`take`). Every picked
-/// item has its place in the tray at once (`onPlaces`); it is copied into a folder of Plain's own
-/// (the pickers delete theirs), then given a small picture, its shape and a video's length, all off
-/// the main thread, and fills its place (`onRead`).
+/// The composer's ways in: the system photo picker (out of process, so no photo-library permission),
+/// the camera, Files, and photos and videos pasted or dropped (`take`). Every picked item has its
+/// place in the tray at once (`onPlaces`); it is copied into a folder of Plain's own (the pickers
+/// delete theirs), then given a small picture, its shape and a video's length, off the main thread,
+/// and fills its place (`onRead`).
 final class ChatAttachmentPicking: NSObject {
     /// A place for each item, in the order picked, before any of it is read.
     var onPlaces: ([ChatAttachmentDraft]) -> Void = { _ in }
@@ -37,7 +36,7 @@ final class ChatAttachmentPicking: NSObject {
         switch source {
         case .photos:
             guard limit > 0 else { return onRefused(MessagesWording.tooMany) }
-            // No `photoLibrary`: the picker returns copies only, and Plain never asks for the library.
+            // No `photoLibrary`: the picker returns copies only, with no permission to ask for.
             var configuration = PHPickerConfiguration()
             configuration.filter = .any(of: [.images, .videos])
             configuration.selectionLimit = limit
@@ -78,8 +77,8 @@ final class ChatAttachmentPicking: NSObject {
         var read: @Sendable (PickLoad) async throws(PickRefusal) -> ChatAttachmentDraft
     }
 
-    /// The items on their way in, by their place. One whose place went is not here: what it
-    /// brings is deleted, with nothing said.
+    /// The items on their way in, by their place. One whose place went is not here: what it brings is
+    /// deleted silently.
     private var loads: [UUID: PickLoad] = [:]
 
     isolated deinit {
@@ -252,9 +251,9 @@ final class ChatAttachmentPicking: NSObject {
         return type.conforms(to: .image) ? .photo : nil
     }
 
-    /// A file as the photo or video it really is, by its content: nil for one Plain can't show, or
-    /// that is more than one still picture (an animated GIF, a scan of many pages), or a picture
-    /// whose makings would be lost (RAW, Photoshop). Those stay files.
+    /// A file as the photo or video it really is, by its content. Nil, so it stays a file: one Plain
+    /// can't show, more than one still picture (an animated GIF, a scan of many pages), or a picture
+    /// whose makings would be lost (RAW, Photoshop).
     nonisolated static func mediaDraft(ofFile file: URL) async -> ChatAttachmentDraft? {
         switch mediaKind(of: file) {
         case .video:
@@ -540,9 +539,9 @@ extension ChatAttachmentPicking: UIDocumentPickerDelegate {
         if let picker { closed(picker) } else { onClosed() }
     }
 
-    /// A picked file as a draft: a photo or a video as what it is (the photo picker's way), the
-    /// rest as files. A video is made smaller before it goes, so only its source's own limit holds
-    /// here; everything else must fit as it is.
+    /// A picked file as a draft: a photo or a video as what it is, the rest as files. A video is made
+    /// smaller before it goes, so only its source's own limit holds here; everything else must fit as it
+    /// is.
     nonisolated static func draft(ofFile url: URL) async throws(PickRefusal) -> ChatAttachmentDraft {
         let bytes = size(of: url)
         guard fits(bytes) || (mediaKind(of: url) == .video && bytes <= FixedChoices.messagesVideoSourceMaxBytes) else {
@@ -559,8 +558,9 @@ extension ChatAttachmentPicking: UIDocumentPickerDelegate {
     }
 
     #if DEBUG
-    /// `-PlainPickFiles`: Files hands over a video (`upright`: an upright one; `photo`: a photo; `all`: a photo and a PDF too; `mixed`: five, both videos among them) at once, in place of the
-    /// system's picker, which runs out of process where a test can't pick.
+    /// `-PlainPickFiles`: Files hands over a video (`upright`: an upright one; `photo`: a photo; `all`: a
+    /// photo and a PDF too; `mixed`: five, both videos among them) at once, as a test can't drive the
+    /// system's picker.
     private static var picksForTests: (() async -> [URL])? {
         let arguments = ProcessInfo.processInfo.arguments
         guard let at = arguments.firstIndex(of: "-PlainPickFiles") else { return nil }

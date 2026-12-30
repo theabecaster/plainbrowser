@@ -5,18 +5,14 @@ import os
 import PerfSignposts
 import UIKit
 
-/// Who reacted with what (a tap on a message's reactions): a card that grows out of the
-/// reactions' pill, in the quick reactions' own card (`ChatTapbackView`), so it reads as part of
-/// reacting, never as the seen faces. A row a person: their picture, their name, their emoji. The
-/// user's own row comes first, its emoji marked as on the quick reactions; a tap on it takes the
-/// reaction back. On a countdown the rows stand under "In", "Late" and "Can't". Many people
-/// scroll inside the card. A tap anywhere else closes it.
+/// Who reacted with what: a card that grows out of the reactions' pill, a row a person. The user's
+/// own row comes first, its emoji marked; a tap on it takes the reaction back. On a countdown the
+/// rows stand under "In", "Late" and "Can't". Many people scroll inside the card. A tap anywhere
+/// else closes it.
 ///
-/// With two kinds of emoji or more, a strip pinned at the card's top filters the list, as Apple's
-/// Messages does: All and its count, then each emoji and its count, in the list's order
-/// (reaction-details). A pick slides the strip's selection to it (`Motion.selection`), the rows
-/// crossfade and the card follows their height (`Motion.content`). The rows are kept across picks
-/// and updates, so a person's picture is never drawn again (it would flash).
+/// With two kinds of emoji or more, a strip pinned at the top filters the list: All, then each emoji,
+/// with their counts, in the list's order. The rows are kept across picks and updates: a person's
+/// picture drawn again would flash.
 final class ChatReactionsCard: UIView {
     var onRemove: (String) -> Void = { _ in }
     var onDismiss: () -> Void = {}
@@ -38,19 +34,19 @@ final class ChatReactionsCard: UIView {
     /// The filter shown: nil is All.
     private(set) var filter: String?
     private var tabViews: [ChatReactionsTab] = []
-    /// Where the selection goes: the newest place, read when a Reduce Motion fade lands, so a fade
-    /// that a later change overtook never puts it back.
+    /// The selection's newest place, read when a Reduce Motion fade lands, so a fade that a later change
+    /// overtook never puts it back.
     private var selectionTarget: CGRect = .zero
     /// Every row of the card, shown or filtered out, by `Row.id`: reused, never made again.
     private var rowViews: [String: ChatReactorRowView] = [:]
-    /// The message's reactions the people were last asked for, and how many asks went: only
-    /// the newest answer shows (`ConversationViewController.showReactions`).
+    /// The message's reactions the people were last asked for, and how many asks went: only the newest
+    /// answer shows.
     var watched: [ChatReaction]?
     var asks = 0
     /// Closed (or given up before it showed): it never shows again.
     private(set) var closed = false
-    /// The container's size when it showed: a change (rotation, a Duo pane, an iPad window)
-    /// closes the card rather than leave it beside a message that moved.
+    /// The container's size when it showed: a change (rotation, a pane, a window) closes the card rather
+    /// than leave it beside a message that moved.
     private var shownSize: CGSize?
     /// Where the card was placed from, in the container: the pill, and the message it sits on.
     private var anchor: CGRect = .zero
@@ -235,7 +231,6 @@ final class ChatReactionsCard: UIView {
         stack.isLayoutMarginsRelativeArrangement = true
     }
 
-    /// The tabs' looks for the filter, and the selection under the picked one.
     private func styleTabs(animated: Bool) {
         for tab in tabViews { tab.setPicked(tab.emoji == filter, animated: animated) }
         guard let picked = tabViews.first(where: { $0.emoji == filter }), tabs.bounds.height > 0 else { return }
@@ -253,8 +248,7 @@ final class ChatReactionsCard: UIView {
         if animated, !Motion.prefersCrossfade, selection.frame.width > 0 {
             UIView.animate(springDuration: Motion.selectionSpring.duration, bounce: Motion.selectionSpring.bounce, options: [.allowUserInteraction, .beginFromCurrentState], animations: move)
         } else if animated {
-            // Reduce Motion: the selection fades to its place, nothing slides. The place is read
-            // when the fade lands (`selectionTarget`): a change meanwhile wins.
+            // Reduce Motion: the selection fades to its place, read when the fade lands (`selectionTarget`).
             UIView.animate(withDuration: Motion.selectionLabelOut, animations: { self.selection.alpha = 0 }, completion: { _ in
                 move()
                 UIView.animate(withDuration: Motion.selectionLabelIn) { self.selection.alpha = 1 }
@@ -294,8 +288,8 @@ final class ChatReactionsCard: UIView {
     // MARK: Showing
 
     /// Placed from `pill` (the message's reactions) and `message` (its bubble or photo), both in
-    /// `container`'s coordinates: above the message where there is room, else below the pill, on
-    /// the message's side, as the quick reactions stand.
+    /// `container`'s coordinates: above the message where there is room, else below the pill, on the
+    /// message's side.
     func show(from pill: CGRect, message: CGRect, in container: UIView, own: Bool, area: CGRect? = nil) {
         self.area = area
         anchor = pill
@@ -308,7 +302,7 @@ final class ChatReactionsCard: UIView {
         container.addSubview(self)
         place(animated: false)
         shownSize = bounds.size
-        // Grows out of the pill, as the quick reactions grow from the message (ui-motion §3).
+        // Grows out of the pill.
         if Motion.prefersCrossfade {
             card.alpha = 0
             UIView.animate(withDuration: Motion.crossfadeDuration) { self.card.alpha = 1 }
@@ -413,8 +407,8 @@ final class ChatReactionsCard: UIView {
         card.frame = frame
     }
 
-    /// The message's reactions changed while the card is open: the rows follow (a fade under
-    /// Reduce Motion); nobody left closes it. The filter stays while its emoji does.
+    /// The message's reactions changed while the card is open; nobody left closes it. The filter stays
+    /// while its emoji does.
     func update(_ reactors: ChatReactors) {
         guard !reactors.isEmpty else { return dismiss(animated: superview != nil) }
         guard reactors != self.reactors else { return }
@@ -508,7 +502,7 @@ final class ChatReactionsTab: UIControl {
         self.picked = picked
         accessibilityTraits = picked ? [.button, .selected] : .button
         guard animated else { return draw() }
-        // The words change in place as the selection arrives (ui-motion §3, "Selection").
+        // The words change in place as the selection arrives.
         UIView.transition(with: label, duration: Motion.selectionLabelIn, options: [.transitionCrossDissolve, .allowUserInteraction]) {
             self.draw()
         }
@@ -526,9 +520,8 @@ final class ChatReactionsTab: UIControl {
     }
 }
 
-/// One person's row in the reactions' card: picture, name, emoji (the user's own marked, a tap
-/// takes it back). Made once per person and emoji, and configured again on every change, so the
-/// shared avatar view keeps the picture it shows (`ChatAvatarView.show` draws only what changed).
+/// One person's row in the reactions' card. Made once per person and emoji, and configured again on
+/// every change, so the avatar keeps the picture it shows.
 final class ChatReactorRowView: UIControl {
     var onRemove: (String) -> Void = { _ in }
     /// Someone else's row: its menu, opened by a tap (Report…, Block). Nil: none.
@@ -605,7 +598,6 @@ final class ChatReactorRowView: UIControl {
         mark.isHidden = !row.isMine
         accessibilityIdentifier = row.isMine ? "chat.reactions.mine" : "chat.reactions.row"
         if row.isMine {
-            // The user's own: a tap takes it back, as a second pick on the quick reactions does.
             isUserInteractionEnabled = true
             accessibilityTraits = .button
             accessibilityLabel = "\(ChatReactors.spoken(row, title: title)), \(MessagesWording.removeReaction(row.emoji))"

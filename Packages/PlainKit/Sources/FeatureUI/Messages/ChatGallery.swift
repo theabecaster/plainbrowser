@@ -1,10 +1,9 @@
 import BrowserCore
 import Foundation
 
-// A chat's gallery in its Info (docs/research/chat-gallery-design.md): the values the screen
-// reads, and its rules, pure so the tests check them without a screen.
+// A chat's gallery in its Info: the values the screen reads, and its rules, pure so the tests check
+// them without a screen.
 
-/// The gallery's three tabs.
 nonisolated public enum ChatGalleryTab: String, CaseIterable, Hashable, Sendable {
     case media, links, files
 }
@@ -95,8 +94,8 @@ nonisolated public struct ChatGalleryItem: Identifiable, Hashable, Sendable {
     }
 }
 
-/// What the chat's visit is asked about one item of the gallery (design §6.2): whose message,
-/// whether it is marked hidden, and whether Hide Media covers it.
+/// What the chat's visit is asked about one item of the gallery: whose message, whether it is marked
+/// hidden, and whether Hide Media covers it.
 nonisolated public struct ChatGalleryCoverQuery: Hashable, Sendable {
     public var message: UUID
     public var isMarked: Bool
@@ -109,14 +108,14 @@ nonisolated public struct ChatGalleryCoverQuery: Hashable, Sendable {
     }
 }
 
-/// Which of the gallery's items the visit needs told (`ChatGalleryHost.galleryNoteFilter`): the
-/// ones hidden now (marked, or carrying media in a chat that hides it) and the ones it knows of
-/// (`HiddenVisit.knownElsewhere`). Worked out off the main thread with the notes.
+/// Which of the gallery's items the visit needs told: the ones hidden now (marked, or carrying media
+/// in a chat that hides it) and the ones it knows of (`HiddenVisit.knownElsewhere`). Worked out off
+/// the main thread with the notes.
 nonisolated struct ChatGalleryNoteFilter: Equatable, Sendable {
     var hidesMedia: Bool
     var known: Set<UUID>
-    /// Optional visit sets copied by value (O(1) COW retain on main instead of unioning
-    /// `HiddenVisit.knownElsewhere` on every landing under Hide Media).
+    /// Visit sets copied by value: an O(1) retain on the main thread, where a union of
+    /// `HiddenVisit.knownElsewhere` on every landing would grow with it.
     var marks: [UUID: Bool] = [:]
     var granted: Set<UUID> = []
     var marked: Set<UUID> = []
@@ -169,8 +168,7 @@ nonisolated public struct ChatGalleryRemoved: Equatable, Sendable {
     public var cursor: Int
     public var messages: Set<UUID>
     public var items: Set<String>
-    /// True when removals since the caller's cursor went past the bounded removal log so older
-    /// removed ids were evicted before the caller read them.
+    /// Removals since the caller's cursor went past the bounded log, so some removed ids were not read.
     public var overflowed: Bool
 
     public static let empty = ChatGalleryRemoved()
@@ -199,8 +197,8 @@ public protocol ChatGalleryModel: AnyObject {
     func setGalleryPinned(_ pinned: Bool, item: ChatGalleryItem, in conversation: UUID)
     /// Changes whenever the chat's messages or pins change: an open gallery reads again.
     func galleryRevision(of conversation: UUID) -> Int
-    /// Messages and gallery items known to have been removed (unsent, discarded, edited out) in
-    /// `conversation` since `cursor` (`nil` reads only the current cursor). O(delta) on main.
+    /// Messages and gallery items removed (unsent, discarded, edited out) in `conversation` since
+    /// `cursor` (`nil` reads only the current cursor). O(delta) on main.
     func galleryRemoved(in conversation: UUID, since cursor: Int?) -> ChatGalleryRemoved
     /// Loads an item that is not here yet (or tries a failed one again).
     func loadGalleryItem(_ item: ChatGalleryItem, in conversation: UUID)
@@ -219,8 +217,8 @@ nonisolated enum ChatGalleryRules {
         return columns
     }
 
-    /// A tile's side for a width and its columns, rounded down to whole points so a row never
-    /// overflows; the last column takes the remainder.
+    /// A tile's side, rounded down to whole points so a row never overflows; the last column takes the
+    /// remainder.
     static func tileSide(forWidth width: Double, columns: Int) -> Double {
         let gap = FixedChoices.messagesGalleryTileGap
         return ((width - gap * Double(columns - 1)) / Double(columns)).rounded(.down)
@@ -238,16 +236,16 @@ nonisolated enum ChatGalleryRules {
         return Month(year: parts.year ?? 0, month: parts.month ?? 0)
     }
 
-    /// What a tab shows, in order: the pinned group, then each month's items, newest first. A
-    /// pinned item is not repeated in its month.
+    /// What a tab shows, in order: the pinned group, then each month's items, newest first. A pinned item
+    /// is not repeated in its month.
     enum Group: Hashable, Sendable {
         case pinned
         case month(Month)
     }
 
-    /// Items come in the chat's order and are grouped by the sender's date, which need not agree
-    /// (a message sent from a phone with a wrong clock): a month that comes back joins its first
-    /// group, so each group appears once (a section of the list is unique).
+    /// Items come in the chat's order and are grouped by the sender's date, which need not agree (a
+    /// phone with a wrong clock): a month that comes back joins its first group, as a section of the
+    /// list is unique.
     static func groups(pinned: [ChatGalleryItem], items: [ChatGalleryItem], calendar: Calendar = .current) -> [(Group, [ChatGalleryItem])] {
         var out: [(Group, [ChatGalleryItem])] = []
         if !pinned.isEmpty { out.append((.pinned, pinned)) }
@@ -265,25 +263,23 @@ nonisolated enum ChatGalleryRules {
         return out
     }
 
-    /// Its message carries a photo, a video, a file or a post card: what Hide Media hides
-    /// (`HiddenMessages.carriesMedia`). An address in a text message's words does not; one in a
-    /// photo's caption or beside a card does (review round 4).
+    /// Its message carries a photo, a video, a file or a post card: what Hide Media hides. An address in
+    /// a text message's words does not; one in a photo's caption or beside a card does.
     static func carriesMedia(_ item: ChatGalleryItem) -> Bool {
         item.messageCarriesMedia
     }
 
-    /// What the visit is asked about an item.
     static func query(_ item: ChatGalleryItem) -> ChatGalleryCoverQuery {
         ChatGalleryCoverQuery(message: item.message, isMarked: item.isHidden, carriesMedia: carriesMedia(item))
     }
 
-    /// What a tab shows (design §6; lead, 2026-12-10, from the hidden-rework lane): the items the
-    /// visit does not cover, listed as any other; a covered one is absent, never a blurred tile.
+    /// What a tab shows: the items the visit does not cover; a covered one is absent, never a blurred
+    /// tile.
     struct Shown: Equatable {
         var pinned: [ChatGalleryItem]
         var items: [ChatGalleryItem]
-        /// Show All goes above what shows (or fills the tab when nothing does): something loaded is
-        /// covered, or the chat hides its media (pages read later come covered; lead, 2026-12-10).
+        /// Show All goes above what shows (or fills the tab when nothing does): something loaded is covered,
+        /// or the chat hides its media, as pages read later come covered.
         var coverRow: Bool
 
         var count: Int { pinned.count + items.count }
@@ -299,8 +295,7 @@ nonisolated enum ChatGalleryRules {
         return Shown(pinned: p, items: i, coverRow: coveredAny || hidesMedia)
     }
 
-    /// An item's menu, in order (design §6; the lead's review, point 5): Pin or Unpin, Show in
-    /// Chat, then what the chat offers for it.
+    /// An item's menu, in order: Pin or Unpin, Show in Chat, then what the chat offers for it.
     enum Action: Hashable, Sendable {
         case pin, unpin, showInChat, save, copyLink, share, undoSend
         /// The item's message, from this account's phones only (the chat's Delete for Me).
@@ -308,7 +303,7 @@ nonisolated enum ChatGalleryRules {
     }
 
     static func actions(for item: ChatGalleryItem, now: Date = Date()) -> [Action] {
-        // A gone item (no longer available) can be unpinned, never pinned (design §6).
+        // A gone item can be unpinned, never pinned.
         let gone = item.media?.state == .unavailable || item.file?.state == .unavailable
         var actions: [Action] = item.isPinned ? [.unpin] : gone ? [] : [.pin]
         actions.append(.showInChat)
@@ -322,16 +317,15 @@ nonisolated enum ChatGalleryRules {
         }
         // The window as it is now: a menu opened long after the page was read offers no more.
         if item.isOwn, item.canUnsend, now.timeIntervalSince(item.date) < FixedChoices.messagesUnsendWindow { actions.append(.undoSend) }
-        // Every listed item is a message that is stored here (the gallery lists no unsent,
-        // deleted or covered one), so Delete for Me is always last, as in the chat's menu.
+        // Every listed item is a message that is stored here, so Delete for Me is always last, as in the
+        // chat's menu.
         actions.append(.deleteForMe)
         return actions
     }
 }
 
 /// The last section of a message's hold menu, what takes it away (docs/state-rules.md, "Message
-/// menu"; owner, 2026-12-11: "Delete for Me on delivered messages: yes, in the chat and the
-/// gallery"). A pure rule, so the menu's contents per state are tested without a screen.
+/// menu"). Pure, so the menu's contents per state are tested without a screen.
 nonisolated enum ChatMessageMenuRules {
     enum Removal: Hashable, Sendable {
         /// The message never left (failed, or held for an accept): it goes from here, nothing to undo.

@@ -7,19 +7,16 @@ import UIKit
 import os
 
 /// The mentions of one text field: the suggestions' strip and its query, the pick, the names as
-/// tokens in the text storage, Backspace taking a name whole, the caret never resting inside one,
-/// and the strip's keys and motion (docs/research/group-mentions-design.md §3.2, §3.3). The chat's
-/// composer and Site Comments' field both run one (docs/research/comment-mentions-design.md §5,
-/// "The field becomes UIKit"): one mention UI, not two.
+/// tokens in the text storage, Backspace taking a name whole, the caret never resting inside one, and
+/// the strip's keys and motion. The chat's composer and Site Comments' field both run one.
 @MainActor final class MentionFieldController {
     /// What happens to a name an edit does not keep whole.
     enum Binding {
         /// The chat's: a name whose words change loses its token and its words stay.
         case loose
-        /// Site Comments' (comment-mentions design §1.6): a name never goes out as plain text. An
-        /// edit over part of a name takes the whole name; Copy and Cut give `@handle`; a name that
-        /// still loses its token, a second name for one person, and the name of someone no longer
-        /// eligible become the words `@handle`.
+        /// Site Comments': a name never goes out as plain text. An edit over part of a name takes the whole
+        /// name; Copy and Cut give `@handle`; a name that still loses its token, a second name for one
+        /// person, and the name of someone no longer eligible become the words `@handle`.
         case bound
     }
 
@@ -35,8 +32,7 @@ import os
     var people: [ChatPerson] = [] {
         didSet { if people != oldValue { refreshSuggestions() } }
     }
-    /// Whether `people` is the answer (the group's members are loaded), not an empty list that
-    /// has not come yet.
+    /// `people` is the answer (the group's members are loaded), not a list that has not come yet.
     var peopleKnown = false
     /// The room the strip may take a share of (`FixedChoices.messagesMentionListShare`).
     var room: () -> CGFloat = { .greatestFiniteMagnitude }
@@ -64,15 +60,15 @@ import os
 
     /// Each pick's token (the `.plainMention` value on its characters) and its person and words.
     var tokens: [String: (person: ChatPerson, name: String)] = [:]
-    /// Names taken out of the field since it was last filled, by token: Undo puts their
-    /// characters back with their token, and they are names again (design §3.3, "One unit").
+    /// Names taken out of the field since it was last filled, by token: Undo puts their characters back
+    /// with their token, and they are names again.
     var removedTokens: [String: (person: ChatPerson, name: String)] = [:]
     /// Bumped by every change of the text or its names: a send waiting for a card compares it.
     var revision = 0
     /// The caret before the latest move: an arrow into a name crosses it, a tap goes to its edge.
     var lastCaret = 0
-    /// A Backspace taking a whole name, or a widened edit, is under way (its own replace calls
-    /// the delegate again).
+    /// A Backspace taking a whole name, or a widened edit, is under way: its own replace calls the
+    /// delegate again.
     var deleting = false
     /// Changes the text system reported, so a programmatic replace knows whether it was one.
     var changeCount = 0
@@ -83,8 +79,7 @@ import os
     private var listShownFlag = false
     /// Bound: names are being put back as `@handle` (each replace reports a change).
     private var replacingLost = false
-    /// A `reconcile()` returned early for active IME marked text and still needs to run once
-    /// composition ends (independent round 44, item 1).
+    /// A `reconcile()` returned early for marked text and still needs to run once composition ends.
     private(set) var reconcileOwed = false
 
     init(
@@ -164,16 +159,15 @@ import os
         return runs
     }
 
-    /// After a change, outside marked text: a token whose words are no longer exactly its name,
-    /// or that now covers two runs, becomes plain text (bound: the words `@handle`); the look
-    /// follows (design §3.3, "Model"). Attributes are written in place, never by setting
-    /// `attributedText`, so Undo, the selection and marked text survive.
-    /// - Parameter restyle: draw the look even when no name changed (a pick, a draft, a text
-    ///   size change). Otherwise a keystroke that leaves every name whole costs no restyle.
+    /// After a change, outside marked text: a token whose words are no longer exactly its name, or that
+    /// now covers two runs, becomes plain text (bound: the words `@handle`); the look follows. Attributes
+    /// are written in place, never by setting `attributedText`, so Undo, the selection and marked text
+    /// survive.
+    /// - Parameter restyle: draw the look even when no name changed (a pick, a draft, a text size
+    ///   change). Otherwise a keystroke that leaves every name whole costs no restyle.
     func reconcile(restyle: Bool = false) {
         if textView.markedTextRange != nil {
-            // Defer until marked text ends so a friend lost mid-composition becomes `@handle` as
-            // soon as composition finishes (independent round 44, item 1).
+            // A friend lost mid-composition becomes `@handle` as soon as composition finishes.
             reconcileOwed = true
             return
         }
@@ -188,9 +182,8 @@ import os
         var broken = false
         var lost: [(range: NSRange, person: ChatPerson)] = []
         for run in runs {
-            // A token's first run whose words are its name stays; a copy of it (a paste) and a
-            // run whose words changed become plain words. A name taken out and put back whole
-            // (Undo) is a name again while its person is still offered here and the field has room.
+            // A token's first run whose words are its name stays; a copy of it (a paste) and a run whose words
+            // changed become plain words. A name taken out and put back whole (Undo) is a name again.
             let info = tokens[run.token] ?? restorable(run.token)
             if !keep.contains(run.token), let info, ns.substring(with: run.range) == info.name,
                binding == .loose || (!keptPeople.contains(info.person.id) && isEligible(info.person)) {
@@ -218,9 +211,9 @@ import os
         if broken || restyle { restyleMentions() }
     }
 
-    /// Bound: each name that could not stay becomes `@handle`, in the field's plain look, last
-    /// first so the earlier ranges hold. The caret stays where the person was typing: a replace
-    /// leaves it after the words it put in, so it goes back, moved by each change before it.
+    /// Bound: each name that could not stay becomes `@handle`, last first so the earlier ranges hold. The
+    /// caret stays where the person was typing: a replace leaves it after the words it put in, so it goes
+    /// back, moved by each change before it.
     private func replaceLost(_ lost: [(range: NSRange, person: ChatPerson)]) {
         replacingLost = true
         let before = changeCount
@@ -241,8 +234,7 @@ import os
             start = moved(start)
             end = moved(end)
         }
-        // A name that may no longer show must never come back through Undo as plain words
-        // (Codex round 45, item 1).
+        // A name that may no longer show must never come back through Undo as plain words.
         textView.undoManager?.removeAllActions()
         let length = textView.textStorage.length
         let caret = NSRange(location: min(start, length), length: max(0, min(end, length) - min(start, length)))
@@ -253,10 +245,9 @@ import os
         if changeCount == before { onChangedByHand() }
     }
 
-    /// A name taken out earlier that may be a name again: its person is still offered (a member,
-    /// not blocked; bound: an eligible friend) and the field holds fewer than the most names it
-    /// carries. While the members are not loaded yet (a draft at the open) it stays a name, as
-    /// `adopt` keeps it, and the service checks membership when it sends.
+    /// A name taken out earlier that may be a name again: its person is still offered (a member, not
+    /// blocked; bound: an eligible friend) and the field has room. While the members are not loaded yet
+    /// it stays a name, and the service checks membership when it sends.
     private func restorable(_ token: String) -> (person: ChatPerson, name: String)? {
         guard let info = removedTokens[token], tokens.count < maxTokens else { return nil }
         switch binding {
@@ -295,8 +286,8 @@ import os
         return found
     }
 
-    /// Backspace at a name's end takes the whole name, one Undo step (design §3.3, "One unit").
-    /// Bound: any other edit over part of a name takes the whole name.
+    /// Backspace at a name's end takes the whole name, one Undo step. Bound: any other edit over part of
+    /// a name takes the whole name.
     func shouldChange(in range: NSRange, replacementText text: String) -> Bool {
         guard !deleting, textView.markedTextRange == nil else { return true }
         // The last character of a name, whatever its length in UTF-16 (an emoji is two or more).
@@ -358,12 +349,10 @@ import os
         replaceByHand(whole, with: "")
     }
 
-    /// A caret never rests inside a name: an arrow crosses it in one step, a tap goes to its
-    /// nearer edge. Typing after a name is plain text.
+    /// A caret never rests inside a name: an arrow crosses it in one step, a tap goes to its nearer edge.
     func selectionChanged() {
         guard textView.markedTextRange == nil else { return }
-        // Composition can end without a text-change callback: finish any reconcile skipped while
-        // marked text was active (independent round 44, item 1).
+        // Composition can end without a text-change callback.
         if reconcileOwed { reconcile() }
         let selection = textView.selectedRange
         if selection.length == 0,
@@ -402,7 +391,7 @@ import os
         return people.filter { !named.contains($0.id) }
     }
 
-    /// Shows, narrows or hides the suggestions for the `@` the caret sits after (design §3.1).
+    /// Shows, narrows or hides the suggestions for the `@` the caret sits after.
     func refreshSuggestions() {
         guard !people.isEmpty, !isReadOnly(), textView.isFirstResponder || isListShown,
               textView.selectedRange.length == 0, tokens.count < maxTokens,
@@ -447,9 +436,9 @@ import os
         (room() * CGFloat(FixedChoices.messagesMentionListShare)).rounded(.down)
     }
 
-    /// Height and opacity on `Motion.content` (a part opening in place); a crossfade under
-    /// Reduce Motion. Interruptible: a show during a hide starts from what is drawn. A host that
-    /// draws the strip itself (`onListShown`) moves it on the same values.
+    /// Height and opacity on `Motion.content`; a crossfade under Reduce Motion. Interruptible: a show
+    /// during a hide starts from what is drawn. A host that draws the strip itself (`onListShown`) moves
+    /// it on the same values.
     private func setList(shown: Bool) {
         if let onListShown {
             listShownFlag = shown
@@ -483,9 +472,8 @@ import os
         }
     }
 
-    /// `Motion.content`'s spring, taking touches while it runs (a quick tap on a row that is still
-    /// arriving picks it: nothing waits for motion), from what is drawn; a crossfade under Reduce
-    /// Motion.
+    /// `Motion.content`'s spring, from what is drawn, taking touches while it runs (a quick tap on a row
+    /// still arriving picks it); a crossfade under Reduce Motion.
     private func animateList(changes: @escaping () -> Void, completion: (() -> Void)? = nil) {
         if Motion.prefersCrossfade, let host = animationHost {
             return Motion.crossfade(host, changes: changes, completion: completion)

@@ -2,47 +2,37 @@ import BrowserCore
 import Foundation
 
 /// What the visit judges of the loaded history, kept per message, so a change of the history costs
-/// what it changed and not what is loaded (hidden-visit-index; design in the lane's proof folder).
-/// Pure, no UIKit. The conversation keeps one and hands it each history the model gives; its
-/// answers equal the visit's own passes over the whole history (`HiddenIndexTests` checks every
-/// step of random sequences against them).
+/// what it changed and not what is loaded. Pure, no UIKit. Its answers equal the visit's own passes
+/// over the whole history (`HiddenIndexTests`).
 ///
-/// A history that slid (rows dropped at either end, new ones at the bottom: a message coming in) or
-/// changed rows in place (an edit, a reaction, a mark from another device) is judged row by row:
-/// the rows that changed, and the replies quoting a row that came, went or changed. Anything else
-/// (an older page, a deletion inside, a show, a Hide, Hide Media turned on or off, the visit ending)
-/// is judged whole, as before: a person's action or a page, not every message.
+/// A history that slid (rows dropped at either end, new ones at the bottom) or changed rows in place
+/// is judged row by row: the rows that changed, and the replies quoting them. Anything else (an older
+/// page, a deletion inside, a show, a Hide, Hide Media, the visit ending) is judged whole: a person's
+/// action or a page, not every message.
 ///
-/// The history shown is the model's own, with how each row that shows otherwise shows (its cover,
-/// a quote that reads "Hidden message", this visit's own Hide or Unhide: `HiddenPatch`): a row is
-/// judged again only when what hiding reads of it changed, never for a reaction, a delivery or an
-/// edit, and the history is never copied here (the conversation applies the patches where it makes
-/// its rows).
+/// The history shown is the model's own plus a `HiddenPatch` for each row that shows otherwise. A row
+/// is judged again only when what hiding reads of it changed, and the history is never copied here:
+/// the conversation applies the patches where it makes its rows.
 nonisolated struct HiddenIndex {
     /// What `update` hands back.
     struct Outcome: Equatable {
-        /// How the rows that show otherwise show, by message: the model's history with these is
-        /// the history as the conversation shows it (`HiddenVisit.apply`; `shown(_:)`).
+        /// How the rows that show otherwise show, by message.
         var patches: [UUID: HiddenPatch]
-        /// Nothing of hiding applies (most chats): `shown` is the model's history as it is, and
-        /// the visit was not asked anything.
+        /// Nothing of hiding applies (most chats): `shown` is the model's history as it is.
         var untouched: Bool
         var header: HiddenVisit.HeaderAction
         /// Covered now, and not in `lastCovered`: they cover now.
         var newlyCovered: Set<UUID>
-        /// In `lastCovered`, and not covered (or not loaded) now. The screen's covered messages
-        /// become `lastCovered` minus these plus `newlyCovered`: the loaded covers, kept by change
-        /// and never copied whole.
+        /// In `lastCovered`, and not covered (or not loaded) now. The screen's covered messages become
+        /// `lastCovered` minus these plus `newlyCovered`: kept by change, never copied whole.
         var uncovered: Set<UUID>
         /// Messages a shown row quotes as "Hidden message" now, and not in `lastCoveredQuotes`:
         /// their quotes cover now (`revoke`'s `quoting`).
         var newlyCoveredQuotes: Set<UUID> = []
-        /// In `lastCoveredQuotes`, and no shown row quotes them as "Hidden message" now. Kept by
-        /// change the same way as the covers.
+        /// In `lastCoveredQuotes`, and no shown row quotes them as "Hidden message" now.
         var uncoveredQuotes: Set<UUID> = []
 
-        /// The history as the conversation shows it, for the model's history `raw` this outcome
-        /// was for.
+        /// The history as the conversation shows it, given the model's history `raw` this outcome was for.
         func shown(_ raw: [ChatMessage]) -> [ChatMessage] { HiddenPatch.apply(patches, to: raw) }
     }
 
@@ -68,8 +58,8 @@ nonisolated struct HiddenIndex {
             self.hidesMedia = hidesMedia
         }
 
-        /// The own sends added since `old`, when that is all that changed (a send in a visit):
-        /// only those rows are judged again. Nil for any other change.
+        /// The own sends added since `old`, when that is all that changed: only those rows are judged again.
+        /// Nil for any other change.
         func sendsAdded(since old: Key) -> Set<UUID>? {
             guard sentHere.count > old.sentHere.count, old.sentHere.isSubset(of: sentHere) else { return nil }
             var same = self
@@ -128,17 +118,16 @@ nonisolated struct HiddenIndex {
 
     /// - Parameters:
     ///   - raw: the model's history, oldest first.
-    ///   - visit: the conversation's visit; it catches up as the conversation always made it
-    ///     (settles marks, covers again what was hidden since, ends, closes).
+    ///   - visit: the conversation's visit; it catches up here (settles marks, covers again what was
+    ///     hidden since, ends, closes).
     ///   - asking: an ask is under way: the chat does not close under it.
     ///   - storeHidden: the store's hidden messages of the chat (`ChatSummary.hiddenMessageIDs`).
     ///   - lastCovered: the screen's covered messages as they stand now.
     ///   - lastCoveredQuotes: the messages the screen's rows quote as "Hidden message" now.
-    ///   - whole: judge the history whole whatever changed (the conversation changed its covered
-    ///     sets itself since the last update, so the index's own changes no longer add up to them).
-    ///   - changes: what the model says changed since `revision` (`messageChanges(in:since:)`
-    ///     asked with this index's `revision`): its rows alone are compared; nil, or not known,
-    ///     every row is.
+    ///   - whole: judge the history whole whatever changed (the conversation changed its covered sets
+    ///     itself since the last update, so the index's own changes no longer add up to them).
+    ///   - changes: what the model says changed since `revision` (`messageChanges(in:since:)`): only its
+    ///     rows are compared; nil, or not known, every row is.
     mutating func update(
         _ raw: [ChatMessage], visit: inout HiddenVisit, hidesMedia: Bool, asking: Bool, storeHidden: Set<UUID>,
         lastCovered: Set<UUID>, lastCoveredQuotes: Set<UUID> = [], whole forced: Bool = false, changes: MessageChanges? = nil
@@ -245,8 +234,7 @@ nonisolated struct HiddenIndex {
             #if DEBUG
             stepsToldForTest += 1
             if checksToldChanges {
-                // The full comparison must agree that the rows stand where they stood, and find
-                // nothing the model did not name.
+                // The full comparison must find nothing the model did not name.
                 let compared = Self.changedRows(old, from: start, raw, overlap: overlap)
                 assert(compared != nil, "the told rows passed where the full comparison finds the rows moved")
                 if let compared {
@@ -273,12 +261,11 @@ nonisolated struct HiddenIndex {
         return step
     }
 
-    /// The rows of `raw[..<overlap]` the model says may have changed (`told`), each checked to
-    /// stand where it stood (the same id at its place, shifted by `start`). Nil, so every row is
-    /// compared instead, when one does not, when a known message is told outside the overlap (it
-    /// moved), or when a new one is not among the rows added at the bottom (a message replaced
-    /// another in place). Every row not told is the model's same message in the same place
-    /// (`convertNoting` reuses by place), so this costs what changed, not what is loaded.
+    /// The rows of `raw[..<overlap]` the model says may have changed (`told`), each checked to stand
+    /// where it stood (shifted by `start`). Nil, so every row is compared instead, when one does not, when
+    /// a known message is told outside the overlap (it moved), or when a new one is not among the rows
+    /// added at the bottom. Every row not told is the model's same message in the same place
+    /// (`convertNoting` reuses by place).
     private static func toldRows(
         _ told: Set<UUID>, place: [UUID: Int], base: Int, start: Int, _ raw: [ChatMessage], overlap: Int
     ) -> [Int]? {
@@ -298,13 +285,10 @@ nonisolated struct HiddenIndex {
         return rows.sorted()
     }
 
-    /// The rows of `raw[..<overlap]` that changed from `old[start...]`, the same messages in the
-    /// same order (nil when they are not), in what hiding reads of them alone: its mark, kind and
-    /// media, and its quote's target, mark and words (`HiddenVisit.isHidden`, `HiddenVisit.patch`,
-    /// `HiddenMessages.isCoveredQuote`). Any other change (a reaction, a delivery, an edit's words)
-    /// leaves how the row shows as it was, and its patch applies to the new message the same way.
-    /// Read in place, never copied: a message is a large value, and copying thousands of them per
-    /// change would cost what the history holds.
+    /// The rows of `raw[..<overlap]` that changed from `old[start...]`, the same messages in the same
+    /// order (nil when they are not), in what hiding reads of them alone: mark, kind, media, and the
+    /// quote's target, mark and words. After any other change a row's patch applies the same way. Read in
+    /// place, never copied: a message is a large value.
     private static func changedRows(_ old: [ChatMessage], from start: Int, _ raw: [ChatMessage], overlap: Int) -> [Int]? {
         old.withUnsafeBufferPointer { old in
             raw.withUnsafeBufferPointer { raw in
@@ -334,8 +318,7 @@ nonisolated struct HiddenIndex {
         keep(raw)
     }
 
-    /// The last history goes off the main thread: whoever let it go last, freeing thousands of
-    /// rows must not land in this update.
+    /// The last history goes off the main thread: freeing thousands of rows must not land in this update.
     private mutating func keep(_ raw: [ChatMessage]) {
         let old = kept
         kept = raw
@@ -409,9 +392,8 @@ nonisolated struct HiddenIndex {
         if message.isHidden || message.quote?.isHidden == true { touching.insert(id) } else { touching.remove(id) }
     }
 
-    /// Whether the visit has `message` hidden, and shown or covered. Covered is the visit's own
-    /// answer (`HiddenVisit.isCovered`, the one cover rule the chat and its gallery share), never
-    /// worked out here.
+    /// Whether the visit has `message` hidden, and shown or covered. Covered is the visit's own answer
+    /// (`HiddenVisit.isCovered`), never worked out here.
     private mutating func judgeHiding(_ message: ChatMessage, visit: HiddenVisit, hidesMedia: Bool) {
         let id = message.id
         guard visit.isHidden(message, hidesMedia: hidesMedia) else {

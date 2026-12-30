@@ -8,17 +8,15 @@ import UIKit
 
 // MARK: - The divider between the page and the side pane
 
-/// The seam between the page and the side pane, made to be moved (docs/research/resizable-pane.md,
-/// docs/decisions.md "The side pane's divider"): drag it and it rests at Narrow, Half or Two Thirds
-/// (the ones that fit), drag the pane thin and it closes, drag the page thin and the pane takes the
-/// whole width. A flick carries on to the next rest. It ticks at each rest it passes and gives the
-/// threshold where closing or taking over arms; a tick when that disarms.
+/// The seam between the page and the side pane, made to be moved (docs/decisions.md, "The side
+/// pane's divider"): drag it and it rests at one of the widths that fit, drag the pane thin and it
+/// closes, drag the page thin and the pane takes the whole width. A flick carries on to the next
+/// rest.
 ///
-/// Performance: the page's web views and the pane's sections never lay out while the divider
-/// moves. The pane's column moves (its header follows, its content keeps its width, clipped or
-/// with paper beside it), the page keeps its frame under the pane or shows its own background
-/// past its edge, and each side gets its new frame once per settle: the side that grows when the
-/// settle starts (its new part is under the other side), the side that shrinks when it ends.
+/// The page's web views and the pane's sections never lay out while the divider moves: the pane's
+/// column moves over the page or the page shows its own background past its edge. Each side gets its
+/// new frame once per settle: the side that grows when it starts (its new part is under the other
+/// side), the side that shrinks when it ends.
 @MainActor
 final class SidePaneDividerController: NSObject, UIGestureRecognizerDelegate, UIContextMenuInteractionDelegate,
     UIPointerInteractionDelegate {
@@ -40,7 +38,6 @@ final class SidePaneDividerController: NSObject, UIGestureRecognizerDelegate, UI
     private var columnBand: (minY: CGFloat, height: CGFloat) = (0, 0)
     /// What the settle running now still commits when it ends.
     private var pending: Pending?
-    /// Whether the bar spans the pane now (the take-over line armed, or the pane has the width).
     private var dragInterval: OSSignpostIntervalState?
     private var settleInterval: OSSignpostIntervalState?
     #if DEBUG
@@ -207,9 +204,8 @@ final class SidePaneDividerController: NSObject, UIGestureRecognizerDelegate, UI
         return browser.sidePaneDirection * pan.translation(in: browser.view).x
     }
 
-    /// Takes the divider from where it is (at rest, or mid-settle: the spring stops under the
-    /// finger) and readies the sides to move without laying out. Bumps the side-pane intent gate
-    /// once when the drag begins (never on live drag frames; F6).
+    /// Takes the divider from where it is (at rest, or mid-settle: the spring stops under the finger)
+    /// and readies the sides to move without laying out.
     private func begin(cause: PaneCause) -> Bool {
         guard let browser, let layout = browser.duo.layout else { return false }
         guard browser.sidePaneUI.beginUserWidthDrag(cause: cause) else { return false }
@@ -256,9 +252,8 @@ final class SidePaneDividerController: NSObject, UIGestureRecognizerDelegate, UI
               takeOverArmed: drag.isTakeOverArmed)
     }
 
-    /// Puts the divider at `x` this frame: the pane's column, the page's background past its edge,
-    /// the bar's lane and the dims. Constants and frames only: the page and the pane's content keep
-    /// their frames.
+    /// Puts the divider at `x` this frame. Constants and frames only: the page and the pane's content
+    /// keep their frames.
     private func apply(x proposed: CGFloat, closeArmed: Bool = false, takeOverArmed: Bool = false) {
         guard let browser, let geometry else { return }
         #if DEBUG
@@ -287,19 +282,17 @@ final class SidePaneDividerController: NSObject, UIGestureRecognizerDelegate, UI
             browser.duo.panesTrailing.constant = -(span.upperBound - x)
         }
         #endif
-        // Only what moves: the pane's two constants (one incremental solve; its header lays out,
-        // its content is frozen), the strip and the handle. The bar, the header's top and the
-        // page stay as they are until the divider rests, so the root's own pass does nothing else.
-        // The pane: a card as wide as the pages, laid out once when the move began, slid by a
-        // transform. No constraint, no layout pass: only the transform and a few frames change.
+        // The pane is a card as wide as the pages, laid out once when the move began and slid by a
+        // transform. The bar, the header's top and the page stay as they are until the divider
+        // rests, so no layout pass runs per frame.
         if !isLaidOutAsCard {
             isLaidOutAsCard = true
             browser.view.setNeedsLayout()
             browser.view.layoutIfNeeded()
         }
         pane?.view.transform = CGAffineTransform(translationX: browser.sidePaneDirection * (x - span.lowerBound), y: 0)
-        // The header keeps to what is in view: expand and close at the trailing edge, the picker
-        // as wide as the column allows. Three small controls lay out; nothing else in the pane.
+        // The header keeps to what is in view. Three small controls lay out; nothing else in the
+        // pane.
         pane?.setVisibleWidthWhileMoving(span.upperBound - x)
         // The card ends at the pages' span (a Right sidebar lies past it): a mask, no layout.
         CATransaction.begin()
@@ -312,11 +305,9 @@ final class SidePaneDividerController: NSObject, UIGestureRecognizerDelegate, UI
         if pane?.view.layer.mask !== cardMask { pane?.view.layer.mask = cardMask }
         if let column = browser.sidePaneUI.dragColumn, let layout = browser.duo.layout {
             place(column: column, layout: layout)
-            // The bar keeps its lane until the rest: once the column passes the lane's end the
-            // header steps under the bar's row, as it rests there, instead of sliding under its
-            // buttons; beside the status items it leaves their row as soon as it no longer fits
-            // there and comes up to it only at the rest (the content holds its top, so only the
-            // header moves; a no-op otherwise).
+            // The bar keeps its lane until the rest: once the column passes the lane's end the header
+            // steps under the bar's row instead of sliding under its buttons. Beside the status items
+            // it leaves their row as soon as it does not fit there and comes up only at the rest.
             if let pane {
                 pane.setHeaderPlacement(browser.sidePaneHeaderPlacement(column: column, layout: layout, pane: pane, moving: true), animated: true)
             }
@@ -347,7 +338,7 @@ final class SidePaneDividerController: NSObject, UIGestureRecognizerDelegate, UI
         handle.isArmed = close || takeOver
         Motion.animate(Motion.sidePaneArm, changes: { [veil] in
             pane.view.alpha = close ? 0.55 : 1
-            // A light ink veil: the page stays readable as context while the grip carries the state.
+            // Light enough that the page stays readable as context.
             veil.alpha = takeOver ? 0.45 : 0
         })
     }
@@ -360,9 +351,8 @@ final class SidePaneDividerController: NSObject, UIGestureRecognizerDelegate, UI
 
     // MARK: Settle
 
-    /// Moves the divider to `outcome` (a release, a double tap, the menu, a key, VoiceOver, the
-    /// expand button): one spring from where it is, with `velocity` (pt/s along x). The growing
-    /// side gets its new frame as it starts, the shrinking side as it ends.
+    /// Moves the divider to `outcome`: one spring from where it is, with `velocity` (pt/s along x).
+    /// The growing side gets its new frame as it starts, the shrinking side as it ends.
     /// `contentFirst`: the pane's content takes its width at the start even when the pane narrows
     /// (a move no finger holds); a drag's release keeps it frozen until the rest.
     @discardableResult
@@ -483,7 +473,7 @@ final class SidePaneDividerController: NSObject, UIGestureRecognizerDelegate, UI
     }
 
     /// The window's state takes `outcome` (no layout): its width, or the pane over the whole width.
-    /// `settle(to:cause:)` has already authorized and recorded the choice on `SidePaneUIState`.
+    /// `settle(to:cause:)` has already recorded the choice.
     private func applyToWindow(_ outcome: SidePaneDividerOutcome) {
         guard let browser else { return }
         switch outcome {
@@ -499,9 +489,9 @@ final class SidePaneDividerController: NSObject, UIGestureRecognizerDelegate, UI
         }
     }
 
-    /// The pane's content takes the column's width (one layout pass for the section).
-    /// `width` given: the content takes its width after the settle now and stays frozen at it
-    /// while the column grows (one layout pass at the start); none: it rejoins the column at rest.
+    /// The pane's content takes the column's width (one layout pass for the section). With `width`
+    /// it takes its width after the settle now and stays frozen at it while the column grows;
+    /// without, it rejoins the column at rest.
     private func commitPane(width: CGFloat? = nil) {
         guard let pane, pending?.commitsPane == true else { return }
         pending?.commitsPane = false
@@ -555,12 +545,10 @@ final class SidePaneDividerController: NSObject, UIGestureRecognizerDelegate, UI
         browser.updateButtons()
     }
 
-    /// The pane was asked for again while its close settles (the window's state says open again,
-    /// `BrowserViewController.openSidePane`, which has already authorized `cause` and updated
-    /// `SidePaneUIState`): the same spring turns around from where the pane is, at the speed it
-    /// has, to the width it rests at, and the page narrows once inside it, as in any opening.
-    /// (Codex review, 2026-12-10: cancelling the close first hid the pane, and the open slid it in
-    /// again from the edge.)
+    /// The pane was asked for again while its close settles (`openSidePane` has already updated the
+    /// state): the same spring turns around from where the pane is, at the speed it has, and the page
+    /// narrows once inside it. Cancelling the close first would hide the pane, and the open would
+    /// slide it in again from the edge.
     func reopen() {
         guard isSettlingToClose, let browser else { return }
         let velocity = driver.velocity
@@ -573,9 +561,8 @@ final class SidePaneDividerController: NSObject, UIGestureRecognizerDelegate, UI
         commitPage(outcome)
     }
 
-    /// The window's scene left the screen with a settle under way (no finger on the divider):
-    /// it ends where it was going at once, so nothing is left half way or lands in one frame on
-    /// return, as the pane's own slide does (`settleSidePane`).
+    /// The window's scene left the screen with a settle under way: it ends where it was going at
+    /// once, so nothing is left half way or lands in one frame on return.
     func settleNow() {
         guard drag == nil, driver.isRunning else { return }
         driver.complete()
@@ -585,9 +572,9 @@ final class SidePaneDividerController: NSObject, UIGestureRecognizerDelegate, UI
     var isSettlingForTest: Bool { drag == nil && driver.isRunning }
     #endif
 
-    /// The pane is closed while a settle to a width runs (a double tap, a key, the menu): the
-    /// same spring turns toward the edge from where the pane is, at the speed it has, instead of
-    /// jumping to the width first. false when no such settle runs or `cause` is stale.
+    /// The pane is closed while a settle to a width runs: the same spring turns toward the edge from
+    /// where the pane is, at the speed it has, instead of jumping to the width first. false when no
+    /// such settle runs or `cause` is stale.
     func closeWhileSettling(cause: PaneCause) -> Bool {
         guard driver.isRunning, drag == nil, let outcome = pending?.outcome, outcome != .close else { return false }
         return settle(to: .close, velocity: driver.velocity, cause: cause)
@@ -620,8 +607,7 @@ final class SidePaneDividerController: NSObject, UIGestureRecognizerDelegate, UI
 
     // MARK: Taps, menu, keys, VoiceOver
 
-    /// Double tap on the handle: back to the opening width (AppKit's double click on a split's
-    /// divider restores the ideal width). Already there, nothing to do.
+    /// Double tap on the handle: back to the opening width. Already there, nothing to do.
     @objc private func doubleTapped() {
         guard let browser, browser.sidePaneDividerMayAct, let layout = browser.duo.layout,
               let divider = layout.sidePaneDivider else { return }
@@ -640,8 +626,8 @@ final class SidePaneDividerController: NSObject, UIGestureRecognizerDelegate, UI
     @discardableResult
     func move(to outcome: SidePaneDividerOutcome, spring: Spring? = nil, cause: PaneCause) -> Bool {
         guard let browser, let layout = browser.duo.layout, layout.sidePaneDivider != nil else { return false }
-        // Authorize `cause` BEFORE stopping any running spring (a stale `.late` call must never
-        // interrupt a user's running Full Width spring; F6).
+        // Before stopping any running spring: a stale `.late` call must never interrupt the user's
+        // own.
         guard browser.sidePaneUI.allows(cause) else { return false }
         if driver.isRunning {
             driver.stop()
@@ -653,8 +639,7 @@ final class SidePaneDividerController: NSObject, UIGestureRecognizerDelegate, UI
         prepareMove(layout: layout)
         if outcome == .takeOver { setArmed(close: false, takeOver: true) }
         // Not a finger: the content takes its new width at the start and rides the move, so
-        // nothing lays out again once it rests (design review, 2026-12-07: a link from a thread
-        // narrowed the pane, then the conversation snapped to Narrow ~0.5 s after it).
+        // nothing snaps to a new width once it rests.
         return settle(to: outcome, spring: spring, contentFirst: true, cause: cause)
     }
 
@@ -755,9 +740,8 @@ final class SidePaneDividerController: NSObject, UIGestureRecognizerDelegate, UI
         return abs(velocity.x) > abs(velocity.y)
     }
 
-    /// The page's and the pane's own pans that start on the strip wait for the divider to decide:
-    /// in the pane that includes its stack's edge swipe back, whose edge is the strip (Messages'
-    /// conversation goes back from anywhere else in the pane, by its full-width swipe).
+    /// The page's and the pane's own pans that start on the strip wait for the divider to decide.
+    /// That includes the pane's stack's edge swipe back, whose edge is the strip.
     func gestureRecognizer(
         _ gestureRecognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer
     ) -> Bool {
@@ -779,18 +763,14 @@ final class SidePaneDividerController: NSObject, UIGestureRecognizerDelegate, UI
 
 /// Who asked for the page that is about to show (`BrowserViewController.givePageItsRoom`).
 enum PageAsk: Equatable {
-    /// From outside the page on screen: another app, a widget, Shortcuts, Spotlight, Handoff, a
-    /// notification, New Tab or a search from outside, a new window's page, a link's menu, a
-    /// toast's Show, a comment's link.
+    /// From outside the page on screen: a widget, Shortcuts, Spotlight, Handoff, a notification, a
+    /// new tab or window's page, a link's menu, a toast's Show, a comment's link.
     case outside
-    /// A page link that brought Plain forward from outside the app: another app's link (Plain
-    /// the default browser), a universal link, the share extension's Open in Plain, a widget's
-    /// or Shortcuts' page. As `.outside`, and Messages in every form goes: a side pane on Messages
-    /// closes too, so no message shows over or beside the link's page (owner, 2026-12-18: "when I
-    /// click a link my messages aren't exposed").
+    /// A page link that brought Plain forward from outside the app. As `.outside`, and Messages in
+    /// every form goes: a side pane on Messages closes too, so no message shows over or beside the
+    /// link's page.
     case linkFromOutside
-    /// An ordinary link tapped in Messages, once its tab opens: as `.linkFromOutside` (owner,
-    /// 2026-12-26: "should open a new tab with that link and dismiss messages").
+    /// An ordinary link tapped in Messages, once its tab opens: as `.linkFromOutside`.
     case chat
     /// A place on the page that a Plain Team card shows: the chat stays beside it.
     case place
@@ -802,8 +782,7 @@ enum PageAsk: Equatable {
     /// A page in a split's other pane.
     case otherPane
     /// One of this window's tabs another window asked to show (Switch to Window), already in its
-    /// pane: as `.outside`, and a split's covered half closes the side pane. (Other doors make
-    /// room before their tab has a pane, so they cannot tell.)
+    /// pane: as `.outside`, and a split's covered half closes the side pane.
     case requestedTab
 }
 
@@ -814,51 +793,36 @@ extension BrowserViewController {
     /// gives the page back beside it at the window's width.
     @discardableResult
     func toggleSidePaneTakeOver(cause: PaneCause) -> Bool {
-        // Full Width tapped under the search (its button acts before the search closes,
-        // `SidePaneTouchWatcher.onControlLift`): the search ends first, as the tap asks.
+        // Full Width tapped under the search (its button acts before the search closes): the
+        // search ends first, as the tap asks.
         if cause.isUser, isEditingAddress { dismissSearchSheet(.messages) }
         guard sidePaneDividerMayAct, let divider = sidePaneUI.divider else { return false }
         return divider.move(to: sidePaneUI.takesOver ? .rest(sidePaneUI.restWidth) : .takeOver, cause: cause)
     }
 
     /// A page someone asked for is about to show: the one way any of them gets its room
-    /// (`PageAsk` says who asked). Whatever covers the page gives way, decided here from the
-    /// state, whatever is moving at the time:
-    /// - a post's viewer (over Messages or in the page area) closes, except for `.post`, where
-    ///   the viewer is the page;
-    /// - Messages over the page (its full-screen surface) closes: the state says so, the button
-    ///   with it, and the surface goes down as the page comes in, one move;
-    /// - beside the page, a pane with the whole width (or settling to it) gives the page back:
-    ///   the divider springs it there when it can move, else the state ends Full Width now and
-    ///   the layout draws it (mid-resize the resize's own layout, no spring of its own);
-    /// - a post from a chat (or a Plain Team place) also steps the pane down to Narrow, and the
-    ///   page comes out from under it (owner, 2026-12-07);
+    /// (`PageAsk` says who asked). Whatever covers the page gives way, decided here from the state,
+    /// whatever is moving at the time:
+    /// - a post's viewer closes, except for `.post`, where the viewer is the page;
+    /// - Messages over the page (its full-screen surface) closes, in one move with the page's arrival;
+    /// - a pane with the whole width (or settling to it) gives the page back: the divider springs it
+    ///   there when it can move, else the state ends Full Width now and the layout draws it;
+    /// - a post from a chat (or a Plain Team place) also steps the pane down to Narrow;
     /// - a page asked for in a split's other pane closes the side pane, which covers it;
     /// - a link from outside Plain (`.linkFromOutside`) or from a chat (`.chat`) closes a side pane
     ///   on Messages too.
     ///
-    /// Inside the window, Messages' own coverings need no other door: the surface covers every
-    /// control that could ask and owns the keys (`allowsShortcut`; one that asks for a page comes
-    /// here), as does the window's undo when it brings a page (`browserUndoDidAct`: a shake, the
-    /// Edit menu), and the post viewer goes with any other tab (`show`) or address (`load`).
-    /// The newest intent owns the screen: a page asked for before Messages opened that ends after
-    /// it (a slow load, Reader still reading, a popup's Open, a post's link waiting on iOS) comes
-    /// in under Messages, as any load does; opening Messages was the later ask.
-    /// A tab the user picks or an address typed comes into view too (owner, 2026-12-10, "Show the
-    /// page"): `showPicked` and the address field's submit call this with `.requestedTab`.
-    ///
-    /// Owner, 2026-12-09: "it stays on the Messages sheet; it should dismiss then and just show
-    /// me the link I clicked in a tab." Not for a page that stays inside Messages (the post viewer
-    /// opening over a chat), a tab opened behind the one on screen, or a tab that changes under
-    /// Messages by itself (one closed): those never call this. Messages keeps its place: opened
-    /// again, it is on the same chat, where it was. (Each way in once made room its own way, and
-    /// each in-between state was found one entry at a time: rounds SR4 to SR7.)
+    /// The newest intent owns the screen: a page asked for before Messages opened that ends after it
+    /// comes in under Messages, as any load does. Never called for a page that stays inside Messages
+    /// (the post viewer opening over a chat), a tab opened behind the one on screen, or a tab that
+    /// changes under Messages by itself. Messages keeps its place: opened again, it is on the same
+    /// chat.
     @discardableResult
     func givePageItsRoom(for ask: PageAsk, animated: Bool = true, cause: PaneCause) -> Bool {
         guard sidePaneUI.allows(cause) else { return false }
-        // Back's zoom into a chat's card is the other way: it puts Messages on screen, so the
-        // page asked for meanwhile gets its room when that zoom lands (`messagesBackEnded`).
-        // (The post viewer's own zoom does not hold it: the viewer goes, below.)
+        // Back's zoom into a chat's card puts Messages on screen: the page asked for meanwhile gets
+        // its room when that zoom lands (`messagesBackEnded`). The post viewer's own zoom does not
+        // hold it: the viewer goes, below.
         if ask != .post, messagesUI.isZoomingBack, !isShowingPostViewer {
             messagesUI.pageAskedDuringBack = (ask, animated, cause.ticket ?? sidePaneUI.ticket())
             return true
@@ -870,18 +834,18 @@ extension BrowserViewController {
             }
         }
         guard sidePaneUI.isRequested else { return true }
-        // A link from outside or from a chat never opens beside the chat: the pane on Messages closes with the
-        // page's arrival, and keeps its place (which chat, its scroll, the draft) for next time.
+        // The pane on Messages closes with the page's arrival, and keeps its place (which chat, its
+        // scroll, the draft) for next time.
         if ask == .linkFromOutside || ask == .chat, sidePaneUI.section == .messages {
             return closeSidePane(animated: animated, cause: cause)
         }
         if ask == .otherPane {
-            // In a split the pane covers the second page (`DuoLayout.sidePaneCoversSecondPane`),
-            // and with the whole width both: the page would open out of sight (second round 7).
+            // In a split the pane covers the second page, and with the whole width both: the page
+            // would open out of sight.
             return closeSidePane(animated: animated, cause: cause)
         }
-        // A page that lands in a split's second pane, which the pane covers there (Switch to
-        // Window to that half): the pane closes for it, as for `.otherPane` (second round 11).
+        // A page that lands in a split's second pane, which the pane covers there: the pane closes
+        // for it, as for `.otherPane`.
         if ask == .requestedTab, session.tabs.shownSplit != nil, session.tabs.focusedPane == 1,
            duo.layout?.sidePaneCoversSecondPane == true {
             return closeSidePane(animated: animated, cause: cause)
@@ -926,8 +890,7 @@ extension BrowserViewController {
             }
             return narrowed
         }
-        // The divider cannot move now: the state gives the page its room, and the layout draws
-        // it (mid-resize, the resize's own layout; during the pane's own open, one glide).
+        // The divider cannot move now: the state gives the page its room, and the layout draws it.
         let rest: SidePaneWidth? = if case .rest(let width) = target, duo.layout?.sidePaneCoversSecondPane != true { width } else { nil }
         guard sidePaneUI.set(restWidth: rest, takesOver: false, cause: cause) else { return false }
         saveSidePaneState()
@@ -1006,9 +969,8 @@ extension BrowserViewController {
         sidePaneUI.controller?.view.transform = .identity
     }
 
-    /// A hardware keyboard (any iPhone, the iPad): Control-Command-S shows or hides the pane,
-    /// Control-Command-] and -[ step its width (Narrow, Half, Two Thirds, Full Width and back).
-    /// Keys play no haptics (docs/ui-reference.md, "Haptics", rule 8).
+    /// A hardware keyboard: Control-Command-S shows or hides the pane, Control-Command-] and -[ step
+    /// its width (Narrow, Half, Two Thirds, Full Width and back). Keys play no haptics.
     func sidePaneKeyCommands() -> [UIKeyCommand] {
         guard duo.layout?.sidePaneAvailable == true, !isEditingAddress, !isShowingGallery,
               presentedViewController == nil else { return [] }
@@ -1115,8 +1077,8 @@ final class SidePaneDividerHandle: UIView {
     }
 
     private func restyle(animated: Bool) {
-        // Secondary ink at rest (tertiary read as a hairline on the paper, design review 1), the
-        // label's ink under the pointer or the finger, the accent once a line is armed.
+        // Secondary ink at rest (tertiary reads as a hairline on the paper), the label's ink under
+        // the pointer or the finger, the accent once a line is armed.
         let color: UIColor = isArmed ? Palette.accent : (state == .dragging || isHovered ? .label : .secondaryLabel)
         let changes = { [self] in
             pill.backgroundColor = color
@@ -1158,8 +1120,8 @@ final class SidePaneDividerHandle: UIView {
 // MARK: - Measuring the drag and slide (Debug builds, `-PlainMeasureDivider`)
 
 /// Frame times while the divider or side pane moves, and the main thread's work per frame, logged
-/// as `[plain-measure]` lines for the perf proof (docs/research/resizable-pane.md, "Measured").
-/// `-PlainDividerLive` instead resizes the page's web view every frame, the way this avoids.
+/// as `[plain-measure]` lines. `-PlainDividerLive` instead resizes the page's web view every frame,
+/// the way this avoids.
 @MainActor
 final class SidePaneDividerMeter {
     /// Per-part wall times and main-thread CPU time for one slide frame, in milliseconds.

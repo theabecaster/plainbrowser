@@ -7,9 +7,8 @@ import UIKit
 // MARK: - The start screen in the paper: a new tab's is made, search presses it in
 
 /// The start screen's parts go into the paper as the search sheet comes and are pressed up out of it
-/// as the sheet leaves (`EmptyTabView.takeImprint`, driven by `+SearchSheet`). A new tab's start
-/// screen is made the same way in front of the person, and its sheet comes a moment later
-/// (docs/decisions.md, "The start screen, pressed into the paper"). Private is no variant of it.
+/// as the sheet leaves. A new tab's start screen is made the same way in front of the person, and its
+/// sheet comes a moment later (docs/decisions.md, "The start screen, pressed into the paper").
 extension BrowserViewController {
     /// Opens the field of a tab that just came, its start screen made first where that is seen
     /// (`StartMaking`). The keyboard never waits.
@@ -19,8 +18,7 @@ extension BrowserViewController {
         makeStartScreen(door)
         let opens = !isEditingAddress
         beginAddressEditing()
-        // The ink is felt by itself, and is the only thing that is. The swipe was felt as its card armed: its
-        // release is silent.
+        // The ink is felt by itself, and is the only thing that is. The swipe was felt as its card armed.
         if opens, modeFillUI.ink != nil || door == .swipe { tabsUI.start.sinksUnfelt() }
         // The field did not open (a surface covers the bar): the start screen is made all the same.
         if !isEditingAddress { makeStartScreenNow() }

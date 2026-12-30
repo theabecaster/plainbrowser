@@ -14,10 +14,10 @@ final class SidePaneStage: UIView {
 
 // MARK: - The side pane while the switcher shows
 
-/// The switcher has the whole window: nothing stands beside it (owner, 2026-12-22). The side pane
-/// is put away, not closed. Its state (`SidePaneUIState`), its layout, the page's frame beside it
-/// and what is saved stay as they are; only its stage leaves toward its edge with the zoom and
-/// comes back with it. Whether it is put away is read from the switcher, never stored.
+/// The switcher has the whole window: nothing stands beside it. The side pane is put away, not
+/// closed: its state, its layout, the page's frame beside it and what is saved stay as they are;
+/// only its stage leaves toward its edge with the zoom and comes back with it. Whether it is put
+/// away is read from the switcher, never stored.
 extension BrowserViewController {
     /// The switcher shows and the pane is out beside it. Not a pane the switcher opened over (the
     /// whole width): that one stays under it, as the page does.
@@ -47,9 +47,9 @@ extension BrowserViewController {
     }
 
     /// The page keeps its narrower frame under the switcher, so where the pane or the sidebar stood
-    /// the blur showed a strip of another shade, as if something still stood there. The page's own
-    /// color fills the window under the blur instead, as far as the switcher is in (`progress`).
-    /// Not where the switcher fades in over the whole pane: that is one even ground already.
+    /// the blur would show a strip of another shade. The page's own color fills the window under the
+    /// blur instead, as far as the switcher is in (`progress`). Not where the switcher fades in over
+    /// the whole pane: that is one even ground already.
     func placeSwitcherGround(_ progress: CGFloat) {
         guard let gallery = tabsUI.gallery else {
             tabsUI.switcherGround?.removeFromSuperview()
@@ -72,8 +72,8 @@ extension BrowserViewController {
         tabsUI.switcherGround?.alpha = min(max(progress, 0), 1)
     }
 
-    /// The page's own color; Coal for a private tab, whose page is most often white: that showed
-    /// where the pane stood while the private switcher came and went.
+    /// The page's own color; Coal for a private tab, whose page is most often white and would show
+    /// where the pane stood.
     private func colorSwitcherGround() {
         guard let ground = tabsUI.switcherGround else { return }
         let isPrivate = currentTab?.isPrivate == true

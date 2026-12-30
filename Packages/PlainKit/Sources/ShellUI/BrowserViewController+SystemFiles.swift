@@ -7,9 +7,9 @@ import WebEngine
 // MARK: - Calendar, contact and AR files from pages (docs/decisions.md, "Calendar, contact and AR files")
 
 extension BrowserViewController {
-    /// A page's calendar file, contact card or 3D model: the system's own sheet, as Safari shows
-    /// it, over whatever is on screen. The person adds the event or the contact there, or cancels;
-    /// Plain adds nothing. The engine saves the file as a download only when this can't be shown.
+    /// A page's calendar file, contact card or 3D model: the system's own sheet, over whatever is on
+    /// screen. The person adds the event or the contact there; Plain adds nothing. The engine saves
+    /// the file as a download only when this can't be shown.
     public func download(_ download: Download, show content: SystemFileContent, done: @escaping () -> Void) -> Bool {
         // No window (the scene is going): the file is saved as a download instead.
         guard view.window != nil else { return false }
@@ -41,10 +41,8 @@ extension BrowserViewController {
 }
 
 /// Dismisses a system sheet when it says it is finished (Add, Done or Cancel) and runs `done` once,
-/// whichever way it went. The delegate of EventKitUI's sheet
-/// (`eventEditViewController:didCompleteWithAction:`), ContactsUI's
-/// (`contactViewController:didCompleteWithContact:`), Quick Look's and the presentation's, by
-/// selector where the framework is not linked.
+/// whichever way it went. The delegate of EventKitUI's sheet, ContactsUI's, Quick Look's and the
+/// presentation's, by selector where the framework is not linked.
 private final class SystemSheetWatcher: NSObject, UIAdaptivePresentationControllerDelegate, QLPreviewControllerDelegate {
     private var done: (() -> Void)?
     nonisolated(unsafe) private static var key: UInt8 = 0

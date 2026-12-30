@@ -8,19 +8,15 @@ import PlainShared
 import UIKit
 import WebEngine
 
-/// Why a call is changing side-pane state (is the pane / Messages open, which section, width or
-/// Full Width).
-///
-/// Every mutator that can change side-pane state requires a `PaneCause` with no default so the
-/// compiler forces every caller to choose: immediate user input (`.user`), or deferred work
-/// carrying the ticket captured when it started (`.late`).
+/// Why a call is changing side-pane state (is it open, which section, width or Full Width).
+/// Every mutator requires one with no default, so the compiler makes every caller choose.
 public enum PaneCause: Sendable {
     /// Immediate user input (a tap, gesture, menu action, or keyboard shortcut). Applies and bumps
     /// the side-pane intent gate.
     case user
-    /// Deferred work completing after a wait (an app-link check, sheet dismissal, async drop load,
-    /// queued launch command, notification wait, or animation end). Applies only if `ticket` is
-    /// still current; otherwise leaves pane state unchanged and signposts `door`.
+    /// Deferred work completing after a wait (an app-link check, a sheet's dismissal, an animation's
+    /// end). Applies only if `ticket` is still current; otherwise leaves pane state unchanged and
+    /// signposts `door`.
     case late(IntentGate.Ticket, door: StaticString)
 
     var isUser: Bool {
@@ -34,19 +30,16 @@ public enum PaneCause: Sendable {
     }
 }
 
-/// The side pane's state in one window: whether the user opened it, what it shows, its width / Full
-/// Width choice, its constraints and the edge swipe. One stored property on `BrowserViewController`.
+/// The side pane's state in one window: whether the user opened it, what it shows, its width, its
+/// constraints and the edge swipe.
 ///
-/// `isRequested` and `section` are the window's one answer to "what is open at the side", and
-/// so to "is Messages open" (`BrowserViewController.isMessagesOpen`): the bar's Messages button,
-/// the pane and Messages' full-screen surface are all drawn from them, and nothing else stores
-/// it (docs/state-rules.md, principle 9; docs/decisions.md, "A control never stores the state it
-/// shows"). They and the user width / Full Width choice (`restWidth`, `takesOver`, `widthChoice`)
-/// change only through `SidePaneUIState` mutators taking `PaneCause`, which bump `intents` on
-/// every real change and tell the window at once.
+/// `isRequested` and `section` are the window's one answer to "is Messages open": the bar's
+/// Messages button, the pane and Messages' full-screen surface are all drawn from them
+/// (docs/decisions.md, "A control never stores the state it shows"). They and the user's width
+/// choice change only through mutators taking `PaneCause`, which bump `intents` on every real
+/// change and tell the window at once.
 final class SidePaneUIState {
-    /// The window's user-chosen width and Full Width record, owned here so a divider drag start,
-    /// width preset, or Full Width choice bumps `intents` through the owner (F6).
+    /// The window's user-chosen width and Full Width.
     struct WidthChoice: Equatable, Sendable {
         var restWidth: SidePaneWidth = .narrow
         var takesOver = false
@@ -54,24 +47,24 @@ final class SidePaneUIState {
 
     var controller: SidePaneController?
     /// Holds everything the pane draws (itself, its divider): the switcher puts the pane away by
-    /// moving and hiding this alone (`+SidePaneAway`), and the pane's own state, layout and
-    /// motion never know. Made with the controller.
+    /// moving and hiding this alone (`+SidePaneAway`), and the pane's own state, layout and motion
+    /// never know.
     var stage: SidePaneStage?
-    /// The user opened it (More, the edge swipe, History, Find on Page, the Messages button). It
-    /// shows where the layout allows (`DuoLayout.sidePaneColumn`), and comes back there after a
-    /// fold. On Messages, where the pane cannot show, Messages fills the window instead.
+    /// The user opened it. It shows where the layout allows (`DuoLayout.sidePaneColumn`), and comes
+    /// back there after a fold. On Messages, where the pane cannot show, Messages fills the window
+    /// instead.
     private(set) var isRequested = false
     private(set) var section: SidePaneSection = .reader
-    /// The window's monotonic side-pane intent gate, bumped inside `SidePaneUIState`'s mutators on
-    /// every real change of `isRequested`, `section`, or width / Full Width choice. Deferred work
-    /// captures a ticket when it starts and passes `.late(ticket, door:)`, so a late completion
-    /// never undoes a newer pane choice (its content still opens).
+    /// The window's side-pane intent gate, bumped on every real change of `isRequested`, `section`
+    /// or the width choice. Deferred work captures a ticket when it starts and passes
+    /// `.late(ticket, door:)`, so a late completion never undoes a newer pane choice (its content
+    /// still opens).
     private(set) var intents = IntentGate()
     /// The window draws what follows from the state (the bar, Messages' surface), in the same
     /// turn as the change. Set by the window.
     var onChange: () -> Void = {}
 
-    /// Captures the current side-pane intent generation for work that finishes after a wait.
+    /// A ticket for work that finishes after a wait.
     func ticket() -> IntentGate.Ticket {
         intents.ticket()
     }
@@ -96,10 +89,8 @@ final class SidePaneUIState {
     }
 
     /// The one way `isRequested`, `section`, `restWidth`, and `takesOver` change together, so
-    /// nothing ever sees half a change (a pane asked for on Reader never passes through "open on
-    /// Messages"). `.user` applies and bumps `intents` on any real change. `.late` applies and
-    /// bumps only if its ticket is still current; otherwise leaves pane state and `intents`
-    /// unchanged, signposts `door`, and returns false.
+    /// nothing ever sees half a change. `.user` applies and bumps `intents` on any real change;
+    /// `.late` only if its ticket is still current, else it signposts `door` and returns false.
     @discardableResult
     func set(
         requested: Bool? = nil, section: SidePaneSection? = nil,
@@ -125,9 +116,8 @@ final class SidePaneUIState {
         return true
     }
 
-    /// Records a width or Full Width choice synchronously when a move or settle begins (before the
-    /// spring commits `restWidth`/`takesOver`), bumping `intents` through the owner so late work
-    /// answering mid-spring cannot undo the choice (F6).
+    /// Records a width or Full Width choice when a move or settle begins (before the spring commits
+    /// it), bumping `intents` so late work answering mid-spring cannot undo the choice.
     @discardableResult
     func chooseWidth(restWidth: SidePaneWidth? = nil, takesOver: Bool? = nil, cause: PaneCause) -> Bool {
         guard allows(cause) else { return false }
@@ -141,9 +131,8 @@ final class SidePaneUIState {
         return true
     }
 
-    /// Marks the start of a user divider drag (called once on `.began`, never on live `.changed`
-    /// frames), bumping `intents` through the owner so late work answering mid-drag cannot alter
-    /// the pane (F6).
+    /// Marks the start of a user divider drag (once on `.began`, never on `.changed`), bumping
+    /// `intents` so late work answering mid-drag cannot alter the pane.
     @discardableResult
     func beginUserWidthDrag(cause: PaneCause) -> Bool {
         guard allows(cause) else { return false }
@@ -152,22 +141,21 @@ final class SidePaneUIState {
     }
 
     /// Commits `restWidth` and `takesOver` at the end of a divider settle whose choice was already
-    /// authorized and recorded through `chooseWidth` or `beginUserWidthDrag`.
+    /// recorded through `chooseWidth` or `beginUserWidthDrag`.
     func commitSettledWidth(restWidth: SidePaneWidth? = nil, takesOver: Bool? = nil) {
         if let restWidth { self.restWidth = restWidth }
         if let takesOver { self.takesOver = takesOver }
         widthChoice = WidthChoice(restWidth: self.restWidth, takesOver: self.takesOver)
     }
 
-    /// Reconciles `widthChoice` with the committed `restWidth` and `takesOver` when a divider
-    /// settle is cancelled before committing, so a repeated choice (such as Full Width) bumps
-    /// `intents` instead of looking unchanged.
+    /// Sets `widthChoice` back to the committed width when a divider settle is cancelled before
+    /// committing, so the same choice made again bumps `intents` instead of looking unchanged.
     func reconcileWidthChoice() {
         widthChoice = WidthChoice(restWidth: restWidth, takesOver: takesOver)
     }
 
-    /// Restores saved scene state once at launch (`restoreSidePaneIfNeeded`), before interactive
-    /// commands run. Does not bump `intents` so a cold-launch link's ticket stays valid.
+    /// Restores saved scene state once at launch, before interactive commands run. Does not bump
+    /// `intents`, so a cold-launch link's ticket stays valid.
     func restore(
         requested: Bool? = nil, section: SidePaneSection? = nil,
         restWidth: SidePaneWidth? = nil, takesOver: Bool? = nil
@@ -183,10 +171,8 @@ final class SidePaneUIState {
         if requestChanged { onChange() }
     }
 
-    /// Layout-only reconciliation (`messagesFollowLayout`, where a narrow window cannot show
-    /// Messages over the gallery/sheet or an unfolded post viewer needs the page area back): does
-    /// not take a `PaneCause` because it reconciles presentation constraints to the current layout,
-    /// never deferred work.
+    /// Fits the state to the current layout (`messagesFollowLayout`). Takes no `PaneCause`: it is
+    /// never for deferred work.
     func reconcileForLayout(requested: Bool? = nil, takesOver: Bool? = nil) {
         var requestChanged = false
         if let requested, requested != isRequested {
@@ -229,7 +215,6 @@ final class SidePaneUIState {
         }
     }
 
-    /// Runs a timeout fallback through `LateWork.timeOut`.
     @discardableResult
     func timeOut(
         work: inout LateWork,
@@ -249,10 +234,9 @@ final class SidePaneUIState {
     /// The open and close spring is running: layout passes leave the pane's transform to it.
     var isAnimating = false
     /// Drives the open and close slide frame by frame: its value is the pane's offset from its
-    /// column toward the trailing edge, in points (0 = in place). It lands on its rest once it is
-    /// within half a point and moves less than that a frame, as the divider's settle does: the
-    /// spring's sub-point tail would otherwise keep the slide running about 0.4 s after the eye
-    /// sees it stop, and the bar takes only the starting control's taps until the slide ends.
+    /// column toward the trailing edge, in points (0 = in place). It lands once it is within half a
+    /// point: the spring's sub-point tail would keep the slide running about 0.4 s after the eye sees
+    /// it stop, and the bar takes only the starting control's taps until the slide ends.
     let slideDriver = SpringDriver(spring: Motion.sidebarSettleSpring(flicked: false), restDistance: 0.5)
     /// The caller's completion for the running open or close slide, ended early if turned around.
     var slideCompletion: (() -> Void)?
@@ -296,13 +280,12 @@ final class SidePaneUIState {
     /// This launch opens a page link from outside (`launchWillOpen`): a pane left on Messages
     /// comes back closed, so the chat never shows before the link's page, not even for a frame.
     var restoresMessagesClosed = false
-    /// The width the divider rests at in this window, and whether the pane has the whole width.
-    /// What the layout is decided from: mutated only through `SidePaneUIState` methods (F6), and
-    /// they come back with the scene.
+    /// The width the divider rests at in this window, and whether the pane has the whole width: what
+    /// the layout is decided from. They come back with the scene.
     private(set) var restWidth: SidePaneWidth = .narrow
     private(set) var takesOver = false
-    /// The latest width/Full Width choice the person asked for (updated synchronously before a
-    /// spring commits `restWidth`/`takesOver`).
+    /// The latest width choice the person asked for, set before a spring commits
+    /// `restWidth`/`takesOver`.
     private(set) var widthChoice = WidthChoice()
     /// The page shows although the layout has the pane take over: a drag or a settle is giving
     /// the width back.
@@ -316,21 +299,18 @@ final class SidePaneUIState {
 
 // MARK: - The side pane (Reader, Find, History next to the page)
 
-/// On a wide screen (the top bar's screens: the Duo's inner screen) the side pane shows the page's
-/// article, Find's matches or History in a column beside the page: 30% of the pages' width, at
-/// least 250 pt, on the trailing side. In a split it takes the second pane's place; partly folded
-/// the page and the pane take one side of the fold each. More's Show Side Pane, a swipe in from the
-/// trailing edge, History and Find on Page open it; its close button, a swipe toward the edge and
-/// More's Hide Side Pane close it. Opening narrows the page once, inside the pane's spring.
+/// On a wide screen the side pane shows the page's article, Find's matches, History or Messages in
+/// a column beside the page, on the trailing side. In a split it takes the second pane's place;
+/// partly folded the page and the pane take one side of the fold each. Opening narrows the page
+/// once, inside the pane's spring.
 extension BrowserViewController {
     /// The side pane is open and on screen.
     var isSidePaneShown: Bool { sidePaneUI.isRequested && duo.layout?.sidePaneColumn != nil }
 
-    /// The side pane works in the layout's x, measured from the leading edge: `DuoLayout`'s frames
-    /// reach the pane, the pages and the bar through leading and trailing constraints, so in a
-    /// right-to-left layout the pane sits at the left and mirrors as a whole, header and seam
-    /// included. What the pane sets by hand (transforms, frames, touches, the edge it slides from)
-    /// goes through these: 1 or -1 for a distance along x, and a frame on the screen.
+    /// The side pane works in the layout's x, measured from the leading edge, so in a right-to-left
+    /// layout the pane sits at the left and mirrors as a whole. What the pane sets by hand
+    /// (transforms, frames, touches, the edge it slides from) goes through these: 1 or -1 for a
+    /// distance along x, and a frame on the screen.
     var sidePaneDirection: CGFloat { view.effectiveUserInterfaceLayoutDirection == .rightToLeft ? -1 : 1 }
 
     /// `rect`, in the layout's leading-based x, where it is on the screen (the root view).
@@ -348,7 +328,6 @@ extension BrowserViewController {
         sidePaneUI.gestures = gestures
         let pan = sidePaneUI.edgePan
         pan.edges = sidePaneEdge
-        // The edge follows the layout's direction (`sidePaneEdge`), set again if it changes.
         registerForTraitChanges([UITraitLayoutDirection.self]) { (controller: BrowserViewController, _) in
             controller.sidePaneUI.edgePan.edges = controller.sidePaneEdge
         }
@@ -370,8 +349,7 @@ extension BrowserViewController {
         return session.reader.isAvailable(in: page) == false
     }
 
-    /// What shows in Reader's place while it cannot work for the page: Find on a page, else
-    /// History (docs/state-rules.md: every control earns its place).
+    /// What shows in Reader's place while it cannot work for the page: Find on a page, else History.
     var sidePaneReaderStandIn: SidePaneSection {
         let hasPage = currentTab.map { $0.url != nil && session.pool.webView(for: $0) != nil } ?? false
         return hasPage ? .find : .history
@@ -390,7 +368,7 @@ extension BrowserViewController {
         // first, so the pane never opens out of sight or beside it.
         if isShowingGallery { dismissGalleryFading() }
         // A close by the divider still settling turns around where the pane is, on the divider's
-        // own spring: the state says open, then the spring heads back to the rest.
+        // own spring.
         if !sidePaneUI.isRequested, let divider = sidePaneUI.divider, divider.isSettlingToClose {
             let section = section ?? sidePaneUI.section
             controller.show(section)
@@ -469,7 +447,7 @@ extension BrowserViewController {
         sidePaneUI.controller?.pageDidChange()
     }
 
-    /// The page sheet's window chip: Show or Hide Side Pane where the pane can show.
+    /// The page sheet's Show or Hide Side Pane, where the pane can show.
     func sidePaneMenuItems(_ rules: ControlRules) -> [UIMenuElement] {
         switch rules.sidePane {
         case .hidden:
@@ -485,7 +463,6 @@ extension BrowserViewController {
                 self?.closeSidePane(animated: true, cause: .user)
             }
             hide.accessibilityIdentifier = "menu.sidePane"
-            // On: the page sheet's Side Pane chip shows in the accent while the pane is open.
             hide.state = .on
             return [hide]
         }
@@ -498,9 +475,8 @@ extension BrowserViewController {
     /// layouts, since the row and the corner move on their own.
     func applySidePaneLayout(_ layout: DuoLayout) {
         guard let controller = sidePaneUI.controller else { return }
-        // A fold's regions or the pages' span changed under a drag or settle (book pose arriving
-        // through `updateViewConstraints`, with no size transition): it stops at the window's
-        // width, and this pass places everything.
+        // A fold's regions or the pages' span changed under a drag or settle, with no size
+        // transition: it stops at the window's width, and this pass places everything.
         if sidePaneUI.isRequested, let span = sidePaneUI.divider?.activeSpan, layout.sidePaneDivider?.span != span {
             sidePaneUI.divider?.cancel(relayout: false)
         }
@@ -514,12 +490,11 @@ extension BrowserViewController {
             sidePaneUI.divider?.place(column: nil, layout: layout)
             return
         }
-        // What the pane shows is the state's section: a section asked for while the pane was out
-        // of sight (Messages opened on the folded phone) is the one it comes back on. Before it
-        // shows, so it is simply there.
-        // Not Messages while the surface still holds it (an unfold, before Messages follows the
-        // layout): `messagesFollowLayout` lands the surface's chat in the pane first, then shows
-        // it, so the chat the pane held before the fold is never marked on screen, nor read.
+        // A section asked for while the pane was out of sight (Messages opened on the folded phone)
+        // is the one it comes back on, set before it shows.
+        // Not Messages while the surface still holds it (an unfold): `messagesFollowLayout` lands
+        // the surface's chat in the pane first, so the chat the pane held before the fold is never
+        // marked on screen, nor read.
         if sidePaneUI.isRequested, controller.asked != sidePaneUI.section || controller.section != sidePaneUI.section,
            !(sidePaneUI.section == .messages && messagesSurfaceHoldsMessages) {
             controller.show(sidePaneUI.section)
@@ -528,8 +503,7 @@ extension BrowserViewController {
         updateSidePaneStatusGround()
         if let span = sidePaneUI.divider?.activeSpan, sidePaneUI.dragColumn != nil {
             // The divider is moving: the pane is a card as wide as the pages, laid out once and slid
-            // into the column by a transform (`SidePaneDividerController.apply`); its header and
-            // content are frozen, so no frame inside it changes per frame.
+            // into the column by a transform, so no frame inside it changes per frame.
             setConstant(sidePaneUI.leading, span.lowerBound)
             setConstant(sidePaneUI.width, span.upperBound - span.lowerBound)
             controller.view.transform = CGAffineTransform(translationX: sidePaneDirection * (column.minX - span.lowerBound), y: 0)
@@ -537,9 +511,9 @@ extension BrowserViewController {
             if !sidePaneUI.isAnimating, controller.view.transform != .identity, sidePaneUI.dragColumn == nil {
                 controller.view.transform = .identity
             }
-            // Partly folded, the fold lies between the page and the pane's column: the pane's
-            // paper runs from the page's edge across it (the gap read as a blank column), and its
-            // header and content keep to the column, off the fold.
+            // Partly folded, the fold lies between the page and the pane's column: the pane's paper
+            // runs across it, or the gap reads as a blank column. Its header and content keep to the
+            // column, off the fold.
             let acrossFold = foldBefore(column)
             setConstant(sidePaneUI.leading, column.minX - acrossFold)
             setConstant(sidePaneUI.width, column.width + acrossFold)
@@ -564,11 +538,10 @@ extension BrowserViewController {
     }
 
     /// Where the pane's header sits (`SidePaneHeaderPlacement`): on the top bar's row beside it;
-    /// under the row where the bar is over the column (the pane with the whole width, or dragged
-    /// past the page's minimum); where the status items sit over the column (the Duo's clock and
-    /// battery in the top-trailing corner), on their row too, ending before them, wherever the
-    /// room beside them holds the whole header, else under them. `moving`: the divider is moving,
-    /// and a header under the items stays there until the rest.
+    /// under the row where the bar is over the column; where the status items sit over the column
+    /// (the Duo's top-trailing corner), on their row, ending before them, if the room beside them
+    /// holds the whole header, else under them. `moving`: the divider is moving, and a header under
+    /// the items stays there until the rest.
     func sidePaneHeaderPlacement(
         column: CGRect, layout: DuoLayout, pane: SidePaneController, moving: Bool = false, laneEnd: CGFloat? = nil
     ) -> SidePaneHeaderPlacement {
@@ -581,8 +554,7 @@ extension BrowserViewController {
     }
 
     /// The status items' corner lies over `column` (on screen): the pane's opaque paper is under
-    /// them, whatever its header does (beside them, under them, or under the bar's row while the
-    /// pane has the whole width: the pane sits over the bar's band, under its controls).
+    /// them, whatever its header does.
     func sidePaneCoversStatusItems(_ column: CGRect) -> Bool {
         guard let corner = makeTopGeometry(stripHeight: 0).corner else { return false }
         let shown = sidePaneScreenRect(column)
@@ -590,8 +562,8 @@ extension BrowserViewController {
     }
 
     /// An iPad's status bar runs over the page's end and the pane's, in one color. In private it is light on
-    /// Coal, so Coal runs on across the pane's top (left to the system, which reads each end's ground, the
-    /// clock often turned black on Coal). The Duo's stands whole over one of the two.
+    /// Coal, so Coal runs on across the pane's top: left to the system, which reads each end's ground, the
+    /// clock often turns black on Coal. The Duo's stands whole over one of the two.
     func updateSidePaneStatusGround() {
         guard let pane = sidePaneUI.controller else { return }
         let shows = pill.isPrivateTint && duo.topGeometry != nil && makeTopGeometry(stripHeight: 0).corner == nil
@@ -671,14 +643,12 @@ extension BrowserViewController {
     }
 
     /// Opens or closes the pane: the state changes first (the bar draws itself from it in the
-    /// same turn), then the layout is decided for it and laid out once inside the spring (each
-    /// web view gets one new frame), the pane slides in from or out to the trailing edge, and the
-    /// page insets follow when it rests.
+    /// same turn), then the layout is decided for it and laid out once inside the spring, the pane
+    /// slides in from or out to the trailing edge, and the page insets follow when it rests.
     ///
-    /// A call while an earlier one still moves turns the pane around from where it is: the spring
-    /// retargets from the place on screen, and only the newest run's end does the rest work,
-    /// reading the state as it is then, never what its own call asked for. (Before 2026-12-09
-    /// every run's end acted on its own `open`, and a reopen first threw the pane back off screen.)
+    /// A call while an earlier one still moves turns the pane around from where it is, and only the
+    /// newest run's end does the rest work, reading the state as it is then, never what its own call
+    /// asked for.
     @discardableResult
     func setSidePane(
         open: Bool, section: SidePaneSection? = nil, takesOver: Bool? = nil, flicked: Bool, animated: Bool = true,
@@ -707,10 +677,9 @@ extension BrowserViewController {
         return true
     }
 
-    /// Reconciles the side pane's visible presentation to the CURRENT `sidePaneUI.isRequested`
-    /// without changing `isRequested`, `section`, or `intents`. Called by `messagesFollowLayout`
-    /// when a window resize moves Messages between surface and side pane, and by `settleSidePane`
-    /// when its scene enters the background.
+    /// Fits the pane's presentation to the current `sidePaneUI.isRequested` without changing the
+    /// state or `intents`: when a window resize moves Messages between surface and side pane, and
+    /// when the scene enters the background.
     func reconcileSidePanePresentation(open: Bool, animated: Bool = false) {
         guard let controller = sidePaneUI.controller else { return }
         animateSidePanePresentation(controller: controller, open: open, flicked: false, animated: animated, completion: nil)
@@ -766,8 +735,8 @@ extension BrowserViewController {
         reconcileSidePanePresentation(open: sidePaneUI.isRequested, animated: false)
     }
 
-    /// Ends the slide's hold on the bar and the page: the lane, the start layout and the bar's starter.
-    /// Every path that ends a slide calls it (rest, snap, settle, edge swipe), so the bar never stays dead.
+    /// Ends the slide's hold on the bar and the page. Every path that ends a slide calls it (rest,
+    /// snap, settle, edge swipe), or the bar stays dead.
     func clearSlideLane() {
         sidePaneUI.slideLane = nil
         sidePaneUI.slideStartLayout = nil
@@ -795,10 +764,9 @@ extension BrowserViewController {
         var layoutDuration: CFTimeInterval = 0
         #endif
         if let lane = sidePaneUI.slideLane {
-            // A bounce past the end (up to a quarter of the travel) keeps the bar joined to the
-            // pane; the lane never moves back past where the slide started, so a turn-around that
-            // still carries the old speed cannot push the bar past its first place. Under a point
-            // left puts the lane at its end.
+            // A bounce past the end keeps the bar joined to the pane; the lane never moves back past
+            // where the slide started, so a turn-around that still carries the old speed cannot push
+            // the bar past its first place. Under a point left puts the lane at its end.
             let span = lane.fromOffset - lane.toOffset
             let progress: CGFloat
             if abs(span) < 1 {
@@ -846,8 +814,7 @@ extension BrowserViewController {
         if sidePaneUI.slideLane != nil {
             sidePaneUI.slideStallFrames += 1
             if sidePaneUI.slideStallFrames == 3, let stall = Self.debugSlideStall {
-                // Debug frame strips only; a stall in the middle of the slide shows it pausing and
-                // going on from where it was, never jumping.
+                // Debug frame strips only.
                 let end = CACurrentMediaTime() + stall
                 while CACurrentMediaTime() < end {}
             }
@@ -863,9 +830,8 @@ extension BrowserViewController {
         sidePaneUI.slideCompletion = nil
         priorCompletion?()
         sidePaneUI.slideCompletion = completion
-        // Nothing is drawn in the background; a slide started there would come back already over,
-        // in one frame.
-        // Nor under the switcher, which has put the pane away.
+        // A slide started in the background would come back already over, in one frame. Nor under
+        // the switcher, which has put the pane away.
         let animated = animated && view.window?.windowScene?.activationState != .background
             && sidePaneUI.stage?.isHidden != true
         // Still on its way out (or in) from an earlier call: it turns around from there.
@@ -881,17 +847,16 @@ extension BrowserViewController {
             controller.view.isHidden = false
             if !wasDragging, !inFlight {
                 controller.view.transform = CGAffineTransform(translationX: sidePaneDirection * offset, y: 0)
-                // Its content laid out at the open width before the spring, so only the slide
-                // moves: laid out inside it, from the closed pane's zero width, the picker and
-                // the rows flew in from the corner over the bar (owner, 2026-12-07: "the show
-                // side pane button transition also stutters").
+                // Its content laid out at the open width before the spring, so only the slide moves:
+                // laid out inside it, from the closed pane's zero width, the picker and the rows fly
+                // in from the corner over the bar.
                 if let column = sidePaneColumnIfOpened(), column.width > 0 {
                     UIView.performWithoutAnimation {
                         // Bounds and center, not frame: the slide's transform is already set.
                         controller.view.bounds = CGRect(x: 0, y: 0, width: column.width, height: view.bounds.height)
                         controller.view.center = CGPoint(x: column.midX, y: view.bounds.midY)
-                        // Its header, and in private the Coal over it, are in place from the first frame:
-                        // in a pane that was never open they came down from its top edge during the slide.
+                        // Its header, and in private the Coal over it, are in place from the first frame: in
+                        // a pane that was never open they would come down from its top edge during the slide.
                         updateSidePaneStatusGround()
                         let layout = DuoLayout(layoutInput())
                         controller.setHeaderPlacement(sidePaneHeaderPlacement(
@@ -968,8 +933,8 @@ extension BrowserViewController {
             done()
             return
         }
-        // Reduce Motion: a 0.2 s crossfade of the window's content, as the side tabs do; the
-        // pane never cuts in or out (docs/ui-motion.md, rule 5).
+        // Reduce Motion: a 0.2 s crossfade of the window's content; the pane never cuts in or
+        // out (docs/ui-motion.md, rule 5).
         if Motion.prefersCrossfade {
             Motion.crossfade(view, changes: snap, completion: done)
             return
@@ -1031,8 +996,7 @@ extension BrowserViewController {
         )
         sidePaneUI.slideStartLayout = (column: startLayout.sidePaneColumn, lane: toLane)
         // Core Animation carries the parts that are not the pane, the page edge or the bar (such
-        // as the sidebar going to its rail). The lane constants are skipped above and the page
-        // edge stays wide under the pane.
+        // as the sidebar going to its rail).
         Motion.animate(spring: spring, changes: { self.view.layoutIfNeeded() })
         #if DEBUG
         sidePaneUI.slideMeter?.cancel()
@@ -1040,10 +1004,9 @@ extension BrowserViewController {
         sidePaneUI.slideStallFrames = 0
         sidePaneUI.slideMeterFrame = 0
         #endif
-        // One clock for the pane, the page's edge and the bar, as the Messages surface does. It
-        // starts at the first frame drawn, and a late frame moves it on by two frames at most
-        // instead of catching up by the wall clock (the pane held at 946 then jumped to 836 on
-        // the Duo's inner screen under load).
+        // One clock for the pane, the page's edge and the bar. It starts at the first frame drawn,
+        // and a late frame moves it on by two frames at most: catching up by the wall clock makes
+        // the pane jump under load.
         sidePaneUI.slideDriver.animate(
             to: target, spring: spring, fromFirstFrame: true, in: view,
             onFrame: { [weak self] offset in self?.placeSidePaneSlide(controller, at: offset) },
@@ -1053,10 +1016,9 @@ extension BrowserViewController {
 
     #if DEBUG
     /// `-PlainSidePane reader|find|history` (and `-PlainFind <text>` for Find), Debug builds: the
-    /// pane open after launch's pages have loaded, for captures of states a test reaches by touch.
+    /// pane open after launch's pages have loaded, for captures.
     /// `-PlainSidePaneWidth narrow|half|wide|full` opens it at that width (not saved).
-    /// `-PlainSidePaneCloseAfter <seconds>` closes the pane after that delay (Debug, for frame
-    /// strips of the close).
+    /// `-PlainSidePaneCloseAfter <seconds>` closes the pane after that delay.
     public func debugSidePane(_ value: String?, find: String?) {
         guard let value, let section = SidePaneSection(rawValue: value) else { return }
         let arguments = ProcessInfo.processInfo.arguments
@@ -1098,8 +1060,7 @@ extension BrowserViewController {
         guard !sidePaneUI.didRestore, let scene = view.window?.windowScene else { return }
         sidePaneUI.didRestore = true
         guard let raw = SceneState.string(forKey: Self.sidePaneKey, in: scene.session) else { return }
-        // "open|closed:<section>[:<width>[:full]]" (the width since the divider; an older value
-        // has none and opens Narrow).
+        // "open|closed:<section>[:<width>[:full]]"; without a width it opens Narrow.
         let parts = raw.split(separator: ":").map(String.init)
         let section = parts.count > 1 ? SidePaneSection(rawValue: parts[1]) : nil
         let restWidth = parts.count > 2 ? SidePaneWidth(rawValue: parts[2]) : nil
@@ -1112,8 +1073,7 @@ extension BrowserViewController {
         let hidesForLink = onMessages && sidePaneUI.restoresMessagesClosed
         guard parts.first == "open", !opensMessagesOverWindow, !hidesForLink else {
             sidePaneUI.restore(section: section, restWidth: restWidth)
-            // Kept closed, as the link's warm arrival would have left it: a later launch without
-            // a link does not bring the chat back unasked.
+            // Kept closed: a later launch without a link does not bring the chat back unasked.
             if hidesForLink { saveSidePaneState() }
             return
         }
@@ -1151,7 +1111,7 @@ extension BrowserViewController {
 
     /// The swipe in from the trailing edge may begin: the pane can show and is closed, nothing
     /// else holds the screen, and the page has nowhere forward to go: there the edge is WebKit's
-    /// swipe forward, as in every browser (`FixedChoices.forwardSwipeBeforeSidePane`).
+    /// swipe forward (`FixedChoices.forwardSwipeBeforeSidePane`).
     var sidePaneSwipeMayBegin: Bool {
         duo.layout?.sidePaneAvailable == true && !sidePaneUI.isRequested && !isEditingAddress && !isShowingGallery
             && presentedViewController == nil && !sidePaneUI.isAnimating && !edgeSwipeGoesForward && !isMessagesSurfaceOpen
@@ -1292,9 +1252,8 @@ extension BrowserViewController {
 #endif
 
 /// The side pane's gestures: the swipe in from the trailing edge opens it, a swipe toward the edge
-/// on the pane closes it. The edge swipe takes the trailing edge only where the pane can open and
-/// the page has nothing forward; with a page forward it never begins and WebKit's swipe forward
-/// runs, as Back's edge does (the opener swipe takes over only without history).
+/// on the pane closes it. With a page forward the edge swipe never begins and WebKit's swipe
+/// forward runs.
 final class SidePaneGestures: NSObject, UIGestureRecognizerDelegate {
     private weak var browser: BrowserViewController?
 
@@ -1312,9 +1271,9 @@ final class SidePaneGestures: NSObject, UIGestureRecognizerDelegate {
     }
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        // The swipe toward the edge on the pane: not while the divider is moving it.
-        // A conversation in the pane goes back to its list first, as the edge swipe in any stack:
-        // only from the list does the swipe close the pane.
+        // The swipe toward the edge on the pane: not while the divider is moving it. A
+        // conversation in the pane goes back to its list first: only from the list does the swipe
+        // close the pane.
         if gestureRecognizer is UISwipeGestureRecognizer {
             return browser?.sidePaneUI.divider?.isActive != true && browser?.sidePaneCanGoBack != true
         }
@@ -1322,9 +1281,8 @@ final class SidePaneGestures: NSObject, UIGestureRecognizerDelegate {
     }
 
     /// A touch on the divider's strip is the divider's, not the pane's swipe toward the edge. A
-    /// touch on a list's row is the row's: its swipe toward the edge shows the row's leading
-    /// actions (Messages' Pin and Read). It closed the whole pane instead (final batch,
-    /// 2026-12-06, the Duo's inner screen).
+    /// touch on a list's row is the row's: its swipe toward the edge shows the row's leading actions
+    /// (Messages' Pin and Read), and would otherwise close the whole pane.
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         guard gestureRecognizer is UISwipeGestureRecognizer, let browser, let divider = browser.sidePaneUI.divider else {
             return true
@@ -1344,9 +1302,8 @@ final class SidePaneGestures: NSObject, UIGestureRecognizerDelegate {
         return false
     }
 
-    /// A list's row is under `point` (in `view`'s coordinates), whatever view the touch landed
-    /// on: a row whose actions were just put away sits under the list's own swipe views for a
-    /// moment, and the capture's swipe one way, a tap, then the other way still closed the pane.
+    /// A list's row is under `point` (in `view`'s coordinates), whatever view the touch landed on: a
+    /// row whose actions were just put away sits under the list's own swipe views for a moment.
     static func listRow(at point: CGPoint, in view: UIView) -> Bool {
         for subview in view.subviews where !subview.isHidden && subview.alpha > 0.01 {
             let local = subview.convert(point, from: view)

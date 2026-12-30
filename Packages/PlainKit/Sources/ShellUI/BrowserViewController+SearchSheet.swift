@@ -5,7 +5,7 @@ import os
 import PerfSignposts
 import UIKit
 
-/// The search sheet's open and close (docs/research/arc-address-expand.md).
+/// The search sheet's open and close.
 final class SearchSheetUIState: NSObject, UIGestureRecognizerDelegate {
     /// The same drag, begun on the field itself (the pill floats over the card).
     let fieldPan = UIPanGestureRecognizer()
@@ -40,7 +40,6 @@ final class SearchSheetUIState: NSObject, UIGestureRecognizerDelegate {
     var rest: CGRect?
     /// The root view's size `rest` was measured in for a close: another size mid-way measures again.
     var restMeasuredIn: CGSize?
-    /// The open field's frame, as last laid out.
     var open = CGRect.zero
     var style = SheetPlacement.Style.sheet
     /// How far the sheet rides (`.sheet`): the field's travel between rest and open.
@@ -65,15 +64,13 @@ final class SearchSheetUIState: NSObject, UIGestureRecognizerDelegate {
     /// Counts Reduce Motion crossfades, so only the newest one finishes a close.
     var crossfades = 0
     /// A touch began on an editable text input in the visible side pane while the search sheet was
-    /// open (`SidePaneTouchWatcher`). Consumed once on lift, cancel, reset or another close; lift
-    /// records `.messages` after editing ended only when `pendingPaneTextInput` holds first
-    /// responder.
+    /// open (`SidePaneTouchWatcher`). Consumed once on lift, cancel, reset or another close.
     var paneTouchPending = false
     /// The editable text input in the side pane that the pending touch began on, held weakly so
     /// lift can verify it took focus.
     weak var pendingPaneTextInput: UIView?
     #if DEBUG
-    /// The last dismissal reason recorded by `recordSearchSheetDismissal(_:)`, for unit tests.
+    /// The last recorded dismissal reason, for unit tests.
     var debugLastDismissal: SearchSheet.Dismissal?
     #endif
 }
@@ -82,9 +79,9 @@ final class SearchSheetUIState: NSObject, UIGestureRecognizerDelegate {
 
 /// One spring, one progress value. On a phone (and the Duo's outer screen) the bottom bar grows
 /// into a sheet: the pill rides up to the sheet's top and becomes the field, the card rides with
-/// it, the bar's buttons ride up and fade, the page stays sharp and dims. Under a top bar (the
-/// Duo's inner screen) the pill stays in the bar and the card grows down from it. Everything is
-/// laid out open before the first frame; the progress only moves, scales and fades.
+/// it, the bar's buttons ride up and fade, the page dims. Under a top bar the pill stays in the
+/// bar and the card grows down from it. Everything is laid out open before the first frame; the
+/// progress only moves, scales and fades.
 extension BrowserViewController {
     /// The open field's top, from the root view's top (`.sheet`).
     var searchFieldTop: CGFloat {
@@ -115,7 +112,7 @@ extension BrowserViewController {
     // MARK: Open and close
 
     /// The field has ended but the sheet is still shrinking into the pill (the close's last
-    /// frames): the bar's gestures wait for it (`acceptsBarGestures`), and so does the taught swipe up.
+    /// frames): the bar's gestures and the taught swipe up wait for it.
     var closingSearchSheet: Bool { sheetUI.isLaidOutOpen && !isEditingAddress }
 
     /// Lays the sheet out open and grows it from the pill. Called with the mode already switched.
@@ -149,10 +146,9 @@ extension BrowserViewController {
         #endif
     }
 
-    /// The switcher opens over the open field (⌘⇧\, or Tabs beside a wide top bar's field): the
-    /// field ends at once, with no shrink of its own, so the page (or the resting start screen)
-    /// zooms into its card as from rest while the keyboard leaves. Ends editing as any other way
-    /// out but the user's own close: a New Tab stays, a card.
+    /// The switcher opens over the open field: the field ends at once, with no shrink of its own, so
+    /// the page (or the resting start screen) zooms into its card as from rest while the keyboard
+    /// leaves. A New Tab stays, a card.
     func closeFieldForSwitcher() {
         clearPendingPaneTouch()
         applyEditingLayout(false, animated: false)
@@ -228,7 +224,7 @@ extension BrowserViewController {
             let crossfade = ui.crossfades
             ui.driver.jump(to: target)
             // At once inside the fade: a transition animates what its changes move, and the sheet
-            // rode up after all.
+            // would ride up after all.
             Motion.crossfade(view, changes: { UIView.performWithoutAnimation { self.applyFocusProgress(target) } }, completion: {
                 guard crossfade == ui.crossfades else { return }
                 finish()
@@ -306,7 +302,7 @@ extension BrowserViewController {
                 if target == 1 { pill.growBorder(at: start, withGlass: false) }
                 CATransaction.flush()
             }
-            // UIKit starts it some milliseconds late: at full speed the border stood 5 pt off its end.
+            // UIKit starts it some milliseconds late: at full speed the border would stand off its end.
             if let (motion, layer) = pill.glassMotion {
                 ui.rendered.start(with: motion, of: layer)
                 ui.driver.follow(from: start) { [weak pill] in pill?.glassStart }
@@ -337,8 +333,7 @@ extension BrowserViewController {
         return [ui.open, ui.rest ?? ui.open, sheet.placedCard, CGRect(x: ui.style == .sheet ? 0 : 1, y: ui.travel, width: 0, height: 0)]
     }
 
-    /// The open is over: the field is at rest, so its text is selected now (during the motion a
-    /// keystroke replaced it all the same) and the caret shows.
+    /// The open is over: the field is at rest, so its text is selected now and the caret shows.
     private func searchSheetDidSettleOpen() {
         coverStartScreen()
         noteDefaultAskInSight()
@@ -363,8 +358,7 @@ extension BrowserViewController {
         sheet.isHidden = true
         // One that stays (a closed account) comes back over the page.
         showPendingToast()
-        // The next open starts from an empty list: its rows are there on its first frame, with
-        // nothing of this search to crossfade from.
+        // The next open starts from an empty list, with nothing of this search to crossfade from.
         sheet.clear()
         launchUI.frost.alpha = 0
         pill.setFocusProgress(0)
@@ -392,7 +386,6 @@ extension BrowserViewController {
         takeOverSheetMotion()
         guard ui.isLaidOutOpen, view.window != nil else { return }
         ui.isMeasuring = true
-        // The shape the bar rests in, by the rules without the field (`restingBarBeside`).
         ui.barBeside = restingBarBeside
         UIView.performWithoutAnimation {
             ui.isLaidOutOpen = false
@@ -525,7 +518,6 @@ extension BrowserViewController {
             pill.grabber.setFade(barAlpha)
         case .sheet:
             guard buttonBar.superview != nil else { return }
-            // The bar's buttons ride up with the sheet and fade (Arc Search).
             buttonBar.transform = CGAffineTransform(translationX: 0, y: -ui.travel * p)
             buttonBar.alpha = barAlpha
             pill.grabber.setFade(SearchSheetGeometry.handles(progress: p).bar)
@@ -541,8 +533,8 @@ extension BrowserViewController {
         pill.setMorphScale(x: scale.width, y: scale.height, restWidth: rest.width, landing: moving || !isEditingAddress)
     }
 
-    /// Whether the bar rests beside the pill (the start screen's shape), by the rules without the
-    /// open field: editing never has a bar shape of its own.
+    /// Whether the bar rests beside the pill, by the rules without the open field: editing never has
+    /// a bar shape of its own.
     var restingBarBeside: Bool {
         var state = rules.state
         state.isEditing = false
@@ -573,11 +565,9 @@ extension BrowserViewController {
         return SearchSheetGeometry.passesToPane(point, paneFrame: paneFrame)
     }
 
-    /// Focus (Full Keyboard Access, a keyboard's Tab) reached `item`: inside the side pane while
-    /// the search sheet is open, the sheet closes, so the control focused there acts with the
-    /// sheet gone, as after a touch. Elsewhere nothing happens.
-    /// A control acting on VoiceOver's own activation (`plainActivatesWithoutTouch`): inside the
-    /// side pane, as focus moving in.
+    /// Focus (Full Keyboard Access, a keyboard's Tab) reached a control, or VoiceOver activated one
+    /// (`plainActivatesWithoutTouch`): inside the side pane while the search sheet is open, the sheet
+    /// closes, so the control acts with the sheet gone, as after a touch.
     @objc func paneControlActivatesWithoutTouch(_ note: Notification) {
         sidePaneTookFocus(note.object as? UIView)
     }
@@ -592,7 +582,6 @@ extension BrowserViewController {
         }
     }
 
-    /// Clears any pending side-pane text-input touch state.
     func clearPendingPaneTouch() {
         sheetUI.paneTouchPending = false
         sheetUI.pendingPaneTextInput = nil
@@ -640,8 +629,7 @@ extension BrowserViewController {
         // signpost for the same close.
         clearPendingPaneTouch()
         recordSearchSheetDismissal(how)
-        // Only the field closes: a New Tab stays on its start screen, untouched or not (owner,
-        // 2026-11-30, "It stays"; until then an untouched New Tab went back to its page).
+        // Only the field closes: a New Tab stays on its start screen, untouched or not.
         endEditing()
     }
 
@@ -722,8 +710,8 @@ extension BrowserViewController {
         let dictation = focusUI.dictation
         let browse = session.summaries.isAvailable
         if !browse { focusUI.browseArmed = false }
-        // Listening: both options keep their places whatever was heard so far, the microphone in
-        // its listening look, and Browse for Me still arms and disarms.
+        // Listening: both options keep their places whatever was heard so far, and Browse for Me
+        // still arms and disarms.
         if dictation.isListening {
             return pill.setAccessory(.options(mic: .listening, browse: browse, armed: focusUI.browseArmed))
         }
@@ -785,8 +773,7 @@ extension BrowserViewController {
     }
 
     /// The microphone fades into the empty field once nothing moves it: the sheet's own motion, a
-    /// finger, a rotation or a fold. Called as each of them ends. The field keeps its size: its
-    /// options are the text's own business within it.
+    /// finger, a rotation or a fold. Called as each of them ends.
     func showWaitingMicrophone() {
         guard focusUI.microphoneWaits, sheetUI.morphInterval == nil, sheetUI.dragInterval == nil, !duo.isResizing
         else { return }
@@ -819,8 +806,8 @@ extension BrowserViewController {
 
     #if DEBUG
     /// With `-PlainTestDictation` iOS allows everything `-PlainSystemAccess` doesn't take away;
-    /// `-PlainTestDictationAsks` keeps the system's own questions,
-    /// and closes the field under them, as was seen on a phone (a simulator leaves it open).
+    /// `-PlainTestDictationAsks` keeps the system's own questions, and closes the field under them,
+    /// as a phone does (a simulator leaves it open).
     private func scriptDictationPermissions() {
         let asks = ProcessInfo.processInfo.arguments.contains("-PlainTestDictationAsks")
         let monitor = session.pool.systemAccess

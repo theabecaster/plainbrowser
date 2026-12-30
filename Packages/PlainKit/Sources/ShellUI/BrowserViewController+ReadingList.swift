@@ -10,8 +10,8 @@ import WebEngine
 // MARK: - Reading list (docs/research/bookmarks.md)
 
 extension BrowserViewController {
-    /// Read Later, or Remove from Reading List once saved (`ControlRules.readLater`), for the
-    /// page menu. `url` is the address the menu acts on (`pageAddress`).
+    /// Read Later, or Remove from Reading List once saved, for the page menu. `url` is the address
+    /// the menu acts on (`pageAddress`).
     func readLaterMenuItem(for tab: Tab, url: URL, isSaved: Bool) -> UIAction {
         let item = UIAction(
             title: isSaved ? String(localized: "Remove from Reading List") : String(localized: "Read Later"),
@@ -38,14 +38,12 @@ extension BrowserViewController {
         return item
     }
 
-    /// Read Later: saves the page with its article as a reader copy when it has one (the reader's
-    /// own extraction, already done when the reader is open), else as a link. The extraction runs
-    /// in the page's web content process and the encoding off the main thread.
+    /// Read Later: saves the page with its article as a reader copy when it has one, else as a link.
+    /// The extraction runs in the page's web content process and the encoding off the main thread.
     func saveForLater(_ tab: Tab, url: URL) {
         let signposter = Signposts.signposter
         let state = signposter.beginInterval(Signposts.readingListSave)
-        // Only a page whose readerable check said yes is parsed: no 90 KB Readability run on a page
-        // with no article.
+        // Only a page whose readerable check said yes is parsed: Readability is a heavy script.
         let page = currentRules().reader != .hidden ? session.pool.webView(for: tab) : nil
         let title = tab.title
         Haptic.success.prepare()
@@ -110,9 +108,8 @@ extension BrowserViewController {
 }
 
 extension BrowserViewController {
-    /// Pages kept from another app's share sheet reached the store (Read Later, Add to
-    /// Favorites): the favorites over the keyboard, the page sheet and an open Reading List or
-    /// Favorites sheet read them again.
+    /// Pages kept from another app's share sheet reached the store: the favorites over the keyboard,
+    /// the page sheet and an open Reading List or Favorites sheet read them again.
     public func shareSavesArrived() {
         refreshFocusContent()
         sheets.shareSavesArrived()

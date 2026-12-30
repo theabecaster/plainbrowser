@@ -10,9 +10,7 @@ import WebEngine
 //
 // A profile is its own tabs, archive, history, favorites, and cookies and website data. The
 // window's profile is the profile of the tab on screen; the gallery's switcher lists another
-// profile's tabs, and opening one of them (or a new tab there) moves the window to it. Making,
-// renaming and deleting profiles live in the switcher's menu (New Profile in More while there
-// is only Personal).
+// profile's tabs, and opening one of them (or a new tab there) moves the window to it.
 
 extension BrowserViewController {
     func wireProfiles() {
@@ -59,15 +57,15 @@ extension BrowserViewController {
         return tabs.store.profile(tabs.activeProfile)?.name
     }
 
-    /// The start screen's sentence: an empty private tab says what it keeps (the screen is dark
-    /// and titled "Private"); with two or more profiles a regular one names the window's profile.
+    /// The start screen's sentence: an empty private tab says what it keeps; with two or more
+    /// profiles a regular one names the window's profile.
     var startScreenMessage: String {
         startScreenMessage(private: currentTab?.isPrivate == true, profile: session.tabs.activeProfile)
     }
 
     /// The sentence of a start screen in `profile` (an empty tab's card names its own).
     func startScreenMessage(private isPrivate: Bool, profile: ProfileID) -> String {
-        // Under the "Private" title (EmptyTabView.setPrivate), so it needn't say private twice.
+        // Under the "Private" title, so it needn't say private twice.
         if isPrivate { return String(localized: "Plain keeps no history of private tabs.") }
         let tabs = session.tabs
         guard tabs.profiles.count > 1, let name = tabs.store.profile(profile)?.name else {
@@ -140,7 +138,6 @@ extension BrowserViewController {
 
     func galleryNewProfile() {
         let tabs = session.tabs
-        // The first new profile is most often work, so the field suggests it.
         let suggestion = tabs.profiles.count == 1 ? String(localized: "Work") : nil
         askForProfileName(
             title: String(localized: "New Profile"),
@@ -171,7 +168,7 @@ extension BrowserViewController {
         }
     }
 
-    /// Asks once, saying what goes (docs/state-rules.md §6: no surprises), then deletes.
+    /// Asks once, saying what goes, then deletes.
     private func confirmDeleteProfile(_ profile: Profile) {
         let count = session.tabs.entries(private: false, profile: profile.id).count
         let message = count == 0
@@ -197,7 +194,7 @@ extension BrowserViewController {
         if wasShown { clearPage() }
         session.tabs.deleteProfile(id)
         if wasShown {
-            // A window always shows a tab (principle 1): Personal's latest, else its fallback.
+            // A window always shows a tab: Personal's latest, else its fallback.
             if let next = session.tabs.selected {
                 show(next)
             } else {
@@ -213,7 +210,7 @@ extension BrowserViewController {
 
     /// The tab list without the profile is written first, so a crash from here on never brings
     /// the profile back without its data. Then the history waiting to be written, its database
-    /// and its website data store, off the main thread. The store is removed only after its web
+    /// and its website data store go, off the main thread. The store is removed only after its web
     /// views are gone (closed by the deletion).
     func finishProfileDeletion(_ id: ProfileID) {
         Task { [data, session] in

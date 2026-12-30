@@ -9,7 +9,7 @@ import WebEngine
 import WebKit
 
 /// What the browser keeps for the Duo layout: the last layout, the constraints it drives, the
-/// sidebar and the running fold. One stored property on `BrowserViewController`.
+/// sidebar and the running fold.
 final class DuoUIState {
     var layout: DuoLayout?
     /// The chrome's lane (pill, search field, toast): the focused pane, off a fold and the camera.
@@ -32,7 +32,6 @@ final class DuoUIState {
     var isResizing = false
     var resizeGeneration = 0
     var resizeInterval: OSSignpostIntervalState?
-    /// Side tabs (`+SideTabs`).
     var sidebar: SideTabsViewController?
     var sideTabs: SideTabs?
     var sidebarWidth: NSLayoutConstraint?
@@ -80,13 +79,12 @@ final class DuoUIState {
     var pageTabCountIsPrivate = false
     /// The lists (a profile's regular tabs by its id, the private tabs by nil) that have shown in
     /// this window and still have a tab: such a list stays with one tab
-    /// (`FixedChoices.tabListStaysOnceShown`, `updatePageTabCount`).
+    /// (`FixedChoices.tabListStaysOnceShown`).
     var tabListHeld: Set<UUID?> = []
     /// The list `pageTabCount` was counted in: a profile's id, or nil for the private tabs.
     var pageTabList: UUID??
     /// The store's panes the last layout pass read: how many, and which had the focus. A change of
-    /// the store that leaves both alone (a tab switch, a title, a load's progress) needs no pass
-    /// (`needsPaneLayout`).
+    /// the store that leaves both alone needs no pass (`needsPaneLayout`).
     var laidOutPanes: (count: Int, focused: Int)?
     /// The tab list shows: two or more page tabs, or one in a list that has shown.
     var listsTabs: Bool {
@@ -105,9 +103,8 @@ extension BrowserViewController {
             slot.loadViewIfNeeded()
             slot.view.backgroundColor = .clear
             slot.onTouch = { [weak self] onControl in self?.paneTouched(index, onControl: onControl) }
-            // A fold or rotation: the page's insets change with its web view's frame, in the same
-            // pass, never before it (the old frame with the new insets) or after the turn's
-            // animation (the new frame with the old ones). Either lays the page out at a width
+            // The page's insets change with its web view's frame, in the same pass: the old frame
+            // with the new insets, or the new frame with the old ones, lays the page out at a width
             // no screen has, and the reader loses their place.
             slot.onContainerResize = { [weak self] in
                 guard let self, duo.isResizing else { return }
@@ -115,8 +112,6 @@ extension BrowserViewController {
             }
         }
         panes.show([0], primaryWidth: nil)
-        // A tab dragged out of the strip or the sidebar and dropped on the pages opens in the
-        // other pane.
         panes.dropTarget.destination = { [weak self] id, point in self?.paneDropDestination(for: id, at: point) }
         panes.dropTarget.onDrop = { [weak self] id, pane in self?.dropTab(id, inPane: pane) }
         NotificationCenter.default.addObserver(self, selector: #selector(tabDragDidBegin(_:)), name: TabDrag.didBegin, object: nil)
@@ -148,8 +143,7 @@ extension BrowserViewController {
 
     // MARK: Layout
 
-    /// What the layout is decided from: the root view's bounds and safe area, its size classes and
-    /// the fold's reserved regions. Never the device, the screen or the orientation.
+    /// What the layout is decided from. Never the device, the screen or the orientation.
     func layoutInput() -> DuoLayoutInput {
         let bounds = view.bounds
         var safe = view.safeAreaInsets
@@ -162,8 +156,8 @@ extension BrowserViewController {
         let division = view.reservedRegions(kind: .division, options: .includeInactive).first
         var occlusions = view.occlusions
         #if DEBUG
-        // The simulator's resizable window (`devicectl device appResize`, the stand-in for the
-        // inner screen while Device Hub can't be driven) reports the outer screen's sensor regions.
+        // The simulator's resizable window (`devicectl device appResize`) reports the outer
+        // screen's sensor regions.
         if ProcessInfo.processInfo.arguments.contains("-PlainIgnoreOcclusions") { occlusions = [] }
         if let region = Self.debugStatusRegion { occlusions = [region] }
         // Laid out narrow until a test widens it (`debugWidenAfterOpening`): an unfold's stand-in.
@@ -210,8 +204,6 @@ extension BrowserViewController {
         return input
     }
 
-    /// Decides the layout for the view's current geometry and applies what changed: the sidebar,
-    /// which panes show and how wide, and the chrome's lane. Called before every layout pass.
     /// The store's panes changed since the last layout pass in what the layout reads (their
     /// number, the focus): the panes need laying out again.
     var needsPaneLayout: Bool {
@@ -277,8 +269,7 @@ extension BrowserViewController {
         applyPaneEdges(layout, force: flushSlide && sidePaneUI.divider?.isActive != true)
         let shown = layout.splitShown ? [0, 1] : [session.tabs.focusedPane]
         // Whenever nothing drives the lane (a side-pane slide, the divider), it is the layout's
-        // now, even when the layout itself did not change: a lane from another moment never
-        // stays under the bar.
+        // now, even when the layout itself did not change.
         if layout == previous, sidePaneUI.slideLane == nil, !sidePaneUI.slideDeferredLayout,
            sidePaneUI.divider?.isActive != true {
             setChromeLane(layout.chromeLane)
@@ -319,9 +310,8 @@ extension BrowserViewController {
         updatePaneLooks()
         session.pool.defaultPaneSize = layout.focusedPaneFrame.size
         // A pane's size changed without a window resize (a split, the side pane): its page may
-        // switch between desktop and mobile once it settles. A resize says so at its completion.
-        // A divider drag or settle says so itself at rest (`SidePaneDividerController.endMove`).
-        // An opening slide holds the page wide until its rest and sends the notice there.
+        // switch between desktop and mobile once it settles. A resize, a divider drag and an
+        // opening slide say so themselves when they come to rest.
         if let previous, !duo.isResizing, sidePaneUI.divider?.activeSpan == nil,
            previous.paneFrames.map(\.size) != layout.paneFrames.map(\.size) {
             if sidePaneUI.heldPanesTrailing != nil {
@@ -333,9 +323,8 @@ extension BrowserViewController {
         }
         // A pane that just came on screen or left it (a fold, a split opening).
         if previous?.splitShown != layout.splitShown || previous == nil { syncPanes() }
-        // The Tabs button and the swipe up follow whether the sidebar is on screen (one tab: it
-        // is not), so the rules are read again once the layout says so.
-        // The skinny bar's toggle follows the sidebar's side too (Left and Right swapped live).
+        // The Tabs button and the swipe up follow whether the sidebar is on screen, and the
+        // skinny bar's toggle its side, so the rules are read again once the layout says so.
         if let previous, previous.showsSidebar != layout.showsSidebar || previous.sidebarOnRight != layout.sidebarOnRight {
             updateButtons()
         }
@@ -343,8 +332,8 @@ extension BrowserViewController {
         if previous?.sidePaneColumn != nil, layout.sidePaneColumn == nil {
             sidePaneUI.controller?.paneWillHide(underSwitcher: isShowingGallery)
         }
-        // It is back with the layout (an unfold) on the section it had, which it does not show
-        // anew: that section reads the page that shows now. An opening pane does this at its rest.
+        // Back with the layout (an unfold) on the section it had: that section reads the page that
+        // shows now. An opening pane does this at its rest.
         if let previous, !previous.sidePaneAvailable, layout.sidePaneColumn != nil {
             sidePaneUI.controller?.pageDidChange()
         }
@@ -359,9 +348,9 @@ extension BrowserViewController {
         if duo.laneWidth.constant != width { duo.laneWidth.constant = width }
     }
 
-    /// Back in front (the scene became active): the bar's mode and the whole layout are worked
-    /// out again from the traits and bounds as they are now, whatever changed while the scene
-    /// was away (a turn, a fold, the system's snapshots at other sizes).
+    /// Back in front (the scene became active): the bar's mode and the whole layout are worked out
+    /// again, whatever changed while the scene was away (a turn, a fold, the system's snapshots at
+    /// other sizes).
     func relayOutOnReturn() {
         guard isViewLoaded, view.window != nil else { return }
         if barModeIsStale { updateBarMode() }
@@ -408,12 +397,11 @@ extension BrowserViewController {
         }
     }
 
-    /// Tells the pool that the panes are about to get other sizes, before any web view has one:
-    /// the pool reads where each reader is from the layout they still see (desktop or mobile
-    /// across the fold). Called with the layout about to be applied, and with none when the safe
-    /// area changed (`viewSafeAreaInsetsDidChange`): a fold changes the safe area first, which
-    /// alone makes the page wider, and announces the resize a few frames later. The top bar can go
-    /// before the resize too, with every pane's size as it was: the insets that follow move the page.
+    /// Tells the pool that the panes are about to get other sizes, before any web view has one: the
+    /// pool reads where each reader is from the layout they still see. Called with the layout about
+    /// to be applied, and with none when the safe area changed: a fold changes the safe area first,
+    /// which alone makes the page wider, and announces the resize a few frames later. The top bar can
+    /// go before the resize too, with every pane's size as it was: the insets that follow move the page.
     func notePaneSizes(_ next: DuoLayout? = nil) {
         // A window resize and a divider drag say so themselves, once, when they start.
         guard let previous = duo.layout, view.bounds.width > 0, !duo.isResizing, sidePaneUI.divider?.activeSpan == nil
@@ -448,9 +436,8 @@ extension BrowserViewController {
         updateSplitGutterTop()
     }
 
-    /// Each split pane's slot follows its page's background (what WebKit shows past the page's
-    /// edges) for the gutter's part behind the top bar. One observation per pane, only while the
-    /// split look shows; a slot whose web view changed is observed anew.
+    /// Each split pane's slot follows its page's background for the gutter's part behind the top
+    /// bar. One observation per pane, only while the split look shows.
     private func watchPaneBackgrounds(looksSplit: Bool) {
         for (index, slot) in panes.slots.enumerated() {
             let webView = looksSplit ? duo.slotTabs[index].flatMap { session.tabs.existingTab($0) }
@@ -497,8 +484,7 @@ extension BrowserViewController {
             record(wanted, inSlot: index)
             applyOtherPaneInsets(to: tab)
         }
-        // A slot no pane uses any more (a closed pane, a split that went off screen for another
-        // tab): its page leaves the screen unless a pane still shows it.
+        // A slot no pane uses: its page leaves the screen unless a pane still shows it.
         for index in duo.slotTabs.keys where index >= panes.count {
             if let old = duo.slotTabs[index], old != currentTab?.id, !isShownInOtherPane(old),
                let tab = session.tabs.existingTab(old) {
@@ -511,8 +497,7 @@ extension BrowserViewController {
     }
 
     /// An empty tab in a pane without the focus shows its start screen as a picture over its blank
-    /// web view (the live start screen is the focused pane's): the split's other half reads as the
-    /// New Tab it is. The focused pane has none.
+    /// web view: the live start screen is the focused pane's.
     private func placePaneStartPictures() {
         let panes = session.tabs.panes
         let focused = session.tabs.focusedPane
@@ -553,9 +538,8 @@ extension BrowserViewController {
         for (index, tab) in duo.slotTabs where tab == id { duo.slotTabs[index] = nil }
     }
 
-    /// Every shown page's insets for the panes' frames as they are now, during a fold or
-    /// rotation: called from the layout pass that resized a pane's container
-    /// (`PaneSlot.onContainerResize`).
+    /// Every shown page's insets for the panes' frames as they are now, called from the layout pass
+    /// that resized a pane's container during a fold or rotation.
     func applyInsetsDuringResize() {
         updatePageInsets(duringResize: true)
         for index in shownPanes where index != session.tabs.focusedPane {
@@ -567,7 +551,7 @@ extension BrowserViewController {
 
     /// The other pane has no chrome over it, but it keeps the expanded bar's inset: switching focus
     /// then never relayouts either page. Under a top bar, which spans both panes, it follows the
-    /// bar's insets instead, which never follow its resting state (`applyTopBarInsets(_:to:)`).
+    /// bar's insets instead (`applyTopBarInsets(_:to:)`).
     func applyOtherPaneInsets(to tab: Tab, duringResize: Bool = false) {
         // During a fold the window resize applies them with the new frames (`updatePageInsets`).
         guard view.bounds.height > 0, duringResize || !duo.isResizing else { return }
@@ -596,15 +580,13 @@ extension BrowserViewController {
     // MARK: Focus
 
     /// A touch went down in pane `index`: it becomes the focused one. A touch on an empty pane's
-    /// paper (the start page) opens the search field; one on its own controls (the Search button,
-    /// the shortcuts such as Private Tab, the spinnable mark) is theirs, or the field would open
+    /// paper opens the search field; one on its own controls is theirs, or the field would open
     /// under the finger and take the tap from them.
     func paneTouched(_ index: Int, onControl: Bool = false) {
         guard !isShowingGallery, presentedViewController == nil, shownPanes.contains(index) else { return }
         collapseFloatingSidebar()
         if index != session.tabs.focusedPane { focusPane(index) }
-        // A split's empty half is the empty pane it replaced (an empty tab Plain made): its
-        // paper opens the field the same way.
+        // A split's empty half opens the field the same way.
         guard !onControl, session.tabs.panes.indices.contains(index), !isEditingAddress else { return }
         let paneTab = session.tabs.panes[index]
         if paneTab.map({ session.tabs.store.emptyHalfTabIDs.contains($0) && session.tabs.isEmpty($0) }) ?? true {
@@ -644,8 +626,8 @@ extension BrowserViewController {
         session.pool.defaultPaneSize = webContainer.bounds.size
     }
 
-    /// After a pane change in the store (split, close, swap, a tab moved): the layout, the focused
-    /// pane's tab and the other pane follow it.
+    /// After a pane change in the store: the layout, the focused pane's tab and the other pane
+    /// follow it.
     func reconcilePanes(focusBefore: Int) {
         updateDuoLayout()
         view.layoutIfNeeded()
@@ -677,8 +659,8 @@ extension BrowserViewController {
         // A split shows one mode: a tab of the other kind takes the focused pane instead (and
         // ends the split), never the pane beside a page of this one.
         guard tab.isPrivate == showsPrivateMode else { return show(tab) }
-        // A split pairs one profile's tabs (D9), and opening never moves the window to another
-        // profile (F14): no menu offers it; anything else asking gets nothing.
+        // A split pairs one profile's tabs, and opening never moves the window to another profile:
+        // no menu offers it; anything else asking gets nothing.
         guard !session.tabs.isOfOtherProfile(tab) else {
             Signposts.signposter.emitEvent(Signposts.profileKept)
             return Haptic.nothingThere.play(in: view)
@@ -721,7 +703,7 @@ extension BrowserViewController {
         let signposter = Signposts.signposter
         let interval = signposter.beginInterval(Signposts.splitClose, id: signposter.makeSignpostID())
         defer { signposter.endInterval(Signposts.splitClose, interval) }
-        // A pane goes away: the soft close, as the pane starts leaving (haptics plan, §4.2).
+        // The soft close, as the pane starts leaving.
         Haptic.close.play(in: view)
         // The same motion as the entry's Close: the page left widens from its pane while a picture
         // of the closed pane closes toward its edge.
@@ -755,7 +737,7 @@ extension BrowserViewController {
     /// The shown pages' web views changed parents (Swap Panes): a move between two slots of the
     /// same size leaves WebKit's accessibility frames where the pages were, so VoiceOver would
     /// find each page where the other is. Once the move has laid out (the next turn of the run
-    /// loop), the pool has each page tell its place again (`WebViewPool.webViewDidMove`).
+    /// loop), each page tells its place again (`WebViewPool.webViewDidMove`).
     private func pagesChangedParents() {
         let tabs = shownPanes.compactMap { index -> Tab? in
             guard session.tabs.panes.indices.contains(index), let id = session.tabs.panes[index] else { return nil }
@@ -792,9 +774,8 @@ extension BrowserViewController {
 
     /// Where a dragged tab would land at `point` (in the panes' view): the pane under the finger
     /// in a split, else the second pane the drop opens. nil where a drop does nothing: no split
-    /// can show, the tab is of the other mode (a split shows one) or of another profile (a split
-    /// pairs one profile's tabs, D9), it already shows in that pane, or the side pane has the
-    /// second pane's place.
+    /// can show, the tab is of the other mode or of another profile, it already shows in that pane,
+    /// or the side pane has the second pane's place.
     func paneDropDestination(for id: TabID, at point: CGPoint) -> (pane: Int, frame: CGRect)? {
         guard canSplit, !isShowingGallery, presentedViewController == nil, !isEditingAddress, !sidePaneUI.isRequested,
               let entry = session.tabs.entry(id), entry.isPrivate == showsPrivateMode, isTabInThisWindow(id),
@@ -867,20 +848,16 @@ extension BrowserViewController {
     // MARK: Fold, unfold, rotation
 
     /// The window is about to change size (fold, unfold, rotation). Each web view gets its final
-    /// frame once: inside the transition the root view already has `size`, the layout is decided
-    /// for it and laid out in one pass (the web views follow their pane by autoresizing). The page
-    /// insets wait for the completion. No snapshot cover: WebKit scales its tiles, then reflows.
-    /// Desktop or mobile: the pool holds its checks until the completion, then each page on
-    /// screen follows its pane's new size once it settles (`WebViewPool.panesDidChange()`).
+    /// frame once: inside the transition the root view already has `size`, and the layout is laid
+    /// out for it in one pass. The page insets wait for the completion. No snapshot cover: WebKit
+    /// scales its tiles, then reflows. The pool holds its desktop or mobile checks until the
+    /// completion, then each page follows its pane's new size once it settles.
     func windowWillResize(to size: CGSize, with coordinator: any UIViewControllerTransitionCoordinator) {
         let generation = beginWindowResize(to: size)
         // The resize ends at the transition's completion, or at its end plus a margin if UIKit
-        // never calls it (a size change while the scene is in the background, a transition cut
-        // short): `isResizing` holds the page insets and parts of the layout, so it must never
-        // outlive the resize (owner, 2026-12-17 10:57: the vertical bar and a bottom pill too
-        // wide, until the app left and came back).
-        // A size transition is never interactive; the extra second only keeps a slow frame from
-        // ending it before UIKit does.
+        // never calls it (a size change in the background, a transition cut short): `isResizing`
+        // holds the page insets and parts of the layout, so it must never outlive the resize.
+        // The extra second only keeps a slow frame from ending it before UIKit does.
         let end = Motion.ensured(within: coordinator.transitionDuration + 1) { [weak self] in
             self?.endWindowResize(generation: generation)
         }
@@ -974,13 +951,12 @@ extension BrowserViewController {
         let focused = session.tabs.focusedPane
         let drops = "drops:trace=" + self.panes.dropTarget.trace.joined(separator: ">")
         // The window's safe area sides, as UIKit has them: what a page on a phone on its side
-        // keeps clear of (`RotationTests`).
+        // keeps clear of.
         let wanted = DuoLayout(layoutInput()).chromeLane
         let safe = "safe:left=\(Int(view.safeAreaInsets.left.rounded())),right=\(Int(view.safeAreaInsets.right.rounded()))"
         let bar = "bar:"
             // The bar's mode and its lane, as laid out and as the layout has them now
-            // (`DuoReturnLayoutTests`: one layout, never the vertical bar and the bottom pill's
-            // lane from another moment).
+            // (`DuoReturnLayoutTests`: both from one layout).
             + "width=\(Int(view.bounds.width.rounded()))"
             + ",edge=\(traitCollection.verticalBarEdge == .unspecified ? "none" : String(describing: traitCollection.verticalBarEdge))"
             + ",vbar=\(usesVerticalBar),glassBar=\(buttonBar.superview != nil)"

@@ -7,10 +7,9 @@ import UIKit
 import WebEngine
 
 /// Pop-ups a page opens without a tap (docs/decisions.md, "Pop-ups: held back without a tap, said
-/// once, allowed per site"; docs/state-rules.md, "Toasts"): the engine holds them back, and the
-/// page on screen says so once in a toast, "Pop-up blocked · Open". Open opens the one it speaks
-/// for; the button's menu (a long press) also has Allow Pop-ups, which remembers the site. Site
-/// Settings has the same choice as its Pop-ups row.
+/// once, allowed per site"): the engine holds them back, and the page on screen says so once in a
+/// toast. Open opens the one it speaks for; the button's menu (a long press) also has Allow
+/// Pop-ups, which remembers the site, as does Site Settings' Pop-ups row.
 extension BrowserViewController {
     /// Only a page on screen with nothing over it says it; the engine asks again on this page
     /// load only after the user taps the page.
@@ -45,7 +44,7 @@ extension BrowserViewController {
     }
 
     /// Fallback when a held-back pop-up's replay script failed: the tab still opens, and only the
-    /// side-pane effect is gated through `LateWork` using the ticket captured at the request (B1).
+    /// side-pane effect is gated, with the ticket captured at the request.
     public func tab(_ tab: Tab, openPopupFallback url: URL, ticket: IntentGate.Ticket?) {
         let resolved = ticket ?? sidePaneUI.ticket()
         sidePaneUI.finish(LateWork(ticket: resolved), door: "popup.fallback", content: {
@@ -74,11 +73,11 @@ extension BrowserViewController {
     }
 
     /// Site Settings' Pop-ups: while the site is allowed (checked, so it can be taken back), or
-    /// once this page held one back (`PagePopups.showsSiteSetting`). Allowed from the next pop-up
-    /// on, without a reload; private tabs keep it for the private session.
+    /// once this page held one back. Allowed from the next pop-up on, without a reload; private tabs
+    /// keep it for the private session.
     func popupMenuItems(for tab: Tab, url: URL) -> [UIMenuElement] {
         let pool = session.pool
-        // The page the sheet shows (a failed load's address too), as Site Settings' title does.
+        // The page the sheet shows (a failed load's address too).
         let shown = url
         let allowed = pool.popupsAllowed(in: tab, for: url)
         guard PagePopups.showsSiteSetting(allowed: allowed, heldOnPage: pool.heldPopups(in: tab)) else { return [] }

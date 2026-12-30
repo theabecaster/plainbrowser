@@ -45,9 +45,9 @@ final class PrivateLockUIState: Observable {
     /// The scene resigned active (the app switcher, Control Center, a call, the unlock sheet):
     /// private tabs are covered until it is active again.
     var isInactive = false
-    /// The locked screen asked Face ID by itself in this appearance (`askToUnlockOnce`): it
-    /// never asks again until the screen goes and comes back (the app leaves and returns, or the
-    /// window leaves private and comes back). The unlock sheet's own inactivity is not leaving.
+    /// The locked screen asked Face ID by itself in this appearance: it never asks again until the
+    /// screen goes and comes back (the app leaves and returns, or the window leaves private and comes
+    /// back). The unlock sheet's own inactivity is not leaving.
     var askedThisAppearance = false
     /// How often the window went to the background or away: what was asked for before is dropped.
     fileprivate var departures = 0
@@ -75,8 +75,8 @@ final class PrivateLockUIState: Observable {
 final class PrivateShieldController: UIViewController {
     let shield: PrivateShield
     /// What the shield leaves for, from the start of its fade: the clock is that screen's from then
-    /// on. The system picks a clock's color from what is under it, but not again when a window with
-    /// a color of its own goes: the clock stayed white on a light page.
+    /// on. The system does not pick the clock's color again when a window with a color of its own
+    /// goes, so it would stay white on a light page.
     weak var leavesFor: UIViewController? {
         didSet { setNeedsStatusBarAppearanceUpdate() }
     }
@@ -95,9 +95,9 @@ final class PrivateShieldController: UIViewController {
 extension BrowserViewController {
     var privateLock: PrivateLock { session.stores.privateLock }
 
-    /// The window shows private tabs: the mode on screen (a private tab, or a split of them), or
-    /// the switcher's private list over a regular screen. A private screen under the switcher's
-    /// regular list counts: it shows again the moment the switcher leaves.
+    /// The window shows private tabs: the mode on screen, or the switcher's private list over a
+    /// regular screen. A private screen under the switcher's regular list counts: it shows again the
+    /// moment the switcher leaves.
     var showsPrivateContent: Bool {
         if showsPrivateMode { return true }
         guard isShowingGallery, let tabs = tabsUI.galleryTabs else { return false }
@@ -108,8 +108,8 @@ extension BrowserViewController {
     /// keyboard under it.
     var isPrivateLocked: Bool { privateLockUI.shield?.look == .locked }
 
-    /// The private shield is up, or still fading. The rule: under the shield, lists change at once,
-    /// whichever way private is left (its button, New Tab from outside, the last page closing).
+    /// The private shield is up, or still fading. Under the shield, lists change at once, whichever
+    /// way private is left.
     var isUnderPrivateShield: Bool { privateLockUI.shield != nil || privateLockUI.leaving.isOn }
 
     /// Hears the lock open and close in any window.
@@ -140,11 +140,9 @@ extension BrowserViewController {
         // Nothing is drawn for a screen that is going, and no one's words are in its snapshot.
         dropInAppNotices()
         tabsUI.gallery?.dropCardsTurn()
-        // A mode crossfade's picture may still show a private page just left: gone before the
-        // system's snapshot.
+        // A mode crossfade's picture may still show a private page just left.
         dropModeCrossfades()
-        // A leaving page's close cover may show a private page: gone before the system's snapshot.
-        // A closing pane's picture too.
+        // So may a leaving page's close cover, and a closing pane's picture.
         tabsUI.closeCovers.removeAll()
         dropPanePictures()
         // A tab row's or sidebar's too, and a crossfade of any list.
@@ -245,9 +243,9 @@ extension BrowserViewController {
         let tabCount = session.tabs.entries(private: true).count
         let change = { shield.set(look, biometry: self.privateLock.biometry, tabCount: tabCount) }
         if isNew, animated, look == .locked {
-            // Moving to private while locked: the Coal is there at once (nothing private may
-            // show through), and the disc, the words and the buttons fade in on it. The cover is
-            // never animated: it must be up before the snapshot.
+            // Moving to private while locked: the Coal is there at once (nothing private may show
+            // through), and the rest fades in on it. The cover is never animated: it must be up before
+            // the snapshot.
             shield.alpha = 1
             change()
             shield.fadeContentsIn()
@@ -273,10 +271,9 @@ extension BrowserViewController {
 
     /// The locked screen asks Face ID (Touch ID, Optic ID, the passcode) by itself, once per
     /// appearance (`FixedChoices.privateUnlockAsksByItself`): when it is up in this window, the
-    /// window is active and in front, and no ask is already up (one window asks at a time). It
-    /// waits for the end of this turn, so the screen is drawn and the scene settled before the
-    /// system's sheet comes up. A cancel or a failure never asks again by itself: the button is
-    /// the retry, and the next ask comes with the next appearance.
+    /// window is active and in front, and no ask is already up. It waits for the end of this turn, so
+    /// the screen is drawn and the scene settled before the system's sheet comes up. After a cancel
+    /// or a failure the button is the retry.
     private func askToUnlockOnce() {
         guard FixedChoices.privateUnlockAsksByItself, !privateLockUI.askedThisAppearance, !privateLockUI.isInactive,
               privateLockUI.browserWindow?.windowScene?.activationState == .foregroundActive else { return }
@@ -344,7 +341,8 @@ extension BrowserViewController {
     }
 
     /// UIKit does not close a sheet that is still opening. A sheet left up would keep the next one
-    /// from opening, so it is asked again until it is gone, and stays hidden. A sheet that opened over it since is left alone.
+    /// from opening, so it is asked again until it is gone, and stays hidden. A sheet that opened
+    /// over it since is left alone.
     private func finishClosing(_ sheet: UIViewController, closing: NSHashTable<UIViewController>, quickTries: Int) {
         let root = navigationController ?? self
         guard root.presentedViewController === sheet else { return sheetIsGone() }
@@ -398,7 +396,7 @@ extension BrowserViewController {
             clearCover()
         }
         // Reduce Motion: the shield is gone at once, and its clear window stays as long as the fade
-        // would take, out of touch. Without it the system had no time to see the page and kept the
+        // would take, out of touch. Without it the system has no time to see the page and keeps the
         // wrong color for the clock.
         guard !Motion.prefersCrossfade else {
             UIView.performWithoutAnimation { shield.alpha = 0 }
@@ -415,9 +413,9 @@ extension BrowserViewController {
 
     /// The first line of every way from regular into private: true where private is locked. The system
     /// asks then, over the screen as it is, and `act` runs once, on a yes and with the window active again.
-    /// On anything else nothing happens, and `act` is forgotten: a cancel, a failure, the window going to
-    /// the background, another screen in the place of the one that asked, the lock closing again. One ask at
-    /// a time: a second wish meanwhile is dropped.
+    /// On anything else (a cancel, a failure, the window going to the background, another screen in the
+    /// place of the one that asked, the lock closing again) `act` is forgotten. One ask at a time: a second
+    /// wish meanwhile is dropped.
     func unlocksFirst(then act: @escaping @MainActor () -> Void) -> Bool {
         guard !showsPrivateContent, privateLock.isLockedOnEntering() else { return false }
         guard !privateLock.isUnlocking else { return true }
@@ -458,19 +456,18 @@ extension BrowserViewController {
 
     /// The locked screen's Leave Private: the regular tabs, with no unlock. The switcher's
     /// private list over a regular screen turns to the regular list; else Leave Private as on
-    /// any private tab (the switcher, if up, gives way to it).
+    /// any private tab.
     func leavePrivateFromLock() {
         Signposts.signposter.emitEvent(Signposts.privateLock, "leave")
         if !showsPrivateMode, isShowingGallery, let tabs = tabsUI.galleryTabs, tabs.isShowingPrivateTabs {
             tabs.setShowingPrivateTabs(false)
             tabsUI.gallery?.showList(tick: true)
         } else {
-            // A private page's sheet (Share, the page sheet) goes first: nothing of it shows as
-            // the shield leaves. The switcher's list turns regular too, so the new tab's field
-            // can open while the switcher fades.
+            // A private page's sheet goes first: nothing of it shows as the shield leaves. The
+            // switcher's list turns regular too, so the new tab's field can open while the switcher
+            // fades.
             closeSheetAtOnce()
             tabsUI.galleryTabs?.setShowingPrivateTabs(false)
-            // Under the shield, lists change at once: the switcher fades out on the regular list.
             tabsUI.gallery?.reloadTabs(animated: false)
             leavePrivate()
         }

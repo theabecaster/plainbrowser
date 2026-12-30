@@ -5,7 +5,7 @@ import UIKit
 // `-PlainSheetPaneTapAfter <ms>`, Debug builds: the next time the search sheet starts opening
 // animated, the app taps the side pane's History segment `<ms>` later through the same routing a
 // finger takes. XCUITest waits for the app to be idle before every tap, so it cannot tap inside a
-// running transition at a chosen gap; this script can.
+// running transition.
 //
 // The report is a tiny element named `debug.sheetPaneTap` on the root view: label `rest` once
 // motion ends (or `timeout` if the 10 s settle deadline passes), value one line:
@@ -22,8 +22,8 @@ private final class SheetPaneTapWatch {
 }
 
 extension BrowserViewController {
-    /// Armed by `-PlainSheetPaneTapAfter <ms>`: taps the side pane's History segment mid-open and
-    /// writes the settled state to `debug.sheetPaneTap`.
+    /// Taps the side pane's History segment mid-open and writes the settled state to
+    /// `debug.sheetPaneTap`.
     func debugSheetPaneTapOnOpen(animated: Bool) {
         guard animated, let delayMs = SheetPaneTapScript.delayMs, !SheetPaneTapScript.didArm else { return }
         SheetPaneTapScript.didArm = true
@@ -103,7 +103,6 @@ extension BrowserViewController {
             }
             defer { SpringDriver.debugOnTick = previousTick }
 
-            // Wait for the sheet's spring and the side pane's section change to settle, bounded at 10 s.
             let settleDeadline = ContinuousClock.now + .seconds(10)
             var settledFrames = 0
             while ContinuousClock.now < settleDeadline {

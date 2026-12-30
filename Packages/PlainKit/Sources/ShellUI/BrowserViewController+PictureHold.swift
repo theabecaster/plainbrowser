@@ -6,14 +6,13 @@ import UIKit
 import WebEngine
 
 /// A remembered page's picture held over its live page (the last tab after a launch, a post opened
-/// from Messages or from a proof, a sleeping tab's card: `CardFaceHold`) until the live page can take over without a blank screen between
-/// them (fix-relaunch-white; the rules: `LaunchHoldRules`). One driver for them all.
+/// from Messages or a proof, a sleeping tab's card: `CardFaceHold`) until the live page can take
+/// over without a blank screen between them. The rules are `LaunchHoldRules`.
 ///
-/// While it holds, the picture takes every touch and does nothing with it: under it is a page that
-/// has not painted, where a tap could follow a link nobody sees, and a drag would move nothing the
-/// person can see. To VoiceOver it is the page loading, not a page to read. Past the first moments
-/// (or once the person stopped the load) it eases back to about half strength over the page's
-/// paper, so it reads as the remembered page while the bar shows the load.
+/// While it holds, the picture takes every touch: under it is a page that has not painted, where a
+/// tap could follow a link nobody sees. To VoiceOver it is the page loading. Past the first moments
+/// (or once the person stopped the load) it eases back to half strength over the page's paper, so
+/// it reads as the remembered page while the bar shows the load.
 @MainActor
 final class PictureHold {
     /// Why the hold ended: the rules' reason, or `nil` when the tab or the picture went (another
@@ -73,9 +72,8 @@ final class PictureHold {
         touchWatch = touch
     }
 
-    /// A finger came down on the picture: the next beat lets it go once the tab's load has begun
-    /// (until then the hold's own start and give-up still run: a page that never starts must not
-    /// be left blank with no Reload).
+    /// A finger came down on the picture: the next beat lets it go once the tab's load has begun.
+    /// Until then the hold goes on: a page that never starts must not be left blank with no Reload.
     private var wasTouched = false
 
     private func touched() {
@@ -171,13 +169,13 @@ final class PictureHold {
         Task { @MainActor [weak self, weak tab] in
             guard let tab else { return }
             // While it loads, only the browser's own first contentful paint counts: a parsed body
-            // with a ground colour can still be unpainted (b93: a snapshot then was white). Once
-            // the load has ended, a laid-out body counts too (a page with no text or picture).
+            // with a ground colour can still be unpainted. Once the load has ended, a laid-out body
+            // counts too (a page with no text or picture).
             let painted = await pool.firstPaint(in: tab, contentfulOnly: tab.isLoading)
             guard let self, !self.ended, tab.navigationCount == navigation else { return }
             if painted {
                 self.paintedNavigation = navigation
-                // The page is there: not a touch more goes to the picture over it.
+                // The page is there: no more touches go to the picture over it.
                 if self.limit != nil, let onEnd = self.onEnd, let reason = self.beat() { self.finish(reason, onEnd) }
             } else if self.probing == navigation {
                 // The document went (a commit of the next one): ask again at the next beat.
@@ -235,8 +233,7 @@ final class PictureHold {
         end(reason)
     }
 
-    /// Takes the paper behind an eased picture away with it (the caller fades or removes the
-    /// picture).
+    /// Takes the paper behind an eased picture away with it; the caller removes the picture.
     func removeBacking(animated: Bool) {
         guard let paper = backing else { return }
         backing = nil

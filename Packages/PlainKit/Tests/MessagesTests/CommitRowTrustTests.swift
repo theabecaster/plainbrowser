@@ -233,4 +233,54 @@ extension MessagesEngine {
         await cat.probe.stop()
         await pair.stop()
     }
+
+    // MARK: Lists this phone does not have
+
+    /// Cat, whom Ben has a pin of and shares no chat with.
+    private func known(cloud: InMemorySecretStore? = nil) async throws -> (server: FakeServer, ben: TestDevice, cat: TestDevice, account: ID16) {
+        let server = FakeServer()
+        let ben = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x")
+        let cat = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", cloud: cloud)
+        try await ben.signUp(name: "ben", handle: "ben")
+        try await cat.signUp(name: "cat", handle: "cat")
+        let account = try #require(ID16(uuidString: await cat.accountID))
+        await ben.engine.loadPins([account])
+        try await ben.engine.closeForTest()
+        return (server, ben, cat, account)
+    }
+
+    private func stop(_ devices: TestDevice...) async {
+        for d in devices {
+            await d.engine.setActive(false)
+            await d.probe.stop()
+        }
+    }
+
+    @Test func aNewGroupFromAKnownPersonsNewPhoneComes() async throws {
+        let cloud = InMemorySecretStore()
+        let (server, ben, cat, account) = try await known(cloud: cloud)
+        let cat2 = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", cloud: cloud)
+        try await cat2.engine.signInForDevelopment(name: "cat")
+        try await eventually("the new phone is ready") { await cat2.probe.account.isReady }
+        let id = try await cat2.engine.createGroup(name: "Trip", memberAccountIDs: [await ben.accountID])
+        #expect(await ben.engine.pin(of: account)?.head.list.version == 1)
+        await server.refuse("/devices/history", times: 1, status: 503, code: "unavailable")
+        #expect(await ben.engine.drainQueue() == false)
+        #expect(await ben.engine.drainQueue())
+        #expect(await ben.engine.pin(of: account)?.head.list.version == 2)
+        #expect(await ben.engine.chain(of: try #require(ID16(uuidString: id))) != nil)
+        await stop(ben, cat, cat2)
+    }
+
+    /// The newer list has another key, and Ben checked the first: it waits for him and signs nothing.
+    @Test func aNewGroupNeverTakesANewKeyByItself() async throws {
+        let (server, ben, cat, account) = try await known()
+        await ben.engine.matchCode(of: account, key: try #require(await ben.engine.pin(of: account)).pinnedKey)
+        let cat2 = try await Pair.replaceKey(of: "cat", on: server)
+        let id = try await cat2.engine.createGroup(name: "Trip", memberAccountIDs: [await ben.accountID])
+        #expect(await ben.engine.drainQueue())
+        #expect(await ben.engine.pin(of: account)?.state == .changed)
+        #expect(await ben.engine.chain(of: try #require(ID16(uuidString: id))) == nil)
+        await stop(ben, cat, cat2)
+    }
 }

@@ -1370,6 +1370,11 @@ extension MessagesEngine {
             // Kept: the chain is rebuilt from these after Plain starts again. A history that does
             // not link to the pin (out of order, a gap) adds nothing.
             if try await !addEarlierLists(lists, to: account) { historyIncomplete = true }
+            // The device may be in a list after the pin instead (no row tells of it where no chat is
+            // shared): decided like any other newer list.
+            if let newest = lists.last, newest.list.version > t.head.list.version {
+                try await offerList(newest, of: account, source: .outOfBand(nowMs: nowMs))
+            }
         }
         guard s.live else { return nil }
         var chainToBuild = fetched

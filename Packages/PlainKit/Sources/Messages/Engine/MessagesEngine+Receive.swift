@@ -1165,15 +1165,18 @@ extension MessagesEngine {
         let actor = commit.commit.actorAccount, device = commit.commit.actorDevice
         _ = await pin(of: actor)
         // The key of the moment, each time: an identity change can arrive during any fetch below.
-        func apply() -> CommitRowOutcome {
-            let actorKey = trust[actor]?.commitActorKey(device, queue: q, nowMs: now)
-            return chain.applyCommitRow(commit, seq: seq, actorKey: actorKey, admitted: admitted)
+        func actorKey() -> Bytes32? { trust[actor]?.commitActorKey(device, queue: q, nowMs: now) }
+        func apply() -> CommitRowOutcome { chain.applyCommitRow(commit, seq: seq, actorKey: actorKey(), admitted: admitted) }
+        func askForActorsList() async throws(APIError) {
+            do { try await refreshDevices(actor) } catch { guard error.isFinalRefusal else { throw error } }
         }
         var outcome = apply()
         if case .gap(let after, let through) = outcome {
             let missing = try await fetchCommits(chain.conversationID, after: after, through: through)
+            if actorKey() == nil { try await askForActorsList() }
             // Commits fetched outside the queue: their actors by the current lists only. One whose
-            // actor waits on an identity change waits with it, and so does this row.
+            // actor waits on an identity change waits with it, and so does this row. Checked last:
+            // nothing is awaited from here until the row is applied.
             let version = chain.receiveState.version
             guard try await prepareOutOfBandActors(missing.map(\.commit).filter { $0.commit.newVersion > version }) else { return nil }
             if chain.fillGap(missing, before: seq, actorKey: { [trust] a, d in trust[a]?.currentDeviceKey(d) }) {
@@ -1181,10 +1184,8 @@ extension MessagesEngine {
             } else {
                 outcome = .invalid
             }
-        }
-        // After the gap: only a row that follows the chain says that its actor's key is missing.
-        if case .needActorList(let account) = outcome {
-            do { try await refreshDevices(account) } catch { guard error.isFinalRefusal else { throw error } }
+        } else if case .needActorList = outcome {
+            try await askForActorsList()
             outcome = apply()
         }
         if case .needActorList = outcome {

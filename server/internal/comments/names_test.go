@@ -7,9 +7,6 @@ import (
 	"plainbrowser.com/server/internal/ids"
 )
 
-// Your Name in Comments (docs/research/comment-mentions-design.md §1.4a,
-// tests S19 to S23): GET /v1/comments/mentions.
-
 // names reads u's list from cursor (nil: the first page).
 func (e *env) names(u *user, cursor *string) resp {
 	e.t.Helper()
@@ -37,8 +34,7 @@ func (e *env) mentionRow(id ids.ID, u *user) {
 	e.exec(`INSERT INTO comment_mentions (comment_id, account_id, s, l, name) VALUES ($1, $2, 0, 2, NULL)`, id, u.id)
 }
 
-// S19: the session's own rows only, newest first, with the site, the
-// author's handle and the time, and the count on the first page.
+// The session's own rows only, newest first, with the count on the first page.
 func TestNamesOwnRowsOnly(t *testing.T) {
 	e := newEnv(t)
 	ana, rob, cy := e.old("ana"), e.old("robin"), e.old("cy")
@@ -79,8 +75,7 @@ func TestNamesOwnRowsOnly(t *testing.T) {
 	}
 }
 
-// S20: 50 a page, keyset paging on the comment's time, the count on the
-// first page only.
+// 50 a page, keyset paging on the comment's time.
 func TestNamesPaging(t *testing.T) {
 	e := newEnv(t)
 	ana, rob := e.old("ana"), e.old("robin")
@@ -110,8 +105,8 @@ func TestNamesPaging(t *testing.T) {
 	}
 }
 
-// S21: exactly what a reader of the thread sees now. Hidden rows come back
-// when the comment shows again; gone ones do not.
+// Exactly what a reader of the thread sees now: hidden rows come back when the
+// comment shows again; gone ones do not.
 func TestNamesFilters(t *testing.T) {
 	e := newEnv(t)
 	ana, rob, cy := e.old("ana"), e.old("robin"), e.old("cy")
@@ -188,9 +183,8 @@ func TestNamesBannedSession(t *testing.T) {
 	}
 }
 
-// Codex round 45, item 2: a banned account with an unbound session (fresh
-// install, enrollment refused) still gets 200 on its list and 204 on
-// removing its own name.
+// A banned account with an unbound session still reads its list and removes its
+// own name.
 func TestNamesUnboundBannedSession(t *testing.T) {
 	e := newEnv(t)
 	ana, rob := e.old("ana"), e.old("robin")

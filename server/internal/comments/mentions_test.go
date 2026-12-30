@@ -18,9 +18,6 @@ import (
 	"plainbrowser.com/server/internal/wordlist"
 )
 
-// Mentions of friends (docs/research/comment-mentions-design.md §1, tests
-// S1 to S15).
-
 // friends makes a and b friends as the server counts them: each accepted
 // the other, and both are accepted members of a DM.
 func (e *env) friends(a, b *user) ids.ID {
@@ -72,8 +69,7 @@ func (e *env) postMentions(u *user, host, body string, mentions ...map[string]an
 	return e.call("POST", "/v1/comments", u.token, b)
 }
 
-// mentionsOf is the answer's mentions of a comment object; ok is false when
-// the member is absent.
+// ok is false when the member is absent.
 func mentionsOf(c map[string]any) ([]map[string]any, bool) {
 	raw, ok := c["mentions"]
 	if !ok {
@@ -104,8 +100,8 @@ func idOf(r resp) ids.ID {
 	return id
 }
 
-// S1, S7: a mention of a friend is stored and answered, with the current
-// handle, in the post's answer and every read.
+// A mention is answered with the current handle, in the post's answer and every
+// read.
 func TestMentionOfFriend(t *testing.T) {
 	e := newEnv(t)
 	ana, rob, host := e.old("ana"), e.old("robin"), "example.com"
@@ -206,8 +202,8 @@ func TestMentionNotFriendDropped(t *testing.T) {
 	}
 }
 
-// S3: the range must spell "@" and the current handle, at a handle's
-// boundaries, outside a link.
+// The range must spell "@" and the current handle, at a handle's boundaries,
+// outside a link.
 func TestMentionRangeMustSpellHandle(t *testing.T) {
 	e := newEnv(t)
 	ana, rob, host := e.old("ana"), e.old("robin"), "example.com"
@@ -276,17 +272,14 @@ func TestMentionStructure(t *testing.T) {
 	e.want(e.postMentions(ana, host, "@aa", map[string]any{"account_id": people[0].id, "l": 3}), 400, "malformed")
 	e.want(e.postMentions(ana, host, "@aa", map[string]any{"account_id": people[0].id, "s": nil, "l": 3}), 400, "malformed")
 	e.want(e.postMentions(ana, host, "@aa", map[string]any{"account_id": people[0].id, "s": 0}), 400, "malformed")
-	// mentions must be a list: explicit null or any non-list is 400 malformed on
-	// a new comment (Codex round 46, item 5).
 	for _, nonList := range []any{nil, "anything", map[string]any{}} {
 		e.clock.Advance(time.Second)
 		b := postBody(ids.NewV7(e.clock.Now()), host, "@aa", nil, nil)
 		b["mentions"] = nonList
 		e.want(e.call("POST", "/v1/comments", ana.token, b), 400, "malformed")
 	}
-	// A name that breaks a name rule is dropped, never a fault: the post
-	// is stored and the handle shows (a friend may pick "Robin.dev").
-	// Each case has its own writer, so no duplicate or posting limit of
+	// A name that breaks a name rule is dropped, never a fault: the post is
+	// stored and the handle shows. Each case has its own writer, so no limit of
 	// an earlier case decides it.
 	for i, bad := range []string{"", " Ana", "Ana ", "a\nb", "Robin\u2028Admin", "Robin\u2029Admin", "a\u202eb", "see www.example.com", "https://x.com", strings.Repeat("a", 65)} {
 		w := e.old(fmt.Sprintf("writer%d", i))
@@ -328,9 +321,9 @@ func TestMentionStructure(t *testing.T) {
 	}
 }
 
-// S5, S5a: a name the word filter refuses is dropped, never refuses the
-// post and never charges blocked_text; once its own counter is full every
-// name is dropped without asking the filter.
+// A name the word filter refuses is dropped, never refuses the post and never
+// charges blocked_text; once its own counter is full every name is dropped
+// without asking the filter.
 func TestMentionNameFiltered(t *testing.T) {
 	e := newEnvWith(t, func(c *config.Config, _ *app.Deps) {
 		c.BlockedWords = wordlist.List{Source: wordlist.SourceEnv, Entries: []string{"frobnitz"}}
@@ -415,8 +408,8 @@ func TestMentionRetry(t *testing.T) {
 			t.Fatalf("retry with %v: %s", bad, r.Raw)
 		}
 	}
-	// The same fault on a new comment is refused; explicit null is malformed too
-	// (Codex round 46, item 5), while an absent member means none.
+	// The same fault on a new comment is refused, while an absent member means
+	// none.
 	b2 := postBody(ids.NewV7(e.clock.Now()), host, "hey @robin", nil, nil)
 	b2["mentions"] = []map[string]any{{"account_id": rob.id, "s": 0, "l": 99}}
 	e.want(e.call("POST", "/v1/comments", ana.token, b2), 400, "malformed")
@@ -483,8 +476,8 @@ func (e *env) deleteAccount(u *user) {
 	}
 }
 
-// S9, S10: a block deletes for good (and an unblock deletes a raced row);
-// a ban hides while it stands.
+// A block deletes for good, and an unblock deletes a raced row; a ban hides
+// while it stands.
 func TestMentionBlockAndBan(t *testing.T) {
 	e := newEnv(t)
 	ana, rob, host := e.old("ana"), e.old("robin"), "example.com"
@@ -618,9 +611,8 @@ func TestMentionReportSnapshot(t *testing.T) {
 	}
 }
 
-// S15: the friend's Delete Account holds the row while the post runs: the
-// post waits on the friend's row, then finds no friend; no row survives
-// and no deadlock is reported.
+// The friend's Delete Account holds the row while the post runs: the post waits
+// on it, then finds no friend. No row survives and nothing deadlocks.
 func TestMentionRacesDeleteAccount(t *testing.T) {
 	e := newEnv(t)
 	ana, rob, host := e.old("ana"), e.old("robin"), "example.com"
@@ -669,11 +661,9 @@ func TestMentionRacesDeleteAccount(t *testing.T) {
 	}
 }
 
-// The read loads comments, then mentions, in two statements. A comment
-// hidden between them gets no mentions, so a name is never published at a
-// moment the comment itself was not readable: Robin is banned when the
-// comment is read, the comment is held and Robin unbanned before the
-// mentions are read.
+// A comment hidden between the read of comments and that of mentions gets no
+// mentions. Here Robin is banned when the comment is read, then the comment is
+// held and Robin unbanned before the mentions are read.
 func TestMentionsReadInOneMoment(t *testing.T) {
 	e := newEnv(t)
 	ana, rob, host := e.old("ana"), e.old("robin"), "example.com"
@@ -709,9 +699,8 @@ func TestMentionsReadInOneMoment(t *testing.T) {
 	}
 }
 
-// Codex round 44, item 5: attachMentions matches both id and stored posting
-// time, so a comment deleted and replaced under the same id between the two
-// reads never attaches the replacement's mentions to the original comment.
+// A comment deleted and replaced under the same id between the two reads never
+// attaches the replacement's mentions to the original.
 func TestAttachMentionsMatchesIncarnation(t *testing.T) {
 	e := newEnv(t)
 	ana, rob, host := e.old("ana"), e.old("robin"), "example.com"
@@ -738,10 +727,9 @@ func TestAttachMentionsMatchesIncarnation(t *testing.T) {
 	}
 }
 
-// S16: GET /v1/comments/{id}/mine settles a Delete whose answer was lost:
-// present while the own comment stands (held included), false once deleted
-// (with or without replies), false for anyone else's, and it works while
-// banned.
+// GET /v1/comments/{id}/mine: present while the own comment stands (held
+// included), false once deleted (with or without replies) and for anyone
+// else's; it works while banned.
 func TestMine(t *testing.T) {
 	e := newEnv(t)
 	ana, ben, host := e.old("ana"), e.old("ben"), "example.com"
@@ -784,8 +772,7 @@ func TestMine(t *testing.T) {
 	e.want(e.call("GET", "/v1/comments/"+kept.String()+"/mine", "", nil), 401, "session_invalid")
 }
 
-// S18: a thread's answer says the server takes mentions, even with no
-// comment yet: "mentions": true on read and one.
+// "mentions": true on read and one, even with no comment yet.
 func TestMentionsThreadMark(t *testing.T) {
 	e := newEnv(t)
 	if e.read("example.org").Body["mentions"] != true {

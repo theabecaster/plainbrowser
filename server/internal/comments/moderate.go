@@ -16,37 +16,35 @@ import (
 )
 
 // The operator's moves on one comment, each with its event in the same
-// transaction (docs/research/mod-notices-design.md §5, §8). Every move
-// says what the operator believes the target is (Target): a comment whose
-// author is not that account, or whose decision is not at that revision,
-// changes nothing.
+// transaction. Every move names what the operator believes the target is
+// (Target): a comment whose author is not that account, or whose decision is
+// not at that revision, changes nothing.
 
 // Target is what the operator read before acting.
 type Target struct {
 	// Account is the comment's author; nil means "none" (the author's
 	// account is gone).
 	Account *ids.ID
-	// Rev is the revision of the comment's active decision, or with none
-	// active its last decision's (comments show's target_rev); nil when the
-	// operator saw none.
+	// Rev is the revision of the comment's active decision, or its last one's
+	// with none active (comments show's target_rev); nil when the operator saw
+	// none.
 	Rev *int
 	// Incarnation is the comment as the operator read it (comments show's
-	// incarnation); nil when not given. An author can delete a comment and
-	// post again under the same id: a hold, removal or restore given the token
-	// never acts on another comment than the one read (lead, 2026-12-11).
+	// incarnation); nil when not given. An author can delete a comment and post
+	// again under the same id: with the token, a move never acts on another
+	// comment than the one read.
 	Incarnation *string
 	// By is who decides (PLAIN_OPERATOR), recorded on the event.
 	By  string
 	Now time.Time
 	// Log, when set, writes the command's audit rows in the move's own
-	// transaction, so a change is never committed without them.
+	// transaction.
 	Log func(ctx context.Context, tx pgx.Tx) error
-	// Moved, when set, does the same for Hold, Remove, Restore and
-	// Unsilence, from what the move did. A move that changed nothing
-	// ("already held") writes none.
+	// Moved, when set, does the same for Hold, Remove, Restore and Unsilence,
+	// from what the move did; not for a move that changed nothing.
 	Moved func(ctx context.Context, tx pgx.Tx, res *Result) error
-	// Unmoved, when set, runs in the transaction of a move that changed
-	// nothing ("already held"), last.
+	// Unmoved, when set, runs last in the transaction of a move that changed
+	// nothing ("already held").
 	Unmoved func(ctx context.Context, tx pgx.Tx, res *Result) error
 }
 
@@ -57,18 +55,13 @@ func (t Target) log(ctx context.Context, tx pgx.Tx) error {
 	return t.Log(ctx, tx)
 }
 
-// Incarnation is a comment's token in comments show, opaque to the
-// operator: "this comment in this state" (the lead, 2026-12-11). It joins
-// the number the database gave the comment when it was inserted (0031's
-// comment_incarnations, by either build; no other comment under any id has
-// it; for a comment from before that migration, its time of posting, which
-// no numbered comment shares) and the comment's stamp (0031's
-// target_stamps: every change of the comment or of one of its decisions,
-// by either build, retention included, sets it to a new value of one
-// sequence, in the changing transaction; 0 before the first). The stamp's
-// row stays while the comment does, so a token read before any change
-// never matches one read after it, whatever the change was (the lead's
-// ruling after reviews 97 and 99; reviews 89, 96-1, 97-1, 99-4).
+// Incarnation is a comment's token in comments show, opaque to the operator:
+// "this comment in this state". It joins the number the database gave the
+// comment when it was inserted (comment_incarnations; for a comment older than
+// that table, its time of posting) and the comment's stamp (target_stamps:
+// every change of the comment or of one of its decisions sets it to a new value
+// of one sequence, in the changing transaction; 0 before the first). So a token
+// read before any change never matches one read after it.
 func Incarnation(ctx context.Context, q db.Querier, id ids.ID) (string, error) {
 	var t IncarnationParts
 	var created time.Time
@@ -79,15 +72,14 @@ func Incarnation(ctx context.Context, q db.Querier, id ids.ID) (string, error) {
 	return t.Token(created), nil
 }
 
-// IncarnationSQL is a comment's token columns (IncarnationParts' order),
-// for a statement that reads the comment row (alias c) with them: comments
-// show prints the token of the very comment, in the very state, it prints
-// (review 92-1).
+// IncarnationSQL is a comment's token columns (IncarnationParts' order), for a
+// statement that reads the comment row (alias c) with them, so the token is of
+// the very comment and state it prints.
 const IncarnationSQL = `(SELECT ci.n FROM comment_incarnations ci WHERE ci.comment_id = c.id),
 	coalesce((SELECT s.stamp FROM target_stamps s WHERE s.target = 'c:' || c.id), 0)`
 
-// IncarnationParts are IncarnationSQL's columns: the incarnation number
-// (nil: a comment from before 0031) and the stamp.
+// IncarnationParts are IncarnationSQL's columns: the incarnation number (nil: a
+// comment older than the numbers) and the stamp.
 type IncarnationParts struct {
 	N     *int64
 	Stamp int64
@@ -107,8 +99,8 @@ func (p IncarnationParts) Token(created time.Time) string {
 	return head + "." + strconv.FormatInt(p.Stamp, 36)
 }
 
-// checkIncarnation refuses a move given the token of another comment than
-// the one under the id now. Read under the comment's lock.
+// checkIncarnation refuses a move whose token is of another comment than the
+// one under the id now. Called under the comment's lock.
 func checkIncarnation(ctx context.Context, tx pgx.Tx, c *row, t Target) error {
 	if t.Incarnation == nil {
 		return nil
@@ -160,15 +152,12 @@ func result(c *row, state string) *Result {
 	return &Result{Comment: c.ID, Host: c.Host, Author: c.Account, Body: c.Body, State: state}
 }
 
-// moveGuarded runs one operator move under the lock order of package
-// modevents: the comment's open reporters' account rows (their quiet
-// entries are written when the move closes their reports; Delete Account
-// takes an account row before any comment), then the author's guard (the
-// lock a deletion of that account and the author's own writes also take),
-// then the comment's root and the comment, then the comment's reports. The
-// author and the reporters are read without a lock first; if either
-// changed before the comment's lock (a new report locks the comment, so the
-// set is fixed from there), the transaction starts over.
+// moveGuarded runs one operator move under the lock order of package modevents:
+// the open reporters' account rows (their quiet entries are written when the
+// move closes their reports; Delete Account takes an account row before any
+// comment), the author's guard, the comment's root, the comment, its reports.
+// The author and the reporters are first read without a lock; if either changed
+// before the comment's lock, which fixes the set, the transaction starts over.
 func moveGuarded(ctx context.Context, pool db.Beginner, id ids.ID, fn func(tx pgx.Tx, c, root *row) error) error {
 	return db.Tx(ctx, pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 		var author *ids.ID
@@ -205,9 +194,9 @@ func moveGuarded(ctx context.Context, pool db.Beginner, id ids.ID, fn func(tx pg
 		if !sameAccount(c.Account, author) {
 			return errStartOver
 		}
-		// A reporter who reported after the first read: its account row was
-		// not taken, and taking it now, under the comment, could wait on its
-		// Delete Account, which waits on this comment's root.
+		// A reporter who came after the first read: taking its account row now,
+		// under the comment, could wait on its Delete Account, which waits on
+		// this comment's root.
 		var joined bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM comment_reports WHERE comment_id = $1 AND state = 'open'
 			AND NOT (reporter = ANY($2)))`, id, reporters).Scan(&joined); err != nil {
@@ -251,9 +240,9 @@ func collectIDs(rows pgx.Rows, err error) ([]ids.ID, error) {
 	return pgx.CollectRows(rows, pgx.RowTo[ids.ID])
 }
 
-// Hold moves a visible comment to held, hidden from all with its
-// sub-thread, and records E1 (quiet: no toast, no push). Held already: it
-// says so and changes nothing, so a repeat after a lost answer is safe.
+// Hold moves a visible comment to held, hidden from all with its sub-thread,
+// and records E1 (quiet: no toast, no push). Held already: it changes nothing,
+// so a repeat is safe.
 func Hold(ctx context.Context, pool db.Beginner, id ids.ID, t Target) (*Result, error) {
 	var res *Result
 	err := t.moved(ctx, pool, id, &res, func(tx pgx.Tx, c, root *row) error {
@@ -297,12 +286,10 @@ func Hold(ctx context.Context, pool db.Beginner, id ids.ID, t Target) (*Result, 
 	return res, err
 }
 
-// AutoHold holds a visible comment that the rule's count of reporters
-// reached, records E1 with auto set and the counted reports as what it
-// rests on, and writes why in ops_log, in one transaction under the
-// author's guard and the comment's locks. It reports whether it held the
-// comment. A comment that is not visible, or a day that used its holds,
-// is left alone.
+// AutoHold holds a visible comment that the rule's count of reporters reached:
+// it records E1 with auto set and the counted reports, and writes why in
+// ops_log, in one transaction under the author's guard and the comment's locks.
+// It reports whether it held the comment.
 func AutoHold(ctx context.Context, pool db.Beginner, id ids.ID, rule HoldRule, now time.Time) (bool, error) {
 	if rule.Reporters < 2 {
 		return false, nil
@@ -319,8 +306,8 @@ func AutoHold(ctx context.Context, pool db.Beginner, id ids.ID, rule HoldRule, n
 		if err != nil || len(reports) < rule.Reporters {
 			return err
 		}
-		// The day's cap, counted from the log under a lock of its own, so
-		// two holds at once cannot both take the last one.
+		// Counted from the log under a lock of its own, so two holds at once
+		// cannot both take the day's last one.
 		if err := db.XactLockText32(ctx, tx, db.AdvisoryKeyAutoHold); err != nil {
 			return err
 		}
@@ -341,8 +328,8 @@ func AutoHold(ctx context.Context, pool db.Beginner, id ids.ID, rule HoldRule, n
 		}
 		why := fmt.Sprintf("%s: %d reporters (accounts %d+ days old, active, not banned, not blocked by the author)",
 			c.ID, len(reports), int(rule.MinAge/(24*time.Hour)))
-		// The author named only while the account exists; the log lock last,
-		// as the operator's log rows do (modevents.LockLogShared).
+		// The author is named only while the account exists. The log lock comes
+		// last (modevents.LockLogShared).
 		if err := modevents.LockLogShared(ctx, tx, *c.Account); err != nil {
 			return err
 		}
@@ -359,11 +346,10 @@ func AutoHold(ctx context.Context, pool db.Beginner, id ids.ID, rule HoldRule, n
 	return held, err
 }
 
-// checkTarget checks the operator's --rev for a hold or a removal: the
-// active decision's revision, or with none active, the comment's last
-// decision's (none when it never had one): a delayed command never decides
-// again after a restore it did not see. An active decision the comment
-// moved past was refused when it was locked (modevents.ActiveForComment).
+// checkTarget checks the operator's --rev for a hold or a removal against the
+// active decision's revision, or with none active the comment's last
+// decision's, so a delayed command never decides again after a restore it did
+// not see.
 func checkTarget(ctx context.Context, tx pgx.Tx, comment ids.ID, ev *modevents.Event, rev *int) error {
 	if ev != nil {
 		return modevents.CheckRev(ev, rev)
@@ -375,18 +361,17 @@ func checkTarget(ctx context.Context, tx pgx.Tx, comment ids.ID, ev *modevents.E
 	return modevents.CheckNew(last, rev)
 }
 
-// Silent is a silent removal's two requirements (design §3): rule 6 and
+// Silent is a silent removal's two requirements: rule 6 and
 // the operator's written reason.
 type Silent struct {
 	Reason string
 }
 
 // Remove moves a visible or held comment to removed for good, closes its
-// reports and records E2, or E3 for a held comment with an active hold
-// decision (refused while an appeal of the hold waits: answer it). A
-// comment already removed or deleted is refused, so a repeat changes
-// nothing. silent, when set, is only for a visible comment with no
-// decision, under rule 6 with a reason: the event is never listed.
+// reports and records E2, or E3 for a held comment with an active hold decision
+// (refused while an appeal of the hold waits). A comment already removed or
+// deleted is refused. silent is only for a visible comment with no decision,
+// under rule 6 with a reason: the event is never listed.
 func Remove(ctx context.Context, pool db.Beginner, id ids.ID, t Target, rule int, silent *Silent) (*Result, error) {
 	var res *Result
 	err := t.moved(ctx, pool, id, &res, func(tx pgx.Tx, c, root *row) error {
@@ -456,8 +441,7 @@ func restorable(c *row) string {
 }
 
 // restoreLocked makes a held or removed comment visible, closes a hold's
-// reports as no_action, and reports whether a reader can read it again
-// (its root is live, its author not banned, its site's comments not off).
+// reports as no_action, and reports whether a reader can read it again.
 func restoreLocked(ctx context.Context, tx pgx.Tx, c, root *row, now time.Time) (bool, error) {
 	from := c.State
 	if err := setState(ctx, tx, c, root, "visible"); err != nil {
@@ -479,9 +463,8 @@ func restoreLocked(ctx context.Context, tx pgx.Tx, c, root *row, now time.Time) 
 
 // Restore makes a held or removed comment visible again (E4, E5; A3 for a
 // waiting appeal). With mistake, when nothing has told the person yet, the
-// decision is retracted instead (E8): never listed, nothing sent. A
-// comment with no decision (restricted before events, or aged out) is
-// restored and nobody is told.
+// decision is retracted instead (E8): never listed, nothing sent. A comment
+// with no decision is restored and nobody is told.
 func Restore(ctx context.Context, pool db.Beginner, id ids.ID, t Target, mistake bool) (*Result, error) {
 	var res *Result
 	err := t.moved(ctx, pool, id, &res, func(tx pgx.Tx, c, root *row) error {
@@ -561,10 +544,10 @@ func Unsilence(ctx context.Context, pool db.Beginner, id ids.ID, t Target) (*Res
 	return res, err
 }
 
-// onEvent runs fn on a comment event under design §6's locks: the
-// comment's when its row exists (moveGuarded), else the account's guard
-// alone; then the event row. It refuses an event of another account, one
-// that is not active, and one its comment moved past (modevents.Lock).
+// onEvent runs fn on a comment event under the comment's locks when its row
+// exists (moveGuarded), else the account's guard alone; then the event row. It
+// refuses an event of another account, one that is not active, and one its
+// comment moved past (modevents.Lock).
 func onEvent(ctx context.Context, pool db.Beginner, eventID ids.ID, t Target, fn func(tx pgx.Tx, ev *modevents.Event, c, root *row) error) error {
 	var seen *modevents.Event
 	if err := db.Tx(ctx, pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
@@ -603,9 +586,9 @@ func onEvent(ctx context.Context, pool db.Beginner, eventID ids.ID, t Target, fn
 	// The comment's row is gone (its thread expired): the decision stands
 	// alone.
 	return db.Tx(ctx, pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
-		// The account's row first (FOR SHARE, as a report takes it): an
-		// account deleted meanwhile, or by the previous build, gets no guard
-		// back; its decision goes with retention (review 114-1).
+		// The account's row first (FOR SHARE, as a report takes it): an account
+		// deleted meanwhile gets no guard back; its decision goes with
+		// retention.
 		var one int
 		err := tx.QueryRow(ctx, `SELECT 1 FROM accounts WHERE id = $1 FOR SHARE`, seen.Account).Scan(&one)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -628,14 +611,13 @@ func onEvent(ctx context.Context, pool db.Beginner, eventID ids.ID, t Target, fn
 	})
 }
 
-// ErrAccountGone: the decision's account was deleted; nothing is done on
-// its behalf (its decisions go with retention).
+// ErrAccountGone: the decision's account was deleted; its decisions go with
+// retention.
 var ErrAccountGone = errors.New("refused: the account was deleted. Nothing changed")
 
-// UpholdAppeal is A2 on a comment's decision. For a hidden comment it is
-// the removal (E3, rule needed, no code or note): the comment is removed
-// and its reports closed as removed. For a removed one the decision stands
-// with code and note.
+// UpholdAppeal is A2 on a comment's decision. For a hidden comment it is the
+// removal (E3, rule needed, no code or note). For a removed one the decision
+// stands with code and note.
 func UpholdAppeal(ctx context.Context, pool db.Beginner, eventID ids.ID, t Target, rule *int, code string, note *string) (*Result, error) {
 	var res *Result
 	err := onEvent(ctx, pool, eventID, t, func(tx pgx.Tx, ev *modevents.Event, c, root *row) error {
@@ -681,10 +663,9 @@ func UpholdAppeal(ctx context.Context, pool db.Beginner, eventID ids.ID, t Targe
 	return res, err
 }
 
-// ReverseDecision is A3 with E4 or E5, from appeals reverse: an appeal of
-// the decision must wait. The comment comes back when it can; when it
-// cannot (its thread expired), the decision alone is reversed and the
-// person is told the comment is not back.
+// ReverseDecision is A3 with E4 or E5, from appeals reverse: an appeal of the
+// decision must wait. When the comment cannot come back (its thread expired),
+// the decision alone is reversed and the person is told so.
 func ReverseDecision(ctx context.Context, pool db.Beginner, eventID ids.ID, t Target, note *string) (*Result, error) {
 	var res *Result
 	err := onEvent(ctx, pool, eventID, t, func(tx pgx.Tx, ev *modevents.Event, c, root *row) error {
@@ -716,12 +697,10 @@ func ReverseDecision(ctx context.Context, pool db.Beginner, eventID ids.ID, t Ta
 	return res, err
 }
 
-// deleteHidden is E9: the author deletes a held or removed comment. The
-// text goes, and its decision closes (quietly) with a waiting appeal
-// withdrawn. The decision is read before the change, as every decision
-// this build moves: the change counts, and the close notes the count.
-// One the comment moved past before (a previous build) is left to the
-// backfill, which closes it: the author's deletion goes on.
+// deleteHidden is E9: the author deletes a held or removed comment. The text
+// goes, and its decision closes quietly with a waiting appeal withdrawn. The
+// decision is read before the change: the change counts, and the close notes
+// the count. One the comment moved past before is left to the backfill.
 func deleteHidden(ctx context.Context, tx pgx.Tx, c *row, now time.Time) error {
 	ev, err := modevents.ActiveForComment(ctx, tx, c.ID)
 	if errors.Is(err, modevents.ErrMoved) {

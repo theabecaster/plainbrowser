@@ -23,10 +23,9 @@ import (
 	"plainbrowser.com/server/internal/ratelimit"
 )
 
-// Step 3: claims on the server (§5.3, §5.4, §9). Every time in a query is
-// the injected clock, passed as a parameter.
+// Every time in a query is the injected clock, passed as a parameter.
 
-// The numbers of §9.1 this file enforces.
+// The numbers this file enforces.
 const (
 	startsPerDay      = 3  // L1
 	startsPerDayNew   = 1  // L1, under 7 days old
@@ -62,15 +61,14 @@ var (
 	errAccountBanned = httpx.E(http.StatusForbidden, "account_banned", "account_banned")
 )
 
-// limited is 429 rate_limited with the limit that was hit (§5.3).
+// limited is 429 rate_limited with the limit that was hit.
 func limited(limit string, retryAfter int) *httpx.Error {
 	e := httpx.RateLimited(retryAfter)
 	e.Details = map[string]any{"limit": limit}
 	return e
 }
 
-// Checker is what the service asks; *Checker in production, a fake in
-// tests.
+// Lookuper is what the service asks; *Checker in production, a fake in tests.
 type Lookuper interface {
 	Check(ctx context.Context, host string) Lookup
 }
@@ -167,7 +165,7 @@ type Record struct {
 	Value    string `json:"value"`
 }
 
-// Answer is a claim in an answer (§5.3).
+// Answer is a claim in an answer.
 type Answer struct {
 	ID          ids.ID  `json:"id"`
 	Host        string  `json:"host"`
@@ -195,8 +193,8 @@ func millis(t time.Time) *int64 {
 	return &v
 }
 
-// answer builds a claim's answer. holderValue is the host's holder's
-// value, shown only to a waiting claim (§2.6).
+// answerOf builds a claim's answer. holderValue is the host's holder's value,
+// shown only to a waiting claim.
 func answerOf(c *row, holderValue string) Answer {
 	a := Answer{ID: c.ID, Host: c.Host, State: c.State, EndReason: sptr(c.EndReason)}
 	if c.Value != "" {
@@ -245,16 +243,16 @@ func (s *Service) answer(ctx context.Context, q db.Querier, c *row) (Answer, err
 	return a, nil
 }
 
-// What a holder sets for its thread (§3.2). The strictest of Plain's switches
-// and this one wins (comments' threadOf).
+// What a holder sets for its thread. The strictest of Plain's switches and this
+// one wins (comments' threadOf).
 const (
 	ModeOpen = "open"
 	ModeSlow = "slow"
 	ModeOff  = "off"
 )
 
-// HandleMode is PUT /v1/sites/claims/{id}/mode: Slow Mode, Turn Off and Turn
-// On Comments. 6 changes a day a host, whoever holds it (L24).
+// HandleMode is PUT /v1/sites/claims/{id}/mode: Slow Mode, Turn Off and Turn On
+// Comments. 6 changes a day a host, whoever holds it.
 func (s *Service) HandleMode(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	sess, err := s.Auth.Authenticate(ctx, r, auth.NeedBound)
@@ -353,9 +351,9 @@ func (s *Service) enter(ctx context.Context, tx pgx.Tx, sess *auth.Session, now 
 	return now.Sub(created) < newAccountAge, nil
 }
 
-// deniedSQL is true when a denied-list entry covers host $1 for account $2
-// (§2.7): an entry for everyone or for that account, at the host or, not
-// exact, at a parent.
+// deniedSQL is true when a denied-list entry covers host $1 for account $2: an
+// entry for everyone or for that account, at the host or, not exact, at a
+// parent.
 const deniedSQL = `EXISTS (SELECT 1 FROM site_claim_denied d WHERE (d.account_id IS NULL OR d.account_id = $2)
 	AND (d.host = $1 OR (NOT d.exact AND right($1, length(d.host) + 1) = '.' || d.host)))`
 
@@ -504,8 +502,8 @@ func (s *Service) own(ctx context.Context, q db.Querier, r *http.Request, accoun
 	return c, err
 }
 
-// HandleLook is POST /v1/sites/claims/{id}/check: one look now (§5.3).
-// Every limit answers the claim as it stands, never an error.
+// HandleLook is POST /v1/sites/claims/{id}/check: one look now. Every limit
+// answers the claim as it stands, never an error.
 func (s *Service) HandleLook(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	sess, err := s.Auth.Authenticate(ctx, r, auth.NeedBound)
@@ -576,7 +574,7 @@ func (s *Service) HandleLook(w http.ResponseWriter, r *http.Request) error {
 	}
 	if look {
 		// The lookup outlives the request: one dropped halfway would read as
-		// "every service failed" (Check ends by itself in 4 seconds).
+		// "every service failed". Check ends by itself in 4 seconds.
 		l := s.Checker.Check(context.WithoutCancel(ctx), c.Host)
 		if err := s.apply(context.WithoutCancel(ctx), c.Host, seq, l, c.ID); err != nil {
 			return err
@@ -617,7 +615,7 @@ func (s *Service) HandleRelease(w http.ResponseWriter, r *http.Request) error {
 		}
 		if c.Holds() && c.Mode != "" {
 			// Ending it changes the thread's mode: it counts, and is never
-			// refused (L24).
+			// refused.
 			if err := ratelimit.AddScoped(ctx, tx, now, ids.Nil, "claim_mode", c.Host, 1, ratelimit.Day); err != nil {
 				return err
 			}
@@ -632,7 +630,7 @@ func (s *Service) HandleRelease(w http.ResponseWriter, r *http.Request) error {
 		case Ended:
 			return nil
 		case Pending, Waiting:
-			// It never held the thread: nothing is kept (§2.6).
+			// It never held the thread: nothing is kept.
 			if _, err := tx.Exec(ctx, `DELETE FROM site_claim_log WHERE claim_id = $1`, c.ID); err != nil {
 				return err
 			}
@@ -654,8 +652,8 @@ func lockHost(ctx context.Context, tx pgx.Tx, host string) error {
 	return err
 }
 
-// endHeld ends claims for reason in a transaction that holds their hosts'
-// rows: each claim's row, its log, and for a holder a look within a minute (so a
+// endHeld ends claims for reason in a transaction that holds their hosts' rows:
+// each claim's row, its log, and for a holder a look within a minute (so a
 // waiting claim can take over) and the claimant's push.
 func (s *Service) endHeld(ctx context.Context, tx pgx.Tx, now time.Time, cs []*row, reason string, actor *ids.ID, push bool) error {
 	for _, c := range cs {
@@ -690,18 +688,17 @@ func logRow(ctx context.Context, tx db.Querier, now time.Time, claim ids.ID, hos
 	return err
 }
 
-// What a claim tells its account. The words are keys of the app's own
-// strings, with %@ for the site.
+// What a claim tells its account: keys of the app's own strings, with %@ for
+// the site.
 const (
 	pushFound   = "%@ is yours to manage."
 	pushMissing = "Plain can't find %@'s record."
 	pushEnded   = "You no longer manage %@."
 )
 
-// pushTo queues one alert to the account's own devices (§3.5: pushes go
-// to the claimant only and name the host, never an account). seq 1 gives
-// each its own collapse id (devices' preparePush): one never replaces a
-// "New report" alert or another site's. A tap opens the site's comments.
+// pushTo queues one alert to the account's own devices: pushes go to the
+// claimant only and name the host, never an account. seq 1 gives each its own
+// collapse id (devices' preparePush), so one never replaces another alert.
 func pushTo(ctx context.Context, tx pgx.Tx, now time.Time, account ids.ID, site, body string) error {
 	tag, err := tx.Exec(ctx, `INSERT INTO push_jobs (device_id, account_id, kind, seq, body, site, created_at, due_at)
 		SELECT d.device_id, d.account_id, 'o', 1, $2, $4, $3, $3 FROM devices d
@@ -713,8 +710,8 @@ func pushTo(ctx context.Context, tx pgx.Tx, now time.Time, account ids.ID, site,
 	return err
 }
 
-// ownerPush is "New site claim" to Plain's owner, at most one an hour,
-// apart from the report pushes' cap (L20).
+// ownerPush is "New site claim" to Plain's owner, at most one an hour, apart
+// from the report pushes' cap.
 func ownerPush(ctx context.Context, tx pgx.Tx, now time.Time) error {
 	tag, err := tx.Exec(ctx, `UPDATE settings SET claims_push_at = $1 WHERE claims_push_at IS NULL OR claims_push_at <= $2 OR claims_push_at > $1`,
 		now, now.Add(-ownerPushEvery))
@@ -731,9 +728,8 @@ func ownerPush(ctx context.Context, tx pgx.Tx, now time.Time) error {
 	return err
 }
 
-// apply writes one check's answer for host under the lease seq (§5.4,
-// §9.2). looker is the claim whose "look now" asked, or ids.Nil: its
-// problem line is set.
+// apply writes one check's answer for host under the lease seq. looker is the
+// claim whose "look now" asked, or ids.Nil: its problem line is set.
 func (s *Service) apply(ctx context.Context, host string, seq int64, l Lookup, looker ids.ID) error {
 	found := l.Values()
 	load := func(q db.Querier, lock string) ([]*row, error) {
@@ -742,9 +738,8 @@ func (s *Service) apply(ctx context.Context, host string, seq int64, l Lookup, l
 			ORDER BY id`+lock, host, found, looker))
 	}
 	verdict := func(c *Claim) Verdict { return l.Verdict(c.Value) }
-	// Decide without locks which accounts may become active, so their
-	// guards can be taken first, in ascending id (§5.3 lock order). They
-	// are few: waiting claims and claims whose value was found.
+	// Decide without locks which accounts may become active, so their guards
+	// can be taken first, in ascending id (lock order).
 	pre, err := load(s.Pool, "")
 	if err != nil {
 		return err
@@ -784,9 +779,8 @@ func (s *Service) apply(ctx context.Context, host string, seq int64, l Lookup, l
 		before := claimsOf(rows)
 		o := Plan(now, before, verdict)
 		lookAgain := o.LookNow
-		// Settle the candidates, best first, against the guards. Only an
-		// account whose guard this transaction holds may activate; one that
-		// appeared since the decision above waits for the next look.
+		// Only an account whose guard this transaction holds may activate; one
+		// that appeared since the decision above waits for the next look.
 		activated := false
 		for _, i := range o.Candidates {
 			c := &o.Claims[i]
@@ -814,9 +808,8 @@ func (s *Service) apply(ctx context.Context, host string, seq int64, l Lookup, l
 			}
 			o.Refuse(i, reason, now)
 		}
-		// Write the rows and their log, and queue the pushes.
-		// A replaced holder ends before its successor activates: the
-		// one-holder index sees at most one at every statement.
+		// A replaced holder ends before its successor activates: the one-holder
+		// index sees at most one at every statement.
 		for pass := 0; pass < 2; pass++ {
 			for i := range o.Claims {
 				c := &o.Claims[i]
@@ -880,10 +873,9 @@ func (s *Service) apply(ctx context.Context, host string, seq int64, l Lookup, l
 			retries = 0
 		}
 		retryOK := retries < retriesPerDay
-		// A look anyone's claim asked for that learned nothing about the
-		// holder changes nothing for the holder: it spends no retry and
-		// never puts the host's next look off, or a rival could keep a good
-		// record from being read until it lapses.
+		// A look any claim asked for that learned nothing about the holder
+		// spends no retry and never puts the host's next look off, or a rival
+		// could keep a good record from being read until it lapses.
 		blind := looker != ids.Nil && o.Holder >= 0 && holderVerdict == Unknown
 		if holderVerdict == Unknown && o.Holder >= 0 && retryOK && !blind {
 			retries++
@@ -906,9 +898,9 @@ func (s *Service) apply(ctx context.Context, host string, seq int64, l Lookup, l
 	})
 }
 
-// pendingMarks stands for the host's pending claims in NextLook without
-// loading them (S38): one claim per step of the schedule that some pending
-// claim is in, at that step's earliest creation time.
+// pendingMarks stands for the host's pending claims in NextLook without loading
+// them: one claim per step of the schedule that some pending claim is in, at
+// that step's earliest creation time.
 func pendingMarks(ctx context.Context, tx pgx.Tx, host string, now time.Time) ([]Claim, error) {
 	args := []any{host}
 	var cols []string
@@ -949,7 +941,7 @@ func claimsOf(rows []*row) []Claim {
 	return out
 }
 
-// activationRefusal is §2.6's guards, read under the account's guard:
+// activationRefusal is the activation guards, read under the account's guard:
 // "cap", Denied, Banned or "".
 func activationRefusal(ctx context.Context, tx pgx.Tx, host string, account ids.ID) (string, error) {
 	var banned *bool // nil: the account is gone
@@ -972,8 +964,8 @@ func activationRefusal(ctx context.Context, tx pgx.Tx, host string, account ids.
 	return "", nil
 }
 
-// Run is the check_site_claims job (§5.4): the clock's ends, then up to
-// 120 due hosts, 16 at once, starting none after 20 seconds.
+// Run is the check_site_claims job: the clock's ends, then up to 120 due hosts,
+// 16 at once, starting none after 20 seconds.
 func (s *Service) Run(ctx context.Context) error {
 	wall := time.Now()
 	if err := s.expire(ctx); err != nil {
@@ -1026,8 +1018,8 @@ func (s *Service) Run(ctx context.Context) error {
 			ok, _, err := ratelimit.Take(ctx, s.Pool, s.now(), ids.Nil, "claim_checks", lane, limit, ratelimit.Day)
 			fail(err)
 			if budget = err == nil && ok; err == nil && !ok {
-				// The lane's day is spent: its hosts wait for the next UTC
-				// day, so they never crowd out the other lane (L19).
+				// The lane's day is spent: its hosts wait for the next UTC day,
+				// so they never crowd out the other lane.
 				next = tomorrow.Add(s.Jitter(time.Hour))
 			}
 		}
@@ -1050,11 +1042,10 @@ func (s *Service) Run(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// expire is the clock events of §9.2 outside any check: unfinished claims
-// past their life, holders past their settings' clock. 500 rows a
-// statement and expireBatches statements a rule: a backlog waits for the
-// next minute and never takes the checks' time. The hosts' rows are locked
-// first (lock order).
+// expire ends claims by the clock outside any check: unfinished ones past their
+// life, holders past their settings' clock. 500 rows a statement and
+// expireBatches statements a rule, so a backlog never takes the checks' time.
+// The hosts' rows are locked first (lock order).
 func (s *Service) expire(ctx context.Context) error {
 	return s.endWhere(ctx, []endRule{
 		{`state IN ('pending', 'waiting') AND expires_at <= $1`, Expired},
@@ -1062,14 +1053,12 @@ func (s *Service) expire(ctx context.Context) error {
 	}, true, expireBatches)
 }
 
-// Reconcile is the hourly reconcile_site_claims job: it ends the claims of
-// an account that is banned or gone without this service's own step having
-// run. A restore re-applies bans from the banned/ objects
-// (auth.ApplyBanObject), and a build from before site claims bans and
-// deletes without the step. Nobody is told: the account cannot sign in.
-// What is left of a gone account then loses it, as DeleteAccountTx does.
-// It also ends a claim on a denied host that a deny missed: one started
-// while the deny ran, or left when it failed halfway.
+// Reconcile is the hourly reconcile_site_claims job: it ends the claims of an
+// account that is banned or gone without this service's own step having run (a
+// restore, or a build without the step), and scrubs a gone account as
+// DeleteAccountTx does. Nobody is told. It also ends a claim on a denied host
+// that a deny missed: one started while the deny ran, or left when it failed
+// halfway.
 func (s *Service) Reconcile(ctx context.Context) error {
 	if err := s.endWhere(ctx, []endRule{
 		{`$1::timestamptz IS NOT NULL AND EXISTS (SELECT 1 FROM accounts a WHERE a.id = site_claims.account_id AND a.banned_at IS NOT NULL)`, Banned},
@@ -1122,7 +1111,7 @@ func (s *Service) endWhere(ctx context.Context, rules []endRule, push bool, most
 	return nil
 }
 
-// Sweep is the daily sweep_site_claims job (§5.4, L21, L22).
+// Sweep is the daily sweep_site_claims job.
 func (s *Service) Sweep(ctx context.Context) error {
 	now := s.now()
 	held, never := now.Add(-heldLife), now.Add(-neverHeldLife)
@@ -1144,9 +1133,9 @@ func (s *Service) Sweep(ctx context.Context) error {
 			return fmt.Errorf("claims sweep: %w", err)
 		}
 	}
-	// Host rows with no live claim go. The rows are locked first and the
-	// claims checked again in a later statement, so a claim started
-	// meanwhile (which holds its host's row) is always seen.
+	// The rows are locked first and the claims checked again in a later
+	// statement, so a claim started meanwhile (which holds its host's row) is
+	// always seen.
 	err := db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT host FROM site_claim_hosts h WHERE NOT EXISTS (SELECT 1 FROM site_claims c WHERE c.host = h.host AND c.state <> 'ended')
 			AND (h.leased_until IS NULL OR h.leased_until <= $1) ORDER BY host FOR UPDATE SKIP LOCKED`, now)
@@ -1174,11 +1163,10 @@ func (s *Service) endAll(ctx context.Context, tx pgx.Tx, now time.Time, where st
 	return ended, err
 }
 
-// endBatch is endAll for at most limit claims (0: all). It picks one set
-// of ids, locks their hosts' rows, then locks those claims and checks them
-// again, so it never waits for a host while holding a claim. It returns
-// how many ids it picked (fewer than limit: none is left) and how many it
-// ended.
+// endBatch is endAll for at most limit claims (0: all). It picks a set of ids,
+// locks their hosts' rows, then locks those claims and checks them again, so it
+// never waits for a host while holding a claim. It returns how many ids it
+// picked (fewer than limit: none is left) and how many it ended.
 func (s *Service) endBatch(ctx context.Context, tx pgx.Tx, now time.Time, where string, arg any, reason string, push bool, limit int) (picks, ended int, err error) {
 	q := `SELECT id FROM site_claims WHERE state <> 'ended' AND ` + where + ` ORDER BY id`
 	if limit > 0 {
@@ -1203,15 +1191,15 @@ func (s *Service) endBatch(ctx context.Context, tx pgx.Tx, now time.Time, where 
 	return len(picked), len(cs), s.endHeld(ctx, tx, now, cs, reason, nil, push)
 }
 
-// BanTx is the ban's step (moderation 7.1), after auth's locks: every
-// live claim of the account ends `banned`.
+// BanTx is the ban's step (moderation 7.1), after auth's locks: every live
+// claim of the account ends `banned`.
 func (s *Service) BanTx(ctx context.Context, tx pgx.Tx, account ids.ID) error {
 	_, err := s.endAll(ctx, tx, s.now(), `account_id = $1`, account, Banned, false)
 	return err
 }
 
-// DeleteAccountTx is Delete Account's step: the claims end, and nothing
-// left names the account (§5.4).
+// DeleteAccountTx is Delete Account's step: the claims end, and nothing left
+// names the account.
 func (s *Service) DeleteAccountTx(ctx context.Context, tx pgx.Tx, account ids.ID) error {
 	if _, err := s.endAll(ctx, tx, s.now(), `account_id = $1`, account, AccountDeleted, false); err != nil {
 		return err
@@ -1264,9 +1252,9 @@ var ErrNoHolder = errors.New("no claim holds this host")
 // Audit writes a command's ops_log row in the command's transaction.
 type Audit func(ctx context.Context, tx pgx.Tx, account *ids.ID) error
 
-// Revoke ends the host's holder (`revoked`) and bars its account from the
-// host (§2.7). It returns the account. log writes the command's audit row
-// last in the same transaction, so a revoke is never committed without it.
+// Revoke ends the host's holder (`revoked`) and bars its account from the host.
+// It returns the account. log writes the audit row last in the same
+// transaction.
 func (s *Service) Revoke(ctx context.Context, host, note string, log Audit) (ids.ID, error) {
 	var account ids.ID
 	holderOf := func(q db.Querier) (ids.ID, error) {
@@ -1294,8 +1282,8 @@ func (s *Service) Revoke(ctx context.Context, host, note string, log Audit) (ids
 			if err := lockHost(ctx, tx, host); err != nil {
 				return err
 			}
-			// The holder may have changed before the locks: never bar
-			// an account that no longer holds the host.
+			// The holder may have changed before the locks: never bar an
+			// account that no longer holds the host.
 			again, err := holderOf(tx)
 			if err != nil {
 				return err
@@ -1355,9 +1343,8 @@ func (s *Service) RevokeAccount(ctx context.Context, account ids.ID, note string
 	return n, err
 }
 
-// Deny adds or removes a denied-list entry for everyone (§2.7). add ends
-// every live claim the entry covers, 500 a transaction. It returns how
-// many claims ended.
+// Deny adds or removes a denied-list entry for everyone. add ends every live
+// claim the entry covers, 500 a transaction. It returns how many claims ended.
 func (s *Service) Deny(ctx context.Context, host string, add, exact bool, note string, log Audit) (int, error) {
 	if add && !s.ValidKey(host) {
 		return 0, errors.New("not a host key (lowercase, no www., no port)")

@@ -14,8 +14,7 @@ import (
 	"plainbrowser.com/server/internal/modevents"
 )
 
-// The owner's moves (§10 "plain-server additions"). plain-server calls
-// them, never a request. Each takes the comment's locks in §11's order.
+// The owner's moves: plain-server calls them, never a request.
 
 // ErrNoComment: no comment has that id.
 var ErrNoComment = errors.New("no such comment")
@@ -34,16 +33,14 @@ func move(ctx context.Context, pool db.Beginner, id ids.ID, fn func(tx pgx.Tx, c
 	})
 }
 
-// setState writes a state. reply_count counts the replies a reader can
-// open (visible, by an author who is not banned), so a reply that stops or
-// starts being visible moves its root's count, unless its author is
-// banned: the ban moved the count, and the unban will move it back for
-// the replies that are visible then.
+// setState writes a state and moves the root's reply_count, which counts
+// visible replies by authors who are not banned. For a banned author the ban
+// moved the count, and the unban will move it back.
 func setState(ctx context.Context, tx pgx.Tx, c, root *row, state string) error {
 	// This build's own move: its decision keeps the reports it rests on
-	// (KeepReports), so 0031's comments_kept, which keeps the previous
-	// build's, passes it (the mark is local to the transaction, and put
-	// back right after).
+	// (KeepReports), so the comments_kept trigger, which does it for the
+	// previous build, passes it. The mark is local to the transaction, and put
+	// back right after.
 	if _, err := tx.Exec(ctx, `SELECT set_config('plain.own_move', 'on', true)`); err != nil {
 		return err
 	}
@@ -74,9 +71,9 @@ func setState(ctx context.Context, tx pgx.Tx, c, root *row, state string) error 
 	return err
 }
 
-// closeReports closes the comment's open reports with outcome and gives
-// each reporter its quiet "Report reviewed" entry (design §11 step 5). It
-// returns the reports it closed: the ones the decision rests on.
+// closeReports closes the comment's open reports with outcome and gives each
+// reporter its quiet "Report reviewed" entry. It returns the reports it closed:
+// the ones the decision rests on.
 func closeReports(ctx context.Context, tx pgx.Tx, comment ids.ID, outcome string, now time.Time) ([]ids.ID, error) {
 	rows, err := tx.Query(ctx, `UPDATE comment_reports SET state = 'closed', outcome = $2, closed_at = $3 WHERE comment_id = $1 AND state = 'open'
 		RETURNING id, reporter, created_at, host`, comment, outcome, now)
@@ -107,24 +104,23 @@ func closeReports(ctx context.Context, tx pgx.Tx, comment ids.ID, outcome string
 	return out, nil
 }
 
-// HoldRule is the automatic hold (moderation §5.5): a visible comment is
-// held once Reporters counted accounts have an open report of it. A
-// reporter counts when its account is active, not banned, at least MinAge
-// old when it reported, and not blocked by the comment's author (a
-// person the author blocked is in a quarrel with them, not a neutral
-// reader). At most PerDay automatic holds a UTC day. Reporters 0: off.
+// HoldRule is the automatic hold (moderation §5.5): a visible comment is held
+// once Reporters counted accounts have an open report of it. A reporter counts
+// when its account is active, not banned, at least MinAge old when it reported,
+// and not blocked by the comment's author (someone in a quarrel is not a
+// neutral reader). At most PerDay holds a UTC day. Reporters 0: off.
 type HoldRule struct {
 	Reporters int
 	MinAge    time.Duration
 	PerDay    int
 }
 
-// AutoHoldCommand is the ops_log command of an automatic hold. Its note is
-// the comment id, then why.
+// AutoHoldCommand is the ops_log command of an automatic hold. Its note is the
+// comment id, then why.
 const AutoHoldCommand = "comments auto-hold"
 
-// counted is the rule's test of one open report r (with its reporter's
-// account a) of a comment whose author is c.account_id.
+// counted is the rule's test of one open report r, its reporter's account a and
+// a comment c.
 const counted = ` r.state = 'open' AND a.state = 'active' AND a.banned_at IS NULL
 	AND a.created_at <= r.created_at - $2::interval
 	AND NOT EXISTS (SELECT 1 FROM blocks b WHERE b.blocker = c.account_id AND b.blocked = r.reporter) `
@@ -139,9 +135,8 @@ func countedReporters(ctx context.Context, q db.Querier, c *row, minAge time.Dur
 	return n, err
 }
 
-// AutoHoldDue lists the visible comments the rule's count of reporters
-// reached, oldest report first: the candidates for AutoHold (the alert
-// job's sweep). Reports the rule does not count never fill the list.
+// AutoHoldDue lists the visible comments the rule's count of reporters reached,
+// oldest report first, for AutoHold.
 func AutoHoldDue(ctx context.Context, q db.Querier, rule HoldRule) ([]ids.ID, error) {
 	if rule.Reporters < 2 {
 		return nil, nil
@@ -178,9 +173,9 @@ func SetHost(ctx context.Context, q db.Querier, host, state, reason string, now 
 	return errors.New("the state is open, slow or off")
 }
 
-// SetOptOut adds a host to, or removes it from, the global list of sites
-// whose owners asked for Site Comments off. A listed host's comments are
-// kept but hidden; removing it shows them again.
+// SetOptOut adds a host to, or removes it from, the global list of sites whose
+// owners asked for Site Comments off. A listed host's comments are kept but
+// hidden.
 func SetOptOut(ctx context.Context, q db.Querier, host string, add bool, note string, now time.Time) error {
 	if !ValidKey(host) {
 		return errors.New("not a host key (lowercase, no www., no port): " + host)

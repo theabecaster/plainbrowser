@@ -22,6 +22,7 @@ type creation struct {
 	// challenge is the passkey challenge that reserved the code, nil on the
 	// Apple path.
 	challenge []byte
+	// addrKey is the source address's key, for the "accounts created" limits.
 	addrKey []byte
 	// tag is the new method's tombstone tag; also are tags a ban of another
 	// form of the same identifier left (an email's canonical form).

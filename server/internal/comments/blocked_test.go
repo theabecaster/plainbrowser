@@ -14,9 +14,7 @@ import (
 // Made-up entries only: no test names a real entry.
 const madeUpList = "# made up\nzqxv token\nfrobnitz\n"
 
-// PLAIN_BLOCKED_WORDS, through config.Load and the app: an entry only the
-// variable holds is refused, and a built-in entry the variable lacks is
-// accepted (the variable replaces the built-in list, never merges). The
+// PLAIN_BLOCKED_WORDS replaces the built-in list, never merges with it. The
 // start log names the list's source, count and hash, never a word.
 func TestWordListFromVariable(t *testing.T) {
 	value, _, err := wordlist.Encode(madeUpList)
@@ -50,11 +48,10 @@ func (e *env) blockedCount(u *user) int {
 	return e.count(`SELECT coalesce(sum(n), 0)::int FROM rate_limits WHERE bucket = 'comment_blocked' AND key = $1`, u.id[:])
 }
 
-// The probing limit (docs/research/private-tuning-design.md §2): each
-// blocked_text refusal counts, committed after the post rolled back; past
-// 10 in a UTC day every post of the account answers 429 rate_limited, a
-// clean one too, until the next day. Clean posts never count, a retry of a
-// stored comment still answers it, and other accounts are not touched.
+// The probing limit: each blocked_text refusal counts, committed after the post
+// rolled back; past 10 in a UTC day every post of the account answers 429
+// rate_limited, a clean one too. Clean posts never count, a retry of a stored
+// comment still answers it, and other accounts are not touched.
 func TestBlockedTextLimit(t *testing.T) {
 	e := newEnvWords(t, wordlist.List{Source: wordlist.SourceEnv, Entries: []string{"frobnitz"}})
 	ana, ben, host := e.old("ana"), e.old("ben"), "example.com"
@@ -91,9 +88,8 @@ func TestBlockedTextLimit(t *testing.T) {
 	e.want(e.tryPost(ana, "example.net", "frobnitz"), 422, "blocked_text")
 }
 
-// Concurrent refusals never pass the limit: with 7 counted, 8 at once give
-// exactly 3 blocked_text and 5 rate_limited, and the count stops at 10.
-// Below the limit none is lost to a race.
+// With 7 counted, 8 refusals at once give exactly 3 blocked_text and 5
+// rate_limited, and the count stops at 10.
 func TestBlockedTextConcurrent(t *testing.T) {
 	e := newEnvWords(t, wordlist.List{Source: wordlist.SourceEnv, Entries: []string{"frobnitz"}})
 	ana, ben := e.old("ana"), e.old("ben")
@@ -127,8 +123,7 @@ func TestBlockedTextConcurrent(t *testing.T) {
 	}
 }
 
-// A refusal whose count cannot be saved answers a server error, never
-// blocked_text: an uncounted refusal would be a free probe.
+// An uncounted refusal would be a free probe.
 func TestBlockedTextCountFailure(t *testing.T) {
 	e := newEnvWords(t, wordlist.List{Source: wordlist.SourceEnv, Entries: []string{"frobnitz"}})
 	ana := e.old("ana")

@@ -70,15 +70,12 @@ func (e *env) reportBy(u *user, comment ids.ID) {
 		ids.NewV7(e.clock.Now()), u.id, e.clock.Now(), comment)
 }
 
-// The lock order of package modevents, on the two paths that broke it
-// (review round 3): an operator's removal closes a comment's reports and
-// writes each reporter's quiet entry under the reporter's account row;
-// the reporter's Delete Account holds that row and then locks the roots
-// of the comments it liked. A reporter who reported after the removal read
-// the reporters, and deletes the account while the removal holds the
-// root, made a cycle that Postgres broke by aborting one of them. Forced
-// into that exact interleaving each round, and then raced freely, neither
-// path may ever deadlock.
+// An operator's removal closes a comment's reports and writes each reporter's
+// entry under the reporter's account row; the reporter's Delete Account holds
+// that row and then locks the roots of the comments it liked. A reporter who
+// joins after the removal read the reporters could close a cycle. Forced into
+// that exact interleaving each round, and then raced freely, neither path may
+// deadlock.
 func TestReporterDeletionNeverDeadlocks(t *testing.T) {
 	e := newEnv(t)
 	ana := e.old("ana")

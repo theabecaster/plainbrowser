@@ -11,7 +11,7 @@ import (
 	"plainbrowser.com/server/internal/ids"
 )
 
-// The owner's tools (design §3, §5.2) through the real routes: Hide, Pin,
+// The owner's tools through the real routes: Hide, Pin,
 // Off and Slow, what a reader sees of them, and what undoes them.
 
 func (e *env) say(u *user, h, body string, parent string) string {
@@ -233,8 +233,8 @@ func TestHide(t *testing.T) {
 	}
 }
 
-// §2.5's two clocks, read on every use with the job stopped: powers and the
-// first line end 72 hours after the last confirmation, settings after 7 days.
+// Two clocks, read on every use with the job stopped: powers and the first line
+// end 72 hours after the last confirmation, settings after 7 days.
 func TestToolsClocks(t *testing.T) {
 	e := newEnv(t)
 	ana, ben := e.old("ana"), e.old("ben")
@@ -322,8 +322,8 @@ func TestPin(t *testing.T) {
 	}
 }
 
-// §5.2 "Mode": the strictest of Plain's switches and the owner's wins, and
-// no claim touches Plain's own.
+// The strictest of Plain's switches and the owner's wins, and no claim touches
+// Plain's own.
 func TestOwnerMode(t *testing.T) {
 	e := newEnv(t)
 	ana, ben := e.old("ana"), e.old("ben")
@@ -387,9 +387,8 @@ func TestOwnerMode(t *testing.T) {
 	}
 }
 
-// §3.5: with everything set, the holder, a stranger and nobody at all get
-// the same bytes from every public route, and no answer or push says whose
-// claim it is.
+// The holder, a stranger and nobody at all get the same bytes from every public
+// route, and no answer or push says whose claim it is.
 func TestNobodyLearnsWho(t *testing.T) {
 	e := newEnv(t)
 	ana, ben := e.old("ana"), e.old("ben")

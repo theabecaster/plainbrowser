@@ -75,8 +75,8 @@ func TestPlanPauseResume(t *testing.T) {
 	}
 }
 
-// S9: no confirmation for 72 hours: powers stop by the clock, settings go
-// on, nothing stored changes.
+// No confirmation for 72 hours: powers stop by the clock, settings go on,
+// nothing stored changes.
 func TestPowersByClock(t *testing.T) {
 	c := claim(1, Active, m0)
 	if !c.Powers(m0.Add(Lease-time.Second)) || c.Powers(m0.Add(Lease)) {
@@ -91,8 +91,8 @@ func TestPowersByClock(t *testing.T) {
 	}
 }
 
-// S10: settings ran out with the job stopped; a later check that finds the
-// record ends the claim instead of renewing it, at equality too.
+// Settings ran out with the job stopped: a later check that finds the record
+// ends the claim instead of renewing it, at equality too.
 func TestPlanClockBeforeProof(t *testing.T) {
 	for _, at := range []time.Duration{Effects, Effects + 24*time.Hour} {
 		for _, st := range []string{Active, Paused} {
@@ -106,8 +106,7 @@ func TestPlanClockBeforeProof(t *testing.T) {
 	}
 }
 
-// S12, S14, S15: replacement after the notice; rivals never move the
-// deadline; the holder's return clears it.
+// Rivals never move the deadline; the holder's return clears it.
 func TestPlanReplacement(t *testing.T) {
 	h := claim(1, Paused, m0)
 	r := claim(2, Waiting, m0.Add(time.Hour))
@@ -150,8 +149,8 @@ func TestPlanReplacementNeedsHolderGone(t *testing.T) {
 	}
 }
 
-// S13: at the deadline the rival is unknown: no change, then the holder
-// lapses at its own clock.
+// At the deadline the rival is unknown: no change, then the holder lapses at
+// its own clock.
 func TestPlanReplacementNeedsRival(t *testing.T) {
 	h := claim(1, Paused, m0)
 	h.ReplaceAfter = m0.Add(time.Hour)
@@ -220,7 +219,7 @@ func TestPlanRefuse(t *testing.T) {
 	}
 }
 
-// The schedule of §2.5.
+// The schedule.
 func TestNextLook(t *testing.T) {
 	none := func(time.Duration) time.Duration { return 0 }
 	p := claim(1, Pending, m0)

@@ -16,7 +16,7 @@ import (
 )
 
 // The report alerts, the digest and the automatic hold
-// (docs/messages-moderation.md §5.5, §6.1a), through the real app.
+// (docs/messages-moderation.md §5.5, §6.1a).
 
 const operator = "ops@example.com"
 

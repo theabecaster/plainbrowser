@@ -1,23 +1,15 @@
 // Follows GRDB.swift 7.12's `DatabaseMigrator` and `Migration` (`GRDB/Migration/`) statement for
-// statement, for the default `foreignKeyChecks: .deferred` that every Plain migration uses. Adapted
-// under the MIT license; the full notice is in StatementArguments.swift.
+// statement. Adapted under the MIT license; the full notice is in StatementArguments.swift.
 
 import SQLite3
 
-/// Applies registered migrations in order and records them in GRDB's `grdb_migrations` table, so a
-/// database migrated by GRDB is read as is and the reverse.
-///
-/// Each migration runs as GRDB runs it, with these statements when foreign keys are on:
-/// `PRAGMA foreign_keys = OFF`, `BEGIN IMMEDIATE TRANSACTION`, the body,
-/// `INSERT INTO grdb_migrations (identifier) VALUES (?)`, `PRAGMA foreign_key_check`,
-/// `COMMIT TRANSACTION`, `PRAGMA foreign_keys = ON`. With foreign keys off, the two pragmas and the
-/// check are skipped.
+/// Applies registered migrations in order and records them in `grdb_migrations`, so a database GRDB
+/// migrated is read as is. Foreign keys are off while a migration runs, and checked before it commits.
 package struct Migrator: Sendable {
     private var migrations: [(identifier: String, body: @Sendable (Database) throws -> Void)] = []
 
     package init() {}
 
-    /// The registered identifiers, in order.
     package var identifiers: [String] { migrations.map(\.identifier) }
 
     package mutating func registerMigration(_ identifier: String, _ body: @escaping @Sendable (Database) throws -> Void) {
@@ -25,8 +17,7 @@ package struct Migrator: Sendable {
         migrations.append((identifier, body))
     }
 
-    /// Applies every unapplied migration. Synchronous: it runs through `bootstrapWrite`, during
-    /// construction only (design section 2, "Bootstrap").
+    /// Applies every unapplied migration. Synchronous (`bootstrapWrite`): during construction only.
     package func migrate(_ writer: any DatabaseWriter) throws {
         guard let last = migrations.last?.identifier else { return }
         try migrate(writer, upTo: last)
@@ -63,7 +54,6 @@ package struct Migrator: Sendable {
         }
     }
 
-    /// The registered identifiers already applied, in registration order.
     package func appliedMigrations(_ db: Database) throws -> [String] {
         let applied = try appliedIdentifiers(db)
         return migrations.map(\.identifier).filter { applied.contains($0) }
@@ -81,7 +71,7 @@ package struct Migrator: Sendable {
 
     private func run(_ identifier: String, _ body: @Sendable (Database) throws -> Void, in db: Database) throws {
         guard try Bool.fetchOne(db, sql: "PRAGMA foreign_keys") ?? false else {
-            // GRDB's immediate checks: foreign keys are off, so nothing to defer.
+            // Foreign keys are off: nothing to turn off or check.
             try inImmediateTransaction(db) {
                 try body(db)
                 try db.execute(sql: "INSERT INTO grdb_migrations (identifier) VALUES (?)", arguments: [identifier])
@@ -108,7 +98,6 @@ package struct Migrator: Sendable {
         if let firstError { throw firstError }
     }
 
-    /// GRDB's `inTransaction(.immediate)`: commit, or roll back and rethrow the first error.
     private func inImmediateTransaction(_ db: Database, _ body: () throws -> Void) throws {
         try db.execute(sql: "BEGIN IMMEDIATE TRANSACTION")
         do {
@@ -125,7 +114,6 @@ package struct Migrator: Sendable {
         }
     }
 
-    /// Throws on the first row of `PRAGMA foreign_key_check`.
     private func checkForeignKeys(_ db: Database) throws {
         let violations = try Row.fetchCursor(db, sql: "PRAGMA foreign_key_check")
         guard let violation = try violations.next() else { return }

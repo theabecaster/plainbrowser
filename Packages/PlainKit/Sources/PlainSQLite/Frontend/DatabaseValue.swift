@@ -1,10 +1,8 @@
 import Foundation
 import SQLite3
 
-/// One SQLite value, in one of SQLite's five storage classes.
-///
-/// TEXT keeps every byte, NULs included, and REAL keeps every bit: this is the value Plain binds
-/// and the value the binding tap records (`BindingTap`).
+/// One SQLite value, in one of SQLite's five storage classes. TEXT keeps every byte, NULs
+/// included, and REAL keeps every bit.
 package enum DatabaseValue: Hashable, Sendable {
     case null
     case integer(Int64)
@@ -19,9 +17,9 @@ package enum DatabaseValue: Hashable, Sendable {
 }
 
 extension DatabaseValue {
-    /// Reads column `index` of a statement positioned on a row, with no conversion: the storage
-    /// class SQLite reports decides the case. TEXT is read by byte count, so NULs survive; an empty
-    /// BLOB (SQLite returns a NULL pointer) reads as empty `Data`.
+    /// Reads column `index` of a statement positioned on a row, with no conversion: SQLite's storage
+    /// class decides the case. TEXT is read by byte count, so NULs survive; an empty BLOB (SQLite
+    /// returns a NULL pointer) reads as empty `Data`.
     package init(sqliteStatement: OpaquePointer, index: Int32) {
         switch sqlite3_column_type(sqliteStatement, index) {
         case SQLITE_INTEGER:

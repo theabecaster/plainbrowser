@@ -23,14 +23,10 @@ import SQLite3
 import Synchronization
 
 /// The values bound to a statement's parameters: positional values, consumed front to back, and
-/// named values, keyed without their `:`, `@` or `$` prefix.
-///
-/// Binding follows GRDB 7.12 exactly (`extractBindings`, design section 5): a named parameter takes
-/// its named value first, then the next positional value; `?` takes the next positional value.
+/// named values, keyed without their `:`, `@` or `$` prefix. A named parameter takes its named value
+/// first, then the next positional value; `?` takes the next positional value.
 package struct StatementArguments: Hashable, Sendable {
-    /// Positional values, consumed front to back.
     package var values: [DatabaseValue]
-    /// Named values, keys without ":", "@" or "$".
     package var namedValues: [String: DatabaseValue]
 
     package init() {
@@ -69,8 +65,7 @@ package struct StatementArguments: Hashable, Sendable {
 
     package var isEmpty: Bool { values.isEmpty && namedValues.isEmpty }
 
-    /// Concatenates positional values and inserts named ones. A name defined on both sides traps,
-    /// as GRDB's precondition does.
+    /// Concatenates positional values and inserts named ones. A name defined on both sides traps.
     package static func += (lhs: inout StatementArguments, rhs: StatementArguments) {
         lhs.values += rhs.values
         for (name, value) in rhs.namedValues {
@@ -79,15 +74,9 @@ package struct StatementArguments: Hashable, Sendable {
         }
     }
 
-    /// GRDB's binding algorithm, exactly (source: GRDB 7.12 `Core/Statement.swift:1342-1385`).
-    ///
-    /// - `names[i]` is `sqlite3_bind_parameter_name(i + 1)` without its first character, or nil for
-    ///   `?`. A name used twice in the SQL is one parameter index, so it binds once.
-    /// - Returns one value per parameter index, and removes from `values` only the positional
-    ///   values it used.
-    /// - Throws `SQLITE_MISUSE` "missing statement argument: <name>" or "wrong number of statement
-    ///   arguments: <count>". With `allowingRemainingValues: false`, positional values left over
-    ///   throw too.
+    /// Returns one value per parameter index and removes from `values` only the positional values it used.
+    /// `names[i]` is parameter `i + 1` without its first character, or nil for `?`. Throws `SQLITE_MISUSE`
+    /// when an argument is missing, or left over with `allowingRemainingValues: false`.
     package mutating func extractBindings(
         forParameterNames names: [String?], sql: String, allowingRemainingValues: Bool
     ) throws -> [DatabaseValue] {
@@ -168,9 +157,8 @@ extension StatementArguments: CustomStringConvertible {
 package struct BindingRecord: Sendable, Equatable {
     package var sql: String
     package var values: [DatabaseValue]
-    /// The `sqlite3_stmt` about to run with these values, as a bit pattern (0 when unknown), so a
-    /// harness can join the record to SQLite's trace of the same execution. Identity only: it is
-    /// not part of what was bound, so `==` ignores it.
+    /// The `sqlite3_stmt` about to run with these values, as a bit pattern (0 when unknown), to join
+    /// the record to SQLite's trace of the same execution. `==` ignores it.
     package var statementID: UInt
 
     package init(sql: String, values: [DatabaseValue], statementID: UInt = 0) {
@@ -184,17 +172,9 @@ package struct BindingRecord: Sendable, Equatable {
     }
 }
 
-/// The typed binding tap (design section 8): a lossless record of every binding, for the SQL gate.
-///
-/// **Backend contract:** every backend calls `BindingTap.record(sql:values:statement:)` once per
-/// statement execution, with the output of `extractBindings`, before it binds: in
-/// `Statement.start`, in `Statement.execute`, and for each statement of a multi-statement
-/// `Database.execute`. `sql` is the statement's own SQL text (`Statement.sql`), not the whole
-/// multi-statement string; `statement` is the `sqlite3_stmt` that will run.
-///
-/// Tests listen with `addListener(_:)` and stop with `removeListener(_:)`; nothing replaces or
-/// clears another listener. With no listener (production), `record` costs one relaxed atomic
-/// load and an early return: no lock, no allocation.
+/// A lossless record of every binding, for tests. Every backend calls `record` once per statement
+/// execution, before it binds, with the output of `extractBindings` and that statement's own SQL. With
+/// no listener (production) it costs one relaxed atomic load.
 package enum BindingTap {
     /// Names one listener, for `removeListener(_:)`.
     package struct ListenerToken: Hashable, Sendable {

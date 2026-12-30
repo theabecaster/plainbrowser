@@ -1,13 +1,10 @@
-// BACKEND CONTRACT (design section 1). See Database.swift for the change rule.
+// BACKEND CONTRACT. See Database.swift for the change rule.
 
 import Foundation
 
 /// A private in-memory database on one connection, for tests and previews. Reads run on that
-/// connection with `PRAGMA query_only = 1` for their duration. May be built on the main thread.
-///
-/// `NativeInMemoryDatabase`: one connection on one serial queue.
+/// connection with `PRAGMA query_only = 1`. May be built on the main thread.
 package final class InMemoryDatabase: DatabaseWriter {
-    /// The native writer this one forwards to.
     let base: any DatabaseWriter
 
     package init(label: String = "Plain.AppDatabase", prepare: @escaping @Sendable (Database) throws -> Void = { _ in }) throws {

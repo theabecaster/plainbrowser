@@ -1,4 +1,3 @@
-// The SQLite backend, private to Backend/. Design section 4.
 
 import SQLite3
 import Synchronization
@@ -14,17 +13,16 @@ final class ObservationRegistry {
     }
 
     private(set) var tables: [ObservedTable] = []
-    /// Bit `i` set: `tables[i]` changed in the current transaction. Plain observes 2 tables.
+    /// Bit `i` set: `tables[i]` changed in the current transaction.
     var dirty: UInt64 = 0
-    /// How SQLite last ended a transaction, as its hooks report it. The last hook wins: a
-    /// statement SQLite prepares again outside a transaction rolls its first attempt back and
-    /// commits the second (GRDB's `transactionCompletion`).
+    /// How SQLite last ended a transaction, as its hooks report it. The last hook wins: a statement
+    /// SQLite prepares again outside a transaction rolls its first attempt back and commits the
+    /// second.
     enum Completion { case none, commit, rollback }
     var completion = Completion.none
-    /// The registration number of the next `afterNextTransaction` callback.
     var nextRegistration: UInt64 = 0
-    /// `nextRegistration` when the last hook fired: a callback registered after a transaction
-    /// ended (from another callback) waits for the next one, as on GRDB.
+    /// `nextRegistration` when the last hook fired: a callback registered after a transaction ended
+    /// (from another callback) waits for the next one.
     var registrationsAtCompletion: UInt64 = 0
     typealias Callback = (
         registration: UInt64, onCommit: @Sendable (Database) -> Void, onRollback: @Sendable (Database) -> Void
@@ -46,7 +44,6 @@ final class ObservationRegistry {
 
     static let maximumTableCount = 64
 
-    /// The index of the observed table named `name` (any case), if any.
     @inline(__always)
     func index(of name: UnsafePointer<CChar>) -> Int? {
         for index in tables.indices {
@@ -91,7 +88,6 @@ final class ObservationRegistry {
         return true
     }
 
-    /// Bumps every observer of a table in `dirty`.
     func bump(_ dirty: UInt64) {
         guard dirty != 0 else { return }
         var bumped = Set<ObjectIdentifier>()

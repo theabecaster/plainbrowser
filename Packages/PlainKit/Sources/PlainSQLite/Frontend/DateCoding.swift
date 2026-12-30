@@ -1,7 +1,6 @@
 // Copied from GRDB.swift 7.12 (`GRDB/Core/Support/Foundation/Date.swift`, `SQLiteDateParser.swift`
-// and `DatabaseDateComponents.swift`), so dates round-trip bit for bit as they do today
-// (design section 6, "Dates"; `localWins` in Storage's Sync.swift relies on it). Used under the
-// MIT license:
+// and `DatabaseDateComponents.swift`), so stored dates round-trip bit for bit (`localWins` in
+// Storage's Sync.swift relies on it). Used under the MIT license:
 //
 // Copyright (C) 2015-2025 Gwendal Roué
 //
@@ -22,15 +21,14 @@
 
 import Foundation
 
-/// How dates are written and read: valid proleptic Gregorian dates (years 1583...9999) use pure
-/// integer civil-calendar arithmetic (Howard Hinnant's `days_from_civil` / `civil_from_days`),
-/// falling back to GRDB's `DateFormatter` and UTC Gregorian `Calendar` for pre-1583 (Julian
-/// cutover), out-of-range components, or half-millisecond rounding boundaries so every date
-/// round-trips bit for bit as GRDB 7.12 did.
+/// How dates are written and read. Years 1583...9999 use integer civil-calendar arithmetic (Howard
+/// Hinnant's `days_from_civil` / `civil_from_days`). Earlier dates (Julian cutover), out-of-range
+/// components and half-millisecond rounding boundaries fall back to `DateFormatter` and a UTC
+/// Gregorian `Calendar`, so every date round-trips bit for bit.
 package enum DateCoding {
-    /// `1583-01-01 00:00:00.000` UTC in milliseconds since 1970 (first full Gregorian year).
+    /// Milliseconds since 1970.
     private static let minGregorianMillis: Int64 = -12_212_553_600_000
-    /// `9999-12-31 23:59:59.999` UTC in milliseconds since 1970 (last 4-digit year).
+    /// Milliseconds since 1970.
     private static let maxGregorianMillis: Int64 = 253_402_300_799_999
     /// Days between 1970-01-01 and Foundation's reference date 2001-01-01.
     private static let daysFrom1970To2001: Int64 = 11_323
@@ -63,12 +61,10 @@ package enum DateCoding {
         }
         let floored = msFloat.rounded(.down)
         let fraction = msFloat - floored
-        // Converting `timeIntervalSinceReferenceDate` to milliseconds via `timeIntervalSince1970 * 1000`
-        // can differ from ICU's `DateFormatter` (`UDate`) by up to a couple ULPs of `msFloat`, and
-        // ICU applies its own half-millisecond tie-breaking. Falling back whenever `fraction` is
-        // within `max(1e-4, 4 * ulp)` of 0.5 guarantees exact parity across 1583...9999 (including
-        // adjacent IEEE-754 doubles around half-millisecond boundaries) while keeping stored dates
-        // (exact integer milliseconds, `fraction` near 0) on the fast path 100% of the time.
+        // Milliseconds computed this way can differ from ICU's `DateFormatter` by a couple of ULPs, and
+        // ICU breaks half-millisecond ties its own way. Falling back whenever `fraction` is within
+        // `max(1e-4, 4 * ulp)` of 0.5 guarantees the same text across 1583...9999. Stored dates are
+        // whole milliseconds (`fraction` near 0), so they always take the fast path.
         let tieBand = max(1e-4, 4.0 * msFloat.ulp)
         guard abs(fraction - 0.5) >= tieBand else {
             return storageDateFormatter.string(from: date)
@@ -130,7 +126,6 @@ package enum DateCoding {
         return date(from: components)
     }
 
-    /// GRDB's `Date(databaseDateComponents:)`.
     static func date(from components: SQLiteDateParser.Components) -> Date? {
         // Refuse to turn hours without any date information into Date.
         guard components.format.hasYMDComponents else { return nil }
@@ -152,10 +147,9 @@ package enum DateCoding {
            abs(tzOffset) <= 14 * 3600
         {
             let daysSinceRef = daysFromCivil(year: Int64(year), month: Int64(month), day: Int64(day)) - daysFrom1970To2001
-            // Match Foundation's UTC Gregorian `Calendar.date(from:)` operation order so the
-            // resulting `timeIntervalSinceReferenceDate` agrees bit for bit, including dates right
-            // before 2001-01-01 (where `daysSinceRef * 86_400 + secondOfDay` cancels near zero)
-            // and inputs carrying a timezone offset.
+            // Matches the operation order of Foundation's UTC Gregorian `Calendar.date(from:)`, so the
+            // result agrees bit for bit, including dates right before 2001-01-01 (where
+            // `daysSinceRef * 86_400 + secondOfDay` cancels near zero) and inputs with a timezone offset.
             let secondOfDay = Double(hour * 3600 + minute * 60 + second) + Double(nanosecond) / 1_000_000_000.0
             let interval = (Double(daysSinceRef * 86_400) + secondOfDay) - Double(tzOffset)
             return Date(timeIntervalSinceReferenceDate: interval)
@@ -164,7 +158,6 @@ package enum DateCoding {
         return Date(timeIntervalSinceReferenceDate: date.timeIntervalSinceReferenceDate)
     }
 
-    /// Howard Hinnant's `civil_from_days` (days since 1970-01-01 -> proleptic Gregorian Y-M-D).
     private static func civilFromDays(_ days: Int64) -> (year: Int, month: Int, day: Int) {
         let z = days + 719_468
         let era = (z >= 0 ? z : z - 146_096) / 146_097
@@ -179,7 +172,6 @@ package enum DateCoding {
         return (Int(year), Int(month), Int(day))
     }
 
-    /// Howard Hinnant's `days_from_civil` (proleptic Gregorian Y-M-D -> days since 1970-01-01).
     private static func daysFromCivil(year: Int64, month: Int64, day: Int64) -> Int64 {
         let y = month <= 2 ? year - 1 : year
         let era = (y >= 0 ? y : y - 399) / 400
@@ -201,7 +193,7 @@ package enum DateCoding {
 
 // inspired by: http://jordansmith.io/performant-date-parsing/
 struct SQLiteDateParser {
-    /// Parsed date fields as plain integers (zero heap allocations on the fast path).
+    /// Parsed date fields as plain integers, with no heap allocation.
     struct Components {
         enum Format {
             case YMD, YMD_HM, YMD_HMS, YMD_HMSS, HM, HMS, HMSS
@@ -224,7 +216,6 @@ struct SQLiteDateParser {
         var timeZoneOffsetSeconds: Int?
         var format: Format = .YMD
 
-        /// Constructs Foundation `DateComponents` only on the rare fallback path.
         var dateComponents: DateComponents {
             var components = DateComponents()
             if format.hasYMDComponents {
@@ -255,9 +246,8 @@ struct SQLiteDateParser {
         }
     }
 
-    /// Parses all of the string's UTF-8 bytes. GRDB uses `withCString` and `strlen` here, which
-    /// stops at a NUL, so `"2024-01-02\0junk"` would parse as a date on its strict path; the full
-    /// byte count makes text with a NUL fail on every path (design, Deviations C1).
+    /// Parses all of the string's UTF-8 bytes, so text with a NUL (`"2024-01-02\0junk"`) fails
+    /// instead of parsing up to the NUL.
     func components(from dateString: String) -> Components? {
         var dateString = dateString
         return dateString.withUTF8 { bytes in
@@ -268,13 +258,10 @@ struct SQLiteDateParser {
         }
     }
 
-    /// Reads exactly `length` bytes; a NUL inside them fails to parse. GRDB asserts
-    /// `strlen(cString) == length`, which traps in debug on TEXT with a NUL; that assert is dropped.
+    /// Reads exactly `length` bytes; a NUL inside them fails to parse.
     func components(cString: UnsafePointer<CChar>, length: Int) -> Components? {
-        // "HH:MM" is the shortest valid string
         guard length >= 5 else { return nil }
 
-        // "YYYY-..." -> datetime
         if cString[4] == UInt8(ascii: "-") {
             var components = Components()
             var parser = Parser(cString: cString, length: length)
@@ -287,7 +274,6 @@ struct SQLiteDateParser {
             return components
         }
 
-        // "HH-:..." -> time
         if cString[2] == UInt8(ascii: ":") {
             var components = Components()
             var parser = Parser(cString: cString, length: length)
@@ -300,7 +286,6 @@ struct SQLiteDateParser {
             return components
         }
 
-        // Invalid
         return nil
     }
 
@@ -460,7 +445,6 @@ struct SQLiteDateParser {
                     && parseDigit(into: &number)
                     && parseDigit(into: &number)
             else {
-                // Don't restore self to initial state because we don't need it
                 return nil
             }
             return number
@@ -471,7 +455,6 @@ struct SQLiteDateParser {
             guard parseDigit(into: &number)
                     && parseDigit(into: &number)
             else {
-                // Don't restore self to initial state because we don't need it
                 return nil
             }
             return number

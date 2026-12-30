@@ -1,4 +1,4 @@
-/// `?,?,?`: `count` question marks joined by commas, as GRDB 7.12 writes them.
+/// `?,?,?`: `count` question marks joined by commas.
 package func databaseQuestionMarks(count: Int) -> String {
     Array(repeating: "?", count: count).joined(separator: ",")
 }

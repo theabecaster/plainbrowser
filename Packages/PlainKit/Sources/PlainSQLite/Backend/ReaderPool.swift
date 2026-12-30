@@ -1,4 +1,3 @@
-// The SQLite backend, private to Backend/. Design section 2, "Reader pool".
 
 import Foundation
 import Synchronization
@@ -34,11 +33,10 @@ final class ReaderPool: @unchecked Sendable {
 
     private let state = Mutex(State())
     /// Every handle the pool may still hold outside `idle` and `inUse`: a reader opening, or one
-    /// detached to be closed (by `close`, memory release or a release after close). Entered under
-    /// the lock when the handle leaves the sets (or the open is reserved), left once its open or
-    /// close finished. Every `close()` waits for it, so none returns while a handle is open.
+    /// detached to be closed. Entered under the lock when the handle leaves the sets (or the open is
+    /// reserved), left once its open or close finished. Every `close()` waits for it, so none
+    /// returns while a handle is open.
     private let retiring = DispatchGroup()
-    /// Test hook: runs right before a detached reader is closed.
     private let beforeRetiredClose: (@Sendable () -> Void)?
     let maximumCount: Int
     private let label: String
@@ -191,7 +189,6 @@ final class ReaderPool: @unchecked Sendable {
         return try box.result!.get()
     }
 
-    /// Opens a reader for a reserved slot ("open finished" in the design).
     private func startOpen(for resumer: @escaping Resumer) {
         let index = state.withLock { state in
             state.nextIndex += 1
@@ -217,7 +214,6 @@ final class ReaderPool: @unchecked Sendable {
                     resumer(.success(reader))
                 }
             case .failure(let error):
-                // The slot is free again: let the first waiter try its own open.
                 let next: Resumer? = state.withLock { state in
                     state.opening -= 1
                     if state.closed { return nil }
@@ -281,9 +277,8 @@ final class ReaderPool: @unchecked Sendable {
         }
         guard !detached.isEmpty else { return }
         let retiring = retiring
-        // Queue every close, each leaving on its reader's queue, before this task suspends: a
-        // `close()` that blocks the cooperative pool's last free thread waits for these leaves,
-        // so none may need this task to resume first.
+        // Queue every close before this task suspends: a `close()` that blocks the cooperative
+        // pool's last free thread waits for these leaves, so none may need this task to resume.
         await withUnsafeContinuation { (continuation: UnsafeContinuation<Void, Never>) in
             let closed = DispatchGroup()
             for reader in detached {
@@ -307,13 +302,11 @@ final class ReaderPool: @unchecked Sendable {
         retiring.leave()
     }
 
-    /// Closes every reader and returns once all are closed, as GRDB's pool barrier does: idle
-    /// readers at once, a reader in use once its read ended (its serial queue runs the close after
-    /// it), a reader still opening once it opened. Every parked waiter gets `CancellationError`;
-    /// `acquire()` throws from now on. Concurrent calls all return only once every handle the
-    /// pool held is closed, including readers another `close()` or `releaseMemory()` detached.
-    /// Reentrant close is unsupported, as in GRDB: never call it from inside a read or a write,
-    /// it would wait for itself. Storage never closes.
+    /// Closes every reader and returns once all are closed: idle readers at once, a reader in use
+    /// once its read ended, a reader still opening once it opened. Every parked waiter gets
+    /// `CancellationError`; `acquire()` throws from now on. Concurrent calls all return only once
+    /// every handle is closed, including readers another `close()` or `releaseMemory()` detached.
+    /// Never call it from inside a read or a write: it would wait for itself.
     func close() throws {
         let (detached, busy, resumers) = state.withLock { state in
             state.closed = true

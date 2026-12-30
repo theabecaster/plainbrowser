@@ -1,11 +1,10 @@
-// The SQLite backend, private to Backend/. Design section 2, "One owner per connection".
 
 import Foundation
 import SQLite3
 import Synchronization
 
-/// Counts queue hops for one database (design P4: 1 per read or write, 2 when a reader opens).
-/// Debug builds only; tests read it.
+/// Counts queue hops for one database: 1 per read or write, 2 when a reader opens. Debug builds
+/// only; tests read it.
 final class HopCounter: Sendable {
     let value = Atomic<Int>(0)
 
@@ -39,7 +38,6 @@ final class SerialConnection: @unchecked Sendable {
         return serial
     }
 
-    /// Opens the connection on its own queue and reports the result there.
     static func open(
         label: String,
         hops: HopCounter,
@@ -80,7 +78,6 @@ final class SerialConnection: @unchecked Sendable {
         }
     }
 
-    /// The synchronous hop of the bootstrap path. Never cancelled.
     func runSync<T>(_ kind: OperationKind, _ body: (Database) throws -> T, after: (() -> Void)? = nil) throws -> T {
         dispatchPrecondition(condition: .notOnQueue(queue))
         hops.hop()

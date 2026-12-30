@@ -415,6 +415,14 @@ actor FakeServer: MessagesTransport {
         for device in accounts[account]?.devices.keys.sorted() ?? [] { enqueue(row, to: device) }
     }
 
+    /// A row the test wrote, at the conversation's next `seq`.
+    func injectNext(_ conversation: ID16, _ row: [String: Any], to account: String) {
+        guard var c = conversations[conversation] else { return }
+        c.seq += 1
+        conversations[conversation] = c
+        inject(row.merging(["seq": c.seq]) { $1 }, to: account)
+    }
+
     func injectCommit(_ conversation: ID16, commit: SignedCommit, to account: String) {
         guard var c = conversations[conversation] else { return }
         c.seq += 1

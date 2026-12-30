@@ -716,7 +716,8 @@ In this order; the first failure decides (§11 says what each failure does):
 3. Parse `H`; check `protocol_version` = 1; read `body_len` bytes of body and 64 of `sig`; every
    remaining byte MUST be zero and `len(P)` MUST be a bucket size. Failure: `malformed`.
 4. Bindings: `recipient_account`, `recipient_device`, `prekey_id` are this device's;
-   `SHA-256(body)` = `body_hash`; and, when the envelope came from the queue, `conversation_id`,
+   `SHA-256(body)` = `body_hash`; `membership_version` is at most 2^53 − 1 (the JSON
+   limit of §9); and, when the envelope came from the queue, `conversation_id`,
    `sender_account`, `sender_device`, `client_id` and `class` equal the queue row's cleartext
    fields, and `notify` equals the row's, except that a row may carry `normal` where the header
    says `ping` (the server's ping cap may lower it, never raise it); for an `unsend`, the body's

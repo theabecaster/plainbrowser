@@ -932,6 +932,15 @@ extension MessagesEngine {
         return [SQLITE_CONSTRAINT, SQLITE_MISMATCH, SQLITE_TOOBIG].contains(error.resultCode)
     }
 
+    /// The server's own refusal of the commits an envelope names: asking again meets it again. A bare
+    /// status (something in front of the server answered) carries no such code, and may pass.
+    nonisolated static func refusesCommits(_ error: APIError) -> Bool {
+        switch (error.status, error.code) {
+        case (400, "malformed"), (403, "forbidden"), (404, "not_found"): true
+        default: false
+        }
+    }
+
     /// `handle`; a row refused for good is filed as processed, so the rows behind it go on
     /// (protocol §11). A message then leaves the placeholder of one that could not be opened.
     private func handleOrFile(_ row: Wire.QueueRow) async throws -> ID16? {
@@ -1580,7 +1589,14 @@ extension MessagesEngine {
             outcome = check()
         }
         if outcome == .needCommits, var c = chain {
-            let missing = try await fetchCommits(conversation, after: c.receiveState.version, through: plaintext.header.membershipVersion)
+            let missing: [MembershipChain.Fetched]
+            do {
+                missing = try await fetchCommits(conversation, after: c.receiveState.version, through: plaintext.header.membershipVersion)
+            } catch {
+                guard Self.refusesCommits(error) else { throw error }
+                try await recordFailure(row, result: 0, placeholder: row.envelopeClass == .message && sender != own.account)
+                return conversation
+            }
             // Their actors by the current lists only. An actor that waits on an identity change
             // keeps the envelope waiting with it, re-checked after the Accept.
             let version = c.receiveState.version
@@ -1673,6 +1689,11 @@ extension MessagesEngine {
     /// Protocol §11; a message that could not be opened also leaves a placeholder bubble at its
     /// place.
     private func recordFailure(_ row: Wire.EnvelopeRow, result: Int64, placeholder: Bool) async throws {
+        try await recordFailure(Wire.EnvelopeFields(row), result: result, placeholder: placeholder)
+    }
+
+    /// `heldID`: a held envelope that ends so, removed in the same transaction.
+    private func recordFailure(_ row: Wire.EnvelopeFields, result: Int64, placeholder: Bool, heldID: Int64? = nil) async throws {
         guard let store else { return }
         let now = nowMs
         try await store.write { db in
@@ -1714,6 +1735,7 @@ extension MessagesEngine {
                     messageID, Int64(now),
                 ]
             )
+            if let heldID { try db.execute(sql: "DELETE FROM held_envelope WHERE id = ?", arguments: [heldID]) }
             try Self.noteIngest(row.conversationID, seq: row.seq, in: db)
             try self.commitQueue(row.q, in: db)
         }
@@ -1896,10 +1918,12 @@ extension MessagesEngine {
     /// Checked again from step 5, each at its own place in the queue (its queue number for the
     /// sender's device, its `seq` for the membership version), never against whatever is current
     /// when the check runs (protocol §10 rule 3). A held envelope is deleted only when a check at
-    /// its own place fails; one whose conversation cannot be read now, or that still waits, stays.
+    /// its own place fails, or when its sender's device is still unknown after 7 days; one whose
+    /// conversation cannot be read now, or that still waits, stays.
     func recheckHeld(_ scope: HeldScope) async {
         guard let s = self.scope, let startStore = s.store, let own = s.own else { return }
         let now = nowMs
+        let oldest = Int64(now - min(now, UInt64(FixedChoices.messagesPendingEnvelopeMaxAge * 1000)))
         let (filter, arguments): (String, [String]) = switch scope {
         case .sender(let account): ("sender_account = ?", [account.uuidString])
         case .conversation(let conversation): ("conversation_server_id = ?", [conversation.uuidString])
@@ -1909,23 +1933,54 @@ extension MessagesEngine {
         let rows = (try? await startStore.read { db in
             try Row.fetchAll(
                 db,
-                sql: "SELECT id, queue_number, seq, conversation_server_id, sender_account, sender_device, client_id, plaintext, server_at FROM held_envelope WHERE \(filter) ORDER BY queue_number",
+                sql: "SELECT id, queue_number, seq, conversation_server_id, sender_account, sender_device, client_id, plaintext, server_at, reason = 0 AND received_at < \(oldest) AS expired FROM held_envelope WHERE \(filter) ORDER BY queue_number",
                 arguments: StatementArguments(arguments)
             ).map { r in
                 (id: r["id"] as Int64, q: UInt64(r["queue_number"] as Int64), seq: UInt64(r["seq"] as Int64),
                  conversation: r["conversation_server_id"] as String, sender: r["sender_account"] as String, device: r["sender_device"] as String,
-                 client: r["client_id"] as Data, plaintext: r["plaintext"] as Data, serverAt: (r["server_at"] as Int64?).map { UInt64($0) })
+                 client: r["client_id"] as Data, plaintext: r["plaintext"] as Data, serverAt: (r["server_at"] as Int64?).map { UInt64($0) }, expired: r["expired"] as Int64)
             }
         }) ?? []
         var touched = Set<ID16>()
+        // Whether the server answered with the account's list just now.
+        var listed: [ID16: Bool] = [:]
         for held in rows {
             guard s.live else { return }
             guard let conversation = ID16(uuidString: held.conversation), let account = ID16(uuidString: held.sender),
                   let (header, rest) = SignedBlob.decode(held.plaintext), let (body, sig) = SignedBlob.decode(rest),
                   let h = try? EnvelopeHeader(parsing: header)
             else { continue }
-            // Its conversation is not readable now (not yet stored, or "Can't verify"): it stays.
-            guard let chain = await chain(of: conversation) else { continue }
+            // The server's time when it took it (a countdown counts from it); older held rows have
+            // only the sender's.
+            let fields = Wire.EnvelopeFields(q: held.q, seq: held.seq, at: held.serverAt ?? h.senderTs, conversationID: conversation, header: h)
+            // It ends as a new row does; lost, the next re-check ends it.
+            func end(_ result: Int64) async {
+                let placeholder = result == 0 && h.envelopeClass == .message && account != own.account
+                do { try await recordFailure(fields, result: result, placeholder: placeholder, heldID: held.id) } catch {
+                    WriteFailures.note("messages.dropHeldEnvelope", error)
+                }
+            }
+            // Its time is over only against the newest list: the row that brings it may still be in
+            // the queue.
+            if held.expired == 1 {
+                if listed[account] == nil {
+                    do {
+                        try await refreshDevices(account)
+                        listed[account] = true
+                    } catch { listed[account] = Self.isFinalForRow(error) }
+                    guard s.live else { return }
+                }
+                guard listed[account] == true else { continue }
+            }
+            let chain: MembershipChain
+            do {
+                // Its conversation is not stored yet, or "Can't verify": it stays, for its time.
+                guard let stored = try await storedChain(of: conversation) else {
+                    if held.expired == 1, s.live { await end(0) }
+                    continue
+                }
+                chain = stored
+            } catch { continue }
             // Still behind a commit that waits, or that cannot be read now: it stays.
             guard (try? await hasHeldCommits(conversation)) == false else { continue }
             guard s.live, let readStore = s.store, startStore.sameLease(readStore) else { return }
@@ -1946,8 +2001,21 @@ extension MessagesEngine {
                 )
             }
             var outcome = check(chain)
-            if outcome == .needCommits, var c = Optional(chain),
-               let missing = try? await fetchCommits(conversation, after: c.receiveState.version, through: h.membershipVersion) {
+            if outcome == .unverified, held.expired == 1 {
+                await end(0)
+                touched.insert(conversation)
+                continue
+            }
+            if outcome == .needCommits {
+                var c = chain
+                let missing: [MembershipChain.Fetched]
+                do { missing = try await fetchCommits(conversation, after: c.receiveState.version, through: h.membershipVersion) } catch {
+                    if Self.refusesCommits(error), s.live {
+                        await end(0)
+                        touched.insert(conversation)
+                    }
+                    continue
+                }
                 // Its commits expired from the queue (rule 4): fetched and checked, their actors by
                 // the current lists only, then it is. Behind a pending identity change it stays.
                 let version = c.receiveState.version
@@ -1967,6 +2035,11 @@ extension MessagesEngine {
                     guard s.live else { return }
                     s.chains[conversation] = c
                     outcome = check(c)
+                    // Everything the server has, and not the version it names.
+                    if outcome == .needCommits {
+                        await end(5)
+                        continue
+                    }
                 }
             }
             guard case .accepted(let opened) = outcome else {
@@ -1976,9 +2049,6 @@ extension MessagesEngine {
                 }
                 continue
             }
-            // The server's time when it took it (a countdown counts from it); older held rows have
-            // only the sender's.
-            let fields = Wire.EnvelopeFields(q: held.q, seq: held.seq, at: held.serverAt ?? h.senderTs, conversationID: conversation, header: h)
             // Its removal commits with its effect: a failed write keeps it held for the next
             // re-check.
             do { try await applyBody(opened, fields: fields, heldID: held.id) } catch {

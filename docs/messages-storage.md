@@ -848,8 +848,9 @@ Accepted limits:
   - **`unverified` or `held`**: a `held_envelope` row with the decrypted bytes, its queue number
     and `seq`; no replay record yet. It is re-checked from step 5, at its own queue number and
     `seq`, when the list arrives or the user accepts, and then ends as one of the other outcomes;
-    a row is deleted only when that check fails; an `unverified` row older than 7 days is dropped
-    ("This message couldn't be opened.");
+    a row is deleted only when that check fails; an `unverified` row older than 7 days is checked against a
+    freshly fetched list and, still unverified, ends as `undecryptable` ("This message couldn't be
+    opened.");
   - **applied**: the replay record, then the message, edit, reaction, unsend, receipt, `sync` or
     other effect (S6.6). A message kind whose `seq` is at or below `cleared_seq` writes the
     replay record only (R4's gate);

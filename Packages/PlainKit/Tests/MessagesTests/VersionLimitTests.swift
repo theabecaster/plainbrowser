@@ -1,0 +1,299 @@
+import Foundation
+@testable import Messages
+import MessagesCore
+import PlainSQLite
+import Testing
+
+/// A header names its group's membership version (messages-api.md §6 "Rows that fail"): a number
+/// past the limit, or one the server has nothing for, fails its own row and no other.
+@Suite(.serialized, .timeLimit(.minutes(3))) struct VersionLimitTests {
+    static let limit = JSONValue.maxInt
+
+    private struct Group {
+        let pair: Pair
+        let id: ID16
+        var text: String { id.uuidString }
+        var commits: String { "GET /v1/conversations/\(id.uuidString)/commits" }
+        var ben: TestDevice { pair.ben }
+
+        func asked() async -> Int { await pair.server.count(commits) }
+
+        func send(_ texts: [String]) async throws {
+            for text in texts {
+                _ = await pair.ana.send(text, in: self.text)
+                try await eventually("\(text) is sent") { await pair.ana.item(text, in: self.text)?.delivery ?? .sending >= .sent }
+            }
+        }
+
+        func int(_ sql: String) async -> Int64 {
+            (try? await ben.engine.store?.read { db in try db.int(sql) ?? 0 }) ?? -1
+        }
+
+        /// The results Ben's phone recorded for rows that failed.
+        func failures() async -> [Int64] {
+            (try? await ben.engine.store?.read { db in
+                try Row.fetchAll(db, sql: "SELECT result FROM receive_failure").map { $0["result"] as Int64 }
+            }) ?? []
+        }
+
+        func held() async -> Int64 { await int("SELECT count(*) FROM held_envelope") }
+    }
+
+    private struct Made {
+        let header: EnvelopeHeader
+        let body: Data
+        let key: DeviceKey
+        let row: [String: Any]
+    }
+
+    private func group() async throws -> Group {
+        let pair = try await Pair.make()
+        let id = try await pair.ana.engine.createGroup(name: "Trip", memberAccountIDs: [await pair.ben.accountID])
+        let group = Group(pair: pair, id: try #require(ID16(uuidString: id)))
+        try await eventually("Ben has the group") { await pair.ben.engine.chain(of: group.id) != nil }
+        if await pair.ben.probe.requests.contains(where: { $0.id == id }) { try await pair.ben.engine.accept(requestID: id) }
+        try await group.send(["before"])
+        try await eventually("before") { await pair.ben.texts(in: id).contains("before") }
+        return group
+    }
+
+    /// Ana's message to Ben that names `version`, from `device` (nil: her own).
+    private func made(_ g: Group, version: UInt64, device: ID16? = nil) async throws -> Made {
+        let state = try #require(await g.ben.engine.chain(of: g.id)).receiveState
+        let ana = try #require(await g.pair.ana.engine.own), ben = try #require(await g.ben.engine.own)
+        // One the server holds: a key it does not know goes at the next start.
+        let ids = try g.ben.secrets.prekeyIDs()
+        let prekey = try #require(try ids.last.flatMap { try g.ben.secrets.prekey($0) })
+        let now = g.pair.clock.now
+        let client = Identifiers.makeClientID(nowMs: now)
+        let body = Data(#"{"t":"text","text":"far","mentions":[]}"#.utf8)
+        let header = EnvelopeHeader(
+            envelopeClass: .message, notify: .normal, conversationID: g.id, membershipVersion: version, membershipHash: state.hash,
+            senderAccount: ana.account, senderDevice: device ?? ana.device, recipientAccount: ben.account, recipientDevice: ben.device,
+            prekeyID: prekey.prekeyID, clientID: client, senderTs: now, reply: nil, bodyLen: UInt32(body.count), bodyHash: Crypto.sha256(body)
+        )
+        let key = try #require(try g.pair.ana.secrets.deviceKey())
+        let sealed = try Envelope.seal(header: header, body: body, deviceKey: key, recipientPrekey: prekey.publicKey)
+        return Made(header: header, body: body, key: key, row: [
+            "kind": "envelope", "at": now, "conversation_id": g.text, "sender_account": ana.account.uuidString,
+            "sender_device": header.senderDevice.uuidString, "client_id": client.uuidString, "class": "message", "notify": "normal",
+            "retract_seq": NSNull(), "prekey_id": Base64URL.encode(prekey.prekeyID.bytes),
+            "enc": Base64URL.encode(sealed.enc.raw), "ct": Base64URL.encode(sealed.ct),
+        ])
+    }
+
+    /// An envelope Ben's phone already holds, as `holdEnvelope` stores it.
+    private func hold(_ made: Made, _ g: Group, reason: Int64, days: UInt64 = 0) async throws {
+        let header = made.header, h = header.encoded()
+        let sig = try made.key.signing.sign(Envelope.signedBytes(header: h))
+        let bytes = SignedBlob.encode(h, SignedBlob.encode(made.body, sig))
+        let at = Int64(g.pair.clock.now - days * MessagesRules.dayMs)
+        let store = try #require(await g.ben.engine.store)
+        try await store.write { db in
+            try db.execute(
+                sql: """
+                    INSERT INTO held_envelope (queue_number, seq, conversation_server_id, sender_account, sender_device, client_id, reason, plaintext, received_at, server_at)
+                    VALUES (1, 50, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                arguments: [
+                    header.conversationID.uuidString, header.senderAccount.uuidString, header.senderDevice.uuidString,
+                    header.clientID.bytes, reason, bytes, at, at,
+                ]
+            )
+        }
+    }
+
+    private func refuseCommits(_ g: Group, status: Int, code: String, times: Int = 1000) async {
+        await g.pair.server.refuse(g.commits, times: times, status: status, code: code)
+    }
+
+    // MARK: Rows of the queue
+
+    @Test(arguments: [JSONValue.maxInt + 1, 1 << 63, .max], [false, true])
+    func aVersionPastTheLimitFailsItsRowAlone(_ version: UInt64, _ away: Bool) async throws {
+        let g = try await group()
+        let far = try await made(g, version: version)
+        if away { try await g.ben.engine.closeForTest() }
+        let asked = await g.asked()
+        await g.pair.server.injectNext(g.id, far.row, to: "ben")
+        try await g.send(["after 1", "after 2"])
+        if away { #expect(await g.ben.engine.drainQueue()) }
+        try await eventually("the next ones come") { await g.ben.texts(in: g.text).suffix(3) == ["before", "after 1", "after 2"] }
+        #expect(await g.failures() == [1])
+        #expect(await g.asked() == asked, "nothing to ask the server")
+        try await eventually("acknowledged") { await g.pair.server.queuedEnvelopes("ben") == 0 }
+        await g.pair.stop()
+    }
+
+    /// The limit itself is a version like any other: asked for once, and there is none.
+    @Test(arguments: [2, limit]) func aVersionTheServerDoesNotHaveFailsItsRowAlone(_ version: UInt64) async throws {
+        let g = try await group()
+        let asked = await g.asked()
+        await g.pair.server.injectNext(g.id, try await made(g, version: version).row, to: "ben")
+        try await g.send(["after"])
+        try await eventually("the next one comes") { await g.ben.texts(in: g.text).suffix(2) == ["before", "after"] }
+        #expect(await g.failures() == [5])
+        #expect(await g.asked() == asked + 1)
+        await g.pair.stop()
+    }
+
+    @Test func aVersionPastTheLimitDoesNotWaitBehindACommit() async throws {
+        let g = try await group()
+        try await g.ben.engine.closeForTest()
+        let store = try #require(await g.ben.engine.store)
+        let id = g.text
+        try await store.write { db in
+            try db.execute(
+                sql: "INSERT INTO held_commit (queue_number, seq, conversation_server_id, actor_account, change, received_at) VALUES (1, 1, ?, ?, x'00', 0)",
+                arguments: [id, ID16.random().uuidString]
+            )
+        }
+        await g.pair.server.injectNext(g.id, try await made(g, version: .max).row, to: "ben")
+        #expect(await g.ben.engine.drainQueue())
+        #expect(await g.failures() == [1])
+        #expect(await g.held() == 0)
+        await g.pair.stop()
+    }
+
+    /// The server's own refusal of the commits a row names is final for the row.
+    @Test(arguments: [(400, "malformed"), (403, "forbidden"), (404, "not_found")])
+    func aRefusalOfTheCommitsFailsTheRowAlone(_ status: Int, _ code: String) async throws {
+        let g = try await group()
+        await refuseCommits(g, status: status, code: code)
+        let asked = await g.asked()
+        await g.pair.server.injectNext(g.id, try await made(g, version: 2).row, to: "ben")
+        try await g.send(["after"])
+        try await eventually("the next one comes") { await g.ben.texts(in: g.text).suffix(2) == ["<unreadable>", "after"] }
+        #expect(await g.failures() == [0])
+        #expect(await g.asked() == asked + 1)
+        await g.pair.stop()
+    }
+
+    /// Any other answer may pass: the row waits, and nothing behind it is lost.
+    @Test(arguments: [(400, "http_400"), (403, "http_403"), (404, "http_404"), (429, "rate_limited"), (503, "unavailable")])
+    func anyOtherAnswerKeepsTheRow(_ status: Int, _ code: String) async throws {
+        let g = try await group()
+        try await g.ben.engine.closeForTest()
+        await refuseCommits(g, status: status, code: code)
+        await g.pair.server.injectNext(g.id, try await made(g, version: 2).row, to: "ben")
+        try await g.send(["after"])
+        #expect(await g.ben.engine.drainQueue() == false)
+        #expect(await g.failures().isEmpty)
+        #expect(await g.ben.texts(in: g.text).last == "before")
+        await refuseCommits(g, status: status, code: code, times: 0)
+        #expect(await g.ben.engine.drainQueue())
+        #expect(await g.failures() == [5])
+        #expect(await g.ben.texts(in: g.text).suffix(2) == ["before", "after"])
+        await g.pair.stop()
+    }
+
+    @Test func onlyTheServersOwnRefusalEndsTheWait() {
+        func http(_ status: Int, _ code: String) -> APIError { .http(status: status, code: code, body: Data(), retryAfter: nil) }
+        for error in [http(400, "malformed"), http(403, "forbidden"), http(404, "not_found")] {
+            #expect(MessagesEngine.refusesCommits(error))
+        }
+        for error in [http(400, "http_400"), http(403, "http_403"), http(404, "http_404"), http(403, "account_banned"), http(502, "malformed"),
+                      http(401, "session_invalid"), http(426, "upgrade_required"), http(429, "rate_limited"), http(0, "decode"), .transport,
+                      .notStored, .noLocalToken] {
+            #expect(!MessagesEngine.refusesCommits(error))
+        }
+    }
+
+    // MARK: Envelopes that are held
+
+    @Test func aHeldVersionPastTheLimitGoesUnasked() async throws {
+        let g = try await group()
+        try await hold(try await made(g, version: .max), g, reason: 1)
+        let asked = await g.asked()
+        await g.ben.engine.resumeHeld(from: nil)
+        #expect(await g.held() == 0)
+        #expect(await g.asked() == asked)
+        await g.pair.stop()
+    }
+
+    @Test func aHeldVersionTheServerDoesNotHaveGoes() async throws {
+        let g = try await group()
+        try await hold(try await made(g, version: 2), g, reason: 1)
+        await refuseCommits(g, status: 503, code: "unavailable")
+        await g.ben.engine.resumeHeld(from: nil)
+        #expect(await g.held() == 1, "an answer that may pass keeps it")
+        await refuseCommits(g, status: 503, code: "unavailable", times: 0)
+        let asked = await g.asked()
+        await g.ben.engine.resumeHeld(from: nil)
+        #expect(await g.held() == 0)
+        await g.ben.engine.resumeHeld(from: nil)
+        #expect(await g.asked() == asked + 1)
+        #expect(await g.ben.texts(in: g.text).last == "before")
+        await g.pair.stop()
+    }
+
+    @Test func aRefusalOfAHeldEnvelopesCommitsEndsIt() async throws {
+        let g = try await group()
+        try await hold(try await made(g, version: 2), g, reason: 1)
+        await refuseCommits(g, status: 400, code: "malformed")
+        await g.ben.engine.resumeHeld(from: nil)
+        #expect(await g.held() == 0)
+        await g.pair.stop()
+    }
+
+    /// Protocol §11: one whose device no list shows waits 7 days, then says it couldn't be opened.
+    @Test func anEnvelopeFromAnUnknownDeviceWaitsSevenDays() async throws {
+        let g = try await group()
+        try await hold(try await made(g, version: 1, device: .random()), g, reason: 0, days: 6)
+        await g.ben.engine.resumeHeld(from: nil)
+        #expect(await g.held() == 1)
+        #expect(await g.ben.texts(in: g.text).last == "before")
+        g.pair.clock.advance(2 * 86_400)
+        await g.ben.engine.resumeHeld(from: nil)
+        #expect(await g.held() == 0)
+        #expect(await g.failures() == [0])
+        #expect(await g.ben.texts(in: g.text).suffix(2) == ["before", "<unreadable>"])
+        await g.pair.stop()
+    }
+
+    /// Without the newest list nothing says the device is still unknown.
+    @Test func anOldEnvelopeStaysWhileTheListCannotBeRead() async throws {
+        let g = try await group()
+        let ana = try #require(await g.pair.ana.engine.own).account.uuidString
+        try await hold(try await made(g, version: 1, device: .random()), g, reason: 0, days: 8)
+        await g.pair.server.refuse("GET /v1/accounts/\(ana)/devices", times: 1, status: 503, code: "unavailable")
+        await g.ben.engine.resumeHeld(from: nil)
+        #expect(await g.held() == 1)
+        await g.ben.engine.resumeHeld(from: nil)
+        #expect(await g.held() == 0)
+        await g.pair.stop()
+    }
+
+    /// Only the wait for a device has a limit: an identity change waits for the person.
+    @Test func anEnvelopeBehindAnIdentityChangeHasNoLimit() async throws {
+        let g = try await group()
+        try await hold(try await made(g, version: 1, device: .random()), g, reason: 1, days: 30)
+        await g.ben.engine.resumeHeld(from: nil)
+        #expect(await g.held() == 1)
+        await g.pair.stop()
+    }
+
+    /// One that can be opened by then still is.
+    @Test func anOldHeldEnvelopeIsCheckedBeforeItGoes() async throws {
+        let g = try await group()
+        try await hold(try await made(g, version: 1), g, reason: 0, days: 8)
+        await g.ben.engine.resumeHeld(from: nil)
+        #expect(await g.held() == 0)
+        #expect(await g.failures().isEmpty)
+        #expect(await g.ben.texts(in: g.text).last == "far")
+        await g.pair.stop()
+    }
+
+    /// A chat this phone does not hold has no place for a line.
+    @Test func anOldEnvelopeOfNoChatGoes() async throws {
+        let g = try await group()
+        let made = try await made(g, version: 1, device: .random())
+        try await hold(made, g, reason: 0, days: 8)
+        let store = try #require(await g.ben.engine.store)
+        let other = ID16.random().uuidString
+        try await store.write { db in try db.execute(sql: "UPDATE held_envelope SET conversation_server_id = ?", arguments: [other]) }
+        await g.ben.engine.resumeHeld(from: nil)
+        #expect(await g.held() == 0)
+        await g.pair.stop()
+    }
+}

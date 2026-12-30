@@ -152,8 +152,8 @@ public enum Opening {
         }
     }
 
-    /// Step 4: the sealed header names this device, its prekey and the body, and repeats the row's
-    /// cleartext fields. Checked before anything is stored: a later check has no row to compare
+    /// Step 4: the sealed header names this device, its prekey, the body and a membership version
+    /// within the JSON limit, and repeats the row's cleartext fields. Checked before anything is stored: a later check has no row to compare
     /// with.
     public static func bindingsHold(_ p: EnvelopePlaintext, row: QueueRowFields?, own: OwnIdentity, prekeyID: ID16) -> Bool {
         let bodyJSON = row != nil ? (try? StrictJSON.parse(p.body)) : nil
@@ -165,7 +165,7 @@ public enum Opening {
     ) -> Bool {
         let h = p.header
         guard h.recipientAccount == own.account, h.recipientDevice == own.device, h.prekeyID == prekeyID,
-              Crypto.sha256(p.body) == h.bodyHash
+              Crypto.sha256(p.body) == h.bodyHash, h.membershipVersion <= JSONValue.maxInt
         else { return false }
         if let row {
             guard h.conversationID == row.conversationID, h.senderAccount == row.senderAccount,

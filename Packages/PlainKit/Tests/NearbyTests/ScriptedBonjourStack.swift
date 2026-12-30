@@ -2,8 +2,8 @@ import Foundation
 import Network
 @testable import Nearby
 
-/// Network.framework's parts, scripted: a test says what the system answers and sees what the
-/// transport made. Every call lands on the transport's queue, as the real parts' do.
+/// A test says what the system answers and sees what the transport made. Every call lands on the
+/// transport's queue, as the real parts' do.
 final class ScriptedBonjourStack: @unchecked Sendable {
     final class Browser: BonjourBrowsing, @unchecked Sendable {
         var onState: ((BonjourPartState) -> Void)?
@@ -54,7 +54,6 @@ final class ScriptedBonjourStack: @unchecked Sendable {
     private let lock = NSLock()
     private var _browsers: [Browser] = []
     private var _listeners: [Listener] = []
-    /// Names whose probe connects.
     var answering: Set<String> = []
 
     var browsers: [Browser] { lock.withLock { _browsers } }

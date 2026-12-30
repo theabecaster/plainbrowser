@@ -4,7 +4,6 @@ import MessagesCore
 @testable import Nearby
 import Testing
 
-/// The Wi-Fi transport under People Nearby (docs/research/nearby.md).
 @MainActor
 @Suite struct BonjourNearbyTransportTests {
     @MainActor final class Heard {
@@ -19,7 +18,6 @@ import Testing
         return defaults
     }
 
-    /// A bundle with these Info.plist keys, in a temporary folder.
     func bundle(_ info: [String: Any]) throws -> Bundle {
         let url = FileManager.default.temporaryDirectory.appending(path: "nearby-\(UUID().uuidString).bundle")
         try FileManager.default.createDirectory(at: url.appending(path: "Contents"), withIntermediateDirectories: true)
@@ -63,7 +61,7 @@ import Testing
         #expect(!due.contains("recent-fake"))
         #expect(!due.contains("busy"))
         #expect(due.count == 62)
-        // Ana checked just now: not due again until the interval passes.
+        // Not due again until the interval passes.
         standings["ana"] = S(lastProbe: 100, lastAnswer: 100)
         #expect(!BonjourNearbyTransport.due(standings, now: 105).contains("ana"))
         #expect(BonjourNearbyTransport.due(standings, now: 110).first == "ana")
@@ -80,7 +78,6 @@ import Testing
 
     // MARK: The owner's test, 2026-12-07: Local Network asked for the first time
 
-    /// Waits up to `seconds` for `condition`, letting the transport's queue and the main actor run.
     func until(_ seconds: Double = 2, _ condition: () -> Bool) async {
         let end = Date().addingTimeInterval(seconds)
         while !condition(), Date() < end { try? await Task.sleep(for: .milliseconds(5)) }
@@ -94,21 +91,18 @@ import Testing
         return (transport, parts, heard)
     }
 
-    /// iOS refuses Bonjour while its Local Network alert is still up (TN3179). The first build
-    /// left a refused browser dead and a listener made under the alert never registered, so two
-    /// phones that both tapped Allow listed nobody, forever. Now: nothing is advertised until the
+    /// iOS refuses Bonjour while its Local Network alert is still up (TN3179): a browser refused
+    /// then is dead, and a listener made then never registers. So nothing is advertised until the
     /// browser is ready, and a refused browser is made again until the person answers.
     @Test func aRefusalUnderTheAlertRecoversOnceAllowed() async throws {
         let (transport, parts, heard) = scripted()
         defer { transport.stop() }
         transport.advertise(NearbyCard.broadcast(NearbyCard.makeToken()))
         await until { parts.browsers.first?.queue != nil }
-        // The alert is up: refused at once, before any answer.
         parts.browsers[0].say(.failed(denied: true))
         await until { heard.events.contains(.radio(.unauthorized)) }
         #expect(heard.events.contains(.radio(.unauthorized)))
         #expect(parts.listeners.isEmpty, "nothing advertised while Local Network is refused")
-        // A fresh browser follows by itself; the person taps Allow, and it readies.
         await until { parts.browsers.count >= 2 && parts.browsers.last?.queue != nil }
         #expect(parts.browsers.count >= 2, "a refused browser is made again")
         #expect(parts.browsers[0].cancelled)
@@ -118,7 +112,7 @@ import Testing
         #expect(parts.listeners.count == 1, "advertised once Local Network is allowed")
     }
 
-    /// A browser left waiting on a refusal (the other way iOS reports it) is made again too.
+    /// The other way iOS reports a refusal.
     @Test func aBrowserWaitingOnARefusalIsMadeAgain() async {
         let (transport, parts, heard) = scripted()
         defer { transport.stop() }
@@ -129,8 +123,7 @@ import Testing
         #expect(parts.browsers.count >= 2)
     }
 
-    /// A listener the system refused or failed is made again under the same name, and one whose
-    /// service never registered is too: a phone nobody can find never just keeps looking.
+    /// Under the same name.
     @Test func aListenerThatFailsOrNeverRegistersIsMadeAgain() async {
         let (transport, parts, _) = scripted()
         defer { transport.stop() }
@@ -148,7 +141,6 @@ import Testing
         parts.listeners[1].say(.ready)
         await until { parts.listeners.count >= 3 }
         #expect(parts.listeners.count == 3, "a listener that never registers is made again")
-        // Registered: it stays.
         await until { parts.listeners.last?.queue != nil }
         parts.listeners[2].say(.ready)
         parts.listeners[2].register()
@@ -157,7 +149,6 @@ import Testing
         #expect(!parts.listeners[2].cancelled)
     }
 
-    /// The scripted air: a phone that answers is heard, one that doesn't isn't, and never itself.
     @Test func answeringPhonesAreHeard() async {
         let (transport, parts, heard) = scripted()
         defer { transport.stop() }
@@ -172,13 +163,11 @@ import Testing
         #expect(heard.broadcasts.contains(ana))
         #expect(!heard.broadcasts.contains(gone))
         #expect(!heard.broadcasts.contains(mine))
-        // The subnet reaches the session only as its key, never as an address.
         #expect(heard.events.contains(.localNetwork(NearbyCard.lanKey("192.168.1.0/24"))))
     }
 
-    /// Two transports in one process find each other over Bonjour, never themselves, and a
-    /// stopped one is no longer heard. It needs a network with multicast: opt in with
-    /// `PLAIN_NEARBY_LIVE=1` (a test Mac over SSH has Local Network access, TN3179).
+    /// It needs a network with multicast: opt in with `PLAIN_NEARBY_LIVE=1` (a test Mac over SSH
+    /// has Local Network access, TN3179).
     @Test(.enabled(if: ProcessInfo.processInfo.environment["PLAIN_NEARBY_LIVE"] == "1"))
     func twoPhonesHearEachOtherAndNotThemselves() async throws {
         let a = BonjourNearbyTransport(defaults: defaults()), b = BonjourNearbyTransport(defaults: defaults())
@@ -198,13 +187,11 @@ import Testing
         #expect(!heardA.broadcasts.contains(tokenA))
         #expect(!heardB.broadcasts.contains(tokenB))
 
-        // A rotated token: the new one is heard, and the old one goes from the list.
         let rotated = NearbyCard.broadcast(NearbyCard.makeToken())
         b.advertise(rotated)
         for _ in 0..<30 where !heardA.broadcasts.contains(rotated) { try await Task.sleep(for: .seconds(1)) }
         #expect(heardA.broadcasts.contains(rotated))
 
-        // B stops: within a check or two, A hears nothing more from it.
         b.stop()
         try await Task.sleep(for: .seconds(3))
         let count = heardA.broadcasts.count

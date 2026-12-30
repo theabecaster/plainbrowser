@@ -2,7 +2,6 @@ import Foundation
 @testable import MessagesCore
 import Testing
 
-/// A group whose members sign commits, for scripted sequences.
 struct TestGroup {
     let conversation = id(0xC1)
     var accounts: [ID16: TestAccount] = [:]
@@ -13,7 +12,6 @@ struct TestGroup {
         return a.id
     }
 
-    /// Any list of the actor's chain: here, its devices.
     var actorKey: MembershipChain.ActorKey {
         { account, device in accounts[account]?.devices[device]?.publicKey }
     }
@@ -32,8 +30,8 @@ struct TestGroup {
     }
 }
 
-/// Milestone 3: the membership version chain, ordering by `seq`, stale sends and reseal decisions
-/// (protocol §10).
+/// The membership version chain, ordering by `seq`, stale sends and reseal decisions (protocol
+/// §10).
 @Suite struct MembershipTests {
     private func admin(_ a: ID16) -> Member { Member(account: a, role: .admin) }
     private func member(_ a: ID16) -> Member { Member(account: a, role: .member) }
@@ -54,7 +52,6 @@ struct TestGroup {
 
     @Test func theValidityTable() {
         let a = id(1), b = id(2), c = id(3), d = id(4)
-        // create
         #expect(CommitRules.isValid(commit(.create, actor: a, after: nil, members: [admin(a), member(b)]), after: nil))
         #expect(!CommitRules.isValid(commit(.create, actor: a, after: nil, members: [member(a), admin(b)]), after: nil))  // actor not admin
         #expect(!CommitRules.isValid(commit(.create, actor: c, after: nil, members: [admin(a)]), after: nil))  // actor absent
@@ -70,18 +67,15 @@ struct TestGroup {
         func valid(_ op: CommitOp, _ actor: ID16, _ targets: [ID16], _ members: [Member], after: MembershipState? = nil) -> Bool {
             CommitRules.isValid(commit(op, actor: actor, after: after ?? s, targets: targets, members: members), after: after ?? s)
         }
-        // add
         #expect(valid(.add, a, [d], [admin(a), member(b), member(c), member(d)]))
         #expect(!valid(.add, b, [d], [admin(a), member(b), member(c), member(d)]))  // not an admin
         #expect(!valid(.add, a, [c], [admin(a), member(b), member(c)]))  // already a member
         #expect(!valid(.add, a, [d], [admin(a), member(b), member(c), admin(d)]))  // an extra promotion
         #expect(!valid(.add, a, [d], [admin(a), admin(b), member(c), member(d)]))  // another role changed
-        // remove
         #expect(valid(.remove, a, [b], [admin(a), member(c)]))
         #expect(!valid(.remove, a, [a], [member(b), member(c)]))  // the actor is a target
         #expect(!valid(.remove, a, [d], [admin(a), member(b), member(c)]))
         #expect(!valid(.remove, b, [c], [admin(a), member(b)]))
-        // leave
         #expect(valid(.leave, b, [b], [admin(a), member(c)]))
         #expect(!valid(.leave, b, [c], [admin(a), member(b)]))
         #expect(!valid(.leave, d, [d], [admin(a), member(b), member(c)]))
@@ -90,7 +84,6 @@ struct TestGroup {
         #expect(!valid(.leave, a, [a], [member(b), admin(c)]))
         #expect(!valid(.leave, a, [a], [member(b), member(c)]))
         #expect(valid(.leave, a, [a], [], after: state([admin(a)])))
-        // promote, demote
         #expect(valid(.promote, a, [b], [admin(a), admin(b), member(c)]))
         #expect(!valid(.promote, b, [c], [admin(a), member(b), admin(c)]))
         #expect(!valid(.promote, a, [b], [admin(a), admin(b), admin(c)]))
@@ -105,8 +98,7 @@ struct TestGroup {
         #expect(!CommitRules.isValid(commit(.create, actor: a, after: nil, members: [admin(a)]), after: s))
     }
 
-    /// State tests "a new device's bootstrap from its first `commit` row" and "a key replacement
-    /// then a group bootstrap across it" (protocol §15).
+    /// Protocol §15.
     @Test func bootstrapValidatesTheWholeChain() throws {
         var g = TestGroup()
         let a = g.account(1), b = g.account(2), c = g.account(3)
@@ -123,8 +115,8 @@ struct TestGroup {
         #expect(MembershipChain(bootstrap: chain, row: add, rowSeq: 8, actorKey: { _, _ in nil }) == nil)
         #expect(MembershipChain(bootstrap: [.init(seq: 9, commit: create), .init(seq: 8, commit: add)], row: add, rowSeq: 8, actorKey: g.actorKey) == nil)
 
-        // Across a key replacement: the creator's old device signed version 1, and its key is
-        // found by walking prev_hash back from the pinned list.
+        // The creator's old device signed version 1; its key is found by walking prev_hash back
+        // from the pinned list.
         var ana = g.accounts[a]!
         let oldList = ana.head
         ana.replaceKey(newDevice: id(0x77))
@@ -162,13 +154,12 @@ struct TestGroup {
         #expect(m.check(version: 1, hash: s1.hash, sender: b, seq: 7) == .member(isAdmin: false))
         #expect(m.check(version: 1, hash: s1.hash, sender: b, seq: 9) == .notMember)
         #expect(m.check(version: 2, hash: add.commitHash, sender: c, seq: 7) == .notMember)
-        // An `ephemeral` envelope has no seq: the receive state.
         #expect(m.check(version: 2, hash: add.commitHash, sender: c, seq: nil) == .member(isAdmin: false))
         #expect(m.check(version: 1, hash: s1.hash, sender: b, seq: nil) == .notMember)
     }
 
-    /// Review M2: a commit row that waited for its actor's key applies at its own `seq`, after
-    /// later rows of the conversation were admitted; the version it makes covers them.
+    /// A commit row that waited for its actor's key applies at its own `seq`, after later rows were
+    /// admitted; the version it makes covers them.
     @Test func aHeldCommitAppliesAtItsOwnPlace() throws {
         var g = TestGroup()
         let a = g.account(1), b = g.account(2), c = g.account(3)
@@ -176,7 +167,6 @@ struct TestGroup {
         var m = try #require(MembershipChain(bootstrap: [.init(seq: 1, commit: create)], row: create, rowSeq: 1, actorKey: g.actorKey))
         let add = g.sign(.add, by: a, after: m.receiveState, targets: [c], members: [admin(a), member(b), member(c)])
         let key = g.actorKey(a, g.accounts[a]!.firstDevice)
-        // The commit at seq 4 waits; an envelope at seq 6 is admitted meanwhile.
         #expect({ m.admit(rowSeq: 4) && m.admit(rowSeq: 6) }())
         #expect({ m.applyCommitRow(add, seq: 4, actorKey: key) == .refusedSeq }())
         #expect({ m.applyCommitRow(add, seq: 4, actorKey: key, admitted: true) == .applied }())
@@ -185,7 +175,7 @@ struct TestGroup {
         #expect(m.check(version: 1, hash: create.commitHash, sender: b, seq: 3) == .member(isAdmin: false))
     }
 
-    /// State test "a commit race (two admins, one 409, resealed send)" (protocol §15).
+    /// Protocol §15: two admins, one 409, a resealed send.
     @Test func commitRaceThenResealThenFork() throws {
         var g = TestGroup()
         let a = g.account(1), b = g.account(2), c = g.account(3), d = g.account(4)
@@ -198,11 +188,9 @@ struct TestGroup {
         #expect({ m.handleStale(headVersion: 2, commits: [bens], actorKey: g.actorKey) == .reseal }())
         #expect(m.sendState.version == 2 && m.sendState.role(of: c) == .member && m.receiveState.version == 1)
         #expect(m.sendRefusal(for: a) == nil && m.sendRefusal(for: d) == .notMember)
-        // Ana re-validates her intent against the new state and re-signs on top of it.
         let s2 = m.sendState
         let resigned = g.sign(.add, by: a, after: s2, targets: [d], members: [admin(a), admin(b), member(c), member(d)])
         #expect(CommitRules.isValid(resigned.commit, after: s2) && !CommitRules.isValid(anas.commit, after: s2))
-        // The matching row arrives: the receive state catches up.
         let bKey = g.actorKey(b, g.accounts[b]!.firstDevice)
         #expect({ m.applyCommitRow(bens, seq: 4, actorKey: bKey) == .applied }())
         #expect(m.receiveState.version == 2 && m.ahead.isEmpty)

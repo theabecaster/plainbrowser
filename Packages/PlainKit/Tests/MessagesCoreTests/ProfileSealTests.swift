@@ -2,7 +2,7 @@ import Foundation
 @testable import MessagesCore
 import Testing
 
-/// Protocol §9A: the account's own profile, sealed under a key only the account key derives.
+/// Protocol §9A.
 @Suite struct ProfileSealTests {
     let key = AccountKey()
     let account = ID16.random()
@@ -16,7 +16,6 @@ import Testing
         #expect(blob.first == 1)
         #expect(blob.subdata(in: 1..<17) == ProfileSeal.keyID(accountKey: key.publicKey))
         #expect((blob.count - ProfileSeal.minBlobBytes) % 1024 == 0)
-        // The name never shows in the clear.
         #expect(blob.range(of: Data("Abraham".utf8)) == nil)
     }
 
@@ -24,7 +23,6 @@ import Testing
         let short = try ProfileSeal.seal(.init(name: "Al", photo: nil, updatedAt: 1), accountKey: key, account: account)
         let long = try ProfileSeal.seal(.init(name: String(repeating: "é", count: 64), photo: nil, updatedAt: 1), accountKey: key, account: account)
         #expect(short.count == long.count)
-        // Two seals of one profile differ (a fresh nonce each).
         let again = try ProfileSeal.seal(.init(name: "Al", photo: nil, updatedAt: 1), accountKey: key, account: account)
         #expect(again != short)
     }
@@ -61,7 +59,6 @@ import Testing
         var format = base
         format[0] = 2
         #expect(ProfileSeal.parse(format) == nil)
-        // The name is cleaned and cut to 64 scalars when sealed.
         let long = ProfileSeal.plaintext(.init(name: String(repeating: "a", count: 100) + "\u{202E}", photo: nil, updatedAt: 1))
         #expect(ProfileSeal.parse(long)?.name == String(repeating: "a", count: 64))
     }
@@ -71,7 +68,6 @@ import Testing
         #expect(throws: ProfileSeal.SealError.tooLarge) {
             try ProfileSeal.seal(.init(name: "Ana", photo: photo, updatedAt: 1), accountKey: key, account: account)
         }
-        // The largest photo the app allows fits.
         #expect((try? ProfileSeal.seal(.init(name: String(repeating: "é", count: 64), photo: Data(count: ProfileSeal.maxPhotoBytes), updatedAt: 1),
                                        accountKey: key, account: account)) != nil)
     }

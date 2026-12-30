@@ -3,7 +3,6 @@ import Foundation
 import SQLite3
 import Testing
 
-/// The name Messages shows: the profile's name, else the handle without Plain's `plain.` namespace.
 @Suite struct ShownNameTests {
     @Test func theNameWinsThenTheBareHandle() {
         #expect(ShownName.of(name: "Ana", handle: "plain.ana") == "Ana")
@@ -21,7 +20,6 @@ import Testing
         #expect(ShownName.of(name: nil, handle: "plainly") == "plainly")
     }
 
-    /// The SQL form gives the same answers as the Swift one.
     @Test func theSQLFormAgrees() throws {
         var db: OpaquePointer?
         #expect(sqlite3_open(":memory:", &db) == SQLITE_OK)

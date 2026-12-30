@@ -2,7 +2,6 @@ import Foundation
 @testable import MessagesCore
 import Testing
 
-/// The device-only copy of the account key (key-recovery-design §7.3).
 @Suite struct LocalAccountKeyTests {
     let account = ID16.random()
 
@@ -18,9 +17,7 @@ import Testing
         let local = try #require(try store.localAccountKey(account))
         #expect(local.key.publicKey == key.publicKey)
         #expect(local.provenance == .joined)
-        // The iCloud slot is untouched.
         #expect(try store.accountKeys(account).isEmpty)
-        // An extension never reads it.
         #expect(throws: SecretStoreError.appOnly) { try store.view(as: .appExtension).read(.localAccountKey(account)) }
     }
 
@@ -33,9 +30,8 @@ import Testing
         #expect(try store.localAccountKey(account)?.provenance == .joined)
     }
 
-    /// Start Fresh over a key a scan brought, interrupted between its writes (the marker
-    /// written, the new seed not yet): the copy still reads as the joined key it is, so Sign
-    /// Out drops it from a borrowed phone.
+    /// Interrupted between its writes (the marker written, the new seed not yet), the copy still
+    /// reads as the joined key it is, so Sign Out drops it from a borrowed phone.
     @Test func anInterruptedMadeWriteNeverMarksTheJoinedKeyMade() throws {
         let store = InMemorySecretStore()
         let joined = AccountKey(), made = AccountKey()

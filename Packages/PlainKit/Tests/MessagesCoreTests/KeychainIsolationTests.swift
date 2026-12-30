@@ -4,7 +4,7 @@ import Foundation
 import Testing
 
 #if canImport(Security)
-/// An isolated test run never reaches the owner's Keychain (scripts/lib/check-isolation.zsh, rule 4).
+/// An isolated test run never reaches the real Keychain (scripts/lib/check-isolation.zsh, rule 4).
 @Suite struct KeychainIsolationTests {
     let config = KeychainConfiguration(bundlePrefix: "com.example.plain", appGroup: "T.app", sharedGroup: "T.shared")
 

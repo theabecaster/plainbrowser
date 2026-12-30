@@ -8,7 +8,7 @@ import Testing
         try #require(JSONSerialization.jsonObject(with: try JSONEncoder().encode(value)) as? [String: Any])
     }
 
-    /// S16: absent keeps the server's token, null clears it, a string sets it.
+    /// S16.
     @Test func tokenLifecycle() throws {
         let base = Wire.PushRegistration(token: "ab", environment: .sandbox, pushSecret: Data([1]), filtering: false)
         #expect(try json(base)["activity_token"] == nil)
@@ -23,7 +23,7 @@ import Testing
         #expect(round.activityToken == .clear)
     }
 
-    /// The bundle's countdown members: only the key and the numbers, outside the hash.
+    /// Only the key and the numbers, outside the hash.
     @Test func bundleMembers() throws {
         let start = try json(Wire.BundleRequest.CountdownStart(key: "k", durationS: 600))
         #expect(start["key"] as? String == "k" && start["duration_s"] as? Int == 600)

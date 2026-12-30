@@ -3,8 +3,7 @@ import Foundation
 @testable import MessagesCore
 import Testing
 
-/// A mention card's body and its rules on both phones (docs/research/comment-mentions-design.md
-/// §2.1, §1.1 "Name rules"): each test names its §6 edge-case row.
+/// A mention card's body and its rules on both phones.
 @Suite struct CommentMentionCardTests {
     static let comment = UUID(uuidString: "01a23e59-d788-77ed-85e7-19a7d552df44")!
     static let url = "https://plainbrowser.com/c#nytimes.com/01a23e59-d788-77ed-85e7-19a7d552df44"

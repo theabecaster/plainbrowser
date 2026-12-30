@@ -2,8 +2,8 @@ import Foundation
 @testable import MessagesCore
 import Testing
 
-/// `mention_ranges` (docs/research/group-mentions-design.md §4): ranges in UTF-16 units of the
-/// body's text, validated whole or left out, never `malformed`.
+/// `mention_ranges`: in UTF-16 units of the body's text, validated whole or left out, never
+/// `malformed`.
 @Suite struct MentionTests {
     let ana = ID16(uuidString: "01a23e59-d788-77ed-85e7-19a7d552df44")!
     let leo = ID16(uuidString: "01a23e59-d788-77ed-85e7-19a7d552df45")!
@@ -18,7 +18,7 @@ import Testing
     @Test func aValidRangeParses() throws {
         let data = body("Ana, are you in?", "[\(range(ana, 0, 3))]")
         #expect(MessageMentions.ranges(inBody: data) == [MentionRange(account: ana, start: 0, length: 3)])
-        // The body itself is an ordinary text: old and new builds read the same words.
+        // Builds that ignore the member read the same words.
         guard case .text(let text, let mentions) = try Body.parse(data) else { Issue.record("not text"); return }
         #expect(text == "Ana, are you in?" && mentions.isEmpty)
     }
@@ -29,13 +29,12 @@ import Testing
         #expect(MessageMentions.ranges(inBody: body(text, "[\(range(ana, 0, 0))]")).isEmpty)
         // The second overlaps the first and goes; the first stays.
         #expect(MessageMentions.ranges(inBody: body(text, "[\(range(ana, 0, 3)),\(range(leo, 2, 3))]")) == [MentionRange(account: ana, start: 0, length: 3)])
-        // Out of order is fine: sorted by start.
         #expect(MessageMentions.ranges(inBody: body(text, "[\(range(leo, 8, 3)),\(range(ana, 0, 3))]")).map(\.account) == [ana, leo])
     }
 
     @Test func aRangeNeverSplitsACharacter() {
-        // 👩‍👩‍👧 is 8 UTF-16 units and one character; "é" decomposed would not be NFC, so use an
-        // emoji with a skin tone (4 units, one character) and a surrogate pair.
+        // Characters of more than one UTF-16 unit: an emoji with a skin tone (4) and a surrogate
+        // pair.
         let text = "👋🏽 Ana"
         #expect(MessageMentions.ranges(inBody: body(text, "[\(range(ana, 1, 3))]")).isEmpty)  // inside the pair
         #expect(MessageMentions.ranges(inBody: body(text, "[\(range(ana, 2, 3))]")).isEmpty)  // between hand and tone
@@ -56,7 +55,6 @@ import Testing
         // 33 ranges: the whole member is left out.
         let many = (0..<33).map { _ in range(ana, 0, 3) }.joined(separator: ",")
         #expect(MessageMentions.ranges(inBody: body(text, "[\(many)]")).isEmpty)
-        // Too long a span.
         let long = String(repeating: "a", count: 300)
         #expect(MessageMentions.ranges(inBody: body(long, "[\(range(ana, 0, 257))]")).isEmpty)
     }
@@ -100,9 +98,7 @@ import Testing
         #expect(EnvelopeMatrix.effectiveNotify(.ping, header: header, body: parsed, ownAccount: ana, ownHandle: "ana", ownName: "Ana", mentionRanges: ranges) == .ping)
         // The words must be the reader's name or @handle: "Ana" for an account named "Robin" stays quiet.
         #expect(EnvelopeMatrix.effectiveNotify(.ping, header: header, body: parsed, ownAccount: ana, ownHandle: "robin", ownName: "Robin", mentionRanges: ranges) == .normal)
-        // A DM's ranges never alert.
         #expect(EnvelopeMatrix.effectiveNotify(.ping, header: header, body: parsed, ownAccount: ana, ownHandle: "ana", ownName: "Ana", mentionRanges: ranges, isGroup: false) == .normal)
-        // Someone else named: lowered.
         #expect(EnvelopeMatrix.effectiveNotify(.ping, header: header, body: parsed, ownAccount: leo, ownHandle: "leo", ownName: "Leo", mentionRanges: ranges) == .normal)
         // No ranges, no @handle: lowered, as before.
         #expect(EnvelopeMatrix.effectiveNotify(.ping, header: header, body: parsed, ownAccount: ana, ownHandle: "ana") == .normal)
@@ -131,8 +127,7 @@ import Testing
     }
 
     @Test func aNameThatWouldJoinItsNeighbourKeepsTheSentWords() {
-        // A combining mark can't follow a mention's end on a boundary, but a name ending in a
-        // regional indicator next to another would join into a flag.
+        // A name ending in a regional indicator next to another would join into a flag.
         let text = "ab\u{1F1EB}"  // "ab" then a lone regional indicator
         let ranges = [MentionRange(account: ana, start: 0, length: 2)]
         let shown = MentionDisplay.make(text: text, ranges: ranges) { _, _ in "\u{1F1EB}" }
@@ -164,7 +159,6 @@ import Testing
         #expect(try notify(#"{"t":"text","text":"@ana you in?","mentions":["\#(id)"]}"#) == .ping)
         // Inside a web address it does not.
         #expect(try notify(#"{"t":"text","text":"https://youtube.com/@ana","mentions":["\#(id)"]}"#) == .normal)
-        // Under a range naming someone else it does not.
         let other = leo.uuidString
         #expect(try notify(#"{"t":"text","text":"@ana hi","mentions":["\#(id)"],"mention_ranges":[{"a":"\#(other)","s":0,"l":4}]}"#) == .normal)
     }

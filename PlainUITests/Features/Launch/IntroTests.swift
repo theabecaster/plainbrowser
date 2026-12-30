@@ -1,6 +1,5 @@
 import XCTest
 
-/// The first-run intro: skipping it and going through it both end in the focused search field.
 /// `-PlainShowIntro` shows it even though the in-memory store would otherwise turn it off.
 @MainActor
 final class IntroTests: XCTestCase {
@@ -42,10 +41,10 @@ final class IntroTests: XCTestCase {
         assertSearchFieldFocused(app)
     }
 
-    /// "Made for iPhone Duo" shows only where the window can be a foldable's: the outer screen's
-    /// vertical bar edge or a regular-by-regular window (`IntroRules`). The test tells the
-    /// simulators apart by width only: a portrait iPhone is under 450 pt wide (440 at most); the
-    /// Duo's outer screen (466) and inner screen (951 or 669) are not. An iPad never shows it.
+    /// The outer screen's vertical bar edge or a regular-by-regular window (`IntroRules`). The test
+    /// tells the simulators apart by width only: a portrait iPhone is under 450 pt wide (440 at
+    /// most); the Duo's outer screen (466) and inner screen (951 or 669) are not. An iPad never
+    /// shows it.
     func testUnfoldRowOnlyOnAFoldable() {
         let app = launch()
         tapNext(app, step: "promise")
@@ -73,8 +72,8 @@ final class IntroTests: XCTestCase {
         tapNext(app, step: "promise")
         tapNext(app, step: "inside")
 
-        // Pick an icon, then put the default back. An isolated run keeps the choice in memory and
-        // never changes the Home Screen icon, so no system alert comes up.
+        // An isolated run keeps the choice in memory and never changes the Home Screen icon, so no
+        // system alert comes up.
         let night = app.buttons["introIcon.Night"]
         XCTAssertTrue(night.waitFor(timeout: 5))
         night.tap()
@@ -90,9 +89,8 @@ final class IntroTests: XCTestCase {
         XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: on, object: toggle)], timeout: 4), .completed,
                        "the demo did not turn blocking on")
         toggle.switches.firstMatch.tap()
-        // The switch's value reaches the accessibility tree a moment after the touch: read too
-        // soon it is still on (probed 2026-12-16: every tap turns it, and the demo's own play
-        // never turns it back, before, during or after it).
+        // The switch's value reaches the accessibility tree a moment after the touch: read too soon
+        // it is still on.
         let off = NSPredicate(format: "value == '0'")
         XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: off, object: toggle)], timeout: 3), .completed,
                        "the tap did not turn blocking off")
@@ -103,8 +101,7 @@ final class IntroTests: XCTestCase {
         go.tap()
         assertSearchFieldFocused(app)
 
-        // Seen: the next launch, where the saved flag decides as for a real user, goes straight to
-        // the search field.
+        // The saved flag decides as for a real user.
         app.terminate()
         let again = XCUIApplication.isolated()
         again.launchArguments += ["-PlainTestStore", "-PlainRespectIntroSeen"]
@@ -114,8 +111,8 @@ final class IntroTests: XCTestCase {
 
     // MARK: Soundtrack (docs/research/intro-sound.md)
 
-    /// What the intro's music did, from the log `-PlainSoundtrack silent` shows: the whole engine
-    /// runs with its output at zero, so the test Macs stay quiet.
+    /// From the log `-PlainSoundtrack silent` shows: the whole engine runs with its output at zero,
+    /// so the test Macs stay quiet.
     private func soundtrackLog(_ app: XCUIApplication) -> String {
         app.descendants(matching: .any)["soundtrackLog"].firstMatch.value as? String ?? ""
     }
@@ -129,8 +126,8 @@ final class IntroTests: XCTestCase {
         XCTFail("the soundtrack never logged \(entry): \(soundtrackLog(app))", file: file, line: line)
     }
 
-    /// The music starts with the splash, moves to each step's scene with the step, resolves on
-    /// Let's Go and is gone by itself. The intro moves exactly as without it.
+    /// From the splash to Let's Go, where it resolves and is gone by itself. The intro moves
+    /// exactly as without it.
     func testSoundtrackFollowsTheIntro() {
         let app = launch(["-PlainSoundtrack", "silent"])
         XCTAssertTrue(app.buttons["introNext"].waitFor(timeout: 8), "the intro did not show")
@@ -149,7 +146,7 @@ final class IntroTests: XCTestCase {
         waitForSoundtrack(app, "clip:ending")
         // The ending rings out (about 5 s), then the engine is released.
         waitForSoundtrack(app, "stopped:ended", timeout: 12)
-        // The footprint a moment after the engine is released, for the report.
+        // The footprint, for the report.
         waitForSoundtrack(app, "memOff:")
         let log = soundtrackLog(app)
         print("SOUNDTRACK LOG: \(log)")
@@ -163,7 +160,6 @@ final class IntroTests: XCTestCase {
         XCTAssertEqual(log.components(separatedBy: "started:").count - 1, 1, "the music restarted: \(log)")
     }
 
-    /// Skip fades the music with no ending chord.
     func testSkipFadesTheSoundtrack() {
         let app = launch(["-PlainSoundtrack", "silent"])
         let skip = app.buttons["introSkip"]
@@ -184,10 +180,8 @@ final class IntroTests: XCTestCase {
     /// Taptic Engine (the simulator has none), following the silent soundtrack's clock.
     private static let hapticMusic = ["-PlainSoundtrack", "silent", "-PlainIntroHaptics", "fake"]
 
-    /// The music's one glyph sits immediately before Skip, says "Music" and On or Off, turns the
-    /// music and the haptic music off and on together (owner, 2026-12-05: one button), fades the
-    /// sound on the same clock, keeps its place and choice across steps, and the music follows
-    /// the steps to the end.
+    /// One glyph for the music and the haptic music: it fades the sound on the same clock, keeps
+    /// its place and choice across steps, and the music follows the steps to the end.
     func testMusicGlyphTurnsMusicAndHapticsTogether() throws {
         let app = launch(Self.hapticMusic)
         let glyph = app.descendants(matching: .any)["introMusicToggle"].firstMatch
@@ -222,7 +216,7 @@ final class IntroTests: XCTestCase {
         // its trailing edge beside Skip, and its leading edge moves with the symbol.
         XCTAssertEqual(glyph.frame.maxX, place.maxX, accuracy: 1)
         let offPlace = glyph.frame
-        // Off stays off on the next step, in the same place; Skip did not move either.
+        // In the same place; Skip did not move either.
         tapNext(app, step: "promise")
         waitForSoundtrack(app, "scene:inside")
         XCTAssertEqual(glyph.value as? String, "Off")
@@ -266,10 +260,9 @@ final class IntroTests: XCTestCase {
         XCTAssertFalse(log[release.upperBound...].contains("haptics:"), "something after the release: \(log)")
     }
 
-    /// The device's volume at zero (owner, 2026-12-17): the music is not heard, so the glyph shows
-    /// Off and nothing of the haptic music is felt. Its tap opens the volume slider beside it
-    /// (a stand-in here: a simulator draws no system slider); sliding up turns the glyph On, the
-    /// music is felt again, and the slider tucks away. The user's own choice is never changed.
+    /// The music is not heard, so nothing of the haptic music is felt either. The glyph's tap opens
+    /// the volume slider (a stand-in here: a simulator draws no system slider); sliding up turns
+    /// the glyph On, and the slider tucks away. The user's own choice is never changed.
     func testVolumeAtZeroShowsOffAndTheSliderBringsTheMusicBack() throws {
         let app = launch(Self.hapticMusic + ["-PlainSystemVolume", "0"])
         let glyph = app.descendants(matching: .any)["introMusicToggle"].firstMatch
@@ -305,8 +298,7 @@ final class IntroTests: XCTestCase {
         XCTAssertFalse(soundtrackLog(app).contains("music:muted"), "the user's choice changed: \(soundtrackLog(app))")
     }
 
-    /// Never saved (owner, 2026-12-05): Off on one launch's intro is On again on the next, heard
-    /// and felt from the start.
+    /// On again on the next launch, heard and felt from the start.
     func testMusicChoiceIsNotSaved() throws {
         let app = launch(Self.hapticMusic + ["-PlainTestStore", "-PlainResetStore"])
         let glyph = app.descendants(matching: .any)["introMusicToggle"].firstMatch
@@ -327,8 +319,7 @@ final class IntroTests: XCTestCase {
         assertSearchFieldFocused(again)
     }
 
-    /// Where the haptic music cannot play (no Taptic Engine: the simulator without the stand-in,
-    /// every iPad), the one glyph is the music's alone and nothing is felt.
+    /// As on every iPad: nothing is felt.
     func testWithoutATapticEngineTheGlyphIsTheMusics() {
         let app = launch(["-PlainSoundtrack", "silent"])
         XCTAssertTrue(app.buttons["introSkip"].waitFor(timeout: 8), "the intro did not show")
@@ -340,16 +331,14 @@ final class IntroTests: XCTestCase {
         XCTAssertFalse(soundtrackLog(app).contains("haptics:"), soundtrackLog(app))
     }
 
-    /// Isolated runs make no soundtrack unless they ask: no engine, no log.
     func testNoSoundtrackInOrdinaryTestRuns() {
         let app = launch()
         XCTAssertTrue(app.buttons["introNext"].waitFor(timeout: 8), "the intro did not show")
         XCTAssertFalse(app.descendants(matching: .any)["soundtrackLog"].exists)
     }
 
-    /// Where the icon can't change (an iPhone app on a Mac; `-PlainAlternateIcons off` here), the
-    /// intro has no icon step: "What's inside" goes straight on to the blocking demo, and Settings
-    /// has no App Icon row.
+    /// An iPhone app on a Mac (`-PlainAlternateIcons off` here): "What's inside" goes straight on
+    /// to the blocking demo, and Settings has no App Icon row.
     func testNoIconPickerWhereTheIconCannotChange() {
         let app = launch(["-PlainAlternateIcons", "off"])
         tapNext(app, step: "promise")
@@ -376,7 +365,6 @@ final class IntroTests: XCTestCase {
         XCTAssertFalse(settingsHasRow(app, "settingsAppIcon"), "Settings offers App Icon where the icon can't change")
     }
 
-    /// Where it can change, Settings has the App Icon row (the counterpart of the test above).
     func testSettingsOffersAppIconWhereTheIconCanChange() {
         let app = XCUIApplication.isolated()
         app.launchArguments += ["-PlainInMemoryStore", "-PlainAlternateIcons", "on"]
@@ -395,9 +383,8 @@ final class IntroTests: XCTestCase {
         XCTAssertTrue(settingsHasRow(app, "settingsAppIcon"), "no App Icon row in Settings")
     }
 
-    /// Settings is a lazy list: a row below the sheet's fold (the Duo's inner screen in landscape
-    /// shows five) is not in the tree until scrolled to. Scrolls down until `identifier` shows or
-    /// the list ends, so a missing row is really missing, not just out of view.
+    /// Settings is a lazy list: a row below the fold is not in the tree until scrolled to. Scrolls
+    /// until `identifier` shows or the list ends, so a missing row is really missing.
     private func settingsHasRow(_ app: XCUIApplication, _ identifier: String) -> Bool {
         let sheet = app.otherElements["settingsSheet"]
         let row = app.buttons[identifier]
@@ -423,7 +410,7 @@ final class IntroTests: XCTestCase {
         XCTAssertFalse(app.buttons["defaultBrowserCardClose"].exists, "the default-browser card right after the intro's own step")
     }
 
-    /// Skip ends the tour, for the setup; there Not Now is each page's own way on, to the end.
+    /// There Not Now is each page's own way on, to the end.
     func testSkipThenNotNowTwice() {
         let app = launch(["-PlainForceDefaultBrowserPrompts", "-PlainIntroMessages"])
         let skip = app.buttons["introSkip"]
@@ -440,8 +427,8 @@ final class IntroTests: XCTestCase {
         assertSearchFieldFocused(app)
     }
 
-    /// Back from Settings: not chosen, the page still asks; chosen, it says so, in place, and goes
-    /// on only on a tap (`-PlainDefaultBrowserAnswer`: the script answers for the system).
+    /// Not chosen, the page still asks; chosen, it says so, in place, and goes on only on a tap
+    /// (`-PlainDefaultBrowserAnswer`: the script answers for the system).
     func testBackFromSettingsAsTheDefaultBrowser() {
         let app = launch(["-PlainForceDefaultBrowserPrompts", "-PlainDefaultBrowserAnswer", "not,default"])
         app.buttons["introSkip"].tap()
@@ -472,8 +459,8 @@ final class IntroTests: XCTestCase {
         assertSearchFieldFocused(app)
     }
 
-    /// The element's frame once two looks in a row agree: iOS is still growing the app's window back
-    /// for a moment after a return.
+    /// Once two looks in a row agree: iOS is still growing the app's window back for a moment after
+    /// a return.
     private func restingFrame(of element: XCUIElement) -> CGRect {
         var last = element.frame
         for _ in 0..<10 {
@@ -485,7 +472,7 @@ final class IntroTests: XCTestCase {
         return last
     }
 
-    /// The system gives no answer: the page claims nothing, and the way on is the button.
+    /// The page claims nothing, and the way on is the button.
     func testBackFromSettingsWithNoAnswer() {
         let app = launch(["-PlainForceDefaultBrowserPrompts", "-PlainDefaultBrowserAnswer", "limited"])
         app.buttons["introSkip"].tap()
@@ -498,7 +485,7 @@ final class IntroTests: XCTestCase {
         assertSearchFieldFocused(app)
     }
 
-    /// Plain killed on the setup: the next launch is back there, not at the start of the tour.
+    /// Not at the start of the tour.
     func testKilledInTheSetupComesBackToIt() {
         let kept = ["-PlainTestStore", "-PlainRespectIntroSeen", "-PlainForceDefaultBrowserPrompts", "-PlainIntroMessages"]
         var app = XCUIApplication.isolated()
@@ -519,8 +506,7 @@ final class IntroTests: XCTestCase {
         assertSearchFieldFocused(app)
     }
 
-    /// A tap on Continue with Email by mistake: a way on is in sight and works with the keyboard up,
-    /// also at a size where the form has no room for its own Not Now.
+    /// With the keyboard up too, and at a size where the form has no room for its own Not Now.
     func testTheAccountPageAlwaysHasAWayOn() {
         for size in ["UICTContentSizeCategoryL", "UICTContentSizeCategoryAccessibilityXL"] {
             let app = launch(["-PlainIntroMessages", "-UIPreferredContentSizeCategoryName", size])
@@ -538,7 +524,7 @@ final class IntroTests: XCTestCase {
         }
     }
 
-    /// Settings' own way to the choice, first in its section, whenever Plain is not the default.
+    /// First in its section, whenever Plain is not the default.
     func testSettingsOffersTheDefaultBrowser() {
         let app = XCUIApplication.isolated()
         app.launchArguments += ["-PlainInMemoryStore", "-PlainForceDefaultBrowserPrompts"]
@@ -555,20 +541,19 @@ final class IntroTests: XCTestCase {
         XCTAssertLessThan(row.frame.minY, app.staticTexts["Search Engine"].firstMatch.frame.minY)
     }
 
-    /// To the system's Settings and back, as the trip goes.
     private func leaveAndReturn(_ app: XCUIApplication) {
         app.leaveForSettingsAndReturn()
     }
 
     // MARK: Browse for Me (Apple Intelligence)
 
-    /// Walks to the Browse for Me step, which follows the blocking demo.
+    /// It follows the blocking demo.
     private func reachBrowseForMe(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         for step in ["promise", "inside", "icon", "blocking"] { tapNext(app, step: step) }
         XCTAssertTrue(app.otherElements["intro.browseForMe"].waitFor(timeout: 5), "no Browse for Me step", file: file, line: line)
     }
 
-    /// Available: nothing to set up; the step only shows the feature, and its row replays the demo.
+    /// Nothing to set up; the step only shows the feature, and its row replays the demo.
     func testBrowseForMeWhenAvailable() {
         let app = launch(["-PlainAIAvailability", "available"])
         reachBrowseForMe(app)
@@ -585,8 +570,7 @@ final class IntroTests: XCTestCase {
         assertSearchFieldFocused(app)
     }
 
-    /// Off: one button opens Settings; back in Plain the step reads the answer again and shows
-    /// its check mark, then goes on.
+    /// The step reads the answer again on the return, shows its check mark, then goes on.
     func testBrowseForMeTurnOnThenReady() {
         // One answer before the first step, one on arriving at the step, one after Settings.
         let app = launch(["-PlainAIAvailability", "off,off,available"])
@@ -599,15 +583,14 @@ final class IntroTests: XCTestCase {
         // so a second tap goes in if Settings has not come up.
         turnOn.tap()
         if !app.wait(for: .runningBackground, timeout: 8), turnOn.exists { turnOn.tap() }
-        // Settings comes up; coming back is what a user does after turning it on.
         XCTAssertTrue(app.wait(for: .runningBackground, timeout: 20), "Settings did not open")
         // The moment of the return, for a recording's strip (`matrix.sh --record`).
         print("intro-return-at \(Date().timeIntervalSince1970)")
         app.activate()
         XCTAssertTrue(app.descendants(matching: .any)["introAIReady"].waitFor(timeout: 5), "no check mark after returning")
-        // What a person can tap: the one button, its words changed, and Turn On gone. The tap's
-        // rule (never Settings once ready) is IntroGateTests'; here the accessibility snapshot
-        // gets a moment to show the new name.
+        // The one button, its words changed, and Turn On gone. The tap's rule (never Settings once
+        // ready) is IntroGateTests'; here the accessibility snapshot gets a moment to show the new
+        // name.
         XCTAssertFalse(app.buttons["introTurnOnAI"].exists)
         let go = app.buttons["introLetsGo"]
         let hittable = expectation(for: NSPredicate(format: "exists == true AND hittable == true"), evaluatedWith: go)
@@ -618,7 +601,6 @@ final class IntroTests: XCTestCase {
         assertSearchFieldFocused(app)
     }
 
-    /// Off, and the user goes on without it: Not Now never blocks.
     func testBrowseForMeNotNow() {
         let app = launch(["-PlainAIAvailability", "off"])
         reachBrowseForMe(app)
@@ -629,7 +611,7 @@ final class IntroTests: XCTestCase {
         assertSearchFieldFocused(app)
     }
 
-    /// Downloading: "getting ready" while the step is up, then the check mark by itself.
+    /// "Getting ready" while the step is up, then the check mark by itself.
     func testBrowseForMeGettingReadyUpdates() {
         // Before the first step, on arriving, then two rechecks 2 s apart: ready about 4 s in.
         let app = launch(["-PlainAIAvailability", "notReady,notReady,notReady,available"])
@@ -641,7 +623,7 @@ final class IntroTests: XCTestCase {
         assertSearchFieldFocused(app)
     }
 
-    /// A phone that can't run Apple Intelligence never sees the step: the demo is the last step.
+    /// The demo is the last step.
     func testNoBrowseForMeStepWhenNotEligible() {
         let app = launch(["-PlainAIAvailability", "notEligible"])
         for step in ["promise", "inside", "icon"] { tapNext(app, step: step) }
@@ -652,7 +634,6 @@ final class IntroTests: XCTestCase {
         assertSearchFieldFocused(app)
     }
 
-    /// With the default-browser step too, Browse for Me comes first and the default step ends.
     func testBrowseForMeBeforeDefaultBrowserStep() {
         let app = launch(["-PlainAIAvailability", "available", "-PlainForceDefaultBrowserPrompts"])
         reachBrowseForMe(app)

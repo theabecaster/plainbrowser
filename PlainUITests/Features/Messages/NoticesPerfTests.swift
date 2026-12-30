@@ -2,11 +2,9 @@
 import PerfSignposts
 import XCTest
 
-/// Opening Notices stays smooth (mod-notices-app, 2026-12-09): the Passport's row to the list
-/// with its entries acknowledged and drawn (`notices.open`), on the full made-up list. Measures
-/// the hitch ratio and the open's interval. Not in the perf gate's plan (no budget): run it by
-/// name; the hitch metric reports nothing on a simulator, so its device numbers come at the
-/// device pass.
+/// The Passport's row to the list with its entries acknowledged and drawn (`notices.open`), on the
+/// full made-up list. Measures the hitch ratio and the open's interval. Not in the perf gate's plan
+/// (no budget): run it by name; the hitch metric reports nothing on a simulator.
 @MainActor
 final class NoticesPerfTests: XCTestCase {
     func testOpenNotices() throws {

@@ -1,9 +1,9 @@
 import XCTest
 
-/// A phone without the account key (docs/research/new-device-keys.md §3.2): Start Fresh on the
-/// Messages list opens the Passport with the confirmation up, and nothing starts until it is
-/// answered. The list is the made-up data's (`-PlainMessagesDesign setup-fresh`); the Passport
-/// is scripted and not shown until the list opens it (`-PlainPassport setup-list`).
+/// A phone without the account key: Start Fresh on the Messages list opens the Passport with the
+/// confirmation up, and nothing starts until it is answered. The list is the made-up data's
+/// (`-PlainMessagesDesign setup-fresh`); the Passport is scripted and not shown until the list
+/// opens it (`-PlainPassport setup-list`).
 @MainActor
 final class NewPhoneStartFreshTests: XCTestCase {
     /// "Start fresh on this iPhone?" or "…iPad?" (`MessagesWording.startFreshTitle`).
@@ -29,8 +29,8 @@ final class NewPhoneStartFreshTests: XCTestCase {
         let confirm = app.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@", "Start Fresh", "passportStartFresh")).firstMatch
         XCTAssertTrue(confirm.exists, "the confirmation has no Start Fresh")
         // The question comes once its button is whole in sight: in the window, not cut at the
-        // bottom edge (iPhone SE at the largest text, 2026-12-10), and below the Passport's
-        // header, never under it. By frames: a popover leaves nothing behind it tappable.
+        // bottom edge, and below the Passport's header, never under it. By frames: a popover leaves
+        // nothing behind it tappable.
         let button = app.buttons["passportStartFresh"].firstMatch
         XCTAssertTrue(app.windows.firstMatch.frame.contains(button.frame), "asked from a button cut by the window: \(button.frame)")
         // The Passport's pinned header (`SheetHeader`): its title and Done on one row of at least
@@ -61,7 +61,7 @@ final class NewPhoneStartFreshTests: XCTestCase {
 
     // MARK: Pieces
 
-    /// The first of `query`'s elements that is on screen (a hidden copy of Messages may hold the same names).
+    /// A hidden copy of Messages may hold the same names.
     private func tapHittable(_ query: XCUIElementQuery) {
         XCTAssertTrue(query.firstMatch.waitFor(timeout: 10), "no Start Fresh on the list")
         var element: XCUIElement?

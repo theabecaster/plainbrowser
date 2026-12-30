@@ -2,14 +2,10 @@ import LocalAuthentication
 import notify
 import XCTest
 
-/// Locked private browsing (docs/state-rules.md, "Private lock"): private tabs are covered while
-/// the app is not active, lock when the app leaves or the window leaves private, open with Face
-/// ID, Touch ID, Optic ID or the passcode (asked by itself once per appearance of the locked
-/// screen), and a relaunch brings them back locked behind a regular screen. The simulator has no
-/// passcode, so `-PlainPrivateLock <biometry>` makes the lock act as on a device with that
-/// enrolled, and `-PlainPrivateLockAnswer cancel,unlock` answers the unlocks in turn (the last
-/// one for every later unlock). Real Face ID and Touch ID are device-pass checks
-/// (docs/polish-backlog.md).
+/// docs/state-rules.md, "Private lock". The simulator has no passcode, so
+/// `-PlainPrivateLock <biometry>` makes the lock act as on a device with that enrolled, and
+/// `-PlainPrivateLockAnswer cancel,unlock` answers the unlocks in turn (the last one for every
+/// later unlock). Real Face ID and Touch ID are device-pass checks (docs/polish-backlog.md).
 @MainActor
 final class PrivateLockTests: XCTestCase {
     private var server: TestServer!
@@ -29,7 +25,7 @@ final class PrivateLockTests: XCTestCase {
         return app
     }
 
-    /// A private page on screen (`-PlainOpenPrivate`), locked by `biometry` (nil: no lock).
+    /// `-PlainOpenPrivate`, locked by `biometry` (nil: no lock).
     private func launchPrivatePage(_ biometry: String? = "faceID", answer: String? = nil) throws -> XCUIApplication {
         try startServer()
         var arguments = ["-PlainOpenPrivate", "http://" + server.address("/a")]
@@ -48,8 +44,8 @@ final class PrivateLockTests: XCTestCase {
 
     private func unlockButton(_ app: XCUIApplication) -> XCUIElement { app.buttons["privateLock.unlock"] }
 
-    /// Taps Unlock once the ask the locked screen made by itself is over (the button is off while
-    /// an ask is up), so the tap is the retry, never the first ask.
+    /// Once the ask the locked screen made by itself is over (the button is off while an ask is
+    /// up), so the tap is the retry, never the first ask.
     private func tapUnlock(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         let unlock = unlockButton(app)
         XCTAssertTrue(unlock.waitFor(timeout: 3), file: file, line: line)
@@ -60,8 +56,9 @@ final class PrivateLockTests: XCTestCase {
         unlock.tap()
     }
 
-    /// The switcher's Private side while private is locked, with the answers `cancel,unlock`: the ask comes over
-    /// the regular list, which stays after the cancel; asked again, the private list comes with no locked screen.
+    /// While private is locked, with the answers `cancel,unlock`: the ask comes over the regular
+    /// list, which stays after the cancel; asked again, the private list comes with no locked
+    /// screen.
     private func openLockedPrivateSide(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         let privateSide = app.buttons["galleryPrivate"]
         XCTAssertTrue(privateSide.waitFor(timeout: 3), file: file, line: line)
@@ -78,8 +75,8 @@ final class PrivateLockTests: XCTestCase {
 
     // MARK: Tests
 
-    /// Leaving the app with a private page locks it; Unlock opens it where it was. (The first
-    /// ask, the one the screen makes by itself, is cancelled, so the screen stays to be read.)
+    /// Unlock opens the page where it was. The first ask, the one the screen makes by itself, is
+    /// cancelled, so the screen stays to be read.
     func testLocksAfterLeavingAndUnlocks() throws {
         let app = try launchPrivatePage(answer: "cancel,unlock,cancel")
         XCTAssertFalse(unlockButton(app).exists, "not locked while in the app")
@@ -100,8 +97,8 @@ final class PrivateLockTests: XCTestCase {
         XCTAssertTrue(unlockButton(app).waitFor(timeout: 3))
     }
 
-    /// A cancelled or failed unlock stays locked; Leave Private goes to the regular tabs with no
-    /// unlock, and the private tabs stay locked behind the switcher's Private side.
+    /// Leave Private goes to the regular tabs with no unlock, and the private tabs stay locked
+    /// behind the switcher's Private side.
     func testCancelStaysLockedAndLeavePrivate() throws {
         let app = try launchPrivatePage(answer: "cancel")
         leaveAndReturn(app)
@@ -129,7 +126,7 @@ final class PrivateLockTests: XCTestCase {
         XCTAssertFalse(unlockButton(app).exists)
     }
 
-    /// Switching away from private in the app locks it too (Safari).
+    /// As in Safari.
     func testLeavingPrivateInTheAppLocks() throws {
         let app = try launchPrivatePage(answer: "cancel,unlock")
         // The switcher's Tabs side over a private screen is not leaving yet: the page is under it.
@@ -162,7 +159,7 @@ final class PrivateLockTests: XCTestCase {
         openLockedPrivateSide(app)
     }
 
-    /// Search Tabs over the switcher's private list, on a regular page: Leave Private closes it too.
+    /// Search Tabs over the switcher's private list, on a regular page.
     func testLeavingClosesSearchTabs() throws {
         // Two private pages: Search Tabs is offered from two tabs on.
         try startServer()
@@ -191,8 +188,7 @@ final class PrivateLockTests: XCTestCase {
         XCTAssertTrue(app.buttons["galleryRegular"].isSelected, "the switcher shows the regular list")
     }
 
-    /// The Share sheet over a private page goes with it: by Leave Private, and when the last private
-    /// page closes itself behind the lock.
+    /// By Leave Private, and when the last private page closes itself behind the lock.
     func testLeavingClosesTheShareSheet() throws {
         let app = try launchPrivatePage(answer: "cancel")
         let sheet = openShareSheet(app)
@@ -222,7 +218,7 @@ final class PrivateLockTests: XCTestCase {
         XCTAssertTrue(openShareSheet(last).exists)
     }
 
-    /// The one private page left is one that closes itself, 25 s after it loaded. A page may do that
+    /// It is the one private page left, and closes itself 25 s after it loaded. A page may do that
     /// only when another page opened it, so its opener opens it and is closed.
     private func launchPageThatClosesItself() throws -> XCUIApplication {
         try startServer()
@@ -252,8 +248,8 @@ final class PrivateLockTests: XCTestCase {
         return sheet
     }
 
-    /// An empty private tab has nothing to hide: it never locks. A test run without
-    /// `-PlainPrivateLock` never locks either (as a device with no passcode: `PrivateLockRules`).
+    /// An empty private tab has nothing to hide. A test run without `-PlainPrivateLock` never locks
+    /// either (as a device with no passcode: `PrivateLockRules`).
     func testNoLockWithoutAPageOrAPasscode() throws {
         var app = try launch(["-PlainPrivate", "-PlainPrivateLock", "faceID"])
         // The empty private tab settles before the app leaves
@@ -272,8 +268,7 @@ final class PrivateLockTests: XCTestCase {
         XCTAssertTrue(waitForGone(app.otherElements["privateShield"]), "the cover goes once active")
     }
 
-    /// Private audio playing holds the lock off, as in Safari: leave and come back, still open.
-    /// Once it stops, the next return locks.
+    /// As in Safari. Once it stops, the next return locks.
     func testPlayingMediaHoldsTheLock() throws {
         try startServer()
         let app = try launch([
@@ -300,8 +295,8 @@ final class PrivateLockTests: XCTestCase {
         XCTAssertTrue(unlockButton(app).waitFor(timeout: 3), "nothing plays: locked")
     }
 
-    /// Control Center over a private page: covered, with its video and sound going on, and the page
-    /// (or the field being typed in) as it was once Control Center closes.
+    /// Its video and sound go on, and the page (or the field being typed in) is as it was once
+    /// Control Center closes.
     func testControlCenterCoversAndGivesBack() throws {
         try startServer()
         let app = try launch([
@@ -329,7 +324,6 @@ final class PrivateLockTests: XCTestCase {
         XCTAssertTrue((field.value as? String)?.contains("words") == true, "typing goes on: \(String(describing: field.value))")
     }
 
-    /// Opens Control Center, holds it for a moment and closes it.
     private func underControlCenter(_ app: XCUIApplication) throws {
         // The window's size, not the app's: on the open Duo the app's frame reads 669 points wide, its window's 951.
         let window = app.windows.firstMatch.frame
@@ -352,9 +346,9 @@ final class PrivateLockTests: XCTestCase {
         XCTAssertEqual(app.state, .runningForeground)
     }
 
-    /// Puts the system over Plain, which stays on screen, inactive: Control Center, and on the Duo,
-    /// whose open screen does not take that swipe, the same one from Plain's own top edge, then
-    /// Notification Center. Returns what covered Plain; nil when nothing opened.
+    /// Plain stays on screen, inactive: Control Center, and on the Duo, whose open screen does not
+    /// take that swipe, the same one from Plain's own top edge, then Notification Center. Returns
+    /// what covered Plain; nil when nothing opened.
     private func openSomethingOver(_ app: XCUIApplication) -> String? {
         let shield = app.otherElements["privateShield"]
         openControlCenter(over: app)
@@ -369,8 +363,8 @@ final class PrivateLockTests: XCTestCase {
         return nil
     }
 
-    /// The swipe starts at the right end of Plain's own window. On the closed Duo the system's first
-    /// window is half as wide as the screen: a swipe from its end pulls down Notification Center, which
+    /// From the right end of Plain's own window: on the closed Duo the system's first window is
+    /// half as wide as the screen, and a swipe from its end pulls down Notification Center, which
     /// sends Plain to the background, and that locks.
     private func openControlCenter(over app: XCUIApplication) {
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
@@ -379,7 +373,6 @@ final class PrivateLockTests: XCTestCase {
             .press(forDuration: 0.05, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.7)))
     }
 
-    /// Playback that ends while the app is away: the first return locks.
     func testMediaEndingWhileAwayLocksOnReturn() throws {
         try startServer()
         let app = try launch([
@@ -395,10 +388,9 @@ final class PrivateLockTests: XCTestCase {
         XCTAssertTrue(unlockButton(app).waitFor(timeout: 5), "nothing plays any more: locked on return")
     }
 
-    /// A relaunch keeps the private tabs, locked, behind a regular screen: a cold start is never
-    /// private. The switcher's Private side shows the locked screen, which asks by itself; the
-    /// unlocked tab has its page and its history back. Closing the last private tab leaves
-    /// nothing for the next launch.
+    /// Behind a regular screen: a cold start is never private. The switcher's Private side shows
+    /// the locked screen, which asks by itself; the unlocked tab has its page and its history back.
+    /// Closing the last private tab leaves nothing for the next launch.
     func testRelaunchKeepsPrivateTabsLocked() throws {
         try startServer()
         var app = try launch([
@@ -452,8 +444,7 @@ final class PrivateLockTests: XCTestCase {
         XCTAssertFalse(kept.firstMatch.exists, "no private tab came back")
     }
 
-    /// A private split comes back as a split after a relaunch, locked like the other private
-    /// tabs (owner, 2026-12-03). Wide windows only (a split needs two panes): an iPad.
+    /// Locked like the other private tabs. Wide windows only (a split needs two panes): an iPad.
     func testRelaunchKeepsAPrivateSplit() throws {
         try skipUnlessAWideWindowIsPossible()
         try startServer()
@@ -481,9 +472,9 @@ final class PrivateLockTests: XCTestCase {
         XCTAssertTrue(app.webViews.staticTexts["Page B"].waitFor(timeout: 10), "and its right page, side by side")
     }
 
-    /// The locked screen asks by itself once per appearance: a cancel stays locked with no second
-    /// ask (no loop as the system's sheet comes and goes); the button asks again. The next
-    /// return asks by itself again, and a yes opens the page with no tap.
+    /// A cancel stays locked with no second ask (no loop as the system's sheet comes and goes); the
+    /// button asks again. The next return asks by itself again, and a yes opens the page with no
+    /// tap.
     func testAsksByItselfOncePerAppearance() throws {
         let app = try launchPrivatePage(answer: "cancel,cancel,unlock")
         leaveAndReturn(app)
@@ -501,9 +492,8 @@ final class PrivateLockTests: XCTestCase {
         XCTAssertTrue(app.webViews.staticTexts["Page A"].isHittable, "the page with no tap")
     }
 
-    /// Closing a private tab while others remain is not leaving private: nothing locks (owner,
-    /// 2026-12-03, item 4). From the tabs menu, as the strip, the sidebar and ⌘W close, and from
-    /// the switcher.
+    /// Closing one while others remain is not leaving private. From the tabs menu, as the strip,
+    /// the sidebar and ⌘W close, and from the switcher.
     func testClosingAPrivateTabKeepsPrivateOpen() throws {
         try startServer()
         let app = try launch([
@@ -529,8 +519,7 @@ final class PrivateLockTests: XCTestCase {
         XCTAssertFalse(unlockButton(app).exists, "nor from the switcher")
     }
 
-    /// A muted video that plays by itself (a news site's autoplay) is not media the user hears:
-    /// it never holds the lock (owner, 2026-12-03, item 5).
+    /// A news site's autoplay is not media the user hears.
     func testMutedAutoplayDoesNotHoldTheLock() throws {
         try startServer()
         let app = try launch([
@@ -544,8 +533,8 @@ final class PrivateLockTests: XCTestCase {
         XCTAssertTrue(unlockButton(app).waitFor(timeout: 3), "muted playback: locked")
     }
 
-    /// Captures for review (`PLAIN_CAPTURE=1`): the cover while Control Center makes the app
-    /// inactive, and the locked screen with each button.
+    /// `PLAIN_CAPTURE=1`: the cover while Control Center makes the app inactive, and the locked
+    /// screen with each button.
     func testCaptureLock() throws {
         // Capture only: the pauses pace the shots.
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
@@ -587,8 +576,8 @@ final class PrivateLockTests: XCTestCase {
         XCTAssertTrue(covered, "Control Center opened")
     }
 
-    /// The lock → unlock motion, for a 30 fps frame strip (`PLAIN_CAPTURE=1`; the run records
-    /// the screen): the locked screen held, then Unlock and the fade back to the page.
+    /// For a 30 fps frame strip (`PLAIN_CAPTURE=1`; the run records the screen): the locked screen
+    /// held, then Unlock and the fade back to the page.
     func testCaptureUnlockMotion() throws {
         // Capture only: the pauses pace the shots.
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
@@ -674,7 +663,7 @@ final class PrivateLockTests: XCTestCase {
         app.terminate()
     }
 
-    /// The simulator's own notifications for its Face ID and Touch ID (its Features menu posts them).
+    /// For its Face ID and Touch ID: its Features menu posts them.
     private static func enrollBiometrics(_ isEnrolled: Bool) {
         var token: Int32 = 0
         notify_register_check("com.apple.BiometricKit.enrollmentChanged", &token)
@@ -690,8 +679,7 @@ final class PrivateLockTests: XCTestCase {
     }
 
     /// The two ways private leaves the locked screen without an unlock, for a frame strip
-    /// (`PLAIN_CAPTURE=1`; the run records the screen): Leave Private, and the last private page
-    /// closing itself. Under the shield, lists change at once.
+    /// (`PLAIN_CAPTURE=1`; the run records the screen). Under the shield, lists change at once.
     func testCaptureLeaveMotion() throws {
         // Capture only: the pauses pace the shots.
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
@@ -717,9 +705,8 @@ final class PrivateLockTests: XCTestCase {
         pause(1.5)
     }
 
-    /// The app coming back to its locked screen, for a frame strip (`PLAIN_CAPTURE=1`; the run
-    /// records the screen): from another app, from the Home Screen and from the app switcher.
-    /// Only the locked screen shows on the way.
+    /// For a frame strip (`PLAIN_CAPTURE=1`; the run records the screen): from another app, from
+    /// the Home Screen and from the app switcher. Only the locked screen shows on the way.
     func testCaptureReturnMotion() throws {
         // Capture only: the pauses pace the shots.
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")

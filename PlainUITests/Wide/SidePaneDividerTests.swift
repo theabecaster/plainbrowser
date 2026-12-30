@@ -1,9 +1,6 @@
 import XCTest
 
-/// The side pane's divider on a wide screen (the Duo's inner screen, an iPad window): drag to
-/// resize, the rests, the pane taking the whole width and giving it back, dragging the pane thin
-/// to close it, rotation, the haptics on the way, the menu, VoiceOver's adjust and a relaunch
-/// (docs/research/resizable-pane.md). Elsewhere (a phone, the outer screen) they skip.
+/// On a wide screen (the Duo's inner screen, an iPad window); elsewhere they skip.
 @MainActor
 final class SidePaneDividerTests: XCTestCase {
     private var server: TestServer!
@@ -36,7 +33,7 @@ final class SidePaneDividerTests: XCTestCase {
         XCTAssertEqual(fastWait(for: [expectation], timeout: timeout), .completed, message(), file: file, line: line)
     }
 
-    /// The page on a long article with the pane open beside it, at rest.
+    /// The page on a long article, the pane at rest.
     private func openPane(_ app: XCUIApplication) -> (pane: XCUIElement, divider: XCUIElement) {
         app.go(to: server.address("/long"), heading: "Long Read")
         more(app, pick: "menu.sidePane")
@@ -48,10 +45,10 @@ final class SidePaneDividerTests: XCTestCase {
         return (pane, divider)
     }
 
-    /// The pages' span: the window less a rail (Tab Layout Above by default: none).
+    /// The window less a rail (Tab Layout Above by default: none).
     private func span(_ app: XCUIApplication) -> CGRect { app.windows.firstMatch.frame }
 
-    /// Drags the handle sideways by `dx` at `speed` pt/s, holding `hold` s before lifting.
+    /// Sideways by `dx` at `speed` pt/s, holding `hold` s before lifting.
     private func drag(_ divider: XCUIElement, by dx: CGFloat, speed: CGFloat = 600, hold: TimeInterval = 0.25) {
         let start = divider.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: dx, dy: 0)),
@@ -65,20 +62,19 @@ final class SidePaneDividerTests: XCTestCase {
         return abs(pane.frame.width - expected) <= 2 && atEdge
     }
 
-    /// The header follows the column: after the pane widens the picker has grown with it, and
-    /// expand and close sit at the pane's trailing edge at every width.
+    /// After the pane widens the picker has grown with it, and expand and close sit at the pane's
+    /// trailing edge at every width.
     func testHeaderFollowsThePaneThroughAMove() throws {
         try headerFollowsThePaneThroughAMove(rightToLeft: false)
     }
 
-    /// The same in a right-to-left layout, where the pane mirrors as a whole: its column at the
-    /// left edge, the divider on its right, the header mirrored inside it (close and expand at the
-    /// left, the picker from the seam), at every width the divider leaves it.
+    /// The pane mirrors as a whole: its column at the left edge, the divider on its right, the
+    /// header mirrored inside it.
     func testHeaderFollowsThePaneThroughAMoveRightToLeft() throws {
         try headerFollowsThePaneThroughAMove(rightToLeft: true)
     }
 
-    /// The launch arguments that turn the app's layout right-to-left in English.
+    /// In English.
     static let rightToLeft = ["-AppleTextDirection", "YES", "-NSForceRightToLeftWritingDirection", "YES"]
 
     private func headerFollowsThePaneThroughAMove(rightToLeft: Bool) throws {
@@ -99,8 +95,8 @@ final class SidePaneDividerTests: XCTestCase {
                 XCTAssertLessThan(picker.frame.maxX, pane.frame.maxX - 8, "\(what): the picker starts on the pane's margin", file: file, line: line)
                 XCTAssertLessThan(picker.frame.minX - expand.frame.maxX, 8, "\(what): no wide gap after the picker", file: file, line: line)
             } else {
-                // At the trailing edge, or on the status line just before the status items
-                // where they sit over the pane (the Duo's inner screen; owner, 2026-12-09).
+                // At the trailing edge, or on the status line just before the status items where
+                // they sit over the pane (the Duo's inner screen).
                 let besideStatusItems = close.frame.minY < pane.frame.minY + 82 && close.frame.maxX > pane.frame.maxX - 160
                 XCTAssertTrue(close.frame.maxX > pane.frame.maxX - 8 || besideStatusItems,
                               "\(what): close sits at the trailing edge or just before the status items (\(close.frame))", file: file, line: line)
@@ -114,9 +110,9 @@ final class SidePaneDividerTests: XCTestCase {
         XCTAssertTrue(isWidth(pane, 0.3, of: window, rightToLeft: rightToLeft), "opens Narrow at its edge (\(pane.frame))")
         checkHeader("Narrow")
         let narrowPicker = picker.frame.width
-        // Where the status items sit over the pane (the Duo's inner screen) the header moves up
-        // to their row at Half and ends before them: its picker then has less than the column's
-        // growth, so the growth is checked only where the header keeps its row.
+        // Where the status items sit over the pane (the Duo's inner screen) the header moves up to
+        // their row at Half and ends before them, so the picker's growth is checked only where the
+        // header keeps its row.
         let narrowPickerTop = picker.frame.minY
         drag(divider, by: wider * (window.width * 0.5 - pane.frame.width))
         wait({ self.isWidth(pane, 0.5, of: window, rightToLeft: rightToLeft) }, "the pane rests at Half (\(pane.frame))")
@@ -125,7 +121,7 @@ final class SidePaneDividerTests: XCTestCase {
             XCTAssertGreaterThan(picker.frame.width, narrowPicker + 50, "the picker grew with the pane")
         }
         // At Half the header is on the address bar's row, beside the status items where they sit
-        // over the pane (owner, 2026-12-09: "it should be on the same line as the address bar").
+        // over the pane.
         let pill = app.buttons["addressPill"].firstMatch
         if pill.exists {
             XCTAssertEqual(picker.frame.midY, pill.frame.midY, accuracy: 2, "the picker is on the address bar's row (\(picker.frame), \(pill.frame))")
@@ -137,8 +133,7 @@ final class SidePaneDividerTests: XCTestCase {
         XCTAssertEqual(picker.frame.width, narrowPicker, accuracy: 1, "the picker is back at its Narrow width")
     }
 
-    /// Holds the divider mid-drag, wider then narrower, for screenshots taken from outside
-    /// (`simctl io screenshot`): the header while the column moves. On request only
+    /// For screenshots taken from outside (`simctl io screenshot`). On request only
     /// (`TEST_RUNNER_PLAIN_CAPTURE=1`).
     func testCaptureHeaderWhileTheDividerMoves() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
@@ -196,7 +191,7 @@ final class SidePaneDividerTests: XCTestCase {
         wait({ self.isWidth(pane, 0.3, of: window) }, "the page comes back at the window's width")
         wait({ app.webViews.staticTexts["Long Read"].isHittable }, "and shows again")
         XCTAssertEqual(app.buttons["sidePane.expand"].label, "Full Width")
-        // The button hands it the whole width too, and a drag from the leading edge gives it back.
+        // And a drag from the leading edge gives it back.
         app.buttons["sidePane.expand"].tap()
         wait({ abs(pane.frame.width - window.width) <= 1 }, "Full Width takes the whole width")
         divider.waitForStableFrame()
@@ -260,7 +255,6 @@ final class SidePaneDividerTests: XCTestCase {
         picker.buttons.element(boundBy: 2).tap()
         pane.waitForStableFrame()
         XCTAssertTrue(isWidth(pane, 0.5, of: window), "History keeps the width")
-        // A double tap on the handle goes back to the opening width.
         divider.doubleTap()
         wait({ self.isWidth(pane, 0.3, of: window) }, "double tap: back to Narrow")
     }
@@ -282,8 +276,8 @@ final class SidePaneDividerTests: XCTestCase {
         XCTAssertTrue(app.cells["sidePane.match.0"].waitFor(timeout: 3), "the matches are still listed")
     }
 
-    /// VoiceOver finds the handle as an adjustable element that names the width (its increment and
-    /// decrement are the model's steps, `SidePaneDividerTests.stepsGoThroughTheRestsThenTheWholeWidth`).
+    /// Its increment and decrement are the model's steps
+    /// (`SidePaneDividerTests.stepsGoThroughTheRestsThenTheWholeWidth`).
     func testTheHandleIsAdjustableAndSaysTheWidth() throws {
         let app = try launch()
         let (_, divider) = openPane(app)
@@ -331,11 +325,11 @@ final class SidePaneDividerTests: XCTestCase {
              "landscape again: Half comes back (\(pane.frame), \(wide))")
     }
 
-    /// Walks the drag for screen recordings from outside (frame strips): rest, a slow drag to Half,
-    /// on to the whole width, back, and closed. Runs on request only (`TEST_RUNNER_PLAIN_CAPTURE=1`).
+    /// For screen recordings from outside: rest, a slow drag to Half, on to the whole width, back,
+    /// and closed. On request only (`TEST_RUNNER_PLAIN_CAPTURE=1`).
     func testCaptureDividerDrag() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
-        // `PLAIN_DIVIDER_LIVE=1`: the page's web view resizes every frame instead (the measurement's baseline).
+        // `PLAIN_DIVIDER_LIVE=1`: the page's web view resizes every frame instead (the baseline).
         let live = ProcessInfo.processInfo.environment["PLAIN_DIVIDER_LIVE"] == "1"
         let app = try launch(["-PlainMeasureDivider"] + (live ? ["-PlainDividerLive"] : []))
         let (pane, divider) = openPane(app)

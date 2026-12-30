@@ -1,11 +1,7 @@
 import UIKit
 import XCTest
 
-/// Downloads end to end, against the test server's `/downloads` page: what becomes a download
-/// (attachments, types WebKit can't show, `<a download>`, `blob:` and `data:` links), what shows
-/// (a PDF, with Save PDF to Files), progress, a failure and Retry, Cancel, names already taken,
-/// leaving the app mid-download, the list kept across a relaunch, Clear List and Delete File,
-/// private tabs, Clear History and Data, a split pane and the link menu's Download File.
+/// End to end, against the test server's `/downloads` page.
 @MainActor
 final class DownloadsTests: XCTestCase {
     private var server: TestServer!
@@ -36,7 +32,7 @@ final class DownloadsTests: XCTestCase {
         link.tap()
     }
 
-    /// The toast's text once it says `contains`.
+    /// Once it says `contains`.
     @discardableResult
     private func expectToast(
         _ app: XCUIApplication, _ contains: String, timeout: TimeInterval = 20, file: StaticString = #filePath, line: UInt = #line
@@ -57,7 +53,7 @@ final class DownloadsTests: XCTestCase {
         XCTAssertEqual(fastWait(for: [expectation], timeout: timeout), .completed, what, file: file, line: line)
     }
 
-    /// The page sheet (More).
+    /// More.
     private func openPageSheet(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         let more = app.buttons["more"].firstMatch
         XCTAssertTrue(more.waitFor(timeout: 3), file: file, line: line)
@@ -67,7 +63,7 @@ final class DownloadsTests: XCTestCase {
         more.tap()
     }
 
-    /// The Downloads sheet from the page sheet's row.
+    /// From the page sheet's row.
     @discardableResult
     private func openDownloads(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
         openPageSheet(app, file: file, line: line)
@@ -94,20 +90,19 @@ final class DownloadsTests: XCTestCase {
         _ = app.otherElements["downloadsSheet"].waitForNonExistence(timeout: 3)
     }
 
-    /// A finished row (a button) whose label has `name`.
+    /// A button whose label has `name`.
     private func finishedRow(_ sheet: XCUIElement, _ name: String) -> XCUIElement {
         sheet.buttons.matching(NSPredicate(format: "label CONTAINS %@", name)).firstMatch
     }
 
-    /// Any text in the sheet that has `text`.
     private func text(_ sheet: XCUIElement, _ text: String) -> XCUIElement {
         sheet.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
     }
 
     // MARK: What becomes a download
 
-    /// An attachment and files WebKit can't show (zip, dmg, pkg) are saved, each with its toast,
-    /// and the page stays on screen.
+    /// Each with its toast, and the page stays on screen (zip, dmg, pkg are types WebKit can't
+    /// show).
     func testAttachmentsAndUnshowableTypesDownload() throws {
         let app = try launch()
         downloadsPage(app)
@@ -123,7 +118,7 @@ final class DownloadsTests: XCTestCase {
         }
     }
 
-    /// A PDF shows as a page and Save PDF to Files saves it; one sent as an attachment downloads.
+    /// One sent as an attachment downloads.
     func testPDFShowsAndSavePDFStillWorks() throws {
         let app = try launch()
         downloadsPage(app)
@@ -143,7 +138,7 @@ final class DownloadsTests: XCTestCase {
         expectToast(app, LF("%@ downloaded", "plain-report.pdf"))
     }
 
-    /// `<a download>`, and `blob:` and `data:` links a script made, save under their own names.
+    /// `<a download>`, and links a script made: under their own names.
     func testDownloadAttributeBlobAndDataLinks() throws {
         let app = try launch()
         downloadsPage(app)
@@ -159,7 +154,6 @@ final class DownloadsTests: XCTestCase {
         }
     }
 
-    /// Download File from a link's menu saves the link's file.
     func testLinkMenuDownloadFile() throws {
         let app = try launch()
         downloadsPage(app)
@@ -172,7 +166,6 @@ final class DownloadsTests: XCTestCase {
 
     // MARK: Progress, failure, cancel, names
 
-    /// A large file shows its progress and Cancel while it runs, then becomes a finished row.
     func testLargeDownloadShowsProgressThenFinishes() throws {
         let app = try launch()
         downloadsPage(app)
@@ -191,8 +184,7 @@ final class DownloadsTests: XCTestCase {
         XCTAssertFalse(sheet.buttons["downloads.cancel"].exists)
     }
 
-    /// A download that fails half way says so; Retry downloads it again and it finishes. The
-    /// failed file never shows in the list as a file.
+    /// The failed file never shows in the list as a file.
     func testFailedDownloadRetries() throws {
         let app = try launch()
         downloadsPage(app)
@@ -209,7 +201,7 @@ final class DownloadsTests: XCTestCase {
         XCTAssertFalse(text(sheet, L("Failed")).exists, "the retry took the failed row's place")
     }
 
-    /// Cancel stops it: the row says Cancelled, offers Retry, and is not a file.
+    /// The row says Cancelled, offers Retry, and is not a file.
     func testCancelStopsTheDownload() throws {
         let app = try launch()
         downloadsPage(app)
@@ -225,7 +217,7 @@ final class DownloadsTests: XCTestCase {
         XCTAssertFalse(finishedRow(sheet, "slow.zip").exists)
     }
 
-    /// The same file twice: the second gets a number ("plain-attachment 2.txt").
+    /// "plain-attachment 2.txt".
     func testDuplicateNamesGetANumber() throws {
         let app = try launch()
         downloadsPage(app)
@@ -240,7 +232,6 @@ final class DownloadsTests: XCTestCase {
 
     // MARK: Leaving and coming back
 
-    /// Leaving the app mid-download: it goes on, and is done after coming back.
     func testDownloadGoesOnWhileTheAppIsAway() throws {
         let app = try launch()
         downloadsPage(app)
@@ -253,8 +244,7 @@ final class DownloadsTests: XCTestCase {
         XCTAssertTrue(finishedRow(sheet, "big.zip").waitFor(timeout: 20), "finished after coming back")
     }
 
-    /// Finished downloads are listed after a relaunch; Clear List empties the list and the row
-    /// leaves the page sheet; the file stays (downloading it again takes the next number).
+    /// The file stays after Clear List: downloading it again takes the next number.
     func testListIsKeptAcrossRelaunchAndClearListKeepsFiles() throws {
         var app = try launch(["-PlainTestStore", "-PlainResetStore"])
         downloadsPage(app)
@@ -290,17 +280,17 @@ final class DownloadsTests: XCTestCase {
         // The page sheet slides away; nothing on screen marks its end.
         pause(1)
 
-        // Load the page afresh: the tab restored by the relaunch can show its links before it
-        // is live, and a tap there starts no download (2026-12-06: the old 1 s wait floor hid it).
-        // Go by another page first: reloading /downloads in place, the old page's heading ends
-        // the wait at once and the tap lands while the new page is still loading.
+        // Load the page afresh: the tab restored by the relaunch can show its links before it is
+        // live, and a tap there starts no download. Go by another page first: reloading /downloads
+        // in place, the old page's heading ends the wait at once and the tap lands while the new
+        // page is still loading.
         app.go(to: server.address("/a"), heading: "Page A")
         downloadsPage(app)
         tapLink(app, "Attachment")
         expectToast(app, LF("%@ downloaded", "plain-attachment 2.txt"))
     }
 
-    /// Delete File removes the file and its row, after a confirmation.
+    /// After a confirmation.
     func testDeleteFileRemovesTheRow() throws {
         let app = try launch()
         downloadsPage(app)
@@ -325,8 +315,7 @@ final class DownloadsTests: XCTestCase {
 
     // MARK: Private tabs, clearing
 
-    /// A private tab's download is listed while the private session lasts and leaves the list
-    /// when the last private tab closes.
+    /// It is listed while the private session lasts.
     func testPrivateDownloadsLeaveWithThePrivateSession() throws {
         let app = try launch()
         app.go(to: server.address("/a"), heading: "Page A")
@@ -347,28 +336,27 @@ final class DownloadsTests: XCTestCase {
         newPrivate.tap()
         app.go(to: server.address("/b"), heading: "Page B")
         app.openTabsMenu()
-        // "Close All 2 Private Tabs", which asks first (private-exit lane, owner D8).
+        // "Close All 2 Private Tabs", which asks first.
         let closeAll = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Close All' AND label CONTAINS 'Private'")).firstMatch
         XCTAssertTrue(closeAll.waitFor(timeout: 3))
         closeAll.tap()
         let confirm = app.buttons["confirm.closeAllTabs"].firstMatch
         XCTAssertTrue(confirm.waitFor(timeout: 3), "Close All asks first")
         confirm.tap()
-        // The private session ended; a fresh private start screen shows (owner D3). Leave Private,
-        // then the regular side's page sheet: no Downloads row, the list is empty.
+        // The private session ended; a fresh private start screen shows. Leave Private, then the
+        // regular side's page sheet: no Downloads row, the list is empty.
         let field = app.textFields["searchField"]
         if field.waitFor(timeout: 3), field.hasKeyboardFocus { app.closeSearchSheet() }
         let leave = app.buttons["start.regularTab"]
         XCTAssertTrue(leave.waitFor(timeout: 5), "the private start screen")
         leave.tap()
-        // The regular tab's field may come up after the tap, focused: up to the 1 s this used to wait.
+        // The regular tab's field may come up after the tap, focused.
         if waitUntil(timeout: 1, { field.exists && field.hasKeyboardFocus }) { app.closeSearchSheet() }
         app.buttons["addressPill"].waitForStableFrame()
         openPageSheet(app)
         XCTAssertFalse(app.buttons["menu.downloads"].waitFor(timeout: 2), "the private download left the list")
     }
 
-    /// Clear History and Data empties the Downloads list.
     func testClearHistoryAndDataEmptiesTheList() throws {
         let app = try launch()
         downloadsPage(app)
@@ -404,7 +392,7 @@ final class DownloadsTests: XCTestCase {
 
     // MARK: Panes and sheets
 
-    /// A download from a page in a split pane: its toast and its row (iPad).
+    /// Its toast and its row (iPad).
     func testDownloadFromASplitPane() throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "split panes: iPad (the Duo has DuoTests)")
         XCUIDevice.shared.orientation = .landscapeLeft
@@ -427,9 +415,8 @@ final class DownloadsTests: XCTestCase {
         XCTAssertTrue(finishedRow(sheet, "archive.zip").waitFor(timeout: 3))
     }
 
-    /// A finished file's long press offers Open, Show in Files, Share and Delete File; Share opens
-    /// the system share sheet with the file (a button that emits `share.open`, not SwiftUI's
-    /// ShareLink, which has no hook for the signpost).
+    /// A finished file's long press offers it: a button that emits `share.open`, not SwiftUI's
+    /// ShareLink, which has no hook for the signpost.
     func testShareFromADownloadsRowOpensTheShareSheet() throws {
         let app = try launch()
         app.go(to: server.address("/files"), heading: "Files")
@@ -450,10 +437,10 @@ final class DownloadsTests: XCTestCase {
 
     // MARK: Captures
 
-    /// The toast, the list (finished, failed, running) and a private tab's list, for review. Run
-    /// once in light and once in dark (the job sets the simulator's appearance).
+    /// The toast, the list (finished, failed, running) and a private tab's list. Run once in light
+    /// and once in dark (the job sets the simulator's appearance).
     func testCaptures() throws {
-        // Captures for review, not a test of behavior: on request only, as the other capture tests.
+        // On request only, as the other capture tests.
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let app = try launch()
         downloadsPage(app)

@@ -1,8 +1,8 @@
 import XCTest
 
-/// Save Package on a page (docs/research/tracking-codes.md §7.4): a shop's order page with a UPS
-/// code offers it among the page's chips; saving names it ("UPS package" suggested), then the
-/// chip reads Package Saved and Packages is a place. A private tab never offers it.
+/// A shop's order page with a UPS code offers Save Package among the page's chips; saving names it
+/// ("UPS package" suggested), then the chip reads Package Saved and Packages is a place. A private
+/// tab never offers it.
 @MainActor
 final class PagePackageTests: XCTestCase {
     private var server: TestServer!
@@ -35,9 +35,8 @@ final class PagePackageTests: XCTestCase {
         XCTAssertTrue(app.buttons["menu.packages"].exists, "Packages is a place now")
     }
 
-    /// Under a top bar (the Duo's inner screen, an iPad) the naming card is a popover from More. It
-    /// pointed at the system toolbar's More, which is not on screen there, and UIKit ended the app
-    /// (page-menu-max-land, 2026-12-21).
+    /// On the Duo's inner screen or an iPad: the system toolbar's More is not on screen there, and
+    /// UIKit ends the app over a popover that points at it.
     func testUnderATopBarTheNamingCardHangsFromMore() throws {
         try skipUnlessAWideWindowIsPossible()
         let app = launch()

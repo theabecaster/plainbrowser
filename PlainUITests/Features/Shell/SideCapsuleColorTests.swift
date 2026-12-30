@@ -1,8 +1,8 @@
 import XCTest
 
-/// The Duo's outer screen: every button of the system's side bar is drawn in one color. A link that
-/// opened Plain left Tabs and New Tab in the system's blue beside a black Messages and More
-/// (2026-12-23): Tabs came into the bar while the system still drew its first buttons.
+/// On the Duo's outer screen every button of the system's side bar is drawn in one color: one that
+/// comes into the bar while the system still draws its first buttons must not stay in the system's
+/// blue.
 @MainActor
 final class SideCapsuleColorTests: XCTestCase {
     func testALinkThatOpensPlainLeavesNoBlueButton() throws {
@@ -17,16 +17,16 @@ final class SideCapsuleColorTests: XCTestCase {
         for id in ["bar.messages", "tabs", "newTab", "more"] {
             let button = app.buttons[id].firstMatch
             XCTAssertTrue(button.waitFor(timeout: 5), "\(id) is in the bar")
-            // Black fades in with the bar; the blue never left by itself.
+            // Black fades in with the bar.
             XCTAssertTrue(waitUntil(timeout: 5) { Self.blueShare(of: button) == 0 }, "\(id) is drawn like its neighbours")
         }
         attachEveryScreen("side-capsule")
         app.terminate()
     }
 
-    /// A private tab's capsule is dark with light glyphs, as the pill, in the light app too. It turns with
-    /// the column both ways, and is the regular one again while Messages covers the column. The light app
-    /// tells the two apart; in the dark one both are dark, and this only sees that it stays so.
+    /// With light glyphs, as the pill, in the light app too. It turns with the column both ways,
+    /// and is the regular one again while Messages covers the column. The light app tells the two
+    /// apart; in the dark one both are dark, and this only sees that it stays so.
     func testThePrivateCapsuleIsDark() throws {
         let server = try startTestServer()
         let app = XCUIApplication.introSeen()
@@ -70,8 +70,8 @@ final class SideCapsuleColorTests: XCTestCase {
         app.terminate()
     }
 
-    /// The bar is made anew by a fold: its capsule has the mode the phone was folded in, both ways.
-    /// Only where the job folds the Duo (`TEST_RUNNER_PLAIN_DUO_STEPS=1`, as `DuoReturnLayoutTests`).
+    /// The bar is made anew by a fold: it has the mode the phone was folded in, both ways. Only
+    /// where the job folds the Duo (`TEST_RUNNER_PLAIN_DUO_STEPS=1`, as `DuoReturnLayoutTests`).
     func testTheCapsuleHasTheModeAfterAFold() throws {
         try XCTSkipUnless(isDuoDevice && ProcessInfo.processInfo.environment["PLAIN_DUO_STEPS"] == "1", "the Duo, folded by the job through Device Hub")
         let server = try startTestServer()
@@ -115,7 +115,7 @@ final class SideCapsuleColorTests: XCTestCase {
         app.terminate()
     }
 
-    /// The light at a place of the window's picture, 0 to 1. At 0.5 its middle pixel by light, the ground
+    /// At a place of the window's picture, 0 to 1. At 0.5 its middle pixel by light, the ground
     /// behind a glyph; near 1 its brightest, a light glyph on a dark ground.
     private func light(of app: XCUIApplication, in frame: CGRect, at share: Double) -> Double {
         let window = app.windows.firstMatch
@@ -129,8 +129,8 @@ final class SideCapsuleColorTests: XCTestCase {
         return lights.isEmpty ? .nan : lights[Int(Double(lights.count - 1) * share)] / 255
     }
 
-    /// How much of the button's picture is a strong blue. The bar's paper, its glass and a black
-    /// glyph have none.
+    /// The share of the button's picture that is a strong blue. The bar's paper, its glass and a
+    /// black glyph have none.
     static func blueShare(of button: XCUIElement) -> Double {
         guard let image = button.screenshot().image.cgImage else { return 1 }
         let bytes = pixels(of: image)

@@ -1,21 +1,16 @@
 #if DEBUG
 import XCTest
 
-/// Group mentions (docs/state-rules.md, "Messages: mentions") on the made-up data
-/// (`-PlainMessagesDesign mentions`): `@` offers Run club's people, a pick puts the name in as
-/// one unit, the bubble draws it, a tap opens the person, Backspace takes the whole name. Debug
-/// builds.
-///
-/// With `PLAIN_CAPTURE=1` the strips also run at a quarter speed (`-PlainAnimationSpeed 0.25`)
-/// with a shot every few frames: the suggestions arriving and leaving, a mention arriving.
+/// docs/state-rules.md, "Messages: mentions", on the made-up data
+/// (`-PlainMessagesDesign mentions`). Debug builds.
+/// With `PLAIN_CAPTURE=1` the strips also run at a quarter speed (`-PlainAnimationSpeed 0.25`) with
+/// a shot every few frames: the suggestions arriving and leaving, a mention arriving.
 @MainActor
 final class MentionsTests: XCTestCase {
     override func setUp() async throws {
         continueAfterFailure = false
     }
 
-    /// `@`, then "no": only Noor; a tap makes "Noor Haddad " in the field; Send; the bubble says
-    /// it; held, it lifts with its name; a tap on the name says whom it opens.
     func testSuggestPickSendAndOpen() throws {
         let app = launch()
         XCTAssertTrue(open("Run club", in: app), "Run club opens")
@@ -37,7 +32,7 @@ final class MentionsTests: XCTestCase {
         shot("mention-list-filtered")
         row("Noor Haddad", in: app).tap()
         // Gone from the screen, not only out of reach: after the pick the list leaves the tree on
-        // the iPhone 17 and the Duo (2026-12-16), so "not hittable" (under the keyboard) never counts.
+        // the iPhone 17 and the Duo, so "not hittable" (under the keyboard) never counts.
         XCTAssertTrue(list.waitForNonExistence(timeout: 3), "the suggestions go")
         XCTAssertEqual(field.value as? String, "Noor Haddad ", "the name and a space, no @")
         shot("mention-field")
@@ -76,7 +71,7 @@ final class MentionsTests: XCTestCase {
         shot(card.exists ? "mention-open-card" : "mention-open-info")
     }
 
-    /// Backspace right after a name takes the whole name; typing inside one turns it to words.
+    /// Typing inside a name turns it to words.
     func testBackspaceTakesTheWholeName() throws {
         let app = launch()
         XCTAssertTrue(open("Run club", in: app), "Run club opens")
@@ -94,8 +89,8 @@ final class MentionsTests: XCTestCase {
         XCTAssertEqual(field.value as? String, "hi ", "the name goes whole")
     }
 
-    /// The made-up history: Ivy's mention of the user, Sam's of Noor, and Mira (who left) as
-    /// plain words; Run club's row carries `@`.
+    /// Ivy's mention of the user, Sam's of Noor, and Mira (who left) as plain words; Run club's row
+    /// carries `@`.
     func testMentionsInTheHistoryAndTheList() throws {
         let app = launch()
         let list = app.descendants(matching: .any)["messages.list"].firstMatch
@@ -112,9 +107,8 @@ final class MentionsTests: XCTestCase {
         shot("mention-history")
     }
 
-    /// The user's own mention in Ivy's bubble, on every screen the matrix has: the name is
-    /// semibold in the accent with no wash behind it (owner, 2026-12-10). The conversation is
-    /// opened at launch (`-PlainMessagesOpen conversation:<n>`), so a wide screen's side pane
+    /// In Ivy's bubble: the name is semibold in the accent with no wash behind it. The conversation
+    /// is opened at launch (`-PlainMessagesOpen conversation:<n>`), so a wide screen's side pane
     /// needs no row tap; n is found by trying the list's first rows (it follows their dates).
     func testCaptureMentionOfTheUser() throws {
         for index in 0..<6 {
@@ -141,8 +135,7 @@ final class MentionsTests: XCTestCase {
         XCTFail("Run club did not open in the list's first six rows")
     }
 
-    /// The frame strips, at a quarter speed: the suggestions arriving and leaving; a mention of
-    /// the user arriving.
+    /// At a quarter speed: the suggestions arriving and leaving; a mention of the user arriving.
     func testCaptureStrips() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let app = launch(["-PlainAnimationSpeed", "0.25"])
@@ -185,7 +178,7 @@ final class MentionsTests: XCTestCase {
         app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
     }
 
-    /// Opens a conversation from the list (a pinned tile, or a row).
+    /// A pinned tile, or a row.
     private func open(_ title: String, in app: XCUIApplication) -> Bool {
         let list = app.descendants(matching: .any)["messages.list"].firstMatch
         guard list.waitFor(timeout: 30) else { return false }

@@ -1,15 +1,14 @@
 import XCTest
 
 /// Settings and the screens under it whose words are checked by eye (docs/ui-reference.md,
-/// "Settings"): the list's top and end, every page under it, and the first row in each account
-/// state, with the Passport it opens. For the device matrix.
+/// "Settings"), in each account state. For the device matrix.
 @MainActor
 final class SettingsCaptureTests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
     }
 
-    /// Signed out: the first row is the way in to Messages; then every page under Settings.
+    /// Signed out: the first row is the way in to Messages.
     func testCaptureSettingsScreens() throws {
         let app = launch(passport: "offer")
         let sheet = openSettings(app)
@@ -54,8 +53,8 @@ final class SettingsCaptureTests: XCTestCase {
         attachEveryScreen("settings-clear-confirm")
     }
 
-    /// Signed in: the person's picture, name and username lead Settings; a tap opens their
-    /// Passport over it, and Done comes back to Settings.
+    /// The person's picture, name and username lead Settings; a tap opens their Passport over it,
+    /// and Done comes back to Settings.
     func testCaptureSettingsSignedIn() throws {
         let app = launch(passport: "home", extra: ["-PlainFixturePhotos"])
         _ = openSettings(app)
@@ -70,7 +69,7 @@ final class SettingsCaptureTests: XCTestCase {
         XCTAssertTrue(passport.isHittable, "Done comes back to Settings")
     }
 
-    /// Right to left: the glyphs, the picture and the chevrons mirror with the words.
+    /// The glyphs, the picture and the chevrons mirror with the words.
     func testCaptureSettingsRightToLeft() throws {
         let app = launch(passport: "home", extra: ["-AppleTextDirection", "YES", "-NSForceRightToLeftWritingDirection", "YES"])
         _ = openSettings(app)
@@ -103,7 +102,7 @@ final class SettingsCaptureTests: XCTestCase {
         return sheet
     }
 
-    /// The Passport's Done (over Settings or the page); it must be up, and it must go.
+    /// Over Settings or the page; it must be up, and it must go.
     private func closePassport(_ app: XCUIApplication) {
         let passport = app.otherElements["passportSheet"]
         XCTAssertTrue(passport.waitFor(timeout: 10), "the Passport is up")

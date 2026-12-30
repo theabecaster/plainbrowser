@@ -1,20 +1,14 @@
 import XCTest
 
-/// The bar's Messages button under fast taps (owner, 2026-12-09: "if I press the message button
-/// fast I can end up having no message tab open [while] the button shows open; it's broken when I
-/// tap it fast"). The button shows the window's one state for Messages and nothing else
-/// (docs/state-rules.md, principle 9, "A control never stores the state it shows"), so after any
-/// run of taps the button, the state and the screen agree, the last tap wins (an odd count ends
-/// open, an even one closed), nothing is left half way, and the page takes touches again once
-/// Messages is gone. A test here fails if the button's face ever differs from the state, at rest
-/// or at any frame on the way.
-///
-/// The gapped runs are pressed by the app (`-PlainMessagesTaps`): XCUITest waits for the app to
-/// be idle before each tap, so it cannot tap inside a running transition at a chosen gap. The
-/// no-wait runs are also done with real touches (`tap(withNumberOfTaps:)`).
-/// Every form: a phone (the full-screen surface), the Duo closed (the surface beside the vertical
-/// bar), an iPad or the Duo open (the side pane), upright and on its side. Reduce Motion: the same
-/// tests on a `scripts/matrix.sh` row with Reduce Motion on (`17-motion`).
+/// The button shows the window's one state for Messages (docs/state-rules.md, principle 9, "A
+/// control never stores the state it shows"), so after any run of taps the button, the state and
+/// the screen agree, the last tap wins, and the page takes touches again once Messages is gone. A
+/// test here fails if the button's face ever differs from the state, at rest or at any frame on the
+/// way.
+/// The gapped runs are pressed by the app (`-PlainMessagesTaps`): XCUITest waits for the app to be
+/// idle before each tap, so it cannot tap inside a running transition at a chosen gap. The no-wait
+/// runs are also done with real touches (`tap(withNumberOfTaps:)`). Reduce Motion: the same tests
+/// on a `scripts/matrix.sh` row with Reduce Motion on (`17-motion`).
 @MainActor
 final class MessagesButtonTapsTests: XCTestCase {
     private var server: TestServer!
@@ -49,8 +43,7 @@ final class MessagesButtonTapsTests: XCTestCase {
         app.terminate()
     }
 
-    /// The window turns while the button is tapped: the first run of taps starts upright and ends
-    /// on its side, the second the other way.
+    /// The first run of taps starts upright and ends on its side, the second the other way.
     func testFastTapsWhileTheWindowTurns() throws {
         try skipIfDuoRotation()
         // Two runs: an iPad takes its time to turn, and a test has two minutes.
@@ -65,18 +58,16 @@ final class MessagesButtonTapsTests: XCTestCase {
         )
     }
 
-    /// The app leaves the screen while Messages is on its way, and comes back: nothing is left
-    /// half way, and the button still shows the state.
-    /// Every interrupted run must report the return (`away=0`).
+    /// Nothing is left half way, and the button still shows the state. Every interrupted run must
+    /// report the return (`away=0`).
     func testLeavingTheAppMidWay() throws {
         runInterrupted(["14@220", "14@220"], requireReturn: true) { app, _ in
             leaveAppAndReturn(app)
         }
     }
 
-    /// The app leaves the screen while the side pane slides and comes back: the bar's buttons work at
-    /// once (a slide's hold on the bar never outlives the slide). Beside the page only: elsewhere
-    /// Messages does not slide a pane.
+    /// A slide's hold on the bar never outlives the slide. Beside the page only: elsewhere Messages
+    /// does not slide a pane.
     func testTheBarWorksAtOnceAfterLeavingMidSlide() throws {
         runInterrupted(
             ["14@220"],
@@ -122,9 +113,8 @@ final class MessagesButtonTapsTests: XCTestCase {
         )
     }
 
-    /// A swipe that sends Messages away while it is still arriving, and at rest: beside the page
-    /// the divider flung to the edge (refused while the pane still moves, and then nothing
-    /// changes anywhere); over the window, Done. Whatever happens, the button shows the state.
+    /// Also at rest. Beside the page the divider is flung to the edge (refused while the pane still
+    /// moves, and then nothing changes anywhere); over the window, Done.
     func testASwipeAwayWhileMessagesArrives() throws {
         let script = "1@0s40;1@0s150;1@0s900;3@60s40"
         let app = launch(["-PlainMessagesTaps", script])
@@ -132,9 +122,8 @@ final class MessagesButtonTapsTests: XCTestCase {
         app.terminate()
     }
 
-    /// A tap while Messages is still on its way out: the divider's close still settling beside
-    /// the page (the pane), Done's leave still running over the window. The tap opens it again,
-    /// from where it is, and the button shows it throughout.
+    /// The divider's close still settling beside the page, Done's leave still running over the
+    /// window. The tap opens it again, from where it is, and the button shows it throughout.
     func testATapWhileMessagesLeaves() throws {
         let script = "1@0s1500t60;1@0s1500t250;1@0s1500t60t60"
         let app = launch(["-PlainMessagesTaps", script])
@@ -142,9 +131,9 @@ final class MessagesButtonTapsTests: XCTestCase {
         app.terminate()
     }
 
-    /// Beside the page, the button pressed while the divider settles to another width: the pane
-    /// turns toward the edge from where it is; pressed again while that close settles, it turns
-    /// back. Over the window the divider step does nothing, and the taps toggle as ever.
+    /// Beside the page the pane turns toward the edge from where it is; pressed again while that
+    /// close settles, it turns back. Over the window the divider step does nothing, and the taps
+    /// toggle as ever.
     func testATapWhileTheDividerSettles() throws {
         let script = "1@0w1500d60;1@0w1500d60t60;1@0w1500d250t60"
         let app = launch(["-PlainMessagesTaps", script])
@@ -163,11 +152,10 @@ final class MessagesButtonTapsTests: XCTestCase {
         app.terminate()
     }
 
-    /// Done tapped where it is drawn while Messages still rises over the window (a phone, the Duo
-    /// closed): the touch goes to Done as seen, and a touch where Done will rest does nothing
-    /// (codex review, 2026-12-10). XCUITest waits for the app to be idle before a tap, so the
-    /// script sends both touches through the window's own routing (`D`). Beside the page there
-    /// is no rise to tap through: Done closes the pane.
+    /// Over the window (a phone, the Duo closed): the touch goes to Done as seen, and a touch where
+    /// Done will rest does nothing. XCUITest waits for the app to be idle before a tap, so the
+    /// script sends both touches through the window's own routing (`D`). Beside the page there is
+    /// no rise to tap through: Done closes the pane.
     func testDoneWhereItIsDrawnWhileMessagesRises() throws {
         let script = "1@0D40;1@0D80;1@0D120"
         let app = launch(["-PlainMessagesTaps", script])
@@ -190,11 +178,9 @@ final class MessagesButtonTapsTests: XCTestCase {
         app.terminate()
     }
 
-    /// Messages that looks still takes a tap: once it is within 1 pt of its place, a finger on a
-    /// row reaches the row, while its spring may still be settling (lead, 2026-12-16: the Plain
-    /// Team run lost a first tap on its row 5 times in 6 to the arrival's shield). Leaving, the
-    /// list never takes a touch while it moves away. XCUITest cannot tap inside the arrival, so
-    /// the script routes the touch through the window (`L`, `M`).
+    /// Once it is within 1 pt of its place, a finger on a row reaches the row, while its spring may
+    /// still be settling. Leaving, the list never takes a touch while it moves away. XCUITest
+    /// cannot tap inside the arrival, so the script routes the touch through the window (`L`, `M`).
     func testMessagesThatLooksStillTakesATap() throws {
         let script = "1@0L0;1@0L0d0M40"
         let app = launch(["-PlainMessagesTaps", script])
@@ -211,8 +197,8 @@ final class MessagesButtonTapsTests: XCTestCase {
         XCTAssertEqual(value("owner", lines[1]), "0", "Done closed Messages (\(lines[1]))")
     }
 
-    /// Messages says when taps reach it: `arriving` while it slides in, then `settled` (the
-    /// value a UI test waits for before it taps, never a fixed wait).
+    /// `arriving` while it slides in, then `settled`: the value a UI test waits for before it taps,
+    /// never a fixed wait.
     func testMessagesSaysWhenItHasSettled() throws {
         let app = launch([])
         app.buttons["bar.messages"].firstMatch.tap()
@@ -227,9 +213,8 @@ final class MessagesButtonTapsTests: XCTestCase {
         app.terminate()
     }
 
-    /// A finger down on Done where it is drawn while Messages rises, lifted after Messages came
-    /// to rest: the tap still ends on Done and Messages closes (codex review, 2026-12-10: the
-    /// rest took the shield away and the press with it). The presses fall inside Reduce
+    /// A finger down on Done where it is drawn while Messages rises, lifted after Messages came to
+    /// rest: the tap still ends on Done and Messages closes. The presses fall inside Reduce
     /// Motion's 0.2 s fade too. Beside the page Done closes the pane.
     func testDoneHeldAcrossTheArrivalsEnd() throws {
         let script = "1@0H60U1200;1@0H110U900"
@@ -248,12 +233,10 @@ final class MessagesButtonTapsTests: XCTestCase {
         app.terminate()
     }
 
-    /// Show Website in the post viewer, pressed while the viewer still opens (the local server
-    /// stands in for the platform). Beside the page the press lands during the viewer's fade:
-    /// the page becomes a tab at once, the change of place leaves from the screen as drawn (no
-    /// jump to full opacity: codex review, 2026-12-10), the website loads in that tab and
-    /// Messages stays. Over the page (a phone, the Duo closed) the press lands once the zoom has
-    /// landed, and Messages closes for the page.
+    /// The local server stands in for the platform. Beside the page the press lands during the
+    /// viewer's fade: the page becomes a tab at once, the change of place leaves from the screen as
+    /// drawn (no jump to full opacity), the website loads in that tab and Messages stays. Over the
+    /// page the press lands once the zoom has landed, and Messages closes for the page.
     func testShowWebsiteWhileTheViewerOpens() throws {
         let origin = "http://" + server.address("")
         let app = XCUIApplication.introSeen()
@@ -294,15 +277,12 @@ final class MessagesButtonTapsTests: XCTestCase {
         app.terminate()
     }
 
-    /// A window that widens with a post open over the chat (an unfold, an iPad resize), while
-    /// the card's zoom runs and with the viewer at rest: the post goes with Messages into the
-    /// page area beside the pane, never away (Codex second round, 2026-12-10: the zoom's end
-    /// discarded it). A test cannot unfold at a chosen moment, so the app lays the window out
-    /// narrow until the post opens, then widens it (`-PlainStartNarrow`); the layout and all
-    /// that follows it are the real ones. `zoom-full`: the pane was left at the whole width, so
-    /// the page area must come back in sight (Codex r30). The chat found beside the viewer also
-    /// shows the viewer is not modal there: a modal one hides it from the accessibility tree.
-    /// Wide windows only (the Duo's inner screen, an iPad).
+    /// While the card's zoom runs and with the viewer at rest: the post goes with Messages into the
+    /// page area beside the pane, never away. A test cannot unfold at a chosen moment, so the app
+    /// lays the window out narrow until the post opens, then widens it (`-PlainStartNarrow`).
+    /// `zoom-full`: the pane was left at the whole width, so the page area must come back in sight.
+    /// The chat found beside the viewer also shows the viewer is not modal there: a modal one hides
+    /// it from the accessibility tree. Wide windows only (the Duo's inner screen, an iPad).
     func testWideningKeepsThePostOpen() throws {
         for when in ["zoom", "rest", "zoom-full"] {
             let origin = "http://" + server.address("")
@@ -335,9 +315,9 @@ final class MessagesButtonTapsTests: XCTestCase {
             let close = app.buttons["postViewer.close"].firstMatch
             let beside = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
                 guard viewer.exists, chat.exists, bar.exists, close.exists, app.showsInWindow(viewer), app.showsInWindow(chat) else { return false }
-                // The post fills the page area under the bar, which stays in reach (state-rules,
-                // "The post viewer"): its header's controls start below the bar. The chat is the
-                // pane's, beside it.
+                // The post fills the page area under the bar, which stays in reach
+                // (docs/state-rules.md, "The post viewer"): its header's controls start below the
+                // bar. The chat is the pane's, beside it.
                 return viewer.frame.width < window.frame.width - 100 && !chat.frame.intersects(viewer.frame.insetBy(dx: 2, dy: 2))
                     && close.frame.minY >= bar.frame.maxY - 1
             }, object: nil)
@@ -356,13 +336,11 @@ final class MessagesButtonTapsTests: XCTestCase {
         }
     }
 
-    /// A window that narrows under a sheet with a post open beside the chat (a fold, an iPad
-    /// resize, while the post's Share is up): Messages cannot show over the window under the
-    /// sheet, so it closes, and the post, which is Messages', goes with it. Before, the layout
-    /// pass moved the post over Messages first, and it stayed there over the page with Messages
-    /// closed (independent round 27). A test cannot fold at a chosen moment, so the app lays the
-    /// window out narrow once Share is up, then puts the sheet away (`-PlainNarrowUnderSheet`).
-    /// Wide windows only (the Duo's inner screen, an iPad).
+    /// A post is open beside the chat and its Share is up: Messages cannot show over the window
+    /// under the sheet, so it closes, and the post, which is Messages', goes with it. A test cannot
+    /// fold at a chosen moment, so the app lays the window out narrow once Share is up, then puts
+    /// the sheet away (`-PlainNarrowUnderSheet`). Wide windows only (the Duo's inner screen, an
+    /// iPad).
     func testNarrowingUnderASheetTakesThePostWithMessages() throws {
         let origin = "http://" + server.address("")
         let app = XCUIApplication.introSeen()
@@ -405,12 +383,11 @@ final class MessagesButtonTapsTests: XCTestCase {
         app.terminate()
     }
 
-    /// Real touches, no wait between them: two, three, four and five taps on the button. Where
-    /// the button keeps its place and stays in reach while Messages is open (beside the Duo's
-    /// vertical bar) every tap must arrive and the last one win. Where it moves or is covered
-    /// when Messages opens (the pane narrows the bar, a phone's surface covers it) later touches
-    /// never reach another bar control while the pane slides, and the button still shows what is
-    /// there.
+    /// Two, three, four and five taps on the button. Where the button keeps its place and stays in
+    /// reach while Messages is open (beside the Duo's vertical bar) every tap must arrive and the
+    /// last one win. Where it moves or is covered when Messages opens (the pane narrows the bar, a
+    /// phone's surface covers it) later touches never reach another bar control while the pane
+    /// slides, and the button still shows what is there.
     func testRealTapsWithNoWait() throws {
         let app = launch([])
         let button = app.buttons["bar.messages"].firstMatch
@@ -438,9 +415,8 @@ final class MessagesButtonTapsTests: XCTestCase {
                 pause(1.5)
             }
             // A phone's full-screen Messages covers the bar, and its Done goes back. Beside the
-            // page (an iPad, the Duo open) no other bar control takes a touch while the pane
-            // slides (rule C), so no search or gallery may open; the keyboard branch only
-            // recovers so later counts still run.
+            // page no other bar control takes a touch while the pane slides, so no search or
+            // gallery may open; the keyboard branch only recovers so later counts still run.
             guard button.exists, button.isHittable else {
                 XCTAssertFalse(stays, "\(count) taps: the button left a bar it stays in")
                 if !shown, app.keyboards.firstMatch.exists {
@@ -469,11 +445,9 @@ final class MessagesButtonTapsTests: XCTestCase {
         app.terminate()
     }
 
-    /// A link tapped in a chat (owner, 2026-12-09: "it stays on the Messages sheet; it should
-    /// dismiss then and just show me the link I clicked in a tab"; 2026-12-26: "should open a new tab
-    /// with that link and dismiss messages"). Over the page and beside it (the pane) Messages goes
-    /// and the page shows in a new tab. At rest, while Messages is still arriving, twice in a row, and
-    /// after Done. The button shows the state throughout.
+    /// Over the page and beside it (the pane) Messages goes and the page shows in a new tab: at
+    /// rest, while Messages is still arriving, twice in a row, and after Done. The button shows the
+    /// state throughout.
     func testALinkFromAChatGivesThePageBack() throws {
         let script = "1@0l900;1@0l90;1@0l900l40l40;1@0d60l40;3@70l300"
         let app = launch(["-PlainMessagesTaps", script, "-PlainMessagesTapsLink", "http://" + server.address("/a")])
@@ -493,9 +467,7 @@ final class MessagesButtonTapsTests: XCTestCase {
         app.terminate()
     }
 
-    /// A comment mention in a chat (owner, TestFlight 2026-12-13: "it opens the site comments and
-    /// the new tab but the new tab just stays white"): the thread opens over a new tab, and that
-    /// tab loads the card's page, not a blank one.
+    /// The thread opens over a new tab, and that tab loads the card's page, not a blank one.
     func testACommentMentionFromAChatLoadsItsPage() throws {
         let script = "1@0m900"
         let app = launch([
@@ -518,9 +490,8 @@ final class MessagesButtonTapsTests: XCTestCase {
     }
 
     /// Two taps in one turn open and close Messages, a Site Comments link is sent at once, and the
-    /// button opens Messages 150 ms later while iOS takes 1.5 s to answer no app (second round 31):
-    /// the newer Messages choice stands (Messages stays open), while the late link still opens its
-    /// tab behind/beside Messages.
+    /// button opens Messages 150 ms later while iOS takes 1.5 s to answer no app: the newer choice
+    /// stands (Messages stays open), while the late link still opens its tab.
     func testALinkAnsweredLateLeavesMessagesAsLastAsked() throws {
         let script = "2@0c0t150"
         let app = launch([
@@ -544,9 +515,9 @@ final class MessagesButtonTapsTests: XCTestCase {
     }
 
     /// Two taps in one turn open and close Messages, a Site Comments link is sent at once, then
-    /// Messages opens, takes Full Width once it rests, and switches to History before iOS takes
-    /// 3 s to answer no app (Codex r79): the late link still opens its tab, while its pane effect
-    /// is skipped so History keeps Full Width as last asked. Pane rows only.
+    /// Messages opens, takes Full Width once it rests, and switches to History before iOS takes 3 s
+    /// to answer no app: the late link still opens its tab, while its pane effect is skipped so
+    /// History keeps Full Width. Pane rows only.
     func testALateLinkOpensButLeavesThePaneAsLastAsked() throws {
         let script = "2@0c0t100F100h100"
         let app = launch([
@@ -574,11 +545,9 @@ final class MessagesButtonTapsTests: XCTestCase {
         XCTAssertEqual(value("gone"), "1", "nothing of Messages is left or still moving (\(line))")
     }
 
-    /// A post card tapped in the side pane whose app check answers late (6 s) while the person
-    /// switched the pane to History and back to Messages (second round 31): a control tap first
-    /// proves the card opens the post viewer when nothing changes, then the race switches away and
-    /// back before iOS answers — content is never dropped by the side-pane gate, so after the late
-    /// answer the post still opens in the viewer and Messages stays in the pane. Wide windows only
+    /// The card's app check answers late (6 s) while the person switched the pane to History and
+    /// back to Messages: the post still opens in the viewer and Messages stays in the pane. A
+    /// control tap first proves the card opens the viewer when nothing changes. Wide windows only
     /// (where Messages shows in the side pane).
     func testAPostAnsweredLateStillOpensAndMessagesStays() throws {
         let origin = "http://" + server.address("")
@@ -605,7 +574,6 @@ final class MessagesButtonTapsTests: XCTestCase {
         let messages = app.buttons["sidePane.section.messages"].firstMatch
         XCTAssertTrue(history.waitFor(timeout: 5), "the pane's History section")
         XCTAssertTrue(messages.waitFor(timeout: 5), "the pane's Messages section")
-        // Control: tapping the card with nothing else happening opens the viewer after the 6 s answer.
         let viewer = app.descendants(matching: .any)["postViewer"].firstMatch
         app.tapMiddle(of: card)
         XCTAssertTrue(viewer.waitFor(timeout: 12), "the card opens the viewer when nothing changed")
@@ -617,7 +585,6 @@ final class MessagesButtonTapsTests: XCTestCase {
         let offers = app.descendants(matching: .any)["debug.cardOffers"].firstMatch
         XCTAssertTrue(offers.waitFor(timeout: 5), "the card offer counter")
         XCTAssertEqual(offers.value as? String, "started=1 answered=1", "the control tap ran one card offer to completion")
-        // Race: tap the card, then switch to History and back to Messages before the 6 s check answers.
         let start = Date()
         app.tapMiddle(of: card)
         XCTAssertTrue(
@@ -639,9 +606,9 @@ final class MessagesButtonTapsTests: XCTestCase {
         XCTAssertTrue(chat.exists, "Messages is still in the pane")
     }
 
-    /// A link's menu while Messages is open (the post viewer's page over a chat): Open in New Tab
-    /// brings the page to the front, so Messages over it closes; Open in Background keeps
-    /// Messages, and the tab waits behind. Beside the page (the pane) Messages stays for both.
+    /// In the post viewer's page over a chat: Open in New Tab brings the page to the front, so
+    /// Messages over it closes; Open in Background keeps Messages, and the tab waits behind. Beside
+    /// the page (the pane) Messages stays for both.
     func testALinksMenuGivesThePageBackOnlyInFront() throws {
         let script = "1@0n900;1@0b900;1@0n90"
         let app = launch(["-PlainMessagesTaps", script, "-PlainMessagesTapsLink", "http://" + server.address("/a")])
@@ -659,9 +626,8 @@ final class MessagesButtonTapsTests: XCTestCase {
         app.terminate()
     }
 
-    /// A link from another app while Messages is open on a chat: Messages closes wherever it
-    /// shows, over the page or beside it (owner, 2026-12-18: a link never exposes the messages),
-    /// and the page shows. Opened again, Messages is on the same chat (`LinkFromOutsideTests`).
+    /// Messages closes wherever it shows, over the page or beside it: a link never exposes the
+    /// messages. Opened again, it is on the same chat (`LinkFromOutsideTests`).
     func testALinkFromOutsideGivesThePageBack() throws {
         let app = launch([])
         let opener = app.buttons["bar.messages"].firstMatch
@@ -694,9 +660,8 @@ final class MessagesButtonTapsTests: XCTestCase {
         app.terminate()
     }
 
-    /// The system's Undo Close Tab while Messages is open (second round 21): the tab it brings
-    /// back is a page asked for, whichever way the undo came (a shake here, the way a phone
-    /// undoes; ⌘Z, the Edit menu or three fingers reach the same undo). Over the page, Messages
+    /// The tab the system's undo brings back is a page asked for, whichever way the undo came (a
+    /// shake here; ⌘Z, the Edit menu or three fingers reach the same undo). Over the page, Messages
     /// closes and the tab shows; beside the page it stays.
     func testUndoCloseTabGivesThePageBack() throws {
         let app = launch([])
@@ -717,19 +682,13 @@ final class MessagesButtonTapsTests: XCTestCase {
         // The simulator's Device > Shake: the system asks the window's undo.
         XCTAssertTrue(Self.shakeSimulator(), "the simulator took the shake")
         // The undo's alert has Cancel and Undo. On a simulator's first undo the system then shows
-        // its one-time tip ("Undo", "Double-tap with three fingers.", OK only) over the app, and
-        // the tab is not back while it shows (tier 1 and the matrix, 2026-12-11: the tip after
-        // Undo, on every fresh simulator). Past a tip, if the undo did not go through, one more
-        // shake: Undo again, or Redo (nothing left to undo), cancelled. A tip before the alert is
-        // passed the same way.
-        // The tip is not one of the app's alerts (the red run, 2026-12-11: `app.alerts` never saw
-        // it while it stayed up 25 s): its OK is looked for in the app and in SpringBoard, as an
-        // alert's button or any button, and both trees are attached once after the Undo.
-        // On an iPad the tip is UIKit's paged "Productivity Gestures" sheet, its button Continue
-        // (ipad-mini-motion row, 2026-12-11): a button the system's tips use, without an
-        // identifier, only while a tip's own words show outside the page, never while an alert is
-        // up (a page's alert OK has no identifier either: Codex r73, r74), and never when the page
-        // has such a button too. Tapped until no tip is left.
+        // its one-time tip ("Undo", "Double-tap with three fingers.", OK only), and the tab is not
+        // back while it shows. Past a tip, if the undo did not go through, one more shake: Undo
+        // again, or Redo (nothing left to undo), cancelled. The tip is not in `app.alerts`: its OK
+        // is looked for in the app and in SpringBoard, as an alert's button or any button. On an
+        // iPad it is UIKit's paged "Productivity Gestures" sheet with Continue: a button without an
+        // identifier, taken only while a tip's own words show outside the page, never while an
+        // alert is up or when the page has such a button too.
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let tipLabels = NSPredicate(format: "label IN %@ AND identifier == ''", ["OK", "Continue", "Done"])
         let tipWords = NSPredicate(format: "label == 'Productivity Gestures' OR label CONTAINS[c] 'three fingers'")
@@ -812,9 +771,9 @@ final class MessagesButtonTapsTests: XCTestCase {
         app.terminate()
     }
 
-    /// Posts the notification the Simulator's Device > Shake posts (`notify_post`, looked up at
-    /// run time: the test target imports no module that declares it). The runner and the app
-    /// share the simulator's notification center.
+    /// The notification the Simulator's Device > Shake posts (`notify_post`, looked up at run time:
+    /// the test target imports no module that declares it). The runner and the app share the
+    /// simulator's notification center.
     private static func shakeSimulator() -> Bool {
         typealias NotifyPost = @convention(c) (UnsafePointer<CChar>) -> UInt32
         guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "notify_post") else { return false }
@@ -827,9 +786,9 @@ final class MessagesButtonTapsTests: XCTestCase {
         return scheme
     }()
 
-    /// The frame strip of fast taps, the motion slowed to 15% so screenshots can follow it:
-    /// three taps (open, turned around, open again), four (ends closed), and Done mid-way.
-    /// On request only: `TEST_RUNNER_PLAIN_CAPTURE=1`.
+    /// The motion slowed to 15% so screenshots can follow it: three taps (open, turned around, open
+    /// again), four (ends closed), and Done mid-way. On request only:
+    /// `TEST_RUNNER_PLAIN_CAPTURE=1`.
     func testCaptureFastTapsStrip() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         // 900 ms at 15% is a tap every 135 ms of the motion's own time.
@@ -843,14 +802,13 @@ final class MessagesButtonTapsTests: XCTestCase {
                 attachScreenInUse(app, String(format: "taps-run%d-%02d", run, frame))
             }
         }
-        // The strip's runs pass the same checks, frame by frame (`pops`: no flash).
         check(finish(app, runs: script))
         app.terminate()
     }
 
-    /// The frame strip of a chat's link over the full-screen Messages: Messages goes down as the
-    /// page comes in, one move (beside the page, the pane stays and the page loads beside it).
-    /// The motion slowed to 15%; Messages is at rest before the link. On request only.
+    /// Over the full-screen Messages: it goes down as the page comes in, one move (beside the page,
+    /// the pane stays and the page loads beside it). The motion slowed to 15%; Messages is at rest
+    /// before the link. On request only.
     func testCaptureChatLinkStrip() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let script = "1@0l5000"
@@ -868,9 +826,8 @@ final class MessagesButtonTapsTests: XCTestCase {
 
     // MARK: Helpers
 
-    /// The screen the app is on, picked once: the Duo has two, and `XCUIScreen.main` is the
-    /// folded-away outer one while the inner shows the app (its shots came out black). The one
-    /// whose shape matches the app's window.
+    /// Picked once, by the shape of the app's window: the Duo has two, and `XCUIScreen.main` is the
+    /// folded-away outer one while the inner shows the app.
     private var screenInUse: XCUIScreen?
 
     private func attachScreenInUse(_ app: XCUIApplication, _ name: String) {
@@ -888,8 +845,8 @@ final class MessagesButtonTapsTests: XCTestCase {
         add(attachment)
     }
 
-    /// Runs `runs` in one launch, interrupting each run as it starts, and redoes any run whose
-    /// interruption missed (`cut=0`) in its own launch, up to `maxAttempts` attempts per run.
+    /// One launch for all, interrupting each run as it starts; a run whose interruption missed
+    /// (`cut=0`) is redone in its own launch, up to `maxAttempts` attempts per run.
     private func runInterrupted(
         _ runs: [String],
         maxAttempts: Int = 3,
@@ -940,7 +897,6 @@ final class MessagesButtonTapsTests: XCTestCase {
         }
     }
 
-    /// Waits for the script's end and returns its report.
     private func finish(_ app: XCUIApplication, runs script: String) -> String {
         let report = app.descendants(matching: .any)["debug.messagesTaps"].firstMatch
         XCTAssertTrue(report.waitFor(timeout: 30), "the script's report")

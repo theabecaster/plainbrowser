@@ -1,15 +1,12 @@
 #if DEBUG
 import XCTest
 
-/// Package tracking codes in a chat (docs/research/tracking-codes.md §7.2, §7.3; packages-polish),
-/// on the made-up data (`-PlainMessagesDesign packages`): Leo's UPS code is a chip inside his
-/// words; its glyph saves the package with a name and fills; the long-press menu offers Track
-/// Package, Save Package… or Show Package, and Copy Tracking Number; the user's own message with three codes
-/// shows three chips; a number with no cue word stays plain text; Leo's message that is only a
-/// Royal Mail code is the strip alone, with no text bubble, and tracks, saves and has its menu.
-///
-/// With `PLAIN_CAPTURE=1`: `testCapturePackageStrip` walks the save slowly with shots between,
-/// for the matrix's sheets and a screen recording made alongside (frame strips).
+/// On the made-up data (`-PlainMessagesDesign packages`): Leo's UPS code is a chip inside his
+/// words, whose glyph saves the package; the user's own message with three codes shows three chips;
+/// a number with no cue word stays plain text; Leo's message that is only a Royal Mail code is the
+/// strip alone, with no text bubble.
+/// With `PLAIN_CAPTURE=1`: `testCapturePackageStrip` walks the save slowly with shots between, for
+/// the matrix's sheets and a screen recording made alongside (frame strips).
 @MainActor
 final class PackageStripTests: XCTestCase {
     override func setUp() async throws {
@@ -50,9 +47,8 @@ final class PackageStripTests: XCTestCase {
         holdMessage(saying: "The speakers shipped", in: app)
         XCTAssertTrue(app.descendants(matching: .any)["chat.menu.showPackage"].firstMatch.waitFor(timeout: 3))
         XCTAssertFalse(app.descendants(matching: .any)["chat.menu.savePackage"].firstMatch.exists)
-        // The menu has the screen: the card's field let go of the keys (it was never typing).
-        // Every row, the Duo's too (fix-duo-menu-keyboard, 2026-12-19: the keyboard the Duo
-        // showed there is the simulator's, drawn with no field in focus).
+        // The menu has the screen: the card's field let go of the keys. A keyboard drawn with no
+        // field in focus is the simulator's own.
         app.assertNoFieldHoldsTheKeyboard()
     }
 
@@ -75,7 +71,6 @@ final class PackageStripTests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["chat.package.more"].firstMatch.exists)
         // "Call me on 986578788855": a FedEx-shaped number, no cue word: no chip.
         XCTAssertFalse(saveGlyph(carrier: "FedEx", in: app).exists)
-        // The chips sit inside the user's own bubble, where the codes are written.
         let own = app.descendants(matching: .any).matching(
             NSPredicate(format: "identifier == 'chat.bubble.own' AND label CONTAINS %@", "Mine are coming too")
         ).firstMatch
@@ -121,7 +116,6 @@ final class PackageStripTests: XCTestCase {
         ).firstMatch
         XCTAssertTrue(saved.waitFor(timeout: 5), "the glyph fills, by name")
 
-        // Its menu: Track Package, Show Package (saved), Copy Tracking Number.
         holdMessage(saying: "RR123456785GB", in: app)
         for item in ["chat.menu.trackPackage", "chat.menu.showPackage", "chat.menu.copyCode"] {
             XCTAssertTrue(app.descendants(matching: .any)[item].firstMatch.waitFor(timeout: 3), item)
@@ -152,7 +146,6 @@ final class PackageStripTests: XCTestCase {
         let save = saveGlyph(carrier: "UPS", in: app)
         XCTAssertTrue(save.waitFor(timeout: 15))
         pause(2)
-        // Scrolled to its end: the message that is only a code, under the ones with chips.
         shot("packages-1-strips")
         print("package-capture: tap save")
         save.tap()
@@ -191,7 +184,7 @@ final class PackageStripTests: XCTestCase {
         ).firstMatch
     }
 
-    /// A strip's words (Track): the chip in a text, or the strip that is the whole message.
+    /// The chip in a text, or the strip that is the whole message.
     private func trackElement(carrier: String, in app: XCUIApplication) -> XCUIElement {
         app.descendants(matching: .any).matching(
             NSPredicate(format: "identifier == 'chat.package.strip' AND label BEGINSWITH %@", L("Track Package") + ", \(carrier),")

@@ -1,8 +1,8 @@
 import XCTest
 
-/// Add Friends (docs/research/add-friends-redesign.md), every state, on the Passport's scripted
-/// scenes (`-PlainPassport <scene>`) and Messages' made-up data (`-PlainMessagesDesign`). Debug
-/// builds only; it skips itself unless `PLAIN_CAPTURE=1` reaches the runner. Run it through
+/// On the Passport's scripted scenes (`-PlainPassport <scene>`) and Messages' made-up data
+/// (`-PlainMessagesDesign`). Debug builds only; it skips itself unless `PLAIN_CAPTURE=1` reaches
+/// the runner. Run it through
 /// `scripts/matrix.sh --rows 17,se,duo-inner,17-dark,se-dark,duo-inner-dark -only-testing:PlainUITests/AddFriendsCaptureTests`.
 /// `testCapture4LargestText` runs on the 17 row only.
 @MainActor
@@ -13,7 +13,6 @@ final class AddFriendsCaptureTests: XCTestCase {
         executionTimeAllowance = 1500
     }
 
-    /// The screen in each of its states.
     func testCapture1AddFriends() throws {
         let scenes: [(String, String, TimeInterval)] = [
             ("add-empty", "af-01-first-run", 3),
@@ -68,7 +67,7 @@ final class AddFriendsCaptureTests: XCTestCase {
         }
     }
 
-    /// The person card, My Code, the scanner, the Passport's row and the signed-out start.
+    /// With the Passport's row and the signed-out start.
     func testCapture2CardsAndPassport() throws {
         let scenes: [(String, String, TimeInterval)] = [
             ("found:ben", "pc-01-scan", 3.5),
@@ -96,7 +95,7 @@ final class AddFriendsCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// The username field with the keyboard up: typing, then the result over the keyboard.
+    /// Typing, then the result over the keyboard.
     func testCapture3Keyboard() throws {
         let app = launch("add-empty")
         let field = app.textFields["addFriends.field"].firstMatch
@@ -113,7 +112,7 @@ final class AddFriendsCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// The largest text size (AX5): rows stack their buttons under the names. The 17 row only.
+    /// AX5: rows stack their buttons under the names. The 17 row only.
     func testCapture4LargestText() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"]?.hasSuffix("-17") ?? false, "the 17 row only")
         for (scene, name) in [("add-live", "ax-01-live"), ("find:ben", "ax-02-found"), ("found:ben", "ax-03-card"), ("nearby-ask", "ax-04-nearby-ask")] {
@@ -129,8 +128,6 @@ final class AddFriendsCaptureTests: XCTestCase {
         }
     }
 
-    /// Messages: the header's Add Friends, the requests row, the empty list, New Message with
-    /// its Add Friends row and "Add @zoe", and a group's Add People with someone asked.
     func testCapture5Messages() throws {
         var app = launchMessages("empty")
         _ = app.descendants(matching: .any)["messages.empty"].firstMatch.waitFor(timeout: 30)
@@ -164,7 +161,7 @@ final class AddFriendsCaptureTests: XCTestCase {
             pause(1.5)
             onScreen(app.descendants(matching: .any).matching(identifier: "chat.title")).tap()
             pause(1.2)
-            // A group's members are their own screen, from Info's Members row (chat-gallery lane).
+            // A group's members are their own screen, from Info's Members row.
             let members = app.descendants(matching: .any)["chat.info.members"].firstMatch
             if members.waitFor(timeout: 5) { members.tap() }
             let add = app.buttons["chat.info.add"].firstMatch
@@ -177,9 +174,8 @@ final class AddFriendsCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// Frame sequences of the key transitions, animations slowed 5x (`UIAnimationDragCoefficient`):
-    /// Add turning into Requested, Accept into Friends, people nearby arriving, and "scanned your
-    /// code" rising on My Code. The 17 row only.
+    /// Frame sequences of the key transitions, animations slowed 5x (`UIAnimationDragCoefficient`).
+    /// The 17 row only.
     func testCapture6Motion() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"]?.hasSuffix("-17") ?? false, "the 17 row only")
         var app = launch("find:ben", slow: true)
@@ -237,7 +233,7 @@ final class AddFriendsCaptureTests: XCTestCase {
         return query.allElementsBoundByIndex.first { $0.isHittable } ?? query.firstMatch
     }
 
-    /// People Nearby is below the in-person part on short screens: the sheet's list comes up.
+    /// It is below the in-person part on short screens.
     private func scrollTo(_ element: XCUIElement, or other: String, in app: XCUIApplication) {
         let second = app.descendants(matching: .any)[other]
         let sheet = app.descendants(matching: .any)["addFriends"].firstMatch
@@ -260,7 +256,7 @@ final class AddFriendsCaptureTests: XCTestCase {
         }
     }
 
-    /// Quick screenshots in a row: a transition as frames.
+    /// A transition as frames.
     private func burst(_ name: String, count: Int = 10, every: TimeInterval = 0.15) {
         for index in 0..<count {
             shot(String(format: "%@-%02d", name, index))

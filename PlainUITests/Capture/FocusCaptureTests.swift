@@ -1,10 +1,9 @@
 import XCTest
 
-/// Screenshots of the focused address bar (docs/research/address-focus.md), for design review:
-/// the start screen, a loaded page, typing, and the page sheet. Not a test of behavior: it skips
-/// itself unless `PLAIN_CAPTURE=1` reaches the runner (`TEST_RUNNER_PLAIN_CAPTURE=1`).
-/// `PLAIN_CAPTURE_FAVORITES=1` seeds favorites and `PLAIN_CAPTURE_HISTORY=1` a few visited pages;
-/// `PLAIN_CAPTURE_TAG` names the shots (for example `17-dark`).
+/// For design review. Not a test of behavior: it skips itself unless `PLAIN_CAPTURE=1` reaches the
+/// runner (`TEST_RUNNER_PLAIN_CAPTURE=1`). `PLAIN_CAPTURE_FAVORITES=1` seeds favorites and
+/// `PLAIN_CAPTURE_HISTORY=1` a few visited pages; `PLAIN_CAPTURE_TAG` names the shots (for example
+/// `17-dark`).
 @MainActor
 final class FocusCaptureTests: XCTestCase {
     private var tag = ""
@@ -42,7 +41,7 @@ final class FocusCaptureTests: XCTestCase {
         shot("4-page-focus")
         if environment["PLAIN_CAPTURE_DEBUG"] == "1" { print("HIERARCHY\n" + app.debugDescription) }
 
-        // Editing the page's address: the caret put at its end, part of it changed (same tab).
+        // Part of it changed: the same tab.
         let address = field.value as? String ?? ""
         let copy = app.buttons["field.copy"]
         let end = copy.exists ? copy.frame.minX - field.frame.minX - 10 : field.frame.width - 58
@@ -57,14 +56,12 @@ final class FocusCaptureTests: XCTestCase {
         pause(1.5)
         shot("5-page-typing")
 
-        // The inline completion: the start of the visited page's host, the rest drawn selected
-        // after it. One Backspace takes the completion, three more the letters.
+        // One Backspace takes the completion, three more the letters.
         field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 3) + "loc")
         pause(1.2)
         shot("5b-inline-completion")
         field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 4))
 
-        // The empty field's options: Browse for Me armed, then dictation (scripted).
         field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 3))
         let browse = app.buttons["field.browse"]
         if browse.waitFor(timeout: 1) {
@@ -74,8 +71,8 @@ final class FocusCaptureTests: XCTestCase {
             browse.tap()
         }
 
-        // Close the search (the sheet's handle, or Cancel under a top bar), then open the page
-        // sheet (More, or a long press on the pill where More sits in the system bar).
+        // Closed by the sheet's handle, or Cancel under a top bar. The page sheet opens from More,
+        // or a long press on the pill where More sits in the system bar.
         let close = app.buttons["search.close"]
         let cancel = app.buttons["search.cancel"]
         if close.exists, close.isHittable { close.tap() } else if cancel.exists { cancel.tap() } else {
@@ -98,10 +95,10 @@ final class FocusCaptureTests: XCTestCase {
         }
     }
 
-    /// Open Copied Link in each of its states: another app's link (the system Paste button at the
-    /// row's end, `-PlainFixtureForeignLink`) alone, above recents and favorites, over a page, and
-    /// the rows after typing; then a long link Plain copied itself (its address, no Paste).
-    /// The Paste button must sit whole inside its row on every screen and text size.
+    /// Another app's link (the system Paste button at the row's end, `-PlainFixtureForeignLink`)
+    /// alone, above recents and favorites, over a page, and the rows after typing; then a long link
+    /// Plain copied itself. The Paste button must sit whole inside its row on every screen and text
+    /// size.
     func testCaptureCopiedLink() throws {
         let environment = ProcessInfo.processInfo.environment
         try XCTSkipUnless(environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
@@ -147,7 +144,7 @@ final class FocusCaptureTests: XCTestCase {
             print("COPIEDROW \(name): row \(row.frame) paste \(frame) paper \(paper) left \(leftCap) right \(rightCap)")
         }
 
-        // Another app's link, nothing else kept: the row alone.
+        // Nothing else kept: the row alone.
         var app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainFixtureForeignLink"]
         app.launch()
@@ -158,7 +155,6 @@ final class FocusCaptureTests: XCTestCase {
         shot("cl-1-alone")
         app.terminate()
 
-        // Above recent pages and favorites, then over a page, then typing.
         app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainFixtureForeignLink", "-PlainSeedFavorites", "-PlainSeedHistory", "-PlainTestSummaries"]
         app.launch()
@@ -239,7 +235,6 @@ final class FocusCaptureTests: XCTestCase {
             if rotates, step == 5 { XCUIDevice.shared.orientation = .portrait }
             pause(3)
         }
-        // After it all: the sheet still closes to the resting pill.
         let close = app.buttons["search.close"]
         let cancel = app.buttons["search.cancel"]
         if close.exists, close.isHittable { close.tap() } else if cancel.exists, cancel.isHittable { cancel.tap() }
@@ -247,9 +242,9 @@ final class FocusCaptureTests: XCTestCase {
         shot("hold-closed")
     }
 
-    /// The same states with no touch at all: Command-L opens, Command-period closes. For the simulator's
-    /// resizable window (the stand-in for the Duo's inner screen where Device Hub can't be
-    /// driven), where XCUITest's taps miss: the window reports its frames at a third of their size.
+    /// Command-L opens, Command-period closes. For the simulator's resizable window (the stand-in
+    /// for the Duo's inner screen where Device Hub can't be driven), where XCUITest's taps miss:
+    /// the window reports its frames at a third of their size.
     func testCaptureByKeyboard() throws {
         let environment = ProcessInfo.processInfo.environment
         try XCTSkipUnless(environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
@@ -299,9 +294,9 @@ final class FocusCaptureTests: XCTestCase {
         shot("hold-closed")
     }
 
-    /// The sheet under a top bar, by touch: Cancel and a tap on the dimmed page each close it, and
-    /// a swipe down leaves it open (it has no handle; docs/decisions.md, "a top bar's sheet has no
-    /// swipe"). Runs in the simulator's resizable window too (`PLAIN_TAP_SCALE`).
+    /// Cancel and a tap on the dimmed page each close it, and a swipe down leaves it open (it has
+    /// no handle; docs/decisions.md, "a top bar's sheet has no swipe"). Runs in the simulator's
+    /// resizable window too (`PLAIN_TAP_SCALE`).
     func testCaptureDropdownTouch() throws {
         let environment = ProcessInfo.processInfo.environment
         try XCTSkipUnless(environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
@@ -340,7 +335,6 @@ final class FocusCaptureTests: XCTestCase {
         tap(app.buttons["search.cancel"], app)
         closed("2-after-cancel")
         open("page")
-        // The dimmed page beside the card, at the window's leading edge.
         app.windowPoint(.zero).withOffset(CGVector(dx: 40, dy: 320)).tap()
         closed("3-after-page-tap")
         open("swipe")
@@ -357,7 +351,6 @@ final class FocusCaptureTests: XCTestCase {
         closed("5-after-swipe-cancel")
     }
 
-    /// The sheet over split panes and beside the open side pane (the Duo's inner screen).
     func testCaptureSplitAndSidePane() throws {
         let environment = ProcessInfo.processInfo.environment
         try XCTSkipUnless(environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
@@ -415,12 +408,12 @@ final class FocusCaptureTests: XCTestCase {
         }
     }
 
-    /// The screen that shows the app, and how many quarter turns clockwise its screenshots need,
-    /// after their own orientation tag, to put the pixels where the elements' frames are. The tag
-    /// alone is not enough: the Duo's inner screen held in portrait by Device Hub (upside down for
-    /// its panel) gives a picture that is upside down and tagged `.up`. So a page with two bands of
-    /// known colors is looked for in each turn the window fits in. Nil when no turn, or
-    /// more than one, shows both bands in their frames. The device must not turn afterwards.
+    /// The turns are quarter turns clockwise that its screenshots need, after their own orientation
+    /// tag, to put the pixels where the elements' frames are. The tag alone is not enough: the
+    /// Duo's inner screen held in portrait by Device Hub gives a picture that is upside down and
+    /// tagged `.up`. So a page with two bands of known colors is looked for in each turn the window
+    /// fits in. Nil when no turn, or more than one, shows both bands in their frames. The device
+    /// must not turn afterwards.
     private func findAppScreen(_ server: TestServer) -> (screen: Int, turns: Int)? {
         let app = XCUIApplication.introSeen()
         app.launch()
@@ -444,7 +437,7 @@ final class FocusCaptureTests: XCTestCase {
         return found.count == 1 ? found[0] : nil
     }
 
-    /// Whether the app's window (the whole screen, or an iPad's smaller window) fits in `image`.
+    /// The whole screen, or an iPad's smaller window.
     private func holdsWindow(of app: XCUIApplication, _ image: UIImage) -> Bool {
         CGRect(origin: .zero, size: image.size).insetBy(dx: -3, dy: -3).contains(app.windowFrame)
     }
@@ -462,7 +455,7 @@ final class FocusCaptureTests: XCTestCase {
         }
     }
 
-    /// The color at a point (in screen points) of an upright picture, as red, green and blue from 0 to 1.
+    /// In screen points; red, green and blue from 0 to 1.
     private func color(_ upright: UIImage, _ point: CGPoint) -> [CGFloat] {
         guard let cg = upright.cgImage else { return [0, 0, 0] }
         let scale = CGFloat(cg.width) / upright.size.width
@@ -508,7 +501,7 @@ final class FocusCaptureTests: XCTestCase {
         if tapScale == 1 { element.press(forDuration: 1.0) } else { point(element, app).press(forDuration: 1.0) }
     }
 
-    /// Every screen that shows something (the Duo's inner screen when it is open), named by size.
+    /// The Duo's inner screen included when it is open.
     private func shot(_ name: String) {
         attachEveryScreen("\(tag)-\(name)")
     }

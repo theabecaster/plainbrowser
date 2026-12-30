@@ -1,8 +1,7 @@
 import XCTest
 
-/// Cold launches for `scripts/matrix.sh --record`: a normal start, the first start and a start with an
-/// update intro, then every app icon's opening. Prints each launch's time, to cut the film. Skips
-/// itself unless `PLAIN_CAPTURE=1` reaches the runner.
+/// For `scripts/matrix.sh --record`. Prints each launch's time, to cut the film. Skips itself
+/// unless `PLAIN_CAPTURE=1` reaches the runner.
 @MainActor
 final class LaunchReliefCaptureTests: XCTestCase {
     private var log: [String] = []
@@ -38,8 +37,8 @@ final class LaunchReliefCaptureTests: XCTestCase {
         print("[launch-relief]\n\(log.joined(separator: "\n"))\n[launch-relief end]")
     }
 
-    /// The logo's fold in its three drawings, slowed down: the renderer's, Core Animation's (a fresh
-    /// install's) on both kinds of start, and the mark the intro writes where no splash came before it.
+    /// Slowed down: the renderer's, Core Animation's (a fresh install's), and the mark the intro
+    /// writes where no splash came before it.
     func testCaptureFolds() throws {
         try start()
         let slow = ["-PlainSplashSlow", "6"], without = ["-PlainSplashPath", "iris"]
@@ -56,8 +55,8 @@ final class LaunchReliefCaptureTests: XCTestCase {
         print("[launch-relief]\n\(log.joined(separator: "\n"))\n[launch-relief end]")
     }
 
-    /// The first, second and third start after an install (its store and kept pictures gone), and the
-    /// first ones with another icon: what is made, what is read back, and when the first frame came.
+    /// The first, second and third start after an install (its store and kept pictures gone), and
+    /// the first ones with another icon.
     func testStartTimes() throws {
         executionTimeAllowance = 600
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")

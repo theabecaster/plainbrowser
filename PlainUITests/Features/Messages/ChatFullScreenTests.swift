@@ -1,20 +1,17 @@
 import XCTest
 
-/// A chat that fills the window, and every way in and out of it (owner, TestFlight 2026-12-18, the
-/// Duo's inner screen: "i am on chat full screen and press the tab switch button on the address bar
-/// then the bar is gone, this experience is confusing"). On a wide screen (the Duo's inner screen,
-/// an iPad) a chat fills the window as the side pane at Full Width, under the top bar; on a phone
-/// and the Duo's outer screen it is Messages' full-screen surface.
-///
-/// The `testAudit…` captures walk each control and gesture from that state, shots apart in time
-/// (on request only: `TEST_RUNNER_PLAIN_CAPTURE=1`, which `scripts/matrix.sh` sets):
+/// On a wide screen (the Duo's inner screen, an iPad) a chat fills the window as the side pane at
+/// Full Width, under the top bar; on a phone and the Duo's outer screen it is Messages' full-screen
+/// surface.
+/// The `testAudit…` captures walk each control and gesture from that state (on request only:
+/// `TEST_RUNNER_PLAIN_CAPTURE=1`, which `scripts/matrix.sh` sets):
 /// `scripts/matrix.sh --rows duo-inner,duo-outer,17 -only-testing:PlainUITests/ChatFullScreenTests`.
-/// What the three classes below share: the server, the way in and the shots. (A protocol, not a
-/// base class: `scripts/lib/check_select.py` finds UI test classes by `class X: XCTestCase`.)
+/// A protocol, not a base class: `scripts/lib/check_select.py` finds UI test classes by
+/// `class X: XCTestCase`.
 @MainActor
 protocol ChatFullScreenSteps: XCTestCase {
     var server: TestServer! { get set }
-    /// The device's orientation before a test turned it, put back after.
+    /// Put back after the test.
     var startOrientation: UIDeviceOrientation? { get set }
 }
 
@@ -33,7 +30,7 @@ extension ChatFullScreenSteps {
 
     // MARK: Pieces
 
-    /// The way in, then `act`, with shots of the state before and at 0.15 s, 0.6 s and 2 s after.
+    /// Shots of the state before, and 0.15 s, 0.6 s and 2 s after.
     func audit(_ name: String, settle: Bool = true, _ act: (XCUIApplication) -> Void) throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let app = try enterFullScreenChat(wideOnly: false)
@@ -51,8 +48,7 @@ extension ChatFullScreenSteps {
     }
 
     /// Two pages in one tab (A, then B: Back has somewhere to go), Messages opened from the bar on
-    /// its first chat, and the chat filling the window: Full Width beside the page where the pane
-    /// shows, the full-screen surface elsewhere.
+    /// its first chat, and the chat filling the window.
     func enterFullScreenChat(wideOnly: Bool, extra: [String] = []) throws -> XCUIApplication {
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainMessagesDesign", "standard", "-PlainNoLaunchSearch"] + extra
@@ -97,8 +93,7 @@ extension ChatFullScreenSteps {
         tap(app, element)
     }
 
-    /// A tap at the element's frame in the window (the Duo's inner screen reports the app's frame
-    /// in the screen's portrait axes).
+    /// In the window: the Duo's inner screen reports the app's frame in the screen's portrait axes.
     func tap(_ app: XCUIApplication, _ element: XCUIElement) {
         let window = app.windows.firstMatch
         let frame = element.frame
@@ -107,7 +102,7 @@ extension ChatFullScreenSteps {
             .withOffset(CGVector(dx: frame.midX - window.frame.minX, dy: frame.midY - window.frame.minY)).tap()
     }
 
-    /// Every screen (the Duo lists both; the sheets step keeps the one that shows something).
+    /// The Duo lists both; the sheets step keeps the one that shows something.
     func shot(_ app: XCUIApplication, _ name: String) {
         for screen in XCUIScreen.screens {
             let image = screen.screenshot()
@@ -121,7 +116,7 @@ extension ChatFullScreenSteps {
     }
 }
 
-/// The switcher from a chat at Full Width (wide screens; elsewhere it skips).
+/// Wide screens; elsewhere it skips.
 @MainActor
 final class ChatFullScreenTests: XCTestCase, ChatFullScreenSteps {
     var server: TestServer!
@@ -131,10 +126,8 @@ final class ChatFullScreenTests: XCTestCase, ChatFullScreenSteps {
 
     // MARK: The switcher from a full-width chat
 
-    /// Tabs on the top bar over a Full Width chat: the switcher opens over the chat (it takes a
-    /// touch: Done answers), and Done comes back to the chat as it was, the bar with it. Before
-    /// the fix the switcher opened under the pane: the bar faded out, the chat stayed, and a tap
-    /// where Done was landed in the chat.
+    /// The switcher takes a touch, not only shows over the chat, and Done comes back to the chat as
+    /// it was, the bar with it.
     func testTabsOverAFullWidthChatShowsTheSwitcherAndDoneComesBack() throws {
         let app = try enterFullScreenChat(wideOnly: true)
         let window = app.windows.firstMatch.frame
@@ -143,7 +136,8 @@ final class ChatFullScreenTests: XCTestCase, ChatFullScreenSteps {
         let done = app.buttons["galleryDone"].firstMatch
         XCTAssertTrue(done.waitFor(timeout: 3), "the switcher's Done")
         pause(1)
-        // A real touch where Done is drawn: under the pane it went to the chat.
+        // A real touch where Done is drawn: with the switcher under the pane it would go to the
+        // chat.
         tap(app, done)
         XCTAssertTrue(done.waitForAbsence(timeout: 3), "Done took the touch: the switcher was on top")
         XCTAssertTrue(app.buttons["addressPill"].firstMatch.waitForHittable(3), "the bar is back")
@@ -152,8 +146,8 @@ final class ChatFullScreenTests: XCTestCase, ChatFullScreenSteps {
         app.terminate()
     }
 
-    /// A card picked from that switcher is a page asked for: its page shows, and the chat steps
-    /// back beside it (state rules, "The page with the pane over the whole width").
+    /// The chat steps back beside the page (docs/state-rules.md, "The page with the pane over the
+    /// whole width").
     func testACardPickedOverAFullWidthChatShowsItsPage() throws {
         let app = try enterFullScreenChat(wideOnly: true)
         let window = app.windows.firstMatch.frame
@@ -170,8 +164,7 @@ final class ChatFullScreenTests: XCTestCase, ChatFullScreenSteps {
         app.terminate()
     }
 
-    /// Back on the top bar over a Full Width chat moves the page, so the page comes into view
-    /// with it: the chat steps back beside it (before, Back went back out of sight).
+    /// Back must not move a page out of sight: the chat steps back beside it.
     func testBackOverAFullWidthChatShowsThePageItMoves() throws {
         let app = try enterFullScreenChat(wideOnly: true)
         let window = app.windows.firstMatch.frame
@@ -183,8 +176,7 @@ final class ChatFullScreenTests: XCTestCase, ChatFullScreenSteps {
         app.terminate()
     }
 
-    /// The pill over a Full Width chat: the field is the page's, so the page comes forward with
-    /// it (the chat steps back beside it) and the field opens as usual.
+    /// The field is the page's: the chat steps back beside it and the field opens as usual.
     func testThePillOverAFullWidthChatBringsThePageForward() throws {
         let app = try enterFullScreenChat(wideOnly: true)
         let window = app.windows.firstMatch.frame
@@ -195,8 +187,8 @@ final class ChatFullScreenTests: XCTestCase, ChatFullScreenSteps {
         app.terminate()
     }
 
-    /// More over a Full Width chat: a page item (Reload) brings the page forward, then acts; an
-    /// item that needs no page (Settings) acts in place, the chat still filling the window.
+    /// A page item (Reload) brings the page forward, then acts; an item that needs no page
+    /// (Settings) acts in place, the chat still filling the window.
     func testMoreOverAFullWidthChatBringsThePageForwardOnlyForPageItems() throws {
         let app = try enterFullScreenChat(wideOnly: true)
         let window = app.windows.firstMatch.frame
@@ -222,10 +214,9 @@ final class ChatFullScreenTests: XCTestCase, ChatFullScreenSteps {
 
     // MARK: Full Width and back
 
-    /// The chat beside the page, at Full Width and beside it again: every line on screen is drawn
-    /// as it was before. Short lines of the user's own keep their height at both widths and only
-    /// move sideways: left at the wide column's edge, they were out of the pane, with empty room
-    /// where they belong (owner, TestFlight 2026-12-28, the Duo's inner screen).
+    /// Every line on screen is drawn as it was before. Short lines of the user's own keep their
+    /// height at both widths and only move sideways, so they are the ones that can be left at the
+    /// wide column's edge.
     func testEveryRowIsInItsPlaceAfterFullWidthAndBack() throws {
         let app = try enterFullScreenChat(wideOnly: true)
         let window = app.windows.firstMatch.frame
@@ -257,7 +248,7 @@ final class ChatFullScreenTests: XCTestCase, ChatFullScreenSteps {
             XCTAssertGreaterThan((picture.max() ?? 0) - (picture.min() ?? 0), 0.4, "\(line) is seen before the change")
         }
         let divider = app.descendants(matching: .any)["sidePane.divider"].firstMatch
-        /// The divider's handle, dragged to `x` in the window.
+        /// `x` in the window.
         func drag(to x: CGFloat) {
             let from = window.origin, handle = divider.frame
             let start = app.windows.firstMatch.coordinate(withNormalizedOffset: .zero)
@@ -291,7 +282,7 @@ final class ChatFullScreenTests: XCTestCase, ChatFullScreenSteps {
         app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'chat.bubble.own' AND label CONTAINS %@", line)).firstMatch
     }
 
-    /// The light of each line's row on screen, a value a point, for the rows whole in view.
+    /// A value a point, for the rows whole in view.
     private func drawn(_ lines: [String], in app: XCUIApplication) -> [String: [Double]] {
         let list = app.descendants(matching: .any)["chat.messages"].firstMatch.frame
         let window = app.windows.firstMatch.frame.size
@@ -341,9 +332,8 @@ final class ChatFullScreenTests: XCTestCase, ChatFullScreenSteps {
     }
 }
 
-/// The Duo's outer screen: Messages fills the window beside the vertical bar, whose page buttons
-/// rest, dim in their places; Messages, selected, is the way back (owner, 2026-12-22). Elsewhere
-/// (no vertical bar) they skip.
+/// Messages fills the window beside the vertical bar, whose page buttons rest, dim in their places;
+/// Messages, selected, is the way back. Elsewhere (no vertical bar) they skip.
 @MainActor
 final class ChatFullScreenOuterTests: XCTestCase, ChatFullScreenSteps {
     var server: TestServer!
@@ -351,7 +341,7 @@ final class ChatFullScreenOuterTests: XCTestCase, ChatFullScreenSteps {
     override func setUp() async throws { try startServer() }
     override func tearDown() async throws { stopServer() }
 
-    /// The page's buttons in the vertical bar that work on Page B (Forward has nowhere to go).
+    /// Forward has nowhere to go on Page B.
     private static let pageButtons = ["back", "tabs", "newTab", "more"]
 
     private func enterOuter(extra: [String] = []) throws -> XCUIApplication {
@@ -366,7 +356,6 @@ final class ChatFullScreenOuterTests: XCTestCase, ChatFullScreenSteps {
         app.descendants(matching: .any)["chat.conversation"].firstMatch
     }
 
-    /// Every page button is in the bar and off, Messages on and selected.
     private func assertRests(_ app: XCUIApplication, _ when: String) {
         for id in Self.pageButtons + ["forward"] {
             let button = app.buttons[id].firstMatch
@@ -376,7 +365,6 @@ final class ChatFullScreenOuterTests: XCTestCase, ChatFullScreenSteps {
         XCTAssertTrue(messages.isEnabled && messages.isSelected, "Messages is on and selected \(when)")
     }
 
-    /// Every page button works again (Forward as the page has it), Messages no longer selected.
     private func assertWorks(_ app: XCUIApplication, _ when: String) {
         for id in Self.pageButtons {
             let button = app.buttons[id].firstMatch
@@ -384,8 +372,7 @@ final class ChatFullScreenOuterTests: XCTestCase, ChatFullScreenSteps {
         }
     }
 
-    /// Beside a chat the page's buttons take no tap and no hold, and nothing moves; Messages goes
-    /// back to the page, and they work.
+    /// They take no tap and no hold, and nothing moves.
     func testThePagesButtonsRestBesideMessagesAndComeBack() throws {
         let app = try enterOuter()
         assertRests(app, "beside a chat")
@@ -418,7 +405,7 @@ final class ChatFullScreenOuterTests: XCTestCase, ChatFullScreenSteps {
         app.terminate()
     }
 
-    /// A link from another app closes Messages: the page's buttons work with it.
+    /// The link closes Messages.
     func testALinkFromOutsideBringsThePagesButtonsBack() throws {
         let app = try enterOuter()
         assertRests(app, "beside a chat")
@@ -439,9 +426,9 @@ final class ChatFullScreenOuterTests: XCTestCase, ChatFullScreenSteps {
         app.terminate()
     }
 
-    /// Unfolded with the chat open, the top bar's buttons work beside it; folded again they rest;
-    /// turned and back too; and Messages brings them back. The job folds and turns the Duo through
-    /// Device Hub, as for `DuoReturnLayoutTests` (`TEST_RUNNER_PLAIN_DUO_STEPS=1`); elsewhere it skips.
+    /// Unfolded, the top bar's buttons work beside the chat; folded again they rest; turned and
+    /// back too. The job folds and turns the Duo through Device Hub, as for `DuoReturnLayoutTests`
+    /// (`TEST_RUNNER_PLAIN_DUO_STEPS=1`); elsewhere it skips.
     func testUnfoldingAndFoldingWithAChatOpen() throws {
         try XCTSkipUnless(isDuoDevice && ProcessInfo.processInfo.environment["PLAIN_DUO_STEPS"] == "1", "the Duo, folded by the job through Device Hub")
         let app = try enterOuter()
@@ -463,8 +450,8 @@ final class ChatFullScreenOuterTests: XCTestCase, ChatFullScreenSteps {
         app.terminate()
     }
 
-    /// Asks the job for `steps`, then waits for `done` (a busy Device Hub takes its time), or for
-    /// the time the steps take where nothing on screen tells.
+    /// Waits for `done` (a busy Device Hub takes its time), or for the time the steps take where
+    /// nothing on screen tells.
     private func step(_ app: XCUIApplication, _ n: Int, _ steps: String, until done: (() -> Bool)? = nil) {
         print("DUOSTEP \(n) \(steps)")
         if let done {
@@ -476,7 +463,6 @@ final class ChatFullScreenOuterTests: XCTestCase, ChatFullScreenSteps {
         shot(app, "fold-\(n)")
     }
 
-    /// With the keyboard up the vertical bar is short: Messages, the way back, stays.
     func testMessagesStaysInTheShortBarWhileTyping() throws {
         let app = try enterOuter()
         let field = app.descendants(matching: .any)["chat.composer.field"].firstMatch
@@ -490,7 +476,7 @@ final class ChatFullScreenOuterTests: XCTestCase, ChatFullScreenSteps {
     }
 }
 
-/// The audit's captures (on request only): each control and gesture from a chat filling the window.
+/// On request only: each control and gesture from a chat filling the window.
 @MainActor
 final class ChatFullScreenCaptureTests: XCTestCase, ChatFullScreenSteps {
     var server: TestServer!
@@ -500,9 +486,8 @@ final class ChatFullScreenCaptureTests: XCTestCase, ChatFullScreenSteps {
 
     // MARK: Audit captures (on request only)
 
-    /// The bar beside Messages, step by step: the page, the list, a chat, its keyboard, the page
-    /// again; then the places that are sheets (they cover the bar): Messages' Passport, Settings,
-    /// History, Reading List and Favorites.
+    /// The page, the list, a chat, its keyboard, the page again; then the places that are sheets
+    /// and cover the bar.
     func testBarBesideMessages() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let app = try enterFullScreenChat(wideOnly: false)
@@ -644,8 +629,7 @@ final class ChatFullScreenCaptureTests: XCTestCase, ChatFullScreenSteps {
 
     func testAudit18Forward() throws { try audit("forward") { app in self.tapIfThere(app, app.buttons["forward"]) } }
 
-    /// The new flow as a strip, the motion at 15 % so the shots follow it: Tabs over the chat,
-    /// the switcher fading in over it, Done, and the chat with its bar back.
+    /// The motion at 15 %, so the shots follow it.
     func testAudit19StripTabsAndDone() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let app = try enterFullScreenChat(wideOnly: false, extra: ["-PlainAnimationSpeed", "0.15"])
@@ -662,7 +646,6 @@ final class ChatFullScreenCaptureTests: XCTestCase, ChatFullScreenSteps {
 
 @MainActor
 private extension XCUIElement {
-    /// True as soon as the element is there and takes a touch, false after `timeout`.
     func waitForHittable(_ timeout: TimeInterval) -> Bool {
         waitUntil(timeout: timeout) { exists && isHittable }
     }

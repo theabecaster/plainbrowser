@@ -2,11 +2,11 @@
 import PerfSignposts
 import XCTest
 
-/// Countdowns stay smooth (docs/research/chat-timer-plan.md §5.2; ui-motion §5): a group with
-/// three countdowns on screen (two counting, one at "Now"), scrolled, while the visible times tick
-/// once a second; and the hold on Send opening its presets. It measures the hitch ratio (device
-/// only: the simulator reports none), the tick's main-thread cost (`messages.countdown.tick`) and
-/// the scroll. Not in the perf gate's plan (no budget yet): run it by name.
+/// A group with three countdowns on screen (two counting, one at "Now"), scrolled, while the
+/// visible times tick once a second; and the hold on Send opening its presets. It measures the
+/// hitch ratio (device only: the simulator reports none), the tick's main-thread cost
+/// (`messages.countdown.tick`) and the scroll. Not in the perf gate's plan (no budget yet): run it
+/// by name.
 @MainActor
 final class CountdownPerfTests: XCTestCase {
     private func openGameNight() -> XCUIApplication {

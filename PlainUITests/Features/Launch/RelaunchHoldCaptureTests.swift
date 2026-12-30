@@ -1,8 +1,8 @@
 import XCTest
 
-/// The remembered page held over a slow relaunch (fix-relaunch-white), for the matrix's sheets:
-/// the picture at first, eased back past 3 s while the page is still coming (5 s late), then the
-/// live page. Every screen is attached (the Duo's inner one is not `main` while it is open).
+/// For the matrix's sheets: the picture at first, eased back past 3 s while the page is still
+/// coming (5 s late), then the live page. Every screen is attached (the Duo's inner one is not
+/// `main` while it is open).
 @MainActor
 final class RelaunchHoldCaptureTests: XCTestCase {
     private var server: TestServer!

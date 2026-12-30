@@ -1,14 +1,12 @@
 import XCTest
 
-/// The launch splash (docs/state-rules.md, "Launch splash"): a cold launch shows the chosen icon's
-/// world and dives through the P into the app, which is whole and takes touches underneath.
-/// An isolated run plays it only with `-PlainSplash`. When it has ended, the app's window carries
-/// an element (`plainLaunchSplash`) whose value says how: "metal" (the GPU dive), "iris" (Core
-/// Animation), "handed" (a first run: the
-/// intro has the mark), "crossfade" (Reduce Motion), "skipped" (a touch, a link) or "left", then who
-/// whether the mark rose out of its imprint ("imprint", "imprint missed") and who
-/// drew the fold that every splash plays after it ("fold gpu", "fold ca") or "fold missed" (its
-/// pictures were not drawn by the first frame, which never waits for them on a normal launch).
+/// docs/state-rules.md, "Launch splash". An isolated run plays it only with `-PlainSplash`. When it
+/// has ended, the app's window carries an element (`plainLaunchSplash`) whose value says how:
+/// "metal" (the GPU dive), "iris" (Core Animation), "handed" (a first run: the intro has the mark),
+/// "crossfade" (Reduce Motion), "skipped" (a touch, a link) or "left"; then whether the mark rose
+/// out of its imprint ("imprint", "imprint missed") and who drew the fold ("fold gpu", "fold ca")
+/// or "fold missed" (its pictures were not drawn by the first frame, which never waits for them on
+/// a normal launch).
 @MainActor
 final class LaunchSplashTests: XCTestCase {
     private var server: TestServer!
@@ -24,7 +22,6 @@ final class LaunchSplashTests: XCTestCase {
         return app
     }
 
-    /// How the splash ended, once it has.
     private func ending(_ app: XCUIApplication, within timeout: TimeInterval = 8, file: StaticString = #filePath, line: UInt = #line) -> String {
         let report = app.descendants(matching: .any).matching(identifier: "plainLaunchSplash").firstMatch
         XCTAssertTrue(report.waitFor(timeout: timeout), "the splash did not end", file: file, line: line)
@@ -43,7 +40,7 @@ final class LaunchSplashTests: XCTestCase {
         add(attachment)
     }
 
-    /// A pixel of the screenshot, at a place given in fractions of its size.
+    /// The place in fractions of its size.
     private func color(_ screenshot: XCUIScreenshot, x: CGFloat, y: CGFloat) -> (red: CGFloat, green: CGFloat, blue: CGFloat) {
         guard let image = screenshot.image.cgImage,
               let pixel = image.cropping(to: CGRect(x: CGFloat(image.width) * x, y: CGFloat(image.height) * y, width: 1, height: 1)) else {
@@ -58,10 +55,9 @@ final class LaunchSplashTests: XCTestCase {
         return (CGFloat(rgba[0]) / 255, CGFloat(rgba[1]) / 255, CGFloat(rgba[2]) / 255)
     }
 
-    /// Every splash turns the P's corner over before the dive (owner, 2026-12-07), not only the
-    /// first run's. A normal launch's first frame never waits for the fold's pictures, so on a
-    /// loaded test Mac they may miss it ("fold missed": the dive alone); a splash that was not
-    /// to fold says nothing of a fold. The frame strips show the fold itself.
+    /// Before the dive. A normal launch's first frame never waits for the fold's pictures, so on a
+    /// loaded test Mac they may miss it ("fold missed": the dive alone); a splash that was not to
+    /// fold says nothing of a fold. The frame strips show the fold itself.
     private func assertFolded(_ how: String, needsImprint: Bool = false, file: StaticString = #filePath, line: UInt = #line) {
         // Before the fold the mark comes out of the paper, unless a picture was late for the first frame.
         // "imprint missed": it opened with the mark, as a normal launch may on a loaded test Mac.
@@ -79,7 +75,7 @@ final class LaunchSplashTests: XCTestCase {
 
     // MARK: The dive
 
-    /// No tab: the dive ends on the focused search field with the keyboard up.
+    /// The dive ends on the focused search field with the keyboard up.
     func testColdLaunchWithNoTabsDivesIntoSearch() {
         let app = launch()
         let how = ending(app)
@@ -92,7 +88,7 @@ final class LaunchSplashTests: XCTestCase {
         keep(XCUIScreen.main.screenshot(), "after the dive")
     }
 
-    /// A last tab: the dive opens onto its page, the bar resting.
+    /// The bar is resting.
     func testColdLaunchWithTabsDivesIntoTheLastTab() throws {
         server = try startTestServer()
         var app = launch(["-PlainTestStore", "-PlainResetStore"], splash: false)
@@ -116,8 +112,8 @@ final class LaunchSplashTests: XCTestCase {
     }
 
     #if DEBUG
-    /// Each icon's world, held on screen: its field at the screen's edge, and the same mark in
-    /// the middle of every one.
+    /// Held on screen: its field at the screen's edge, and the same mark in the middle of every
+    /// one.
     func testTheSplashIsTheChosenIconsWorld() {
         // The field a quarter down the left edge: Dawn's lagoon, Night's deep blue, Coral, Paper.
         let fields: [(String, (CGFloat, CGFloat, CGFloat) -> Bool)] = [
@@ -150,14 +146,13 @@ final class LaunchSplashTests: XCTestCase {
         }
     }
 
-    /// Core Animation's iris, when the GPU dive isn't ready in time.
+    /// When the GPU dive isn't ready in time.
     func testTheIrisPlaysWithoutTheRenderer() {
         let app = launch(["-PlainSplashPath", "iris"])
         XCTAssertTrue(ending(app).hasPrefix("iris"))
         XCTAssertTrue(app.textFields["searchField"].hasKeyboardFocus)
     }
 
-    /// A touch ends the splash at once and does nothing to the app underneath.
     func testATouchEndsItAndLeavesTheAppAsItWas() {
         let app = launch(["-PlainSplashHold", "20"])
         // The held splash is up a moment before the checks; nothing on screen marks it.
@@ -174,8 +169,8 @@ final class LaunchSplashTests: XCTestCase {
         XCTAssertTrue(app.keyboards.firstMatch.waitFor(timeout: 10), "the keyboard did not come once the splash ended")
     }
 
-    /// The relief is kept from one start to the next: a debug build takes most of a second to make it, too
-    /// late for the first one's first frame.
+    /// A debug build takes most of a second to make the relief, too late for the first start's
+    /// first frame; it is kept for the next ones.
     private func keepThePictures() {
         var app = launch(["-PlainTestStore", "-PlainResetStore"], splash: false)
         XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 5))
@@ -185,7 +180,7 @@ final class LaunchSplashTests: XCTestCase {
         app.terminate()
     }
 
-    /// A touch while the mark comes up out of the paper ends the splash at once, before any fold.
+    /// While the mark comes up out of the paper: before any fold.
     func testATouchDuringTheImprintEndsIt() {
         keepThePictures()
         // Twenty times slower: the rise starts 0.2 s after the first frame and lasts 12 s.
@@ -200,8 +195,7 @@ final class LaunchSplashTests: XCTestCase {
         XCTAssertTrue(app.keyboards.firstMatch.waitFor(timeout: 10), "the keyboard did not come once the splash ended")
     }
 
-    /// A touch while the corner turns over ends the splash at once, as it does the dive: the app
-    /// underneath is untouched and the keyboard comes.
+    /// While the corner turns over: the app underneath is untouched and the keyboard comes.
     func testATouchDuringTheFoldEndsIt() {
         keepThePictures()
         // Ten times slower: the mark rises for 6 s, then the turn lasts 3.6 s, then a 1 s beat
@@ -219,7 +213,7 @@ final class LaunchSplashTests: XCTestCase {
         XCTAssertTrue(app.keyboards.firstMatch.waitFor(timeout: 10), "the keyboard did not come once the splash ended")
     }
 
-    /// The first run: no dive. The splash's mark goes on as the intro's own.
+    /// No dive: the splash's mark goes on as the intro's own.
     func testTheIntroComesAfterTheSplash() {
         let app = XCUIApplication.isolated()
         app.launchArguments += ["-PlainShowIntro", "-PlainSplash"]
@@ -231,7 +225,7 @@ final class LaunchSplashTests: XCTestCase {
         XCTAssertTrue(app.buttons["introSkip"].waitFor(timeout: 5), "the intro is not under the splash")
     }
 
-    /// A touch while a first run's mark comes up: the splash goes and the intro comes, its mark written.
+    /// While a first run's mark comes up: the intro comes, its mark written.
     func testATouchOnTheFirstRunsSplashBringsTheIntro() {
         let app = XCUIApplication.isolated()
         app.launchArguments += ["-PlainShowIntro", "-PlainSplash", "-PlainSplashHold", "20"]

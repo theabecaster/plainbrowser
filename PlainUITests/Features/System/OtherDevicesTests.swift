@@ -1,8 +1,8 @@
 import XCTest
 
-/// Tabs on the user's other devices (iCloud sync, docs/decisions.md): the tabs menu lists them by
-/// device, a tap opens the page here in a new tab, and private mode never offers them. The other
-/// devices come from `-PlainFakeOtherDevices` (no iCloud in tests).
+/// iCloud sync: the tabs menu lists them by device, a tap opens the page here in a new tab, and
+/// private mode never offers them. The other devices come from `-PlainFakeOtherDevices` (no iCloud
+/// in tests).
 @MainActor
 final class OtherDevicesTests: XCTestCase {
     private var server: TestServer!
@@ -52,8 +52,8 @@ final class OtherDevicesTests: XCTestCase {
         XCTAssertFalse(app.buttons["otherDevice.0"].waitFor(timeout: 1.5), "private mode lists no other devices")
     }
 
-    /// The switcher's More shows whenever its menu has an item (docs/state-rules.md): with two
-    /// profiles, one card and nothing closed or archived, On Other Devices is its only item.
+    /// More shows whenever its menu has an item (docs/state-rules.md): with two profiles, one card
+    /// and nothing closed or archived, On Other Devices is its only item.
     func testTheSwitchersMoreShowsForOtherDevicesAlone() throws {
         let app = try launch()
         app.go(to: server.address("/a"), heading: "Page A")

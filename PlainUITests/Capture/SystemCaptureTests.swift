@@ -1,16 +1,13 @@
 import XCTest
 
-/// Screenshots of Plain outside Plain, for design review: the search widget on the Home Screen
-/// and Plain's actions in Spotlight. Drives SpringBoard and Spotlight,
-/// so it is best effort and skips itself unless `PLAIN_CAPTURE=1` reaches the runner (like
+/// Plain outside Plain, for design review: the search widget on the Home Screen and Plain's actions
+/// in Spotlight. Best effort; skips itself unless `PLAIN_CAPTURE=1` reaches the runner (like
 /// CaptureTests). Export the attachments with `xcrun xcresulttool export attachments`.
-///
-/// Simulator only: it adds widgets to the Home Screen, which on the owner's phone is theirs, and
-/// the widget extension is a process the system starts, without the app's isolation arguments, so
-/// it reads the installed app's real App Group (on a simulator, a throwaway one). The
-/// app runs isolated, so its favorites stay in the run's own folder: the widget on the Home Screen
-/// shows its empty face and Spotlight has no favorites from a test (TestIsolation). The faces
-/// with favorites are rendered by SystemIntegrationTests (WidgetTests) instead.
+/// Simulator only: it adds widgets to the Home Screen, and the widget extension is a process the
+/// system starts without the app's isolation arguments, so it reads the installed app's real App
+/// Group. The app runs isolated, so the widget shows its empty face and Spotlight has no favorites
+/// from a test. The faces with favorites are rendered by SystemIntegrationTests (WidgetTests)
+/// instead.
 @MainActor
 final class SystemCaptureTests: XCTestCase {
     private let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
@@ -24,7 +21,7 @@ final class SystemCaptureTests: XCTestCase {
         continueAfterFailure = true
     }
 
-    /// Plain runs once, so iOS knows its widgets and shortcuts.
+    /// So iOS knows its widgets and shortcuts.
     private func launchPlain() {
         let app = XCUIApplication.introSeen()
         app.launch()
@@ -56,8 +53,7 @@ final class SystemCaptureTests: XCTestCase {
         XCUIDevice.shared.press(.home)
     }
 
-    /// Edit mode, the widget gallery, Plain's search widget at the size `sizeSwipes` pages in
-    /// (0 small, 1 medium), Add Widget, out of edit mode.
+    /// `sizeSwipes`: 0 small, 1 medium.
     private func addWidget(sizeSwipes: Int) {
         springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55)).press(forDuration: 1.5)
         pause(1)

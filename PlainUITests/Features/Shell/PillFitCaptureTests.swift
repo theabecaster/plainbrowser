@@ -1,8 +1,7 @@
 import XCTest
 
-/// The resting pill's lead word beside the Messages glyph (store screenshots, 2026-12-07: "…ader —
-/// longwalk.example"): Not Secure, Reader, private and private Reader on a host as long as the
-/// store's. Skips itself unless `PLAIN_CAPTURE=1` reaches the runner. Run it through
+/// The resting pill's lead word beside the Messages glyph: Not Secure, Reader, private and private
+/// Reader on a long host. Skips itself unless `PLAIN_CAPTURE=1` reaches the runner. Run it through
 /// `scripts/matrix.sh --rows se,17,duo-outer -only-testing:PlainUITests/PillFitCaptureTests`.
 @MainActor
 final class PillFitCaptureTests: XCTestCase {
@@ -20,8 +19,8 @@ final class PillFitCaptureTests: XCTestCase {
     }
 
     func testCaptureLeadWords() throws {
-        // A host about as long as the store's "longwalk.example" (nip.io answers with the loopback
-        // named in it), over http: the page is Not Secure until the reader takes the lead.
+        // A long host (nip.io answers with the loopback named in it), over http: the page is Not
+        // Secure until the reader takes the lead.
         let address = "http://lw.127.0.0.1.nip.io:\(server.port)/article"
         for (prefix, extra) in [("pill", [String]()), ("pill-private", ["-PlainPrivate"])] {
             let app = XCUIApplication.introSeen()

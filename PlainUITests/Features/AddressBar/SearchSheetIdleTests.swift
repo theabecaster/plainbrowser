@@ -1,13 +1,12 @@
 import XCTest
 
-/// The search sheet left open costs nothing: with nothing changing, the app goes idle at once,
-/// on every screen (the Duo's inner screen, regular width, included). XCUITest waits for the app
-/// to idle before each action (up to 60 s, then "App animations complete notification not
-/// received"), so an action's whole time bounds that wait. Measured 0.4 to 1.4 s per action on a
-/// test Mac (2026-11-28); the budget leaves room for a loaded Mac and still catches the 60 s wait.
+/// Left open with nothing changing, the app goes idle at once. XCUITest waits for the app to idle
+/// before each action (up to 60 s, then "App animations complete notification not received"), so an
+/// action's whole time bounds that wait. An action takes about a second; the budget leaves room for
+/// a loaded Mac and still catches the 60 s wait.
 @MainActor
 final class SearchSheetIdleTests: XCTestCase {
-    /// How long one action may take, its wait for idle included.
+    /// Its wait for idle included.
     private let idleBudget: TimeInterval = 15
 
     private func timed(_ what: String, _ action: () -> Void) -> TimeInterval {
@@ -36,7 +35,7 @@ final class SearchSheetIdleTests: XCTestCase {
 
         let pill = app.buttons["addressPill"]
         XCTAssertTrue(pill.waitFor(timeout: 3))
-        // Closed: the tap waits for the page at rest.
+        // The tap waits for the page at rest.
         let closed = timed("tap the pill (sheet closed)") { pill.tap() }
         XCTAssertTrue(app.keyboards.firstMatch.waitFor(timeout: 5))
         // Open and still for a moment: each keystroke waits for the app to idle first.
@@ -50,11 +49,8 @@ final class SearchSheetIdleTests: XCTestCase {
         XCTAssertLessThan(open2, idleBudget, "the app idles with the search sheet open")
     }
 
-    /// Submitting an address lets the app idle: the action after it waits for nothing. On an
-    /// iPad (and the Duo) the wait after typing an address and Return stuck at 60 s on loaded
-    /// test Macs (Wide plan, 2026-12-10). A timed first address, then five rounds of a timed tap
-    /// on the pill and a timed address and Return; each tap is the first action after the submit
-    /// before it, so it pays any stuck wait, and one more timed tap follows the last submit.
+    /// The action after it must not pay a 60 s wait. Each timed tap is the first action after the
+    /// submit before it, so it pays any stuck wait, and one more follows the last submit.
     func testSubmittingAnAddressLetsTheAppIdle() throws {
         continueAfterFailure = false
         let server = try TestServer()
@@ -86,8 +82,8 @@ final class SearchSheetIdleTests: XCTestCase {
         XCTAssertLessThan(last, idleBudget, "the app idled after the last submit")
     }
 
-    /// Several pages opened as Plain starts let it idle: the first tap after they load waits for
-    /// nothing. It stuck at 60 s on some launches (2026-12-23), so several launches are timed.
+    /// The first tap after they load waits for nothing. A stuck wait comes on some launches only,
+    /// so several are timed.
     func testPagesOpenedAtLaunchLetTheAppIdle() throws {
         continueAfterFailure = false
         executionTimeAllowance = 300

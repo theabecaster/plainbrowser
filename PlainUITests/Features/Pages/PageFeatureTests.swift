@@ -1,9 +1,9 @@
 import XCTest
 
-/// Translate Page, Print and Save as PDF, and cookie banners, through the page menu. The engine
-/// side is tested in WebEngineTests (TranslationTests, PageExportTests) and ContentBlockingTests
-/// (CookieBannerTests). Apple's Translation framework doesn't run in the simulator, so the app
-/// uses its test translator here (`-PlainTestTranslator`), which knows `/french`'s sentences.
+/// Through the page menu. The engine side is tested in WebEngineTests (TranslationTests,
+/// PageExportTests) and ContentBlockingTests (CookieBannerTests). Apple's Translation framework
+/// doesn't run in the simulator, so the app uses its test translator here (`-PlainTestTranslator`),
+/// which knows `/french`'s sentences.
 @MainActor
 final class PageFeatureTests: XCTestCase {
     private var server: TestServer!
@@ -49,7 +49,7 @@ final class PageFeatureTests: XCTestCase {
         let translate = app.buttons["menu.translate"]
         XCTAssertTrue(translate.waitFor(timeout: 3), "a French page offers Translate Page")
         XCTAssertTrue(translate.label.hasPrefix("Translate Page"), translate.label)
-        // The tile keeps its language pair, as a second caption line (state rules §4).
+        // The tile keeps its language pair, as a second caption line (docs/state-rules.md §4).
         XCTAssertTrue(translate.label.hasSuffix("French to English"), translate.label)
         attachEveryScreen("t1-menu-translate")
         translate.tap()
@@ -71,8 +71,8 @@ final class PageFeatureTests: XCTestCase {
         attachEveryScreen("t4-original")
     }
 
-    /// Under the reader, Translate Page translates the article the user reads (and the page
-    /// under it); Show Original brings both back. Hiding the reader shows the page translated.
+    /// The article the user reads is translated, and the page under it; Show Original brings both
+    /// back. Hiding the reader shows the page translated.
     func testTranslateInTheReader() throws {
         let app = try launch()
         app.go(to: server.address("/french-article"), heading: "La page tranquille")
@@ -130,7 +130,7 @@ final class PageFeatureTests: XCTestCase {
         XCTAssertFalse(button.waitFor(timeout: 4), "the hint shows only the first time")
     }
 
-    /// Print and Save as PDF are in the share sheet (Safari's and Chrome's place), not the page menu.
+    /// In the share sheet, not the page menu.
     func testPrintAndSaveAsPDF() throws {
         let app = try launch()
         app.go(to: server.address("/article"), heading: "The Quiet Page")
@@ -166,9 +166,8 @@ final class PageFeatureTests: XCTestCase {
         attachEveryScreen("p3-pdf-share")
     }
 
-    /// The page menu fits the screen without scrolling on its tallest everyday page: a readerable
-    /// article in a language the user doesn't read, with a closed tab (which no longer adds a row:
-    /// Reopen Closed Tab lives with the tabs).
+    /// Without scrolling, on its tallest everyday page: a readerable article in a language the user
+    /// doesn't read, with a closed tab.
     func testPageMenuFitsTheScreen() throws {
         let app = try launch()
         app.go(to: server.address("/a"), heading: "Page A")
@@ -200,8 +199,8 @@ final class PageFeatureTests: XCTestCase {
         }
     }
 
-    /// Zoom is Site Settings' first row: a step keeps the menu open and shows the new size, and
-    /// the next opening of the sheet shows it too (docs/decisions.md, "The page sheet, simplified").
+    /// A step keeps the menu open and shows the new size, and the next opening of the sheet shows
+    /// it too (docs/decisions.md, "The page sheet, simplified").
     func testZoomInSiteSettingsStaysOpenAndShowsTheSize() throws {
         let app = try launch()
         app.go(to: server.address("/a"), heading: "Page A")
@@ -222,10 +221,10 @@ final class PageFeatureTests: XCTestCase {
         if app.otherElements["pageSheet"].exists { closeMenu(app) }
     }
 
-    /// The tabs' items live with the tabs: More has none of New Private Tab, Reopen Closed Tab or
-    /// Archived Tabs, even with a closed tab and an archive; the tabs menu has them. On the phone
-    /// bar, which has no "+" and no Tabs button, New Tab and Show All Tabs make a row of their own
-    /// above the places; where only New Tab is on the sheet, it leads the places.
+    /// More has none of New Private Tab, Reopen Closed Tab or Archived Tabs, even with a closed tab
+    /// and an archive; the tabs menu has them. On the phone bar, which has no "+" and no Tabs
+    /// button, New Tab and Show All Tabs make a row of their own above the places; where only New
+    /// Tab is on the sheet, it leads the places.
     func testPageSheetLeavesTheTabItemsToTheTabs() throws {
         let app = try launch(["-PlainSeedArchive"])
         app.go(to: server.address("/a"), heading: "Page A")
@@ -242,8 +241,6 @@ final class PageFeatureTests: XCTestCase {
         let newTab = sheet.buttons["more.newTab"]
         let allTabs = sheet.buttons["more.allTabs"]
         if newTab.exists, allTabs.exists {
-            // The phone bar's grabber stands for Tabs (lead, 2026-12-11): New Tab and Show All
-            // Tabs are a row of their own, New Tab first, above the places.
             XCTAssertLessThan(newTab.frame.minX, allTabs.frame.minX, "New Tab leads the tabs' row")
             XCTAssertEqual(newTab.frame.midY, allTabs.frame.midY, accuracy: 2, "one row")
             XCTAssertLessThan(newTab.frame.midY, sheet.buttons["menu.history"].frame.midY, "above the places")
@@ -273,7 +270,7 @@ final class PageFeatureTests: XCTestCase {
         share.tap()
     }
 
-    /// A share sheet action, by its title.
+    /// By its title.
     private func shareActivity(_ app: XCUIApplication, _ title: String) -> XCUIElement {
         app.cells.matching(NSPredicate(format: "label == %@", title)).firstMatch
     }
@@ -311,10 +308,9 @@ final class PageFeatureTests: XCTestCase {
         closeMenu(app)
     }
 
-    /// The reader and Translate for screenshots (`TEST_RUNNER_PLAIN_CAPTURE=1`, the matrix sets
-    /// it): an article in the reader, a French article's page sheet (the tile's language pair),
-    /// the reader translated, and on a regular width (the Duo's inner screen) the side pane's
-    /// reader at its narrow width and at Full Width.
+    /// `TEST_RUNNER_PLAIN_CAPTURE=1`, which the matrix sets: an article in the reader, a French
+    /// article's page sheet (the tile's language pair), the reader translated, and on a regular
+    /// width (the Duo's inner screen) the side pane's reader at its narrow width and at Full Width.
     func testCaptureReader() throws {
         // Capture only: the pauses pace the shots.
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")

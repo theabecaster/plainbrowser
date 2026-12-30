@@ -1,14 +1,10 @@
 import XCTest
 
-/// The page sheet on a phone on its side (fix-page-sheet-landscape, 2026-12-11): a bottom sheet
-/// sized to its content as upright, never the whole window. UIKit draws a sheet full screen in
-/// compact height unless it prefers the edge; More then covered the window with paper, the bar
-/// under it, and a tap outside landed on the sheet. Here: the sheet leaves the window's top clear,
-/// and a tap there or a drag on its handle closes it, on Start and on a page; the bar takes taps
-/// again after. A phone turned while the sheet is open keeps a sheet that closes.
-/// Every phone on its side (compact height), the Pro Max too: its regular width gave it the
-/// popover, which UIKit drew over the whole window with no way out (page-menu-max-land,
-/// 2026-12-21). The Duo and the iPad skip.
+/// On a phone on its side: sized to its content as upright, never the whole window. UIKit draws a
+/// sheet full screen in compact height unless it prefers the edge; More then covers the window and
+/// a tap outside lands on the sheet. Every phone on its side, the Pro Max too: its regular width
+/// would give it the popover, which UIKit draws over the whole window with no way out. The Duo and
+/// the iPad skip.
 @MainActor
 final class PageSheetLandscapeTests: XCTestCase {
     private var server: TestServer!
@@ -38,7 +34,7 @@ final class PageSheetLandscapeTests: XCTestCase {
         return app
     }
 
-    /// Opens the page sheet from More and waits until it rests.
+    /// From More; waits until it rests.
     private func openTheSheet(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
         let more = app.buttons["more"].firstMatch
         XCTAssertTrue(more.waitFor(timeout: 3), file: file, line: line)
@@ -49,12 +45,12 @@ final class PageSheetLandscapeTests: XCTestCase {
         return sheet
     }
 
-    /// The sheet rests on the bottom edge below the window's top (at most
-    /// `FixedChoices.compactHeightSheetFraction` of the room, its rows scrolling inside).
+    /// On the bottom edge below the window's top (at most `FixedChoices.compactHeightSheetFraction`
+    /// of the room, its rows scrolling inside).
     private func assertTheSheetLeavesTheTop(
         _ sheet: XCUIElement, in app: XCUIApplication, capture: String, file: StaticString = #filePath, line: UInt = #line
     ) {
-        // The sheet as it rests, for the matrix's before and after (kept before the checks).
+        // For the matrix; kept before the checks.
         attachEveryScreen(capture)
         let window = app.windows.firstMatch.frame
         let frame = sheet.frame
@@ -80,7 +76,7 @@ final class PageSheetLandscapeTests: XCTestCase {
         assertATapOutsideCloses(sheet, in: app, file: file, line: line)
     }
 
-    /// Turns the phone and waits for the window to follow.
+    /// Waits for the window to follow.
     private func turn(_ app: XCUIApplication, to orientation: UIDeviceOrientation, file: StaticString = #filePath, line: UInt = #line) {
         XCUIDevice.shared.orientation = orientation
         let window = app.windows.firstMatch

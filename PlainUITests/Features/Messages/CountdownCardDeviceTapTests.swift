@@ -1,12 +1,10 @@
 import XCTest
 
-/// One tap on a real countdown card on a real phone (never a simulator; the owner's Duo only when he
-/// says it is free, with Plain Dev):
-/// the card a real sender's countdown put up, tapped where `PLAIN_CARD_TAP` says ("lock:I'm in",
-/// "island:Late", "lock:card"). A script around it sends the countdown and checks on the sender's
-/// side that the answer arrived (build/fix-activity-buttons-proof/device-tap.sh). Shots before and
-/// after the tap are kept; the test alone proves only the tap, the sender's side proves delivery. Not DEBUG-only: it drives the system alone, so it also runs against a
-/// Release Plain Dev (`-configuration Release`), the build TestFlight ships.
+/// One tap on a real countdown card on a real phone (never a simulator), with Plain Dev: the card a
+/// real sender's countdown put up, tapped where `PLAIN_CARD_TAP` says ("lock:I'm in",
+/// "island:Late", "lock:card"). The test alone proves only the tap; the sender's side proves
+/// delivery. Not DEBUG-only: it drives the system alone, so it also runs against a Release Plain
+/// Dev (`-configuration Release`), the build TestFlight ships.
 @MainActor
 final class CountdownCardDeviceTapTests: XCTestCase {
     override func setUp() {
@@ -28,10 +26,9 @@ final class CountdownCardDeviceTapTests: XCTestCase {
         }
         let place = parts[0], title = parts[1]
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        // PLAIN_CARD_LOCKED=<s>: the phone is locked (side button) and stays locked that long, so
-        // a passcode phone's protected data is gone; then the screen wakes on the Lock Screen,
-        // still locked, and the card is tapped there (fix-activity-locked: the owner's In did
-        // nothing on his locked phone).
+        // PLAIN_CARD_LOCKED=<s>: the phone is locked (side button) and stays locked that long, so a
+        // passcode phone's protected data is gone; then the screen wakes on the Lock Screen, still
+        // locked, and the card is tapped there.
         let lockedSeconds = TimeInterval(ProcessInfo.processInfo.environment["PLAIN_CARD_LOCKED"] ?? "") ?? 0
         if lockedSeconds > 0 {
             guard place == "lock" else {
@@ -47,10 +44,10 @@ final class CountdownCardDeviceTapTests: XCTestCase {
             _ = XCUIDevice.shared.perform(lockButton)
             settle(3)
         } else {
-            // A phone left on its Lock Screen (no passcode: the test iPhone) is opened first, so
-            // the island and Notification Center are reached from the Home Screen. On the Home
-            // Screen the swipe up does nothing; a passcode phone only shows its keypad (nothing is
-            // typed), and the hittable checks below then stop the run.
+            // A phone left on its Lock Screen with no passcode is opened first, so the island and
+            // Notification Center are reached from the Home Screen. On the Home Screen the swipe up
+            // does nothing; a passcode phone only shows its keypad (nothing is typed), and the
+            // hittable checks below then stop the run.
             XCUIDevice.shared.press(.home)
             settle(1)
             springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.995))
@@ -105,7 +102,7 @@ final class CountdownCardDeviceTapTests: XCTestCase {
             XCTAssertTrue(target.isHittable, "\(title) on the \(place) card is not hittable")
             target.tap()
             // PLAIN_CARD_STRIP=1: a frame every half second for the first 3 s after the tap, so a
-            // strip shows how soon the card draws the answer (fix-liveactivity-chosen).
+            // strip shows how soon the card draws the answer.
             if ProcessInfo.processInfo.environment["PLAIN_CARD_STRIP"] == "1" {
                 for k in 1...6 {
                     settle(0.5)
@@ -116,8 +113,8 @@ final class CountdownCardDeviceTapTests: XCTestCase {
             shot(titles.count > 1 ? "\(place)-after-\(n + 1)" : "\(place)-after")
         }
         if title == "card" {
-            // Plain Dev with its real account is never driven from here (test isolation): the
-            // shot shows the chat it opened, the sender's read receipt proves it.
+            // Plain Dev with its real account is never driven from here (test isolation): the shot
+            // shows the chat it opened.
             settle(3)
             shot("\(place)-opened")
         }

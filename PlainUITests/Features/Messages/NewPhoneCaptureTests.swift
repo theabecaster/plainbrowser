@@ -1,10 +1,9 @@
 import XCTest
 
-/// Captures for round 2's package 4 (docs/research/messages-review-2026-12-06.md §7): a new phone
-/// setting up, on the Passport, the intro and the Messages list; New Message's one-tap routing
-/// and New Group; the way to a held key change; the pinned tiles' marks; Update Plain; the Name
-/// screen; and Site Comments on a phone setting up. Debug builds only; it skips itself unless
-/// `PLAIN_CAPTURE=1` reaches the runner. Run it through
+/// A new phone setting up, on the Passport, the intro and the Messages list; New Message and New
+/// Group; the way to a held key change; the pinned tiles' marks; Update Plain; the Name screen; and
+/// Site Comments on a phone setting up. Debug builds only; it skips itself unless `PLAIN_CAPTURE=1`
+/// reaches the runner. Run it through
 /// `scripts/matrix.sh --rows 17,17-dark -only-testing:PlainUITests/NewPhoneCaptureTests`.
 @MainActor
 final class NewPhoneCaptureTests: XCTestCase {
@@ -13,7 +12,7 @@ final class NewPhoneCaptureTests: XCTestCase {
         continueAfterFailure = true
     }
 
-    /// The Passport's setup rows (publishing, waiting, the choice), Update Plain and the Name screen.
+    /// The setup rows (publishing, waiting, the choice), Update Plain and the Name screen.
     func testCapture1Passport() throws {
         for scene in ["setup-publishing", "setup-waiting", "setup-missing", "update", "profile"] {
             let app = XCUIApplication.introSeen()
@@ -37,7 +36,7 @@ final class NewPhoneCaptureTests: XCTestCase {
         }
     }
 
-    /// The intro's Messages step on a new phone, and on a build the server refuses.
+    /// On a new phone, and on a build the server refuses.
     func testCapture2Intro() throws {
         for scene in ["setup-waiting", "setup-missing", "update"] {
             let app = XCUIApplication.isolated()
@@ -54,8 +53,7 @@ final class NewPhoneCaptureTests: XCTestCase {
         }
     }
 
-    /// The Messages list on a new phone: the wait with nothing yet, then the choice over what
-    /// was restored.
+    /// The wait with nothing yet, then the choice over what was restored.
     func testCapture3List() throws {
         for scenario in ["setup-waiting", "setup-missing", "setup-fresh"] {
             let app = launch(scenario: scenario, open: "list")
@@ -69,7 +67,7 @@ final class NewPhoneCaptureTests: XCTestCase {
         }
     }
 
-    /// New Message: one tap opens the conversation; New Group picks several.
+    /// One tap opens the conversation; New Group picks several.
     func testCapture4NewMessage() throws {
         let app = launch(scenario: "standard", open: "list")
         XCTAssertTrue(app.descendants(matching: .any)["messages.list"].firstMatch.waitFor(timeout: 30))
@@ -92,7 +90,6 @@ final class NewPhoneCaptureTests: XCTestCase {
         pause(0.8)
         shot("np-new-group-two")
         XCTAssertTrue(app.buttons["messages.people.confirm"].firstMatch.isEnabled)
-        // Back to New Message: one tap opens the conversation.
         app.buttons["messages.people.back"].firstMatch.tap()
         pause(0.8)
         people.element(boundBy: 0).tap()
@@ -102,8 +99,7 @@ final class NewPhoneCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// Key changes: the pinned tiles' marks, and "Not delivered to Leo · Review" taking the view
-    /// to the row.
+    /// The pinned tiles' marks, and "Not delivered to Leo · Review" taking the view to the row.
     func testCapture5KeyChange() throws {
         let app = launch(scenario: "keychange", open: "list")
         XCTAssertTrue(app.descendants(matching: .any)["messages.list"].firstMatch.waitFor(timeout: 30))
@@ -118,7 +114,7 @@ final class NewPhoneCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// Site Comments, signed in on a phone still setting up.
+    /// Signed in on a phone still setting up.
     func testCapture6SiteComments() throws {
         let server = try TestServer()
         try server.start()
@@ -140,7 +136,7 @@ final class NewPhoneCaptureTests: XCTestCase {
 
     // MARK: Pieces
 
-    /// The first of `query`'s elements that is on screen (a hidden copy of Messages may hold the same names).
+    /// A hidden copy of Messages may hold the same names.
     private func tapHittable(_ query: XCUIElementQuery) {
         _ = query.firstMatch.waitFor(timeout: 10)
         // The pane slides in after launch: wait until one copy can take the tap.

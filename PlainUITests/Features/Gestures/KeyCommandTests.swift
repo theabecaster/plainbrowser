@@ -1,12 +1,11 @@
 import UIKit
 import XCTest
 
-/// The main actions from a hardware keyboard (ShellUI's `BrowserCommands`: the iPad's menu bar and
-/// the Command-key overlay), with Safari's shortcuts.
+/// ShellUI's `BrowserCommands`: the iPad's menu bar and the Command-key overlay, with Safari's
+/// shortcuts.
 @MainActor
 final class KeyCommandTests: XCTestCase {
-    /// Command-F over the switcher is Search Tabs (the ⌘ overlay names it so there): the sheet
-    /// opens with its field; on a page Command-F stays Find on Page.
+    /// On a page Command-F stays Find on Page.
     func testCommandFSearchesTabsOverTheSwitcher() throws {
         continueAfterFailure = false
         let server = try TestServer()
@@ -35,13 +34,11 @@ final class KeyCommandTests: XCTestCase {
         XCTAssertTrue(app.buttons.matching(identifier: "tabSearch.open").firstMatch.waitFor(timeout: 3))
     }
 
-    /// Option-Command-W is Close Other Tabs, as in Safari: it asks with the count, and Command-Z
-    /// brings the whole batch back.
+    /// As in Safari: it asks with the count, and Command-Z brings the whole batch back.
     func testOptionCommandWClosesOtherTabsAndCommandZBringsThemBack() throws {
         continueAfterFailure = false
-        // On the iPhone simulator XCUITest's typed ⌥⌘W reached no key command (2026-12-01; no
-        // ⌥ key had a test before); a hardware keyboard on an iPhone is a device-pass check
-        // (docs/polish-backlog.md). The iPad, which has the menu bar, passes.
+        // On the iPhone simulator XCUITest's typed ⌥⌘W reaches no key command; a hardware keyboard
+        // on an iPhone is a device-pass check (docs/polish-backlog.md).
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "⌥ keys are checked on an iPad")
         let server = try TestServer()
         try server.start()

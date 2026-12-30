@@ -1,17 +1,15 @@
 #if DEBUG
 import XCTest
 
-/// Passport > Your Name in Comments (docs/research/comment-mentions-design.md §1.4a) on a
-/// scripted list (`-PlainPassport names`): the rows, Remove My Name, a row opening the comment
-/// where it stands (the scripted thread, `-PlainTestComments shared`), the empty list, and the
-/// ban notice's row. Captures on every matrix row (`attachEveryScreen`).
+/// On a scripted list (`-PlainPassport names`) and thread (`-PlainTestComments shared`). Captures
+/// on every matrix row (`attachEveryScreen`).
 @MainActor
 final class CommentNamesTests: XCTestCase {
     override func setUp() async throws {
         continueAfterFailure = false
     }
 
-    /// The first row's comment (`CommentNamesFixtureSource`).
+    /// As in `CommentNamesFixtureSource`.
     private static let firstRowComment = "00000000-0000-7000-8000-0000000000CC"
 
     /// - Parameter target: the scripted thread's comment keeps this id and the sheet opens at
@@ -35,8 +33,8 @@ final class CommentNamesTests: XCTestCase {
         app.descendants(matching: .any).matching(identifier: "commentNames.row")
     }
 
-    /// The list: site, who wrote it and when, newest first; Remove My Name on a swipe takes the
-    /// row at once, and the row's menu offers it too.
+    /// Newest first; Remove My Name on a swipe takes the row at once, and the row's menu offers it
+    /// too.
     func testTheListShowsEachCommentAndRemovesAName() {
         let app = launch("names")
         XCTAssertTrue(list(app).waitFor(timeout: 15), "the list opens")
@@ -59,11 +57,10 @@ final class CommentNamesTests: XCTestCase {
         attachEveryScreen("names-menu")
     }
 
-    /// A tap opens the comment where it stands: the Passport gives way, a tab at the site, the
-    /// sheet at the comment.
+    /// The Passport gives way, a tab at the site, the sheet at the comment.
     func testARowOpensTheCommentWhereItStands() {
-        // Codex round 39, item 2: the thread's comment has the first row's id, fixed, and is
-        // marked only when the route brings exactly that id.
+        // The thread's comment has the first row's id, and is marked only when the route brings
+        // exactly that id.
         let app = launch("names", target: Self.firstRowComment)
         XCTAssertTrue(waitUntil(timeout: 15) { self.rows(app).count == 3 }, "the list")
         rows(app).element(boundBy: 0).tap()
@@ -71,12 +68,10 @@ final class CommentNamesTests: XCTestCase {
         XCTAssertTrue(sheet.waitFor(timeout: 30), "the thread opens")
         let comment = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Long reads are better in Reader here")).firstMatch
         XCTAssertTrue(comment.waitFor(timeout: 30), "at the comment")
-        // Independent round 35, item 2: the row's own comment id reached the sheet (only a
-        // comment opened at an id carries this mark; the thread alone would not).
+        // Only a comment opened at an id carries this mark; the thread alone would not.
         let opened = app.descendants(matching: .any)["siteComment.openedAt"].firstMatch
         XCTAssertTrue(opened.waitFor(timeout: 10), "the sheet opened at the row's comment")
-        // Read the comment text on its child element so the row container does not repeat it to
-        // VoiceOver (Codex round 56, item 3).
+        // The text is on a child element, so the row container does not repeat it to VoiceOver.
         let openedText = opened.descendants(matching: .any)
             .matching(NSPredicate(format: "label CONTAINS %@", "Long reads are better in Reader here")).firstMatch
         XCTAssertTrue(openedText.waitFor(timeout: 5), "that comment")
@@ -84,8 +79,7 @@ final class CommentNamesTests: XCTestCase {
         XCTAssertTrue(sheet.waitForStableFrame(timeout: 5), "the sheet has settled")
         XCTAssertTrue(opened.waitForStableFrame(timeout: 5), "the opened comment has settled")
         // On iPhone the sheet opens at medium height scrolled to the comment, so the thread header
-        // sits above the visible rows; check the opened comment itself is on screen so the sheet is
-        // not blank when captured.
+        // is above the visible rows: the opened comment itself is checked.
         let visibleComment = sheet.descendants(matching: .any)
             .matching(NSPredicate(format: "label CONTAINS %@", "Long reads are better in Reader here")).firstMatch
         XCTAssertTrue(waitUntil(timeout: 5) { visibleComment.exists && visibleComment.isHittable }, "the opened comment shows")
@@ -98,7 +92,7 @@ final class CommentNamesTests: XCTestCase {
         attachEveryScreen("names-empty")
     }
 
-    /// The ban notice carries the row above Sign Out: a banned account can still remove its name.
+    /// Above Sign Out: a banned account can still remove its name.
     func testTheBanNoticeHasTheRow() {
         let app = launch("names-banned")
         let row = app.buttons["banned.names"].firstMatch

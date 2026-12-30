@@ -1,11 +1,9 @@
 import XCTest
 
-/// Unfolding the Duo with the address field open: the typed text stays in the middle of the field. It
-/// stood 11 pt low until the app was closed (owner's screen, 2026-12-27; docs/decisions.md, "The
-/// address field keeps one height"). A fold does not bring the
-/// fault every time (its two changes must come in one layout pass), so `AddressFieldHeightTests` is the
-/// one that always sees it; this one looks at the real thing.
-///
+/// The typed text stays in the middle of the field as the Duo unfolds (docs/decisions.md, "The
+/// address field keeps one height"). A fold does not bring the fault every time (its two changes
+/// must come in one layout pass), so `AddressFieldHeightTests` is the one that always sees it; this
+/// one looks at the real thing.
 /// The Duo turns and folds only with Device Hub: with `TEST_RUNNER_PLAIN_DUO_STEPS=1` the test
 /// prints `DUOSTEP <n> <steps>` (R: Rotate Right, O: Open, C: Closed) and waits while the job
 /// presses them (`scripts/duo-fold.sh`); elsewhere it skips.
@@ -43,8 +41,7 @@ final class AddressFieldFoldTests: XCTestCase {
         app.terminate()
     }
 
-    /// The text's ink stands around the field's middle: 1 pt off for the letters' own shape, 11 more
-    /// with the fault.
+    /// 1 pt off for the letters' own shape, 11 more with the fault.
     private func check(_ app: XCUIApplication, _ field: XCUIElement, _ when: String) {
         pause(1)
         attachEveryScreen("field-fold-\(when.replacingOccurrences(of: " ", with: "-"))")
@@ -53,7 +50,7 @@ final class AddressFieldFoldTests: XCTestCase {
         XCTAssertLessThan(abs(off), 4, "the text's middle against the field's, \(when)")
     }
 
-    /// How far the middle of what is drawn at the field's start lies from the field's middle, in points.
+    /// From the middle of what is drawn at the field's start to the field's middle, in points.
     private func inkOffset(_ app: XCUIApplication, _ field: XCUIElement) -> CGFloat? {
         let window = app.windows.firstMatch.frame
         // One of the Duo's two screens is off. Its pictures carry their turn: drawn again, they stand upright.

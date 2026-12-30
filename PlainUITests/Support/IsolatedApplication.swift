@@ -2,9 +2,8 @@ import XCTest
 
 @MainActor
 extension XCUIApplication {
-    /// Drags the system's resize grabber, at an iPad window's bottom trailing corner, by `inset`
-    /// from that corner. From the window's own frame, not the screen's corner: the system centers a
-    /// window it takes out of full screen.
+    /// By `inset` from the window's bottom trailing corner. From the window's own frame, not the
+    /// screen's corner: the system centers a window it takes out of full screen.
     func dragWindowGrabber(to size: CGSize, inset: CGFloat) {
         let origin = coordinate(withNormalizedOffset: .zero), appOrigin = frame.origin, window = windowFrame
         func point(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate {
@@ -16,52 +15,42 @@ extension XCUIApplication {
         Thread.sleep(forTimeInterval: 2)
     }
 
-    /// The app as a returning user launches it: the first-run intro already seen. The argument
-    /// sets the same user default the intro writes (argument domain), in Release builds too.
+    /// As a returning user: the first-run intro already seen. The argument sets the same user
+    /// default the intro writes (argument domain), in Release builds too.
     static func introSeen() -> XCUIApplication {
         let app = XCUIApplication.isolated()
         app.launchArguments += ["-PlainIntroSeen", "YES"]
         return app
     }
 
-    /// Plain with a throwaway database, tab state, defaults, website data, downloads and icon, so
-    /// a UI test never touches the device owner's real data (TestIsolation in the app, any build).
+    /// Plain with a throwaway database, tab state, defaults, website data, downloads and icon, so a
+    /// UI test never touches the device owner's real data (TestIsolation in the app, any build).
     /// `-PlainTestStore` (a temporary on-disk store) takes precedence where a test needs relaunch
     /// persistence. The only way UI tests make Plain: scripts/lib/check-isolation.zsh fails on any
     /// other `XCUIApplication(` or on a `launchArguments =` that could drop the isolation argument.
     static func isolated() -> IsolatedApplication {
-        // The test target's app, whatever bundle id it was built with (".dev" on the owner's device).
+        // Whatever bundle id it was built with (".dev" on a device).
         let app = IsolatedApplication()
         app.launchArguments = [IsolatedApplication.inMemoryArgument]
         return app
     }
 
-    /// Closes a menu, sheet or popover with a tap outside it. With the address bar at the top (the
-    /// Duo's inner screen) a tap near the top would edit the address, and menus there hang from the
-    /// bar on the right: the tap goes on the page's leading edge, halfway down (not lower: the
-    /// keyboard's window can hold the bottom third even with no keyboard showing, and swallowed a
-    /// tap there). With the bar at the bottom (a phone) sheets rise from the bottom: the tap goes
-    /// near the top.
-    ///
-    /// The point is taken in the window, not the app: on the Duo's inner screen XCUITest reports
-    /// the app's frame in the screen's portrait axes (669 × 951) while the window and every
-    /// element are in the interface's landscape ones (951 × 669), so a point from the app's frame
-    /// landed off the screen and the tap closed nothing.
-    ///
+    /// Closes a menu, sheet or popover. With the bar at the top the menus hang from the right, so
+    /// the tap goes on the page's leading edge, halfway down (not lower: the keyboard's window can
+    /// hold the bottom third and swallow a tap even with no keyboard showing). With the bar at the
+    /// bottom sheets rise from there, so the tap goes near the top.
     /// Where the bar is comes from the app's rule (`DuoLayout.chromeOnTop`), not from where the
-    /// pill is: the start screen shows its search button mid-screen and the first-run field rests
-    /// up by the keyboard, so a pill above the window's middle sent the tap to the bottom-left
-    /// corner on an iPhone, onto the sheet or a key, and nothing closed.
+    /// pill is: the start screen's search button is mid-screen and the first-run field rests up by
+    /// the keyboard. The point is taken in the window (`windowFrame`).
     func tapOutsideOverlay() {
         let offset = chromeOnTop ? CGVector(dx: 0.05, dy: 0.5) : CGVector(dx: 0.5, dy: 0.1)
         tapInWindow(offset)
     }
 
-    /// The bar is at the top: the app shows its top band (`topBand`, hidden without a top bar), or,
-    /// while the band is faded out (find, the switcher), the app's rule
-    /// (`DuoLayout.tabLayoutAvailable`): a window regular in both size classes and at least
-    /// `FixedChoices.sideTabsMinimumPageWidth` (640 pt) wide: the Duo's inner screen, an iPad.
-    /// Phones, the Duo's outer screen and narrow iPad windows keep it at the bottom.
+    /// The app shows its top band (`topBand`, hidden without a top bar), or, while the band is
+    /// faded out (find, the switcher), the app's rule holds (`DuoLayout.tabLayoutAvailable`): a
+    /// window regular in both size classes and at least `FixedChoices.sideTabsMinimumPageWidth`
+    /// (640 pt) wide.
     var chromeOnTop: Bool {
         if buttons["topBand"].exists { return true }
         let window = windows.firstMatch
@@ -70,13 +59,9 @@ extension XCUIApplication {
         return window.horizontalSizeClass == .regular || window.horizontalSizeClass == .unspecified
     }
 
-    /// Closes the focused address field's sheet (the start screen's, or the search sheet over a
-    /// page), keyboard up: its handle (the sheet rises from the bottom) or Cancel (the bar is at
-    /// the top, the Duo's inner screen), else Command-period while the field has focus (its own
-    /// Escape; elsewhere the key is Stop), else a tap
-    /// outside. A blind tap would land on the address bar at the top, on a key at the bottom, or
-    /// in the search card: beside a side pane XCTest reports Cancel as not hittable, and the tap
-    /// outside landed in the card and left the field open (three tests on dev, 2026-12-10).
+    /// With the keyboard up: its handle (the sheet rises from the bottom) or Cancel (the bar is at
+    /// the top), else Command-period while the field has focus, else a tap outside. A blind tap
+    /// would land on the address bar at the top, on a key at the bottom, or in the search card.
     func closeSearchSheet() {
         let close = buttons["search.close"]
         let cancel = buttons["search.cancel"]
@@ -86,13 +71,12 @@ extension XCUIApplication {
         } else if cancel.exists, cancel.isHittable {
             cancel.tap()
         } else if field.exists, field.hasKeyboardFocus {
-            // Only with the field focused: elsewhere Command-period is Stop, and would stop a
-            // page still loading (codex review, 2026-12-10).
+            // Only with the field focused: elsewhere Command-period is Stop, and would stop a page
+            // still loading.
             typeKey(".", modifierFlags: .command)
             if keyboards.firstMatch.waitForNonExistence(timeout: 3) { return }
-            // Beside a side pane (the Duo's inner screen) XCTest finds no hit point for Cancel,
-            // and the key and the tap outside left the field open (the row swipe's failure,
-            // 2026-12-11): Cancel's middle, through the window.
+            // Beside a side pane (the Duo's inner screen) XCTest finds no hit point for Cancel: its
+            // middle, through the window.
             if cancel.exists, showsInWindow(cancel) { return tapMiddle(of: cancel) }
             tapOutsideOverlay()
         } else {
@@ -100,32 +84,28 @@ extension XCUIApplication {
         }
     }
 
-    /// The app's window: where every element is, and the frame taps and drags are measured in.
-    /// Never the app's own frame, which on the Duo's inner screen is in the screen's portrait axes
-    /// (669 × 951) while the window and its elements are in the interface's landscape ones
-    /// (951 × 669). On a phone and a full-screen iPad the two are the same.
+    /// Where every element is, and the frame taps and drags are measured in. Never the app's own
+    /// frame, which on the Duo's inner screen is in the screen's portrait axes (669 × 951) while
+    /// the window and its elements are in the interface's landscape ones (951 × 669).
     var windowFrame: CGRect {
         let window = windows.firstMatch
         return window.exists ? window.frame : frame
     }
 
-    /// A point at `offset` in the window (normalized to its size, like
-    /// `coordinate(withNormalizedOffset:)`). Every UI test taps and drags at a place in the window
-    /// through this, not through `app.coordinate`, which lands off the Duo's inner screen.
+    /// Normalized to the window's size. Every UI test taps and drags through this, not through
+    /// `app.coordinate`, which lands off the Duo's inner screen.
     func windowPoint(_ offset: CGVector) -> XCUICoordinate {
         let window = windows.firstMatch
         return (window.exists ? window : self).coordinate(withNormalizedOffset: offset)
     }
 
-    /// A tap at `offset` in the window (`windowPoint`).
     func tapInWindow(_ offset: CGVector) {
         windowPoint(offset).tap()
     }
 
-    /// The point at `offset` of `element`'s frame (normalized), placed through the window. On the
-    /// Duo's inner screen XCUITest computes an element's own hit point in the screen's portrait
-    /// axes and finds none (`{-1, -1}`): its `tap()` then lands nowhere, and its swipes start
-    /// from the frame's edge, on the side pane's seam.
+    /// At `offset` of the element's frame (normalized), placed through the window. On the Duo's
+    /// inner screen XCUITest finds no hit point for an element (`{-1, -1}`): its `tap()` then lands
+    /// nowhere, and its swipes start from the frame's edge, on the side pane's seam.
     func point(in element: XCUIElement, at offset: CGVector = CGVector(dx: 0.5, dy: 0.5)) -> XCUICoordinate {
         let window = windowFrame
         let frame = element.frame
@@ -135,9 +115,8 @@ extension XCUIApplication {
         ))
     }
 
-    /// `element` is there and inside the window: what `isHittable` means to these tests, without
-    /// its hit point, which the Duo's inner screen never finds (`point(in:at:)`). A view hidden
-    /// or removed leaves the hierarchy, so a closed pane's list fails it.
+    /// There and inside the window: what `isHittable` means to these tests, without its hit point,
+    /// which the Duo's inner screen never finds (`point(in:at:)`).
     func showsInWindow(_ element: XCUIElement) -> Bool {
         guard element.exists else { return false }
         let frame = element.frame
@@ -146,15 +125,13 @@ extension XCUIApplication {
         return !seen.isEmpty && seen.width >= min(frame.width, 44) && seen.height >= min(frame.height, 20)
     }
 
-    /// A tap on the middle of `element`, through the window (`point(in:at:)`).
     func tapMiddle(of element: XCUIElement) {
         point(in: element).tap()
     }
 
-    /// Scrolls `element`, a list or the sheet that holds one, by a slow drag up its middle (down with
-    /// `to` above `from`; both are parts of its height), and lets it settle. Captures scroll with
-    /// this: the app's first collection view is the tab strip on a wide window, and a swipe on the
-    /// whole app is measured in the screen's portrait axes on the Duo's inner screen and misses.
+    /// A slow drag up its middle (down with `to` above `from`; both are parts of its height), then
+    /// lets it settle. Not a swipe on the app's first collection view, which is the tab strip on a
+    /// wide window, nor on the whole app, which misses on the Duo's inner screen.
     func scroll(_ element: XCUIElement, from start: CGFloat = 0.8, to end: CGFloat = 0.3) {
         point(in: element, at: CGVector(dx: 0.5, dy: start)).press(
             forDuration: 0.05, thenDragTo: point(in: element, at: CGVector(dx: 0.5, dy: end)),
@@ -165,8 +142,7 @@ extension XCUIApplication {
         if row.exists { _ = row.waitForStableFrame() }
     }
 
-    /// Scrolls `scrollable` until the whole of `target` is inside it, at most `limit` drags. Says
-    /// whether it is.
+    /// At most `limit` drags. Says whether the whole of `target` is inside.
     func scroll(_ scrollable: XCUIElement, until target: XCUIElement, limit: Int = 12) -> Bool {
         func shows() -> Bool {
             target.exists && scrollable.frame.intersection(windowFrame).insetBy(dx: -1, dy: 0).contains(target.frame)
@@ -175,10 +151,8 @@ extension XCUIApplication {
         return shows()
     }
 
-    /// A swipe across a list row, inside the row and away from its edges (`point(in:at:)`):
-    /// toward the trailing edge shows its leading actions. Two fifths of the row at a moderate
-    /// speed, meant to show them without a full swipe running the first one (the tests assert
-    /// that they show).
+    /// Away from the row's edges: toward the trailing edge shows its leading actions. Two fifths of
+    /// the row at a moderate speed, meant to show them without a full swipe running the first one.
     func swipeRow(_ row: XCUIElement, towardTrailing: Bool) {
         let start = point(in: row, at: CGVector(dx: towardTrailing ? 0.3 : 0.7, dy: 0.5))
         let end = point(in: row, at: CGVector(dx: towardTrailing ? 0.7 : 0.3, dy: 0.5))
@@ -186,10 +160,9 @@ extension XCUIApplication {
     }
 }
 
-/// Plain, launched only in isolation. Before launching it checks that the launch arguments ask for
-/// isolation, and launches nothing otherwise; right after, it checks that the app reports it (the
-/// marker every isolated window carries) and terminates the app at once if it doesn't, so a build
-/// that ignored the arguments (the Release perf run, once) can't go on using the owner's data.
+/// Launched only in isolation: it launches nothing when the arguments do not ask for it, and right
+/// after the launch it checks the marker every isolated window carries and terminates the app at
+/// once if it is missing, so a build that ignores the arguments can't use the owner's data.
 @MainActor
 final class IsolatedApplication: XCUIApplication {
     /// TestIsolation's arguments and marker (the UI tests can't import BrowserCore).
@@ -208,8 +181,7 @@ final class IsolatedApplication: XCUIApplication {
 
     /// The window rows' warm-up launch (`IPadCaptureTests.testCapture0WindowWarmUp`): it resizes
     /// the window but does not fail when the size shows only from the next launch on (a new
-    /// install's first scene comes up full screen, and a drag there takes effect when the scene
-    /// comes back).
+    /// install's first scene comes up full screen).
     static var isMatrixWindowWarmUp = false
 
     /// A launch from a link (a widget or a shortcut launching Plain cold): the same checks,
@@ -222,19 +194,18 @@ final class IsolatedApplication: XCUIApplication {
     }
 
     /// The device matrix row (scripts/matrix.sh, docs/device-matrix.md): extra launch arguments
-    /// from `PLAIN_MATRIX_ARGS` (appended, never replacing the isolation argument) and the
-    /// orientation from `PLAIN_MATRIX_ORIENTATION` (`landscape` or `portrait`). Unset: nothing.
-    /// The arguments go in once, as one run: a relaunch finds them already there, and an argument
-    /// the test passed itself (`-PlainInMemoryStore`) never keeps the others out. The words are
-    /// split on spaces, so each argument is one word (matrix.sh refuses others).
+    /// from `PLAIN_MATRIX_ARGS` (split on spaces; appended, never replacing the isolation argument)
+    /// and the orientation from `PLAIN_MATRIX_ORIENTATION` (`landscape` or `portrait`). The
+    /// arguments go in once, as one run: a relaunch finds them already there, and an argument the
+    /// test passed itself never keeps the others out.
     private func applyMatrixRow() {
         let environment = ProcessInfo.processInfo.environment
         let extra = (environment["PLAIN_MATRIX_ARGS"] ?? "").split(separator: " ").map(String.init)
         let applied = launchArguments.indices.contains { launchArguments.dropFirst($0).starts(with: extra) }
         if !extra.isEmpty, !applied { launchArguments += extra }
-        // The run's language (`PLAIN_TEST_LANGUAGE`, `L(_:)`): Spanish as a Latin American phone
-        // has it, with any text the catalog misses shown in capitals; or the double-length
-        // pseudolanguage, which finds what clips when text runs long.
+        // `PLAIN_TEST_LANGUAGE`, `L(_:)`: Spanish as a Latin American phone has it, with any text
+        // the catalog misses shown in capitals; or the double-length pseudolanguage, which finds
+        // what clips when text runs long.
         if !launchArguments.contains("-AppleLanguages") {
             switch testLanguage {
             case "es": launchArguments += ["-AppleLanguages", "(es-419)", "-AppleLocale", "es_MX", "-NSShowNonLocalizedStrings", "YES"]
@@ -249,10 +220,9 @@ final class IsolatedApplication: XCUIApplication {
         }
     }
 
-    /// The device matrix's iPad window rows (`PLAIN_MATRIX_WINDOW`, `<width>x<height>` in points):
-    /// drags the system's resize grabber at the window's bottom trailing corner until the window
-    /// has that size, so the app runs in a real window (Split View half or third, a small Stage
-    /// Manager window) with its own size classes. The app holds it there (`-PlainWindowSize`).
+    /// The iPad window rows (`PLAIN_MATRIX_WINDOW`, `<width>x<height>` in points): drags the
+    /// system's resize grabber until the window has that size, so the app runs in a real window
+    /// with its own size classes. The app holds it there (`-PlainWindowSize`).
     private func holdMatrixWindow() {
         let environment = ProcessInfo.processInfo.environment
         let values = (environment["PLAIN_MATRIX_WINDOW"] ?? "").split(separator: "x").compactMap { Double($0) }
@@ -280,9 +250,9 @@ final class IsolatedApplication: XCUIApplication {
             print("MATRIXWINDOW \(windows.firstMatch.frame) for \(target)")
             guard reached() else { continue }
             guard lowered else { return }
-            // The test starts from the app's own first screen: launched again, in this window. Home
-            // first: one killed in the foreground right after the drag came back full screen. The
-            // relaunch's size is checked below; a wrong one is dragged and relaunched again.
+            // Launched again, in this window, so the test starts from the app's own first screen.
+            // Home first: an app killed in the foreground right after the drag comes back full
+            // screen. The relaunch's size is checked below.
             XCUIDevice.shared.press(.home)
             print("MATRIXWINDOW in the background: \(wait(for: .runningBackground, timeout: 5))")
             terminate()
@@ -324,11 +294,9 @@ final class IsolatedApplication: XCUIApplication {
 
 @MainActor
 extension XCUIApplication {
-    /// Sends Plain to the background by bringing Settings forward: the app resigns active and
-    /// leaves the foreground, which saves its tabs and its launch picture. The Home button does not
-    /// do this on the iPhone Duo simulator (Plain stays active there).
-    /// On a real phone (the owner's own) it presses Home instead, which does background the app there,
-    /// so no other app is opened on it.
+    /// By bringing Settings forward: the app leaves the foreground, which saves its tabs and its
+    /// launch picture. The Home button does not do this on the iPhone Duo simulator. On a real
+    /// phone it presses Home instead, so no other app is opened on it.
     static func leaveForAnotherApp() {
         #if targetEnvironment(simulator)
         XCUIApplication(bundleIdentifier: "com.apple.Preferences").activate()
@@ -337,9 +305,9 @@ extension XCUIApplication {
         #endif
     }
 
-    /// Goes to the Home Screen, as a person does: a swipe up from the bottom edge on the iPhone Duo
-    /// simulator, whose Home press closes no app, not even Settings; the Home press everywhere else.
-    /// Never `XCUIDevice.shared.press(.home)` in a test that runs on the Duo: the app stays in front.
+    /// A swipe up from the bottom edge on the iPhone Duo simulator, whose Home press closes no app;
+    /// the Home press everywhere else. Never `XCUIDevice.shared.press(.home)` in a test that runs
+    /// on the Duo: the app stays in front.
     static func goHome() {
         guard isDuoDevice else {
             XCUIDevice.shared.press(.home)
@@ -350,23 +318,21 @@ extension XCUIApplication {
             .press(forDuration: 0.05, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)))
     }
 
-    /// Ends the app so its next launch opens to the last tab, as a person's would: it leaves the
-    /// foreground first (`leaveForAnotherApp`), which writes the launch hint and its picture, and
-    /// only then is terminated. `terminate()` alone kills it in the foreground with no hint, and
+    /// So the next launch opens to the last tab, as a person's would: it leaves the foreground
+    /// first, which writes the launch hint and its picture. `terminate()` alone writes no hint, and
     /// the next launch opens to search with the keyboard up over the last page (`LaunchRules`).
     func terminateKeepingLastTab() {
         Self.leaveForAnotherApp()
         _ = wait(for: .runningBackground, timeout: 5)
-        // The picture's snapshot (`LaunchMemory.snapshotTimeout`, 2 s) and its write. The sleep
-        // stays on purpose: the write has no sign the runner can read, and the product's own
-        // limit bounds it (docs/testing.md, "A product's own time limit is a deadline too").
+        // The picture's snapshot (`LaunchMemory.snapshotTimeout`, 2 s) and its write. The write has
+        // no sign the runner can read, so the product's own limit bounds the sleep
+        // (docs/testing.md, "A product's own time limit is a deadline too").
         Thread.sleep(forTimeInterval: 3)
         terminate()
     }
 
-    /// Waits until the app reports its database open, migrated and attached: the isolation
-    /// marker's value gains `store:ready`. Reads the marker only and drives no UI, so it holds in
-    /// every layout.
+    /// Open, migrated and attached: the isolation marker's value gains `store:ready`. Drives no UI,
+    /// so it holds in every layout.
     func waitForStoreReady(timeout: TimeInterval = 10) -> Bool {
         let ready = NSPredicate(
             format: "identifier == %@ AND value CONTAINS %@",
@@ -400,8 +366,7 @@ extension XCUIApplication {
         return fastWait(for: [XCTNSPredicateExpectation(predicate: started, object: nil)], timeout: timeout) == .completed
     }
 
-    /// Waits until no tab switch runs or waits its turn: the isolation marker's `swiping:0`
-    /// (Debug builds, the ones UI tests run). False when the marker never says.
+    /// The isolation marker's `swiping:0` (Debug builds). False when the marker never says.
     func waitForTabSwitchEnd(timeout: TimeInterval = 10) -> Bool {
         let marker = descendants(matching: .any).matching(identifier: IsolatedApplication.markerIdentifier).firstMatch
         let ended = NSPredicate { _, _ in (marker.value as? String)?.contains("swiping:0") == true }
@@ -420,16 +385,15 @@ extension XCUIApplication {
         return 0
     }
 
-    /// Waits until the app has noted `event` more than `count` times: the moment itself, not a
-    /// screen that should have changed by now. `timeout` only bounds an event that never comes.
+    /// The moment itself, not a screen that should have changed by now. `timeout` only bounds an
+    /// event that never comes.
     func waitForNote(_ event: String, after count: Int, timeout: TimeInterval = 60) -> Bool {
         let came = NSPredicate { [unowned self] _, _ in (noted(event) ?? 0) > count }
         return fastWait(for: [XCTNSPredicateExpectation(predicate: came, object: nil)], timeout: timeout) == .completed
     }
 
-    /// Waits until the launch's first in-app notice lies still: the app says so (`noticeRests`). It is in the
-    /// tree before it is drawn, its frame never moves as it is pressed on, and a tap before then is not for
-    /// it, on purpose.
+    /// The app says so (`noticeRests`): the card is in the tree before it is drawn, and a tap
+    /// before it rests is not for it, on purpose.
     func waitForNoticeAtRest(_ card: XCUIElement) -> Bool {
         waitForNote("noticeRests", after: 0) && card.waitForStableFrame()
     }
@@ -443,16 +407,13 @@ extension XCUIApplication {
         return Int(value[range].dropFirst(7))
     }
 
-    /// Types a key, as `typeKey`, and skips the test when the key never reached Plain at all. The
-    /// iPhone Duo simulator on the test Macs (and test Mac 2's iPhone) stops delivering typed keys
-    /// outside a text field to an app launched after the first key test of a run: not one event
-    /// reaches the app's windows, so the test can't check anything there (docs/decisions.md,
-    /// "⌘-key UI tests on the Duo simulator"). A key that arrives and does nothing still fails.
-    /// With the address field open the simulator loses some keys (no event reaches
-    /// `UIApplication`) and delivers a later one in the same launch (probed 2026-12-21): a key
-    /// that never arrived is typed once more.
+    /// As `typeKey`, but skips the test when the key never reached Plain. The iPhone Duo simulator
+    /// can stop delivering typed keys outside a text field to an app launched after the first key
+    /// test of a run (docs/decisions.md, "⌘-key UI tests on the Duo simulator"). A key that arrives
+    /// and does nothing still fails. With the address field open the simulator loses some keys, so
+    /// one that never arrived is typed once more.
     func typeKeyReachingPlain(_ key: String, modifierFlags: XCUIElement.KeyModifierFlags) throws {
-        // A build that counts no keys: the test's own checks decide, as before.
+        // A build that counts no keys: the test's own checks decide.
         guard let before = keyEventsReached else { return typeKey(key, modifierFlags: modifierFlags) }
         typeKey(key, modifierFlags: modifierFlags)
         let arrived = NSPredicate { [unowned self] _, _ in (keyEventsReached ?? 0) > before }
@@ -470,25 +431,23 @@ extension XCUIApplication {
 
 @MainActor
 extension XCUIApplication {
-    /// The bar holds a "+" (the Duo's vertical bar and top bar). The phone bar has none: there
-    /// New Tab is the page sheet's chip, the tabs menu's first item, the swipe past the last tab
-    /// and Command-T (docs/state-rules.md, section 3).
+    /// The Duo's vertical bar and the top bar. The phone bar has none (docs/state-rules.md, section
+    /// 3).
     var barHasNewTab: Bool {
         let plus = buttons["newTab"].firstMatch
         return plus.exists && plus.isHittable
     }
 
-    /// The phone bar (docs/state-rules.md, "The phone bar"), read on a page: Back on the pill's row
-    /// at the window's foot, upright or on its side. Not the Duo's vertical bar (Back in a column
-    /// beside the pill's row) or the top bar (the pill high in the window).
+    /// Read on a page: Back on the pill's row at the window's foot, upright or on its side. Not the
+    /// Duo's vertical bar (Back in a column beside the pill's row) or the top bar (the pill high in
+    /// the window).
     var onPhoneBar: Bool {
         let back = buttons["back"].firstMatch, pill = buttons["addressPill"].firstMatch
         guard back.exists, pill.exists else { return false }
         return pill.frame.midY > windows.firstMatch.frame.midY && abs(back.frame.midY - pill.frame.midY) < 2
     }
 
-    /// New Tab of the kind on screen, from a page: the bar's "+", or on a phone the page sheet's
-    /// New Tab chip.
+    /// From a page: the bar's "+", or on a phone the page sheet's New Tab chip.
     func tapNewTab(file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertTrue(buttons["more"].firstMatch.waitFor(timeout: 3), file: file, line: line)
         if barHasNewTab { return buttons["newTab"].firstMatch.tap() }
@@ -498,8 +457,7 @@ extension XCUIApplication {
         chip.tap()
     }
 
-    /// A tab of the other kind, from a page (`toPrivate`: from a regular page): the long press on
-    /// the bar's "+", or on a phone the tabs menu (New Private Tab; New Tab from a private page).
+    /// The long press on the bar's "+", or on a phone the tabs menu.
     func tapNewTabOfOtherKind(toPrivate: Bool, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertTrue(buttons["more"].firstMatch.waitFor(timeout: 3), file: file, line: line)
         let item: XCUIElement
@@ -514,11 +472,11 @@ extension XCUIApplication {
         item.tap()
     }
 
-    /// `-PlainHapticLog` (an isolated run only): the app records every haptic that passed its
-    /// gates on a hidden element, `plainHapticLog`, valued `"<count> <kind>,<kind>,…"` (the last 8).
+    /// An isolated run only: the app records every haptic that passed its gates on a hidden
+    /// element, `plainHapticLog`, valued `"<count> <kind>,<kind>,…"` (the last 8).
     static let hapticLogArgument = "-PlainHapticLog"
 
-    /// The haptics played so far: how many, and the last few kinds, oldest first.
+    /// The last few kinds, oldest first.
     func haptics() -> (count: Int, recent: [String]) {
         let log = descendants(matching: .any).matching(identifier: "plainHapticLog").firstMatch
         guard log.exists, let value = log.value as? String else { return (0, []) }
@@ -528,8 +486,8 @@ extension XCUIApplication {
         return (count, recent)
     }
 
-    /// Runs `action`, then checks that exactly `kinds` played, in order: it waits for them, then
-    /// `settle` seconds more so a double fire or a late one shows up too.
+    /// Exactly `kinds`, in order: it waits for them, then `settle` seconds more so a double fire or
+    /// a late one shows up too.
     func expectHaptics(
         _ kinds: [String], timeout: TimeInterval = 5, settle: TimeInterval = 0.8,
         file: StaticString = #filePath, line: UInt = #line, after action: () -> Void
@@ -544,7 +502,6 @@ extension XCUIApplication {
         let after = haptics()
         let new = after.count - before
         let played = new > 0 ? Array(after.recent.suffix(min(new, after.recent.count))) : []
-        // In the test log, as evidence of what played (HapticsTests).
         print("haptic log: +\(new) \(played) (expected \(kinds))")
         XCTAssertEqual(new, kinds.count, "expected haptics \(kinds), got \(new): \(played)", file: file, line: line)
         XCTAssertEqual(played, kinds, file: file, line: line)

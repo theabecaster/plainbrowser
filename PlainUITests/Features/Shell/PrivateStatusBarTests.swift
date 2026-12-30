@@ -1,11 +1,11 @@
 import XCTest
 
-/// The clock and battery over a private window are read on whatever covers it: Messages' paper in the
-/// light app had them white, the private start screen's own color (2026-12-24).
+/// The clock and battery over a private window are read on whatever covers it, such as Messages'
+/// paper in the light app.
 @MainActor
 final class PrivateStatusBarTests: XCTestCase {
-    /// Every surface that can cover a private window, then the window again, on the start screen and on a
-    /// page. A Duo keeps its clock elsewhere: its pictures are looked at.
+    /// Then the window again, on the start screen and on a page. A Duo keeps its clock elsewhere:
+    /// its pictures are looked at.
     func testTheClockReadsOnWhatCoversPrivate() throws {
         continueAfterFailure = true
         executionTimeAllowance = 400
@@ -144,7 +144,8 @@ final class PrivateStatusBarTests: XCTestCase {
         return button
     }
 
-    /// Done where Messages fills the window, its button in a bar that stays beside it.
+    /// Where Messages fills the window Done closes it; elsewhere its button, in a bar that stays
+    /// beside it.
     private func leaveMessages(_ app: XCUIApplication) {
         let back = app.buttons["chat.back"].firstMatch, done = app.buttons["messages.done"].firstMatch
         if !(done.exists && done.isHittable), back.exists, back.isHittable {
@@ -170,7 +171,7 @@ final class PrivateStatusBarTests: XCTestCase {
         XCTAssertTrue(waitUntil(timeout: 4) { Self.contrast(app, battery: true) > 0.5 }, "\(name): so does the battery, over the pane")
     }
 
-    /// How far the ink stands from its ground, 0 to 1: the clock's, in the top leading corner of an iPhone or
+    /// Of the ink from its ground, 0 to 1: the clock's, in the top leading corner of an iPhone or
     /// iPad, or an iPad's Wi-Fi and battery in the trailing one.
     private static func contrast(_ app: XCUIApplication, battery: Bool = false) -> Double {
         guard let image = XCUIScreen.main.screenshot().image.cgImage else { return 0 }

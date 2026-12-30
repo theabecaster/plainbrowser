@@ -1,9 +1,8 @@
 import XCTest
 
-/// Captures of the Passport's scripted scenes (`-PlainPassport <scenario>`), Messages' safety
-/// screens (`-PlainDesign safety:<screen>`) and the lobby music glyph in Messages, for design
-/// review. Debug builds only (the scenes are Debug hooks); it skips itself unless
-/// `PLAIN_CAPTURE=1` reaches the runner. Run it through
+/// The Passport's scripted scenes (`-PlainPassport <scenario>`), Messages' safety screens
+/// (`-PlainDesign safety:<screen>`) and the lobby music glyph in Messages, for design review. Debug
+/// builds only; it skips itself unless `PLAIN_CAPTURE=1` reaches the runner. Run it through
 /// `scripts/matrix.sh --rows 17,17-dark -only-testing:PlainUITests/PassportCaptureTests`.
 @MainActor
 final class PassportCaptureTests: XCTestCase {
@@ -38,8 +37,8 @@ final class PassportCaptureTests: XCTestCase {
         }
     }
 
-    /// The signed-out Passport (owner, 2026-12-08: never an empty card): never signed in, the
-    /// session ended by the server, an update to make, the email step, and Sign Out's end state.
+    /// Never signed in, the session ended by the server, an update to make, the email step, and
+    /// Sign Out's end state.
     func testCapture1SignedOut() throws {
         for (scene, wait) in [("offer", 4.0), ("again-replaced", 4.0), ("update", 4.0), ("email", 4.0), ("motion-out", 9.0)] {
             let app = XCUIApplication.introSeen()
@@ -51,8 +50,8 @@ final class PassportCaptureTests: XCTestCase {
         }
     }
 
-    /// The safety lane's scenes alone (review package 4): requests with their menu, progress and
-    /// failure line, the ban notice, and the card's Notifications row.
+    /// Requests with their menu, progress and failure line, the ban notice, and the card's
+    /// Notifications row.
     func testCapture5SafetyScenes() throws {
         for scene in ["home", "requests", "requests-busy", "requests-failed", "banned"] {
             let app = XCUIApplication.introSeen()
@@ -72,8 +71,8 @@ final class PassportCaptureTests: XCTestCase {
         }
     }
 
-    /// A returning account whose profile did not come back (protocol §9A): the name step, on the
-    /// sheet and on the intro's Messages step.
+    /// A returning account whose profile did not come back: on the sheet and on the intro's
+    /// Messages step.
     func testCapture5NameStep() throws {
         let sheet = XCUIApplication.introSeen()
         sheet.launchArguments += ["-PlainPassport", "name"]
@@ -90,8 +89,8 @@ final class PassportCaptureTests: XCTestCase {
         intro.terminate()
     }
 
-    /// A phone without the account key (review B3): the wait, the choice and its confirmation;
-    /// why a session ended; a sign-in that reached another account (M10, M14).
+    /// A phone without the account key: the wait, the choice and its confirmation; why a session
+    /// ended; a sign-in that reached another account.
     func testCapture6Lifecycle() throws {
         for scene in ["setup-waiting", "setup-missing", "setup-confirm", "setup-many", "again-replaced", "again-email", "deleted", "switch"] {
             let app = XCUIApplication.introSeen()
@@ -99,7 +98,7 @@ final class PassportCaptureTests: XCTestCase {
             app.launch()
             pause(4)
             // The other account's question comes once the made-up sign-in has run, later on a
-            // slower screen (duo-inner-ax5 caught the code step): the shot waits for it.
+            // slower screen: the shot waits for it.
             if scene == "switch" {
                 let asked = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", L("This is a different account"))).firstMatch
                 XCTAssertTrue(asked.waitFor(timeout: 20), "the switch scene never asked")
@@ -115,8 +114,7 @@ final class PassportCaptureTests: XCTestCase {
         }
     }
 
-    /// The end of the signed-in Passport (owner, 2026-12-09): Sign Out, then Delete Account apart,
-    /// and Delete Account's confirmation over it.
+    /// Sign Out, then Delete Account apart, and its confirmation over it.
     func testCapture7DeleteAccount() throws {
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainPassport", "home"]
@@ -191,7 +189,6 @@ final class PassportCaptureTests: XCTestCase {
         }
     }
 
-    /// Report, block and the Blocked list, the privacy rows and the ban notice.
     func testCapture2Safety() throws {
         for screen in ["report", "reportEmpty", "block", "blocked", "blockedEmpty", "privacy", "notifications", "banned"] {
             let app = XCUIApplication.introSeen()
@@ -203,8 +200,8 @@ final class PassportCaptureTests: XCTestCase {
         }
     }
 
-    /// The intro's Messages step, the same sign-in page in place: the start, then each part it
-    /// opens into (`-PlainIntroPassport <scene>`, a scripted account).
+    /// The same sign-in page in place: the start, then each part it opens into
+    /// (`-PlainIntroPassport <scene>`, a scripted account).
     func testCapture4IntroMessages() throws {
         let scenes = ["offer", "email", "email-typo", "email-code", "email-wrong", "handle", "handle-taken", "print"]
         for scene in scenes {
@@ -226,10 +223,8 @@ final class PassportCaptureTests: XCTestCase {
         }
     }
 
-    /// Every step of the one sign-in page that reveals itself, on the Passport's sheet and on the
-    /// intro's Messages step: the start, the email field, a typo, the code, a wrong code, the
-    /// profile, a taken username and the print. The sign-in lane's review set, quicker than
-    /// `testCapture1Passport` and `testCapture4IntroMessages` together.
+    /// Every step of the sign-in page, on the Passport's sheet and on the intro's Messages step.
+    /// Quicker than `testCapture1Passport` and `testCapture4IntroMessages` together.
     func testCapture5SignIn() throws {
         let steps = ["offer", "email", "email-typo", "email-code", "email-wrong", "handle", "handle-taken", "print"]
         for scene in steps {

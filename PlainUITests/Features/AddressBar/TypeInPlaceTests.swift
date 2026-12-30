@@ -1,10 +1,8 @@
 import UIKit
 import XCTest
 
-/// Typing over a page's address loads in the same tab, as in Safari and Chrome (owner,
-/// 2026-11-30: "Same tab"; docs/decisions.md, "Typing loads in the same tab"): typed, pasted,
-/// dictated, cleared and typed, picked from the field's rows, in a private tab, and on the Duo's
-/// inner screen. Back then goes to the page in the same tab's history, and no tab is added.
+/// docs/decisions.md, "Typing loads in the same tab". Back then goes to the page in the same tab's
+/// history, and no tab is added.
 @MainActor
 final class TypeInPlaceTests: XCTestCase {
     private var server: TestServer!
@@ -24,7 +22,7 @@ final class TypeInPlaceTests: XCTestCase {
         return app
     }
 
-    /// The field, opened from the pill over the page and at rest (its address selected).
+    /// Opened from the pill over the page and at rest, its address selected.
     private func focus(_ app: XCUIApplication) -> XCUIElement {
         let field = app.textFields["searchField"]
         if !(field.exists && field.hasKeyboardFocus) {
@@ -35,7 +33,6 @@ final class TypeInPlaceTests: XCTestCase {
         return field
     }
 
-    /// Page A in the tab on screen, from the field a first launch opens.
     private func openPageA(_ app: XCUIApplication) {
         let field = focus(app)
         field.typeText(server.address("/a") + "\n")
@@ -48,7 +45,6 @@ final class TypeInPlaceTests: XCTestCase {
                        "\(message): the bar reads \(app.barTabCount())", file: file, line: line)
     }
 
-    /// Back returns to page A in the same tab's history, and the tab count did not change.
     private func expectSameTab(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         expectTabs(app, "1 tab", "no tab was added", file: file, line: line)
         let back = app.buttons["back"].firstMatch
@@ -78,8 +74,7 @@ final class TypeInPlaceTests: XCTestCase {
         expectSameTab(app)
     }
 
-    /// The phone's ways to a new tab with no "+" in the bar and the pill no longer one of them
-    /// (D4's note): the page sheet's first tab chip and the tabs menu's first item.
+    /// With no "+" in the bar: the page sheet's first tab chip and the tabs menu's first item.
     func testThePhonesWaysToANewTabStay() throws {
         let app = try launch()
         openPageA(app)
@@ -134,8 +129,7 @@ final class TypeInPlaceTests: XCTestCase {
         expectSameTab(app)
     }
 
-    /// The field's microphone shows in the empty field: cleared, then dictated (a scripted phrase,
-    /// a search). The search loads in the same tab.
+    /// The microphone shows only in the empty field. A scripted phrase.
     func testClearingThenDictatingSearchesInTheSameTab() throws {
         let app = try launch(["-PlainTestDictation"])
         openPageA(app)
@@ -157,7 +151,6 @@ final class TypeInPlaceTests: XCTestCase {
         expectTabs(app, "1 tab", "no tab was added")
     }
 
-    /// Cleared, then typed: the same tab.
     func testClearingThenTypingLoadsInTheSameTab() throws {
         let app = try launch()
         openPageA(app)
@@ -169,7 +162,6 @@ final class TypeInPlaceTests: XCTestCase {
         expectSameTab(app)
     }
 
-    /// A favorite picked from the untouched address goes there in the same tab, as typing does.
     func testAFavoriteFromThePageLoadsInTheSameTab() throws {
         let app = try launch(["-PlainSeedFavorites"])
         openPageA(app)
@@ -184,7 +176,6 @@ final class TypeInPlaceTests: XCTestCase {
         expectTabs(app, "1 tab", "no tab was added")
     }
 
-    /// A private page: typing over its address stays in that private tab.
     func testPrivateTypingLoadsInTheSamePrivateTab() throws {
         try startServer()
         let app = try launch(["-PlainOpenPrivate", "http://" + server.address("/a")])
@@ -199,7 +190,7 @@ final class TypeInPlaceTests: XCTestCase {
         expectSameTab(app)
     }
 
-    /// The Duo's inner screen (the top bar): the same tab.
+    /// The top bar.
     func testTypingOnTheDuoInnerScreenLoadsInTheSameTab() throws {
         try skipUnlessAWideWindowIsPossible()
         let app = try launch()

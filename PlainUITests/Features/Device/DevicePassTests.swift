@@ -3,8 +3,8 @@ import PerfSignposts
 import UIKit
 import XCTest
 
-/// The device pass at the end of a release (docs/device-matrix.md, "Device pass"), the parts a UI test can
-/// prove, on the test iPhone. Release build. Made-up data and local pages only. Each prints `DEVICEPASS` lines.
+/// docs/device-matrix.md, "Device pass": the parts a UI test can prove, on the test iPhone. Release
+/// build. Made-up data and local pages only. Each prints `DEVICEPASS` lines.
 @MainActor
 final class DevicePassTests: XCTestCase {
     private var server: TestServer!
@@ -31,7 +31,7 @@ final class DevicePassTests: XCTestCase {
         return ["nominal", "fair", "serious", "critical"][min(3, process.thermalState.rawValue)] + (process.isLowPowerModeEnabled ? " low-power" : "")
     }
 
-    /// The phone's own state, and how long a fixed piece of arithmetic takes: the same phone, slowed or not.
+    /// A fixed piece of arithmetic is timed: the same phone, slowed or not.
     func testPhoneState() {
         var times: [Double] = []
         for _ in 0..<10 {
@@ -46,8 +46,8 @@ final class DevicePassTests: XCTestCase {
 
     // MARK: 20 cold launches
 
-    /// 20 cold launches with the splash, each left by Home: every fourth as soon as the opening shows (then
-    /// brought back), the others after 3 s in use. A launch that crashes, or does not take a key, fails.
+    /// With the splash, each left by Home: every fourth as soon as the opening shows (then brought
+    /// back), the others after 3 s in use. A launch that crashes, or does not take a key, fails.
     func testTwentyColdLaunches() throws {
         executionTimeAllowance = 600
         var app = XCUIApplication.introSeen()
@@ -93,7 +93,7 @@ final class DevicePassTests: XCTestCase {
 
     // MARK: 10 minutes
 
-    /// Ten minutes of use. The same scroll is measured three times before and three times after, in a new tab.
+    /// The same scroll is measured three times before and three times after, in a new tab.
     func testTenMinuteSession() throws {
         executionTimeAllowance = 900
         server = try startTestServer()
@@ -124,7 +124,7 @@ final class DevicePassTests: XCTestCase {
         XCTAssertLessThan(misses.count, 10, "\(misses)")
     }
 
-    /// Memory after every further 100 seconds of the same use: level, or climbing.
+    /// After every further 100 seconds of the same use: level, or climbing.
     func testMemoryOverTheSession() throws {
         executionTimeAllowance = 900
         server = try startTestServer()
@@ -224,7 +224,6 @@ final class DevicePassTests: XCTestCase {
         return pill.isHittable
     }
 
-    /// The address pushed off the bottom edge, a scroll with nothing but the page, and a tap on the edge.
     private func framelessRound(_ app: XCUIApplication, done: () -> Void) {
         guard barShows(app) else { return check("no bar to push", false) }
         let window = app.windows.firstMatch, pill = app.buttons["addressPill"].firstMatch
@@ -242,7 +241,7 @@ final class DevicePassTests: XCTestCase {
         done()
     }
 
-    /// The made-up group with 3,000 items: its messages, its gallery, and back to the page.
+    /// 3,000 items: its messages, its gallery, and back to the page.
     private func chatRound(_ app: XCUIApplication, done: () -> Void) {
         let button = app.buttons["bar.messages"].firstMatch
         guard button.waitFor(timeout: 4) else { return check("no Messages button", false) }
@@ -289,7 +288,8 @@ final class DevicePassTests: XCTestCase {
 
     // MARK: Memory pressure
 
-    /// Heavy tabs until iOS ends pages' processes or warns; then the first tabs again: their page, never a blank one.
+    /// Until iOS ends pages' processes or warns; then the first tabs again: their page, never a
+    /// blank one.
     func testManyHeavyTabs() throws {
         executionTimeAllowance = 780
         server = try startTestServer()
@@ -356,13 +356,13 @@ final class DevicePassTests: XCTestCase {
 
     // MARK: 120 Hz
 
-    /// Run it with the test plan's screen capture set to screenshots: XCTest's own screen recording takes a frame
-    /// from the screen every 100 ms while the sticker falls, and the numbers read as 111 frames a second.
+    /// Run it with the test plan's screen capture set to screenshots: XCTest's own screen recording
+    /// takes a frame from the screen every 100 ms, and the frame rate reads low.
     func testStickerAndBarSwipeFrames() throws {
         executionTimeAllowance = 400
         server = try startTestServer()
         say("low power \(ProcessInfo.processInfo.isLowPowerModeEnabled) thermal \(Self.heat)")
-        // The notice: ages, then its glue fails and it falls.
+        // It ages, then its glue fails and it falls.
         var app = XCUIApplication.introSeen()
         app.launchArguments += [
             "-PlainDeviceProbe", "-PlainNoLaunchSearch", "-PlainMessagesDesign", "standard", "-PlainInAppNotices", "-PlainStickerSeed", "11",
@@ -407,7 +407,7 @@ final class DevicePassTests: XCTestCase {
 
     private var othersPlay: Bool { AVAudioSession.sharedInstance().isOtherAudioPlaying }
 
-    /// A video's sound, as this other app hears it from the system: on while it plays, off when the person leaves
+    /// As this other app hears it from the system: on while it plays, off when the person leaves
     /// Plain, and off when the tab closes. The page's own word stands beside it.
     func testAVideosSoundStops() throws {
         executionTimeAllowance = 200
@@ -454,8 +454,8 @@ final class DevicePassTests: XCTestCase {
 
     // MARK: Away in the middle of something
 
-    /// Picture in Picture from the page: it plays on over another tab and over the Home Screen, and its own button
-    /// brings the video back into the page.
+    /// It plays on over another tab and over the Home Screen, and its own button brings the video
+    /// back into the page.
     func testPictureInPictureAndBack() throws {
         executionTimeAllowance = 200
         server = try startTestServer()
@@ -507,14 +507,14 @@ final class DevicePassTests: XCTestCase {
         say("10 s later: sound \(othersPlay)")
         shot("pip-7-later")
         XCTAssertTrue(onInOtherTab && onAtHome, "it stopped on the way")
-        // Known (1.0 too): the small window closes, Plain stays on the other tab, and the video plays on unseen.
-        // WebKit tells an app of the return button only by a private delegate call.
+        // Known: the small window closes, Plain stays on the other tab, and the video plays on
+        // unseen. WebKit tells an app of the return button only by a private delegate call.
         XCTExpectFailure("The return button does not bring the video's tab to the front") {
             XCTAssertTrue(left, "the video did not come back to the front")
         }
     }
 
-    /// The same with the video's own tab in front: its button puts the video back in its place in the page.
+    /// With the video's own tab in front.
     func testPictureInPictureBackIntoItsPage() throws {
         executionTimeAllowance = 200
         server = try startTestServer()
@@ -543,8 +543,9 @@ final class DevicePassTests: XCTestCase {
         XCTAssertTrue(left)
     }
 
-    /// A video on its way in a made-up chat (twelve seconds) while Plain is in the background: it goes once, whole.
-    /// The upload is made up, so this proves the chat's screen and state, not the network.
+    /// A video on its way in a made-up chat (twelve seconds) while Plain is in the background: it
+    /// goes once, whole. The upload is made up, so this proves the chat's screen and state, not the
+    /// network.
     func testASendWhileAway() throws {
         executionTimeAllowance = 200
         let app = XCUIApplication.introSeen()

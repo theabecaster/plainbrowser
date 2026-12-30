@@ -1,17 +1,16 @@
 import XCTest
 
-/// A remote hand for live walks against the dev server: taps and types in Plain, from one-line
-/// commands a script writes to a folder, so a person or an agent can walk a flow by screenshots.
+/// Live walks against the dev server by screenshots: taps and types in Plain from one-line commands
+/// a script writes to a folder.
 ///
-/// Skipped unless `PLAIN_LIVE_WALK_DIR` names that folder (`TEST_RUNNER_PLAIN_LIVE_WALK_DIR` on
-/// the xcodebuild line). `TEST_RUNNER_PLAIN_DEV_AUTH_SECRET` passes the dev sign-in's secret on
-/// to the app it launches; it is never written anywhere. It touches nothing but the app.
+/// Skipped unless `PLAIN_LIVE_WALK_DIR` names that folder (`TEST_RUNNER_PLAIN_LIVE_WALK_DIR` on the
+/// xcodebuild line). `TEST_RUNNER_PLAIN_DEV_AUTH_SECRET` passes the dev sign-in's secret on to the
+/// app it launches; it is never written anywhere.
 ///
 /// Commands, one per write of `<dir>/cmd.txt` (the answer lands in `<dir>/res.txt`):
 /// `launch [arguments]` (a fresh isolated app each time), `terminate`, `activate`, `home`,
-/// `tap x y`, `long x y`,
-/// `swipe x1 y1 x2 y2` (points from the top left), `type text` (`\n` for return),
-/// `id identifier` (taps the first element with it), `quit`.
+/// `tap x y`, `long x y`, `swipe x1 y1 x2 y2` (points from the top left), `type text` (`\n` for
+/// return), `id identifier` (taps the first element with it), `quit`.
 final class ZZLiveWalkDriver: XCTestCase {
     @MainActor
     func testDrive() throws {

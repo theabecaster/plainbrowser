@@ -1,11 +1,9 @@
 import XCTest
 
-/// The bar's Messages button turning on and off, wherever it stays on screen while Messages shows
-/// (the Duo's vertical bar, the top bars): the circle grows out of the glyph from the finger, and
-/// the button, its neighbours and their places stay as they are (docs/ui-motion.md, "On is a
-/// circle"). For shots and recordings: `scripts/matrix.sh --record --rows
-/// duo-outer,duo-outer-dark,duo-outer-ax3,duo-inner,17,ipad-mini
-/// -only-testing:PlainUITests/MessagesOnCaptureTests`.
+/// Wherever the button stays on screen while Messages shows (the Duo's vertical bar, the top bars):
+/// the circle grows out of the glyph from the finger, and nothing else moves (docs/ui-motion.md,
+/// "On is a circle"). For shots and recordings:
+/// `scripts/matrix.sh --record --rows duo-outer,duo-outer-dark,duo-outer-ax3,duo-inner,17,ipad-mini -only-testing:PlainUITests/MessagesOnCaptureTests`.
 @MainActor
 final class MessagesOnCaptureTests: XCTestCase {
     private var server: TestServer!
@@ -22,10 +20,10 @@ final class MessagesOnCaptureTests: XCTestCase {
 
     func testOnAndOffInAPrivateTab() throws { try turn("private", ["-PlainPrivate"]) }
 
-    /// Nothing unread, then the dot: it goes with the outline and comes back with it.
+    /// It goes with the outline and comes back with it.
     func testTheUnreadDot() throws { try turn("unread", [], scenario: "standard") }
 
-    /// Felt once each way, with the circle, and never when Messages goes by another control.
+    /// And never when Messages goes by another control.
     func testEachTurnIsFeltOnce() throws {
         let app = launch("empty", [XCUIApplication.hapticLogArgument])
         app.go(to: server.address("/a"), heading: "Page A")
@@ -45,7 +43,8 @@ final class MessagesOnCaptureTests: XCTestCase {
         if done.exists, done.isHittable { app.expectHaptics([]) { done.tap() } }
     }
 
-    /// The Duo's vertical bar: the target is 44 pt, past the 38 pt the system gives a button's view.
+    /// On the Duo's vertical bar the target is 44 pt, past the 38 pt the system gives a button's
+    /// view.
     func testItsWholeTargetTakesATap() throws {
         let app = launch("empty", [])
         app.go(to: server.address("/a"), heading: "Page A")
@@ -53,7 +52,7 @@ final class MessagesOnCaptureTests: XCTestCase {
         XCTAssertTrue(button.waitFor(timeout: 20))
         let tabs = app.buttons["tabs"].firstMatch
         try XCTSkipUnless(tabs.exists && abs(tabs.frame.midX - button.frame.midX) < 10, "the vertical bar only")
-        // The slot of a system button is 52 pt with its gap: the capsule and its places are the system's.
+        // A system button's slot is 52 pt with its gap.
         let more = app.buttons["more"].firstMatch, back = app.buttons["back"].firstMatch
         XCTAssertEqual(more.frame.midY - back.frame.midY, 5 * 52, accuracy: 0.5)
         pause(1)
@@ -105,7 +104,6 @@ final class MessagesOnCaptureTests: XCTestCase {
         button.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.65)).tap()
         pause(1.5)
         shot("\(name)-on")
-        // A phone's full-screen Messages takes the bar with it.
         guard stays else { return }
         XCTAssertTrue(button.exists && button.isHittable, "it stays under the finger")
         XCTAssertTrue(button.isSelected, "VoiceOver hears it is on")
@@ -118,8 +116,7 @@ final class MessagesOnCaptureTests: XCTestCase {
         XCTAssertEqual([button.frame] + others.map(\.frame), places, "every button is where it was")
     }
 
-    /// Every bar but a phone's bottom one stays beside Messages: the vertical bar has More in its
-    /// own column, a top bar is in the upper half.
+    /// The vertical bar has More in its own column, a top bar is in the upper half.
     private func staysInSight(_ button: XCUIElement, in app: XCUIApplication) -> Bool {
         let more = app.buttons["more"].firstMatch
         let isColumn = more.exists && abs(more.frame.midX - button.frame.midX) < 10

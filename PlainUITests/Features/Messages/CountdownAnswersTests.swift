@@ -1,13 +1,10 @@
 #if DEBUG
 import XCTest
 
-/// The countdown's answer buttons (countdown-answers-clear, owner 2026-12-16): "👍 I'm in",
-/// "⏳ Late", "👎 Can't" under someone else's running countdown, VoiceOver's group and words, and
-/// the one-time moment over the first countdown a person can answer ("Ana started a countdown. Tap
-/// one to answer."), gone at the first answer or when the chat closes. On the made-up data
+/// The buttons under someone else's running countdown, and the one-time moment over the first one a
+/// person can answer, gone at the first answer or when the chat closes. On the made-up data
 /// (`-PlainMessagesDesign countdown`, Game night holds Ana's running countdown); the moment shows
-/// only with `-PlainCountdownIntro` (the made-up account has had it otherwise). Debug builds.
-///
+/// only with `-PlainCountdownIntro`. Debug builds.
 /// With `PLAIN_CAPTURE=1` the frame strip of the moment runs too.
 @MainActor
 final class CountdownAnswersTests: XCTestCase {
@@ -15,8 +12,7 @@ final class CountdownAnswersTests: XCTestCase {
         continueAfterFailure = false
     }
 
-    /// The buttons say their whole answer to VoiceOver, the emoji silent, as one group named for
-    /// whose countdown it is; a tap answers and they go.
+    /// To VoiceOver: the emoji silent, as one group named for whose countdown it is.
     func testButtonsSayTheirAnswer() throws {
         let app = launch()
         XCTAssertTrue(open("Game night", in: app), "Game night opens")
@@ -36,9 +32,9 @@ final class CountdownAnswersTests: XCTestCase {
         shot("countdown-answers-answered")
     }
 
-    /// An answer the server takes a moment to show (countdown-answer-pending, owner 2026-12-19):
-    /// the tapped button waits at once (selected, its emoji breathing, the others stepped back),
-    /// another tap meanwhile changes nothing, and the buttons go once the answer is shown.
+    /// The server takes a moment to show it: the tapped button waits at once (selected, its emoji
+    /// breathing, the others stepped back), another tap meanwhile changes nothing, and the buttons
+    /// go once the answer is shown.
     func testATappedAnswerWaitsThenShows() throws {
         let app = launch(["-PlainCountdownAnswerDelay", "4"])
         XCTAssertTrue(open("Game night", in: app), "Game night opens")
@@ -62,7 +58,7 @@ final class CountdownAnswersTests: XCTestCase {
         shot("countdown-wait-3-shown")
     }
 
-    /// An answer that never shows: after the wait's limit the buttons come back, none selected.
+    /// After the wait's limit, none selected.
     func testAnAnswerNeverShownComesBack() throws {
         let app = launch(["-PlainCountdownAnswerRefuse"])
         XCTAssertTrue(open("Game night", in: app), "Game night opens")
@@ -77,8 +73,7 @@ final class CountdownAnswersTests: XCTestCase {
         XCTAssertTrue(app.buttons["chat.countdown.answer.in"].firstMatch.exists, "the buttons are all there again")
     }
 
-    /// The first time: the line over the buttons, read first in the group; the first answer
-    /// ends it, and it does not come back in this chat.
+    /// The line is read first in the group, and does not come back in this chat.
     func testFirstTimeMomentEndsWithTheFirstAnswer() throws {
         let app = launch(["-PlainCountdownIntro"])
         XCTAssertTrue(open("Game night", in: app), "Game night opens")
@@ -92,8 +87,7 @@ final class CountdownAnswersTests: XCTestCase {
         shot("countdown-answers-first-time-answered")
     }
 
-    /// Leaving the chat after the line showed ends the moment too: opened again, the buttons stand
-    /// alone.
+    /// Opened again, the buttons stand alone.
     func testFirstTimeMomentEndsWhenTheChatCloses() throws {
         let app = launch(["-PlainCountdownIntro"])
         XCTAssertTrue(open("Game night", in: app), "Game night opens")
@@ -105,15 +99,13 @@ final class CountdownAnswersTests: XCTestCase {
         XCTAssertFalse(line(in: app).exists, "the line never shows a second time")
     }
 
-    /// The moment's frame strip: the line, then the one sweep of light across the buttons.
-    /// In the appearance the run gives (the matrix's rows set it: 17-dark is the dark strip); the
-    /// shots never claim an appearance of their own.
+    /// The line, then the one sweep of light across the buttons. In the appearance the run gives
+    /// (the matrix's rows set it: 17-dark is the dark strip).
     func testCaptureFirstTimeStrip() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         // At the real speed: under `-PlainAnimationSpeed` the window's slowed animations never
-        // report done to XCUITest on the Duo's inner screen, and each step there waited its full
-        // 60 s for idle (duo-inner run, 2026-12-16; at the real speed the same steps idle at once).
-        // The sweep is 0.9 s after 0.5 s: the shots (about ten a second) cover it.
+        // report done to XCUITest on the Duo's inner screen, and each step waits its full 60 s for
+        // idle. The sweep is 0.9 s after 0.5 s: the shots (about ten a second) cover it.
         let app = launch(["-PlainCountdownIntro"])
         let list = app.descendants(matching: .any)["messages.list"].firstMatch
         XCTAssertTrue(list.waitFor(timeout: 30))

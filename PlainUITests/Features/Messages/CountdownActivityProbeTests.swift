@@ -1,16 +1,16 @@
 #if DEBUG
 import XCTest
 
-/// Device probe verifying that a countdown Live Activity started through `SystemActivityKit`
-/// survives the immediate verification update, stays live across backgrounding / 2+ minutes,
-/// and ends cleanly both normally and as a cross-process orphan.
+/// A countdown Live Activity started through `SystemActivityKit` survives the immediate
+/// verification update, stays live in the background for over 2 minutes, and ends cleanly both
+/// normally and as a cross-process orphan.
 @MainActor
 final class CountdownActivityProbeTests: XCTestCase {
     override func setUp() async throws {
         #if targetEnvironment(simulator)
-        // A device probe: it waits past two minutes on the lock screen, longer than the UI plans'
-        // per-test allowance, and a simulator's Live Activities prove nothing about the device.
-        // Run it on the test iPhone with a longer allowance (build/countdown-activity-proof).
+        // It waits past two minutes on the lock screen, longer than the UI plans' per-test
+        // allowance, and a simulator's Live Activities prove nothing about the device. Run it on
+        // the test iPhone with a longer allowance.
         throw XCTSkip("CountdownActivityProbeTests run on a device only")
         #endif
         continueAfterFailure = false
@@ -52,7 +52,7 @@ final class CountdownActivityProbeTests: XCTestCase {
             lockedWithPasscode = isDeviceLockedOnPasscodeOrCoverSheet()
         }
 
-        // (d) check: live=1 (still live after 2 min); skipped if device stayed locked behind passcode
+        // Skipped if the device stayed locked behind a passcode.
         if !lockedWithPasscode {
             let (_, check130sResult) = runPhase("check")
             XCTAssertTrue(

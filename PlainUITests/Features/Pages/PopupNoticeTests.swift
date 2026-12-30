@@ -1,9 +1,7 @@
 import XCTest
 
-/// Pop-ups a page opens without a tap (docs/state-rules.md, "Toasts" and §4): one quiet notice,
-/// "Pop-up blocked · Open", whose Open opens the pop-up as the page's child tab; Site Settings'
-/// Pop-ups lets the site open them by itself, remembered. The engine side is in WebEngineTests
-/// (PopupTests).
+/// docs/state-rules.md, "Toasts" and §4: one quiet notice, "Pop-up blocked · Open", whose Open
+/// opens the pop-up as the page's child tab. The engine side is in WebEngineTests (PopupTests).
 @MainActor
 final class PopupNoticeTests: XCTestCase {
     private var server: TestServer!
@@ -29,8 +27,7 @@ final class PopupNoticeTests: XCTestCase {
         site.tap()
     }
 
-    /// Scrolls Site Settings to `row`: at the largest text sizes its last rows are below the
-    /// menu's fold, as the system draws it.
+    /// At the largest text sizes Site Settings' last rows are below the menu's fold.
     private func reveal(_ row: XCUIElement, in app: XCUIApplication) -> Bool {
         for _ in 0..<4 {
             if row.waitFor(timeout: 1), row.isHittable { return true }
@@ -42,8 +39,8 @@ final class PopupNoticeTests: XCTestCase {
         return row.exists && row.isHittable
     }
 
-    /// The notice arrives once the page tried, never moves the page, and goes by itself; Open
-    /// opens the pop-up as a tab whose Back returns to the page.
+    /// The notice never moves the page, and goes by itself; the opened tab's Back returns to the
+    /// page.
     func testAPopupHeldBackSaysSoAndOpenOpensIt() throws {
         let app = try launch()
         app.go(to: server.address("/popper"), heading: "Popper Page")
@@ -64,7 +61,7 @@ final class PopupNoticeTests: XCTestCase {
         app.waitForPage("Popper Page")
     }
 
-    /// Untouched, the notice leaves after a toast's time and does not come back on that page load.
+    /// After a toast's time; it does not come back on that page load.
     func testTheNoticeLeavesByItselfAndStaysGone() throws {
         let app = try launch()
         app.go(to: server.address("/popper"), heading: "Popper Page")
@@ -74,8 +71,8 @@ final class PopupNoticeTests: XCTestCase {
         XCTAssertFalse(open.waitFor(timeout: 2), "not again on this page load")
     }
 
-    /// Site Settings shows Pop-ups once the page tried; allowing it lets the site open its pop-up
-    /// by itself from the next page load, and the row reads Allowed, checked.
+    /// Pop-ups shows once the page tried; the site opens its pop-up by itself from the next page
+    /// load, and the row reads Allowed, checked.
     func testSiteSettingsAllowsPopupsForTheSite() throws {
         let app = try launch()
         app.go(to: server.address("/popper"), heading: "Popper Page")
@@ -104,7 +101,6 @@ final class PopupNoticeTests: XCTestCase {
         app.tapOutsideOverlay()
     }
 
-    /// A site that never tried has no Pop-ups row.
     func testASiteThatNeverTriedHasNoPopupsRow() throws {
         let app = try launch()
         app.go(to: server.address("/a"), heading: "Page A")

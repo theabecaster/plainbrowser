@@ -1,9 +1,9 @@
 import XCTest
 
-/// The default-browser reminder on screen (docs/decisions.md, "The default-browser reminder really
-/// shows"). When it starts and ends by date is DefaultBrowserAsksTests'. The prompts are forced on, or
-/// `-PlainDefaultBrowserKept` puts an older build's leftovers in place and the real rules decide;
-/// `-PlainDefaultBrowserAnswer` answers for the system; Settings never really opens.
+/// docs/decisions.md, "The default-browser reminder really shows". When it starts and ends by date
+/// is DefaultBrowserAsksTests'. The prompts are forced on, or `-PlainDefaultBrowserKept` puts an
+/// older build's leftovers in place and the real rules decide; `-PlainDefaultBrowserAnswer` answers
+/// for the system; Settings never really opens.
 @MainActor
 final class DefaultAskTests: XCTestCase {
     private var server: TestServer!
@@ -23,7 +23,6 @@ final class DefaultAskTests: XCTestCase {
     private func close(_ app: XCUIApplication) -> XCUIElement { app.buttons["focus.defaultBrowser.close"] }
     private func card(_ app: XCUIApplication) -> XCUIElement { app.buttons["defaultBrowserCardButton"] }
 
-    /// Closes the field and opens it again over the same empty tab.
     private func reopenField(_ app: XCUIApplication) {
         app.closeSearchSheet()
         app.buttons["addressPill"].tap()
@@ -34,7 +33,7 @@ final class DefaultAskTests: XCTestCase {
         XCTAssertTrue(app.textFields["searchField"].hasKeyboardFocus, message)
     }
 
-    /// The launch's own field has the row when the splash goes: decided while it still covers it.
+    /// Decided while the splash still covers it.
     func testTheLaunchFieldHasTheRowUnderTheSplash() throws {
         let app = try launch(["-PlainSplash"])
         // The keyboard rises as the splash goes: the row is there already, not on its way.
@@ -124,8 +123,8 @@ final class DefaultAskTests: XCTestCase {
         XCTAssertFalse(ask(app).waitFor(timeout: 1), "in a private tab")
     }
 
-    /// What the owner's phone may hold (`DefaultBrowserKept`), with a second profile, by the real rules:
-    /// the row is in the first field, and in the other profile's, whose start screen keeps its name.
+    /// With an older build's leftovers (`DefaultBrowserKept`) and a second profile, by the real
+    /// rules; the other profile's start screen keeps its name.
     func testAStuckPhoneSeesTheRowInBothProfiles() throws {
         for kept in ["believed", "closed"] {
             let app = try launchKept(kept)
@@ -146,7 +145,7 @@ final class DefaultAskTests: XCTestCase {
         }
     }
 
-    /// The empty field Plain opens by itself after hours away, over the last page.
+    /// The empty field Plain opens by itself, over the last page.
     func testTheFreshSearchAfterHoursAwayHasTheRow() throws {
         let app = try launchFreshSearch(kept: "believed")
         XCTAssertTrue(ask(app).waitFor(timeout: 5), "over the last page, the field empty")
@@ -177,8 +176,7 @@ final class DefaultAskTests: XCTestCase {
 
 @MainActor
 private extension XCUIApplication {
-    /// New Profile from the switcher, named Work, and its New Tab. From a page: a lone empty tab has
-    /// no switcher.
+    /// From a page: a lone empty tab has no switcher.
     func makeWorkProfile(from address: String) {
         go(to: address, heading: "Page A", timeout: 15)
         openSwitcher()
@@ -197,7 +195,7 @@ private extension XCUIApplication {
         buttons["emptyNewTab"].tap()
     }
 
-    /// Leaves on a page, then launches five hours later with an older build's leftovers.
+    /// Five hours later, with an older build's leftovers.
     static func freshSearch(over address: String, heading: String, kept: String) -> XCUIApplication {
         let first = introSeen()
         first.launchArguments += ["-PlainTestStore", "-PlainResetStore"]
@@ -216,7 +214,7 @@ private extension XCUIApplication {
     }
 }
 
-/// Pictures of the asks (`scripts/matrix.sh`).
+/// For `scripts/matrix.sh`.
 @MainActor
 final class DefaultAskCaptureTests: XCTestCase {
     func testCaptureLaterAsks() throws {
@@ -257,7 +255,6 @@ final class DefaultAskCaptureTests: XCTestCase {
         attachEveryScreen("ask-3-closed")
     }
 
-    /// A phone an older build left stuck, with two profiles, and the fresh search after hours away.
     func testCaptureStuckPhone() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         continueAfterFailure = false

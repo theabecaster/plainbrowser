@@ -1,8 +1,7 @@
 import XCTest
 
-/// Every Plain Team place opens with its mark on a phone (`HelpPlaceDriver`): Settings and the
-/// Passport as sheets over Messages, the page's places on the page once Messages has gone. One
-/// test per place: each is a launch.
+/// On a phone (`HelpPlaceDriver`): Settings and the Passport as sheets over Messages, the page's
+/// places on the page once Messages has gone. One test per place: each is a launch.
 @MainActor
 final class HelpPlaceTests: XCTestCase {
     private var driver: HelpPlaceDriver!
@@ -42,11 +41,11 @@ final class HelpPlaceTests: XCTestCase {
     func testPageCookieBanners() { driver.expectMarked("page.cookieBanners") }
     func testPageZoom() { driver.expectMarked("page.zoom") }
     func testPagePopups() { driver.expectMarked("page.popups") }
-    /// The page tried a pop-up: Pop-ups is in Site Settings, marked.
+    /// The page tried a pop-up.
     func testPagePopupsHeld() { driver.expectMarked("page.popups+held") }
     func testPageDesktopSite() { driver.expectMarked("page.desktopSite") }
     func testPagePermissions() { driver.expectMarked("page.permissions") }
-    /// The site was answered for the camera: its row in Site Settings, marked.
+    /// The site was answered for the camera.
     func testPagePermissionsAsked() { driver.expectMarked("page.permissions+asked") }
     func testPageAppearance() { driver.expectMarked("page.appearance") }
     /// Dark picked for the site: the pill's own control, its current choice marked.
@@ -54,8 +53,8 @@ final class HelpPlaceTests: XCTestCase {
 
     // Each way a mark is drawn shows on screen, then goes: UIKit's pulse (the page sheet's Reader
     // tile), a SwiftUI row (Settings), a SwiftUI footer's control (the Passport's Delete Account).
-    // One launch per test: a slowed mark is long, and three in one test passed the time allowance
-    // on a loaded test Mac.
+    // One launch per test: a slowed mark is long, and three in one test pass the time allowance on
+    // a loaded test Mac.
     func testMarksAreDrawnOnATile() {
         driver.expectVisiblyMarked("page.reader", element: "menu.reader", grows: true)
     }
@@ -69,8 +68,8 @@ final class HelpPlaceTests: XCTestCase {
         driver.expectVisiblyMarked("passport.deleteAccount", element: "passportDelete", grows: true)
     }
 
-    // Reduce Motion: a sheet's row (SwiftUI) and a page sheet's tile (UIKit) each marked with the
-    // tint alone, drawn, and back at rest after. One launch per test, as above.
+    // A sheet's row (SwiftUI) and a page sheet's tile (UIKit) are each marked with the tint alone,
+    // drawn, and back at rest after. One launch per test, as above.
     func testReduceMotionMarksARow() {
         driver.reduceMotion = true
         driver.expectMarked("settings.searchEngine")
@@ -88,10 +87,9 @@ final class HelpPlaceTests: XCTestCase {
 
     func testTabsSwitcher() { driver.expectMarked("tabs.switcher") }
     func testTabsPrivate() { driver.expectMarked("tabs.private") }
-    /// From a lone empty tab the switcher fades in (no card to zoom into): Private still opens.
+    /// From a lone empty tab there is no card to zoom into.
     func testTabsPrivateWhenTheSwitcherFadesIn() {
         driver.expectMarked("tabs.private+fade") { app in
-            // The switcher went to its Private side, with the private tab.
             XCTAssertTrue(app.buttons["galleryPrivate"].isSelected, "Private is the side shown")
             XCTAssertEqual(app.buttons["galleryPrivate"].value as? String, "1 tab")
         }

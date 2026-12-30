@@ -1,9 +1,9 @@
 #if DEBUG
 import XCTest
 
-/// A chat's gallery in its Info (docs/research/chat-gallery-design.md) on the made-up data:
-/// `-PlainMessagesDesign gallery` (Trail Crew, a group of six with 3,000 items, first in the list;
-/// Ivy's and Sam's chats from the media world) and `hidden` (Ivy's chat hides its media).
+/// On the made-up data: `-PlainMessagesDesign gallery` (Trail Crew, a group of six with 3,000
+/// items, first in the list; Ivy's and Sam's chats from the media world) and `hidden` (Ivy's chat
+/// hides its media).
 @MainActor
 final class ChatGalleryUITests: XCTestCase {
     override func setUp() async throws {
@@ -20,7 +20,7 @@ final class ChatGalleryUITests: XCTestCase {
         return app
     }
 
-    /// The header's name opens Info, with the tabs and a row of tiles at its first height.
+    /// At its first height Info shows the tabs and a row of tiles.
     private func openInfo(_ app: XCUIApplication) {
         let title = app.descendants(matching: .any).matching(identifier: "chat.title").firstMatch
         XCTAssertTrue(title.waitFor(timeout: 10))
@@ -32,10 +32,9 @@ final class ChatGalleryUITests: XCTestCase {
         app.descendants(matching: .any).matching(identifier: "chat.gallery.tile")
     }
 
-    /// The tabs dragged up to the top of Info, so the gallery's first rows are on screen: on an
-    /// iPhone Info opens with the tabs low (the header grew with the group's Add Photo, dev
-    /// 2026-12-11), and a row below them was not there to find (tier 1 at da39565f5). Dragged
-    /// from just above the tabs and held at the end, so the list moves by the drag and no more.
+    /// On an iPhone Info opens with the tabs low, and a row below them is not there to find.
+    /// Dragged from just above the tabs and held at the end, so the list moves by the drag and no
+    /// more.
     private func raiseTabs(_ app: XCUIApplication) {
         let tabs = app.segmentedControls["chat.gallery.tabs"].firstMatch
         let list = app.descendants(matching: .any)["chat.info.list"].firstMatch
@@ -49,7 +48,7 @@ final class ChatGalleryUITests: XCTestCase {
         pause(0.6)
     }
 
-    /// A tile with no pin whose whole frame is inside Info's list.
+    /// Its whole frame is inside Info's list.
     private func unpinnedTile(_ app: XCUIApplication) -> XCUIElement? {
         let area = app.descendants(matching: .any)["chat.info.list"].firstMatch.frame
         return tiles(app).allElementsBoundByIndex.first {
@@ -63,8 +62,8 @@ final class ChatGalleryUITests: XCTestCase {
         tabs.buttons[name].tap()
     }
 
-    /// Media, Links and Files each show the chat's items; the first row of tiles is on screen at
-    /// Info's first height, and Report and Leave are in the bar's menu.
+    /// The first row of tiles is on screen at Info's first height, and Report and Leave are in the
+    /// bar's menu.
     func testTheGroupsInfoShowsItsThreeTabs() throws {
         let app = launch()
         openInfo(app)
@@ -84,7 +83,6 @@ final class ChatGalleryUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Leave Group"].firstMatch.waitFor(timeout: 5), "Leave Group is in the menu")
     }
 
-    /// The members row opens every member.
     func testTheMembersRowOpensTheList() throws {
         let app = launch()
         openInfo(app)
@@ -93,7 +91,6 @@ final class ChatGalleryUITests: XCTestCase {
         XCTAssertTrue(app.buttons["chat.info.add"].firstMatch.exists, "the admin can add people")
     }
 
-    /// Hold a tile, Pin: it shows first, with the pin's mark; Unpin takes it back.
     func testPinShowsAnItemFirst() throws {
         let app = launch()
         openInfo(app)
@@ -121,8 +118,8 @@ final class ChatGalleryUITests: XCTestCase {
         XCTAssertNotEqual(tiles(app).firstMatch.label, label, "unpinned, it goes back to its month")
     }
 
-    /// Delete for Me on a tile (owner, 2026-12-11): last in the hold menu, red; the tile leaves
-    /// the gallery. Ivy's chat has two videos: the one that is here goes, the other stays.
+    /// Last in the hold menu, red. Ivy's chat has two videos: the one that is here goes, the other
+    /// stays.
     func testDeleteForMeTakesATileAway() throws {
         let app = launch("media")
         openInfo(app)
@@ -142,7 +139,6 @@ final class ChatGalleryUITests: XCTestCase {
         XCTAssertTrue(app.segmentedControls["chat.gallery.tabs"].exists, "Info stays open")
     }
 
-    /// Links pin too: hold a link, Pin, and it shows first with the pin's mark.
     func testPinALinkShowsItFirst() throws {
         let app = launch()
         openInfo(app)
@@ -164,8 +160,6 @@ final class ChatGalleryUITests: XCTestCase {
         )
     }
 
-    /// Files pin too: hold a file, Pin, and it shows first with the pin's mark; Unpin puts it
-    /// back (the owner asked for pins in every tab; independent review 7).
     func testPinAFileShowsItFirst() throws {
         let app = launch()
         openInfo(app)
@@ -189,9 +183,7 @@ final class ChatGalleryUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: back, object: nil)], timeout: 5), .completed, "unpinned, it loses the mark")
     }
 
-    /// Show in Chat closes Info and the chat goes to the message: an older one, not loaded in the
-    /// chat yet (its history paged, as the store's is), is paged in and comes on screen (review
-    /// indep-8).
+    /// An older message, not loaded in the chat yet: it is paged in and comes on screen.
     func testShowInChatClosesInfo() throws {
         let app = launch("media", extra: ["-PlainMessagesPaged", "6"])
         // Ivy's oldest file, pages above the chat's end where it opens.
@@ -203,9 +195,8 @@ final class ChatGalleryUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [there], timeout: 10), .completed, "the chat paged in the file's message and went to it")
     }
 
-    /// A hidden item Show All showed in the gallery stays shown through Show in Chat, when its
-    /// message has to be paged into the chat first: the grant passes from the gallery to the
-    /// history (review indep-8).
+    /// Its message has to be paged into the chat first: the grant passes from the gallery to the
+    /// history.
     func testShowInChatKeepsAShownHiddenItemShown() throws {
         let app = launch("hidden", extra: ["-PlainMessagesPaged", "6", "-PlainPrivateLock", "faceID", "-PlainPrivateLockAnswer", "unlock"])
         let bubble = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Trail map.pdf")).firstMatch
@@ -225,14 +216,14 @@ final class ChatGalleryUITests: XCTestCase {
         )
     }
 
-    /// The file's row in Files (Info open), its menu's Show in Chat; Info closes.
+    /// With Info open; Info closes.
     private func showInChat(_ app: XCUIApplication, _ name: String, opened: Bool = false) {
         if !opened {
             openInfo(app)
             pick(app, "Files")
         }
-        // Info opens with the tabs low; with Show All's row above the files the file's row is
-        // below the sheet's edge (tier1-m: the press missed it and no menu came).
+        // Info opens with the tabs low; with Show All's row above the files the file's row is below
+        // the sheet's edge.
         raiseTabs(app)
         let row = app.descendants(matching: .any).matching(identifier: "chat.gallery.file")
             .matching(NSPredicate(format: "label CONTAINS %@", name)).firstMatch
@@ -245,7 +236,7 @@ final class ChatGalleryUITests: XCTestCase {
         XCTAssertTrue(app.segmentedControls["chat.gallery.tabs"].waitForNonExistence(timeout: 5), "Info closes")
     }
 
-    /// A file's row opens it in Quick Look over Info; Done comes back to Info.
+    /// Over Info; Done comes back to it.
     func testAFileOpensQuickLook() throws {
         let app = launch("media")
         openInfo(app)
@@ -256,17 +247,16 @@ final class ChatGalleryUITests: XCTestCase {
         XCTAssertTrue(row.waitFor(timeout: 10), "the file is listed")
         let title = app.navigationBars.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Trail map")).firstMatch
         let quickLook = app.descendants(matching: .any)["QLPreviewControllerView"].firstMatch
-        // The made-up document is written to disk just after launch: until it is there the row
-        // has no file to open, so a tap that opened nothing is tried again (three at most). A
-        // Quick Look slow to come is waited for, never tapped through (tier1-m: the second tap
-        // looked for the row under Quick Look).
+        // The made-up document is written to disk just after launch: until it is there the row has
+        // no file to open, so a tap that opened nothing is tried again (three at most). A Quick
+        // Look slow to come is waited for, never tapped through.
         for _ in 0..<3 where !quickLook.exists {
             row.tap()
             _ = quickLook.waitFor(timeout: 10)
         }
         XCTAssertTrue(title.waitFor(timeout: 10), "Quick Look shows the file")
-        // iOS 27's Quick Look closes with a glyph button ("close"), not a "Done" word (tier 1 at
-        // da39565f5): found by its identifier, or either label.
+        // iOS 27's Quick Look closes with a glyph button ("close"), not a "Done" word: found by its
+        // identifier, or either label.
         app.navigationBars.buttons.matching(NSPredicate(
             format: "identifier == 'QLOverlayDoneButtonAccessibilityIdentifier' OR label == 'Done' OR label == 'close'"
         )).firstMatch.tap()
@@ -274,14 +264,13 @@ final class ChatGalleryUITests: XCTestCase {
         XCTAssertTrue(app.segmentedControls["chat.gallery.tabs"].firstMatch.exists, "Info is still there")
     }
 
-    /// A plain address opens in a tab, as its tap in the bubble does: Messages closes and the
-    /// address bar has the site.
+    /// As its tap in the bubble does: Messages closes and the address bar has the site.
     func testALinkOpensATab() throws {
         let app = launch()
         openInfo(app)
         pick(app, "Links")
-        // Info opens with the tabs low (the group's Add Photo): the rows are below the sheet's
-        // edge until the tabs are raised (tier1-m).
+        // Info opens with the tabs low: the rows are below the sheet's edge until the tabs are
+        // raised.
         raiseTabs(app)
         let row = app.descendants(matching: .any).matching(identifier: "chat.gallery.link")
             .matching(NSPredicate(format: "label CONTAINS %@", "alltrails.com")).firstMatch
@@ -296,7 +285,7 @@ final class ChatGalleryUITests: XCTestCase {
         XCTAssertTrue(says().contains("alltrails.com"), "the tab has the address: \(says())")
     }
 
-    /// A post card's row opens Post View over the chat, as the card's tap does.
+    /// Over the chat, as the card's tap does.
     func testACardOpensPostView() throws {
         let app = launch()
         openInfo(app)
@@ -310,7 +299,7 @@ final class ChatGalleryUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["postViewer"].firstMatch.waitFor(timeout: 10), "Post View opens")
     }
 
-    /// A pin outlives a relaunch (the test store on disk keeps the made-up pins).
+    /// The test store on disk keeps the made-up pins.
     func testAPinSurvivesARelaunch() throws {
         let keep = ["-PlainTestStore", "-PlainMessagesKeepPins"]
         var app = launch(extra: keep + ["-PlainResetStore"])
@@ -335,7 +324,6 @@ final class ChatGalleryUITests: XCTestCase {
         XCTAssertTrue((first.value as? String ?? "").contains("Pinned"), "with the pin's mark")
     }
 
-    /// A tile opens the viewer over Info.
     func testATileOpensTheViewer() throws {
         let app = launch("media")
         openInfo(app)
@@ -348,7 +336,7 @@ final class ChatGalleryUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["viewer"].firstMatch.waitForNonExistence(timeout: 5))
     }
 
-    /// A Hide Media chat's gallery is one cover with Show All, on every tab; Show All asks, then shows.
+    /// On every tab; Show All asks, then shows.
     func testHideMediaCoversTheGalleryUntilShowAll() throws {
         let app = launch("hidden", extra: ["-PlainPrivateLock", "faceID", "-PlainPrivateLockAnswer", "unlock"])
         openInfo(app)

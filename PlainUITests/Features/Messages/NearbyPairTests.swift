@@ -1,10 +1,10 @@
 import XCTest
 
-/// People Nearby end to end on two simulators at once (docs/research/nearby.md, "Two-simulator
-/// test"): two fresh accounts on the dev server open People Nearby, find each other, and one adds
-/// the other. `scripts/nearby-pair.sh` runs this test twice in parallel, once per simulator, with
-/// `PLAIN_NEARBY_ROLE` a or b. Skipped unless the role, the run and the dev sign-in's secret reach
-/// the runner (`TEST_RUNNER_…`); the secret goes to the app's environment only, never to a file.
+/// End to end on two simulators at once: two fresh accounts on the dev server open People Nearby,
+/// find each other, and one adds the other. `scripts/nearby-pair.sh` runs this test twice in
+/// parallel, once per simulator, with `PLAIN_NEARBY_ROLE` a or b. Skipped unless the role, the run
+/// and the dev sign-in's secret reach the runner (`TEST_RUNNER_…`); the secret goes to the app's
+/// environment only, never to a file.
 @MainActor
 final class NearbyPairTests: XCTestCase {
     private var env: [String: String] { ProcessInfo.processInfo.environment }
@@ -42,12 +42,10 @@ final class NearbyPairTests: XCTestCase {
             let sent = app.staticTexts.matching(NSPredicate(format: "label == %@", "@\(them) · Requested")).firstMatch
             XCTAssertTrue(sent.waitFor(timeout: 30), "Add on @\(them) shows it was sent")
             shot("a-sent")
-            // Ben accepts on his phone: Ana sees the match live.
             let matched = app.staticTexts.matching(NSPredicate(format: "label == %@", "@\(them) · Friends")).firstMatch
             XCTAssertTrue(matched.waitFor(timeout: 90), "Ana sees Ben accept, live")
             shot("a-matched")
         } else {
-            // Ben sees Ana's request live in Friend Requests, and accepts in place.
             let accept = app.descendants(matching: .any)["addFriends.requestAccept"].firstMatch
             XCTAssertTrue(accept.waitFor(timeout: 90), "Ben sees Ana's add live")
             shot("b-incoming")
@@ -60,7 +58,7 @@ final class NearbyPairTests: XCTestCase {
         }
     }
 
-    /// Signed out: Messages opens the Passport's sign-in. Test Sign-In, then the name and handle.
+    /// Messages opens the Passport's sign-in: Test Sign-In, then the name and handle.
     private func signUp(_ app: XCUIApplication, handle: String, name: String) {
         let field = app.textFields["searchField"]
         XCTAssertTrue(field.waitFor(timeout: 15))
@@ -104,7 +102,7 @@ final class NearbyPairTests: XCTestCase {
         shot("\(handle)-signed-up")
     }
 
-    /// Add Friends from the Messages list's header, then People Nearby's Turn On the first time.
+    /// From the Messages list's header, then People Nearby's Turn On the first time.
     private func openNearby(_ app: XCUIApplication) {
         let addFriends = app.buttons["messages.addFriends"].firstMatch
         let screen = app.descendants(matching: .any)["addFriends"].firstMatch

@@ -1,12 +1,10 @@
 #if DEBUG
 import XCTest
 
-/// The Packages place (docs/research/tracking-codes.md §7.5, §7.6; packages-polish), on the
-/// made-up data (`-PlainMessagesDesign packages`): More shows Packages always; empty, it offers Add
-/// Package, which reads a typed code's carrier and saves it by hand; with packages, "+" in its
-/// header does the same, a code with no carrier is saved too, and a code saved already opens its
-/// package; a saved strip's glyph opens the package's detail, which lists the chat that mentioned
-/// it and jumps to the message; the list marks a package received with a swipe.
+/// On the made-up data (`-PlainMessagesDesign packages`): More shows Packages always; empty, it
+/// offers Add Package, which reads a typed code's carrier; with packages, "+" in its header does
+/// the same, a code with no carrier is saved too, and a code saved already opens its package; a
+/// saved strip's glyph opens the package's detail, which jumps to the message that mentioned it.
 @MainActor
 final class PackagesPlaceTests: XCTestCase {
     override func setUp() async throws {
@@ -109,7 +107,6 @@ final class PackagesPlaceTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "packages.add.notACode").firstMatch.waitFor(timeout: 5))
         XCTAssertFalse(app.buttons["packages.add.save"].isEnabled)
         clear(code)
-        // A code saved already: a tap opens its package.
         code.typeText("1Z999AA10123456784")
         let savedLine = app.buttons["packages.add.saved"].firstMatch
         XCTAssertTrue(savedLine.waitFor(timeout: 5), "it says the code is saved")
@@ -119,7 +116,6 @@ final class PackagesPlaceTests: XCTestCase {
         let detail = app.textFields["package.detail.name"]
         XCTAssertTrue(detail.waitFor(timeout: 5), "its detail")
         XCTAssertEqual(detail.value as? String, "Speakers")
-        // Back to the list, then a code no rule knows: saved with no carrier.
         app.buttons["BackButton"].firstMatch.tap()
         XCTAssertTrue(add.waitFor(timeout: 5))
         add.tap()
@@ -134,8 +130,8 @@ final class PackagesPlaceTests: XCTestCase {
         XCTAssertTrue(generic.label.hasPrefix(L("Package")), generic.label)
     }
 
-    /// Frame strips for the design lead (packages-polish): More with nothing saved, the empty
-    /// place, Add Package empty, with a code read, named, and the list it lands in.
+    /// Frame strips: More with nothing saved, the empty place, Add Package empty, with a code read,
+    /// named, and the list it lands in.
     func testCapturePlaceEmptyAndAdd() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let app = launchWithoutMessages()
@@ -167,8 +163,7 @@ final class PackagesPlaceTests: XCTestCase {
         shot("place-0-5-list")
     }
 
-    /// A rename the store refuses (owner, 2026-12-20): "Couldn't save." with Try Again under the
-    /// name, the typed name kept; the list says it too.
+    /// "Couldn't save." with Try Again under the name, the typed name kept; the list says it too.
     func testCaptureRenameRefused() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let app = XCUIApplication.introSeen()
@@ -197,8 +192,8 @@ final class PackagesPlaceTests: XCTestCase {
         shot("rename-refused-list")
     }
 
-    /// Frame strips for the design lead: the place with one package and with twenty, the
-    /// detail (with Mentioned In), and a row's long-press menu.
+    /// Frame strips: the place with one package and with twenty, the detail (with Mentioned In),
+    /// and a row's long-press menu.
     func testCapturePlace() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         for count in [1, 20] {
@@ -249,7 +244,7 @@ final class PackagesPlaceTests: XCTestCase {
         return app
     }
 
-    /// Plain with no chat open, optionally with `seed` saved packages.
+    /// Optionally with `seed` saved packages.
     private func launchWithoutMessages(seed: Int = 0) -> XCUIApplication {
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainNoLaunchSearch"]
@@ -293,9 +288,9 @@ final class PackagesPlaceTests: XCTestCase {
         XCTAssertTrue(saved.waitFor(timeout: 5), "saved")
     }
 
-    /// Messages closed, on any screen. A wide window (an iPad, the open Duo) shows Messages in the
-    /// side pane, which has no Done: its own close button hides it. Left open, the bar's Messages
-    /// button would close the pane instead of opening the list.
+    /// On any screen. A wide window (an iPad, the open Duo) shows Messages in the side pane, which
+    /// has no Done: its own close button hides it. Left open, the bar's Messages button would close
+    /// the pane instead of opening the list.
     private func closeMessages(_ app: XCUIApplication) {
         let paneClose = app.buttons["sidePane.close"].firstMatch
         let done = app.buttons["messages.done"].firstMatch

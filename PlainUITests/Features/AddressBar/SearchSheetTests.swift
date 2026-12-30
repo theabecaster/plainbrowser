@@ -1,8 +1,5 @@
 import XCTest
 
-/// The search sheet the pill grows into (docs/research/arc-address-expand.md): the field ends at
-/// the sheet's top with the rows under it, and every way out is there: the handle, a swipe down,
-/// a tap on the dimmed page, and Cancel under a top bar.
 @MainActor
 final class SearchSheetTests: XCTestCase {
     private var server: TestServer!
@@ -41,10 +38,8 @@ final class SearchSheetTests: XCTestCase {
         XCTAssertTrue(app.webViews.staticTexts["Page A"].exists, "the page is still there", file: file, line: line)
     }
 
-    /// While the address field is open the bar's Messages button is one more bar button (owner,
-    /// 2026-12-22): on every screen it is there, tappable and enabled exactly when its neighbour
-    /// is, and nothing else offers Messages. From the launch's own field and over a page, typed,
-    /// closed, closed half way, and in a private tab.
+    /// On every screen it is there, tappable and enabled exactly when its neighbour is, and nothing
+    /// else offers Messages.
     func testMessagesActsAsItsNeighboursWhileTheFieldIsOpen() throws {
         server = try startTestServer()
         let app = XCUIApplication.introSeen()
@@ -121,8 +116,6 @@ final class SearchSheetTests: XCTestCase {
         compare("private-empty-open")
     }
 
-    /// A tap on the pill: the field sits at the sheet's top, in the upper part of the screen, and
-    /// the rows start right under it, top down.
     func testTapPutsTheFieldAtTheTopWithRowsUnderIt() throws {
         let app = try launch(["-PlainSeedFavorites", "-PlainSeedHistory"])
         let rest = app.buttons["addressPill"].frame
@@ -160,7 +153,7 @@ final class SearchSheetTests: XCTestCase {
         waitForClosed(app)
     }
 
-    /// A short, slow drag springs back: the sheet stays open and the field keeps the keyboard.
+    /// The field keeps the keyboard.
     func testShortDragSpringsBack() throws {
         let app = try launch()
         let field = focus(app)
@@ -186,7 +179,7 @@ final class SearchSheetTests: XCTestCase {
         waitForClosed(app)
     }
 
-    /// The visible way out: the sheet's handle, or Cancel beside a top bar's field.
+    /// The sheet's handle, or Cancel beside a top bar's field.
     func testTheVisibleAffordanceDismisses() throws {
         let app = try launch()
         _ = focus(app)
@@ -197,8 +190,7 @@ final class SearchSheetTests: XCTestCase {
         waitForClosed(app)
     }
 
-    /// The Reopen toast leaves when the sheet opens: it sat over the rows, the closed tab's row
-    /// among them (clarity audit).
+    /// It would sit over the rows, the closed tab's row among them.
     func testAToastLeavesWhenTheSheetOpens() throws {
         let app = try launch()
         func tabsMenu(_ item: String) {
@@ -228,7 +220,7 @@ final class SearchSheetTests: XCTestCase {
         add(shot)
     }
 
-    /// Open, close and open again at once: the second tap takes the sheet mid-flight.
+    /// The second tap takes the sheet mid-flight.
     func testReopeningMidCloseEndsOpen() throws {
         let app = try launch()
         let field = focus(app)
@@ -243,9 +235,8 @@ final class SearchSheetTests: XCTestCase {
         XCTAssertTrue(app.otherElements["searchCard"].exists)
     }
 
-    /// Browse for Me from the field: armed while empty, Return browses; and the row under the
-    /// field while typing. Over a page the field opens on its address with Copy; the options come
-    /// back once it is cleared.
+    /// Armed while empty, Return browses; and the row under the field while typing. Over a page the
+    /// field opens on its address with Copy; the options come back once it is cleared.
     func testBrowseForMeIsReachableFromTheField() throws {
         let app = try launch(["-PlainTestSummaries"])
         let field = focus(app)
@@ -267,7 +258,7 @@ final class SearchSheetTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Browse for Me"].waitFor(timeout: 5), "Return browsed")
     }
 
-    /// The microphone dictates into the field (a scripted phrase here) and suggestions follow.
+    /// A scripted phrase here.
     func testMicrophoneDictatesIntoTheField() throws {
         let app = try launch(["-PlainTestDictation"])
         let field = focus(app)
@@ -306,8 +297,8 @@ final class SearchSheetTests: XCTestCase {
         attachEveryScreen("late-yes")
     }
 
-    /// Browse for Me while the microphone still listens, from the row and from the armed binoculars
-    /// with Return: dictation ends, the words heard are the question, and the summary is written.
+    /// From the row, and from the armed binoculars with Return: dictation ends, and the words heard
+    /// are the question.
     func testBrowseForMeWhileDictating() throws {
         executionTimeAllowance = 300
         for armed in [false, true] {
@@ -326,7 +317,7 @@ final class SearchSheetTests: XCTestCase {
             XCTAssertEqual(row.value as? String, "plain browser", name)
             XCTAssertEqual(mic.label, "Stop Dictation", "\(name): still listening")
             XCTAssertEqual([mic.frame, browse.frame], places, "\(name): both options keep their places while it listens")
-            // The row, with a run that is 20 s old: a pause after words ends nothing.
+            // With a run that is 20 s old: a pause after words ends nothing.
             if !armed {
                 let ended = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in mic.label != "Stop Dictation" }, object: nil)
                 XCTAssertEqual(fastWait(for: [ended], timeout: 20), .timedOut, "a pause ended dictation")
@@ -343,8 +334,8 @@ final class SearchSheetTests: XCTestCase {
         }
     }
 
-    /// Nothing said: the microphone moves once at 8 s, and dictation ends in sight at 30 s, at the
-    /// real times (the recording of a matrix run shows both). Typing ends a run at once.
+    /// The microphone moves once at 8 s, and dictation ends in sight at 30 s, at the real times.
+    /// Typing ends a run at once.
     func testSilentDictationIsNudgedAndEnds() throws {
         executionTimeAllowance = 300
         let app = try launch(["-PlainTestDictation", "-PlainTestDictationSilent"])
@@ -375,8 +366,8 @@ final class SearchSheetTests: XCTestCase {
         XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: resting, object: nil)], timeout: 3), .completed, "Return ends it")
     }
 
-    /// Dictate with a switch off, or with a recogniser that gives up at once: one line says why,
-    /// at every tap, and the field stays open.
+    /// With a switch off, or a recogniser that gives up at once: one line says why, at every tap,
+    /// and the field stays open.
     func testMicrophoneSaysWhyItCannotListen() throws {
         // Five launches: more than the default two minutes on a loaded Mac.
         executionTimeAllowance = 300
@@ -409,8 +400,8 @@ final class SearchSheetTests: XCTestCase {
         }
     }
 
-    /// The first tap: the field closes under the system's own question, and Allow still dictates into
-    /// it, with no second tap.
+    /// The field closes under the system's own question, and Allow still dictates into it, with no
+    /// second tap.
     func testTheFirstAllowDictates() throws {
         XCUIApplication.introSeen().resetAuthorizationStatus(for: .microphone)
         let launched = try launch(["-PlainTestDictation", "-PlainTestDictationAsks"])
@@ -440,8 +431,7 @@ final class SearchSheetTests: XCTestCase {
         add(attachment)
     }
 
-    /// Turning the phone with the sheet open lays it out again: the field stays on screen at the
-    /// top, inside its card, and turning back restores it.
+    /// The field stays on screen at the top, inside its card, and turning back restores it.
     func testRotationWhileOpenLaysOutAgain() throws {
         try skipIfDuoRotation()
         let app = try launch()

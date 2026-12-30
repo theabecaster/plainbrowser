@@ -1,11 +1,9 @@
 import XCTest
 
-/// The page sheet's handle at the largest text size (sheet-handle-room, 2026-12-21). The sheet
-/// filled the screen there, so on a small phone its handle sat in the strip at the screen's top
-/// where iOS starts its own pull-down: a drag from the handle brought Notification Center down
-/// over a sheet that never moved. An iPhone SE shows it (the matrix's `se` rows); on a phone with a
-/// Dynamic Island the drag worked before the fix too. Phones only: a regular width shows the popover, with
-/// no handle.
+/// At the largest text size a sheet that fills the screen has its handle in the strip at the
+/// screen's top where iOS starts its own pull-down: a drag from it brings Notification Center down.
+/// An iPhone SE shows it (the matrix's `se` rows). Phones only: a regular width shows the popover,
+/// with no handle.
 @MainActor
 final class PageSheetHandleTests: XCTestCase {
     private var server: TestServer!
@@ -33,9 +31,8 @@ final class PageSheetHandleTests: XCTestCase {
         return (app, sheet)
     }
 
-    /// The sheet starts below the system's clock and battery, which iOS draws over it: on the
-    /// folded Duo they stand in a side column and hid Reload (duo-ax-layout, 2026-12-21). Its last
-    /// row is still reached by scrolling.
+    /// iOS draws them over it: on the folded Duo they stand in a side column. The sheet's last row
+    /// is still reached by scrolling.
     func testTheSheetStartsBelowTheSystemsClockAndBattery() throws {
         let (app, sheet) = try openSheetAtTheLargestText()
         attachEveryScreen("page-sheet-below-status")
@@ -52,7 +49,6 @@ final class PageSheetHandleTests: XCTestCase {
         XCTAssertTrue(settings.isHittable)
     }
 
-    /// A drag that starts on the handle and goes most of the way down closes the sheet.
     func testADragFromTheHandleClosesTheSheet() throws {
         let (app, sheet) = try openSheetAtTheLargestText()
         attachEveryScreen("page-sheet-handle")

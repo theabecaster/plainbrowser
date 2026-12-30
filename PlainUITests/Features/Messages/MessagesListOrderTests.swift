@@ -1,13 +1,11 @@
 #if DEBUG
 import XCTest
 
-/// The Messages list on made-up data (`-PlainMessagesDesign arrival`): a new message moves its
-/// conversation to the top (docs/state-rules.md, "Messages: list order"), and the search field
-/// stays a capsule through the app leaving and coming back, focus and typing (it drew square
-/// once until the app came back; owner, 2026-12-09). Debug builds.
-///
-/// With `PLAIN_CAPTURE=1`, `testCaptureArrival` takes shots as fast as it can through the move
-/// at a quarter speed: its shots are the frame strip.
+/// On made-up data (`-PlainMessagesDesign arrival`): docs/state-rules.md, "Messages: list order",
+/// and the search field stays a capsule through the app leaving and coming back, focus and typing.
+/// Debug builds.
+/// With `PLAIN_CAPTURE=1`, `testCaptureArrival` takes shots as fast as it can through the move at a
+/// quarter speed: its shots are the frame strip.
 @MainActor
 final class MessagesListOrderTests: XCTestCase {
     override func setUp() async throws {
@@ -15,7 +13,7 @@ final class MessagesListOrderTests: XCTestCase {
     }
 
     /// Noor's conversation is the last row; after a chat is opened and left, her "Home safe"
-    /// arrives and the row moves to the top, saying it.
+    /// arrives.
     func testAnIncomingMessageMovesItsConversationToTheTop() throws {
         let app = launch()
         XCTAssertTrue(app.descendants(matching: .any)["messages.list"].firstMatch.waitFor(timeout: 30), "Messages opens on its list")
@@ -29,8 +27,7 @@ final class MessagesListOrderTests: XCTestCase {
         XCTAssertTrue(top.label.contains("Home safe"), "the row says her message: \(top.label)")
     }
 
-    /// The search field's corners are the paper behind it, not the field's fill, at the open,
-    /// after the app leaves and comes back, focused, with text, and cleared.
+    /// Its corners are the paper behind it, not the field's fill.
     func testTheSearchFieldStaysACapsule() throws {
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainMessagesDesign", "standard", "-PlainMessagesOpen", "list"]
@@ -54,8 +51,7 @@ final class MessagesListOrderTests: XCTestCase {
         assertCapsule(field, "cleared")
     }
 
-    /// The matrix's shots: the list before and after Noor's message, and its search field
-    /// focused with text.
+    /// The list before and after Noor's message, and its search field focused with text.
     func testCaptureList() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let app = launch()
@@ -74,11 +70,11 @@ final class MessagesListOrderTests: XCTestCase {
         shot("order-search")
     }
 
-    /// The move at a quarter speed, shot after shot.
+    /// At a quarter speed, shot after shot.
     func testCaptureArrival() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
-        // On a timer, no taps: under Reduce Motion a tap waited a minute for the app to idle and
-        // the message came before the first shot (2026-12-09). Nothing asserts the order before.
+        // On a timer, no taps: under Reduce Motion a tap can wait a minute for the app to idle, and
+        // the message comes before the first shot. Nothing asserts the order before.
         let app = launch(["-PlainAnimationSpeed", "0.25", "-PlainMessagesArrivalAfter", "10"])
         XCTAssertTrue(app.descendants(matching: .any)["messages.list"].firstMatch.waitFor(timeout: 30), "Messages opens on its list")
         // Shot after shot, with no query between them (a query takes longer than the move): the
@@ -120,7 +116,7 @@ final class MessagesListOrderTests: XCTestCase {
 
     // MARK: Helpers
 
-    /// A shot's pixels below the status bar (the top tenth), to compare shots by.
+    /// The status bar is the top tenth.
     private static func belowStatusBar(_ shot: XCUIScreenshot) -> Data {
         guard let image = shot.image.cgImage else { return shot.pngRepresentation }
         // Drawn small: a quarter of the width is enough to see a row move, and quick.
@@ -138,8 +134,8 @@ final class MessagesListOrderTests: XCTestCase {
         return drawn ? Data(bytes) : shot.pngRepresentation
     }
 
-    /// Opens the top conversation and comes back: the fixture plays Noor's message after that,
-    /// so the test has seen the order before it whatever the launch took.
+    /// The fixture plays Noor's message once the top conversation was opened and left, so the test
+    /// has seen the order before it whatever the launch took.
     private func startArrival(_ app: XCUIApplication, waitForList: Bool = true) throws {
         let row = try XCTUnwrap(topRow(in: app), "a row to open")
         row.tap()
@@ -157,7 +153,6 @@ final class MessagesListOrderTests: XCTestCase {
         return app
     }
 
-    /// The topmost conversation row on screen.
     private func topRow(in app: XCUIApplication) -> XCUIElement? {
         let rows = app.descendants(matching: .any).matching(identifier: "messages.row").allElementsBoundByIndex
         return rows.filter { $0.exists && !$0.frame.isEmpty }.min { $0.frame.minY < $1.frame.minY }

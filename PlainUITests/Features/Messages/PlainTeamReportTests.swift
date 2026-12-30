@@ -1,10 +1,10 @@
 #if DEBUG
 import XCTest
 
-/// Reporting Plain Team's answers (App Review 1.2, team-report), through the app's own model on the
-/// engine's preview (`-PlainMessagesFixtures -PlainTeamPreview fresh`, Debug builds only): its chat
-/// after Start Fresh, with no hello in it. After Not Now on the AI card the phone's own answer is
-/// all a person sees: it offers Report…, and so does the chat.
+/// App Review guideline 1.2, through the app's own model on the engine's preview
+/// (`-PlainMessagesFixtures -PlainTeamPreview fresh`, Debug builds only): its chat after Start
+/// Fresh, with no hello in it. After Not Now on the AI card the phone's own answer is all a person
+/// sees: it offers Report…, and so does the chat.
 @MainActor
 final class PlainTeamReportTests: XCTestCase {
     override func setUp() async throws {
@@ -62,7 +62,7 @@ final class PlainTeamReportTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["report.done"].firstMatch.waitFor(timeout: 10), "it went")
     }
 
-    /// After Start Fresh the list has Plain Team's row, with no words, and it opens the chat.
+    /// With no words, and it opens the chat.
     func testAfterStartFreshPlainTeamHasItsRow() throws {
         let app = launch("fresh")
         let row = teamRow(app)
@@ -76,7 +76,7 @@ final class PlainTeamReportTests: XCTestCase {
         shot("team-chat-fresh")
     }
 
-    /// A new account: no row until its hello, then one, with the hello's words; never an empty one.
+    /// No row until its hello, then one, with the hello's words; never an empty one.
     func testANewAccountsRowComesWithItsHello() throws {
         let app = launch("new")
         if !teamRow(app).exists { shot("team-row-new-before") }
@@ -111,7 +111,7 @@ final class PlainTeamReportTests: XCTestCase {
         return app
     }
 
-    /// From New Message, as a person finds it whatever the list shows.
+    /// As a person finds it whatever the list shows.
     private func openPlainTeam(_ app: XCUIApplication) {
         app.buttons["messages.new"].firstMatch.tap()
         let search = app.descendants(matching: .any)["messages.people.search"].firstMatch

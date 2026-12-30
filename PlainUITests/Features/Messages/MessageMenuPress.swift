@@ -1,13 +1,11 @@
 import XCTest
 
 extension XCUIApplication {
-    /// Opens the menu of one of the user's own messages and waits for `item` in it; true when it
-    /// shows. The latest own message wholly on screen and clear of Jump to Latest goes first (Edit
-    /// is only on recent ones). Jump floats over the history's trailing corner: a press at the
-    /// row's trailing end landed on it on the iPhone SE (final batch, 2026-12-06). The press lands
-    /// on the message's text near the bubble's trailing end: its first line, or on a reply, under
-    /// the quote, which is a target of its own. A press that brings no menu tries the next one up.
-    /// `required`: false where the item may rightly be missing (Edit, on recent messages only).
+    /// True when `item` shows. The latest own message wholly on screen and clear of Jump to Latest
+    /// goes first (Edit is only on recent ones): Jump floats over the history's trailing corner.
+    /// The press lands on the message's text near the bubble's trailing end: its first line, or on
+    /// a reply, under the quote, which is a target of its own. A press that brings no menu tries
+    /// the next one up. `required`: false where the item may rightly be missing.
     func openOwnMessageMenu(showing item: String, required: Bool = true, file: StaticString = #filePath, line: UInt = #line) -> Bool {
         let history = descendants(matching: .any).matching(identifier: "chat.messages").allElementsBoundByIndex
             .first { $0.isHittable } ?? descendants(matching: .any)["chat.messages"].firstMatch
@@ -60,19 +58,18 @@ extension XCUIApplication {
 }
 
 extension XCUIApplication {
-    /// Puts a list row's swipe actions away with a tap on the row's own content, on the side away
-    /// from the actions (`leading`: the actions shown are the leading ones). A tap at the list's
-    /// middle landed on the row's own Mute where the first row sits there, and a tap on another
-    /// row closed the actions without the row's frame catching up (the Duo's inner screen,
-    /// 2026-12-06); the trailing side of the list can be under the outer screen's floating bar.
-    /// Placed from the list's own corner: an offset from the app's missed in landscape.
+    /// With a tap on the row's own content, on the side away from the actions (`leading`: the
+    /// actions shown are the leading ones). A tap at the list's middle can land on the row's own
+    /// Mute, and a tap on another row closes the actions without the row's frame catching up; the
+    /// trailing side of the list can be under the outer screen's floating bar. Placed from the
+    /// list's own corner: an offset from the app's misses in landscape.
     func putRowActionsAway(_ row: XCUIElement, in list: XCUIElement, leading: Bool) {
         let frame = list.frame
         // The row's own width: the list's frame runs under the outer screen's floating bar.
         let x = leading ? min(frame.width, row.frame.width) * 0.85 : 40
         list.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: row.frame.midY - frame.minY)).tap()
         // Back in place before the next swipe: XCUITest places a swipe from the row's frame, and
-        // one still read as moved started on the side pane's seam (the divider's strip).
+        // one still read as moved starts on the side pane's seam (the divider's strip).
         let back = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             abs(row.frame.minX - list.frame.minX) < 2
         }, object: nil)

@@ -1,7 +1,7 @@
 import XCTest
 
-/// Pictures of the switcher's bar in every state it has, and that no control changes its place from
-/// one to the next. For design review: skips itself unless `PLAIN_CAPTURE=1` reaches the runner.
+/// In every state the bar has: no control changes its place from one to the next. For design
+/// review: skips itself unless `PLAIN_CAPTURE=1` reaches the runner.
 /// `scripts/matrix.sh --record --rows 17,17-dark,duo-outer,duo-inner,ipad-mini -only-testing:PlainUITests/SwitcherBarCaptureTests`.
 @MainActor
 final class SwitcherBarCaptureTests: XCTestCase {
@@ -32,7 +32,7 @@ final class SwitcherBarCaptureTests: XCTestCase {
         app.buttons["galleryRegular"].tap()
         shot(app, "4-other-side", shows: ["galleryMenu", "galleryNewTab"])
 
-        // A second profile with one tab: nothing for More to offer.
+        // With one tab there is nothing for More to offer.
         app.buttons["galleryMenu"].tap()
         let newProfile = app.buttons[L("New Profile…")]
         XCTAssertTrue(newProfile.waitFor(timeout: 3))

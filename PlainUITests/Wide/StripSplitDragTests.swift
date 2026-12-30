@@ -1,14 +1,11 @@
 import XCTest
 
-/// The strip's split gestures, the sidebar's turned horizontal (owner, 2026-12-02: "hover a tab
-/// over another one and make them one split session as well as some other gesture to split them
-/// back into individuals"): a tab dragged onto the middle of another tab and rested there becomes
-/// one split with it, the target on the left, the dragged tab on the right and focused; a split's
-/// entry refuses a tab; a pinch apart on a split's entry separates it. Reordering between tabs is
-/// `TabReorderTests`.
-///
-/// They need a window a split fits in: the Duo's inner screen unfolded (`scripts/duo-fold.sh <sim>
-/// Open`) or an iPad, which the test turns to landscape itself. Elsewhere they skip.
+/// A tab dragged onto the middle of another tab and rested there becomes one split with it, the
+/// target on the left, the dragged tab on the right and focused; a split's entry refuses a tab; a
+/// pinch apart separates it. Reordering between tabs is `TabReorderTests`.
+/// They need a window a split fits in: the Duo's inner screen unfolded
+/// (`scripts/duo-fold.sh <sim> Open`) or an iPad, which the test turns to landscape itself.
+/// Elsewhere they skip.
 @MainActor
 final class StripSplitDragTests: XCTestCase {
     private var server: TestServer!
@@ -62,8 +59,7 @@ final class StripSplitDragTests: XCTestCase {
         app.webViews.staticTexts["Page \(name)"]
     }
 
-    /// Shows each tab once: a tab opened behind another loads its page (and its title) only when
-    /// it first shows.
+    /// A tab opened behind another loads its page (and its title) only when it first shows.
     private func loadTabs(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         wait("three tabs", timeout: 30, file: file, line: line) { self.tabs(app).count == 3 }
         for (index, name) in [(0, "A"), (2, "C"), (1, "B")] {
@@ -79,7 +75,7 @@ final class StripSplitDragTests: XCTestCase {
         element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
     }
 
-    /// Holds `from`, moves onto the middle of `onto` and rests there past the dwell, then lets go.
+    /// Rests there past the dwell, then lets go.
     private func drag(_ from: XCUIElement, onto: XCUIElement, rest: TimeInterval = 0.8) {
         middle(from).press(forDuration: 0.8, thenDragTo: middle(onto), withVelocity: .slow, thenHoldForDuration: rest)
         // The drop's moment, to find the landing in a recording made alongside (`simctl io recordVideo`).
@@ -110,8 +106,7 @@ final class StripSplitDragTests: XCTestCase {
         attachEveryScreen("parked")
     }
 
-    /// A tab moved in the strip, once the tip's time has come (forced here): the one-time tip
-    /// over the strip says a tab dropped on another makes a split.
+    /// Its time is forced here: the one-time tip says a tab dropped on another makes a split.
     func testSplitTipAfterATabDrag() throws {
         let app = try launch(["-PlainShowTip", "split"])
         loadTabs(app)

@@ -1,9 +1,7 @@
 import XCTest
 
-/// A bar's menu that is open when the page finishes loading stays open (fix-relaunch-white's runs
-/// on the iPhone Duo, 2026-12-16: Tabs held while Page A loaded; its menu showed, then closed by
-/// itself as the load ended, before "New Tab" could be tapped). The page's answer is held by the
-/// test server until the menu is up, then sent.
+/// A bar's menu that is open when the page finishes loading stays open. The page's answer is held
+/// by the test server until the menu is up, then sent.
 @MainActor
 final class MenuAcrossLoadEndTests: XCTestCase {
     private var server: TestServer!
@@ -18,18 +16,17 @@ final class MenuAcrossLoadEndTests: XCTestCase {
         return app
     }
 
-    /// Tabs' menu (on the phone bar: More's long press) stays while the page finishes.
+    /// On the phone bar: More's long press.
     func testTheTabsMenuStaysOpenAsThePageFinishesLoading() throws {
         try menuStaysOpenAsTheLoadEnds(item: "menu.newTab") { $0.openTabsMenu() }
     }
 
-    /// The same from Start: the first page of a new tab, whose end turns Start's bar into a
-    /// page's (LaunchTests' case: Page A typed on Start, Tabs held while it loaded).
+    /// From Start: the first page of a new tab, whose end turns Start's bar into a page's.
     func testTheTabsMenuStaysOpenAsTheFirstPageFinishesLoading() throws {
         try menuStaysOpenAsTheLoadEnds(item: "menu.newTab", fromStart: true) { $0.openTabsMenu() }
     }
 
-    /// More's menu (on the phone bar: its page sheet) stays while the page finishes.
+    /// On the phone bar: its page sheet.
     func testMoreStaysOpenAsThePageFinishesLoading() throws {
         try menuStaysOpenAsTheLoadEnds(item: "menu.settings") { app in
             let more = app.buttons["more"].firstMatch
@@ -38,8 +35,8 @@ final class MenuAcrossLoadEndTests: XCTestCase {
         }
     }
 
-    /// The load ends while Tabs is held (the press under way, the menu lifting): the menu that
-    /// opens stays. Each round ends the load at another moment of the 1 s press.
+    /// The press is under way, the menu lifting. Each round ends the load at another moment of the
+    /// 1 s press.
     func testTheTabsMenuStaysWhenThePageFinishesDuringThePress() throws {
         let app = try launch()
         app.go(to: server.address("/a"), heading: "Page A")
@@ -63,16 +60,12 @@ final class MenuAcrossLoadEndTests: XCTestCase {
         XCTAssertEqual(lost, [], "the tabs menu closed when the load ended this long into the press (s)")
     }
 
-    /// Not in the Check plan (2026-12-16): it loses the menu on the Duo simulator of a busy Mac
-    /// (5 of 12 rounds), also with the bar's changes held through the lift, while an iPhone 14 Pro
-    /// shows no stall there; only a real Duo has the system bar it was lost in. Open in
-    /// docs/feedback.md until it is tried once on the owner's Duo.
-    ///
-    /// LaunchTests' case (fix-relaunch-white's recording, 2026-12-16): the first page from Start
-    /// ends while Tabs is held, so the bar's change to a page's buttons waits for the lift; the
-    /// finger lifts while the menu is still growing out of the bar. That change must not land on
-    /// the growing menu. Each round is a fresh launch on Start, a short hold (the menu still
-    /// growing at the lift) and the load's end during it.
+    /// Not in the Check plan: it loses the menu on the Duo simulator of a busy Mac; only a real Duo
+    /// has the system bar it can be lost in. Open in docs/feedback.md.
+    /// The first page from Start ends while Tabs is held, so the bar's change to a page's buttons
+    /// waits for the lift; the finger lifts while the menu is still growing out of the bar, and the
+    /// change must not land on it. Each round is a fresh launch on Start, a short hold and the
+    /// load's end during it.
     func testTheTabsMenuGrowingAtTheLiftSurvivesTheFirstPagesBar() throws {
         server = try startTestServer()
         defer { server.releaseHeld() }

@@ -1,10 +1,9 @@
 import XCTest
 
-/// Until a tab's first page has painted something, the page area is the tab's own ground
-/// (docs/decisions.md, "A tab shows its own ground until its page paints"): private's black,
-/// Plain's paper. The server holds the page, so the moment lasts as long as the test needs; the
-/// middle of the page area is read off the screen. The page itself sets no background: it is
-/// white in the light app, as ever. Shots for the device matrix: `ground-<start>-held`, `-page`.
+/// docs/decisions.md, "A tab shows its own ground until its page paints": private's black, Plain's
+/// paper. The server holds the page, so the moment lasts as long as the test needs; the middle of
+/// the page area is read off the screen. The page itself sets no background: it is white in the
+/// light app. Shots for the device matrix: `ground-<start>-held`, `-page`.
 @MainActor
 final class PageGroundTests: XCTestCase {
     private var server: TestServer!
@@ -27,7 +26,7 @@ final class PageGroundTests: XCTestCase {
         app.submit("http://" + server.address(path))
     }
 
-    /// The color in the middle of the window, 0 to 255.
+    /// 0 to 255.
     private func middle(_ app: XCUIApplication) -> (red: Int, green: Int, blue: Int) {
         guard let image = app.windows.firstMatch.screenshot().image.cgImage,
               let pixel = image.cropping(to: CGRect(x: image.width / 2, y: image.height / 2, width: 1, height: 1)) else { return (-1, -1, -1) }
@@ -39,8 +38,8 @@ final class PageGroundTests: XCTestCase {
         return (Int(rgba[0]), Int(rgba[1]), Int(rgba[2]))
     }
 
-    /// The step from the darkest to the lightest dot of what shows where `element` is, 0 to 255,
-    /// only in the part `part` of it (shares of its size).
+    /// From the darkest to the lightest dot of what shows where `element` is, 0 to 255, in the part
+    /// `part` of it (shares of its size).
     private func contrast(_ element: XCUIElement, in part: CGRect = CGRect(x: 0, y: 0, width: 1, height: 1)) -> Int {
         guard let whole = element.screenshot().image.cgImage else { return 0 }
         let scale = CGAffineTransform(scaleX: CGFloat(whole.width), y: CGFloat(whole.height))
@@ -75,7 +74,6 @@ final class PageGroundTests: XCTestCase {
         }
     }
 
-    /// The page has painted: it looks as it always did.
     private func checkPage(_ name: String, _ app: XCUIApplication, heading: String, line: UInt = #line) {
         app.waitForPage(heading, line: line)
         // Dark Pages turns a page with no design of its own dark in the dark app.
@@ -102,7 +100,7 @@ final class PageGroundTests: XCTestCase {
         }
     }
 
-    /// A page that is in, and can't paint before its style sheet is.
+    /// The page is in, and can't paint before its style sheet is.
     func testAPageWaitingForItsStyle() throws {
         for isPrivate in [true, false] {
             let name = isPrivate ? "style-private" : "style"
@@ -128,7 +126,7 @@ final class PageGroundTests: XCTestCase {
         checkPage("link-private", app, heading: "Slow Page")
     }
 
-    /// Left before its page has painted, a tab's card shows its site, not a sheet of paper.
+    /// Its card shows its site, not a sheet of paper.
     func testATabLeftBeforeItsPagePaints() throws {
         // Inside the card, under its title row, and left of what the next card covers on a phone.
         let phoneFace = CGRect(x: 0.05, y: 0.15, width: 0.35, height: 0.5)
@@ -163,7 +161,7 @@ final class PageGroundTests: XCTestCase {
         }
     }
 
-    /// The error page goes at Reload: under it is the ground, not white.
+    /// Under the error page, which goes at Reload, is the ground, not white.
     func testTryAgainAfterAnError() throws {
         let app = try launch(private: true)
         submit("/held-dropped", in: app)
@@ -177,7 +175,7 @@ final class PageGroundTests: XCTestCase {
         checkPage("again-private", app, heading: "Slow Page")
     }
 
-    /// A private tab that came back after a relaunch loads its page again.
+    /// It loads its page again.
     func testAPrivateTabAfterARelaunch() throws {
         server = try startTestServer()
         let lock = ["-PlainTestStore", "-PlainPrivateLock", "faceID", "-PlainPrivateLockAnswer", "unlock"]
@@ -198,7 +196,7 @@ final class PageGroundTests: XCTestCase {
         checkPage("relaunch-private", app, heading: "Slow Page")
     }
 
-    /// A window a script opened, whose page is slow.
+    /// Its page is slow.
     func testAWindowAScriptOpened() throws {
         let app = try launch(private: true)
         submit("/held-link", in: app)
@@ -211,7 +209,7 @@ final class PageGroundTests: XCTestCase {
         checkPage("window-private", app, heading: "Slow Page")
     }
 
-    /// A window a page opened to write into has no page on its way: what is written shows.
+    /// It has no page on its way: what is written shows.
     func testAWindowItsOpenerWritesInto() throws {
         let app = try launch(private: true)
         submit("/held-link", in: app)
@@ -220,7 +218,7 @@ final class PageGroundTests: XCTestCase {
         checkPage("written-private", app, heading: "Written Page")
     }
 
-    /// A PDF is drawn in a view of its own, by no document.
+    /// It is drawn in a view of its own, by no document.
     func testAPDF() throws {
         let app = try launch(private: true)
         submit("/dl/report.pdf", in: app)

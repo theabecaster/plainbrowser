@@ -1,8 +1,7 @@
 import XCTest
 
-/// Signed out, the Passport never shows an empty card (owner, 2026-12-08): the sign-in page says
-/// what Messages is and offers one way in. Each entry a signed-out person has still reaches it and
-/// still closes; the card comes with an account and goes with it.
+/// Signed out, the Passport never shows an empty card: the sign-in page offers one way in, which
+/// each entry reaches and closes.
 @MainActor
 final class SignedOutPassportTests: XCTestCase {
     override func setUp() {
@@ -13,8 +12,7 @@ final class SignedOutPassportTests: XCTestCase {
         app.descendants(matching: .any)[id].firstMatch
     }
 
-    /// A fresh install that skipped sign-in: the bar's Messages button opens the sign-in page,
-    /// with no card, and Done closes it; a second tap opens it again.
+    /// On a fresh install that skipped sign-in. Done closes it; a second tap opens it again.
     func testMessagesButtonOpensTheSignInPageWithNoCard() {
         let app = XCUIApplication.introSeen()
         app.launch()
@@ -34,8 +32,8 @@ final class SignedOutPassportTests: XCTestCase {
         }
     }
 
-    /// Every signed-out state (never signed in, a session the server ended, an account deleted
-    /// elsewhere, an email sign-in in progress) shows the sign-in, never the card.
+    /// Never signed in, a session the server ended, an account deleted elsewhere, an email sign-in
+    /// in progress.
     func testSignedOutStatesShowNoCard() {
         for scene in ["offer", "again-replaced", "deleted", "email-code"] {
             let app = XCUIApplication.introSeen()
@@ -51,8 +49,8 @@ final class SignedOutPassportTests: XCTestCase {
         }
     }
 
-    /// The code's keys stay under the form, so Change beside the address answers the first tap (an iPad's
-    /// number pad is a popover that covered the address and took that tap, 2026-12-29).
+    /// So Change beside the address answers the first tap: an iPad's number pad is a popover that
+    /// would cover the address and take that tap.
     func testTheCodesKeysLeaveTheFormFree() {
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainPassport", "email-code"]
@@ -70,9 +68,8 @@ final class SignedOutPassportTests: XCTestCase {
         XCTAssertTrue(code.waitForNonExistence(timeout: 3), "Change did not answer the first tap")
     }
 
-    /// A new install whose old session cannot be handed over yet (the Keychain refused; reset
-    /// proofs, auth §7.8): the sign-in fails with its usual line, the way in stays where it was,
-    /// and the same tap again signs in. Never a screen with no way on.
+    /// A new install whose old session cannot be handed over yet: the sign-in fails with its usual
+    /// line, and the way in stays where it was. Never a screen with no way on.
     func testASignInTheKeychainRefusedSaysTryAgainAndTheSameTapWorks() {
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainPassport", "signin-keychain"]
@@ -89,7 +86,7 @@ final class SignedOutPassportTests: XCTestCase {
         app.terminate()
     }
 
-    /// Sign Out: the signed-in card goes and the sign-in page takes its place on the same sheet.
+    /// The sign-in page takes its place on the same sheet.
     func testSignOutTakesTheCardAway() {
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainPassport", "motion-out"]
@@ -99,7 +96,7 @@ final class SignedOutPassportTests: XCTestCase {
         XCTAssertFalse(any(app, "passportCard").exists, "the card stayed after Sign Out")
     }
 
-    /// The session ended by the server: the same, with its line.
+    /// By the server: the same, with its line.
     func testSessionEndedTakesTheCardAway() {
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainPassport", "motion-ended"]
@@ -109,7 +106,7 @@ final class SignedOutPassportTests: XCTestCase {
         XCTAssertFalse(any(app, "passportCard").exists, "the card stayed after the session ended")
     }
 
-    /// A new account from the signed-out page: the card arrives with the username step.
+    /// From the signed-out page: the card arrives with the username step.
     func testNewAccountBringsTheCard() {
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainPassport", "motion-in"]

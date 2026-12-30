@@ -1,11 +1,10 @@
 import XCTest
 
-/// Captures of Plain Team's chat (docs/research/team-friend-design.md §2): the chat with every
-/// answer state, the report editor, an AI answer, Info, the device card and its
+/// The chat with every answer state, the report editor, an AI answer, Info, the device card and its
 /// capsule, and the frame strips of an answer and its card arriving and of the device card's
-/// arrival and Share (normal motion and Reduce Motion). Debug builds; skips itself unless `PLAIN_CAPTURE=1`. Run it with
-/// `scripts/matrix.sh --rows se,17,max,duo-outer,duo-inner,ipad-mini,17-dark,17-ax3
-/// -only-testing:PlainUITests/PlainTeamCaptureTests`.
+/// arrival and Share (normal motion and Reduce Motion). Debug builds; skips itself unless
+/// `PLAIN_CAPTURE=1`. Run it with
+/// `scripts/matrix.sh --rows se,17,max,duo-outer,duo-inner,ipad-mini,17-dark,17-ax3 -only-testing:PlainUITests/PlainTeamCaptureTests`.
 @MainActor
 final class PlainTeamCaptureTests: XCTestCase {
     private var server: TestServer!
@@ -16,8 +15,8 @@ final class PlainTeamCaptureTests: XCTestCase {
         server = try startTestServer()
     }
 
-    /// Plain Team's picture, the app icon in use (owner, 2026-12-16): its list row beside the round
-    /// faces of friends, the chat's header, and Info.
+    /// The app icon in use: its list row beside the round faces of friends, the chat's header, and
+    /// Info.
     func testCapture0Avatar() throws {
         let app = launch("team")
         let list = app.descendants(matching: .any)["messages.list"].firstMatch
@@ -35,10 +34,10 @@ final class PlainTeamCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// Plain Team's picture is the icon iOS draws on the Home Screen: for Dawn, then Night after
-    /// Settings > App Icon changed it, the Home Screen's icon and the list's Plain Team row, side
-    /// by side for review. It changes the real Home Screen icon (`-PlainRealAppIcon`, simulator
-    /// only), and leaves Dawn. Not on the Duo: its Home press does not reach the Home Screen.
+    /// For Dawn, then Night after Settings > App Icon changed it: the Home Screen's icon and the
+    /// list's Plain Team row, side by side for review. It changes the real Home Screen icon
+    /// (`-PlainRealAppIcon`, simulator only), and leaves Dawn. Not on the Duo: its Home press does
+    /// not reach the Home Screen.
     func testCapture0AvatarMatchesHomeScreenIcon() throws {
         #if !targetEnvironment(simulator)
         throw XCTSkip("never on a device: it changes the owner's Home Screen icon")
@@ -74,7 +73,7 @@ final class PlainTeamCaptureTests: XCTestCase {
     /// `AppIcons.realIconArgument`.
     private static let realIcon = "-PlainRealAppIcon"
 
-    /// Settings > App Icon picks `choice`, as a person would, and the system's alert is answered.
+    /// In Settings > App Icon, as a person would; the system's alert is answered.
     private func pickIcon(_ choice: String) {
         let app = XCUIApplication.introSeen()
         app.launchArguments += [Self.realIcon, "-PlainOpen", "http://" + server.address("/article")]
@@ -114,7 +113,6 @@ final class PlainTeamCaptureTests: XCTestCase {
         add(attachment)
     }
 
-    /// The chat at its newest, its top (the welcome), and the report editor.
     func testCapture1Chat() throws {
         let app = launch("team")
         openPlainTeam(app)
@@ -134,8 +132,6 @@ final class PlainTeamCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// The AI card at the first question (team-ai-consent, 2026-12-20), Allow, the AI's answer under
-    /// the folded line, and Info with no AI switch.
     func testCapture2AIAnswer() throws {
         let app = launch("team-ai")
         openPlainTeam(app)
@@ -157,8 +153,8 @@ final class PlainTeamCaptureTests: XCTestCase {
         if title.waitFor(timeout: 5) {
             title.tap()
             pause(1.5)
-            // The help chat's gallery has one kind, Links, and none of it: no switcher, no
-            // heading, no empty line (design lead, 2026-12-15).
+            // The help chat's gallery has one kind, Links, and none of it: no switcher, no heading,
+            // no empty line.
             XCTAssertFalse(app.segmentedControls["chat.gallery.tabs"].firstMatch.exists, "no switcher")
             XCTAssertFalse(app.descendants(matching: .any)["chat.gallery.heading"].firstMatch.exists, "no heading")
             XCTAssertFalse(app.descendants(matching: .any)["chat.info.aiAnswers"].firstMatch.exists, "no AI switch: the line in the chat is the way")
@@ -167,7 +163,7 @@ final class PlainTeamCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// Info on the help chat once Plain Team sent a link: the Links heading over it, no switcher.
+    /// Once Plain Team sent a link: the Links heading over it, no switcher.
     func testCapture2InfoWithLinks() throws {
         let app = launch("team-ai", extra: ["-PlainFixtureTeamLink", "-PlainFixtureTeamAccountChoice", "yes"])
         openPlainTeam(app)
@@ -181,9 +177,9 @@ final class PlainTeamCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// The frame strip: a question, then its answer and card arriving together, at a quarter speed.
-    /// The answer waits 2.5 s (`-PlainTeamAnswerDelay`): the send's tap returns only once the
-    /// app is idle, so an answer that came with the question had landed before the first frame.
+    /// A question, then its answer and card arriving together, at a quarter speed. The answer waits
+    /// 2.5 s (`-PlainTeamAnswerDelay`): the send's tap returns only once the app is idle, so an
+    /// answer that came with the question would land before the first frame.
     func testCapture3AnswerArriving() throws {
         let app = launch("team", extra: ["-PlainAnimationSpeed", "0.25", "-PlainTeamAnswerDelay", "2.5"])
         openPlainTeam(app)
@@ -202,8 +198,8 @@ final class PlainTeamCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// The device card (docs/research/team-assistant-next.md §2): the card as it arrives, then
-    /// folded to "Shared"; an earlier ask answered Not Now sits above as "Not shared".
+    /// As it arrives, then folded to "Shared"; an earlier ask answered Not Now sits above as "Not
+    /// shared".
     func testCapture4DeviceCard() throws {
         let app = launch("team-device")
         openPlainTeam(app)
@@ -218,8 +214,8 @@ final class PlainTeamCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// Frame strips at a quarter speed: the device card arriving, then Share folding it, in normal
-    /// motion and in Reduce Motion (`-PlainReduceMotion`, the app's stand-in for the setting).
+    /// At a quarter speed: the device card arriving, then Share folding it, in normal motion and in
+    /// Reduce Motion (`-PlainReduceMotion`, the app's stand-in for the setting).
     func testCapture5DeviceStrips() throws {
         for (motion, extra) in [("motion", [String]()), ("reduce", ["-PlainReduceMotion"])] {
             let app = launch("team-device", extra: ["-PlainAnimationSpeed", "0.25"] + extra)
@@ -245,7 +241,7 @@ final class PlainTeamCaptureTests: XCTestCase {
         app.buttons["chat.composer.send"].firstMatch.tap()
     }
 
-    /// Shots as fast as the screen gives them, for `seconds`.
+    /// As fast as the screen gives them.
     private func strip(_ name: String, seconds: TimeInterval) {
         let start = Date()
         var index = 0
@@ -257,8 +253,8 @@ final class PlainTeamCaptureTests: XCTestCase {
 
     private func launch(_ scenario: String, extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication.introSeen()
-        // A page open at launch: with no tab, a launch dives into search, and on the Duo's inner
-        // screen that search came up over the pane after every try to put it away.
+        // A page open at launch: with no tab, a launch dives into search, which on the Duo's inner
+        // screen keeps coming up over the pane.
         app.launchArguments += ["-PlainMessagesDesign", scenario, "-PlainMessagesOpen", "list", "-PlainOpen", "http://" + server.address("/article")] + extra
         app.launch()
         let cancel = app.buttons["search.cancel"].firstMatch

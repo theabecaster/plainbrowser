@@ -8,9 +8,9 @@ import XCTest
 /// then export the attachments with `xcrun xcresulttool export attachments`.
 @MainActor
 final class CaptureTests: XCTestCase {
-    /// The test server of the merged walks below (each starts its own in its prepare step).
+    /// Each merged walk starts its own in its prepare step.
     var server: TestServer!
-    /// NewTab walk: PLAIN_CAPTURE_TAG, prefixed to its shots.
+    /// PLAIN_CAPTURE_TAG, prefixed to the shots.
     var newTabTag = ""
 
     func testCaptureShellStates() throws {
@@ -38,14 +38,12 @@ final class CaptureTests: XCTestCase {
         pause(2.5)
         attachEveryScreen("2-page")
 
-        // URL bar focus: the pill grows into the search sheet.
         app.buttons["addressPill"].tap()
         pause(1)
         attachEveryScreen("3-focus")
         field.typeText("Plain")
         pause(1.5)
         attachEveryScreen("4-suggestions")
-        // Clear the field (no rows left), then close the sheet (its Close, or a tap outside it).
         field.buttons.firstMatch.tap()
         pause(0.5)
         app.closeSearchSheet()
@@ -74,8 +72,6 @@ final class CaptureTests: XCTestCase {
         attachEveryScreen("7-after-refresh")
     }
 
-    /// The sheets the shell presents: page menu, Settings, Search Engine, History, and the
-    /// favorites strip's menu and editor.
     func testCaptureSheets() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let server = try TestServer()
@@ -132,8 +128,8 @@ final class CaptureTests: XCTestCase {
         attachEveryScreen("s7-back-to-search")
     }
 
-    /// The bar over a page with a fixed footer, expanded and collapsed: the footer sits above
-    /// the resting bar, and the scroll edge effect keeps text under the bar readable.
+    /// The footer sits above the resting bar, and the scroll edge effect keeps text under the bar
+    /// readable.
     func testCaptureFixedFooter() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let server = try TestServer()
@@ -160,9 +156,9 @@ final class CaptureTests: XCTestCase {
         attachEveryScreen("f3-page-end")
     }
 
-    /// The engine wiring: a page, its menu, the reader view and a permission prompt. Grant the
-    /// app location first (`xcrun simctl privacy <udid> grant location <bundle id>`), so the
-    /// site's prompt is Plain's, not the system's.
+    /// A page, its menu, the reader view and a permission prompt. Grant the app location first
+    /// (`xcrun simctl privacy <udid> grant location <bundle id>`), so the site's prompt is Plain's,
+    /// not the system's.
     func testCaptureEngine() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let server = try TestServer()
@@ -210,10 +206,7 @@ final class CaptureTests: XCTestCase {
         pause(1)
     }
 
-    /// Tabs (M2): a few real pages, the gallery, a slow bar swipe and a slow swipe up (for the
-    /// screen recording's mid-gesture frames), private tabs, the archive, the page menu with its
-    /// zoom row, and the Downloads sheet. Real sites need the network; the download comes from the
-    /// TestServer.
+    /// Real sites need the network; the download comes from the TestServer.
     func testCaptureTabs() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let server = try TestServer()
@@ -238,7 +231,6 @@ final class CaptureTests: XCTestCase {
         }
         attachEveryScreen("t1-page")
 
-        // Gallery from the tabs button, then back with a card.
         app.openSwitcher()
         pause(1.5)
         attachEveryScreen("t2-gallery")
@@ -247,7 +239,7 @@ final class CaptureTests: XCTestCase {
         cards.matching(NSPredicate(format: "label BEGINSWITH %@", "Hacker News")).firstMatch.tap()
         pause(1.5)
 
-        // A slow bar swipe toward the next tab, held mid-way, then let go.
+        // Slow and held mid-way, for the recording's mid-gesture frames.
         let pill = app.buttons["addressPill"]
         let start = pill.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.5))
         start.press(forDuration: 0.05, thenDragTo: pill.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)),
@@ -257,8 +249,8 @@ final class CaptureTests: XCTestCase {
         pill.swipeRight(velocity: .fast)
         pause(1.5)
 
-        // A slow swipe up from the bar into the gallery. A bar at the top (the Duo's inner screen)
-        // has no swipe up (state rules, "Duo inner"): Tabs opens the gallery there.
+        // A bar at the top (the Duo's inner screen) has no swipe up (docs/state-rules.md, "Duo
+        // inner"): Tabs opens the gallery there.
         if !app.chromeOnTop {
             pill.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(
                 forDuration: 0.05, thenDragTo: app.windowPoint(CGVector(dx: 0.5, dy: 0.45)),
@@ -272,11 +264,10 @@ final class CaptureTests: XCTestCase {
         XCTAssertTrue(app.scrollViews["tabGallery"].waitFor(timeout: 3), "the gallery is open")
         attachEveryScreen("t3-gallery-swipe")
 
-        // Private: the toggle, a private page, the private gallery.
         app.buttons["galleryPrivate"].tap()
         pause(1.2)
         attachEveryScreen("t4-private-empty")
-        // An empty list has one New Tab: the empty state's button (state rules, principle 8).
+        // An empty list has one New Tab: the empty state's button.
         app.buttons["emptyNewTab"].tap()
         pause(1)
         field.typeText("en.wikipedia.org/wiki/Private_browsing\n")
@@ -288,7 +279,6 @@ final class CaptureTests: XCTestCase {
         app.buttons["galleryRegular"].tap()
         pause(1)
 
-        // The regular list while a private tab is on screen has no Done (state rules §6).
         XCTAssertFalse(app.buttons["galleryDone"].exists, "no Done in a list without the tab on screen")
 
         // The archive from the gallery's menu.
@@ -302,12 +292,11 @@ final class CaptureTests: XCTestCase {
         XCTAssertTrue(archive.waitFor(timeout: 3))
         archive.buttons[L("Done")].firstMatch.tap()
         pause(1)
-        // The regular list while a private tab is on screen has no Done (state rules §6): a
-        // card leads back to a page.
+        // The regular list while a private tab is on screen has no Done: a card leads back to a
+        // page.
         cards.firstMatch.tap()
         pause(1.5)
 
-        // The page menu, then Site Settings with its zoom row, after one step in.
         app.buttons["more"].tap()
         pause(1)
         attachEveryScreen("t8-page-menu")
@@ -319,8 +308,8 @@ final class CaptureTests: XCTestCase {
         app.closePageSheet()
         pause(1)
 
-        // A download: the toast, then the Downloads sheet. While reading, the inner screen's bar
-        // is a slim band: the first tap brings the bar back, the next one edits the address.
+        // While reading, the inner screen's bar is a slim band: the first tap brings the bar back,
+        // the next one edits the address.
         app.buttons["addressPill"].tap()
         if !field.waitFor(timeout: 2) { app.buttons["addressPill"].tap() }
         XCTAssertTrue(field.waitFor(timeout: 3))
@@ -337,8 +326,6 @@ final class CaptureTests: XCTestCase {
         pause(1)
     }
 
-    /// One page tab into the switcher: a slow swipe up held mid-way (for the recording's frames),
-    /// the lone card, then Show All Tabs and the bar's + (New Tab).
     func testCaptureOneTab() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let server = try TestServer()
@@ -354,11 +341,11 @@ final class CaptureTests: XCTestCase {
         pause(2.5)
         attachEveryScreen("o1-page")
 
-        // The swipe up held at three heights, so the recording shows the page part way into its
-        // card (a continuous drag drops frames in the simulator's recorder). The first is short of
-        // the commit (`SwitcherSwipe`: 0.3 of the way to the card, 0.12 of the page's height) and
-        // goes back to the page; the others land in the switcher. The heights are travel from the
-        // pill, not places on the screen: how high the pill sits differs per phone.
+        // Held at three heights, so the recording shows the page part way into its card (a
+        // continuous drag drops frames in the simulator's recorder). The first is short of the
+        // commit (`SwitcherSwipe`: 0.3 of the way to the card, 0.12 of the page's height) and goes
+        // back to the page; the others land in the switcher. The heights are travel from the pill,
+        // not places on the screen: how high the pill sits differs per phone.
         let pill = app.buttons["addressPill"]
         let done = app.buttons["galleryDone"]
         if app.chromeOnTop {
@@ -398,8 +385,7 @@ final class CaptureTests: XCTestCase {
         attachEveryScreen("o4-newtab-search")
     }
 
-    /// The bar in each main state of docs/state-rules.md: first run, the start screen, one page,
-    /// several tabs, loading and private; plus the More and tabs menus.
+    /// The main states of docs/state-rules.md.
     func testCaptureStateRules() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let server = try TestServer()
@@ -426,7 +412,6 @@ final class CaptureTests: XCTestCase {
         field.typeText(server.address("/a") + "\n")
         pause(2)
         attachEveryScreen("s3-one-page")
-        // The start screen while typing: before (empty field) and after (a query with rows).
         app.openTabsMenu()
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", L("New Tab"))).firstMatch.tap()
         pause(1.2)
@@ -468,7 +453,6 @@ final class CaptureTests: XCTestCase {
         pause(2)
         attachEveryScreen("s6-private")
 
-        // Something closed: the start screen offers it back, with the archive.
         app.openTabsMenu()
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", L("New Tab"))).firstMatch.tap()
         pause(0.8)
@@ -493,8 +477,8 @@ final class CaptureTests: XCTestCase {
         attachEveryScreen("s8b-start-with-closed")
     }
 
-    /// The tab cards' close button: the regular gallery (three local tabs), then the private one.
-    /// `PLAIN_CAPTURE_TAG` names the shots (iphone-light, duo-inner-dark, ...).
+    /// The regular gallery (three local tabs), then the private one. `PLAIN_CAPTURE_TAG` names the
+    /// shots (iphone-light, duo-inner-dark, ...).
     func testCaptureCardClose() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let server = try TestServer()
@@ -534,9 +518,8 @@ final class CaptureTests: XCTestCase {
         attachEveryScreen("cc-private-\(name)")
     }
 
-    /// The reader view on its own, for the matrix rows that stress it: an accessibility text size
-    /// (`se-ax3`, `17-xxxl`) and the Duo's outer screen. The page, then the reader at the top and
-    /// scrolled. `PLAIN_CAPTURE_TAG` names the shots.
+    /// For the matrix rows that stress it: an accessibility text size (`se-ax3`, `17-xxxl`) and the
+    /// Duo's outer screen. `PLAIN_CAPTURE_TAG` names the shots.
     func testCaptureReader() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let name = ProcessInfo.processInfo.environment["PLAIN_CAPTURE_TAG"] ?? "reader"
@@ -564,9 +547,8 @@ final class CaptureTests: XCTestCase {
         attachEveryScreen("rd2-reader-scrolled-\(name)")
     }
 
-    /// The Paper surfaces: the intro, the start screen (keyboard up and down), the page sheet, the reader view,
-    /// Settings and the gallery. Set the simulator's appearance first (`xcrun simctl ui <udid>
-    /// appearance dark`); `PLAIN_CAPTURE_TAG` names the shots (light, dark).
+    /// Set the simulator's appearance first (`xcrun simctl ui <udid> appearance dark`);
+    /// `PLAIN_CAPTURE_TAG` names the shots (light, dark).
     func testCapturePaper() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let server = try TestServer()
@@ -612,8 +594,8 @@ final class CaptureTests: XCTestCase {
             app.buttons[L("Done")].firstMatch.tap()
             pause(1)
 
-            // A new tab beside the page: its start screen with the keyboard down, then the gallery
-            // (an empty tab leaves it, docs/state-rules.md). The tabs button sits under the keyboard.
+            // With the keyboard down, as the tabs button sits under it. An empty tab leaves the
+            // gallery (docs/state-rules.md).
             app.openTabsMenu()
             app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", L("New Tab"))).firstMatch.tap()
             pause(1)
@@ -631,9 +613,9 @@ final class CaptureTests: XCTestCase {
         }
     }
 
-    /// The polish lane's states: the page menu and its Site Settings, Find on Page with the bar
-    /// out of the way, a failed page's pill, the switcher with two cards, and the start screen
-    /// with Tabs and More beside the pill.
+    /// The page menu and its Site Settings, Find on Page with the bar out of the way, a failed
+    /// page's pill, the switcher with two cards, and the start screen with Tabs and More beside the
+    /// pill.
     func testCapturePolish() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let server = try TestServer()
@@ -679,7 +661,6 @@ final class CaptureTests: XCTestCase {
         pause(1.5)
         attachEveryScreen("p5-find-closed")
 
-        // A load that fails: the pill shows the address that was tried.
         app.buttons["addressPill"].tap()
         field.typeText("127.0.0.1:9/nothing-here\n")
         pause(4)
@@ -693,8 +674,8 @@ final class CaptureTests: XCTestCase {
         XCTAssertTrue(app.webViews.staticTexts["Page B"].waitFor(timeout: 10))
         pause(2)
         let pill = app.buttons["addressPill"]
-        // The pill's pull with the bar at the bottom; a bar at the top (the Duo's inner screen)
-        // has no swipe up (state rules, "Duo inner"): Tabs opens the switcher there.
+        // A bar at the top (the Duo's inner screen) has no swipe up (docs/state-rules.md, "Duo
+        // inner"): Tabs opens the switcher there.
         if !app.chromeOnTop {
             pill.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(
                 forDuration: 0.05, thenDragTo: app.windowPoint(CGVector(dx: 0.5, dy: 0.45)),
@@ -707,7 +688,6 @@ final class CaptureTests: XCTestCase {
         pause(1.5)
         attachEveryScreen("p7-switcher")
 
-        // A new tab with others open: Tabs and More beside the pill.
         app.buttons["galleryNewTab"].tap()
         pause(1)
         app.closeSearchSheet()
@@ -715,8 +695,8 @@ final class CaptureTests: XCTestCase {
         attachEveryScreen("p8-start-with-tabs")
     }
 
-    /// Reading a long page with a fixed footer: expanded, the pill, hidden, and each way back
-    /// (scroll up, a tap on the bottom edge, the page's end), for the scroll chrome's review.
+    /// Expanded, the pill, hidden, and each way back: scroll up, a tap on the bottom edge, the
+    /// page's end.
     func testCaptureScrollChrome() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let server = try TestServer()
@@ -759,9 +739,8 @@ final class CaptureTests: XCTestCase {
         attachEveryScreen("scroll-6-back-page-end")
     }
 
-    /// The hidden bar coming back over a fixed footer, for a frame strip: the caller records the
-    /// screen (`simctl io recordVideo`) while this runs. Each reveal follows a 2 s still, so the
-    /// strip can find it: a tap on the bottom edge, then a move up.
+    /// For a frame strip: the caller records the screen (`simctl io recordVideo`) while this runs.
+    /// Each reveal follows a 2 s still, so the strip can find it.
     func testCaptureRevealOverFooter() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let server = try TestServer()
@@ -790,14 +769,11 @@ final class CaptureTests: XCTestCase {
         attachEveryScreen("reveal-2-scroll-up")
     }
 
-    /// The bar over pages with a fixed, a sticky, a dark page's and no header, on any screen (the
-    /// Duo's inner top bar, or the bottom bar of phones and the outer screen, where the page runs
-    /// under the status bar): at rest (no band of the header's color behind Plain's controls, the
-    /// first line under them), read part way (the pill, then hidden), revealed mid-page, back at
-    /// the top, and back from another page. Each step follows a 2 s still, so a screen recording
-    /// made alongside (`simctl io recordVideo`) gives a frame strip of every collapse and reveal.
-    /// On the unfolded Duo the shots are the inner screen (the largest); a recording of the inner
-    /// display (`--display=<id>`) gives the frames between them. Pass the
+    /// Over pages with a fixed, a sticky, a dark page's and no header: at rest, read part way,
+    /// revealed mid-page, back at the top, and back from another page. Each step follows a 2 s
+    /// still, so a recording made alongside (`simctl io recordVideo`) gives a frame strip of every
+    /// collapse and reveal. On the unfolded Duo the shots are the inner screen (the largest); a
+    /// recording of the inner display (`--display=<id>`) gives the frames between them. Pass the
     /// device's status corner with `TEST_RUNNER_PLAIN_STATUS_CORNER=828,24,100,45` there.
     func testCaptureBarOverHeaders() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
@@ -845,7 +821,7 @@ final class CaptureTests: XCTestCase {
             pause(2)
             attachEveryScreen("\(name)-5-top")
         }
-        // Back to a page with a fixed header from another page: restored at its top, as it was.
+        // Restored at its top, as it was.
         open("/fixed-header", "Fixed Header Page")
         open("/b", "Page B")
         app.buttons["back"].tap()
@@ -854,8 +830,7 @@ final class CaptureTests: XCTestCase {
         attachEveryScreen("fixed-6-back")
     }
 
-    /// The page menu on a readerable page, a foreign page, and a readerable foreign page with a
-    /// closed tab to reopen (its tallest common state), for the fit on the Duo's outer screen.
+    /// The last is its tallest common state, for the fit on the Duo's outer screen.
     func testCapturePageMenuStates() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let server = try TestServer()
@@ -897,8 +872,6 @@ final class CaptureTests: XCTestCase {
         menuShot("menu-3-readerable-foreign-reopen")
     }
 
-    /// History and Archived Tabs with search under the title: at rest, with rows scrolled under the
-    /// field, and searching.
     func testCaptureHistorySearch() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let server = try TestServer()
@@ -966,8 +939,7 @@ final class CaptureTests: XCTestCase {
         attachEveryScreen("h5-archive")
     }
 
-    /// The Archive in its sections (the seed fills Today, Yesterday, This Week and Earlier): at
-    /// rest, scrolled to the footer, and searching.
+    /// The seed fills Today, Yesterday, This Week and Earlier.
     func testCaptureArchive() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let server = try TestServer()
@@ -1000,13 +972,13 @@ final class CaptureTests: XCTestCase {
         }
     }
 
-    /// The Archive opened over a full archive (1,000 tabs over 30 days): the read and the
-    /// sections (`archive.load`) and the wall clock from the tap to the first row, five times.
+    /// 1,000 tabs over 30 days, five times: the read and the sections (`archive.load`), and the
+    /// wall clock from the tap to the first row.
     func testMeasureFullArchiveOpen() throws {
         try measureArchiveOpen(seed: "-PlainSeedFullArchive")
     }
 
-    /// The same over the small seed (7 tabs): what opening costs without the archive's size.
+    /// 7 tabs: what opening costs without the archive's size.
     func testMeasureSmallArchiveOpen() throws {
         try measureArchiveOpen(seed: "-PlainSeedArchive")
     }
@@ -1045,7 +1017,7 @@ final class CaptureTests: XCTestCase {
         }
     }
 
-    /// Hitches while flinging through a full archive's sections (1,000 rows), five times.
+    /// 1,000 rows, five times.
     func testMeasureFullArchiveScroll() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let server = try TestServer()
@@ -1080,7 +1052,6 @@ final class CaptureTests: XCTestCase {
         XCTAssertTrue(list.exists && !newest.exists, "the archive scrolled")
     }
 
-    /// Opens a page, then the Archive from the page sheet.
     private func openArchive(_ app: XCUIApplication, _ server: TestServer) {
         let field = app.textFields["searchField"]
         XCTAssertTrue(field.waitFor(timeout: 5))
@@ -1095,9 +1066,9 @@ final class CaptureTests: XCTestCase {
 
 // MARK: - BarMenu (was BarMenuCaptureTests)
 
-/// Captures for the bar buttons' long-press menus over body text: "+" and Tabs lift only their own
-/// round slot on Paper, with no blurred rectangle and none of the glow under the bar. Not a test of
-/// behavior: it skips unless `PLAIN_CAPTURE=1` reaches the runner.
+/// "+" and Tabs lift only their own round slot on Paper, with no blurred rectangle and none of the
+/// glow under the bar. Not a test of behavior: it skips unless `PLAIN_CAPTURE=1` reaches the
+/// runner.
 extension CaptureTests {
     private func prepareBarMenu() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
@@ -1132,9 +1103,8 @@ extension CaptureTests {
 
 // MARK: - EmptyTab (was EmptyTabCaptureTests)
 
-/// Empty tabs as tabs (docs/decisions.md, "An empty tab is a tab"), paced for a screen recording
-/// and frame strips: a New Tab into the switcher and back, three New Tab cards, a private New Tab
-/// card. `PLAIN_CAPTURE=1` only (`TEST_RUNNER_PLAIN_CAPTURE=1` from xcodebuild).
+/// docs/decisions.md, "An empty tab is a tab"; paced for a screen recording and frame strips.
+/// `PLAIN_CAPTURE=1` only (`TEST_RUNNER_PLAIN_CAPTURE=1` from xcodebuild).
 extension CaptureTests {
     private func prepareEmptyTab() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
@@ -1173,8 +1143,7 @@ extension CaptureTests {
             .matching(NSPredicate(format: "label == %@", isPrivate ? L("New Tab") + ", " + L("Private") : L("New Tab"))).firstMatch
     }
 
-    /// A New Tab (the switcher's "+", closed untouched onto its start screen), Tabs: the start
-    /// screen shrinks into its card; a tap on the card grows it back.
+    /// The start screen shrinks into its card, and a tap on the card grows it back.
     func testCaptureNewTabIntoTheSwitcherAndBack() throws {
         try prepareEmptyTab()
         let app = emptyTabLaunch()
@@ -1192,8 +1161,8 @@ extension CaptureTests {
         Thread.sleep(forTimeInterval: 1.5)
     }
 
-    /// ⌘⇧\ from a New Tab's open field: the field closes at once and the resting start screen
-    /// zooms into its card. The last motion of the recording.
+    /// The field closes at once and the resting start screen zooms into its card. The last motion
+    /// of the recording.
     func testCaptureShowAllTabsFromTheOpenField() throws {
         try prepareEmptyTab()
         let app = emptyTabLaunch()
@@ -1206,8 +1175,7 @@ extension CaptureTests {
         Thread.sleep(forTimeInterval: 2)
     }
 
-    /// After a relaunch, the first tap on a New Tab card: its start screen grows out of the card.
-    /// The last motion of the recording.
+    /// Its start screen grows out of the card. The last motion of the recording.
     func testCaptureFirstGrowAfterRelaunch() throws {
         try prepareEmptyTab()
         var app = XCUIApplication.isolated()
@@ -1244,7 +1212,6 @@ extension CaptureTests {
         Thread.sleep(forTimeInterval: 2)
     }
 
-    /// Three New Tabs: three New Tab cards beside a page.
     func testCaptureThreeNewTabCards() throws {
         try prepareEmptyTab()
         let app = emptyTabLaunch()
@@ -1260,8 +1227,7 @@ extension CaptureTests {
         Thread.sleep(forTimeInterval: 2)
     }
 
-    /// New Private Tab over a page, closed untouched (it stays: another mode), Tabs: its private
-    /// New Tab card on Coal, then back into it.
+    /// It stays when closed untouched, being of another mode: its card is on Coal.
     func testCapturePrivateNewTabCard() throws {
         try prepareEmptyTab()
         let app = emptyTabLaunch()
@@ -1280,10 +1246,10 @@ extension CaptureTests {
 
 // MARK: - Gesture (was GestureCaptureTests)
 
-/// Captures for the gestures lane (docs/research/gestures.md): the history list on Back's long
-/// press, the tabs menu with Close All, and a slow pull to refresh (record the screen alongside
-/// for its color cycle: `simctl io <udid> recordVideo`). Not a test of behavior: it skips unless
-/// `PLAIN_CAPTURE=1` reaches the runner; `scripts/matrix.sh` names it to get a sheet per screen.
+/// The history list on Back's long press, the tabs menu with Close All, and a slow pull to refresh
+/// (record the screen alongside for its color cycle: `simctl io <udid> recordVideo`). Not a test of
+/// behavior: it skips unless `PLAIN_CAPTURE=1` reaches the runner; `scripts/matrix.sh` names it to
+/// get a sheet per screen.
 extension CaptureTests {
     private func prepareGesture() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
@@ -1340,10 +1306,9 @@ extension CaptureTests {
         attachMainScreen("gestures-closeall")
     }
 
-    /// The edge swipe back to the opener, held halfway for 3 s: the opener's live page shows under
-    /// the leaving one (with the pop's parallax and shadow), not paper. The hold is for frames
-    /// taken from outside the test (`simctl io screenshot` in a loop, or a recording); the test's
-    /// own shots are before and after.
+    /// Held halfway for 3 s: the opener's live page shows under the leaving one, not paper. The
+    /// hold is for frames taken from outside the test (`simctl io screenshot` in a loop, or a
+    /// recording); the test's own shots are before and after.
     func testCaptureOpenerEdgeSwipe() throws {
         try prepareGesture()
         let app = gestureLaunch()
@@ -1362,8 +1327,8 @@ extension CaptureTests {
         attachMainScreen("gestures-opener-after")
     }
 
-    /// A slow pull, held past the threshold, then let go: the video shows the colors running
-    /// faster toward the threshold, the fill and the spin. Then the same in a private tab.
+    /// Held past the threshold, then let go: the video shows the colors running faster toward the
+    /// threshold, the fill and the spin.
     func testCapturePullSlowly() throws {
         try prepareGesture()
         let app = gestureLaunch()
@@ -1391,11 +1356,7 @@ extension CaptureTests {
 
 // MARK: - NewTab (was NewTabCaptureTests)
 
-/// Screenshots of the quick ways to a new tab (docs/research/new-tab.md), for design review: the
-/// bar with New Tab on a page, its long-press menu, a strip of frames right after the tap, the new
-/// tab's field, the start screen with no "+", two tabs (the inner screen's strip without a "+" of
-/// its own), and a stray "+" closed untouched going back to the page. Not a test of behavior: it
-/// skips unless `PLAIN_CAPTURE=1` reaches the runner.
+/// For design review. Not a test of behavior: it skips unless `PLAIN_CAPTURE=1` reaches the runner.
 extension CaptureTests {
     func testCaptureNewTab() throws {
         let environment = ProcessInfo.processInfo.environment
@@ -1411,7 +1372,7 @@ extension CaptureTests {
 
         let field = app.textFields["searchField"]
         XCTAssertTrue(field.waitFor(timeout: 10))
-        // The start screen, field closed: no "+" (already a new tab).
+        // No "+": it is already a new tab.
         newTabCloseSheet(app)
         pause(1.2)
         newTabShot("nt-0-start-no-plus")
@@ -1422,8 +1383,7 @@ extension CaptureTests {
         pause(1.5)
         newTabShot("nt-1-page-bar")
 
-        // The other kind's menu: the long press on "+" (the Duo), or the tabs menu (a phone,
-        // whose bar has no "+").
+        // The long press on "+" (the Duo), or the tabs menu (a phone, whose bar has no "+").
         XCTAssertTrue(app.buttons["more"].firstMatch.waitFor(timeout: 2))
         let menuItem: XCUIElement
         if app.barHasNewTab {
@@ -1436,16 +1396,14 @@ extension CaptureTests {
         XCTAssertTrue(menuItem.waitFor(timeout: 3), "the menu opened")
         pause(0.8)
         newTabShot("nt-2-plus-menu")
-        // Close the menu without choosing: a tap on the page, away from the menu and from the
-        // Dynamic Island. On a phone on its side the island sits at the window's left edge, and
-        // the simulator's island takes a tap there: the old point (0.04, 0.55) never reached
-        // Plain, the menu stayed open, and the next tap on More landed on its Close Tab row
-        // (17-land and max-land in b121's matrix; a real phone passes the tap to the app).
+        // A tap on the page, away from the menu and from the Dynamic Island: on a phone on its side
+        // the island sits at the window's left edge, and the simulator's island takes a tap there
+        // (a real phone passes it to the app).
         app.tapOutsideOverlay()
         XCTAssertTrue(menuItem.waitForNonExistence(timeout: 3), "the tap on the page closed the menu")
         pause(0.8)
 
-        // The tap, and the frames right after it, as fast as the runner takes them.
+        // The frames right after it, as fast as the runner takes them.
         app.tapNewTab()
         for frame in 1...6 { newTabShot("nt-3-after-tap-\(frame)") }
         pause(1)
@@ -1456,7 +1414,7 @@ extension CaptureTests {
         pause(1.5)
         newTabShot("nt-5-two-tabs")
 
-        // A stray "+": the field closed untouched leaves the new tab, with frames of the way.
+        // The field closed untouched leaves the new tab.
         app.tapNewTab()
         pause(1)
         newTabCloseSheet(app)
@@ -1465,9 +1423,9 @@ extension CaptureTests {
         newTabShot("nt-7-new-tab")
     }
 
-    /// Closes the search sheet by hand, as a person would on any screen: its grabber, or Cancel
-    /// where the field sits in the top bar (the Duo's inner screen). Waits for one of them to be
-    /// tappable, then for the field to let go of the keyboard.
+    /// As a person would on any screen: its grabber, or Cancel where the field sits in the top bar
+    /// (the Duo's inner screen). Waits for one of them to be tappable, then for the field to let go
+    /// of the keyboard.
     private func newTabCloseSheet(_ app: XCUIApplication) {
         let grabber = app.buttons["search.close"]
         let cancel = app.buttons["search.cancel"]
@@ -1481,7 +1439,7 @@ extension CaptureTests {
         XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: closed, object: nil)], timeout: 3), .completed)
     }
 
-    /// Every screen that shows something (the Duo's inner screen when it is open), named by size.
+    /// The Duo's inner screen included when it is open.
     private func newTabShot(_ name: String) {
         attachEveryScreen("\(newTabTag)-\(name)")
     }
@@ -1489,9 +1447,8 @@ extension CaptureTests {
 
 // MARK: - OtherDevices (was OtherDevicesCaptureTests)
 
-/// Captures of "On Other Devices" (iCloud sync): the tabs menu with its section, a device's
-/// submenu, and the switcher's More menu. The devices come from `-PlainFakeOtherDevices`. Not a
-/// test of behavior: it skips unless `PLAIN_CAPTURE=1` reaches the runner.
+/// "On Other Devices" (iCloud sync); the devices come from `-PlainFakeOtherDevices`. Not a test of
+/// behavior: it skips unless `PLAIN_CAPTURE=1` reaches the runner.
 extension CaptureTests {
     private func prepareOtherDevices() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
@@ -1544,11 +1501,9 @@ extension CaptureTests {
 
 // MARK: - PrivateBar (was PrivateBarCaptureTests)
 
-/// Screenshots of the phone bar in a private tab for design review (design review 2026-12-01):
-/// the pill's Reload on Coal, "Private" with a short, a long and a not-secure host, the same
-/// beside the Page Appearance glyph in dark Plain, and Forward beside Back. A regular page
-/// first, for comparison. Not a test of behavior: it skips unless `PLAIN_CAPTURE=1` reaches the
-/// runner; the matrix rows give the screen, the orientation and the system appearance.
+/// The phone bar in a private tab, with a regular page first for comparison. Not a test of
+/// behavior: it skips unless `PLAIN_CAPTURE=1` reaches the runner; the matrix rows give the screen,
+/// the orientation and the system appearance.
 extension CaptureTests {
     private static let apple = "https://developer.apple.com/design/human-interface-guidelines/tab-bars"
     private static let mozilla = "https://developer.mozilla.org/en-US/docs/Web/HTML"
@@ -1568,7 +1523,6 @@ extension CaptureTests {
         pause(5)
         attachMainScreen("pv-1-regular")
 
-        // Private: a short host, a long one, a page that is not secure with a long host.
         let more = app.buttons["more"].firstMatch
         app.pickInTabsMenu("menu.newPrivateTab")
         privateBarType(app, Self.apple)
@@ -1582,7 +1536,6 @@ extension CaptureTests {
         pause(1.5)
         attachMainScreen("pv-4-private-not-secure")
 
-        // Forward beside Back: a local page, its link, then Back.
         privateBarGo(app, "http://" + server.address("/a"))
         let link = app.webViews.links["Go to B"]
         if link.waitFor(timeout: 10) {
@@ -1594,8 +1547,8 @@ extension CaptureTests {
             attachMainScreen("pv-5-private-forward")
         }
 
-        // Dark Plain and dark pages: the moon at the pill's leading end, Reload at its trailing
-        // one, "Private" between: the narrowest pill.
+        // The narrowest pill: the moon at its leading end, Reload at its trailing one, "Private"
+        // between.
         more.tap()
         let settings = app.buttons["menu.settings"]
         if settings.waitFor(timeout: 3) {
@@ -1624,7 +1577,6 @@ extension CaptureTests {
         attachMainScreen("pv-7-private-dark-long")
     }
 
-    /// Types into the open field.
     private func privateBarType(_ app: XCUIApplication, _ address: String) {
         let field = app.textFields["searchField"]
         XCTAssertTrue(field.waitFor(timeout: 5))
@@ -1632,7 +1584,6 @@ extension CaptureTests {
         field.typeText(address + "\n")
     }
 
-    /// A new address in the tab on screen.
     private func privateBarGo(_ app: XCUIApplication, _ address: String) {
         let field = app.textFields["searchField"]
         for _ in 0..<3 where !(field.exists && field.hasKeyboardFocus) {
@@ -1646,12 +1597,10 @@ extension CaptureTests {
 
 // MARK: - Strip (was StripCaptureTests)
 
-/// The tab strip and the gallery over it on a wide screen (the Duo's inner screen, an iPad): long
-/// titles on a strip narrower than its lane (tabs grow to show them), the tab plates' edges, the
-/// "+N" counts at the edges of an overflowing strip, and the gallery's bar over a dense grid.
-/// Also counts the strip's reloads over a few taps: requested and applied (a reload with nothing
-/// new is skipped), from the strip's Debug value. Capture only: it skips unless
-/// `PLAIN_CAPTURE=1`, and where there is no strip (a window narrower than a wide screen's).
+/// The tab strip and the gallery over it on a wide screen (the Duo's inner screen, an iPad). Also
+/// counts the strip's reloads over a few taps, requested and applied (a reload with nothing new is
+/// skipped), from the strip's Debug value. Capture only: it skips unless `PLAIN_CAPTURE=1`, and
+/// where there is no strip.
 extension CaptureTests {
     private func prepareStrip() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
@@ -1675,7 +1624,7 @@ extension CaptureTests {
         stripStrip(app).descendants(matching: .any).matching(identifier: "stripTab")
     }
 
-    /// Waits until the strip lists `count` tabs (pages open one at a time).
+    /// Pages open one at a time.
     private func stripWaitForTabs(_ app: XCUIApplication, count: Int, timeout: TimeInterval) {
         let deadline = Date().addingTimeInterval(timeout)
         while stripStripTabs(app).count < count, Date() < deadline { pause(0.5) }
@@ -1691,8 +1640,7 @@ extension CaptureTests {
 
     func testCaptureStrip() throws {
         try prepareStrip()
-        // Three long titles: the strip is narrower than its lane, its tabs as wide as the titles
-        // need (up to the widest a tab may be).
+        // The strip is narrower than its lane, its tabs as wide as the titles need.
         var app = stripLaunch((1...3).map { "/titled\($0)" })
         try XCTSkipUnless(stripStrip(app).waitFor(timeout: 8), "no tab strip in this window")
         stripWaitForTabs(app, count: 3, timeout: 20)
@@ -1711,7 +1659,7 @@ extension CaptureTests {
         stripNote("strip-reloads", "before taps: \(before); after three taps: \(after)")
         app.terminate()
 
-        // Fourteen tabs: more than fit, "+N" at the trailing edge, then at both.
+        // More than fit: "+N" at the trailing edge, then at both.
         app = stripLaunch((1...14).map { "/tab\($0)" })
         XCTAssertTrue(stripStrip(app).waitFor(timeout: 8))
         stripWaitForTabs(app, count: 14, timeout: 60)
@@ -1721,7 +1669,6 @@ extension CaptureTests {
         pause(2)
         attachEveryScreen("strip-3-overflow-middle")
 
-        // The gallery over a dense grid: its bar on a paper ground.
         app.openSwitcher()
         XCTAssertTrue(app.scrollViews["tabGallery"].waitFor(timeout: 5))
         pause(2)
@@ -1732,13 +1679,11 @@ extension CaptureTests {
 
 // MARK: - StripOnBand (was StripOnBandTests)
 
-/// Tabs on the bar (docs/research/tab-model-2026-11-30.md, section 1) on a wide screen (the Duo's
-/// inner screen, an iPad; Tab Layout Above): stills of one, two, four and fourteen tabs, and the
-/// moments a 30 fps recording is cut from (`simctl io recordVideo` alongside): a tab added with
-/// the bar's "+", tabs closed by × in a row, and the collapse while reading. Each moment prints
-/// `[sob] <step> <unix time>` so the recording's frames can be found. `PLAIN_CAPTURE=1` only;
-/// `PLAIN_SOB_PRIVATE=1` opens the pages in private tabs.
-/// `testStripPerf` (`PLAIN_PERF=1` only, for an A/B on one host): tab switches from the row.
+/// Tabs on the bar on a wide screen (the Duo's inner screen, an iPad; Tab Layout Above): stills,
+/// and the moments a 30 fps recording is cut from (`simctl io recordVideo` alongside). Each moment
+/// prints `[sob] <step> <unix time>` so the recording's frames can be found. `PLAIN_CAPTURE=1`
+/// only; `PLAIN_SOB_PRIVATE=1` opens the pages in private tabs. `testStripPerf` (`PLAIN_PERF=1`
+/// only, for an A/B on one host): tab switches from the row.
 extension CaptureTests {
     private func prepareStripOnBand() throws {
         continueAfterFailure = true
@@ -1758,7 +1703,7 @@ extension CaptureTests {
         app.launch()
         XCTAssertTrue(app.waitForFirstScreen(timeout: 10))
         // The row is the top bar's: a phone's bar at the bottom has none, and no "+" either. Where
-        // the bar is on top the row must show, with one tab too (D7 A).
+        // the bar is on top the row must show, with one tab too.
         try XCTSkipUnless(app.chromeOnTop, "no top bar in this window, so no tab row")
         XCTAssertTrue(stripOnBandStrip(app).waitFor(timeout: 8), "the tab row shows under the top bar")
         return app
@@ -1792,11 +1737,10 @@ extension CaptureTests {
     func testCaptureTabsOnBand() throws {
         try prepareStripOnBand()
         try XCTSkipUnless(stripOnBandEnvironment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
-        // One tab: the row shows with it (D7 A).
         var app = try stripOnBandLaunch(["/titled1"])
         pause(2)
         attachEveryScreen("sob-1-one-tab")
-        // A tab added with the bar's "+": it grows in at its place, the other narrows.
+        // It grows in at its place, the other narrows.
         stripOnBandMark("add-start")
         app.buttons["newTab"].firstMatch.tap()
         let field = app.textFields["searchField"]
@@ -1809,8 +1753,8 @@ extension CaptureTests {
         attachEveryScreen("sob-2-two-tabs")
         app.terminate()
 
-        // Four tabs, then × three times in a row on the tab on screen: the widths hold, the next
-        // tab slides under the finger, then the row shares out again.
+        // × three times in a row on the tab on screen: the widths hold, the next tab slides under
+        // the finger, then the row shares out again.
         app = try stripOnBandLaunch(["/titled1", "/titled2", "/titled3", "/a"])
         stripOnBandWaitForTabs(app, count: 4, timeout: 30)
         let tabs = stripOnBandStripTabs(app)
@@ -1827,7 +1771,7 @@ extension CaptureTests {
         attachEveryScreen("sob-4-after-closes")
         app.terminate()
 
-        // Fourteen tabs: the narrowest, then the row scrolls with "+N" at its edges.
+        // The narrowest, then the row scrolls with "+N" at its edges.
         app = try stripOnBandLaunch((1...14).map { "/tab\($0)" })
         // Only the tabs in view are elements: wait for a full row, then for the rest to load.
         stripOnBandWaitForTabs(app, count: 6, timeout: 30)
@@ -1839,8 +1783,7 @@ extension CaptureTests {
         attachEveryScreen("sob-6-overflow-middle")
         app.terminate()
 
-        // The collapse while reading: down, up mid-page, back to the top.
-        // A page with a colored top (a green sticky header), as the owner's report of the pill's ends.
+        // Down, up mid-page, back to the top, on a page with a colored top (a green sticky header).
         app = try stripOnBandLaunch(["/a", "/sticky-header"])
         XCTAssertTrue(app.webViews.staticTexts["Sticky Header Page"].waitFor(timeout: 20))
         pause(1.5)
@@ -1862,8 +1805,7 @@ extension CaptureTests {
         app.terminate()
     }
 
-    /// Tab switches from the row (the `tab.select` signpost and hitches), the row's own work
-    /// included: the plate fading from the tab left to the tab chosen.
+    /// The `tab.select` signpost and hitches, the row's own work included.
     func testStripPerf() throws {
         try prepareStripOnBand()
         try XCTSkipUnless(stripOnBandEnvironment["PLAIN_PERF"] == "1", "perf runs on request only")

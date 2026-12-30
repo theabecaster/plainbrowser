@@ -1,8 +1,6 @@
 import XCTest
 
-/// Read Later and the Reading List (docs/research/bookmarks.md): saving a page with its reader
-/// copy, the list's sections and swipes, the address bar ranking, and the saved copy opening when
-/// the page can't load. Storage and the list's model are tested in StorageTests and FeatureUITests.
+/// Storage and the list's model are tested in StorageTests and FeatureUITests.
 @MainActor
 final class ReadingListTests: XCTestCase {
     private var server: TestServer!
@@ -109,7 +107,7 @@ final class ReadingListTests: XCTestCase {
         save(app)
         // Page B, not A: typed after the article, "/a" completes to "/article" (as in Safari).
         app.go(to: server.address("/b"), heading: "Page B")
-        // The site goes away: opening the saved page fails, and its copy shows in the reader.
+        // Opening the saved page fails, and its copy shows in the reader.
         server.stop()
         _ = openReadingList(app)
         let row = app.buttons.matching(identifier: "readingListRow").firstMatch

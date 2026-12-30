@@ -1,13 +1,11 @@
 #if DEBUG
 import XCTest
 
-/// The countdown card's buttons reach Plain (owner, 2026-12-18: "the In and options buttons on
-/// the Live Activity don't work at all now"). A probe card that can be answered goes up; each
-/// answer is tapped on the Lock Screen card, and Plain must have received each one
-/// (`CountdownActivityProbe.takeAnswer`, through `CountdownAnswerIntent` and
-/// `CountdownActivityActions`). A tap on the card itself brings Plain to the front. The expanded
-/// island is not tapped here: a synthesized tap there never reaches the card's button on the
-/// simulator (2026-12-18), while it does on the test iPhone (`CountdownCardDeviceTapTests`).
+/// A probe card that can be answered goes up; each answer is tapped on the Lock Screen card, and
+/// Plain must have received each one (`CountdownActivityProbe.takeAnswer`, through
+/// `CountdownAnswerIntent` and `CountdownActivityActions`). A tap on the card itself brings Plain
+/// to the front. The expanded island is not tapped here: a synthesized tap there never reaches the
+/// card's button on the simulator, while it does on a phone (`CountdownCardDeviceTapTests`).
 @MainActor
 final class CountdownCardButtonsTests: XCTestCase {
     private let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
@@ -37,12 +35,11 @@ final class CountdownCardButtonsTests: XCTestCase {
         XCTAssertEqual(answers(app), "in,late,out", "the Lock Screen card's answers did not all reach Plain")
     }
 
-    /// An answer the probe takes 6 s to take (countdown-answer-pending, owner 2026-12-19): the card
-    /// shows Late held from the tap; once Plain has the tap, Late's bar fills and I'm in and Can't
-    /// step back alike; a tap on I'm in then changes nothing and is never taken; Late is chosen
-    /// once taken. Shots: before, then about every 0.6 s (the seconds since the tap in the log)
-    /// (XCUITest does not report a card's toggle state, so the shots show the wait and the probe's
-    /// record shows what Plain took).
+    /// The probe takes 6 s to take it: the card shows Late held from the tap; once Plain has the
+    /// tap, Late's bar fills and the others step back; a tap on I'm in then is never taken; Late is
+    /// chosen once taken. XCUITest does not report a card's toggle state, so the shots (about every
+    /// 0.6 s, the seconds since the tap in the log) show the wait and the probe's record shows what
+    /// Plain took.
     func testAnAnswerWaitsOnTheCardThenShows() throws {
         let app = show("open", answer: "6:taken")
         springboard.activate()
@@ -63,9 +60,8 @@ final class CountdownCardButtonsTests: XCTestCase {
         XCTAssertEqual(answers(app), "late", "the tap during the wait never reached Plain")
     }
 
-    /// An answer the probe refuses after 3 s: the card waits, shows the refused answer in Coral
-    /// with its ! for a moment, then goes back. Shots about every 0.6 s (the seconds since the tap
-    /// in the log), then the card back.
+    /// The probe refuses it after 3 s: the card waits, shows the refused answer in Coral with its !
+    /// for a moment, then goes back. Shots about every 0.6 s, the seconds since the tap in the log.
     func testARefusedAnswerGoesBackOnTheCard() throws {
         let app = show("open", answer: "3:refused")
         springboard.activate()
@@ -95,8 +91,8 @@ final class CountdownCardButtonsTests: XCTestCase {
 
     // MARK: Helpers
 
-    /// Shots about every 0.6 s until `until` seconds after `start`, named "<prefix>-<nn>" so each
-    /// row's sheet pairs them; the seconds since `start` of each go to the test's log.
+    /// About every 0.6 s until `until` seconds after `start`, named "<prefix>-<nn>" so each row's
+    /// sheet pairs them; the seconds since `start` go to the test's log.
     private func series(_ prefix: String, from start: Date, until: TimeInterval, first: Int = 1) {
         var index = first
         while Date().timeIntervalSince(start) < until {
@@ -108,14 +104,14 @@ final class CountdownCardButtonsTests: XCTestCase {
         }
     }
 
-    /// A card answer: a button to VoiceOver, which XCUITest may still list as a switch (the card
-    /// draws answers as toggles, countdown-answer-pending).
+    /// A button to VoiceOver, which XCUITest may still list as a switch: the card draws answers as
+    /// toggles.
     private func answer(_ title: String) -> XCUIElement {
         let button = springboard.buttons[title].firstMatch
         return button.exists ? button : springboard.switches[title].firstMatch.exists ? springboard.switches[title].firstMatch : button
     }
 
-    /// Notification Center over the Home Screen: the Lock Screen's cards, live and tappable.
+    /// The Lock Screen's cards, live and tappable.
     private func openLockScreen() {
         let top = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.002))
         top.press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.7)))
@@ -132,7 +128,7 @@ final class CountdownCardButtonsTests: XCTestCase {
         if answered { settle(3) }
     }
 
-    /// The answers Plain received, in order, read by a fresh launch's probe.
+    /// In order, read by a fresh launch's probe.
     private func answers(_ app: XCUIApplication) -> String {
         app.terminate()
         let probe = phase("answers")

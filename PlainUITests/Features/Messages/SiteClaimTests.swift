@@ -1,9 +1,8 @@
 #if DEBUG
 import XCTest
 
-/// Site claims (docs/research/site-claim-design.md) on scripted data: the claim screen's states
-/// (`-PlainTestComments claim-…`), the owner's tools on the thread, the hidden list, and the
-/// Passport's Sites (`-PlainPassport sites`). Captures on every matrix row (`attachEveryScreen`).
+/// On scripted data (`-PlainTestComments claim-…`, `-PlainPassport sites`). Captures on every
+/// matrix row (`attachEveryScreen`).
 @MainActor
 final class SiteClaimTests: XCTestCase {
     private var server: TestServer!
@@ -29,7 +28,6 @@ final class SiteClaimTests: XCTestCase {
 
     private func any(_ app: XCUIApplication, _ id: String) -> XCUIElement { app.descendants(matching: .any)[id].firstMatch }
 
-    /// Closes the scripted app before the next state.
     private func capture(_ states: [String], _ shown: String, _ name: String) {
         for state in states {
             let app = launch(state)
@@ -41,8 +39,7 @@ final class SiteClaimTests: XCTestCase {
         }
     }
 
-    /// This Is My Site makes the claim and shows its record; Copy answers; the claim is put away
-    /// after one question.
+    /// Its record shows; Copy answers; the claim is put away after one question.
     func testClaimingASite() {
         let app = launch("loaded")
         let menu = app.buttons["siteComments.menu"].firstMatch
@@ -71,7 +68,7 @@ final class SiteClaimTests: XCTestCase {
         XCTAssertTrue(app.buttons[L("This Is My Site")].firstMatch.waitFor(timeout: 5))
     }
 
-    /// The record is found while the screen is open.
+    /// While the screen is open.
     func testTheRecordIsFound() {
         let app = launch("claim-found")
         XCTAssertTrue(app.staticTexts[String(format: L("%@ is yours to manage."), "nytimes.com")].waitFor(timeout: 20), "Plain looked, with the screen open")
@@ -82,7 +79,7 @@ final class SiteClaimTests: XCTestCase {
         XCTAssertFalse(app.buttons["siteClaim.send"].exists, "nothing left to send")
     }
 
-    /// Hide takes a comment out and counts it; the hidden list shows it, and Unhide brings it back.
+    /// The hidden list shows the comment, and Unhide brings it back.
     func testHidingAndUnhiding() {
         let app = launch("owner")
         let hidden = app.buttons["siteComments.hidden"].firstMatch
@@ -130,7 +127,7 @@ final class SiteClaimTests: XCTestCase {
         XCTAssertTrue(any(app, "siteComments.list").waitFor(timeout: 10))
     }
 
-    /// The Passport's Sites: each site and where it stands; a row opens its claim, with Back.
+    /// A row opens its claim, with Back.
     func testThePassportsSites() {
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainPassport", "sites"]
@@ -156,7 +153,7 @@ final class SiteClaimTests: XCTestCase {
         attachEveryScreen("sites-ended")
     }
 
-    /// Every state of the claim screen and the managed thread, for the design review.
+    /// For design review.
     func testCaptureClaimStates() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         executionTimeAllowance = 900

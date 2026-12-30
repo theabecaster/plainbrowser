@@ -1,14 +1,11 @@
 import XCTest
 
-/// Screenshots of the side pane's header against the status items (owner, 2026-12-09, Duo inner
-/// screen, landscape: "the side pane top bar wastes too much space; it should be on the same line
-/// as the address bar"): every section at Narrow and Half, the keyboard up, the whole width and
-/// back, a private tab, the rail instead of the strip, right-to-left, the largest text the header
-/// takes, and frame strips of the pane opening, a rest change, and closing. The frame strips of
-/// opening and closing with a 300 ms stall are their own test, so each test stays inside XCTest's
-/// 5-minute limit. For design review, not a test of behavior: both skip themselves unless
-/// `PLAIN_CAPTURE=1` reaches the runner (`TEST_RUNNER_PLAIN_CAPTURE=1`), and on screens without
-/// the pane. The matrix command runs both:
+/// The side pane's header against the status items: every section at Narrow and Half, the keyboard
+/// up, the whole width and back, a private tab, the rail, right-to-left, the largest text the
+/// header takes, and frame strips of the pane opening, a rest change, and closing. The strips with
+/// a 300 ms stall are their own test, so each stays inside XCTest's 5-minute limit. For design
+/// review, not a test of behavior: both skip themselves unless `PLAIN_CAPTURE=1` reaches the runner
+/// (`TEST_RUNNER_PLAIN_CAPTURE=1`), and on screens without the pane.
 /// `scripts/matrix.sh --rows duo-inner,duo-inner-portrait,ipad-pro-land -only-testing:PlainUITests/SidePaneTopCaptureTests`.
 @MainActor
 final class SidePaneTopCaptureTests: XCTestCase {
@@ -31,7 +28,6 @@ final class SidePaneTopCaptureTests: XCTestCase {
         server = try TestServer()
         try server.start()
 
-        // Every section at Narrow and Half, the keyboard, the whole width, a private tab.
         var app = launch()
         guard openPane(app) else { throw XCTSkip("no side pane on this screen") }
         for section in ["reader", "find", "history", "messages"] { pick(section, app, shot: "1-narrow-\(section)") }
@@ -58,7 +54,7 @@ final class SidePaneTopCaptureTests: XCTestCase {
             pause(1.5)
             shot("3-back-beside")
         }
-        // A private tab: the band and the strip Coal, the pane Paper.
+        // The band and the strip are Coal, the pane Paper.
         app.openTabsMenu()
         let newPrivate = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "New Private Tab")).firstMatch
         if newPrivate.waitFor(timeout: 3) {
@@ -158,8 +154,7 @@ final class SidePaneTopCaptureTests: XCTestCase {
         return app
     }
 
-    /// A long page with the pane open beside it (More, Show Side Pane), at rest. False where the
-    /// pane can't show (a phone, the outer screen).
+    /// False where the pane can't show (a phone, the outer screen).
     @discardableResult
     private func openPane(_ app: XCUIApplication) -> Bool {
         if !app.webViews.staticTexts["Long Read"].exists { app.go(to: server.address("/long"), heading: "Long Read") }
@@ -191,7 +186,7 @@ final class SidePaneTopCaptureTests: XCTestCase {
         shot(name)
     }
 
-    /// The handle's menu: `rest` (narrow, half, full). False where the rest is not offered.
+    /// `rest`: narrow, half, full. False where the rest is not offered.
     @discardableResult
     private func setWidth(_ rest: String, _ app: XCUIApplication, settle: TimeInterval = 1.5) -> Bool {
         let divider = app.descendants(matching: .any)["sidePane.divider"]

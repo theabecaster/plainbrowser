@@ -1,10 +1,7 @@
 import XCTest
 
-/// The Duo's outer screen shows one layout after every turn and return: the system's vertical bar
-/// with the bottom pill in the page's width beside it, never the pill laid out for another moment
-/// (owner, 2026-12-17 10:57, b98/b99: the vertical bar and a bottom pill too wide, running under
-/// the bar, until the app left and came back).
-///
+/// One layout after every turn and return: the system's vertical bar with the bottom pill in the
+/// page's width beside it, never the pill laid out for another moment.
 /// The Duo turns and folds only with Device Hub: with `TEST_RUNNER_PLAIN_DUO_STEPS=1` the test
 /// prints `DUOSTEP <n> <steps>` (R: Rotate Right, O: Open, C: Closed) and waits while the job
 /// presses them (`scripts/duo-fold.sh`); elsewhere it skips.
@@ -61,8 +58,8 @@ final class DuoReturnLayoutTests: XCTestCase {
         check(app, "away \(n) (\(steps))")
     }
 
-    /// One layout: with the vertical bar, the pill in the page's width beside it and the lane the
-    /// layout asks for now.
+    /// With the vertical bar, the pill in the page's width beside it and the lane the layout asks
+    /// for now.
     private func check(_ app: XCUIApplication, _ when: String) {
         let probe = app.otherElements["duo.paneProbe"].firstMatch
         XCTAssertTrue(probe.waitFor(timeout: 5), "the probe \(when)")

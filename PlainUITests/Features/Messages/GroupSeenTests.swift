@@ -1,12 +1,10 @@
 #if DEBUG
 import XCTest
 
-/// Who has read a group message (docs/state-rules.md, "Messages: who has read a group message")
-/// on the made-up data (`-PlainMessagesDesign seen`): faces under the message each member read
-/// last, moving as they read on, and "Seen by" with their names on a tap. Debug builds.
-///
-/// With `PLAIN_CAPTURE=1` the walk also runs at a quarter speed (`-PlainAnimationSpeed 0.25`)
-/// with a shot every few frames: its shots are the frame strip of a face gliding down.
+/// docs/state-rules.md, "Messages: who has read a group message", on the made-up data
+/// (`-PlainMessagesDesign seen`). Debug builds.
+/// With `PLAIN_CAPTURE=1` the walk also runs at a quarter speed (`-PlainAnimationSpeed 0.25`) with
+/// a shot every few frames: the strip of a face gliding down.
 @MainActor
 final class GroupSeenTests: XCTestCase {
     override func setUp() async throws {
@@ -14,7 +12,7 @@ final class GroupSeenTests: XCTestCase {
     }
 
     /// Run club: Ivy and Sam under the user's last message at the open; then people read on
-    /// (`playSeen`), and the faces end where the last reads put them. A tap lists the names.
+    /// (`playSeen`), and the faces end where the last reads put them.
     func testFacesFollowWhoReadAndListTheirNames() throws {
         let app = launch()
         XCTAssertTrue(open("Run club", in: app), "Run club opens")
@@ -38,8 +36,7 @@ final class GroupSeenTests: XCTestCase {
         shot("seen-list")
     }
 
-    /// Trail crew: seven people read the user's last message: four faces, "+3", and all seven
-    /// in the list.
+    /// Trail crew: seven people read the user's last message: four faces, "+3".
     func testABigGroupShowsFourFacesAndTheRestInTheList() throws {
         let app = launch()
         XCTAssertTrue(open("Trail crew", in: app), "Trail crew opens")
@@ -51,8 +48,8 @@ final class GroupSeenTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Seen by"].firstMatch.waitFor(timeout: 5), "the list opens")
         pause(1)
         XCTAssertFalse(app.keyboards.firstMatch.exists, "no keyboard over the list")
-        // All seven are named with the message (VoiceOver), in name order; the list shows them
-        // with their handles (at the largest text sizes it scrolls, so its first is checked).
+        // All seven are named with the message (VoiceOver), in name order. At the largest text
+        // sizes the list scrolls, so its first is checked.
         XCTAssertTrue(
             bubble(saying: "8 works", seenBy: "Grace Liu, Hana Sato, Kofi Mensah, Omar Haddad, Pedro Alvarez, Tomás Okonkwo, and Zoe Martin", in: app).exists,
             "all seven are named, in order"
@@ -63,7 +60,7 @@ final class GroupSeenTests: XCTestCase {
         shot("seen-crowd-list")
     }
 
-    /// The frame strip: Noor's face gliding down to the user's message, at a quarter speed.
+    /// Noor's face gliding down to the user's message, at a quarter speed.
     func testCaptureGlide() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let app = launch(["-PlainAnimationSpeed", "0.25"])
@@ -85,7 +82,7 @@ final class GroupSeenTests: XCTestCase {
         return app
     }
 
-    /// Opens a conversation from the list (a pinned tile, or a row).
+    /// A pinned tile, or a row.
     private func open(_ title: String, in app: XCUIApplication) -> Bool {
         let list = app.descendants(matching: .any)["messages.list"].firstMatch
         guard list.waitFor(timeout: 30) else { return false }

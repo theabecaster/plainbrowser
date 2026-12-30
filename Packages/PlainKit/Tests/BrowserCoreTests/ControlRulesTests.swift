@@ -1100,7 +1100,7 @@ import Testing
                 #expect(ControlRules(state).offersNewTabCard == !hasNext)
             }
         }
-        // On an empty tab both add another (owner, 2026-11-29: as many new tabs as wanted).
+        // On an empty tab both add another.
         let empty = Self.bars(Self.emptyTab(others: 2))
         #expect(ControlRules(empty.vertical).newTab == .shown && ControlRules(empty.phone).moreNewTab)
         #expect(ControlRules(empty.phone).offersNewTabCard, "the empty tab is last: the card is past it")

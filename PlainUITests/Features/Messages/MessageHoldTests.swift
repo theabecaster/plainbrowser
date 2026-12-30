@@ -2,16 +2,13 @@
 import PerfSignposts
 import XCTest
 
-/// A hold on a message lifts the message and nothing else (owner, 2026-12-09: "when I hold a
-/// message in a group the person's profile pic bubble disappears"). On the made-up data: the
-/// sender's face stays beside a held group message, where it was, while the menu is up and after
-/// it closes; a direct conversation's messages land in rows that look as they did. The row is one
+/// A hold lifts the message and nothing else. On the made-up data: the sender's face stays beside a
+/// held group message, where it was, while the menu is up and after it closes. The row is one
 /// VoiceOver element, so the face is read from the screen: its color against the paper.
-///
 /// With `PLAIN_CAPTURE=1`: `testCaptureHolds` holds a message of every kind (shots, for the
-/// matrix's sheets), and `testCaptureHoldWalk` lifts and drops messages with stills between,
-/// for a screen recording made alongside (`simctl io recordVideo`). `testHoldSignposts` measures
-/// the hold's own intervals (`messages.menu.lift`, `messages.menu.drop`); run it by name.
+/// matrix's sheets), and `testCaptureHoldWalk` lifts and drops messages with stills between, for a
+/// screen recording made alongside (`simctl io recordVideo`). `testHoldSignposts` measures the
+/// hold's own intervals (`messages.menu.lift`, `messages.menu.drop`); run it by name.
 @MainActor
 final class MessageHoldTests: XCTestCase {
     override func setUp() async throws {
@@ -19,7 +16,7 @@ final class MessageHoldTests: XCTestCase {
     }
 
     /// Run club after people have read on: Ivy's "See you at the bridge" is the group's last
-    /// message, the last of her run (her face beside it), with Noor's and Sam's faces under it.
+    /// message, her face beside it, with Noor's and Sam's faces under it.
     func testAHeldGroupMessageKeepsItsSendersFace() throws {
         let app = launch("seen")
         XCTAssertTrue(open("Run club", in: app), "Run club opens")
@@ -50,10 +47,10 @@ final class MessageHoldTests: XCTestCase {
         try app.skipForTheSimulatorsKeyboard()
         let held = tint(of: column, against: control, in: during)
         print("hold-face rest=\(face) held=\(held)")
-        // Behind the menu the conversation blurs, the face with it: still there, in its place,
-        // as a wash of its color. On the iPhone 17 simulator (2026-12-09) the wash keeps 0.23 of
-        // the face's tint at rest; with the face gone (the whole row lifted) 0.07 is left, from
-        // the faces of who read it and the blur's own cast.
+        // Behind the menu the conversation blurs, the face with it: still there, in its place, as a
+        // wash of its color. On the iPhone 17 simulator the wash keeps 0.23 of the face's tint at
+        // rest; with the face gone 0.07 is left, from the faces of who read it and the blur's own
+        // cast.
         XCTAssertGreaterThan(held.strength, face.strength * 0.14, "the face stays beside the message under the menu")
         XCTAssertEqual(held.center, face.center, accuracy: 6, "the face stays where it was")
 
@@ -65,8 +62,8 @@ final class MessageHoldTests: XCTestCase {
         XCTAssertLessThan(difference(before, after, in: frame), 1.5, "the row looks as it did before the hold")
     }
 
-    /// A direct conversation: someone's message (nothing beside it) and the user's own (its
-    /// state under it). Each lifts and lands; the row is then as it was.
+    /// Someone's message (nothing beside it) and the user's own (its state under it): after each
+    /// lands, the row is as it was.
     func testHeldDirectMessagesLandWhereTheyWere() throws {
         let app = launch("standard")
         XCTAssertTrue(open("Leo Park", in: app), "Leo's conversation opens")
@@ -92,9 +89,7 @@ final class MessageHoldTests: XCTestCase {
         }
     }
 
-    /// A menu closed with the keyboard down leaves it down: the composer takes it back only when
-    /// it held it at the press, as in Messages. (On the Duo's inner pane a close tap at a fixed
-    /// place fell on Reply, which took the field and shrank the history to 121 pt, 2026-12-19.)
+    /// The composer takes the keyboard back only when it held it at the press, as in Messages.
     func testAClosedMenuLeavesTheKeyboardDown() throws {
         let app = launch("standard")
         XCTAssertTrue(open("Leo Park", in: app), "Leo's conversation opens")
@@ -115,8 +110,8 @@ final class MessageHoldTests: XCTestCase {
         }
     }
 
-    /// The keyboard up for a draft before the hold: it steps aside for the menu and is back for
-    /// the draft once the menu closes (decisions.md, "The keyboard steps aside for a message's menu").
+    /// For a draft: the keyboard steps aside for the menu (docs/decisions.md, "The keyboard steps
+    /// aside for a message's menu").
     func testAKeyboardUpBeforeAHoldComesBack() throws {
         let app = launch("standard")
         XCTAssertTrue(open("Leo Park", in: app), "Leo's conversation opens")
@@ -143,10 +138,10 @@ final class MessageHoldTests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["chat.composer.context"].firstMatch.exists, "no reply under way")
     }
 
-    /// Delete for Me (owner, 2026-12-11): on someone's delivered message it is the menu's last
-    /// item, with no Undo Send; the message leaves the chat and the reply that quoted it reads
-    /// "Original message not available". On the user's own message, just sent, Undo Send and
-    /// Delete for Me both show, Undo Send first; Delete for Me leaves no "You unsent" line.
+    /// On someone's delivered message it is the menu's last item, with no Undo Send; the reply that
+    /// quoted it reads "Original message not available". On the user's own message, just sent, Undo
+    /// Send and Delete for Me both show, Undo Send first; Delete for Me leaves no "You unsent"
+    /// line.
     func testDeleteForMeTakesAMessageAway() throws {
         let app = launch("standard")
         XCTAssertTrue(open("Ana Reyes", in: app), "Ana's conversation opens")
@@ -176,8 +171,8 @@ final class MessageHoldTests: XCTestCase {
             NSPredicate(format: "identifier == 'chat.bubble.own' AND label CONTAINS %@", "Delete me later")
         ).firstMatch
         XCTAssertTrue(sent.waitFor(timeout: 5), "the new message shows")
-        // Held with the keyboard up: the history keeps the newest message whole above the
-        // composer (a swipe to put the keyboard away scrolled it off screen, tier 1 092ac6eb7).
+        // Held with the keyboard up: the history keeps the newest message whole above the composer,
+        // while a swipe to put the keyboard away can scroll it off screen.
         XCTAssertTrue(sent.waitForStableFrame(timeout: 5), "the new message is at rest")
         XCTAssertTrue(sent.isHittable, "the new message is on screen")
         hold(sent, at: CGVector(dx: sent.frame.width - 44, dy: min(20, sent.frame.height / 2)), in: app, showing: "chat.menu.deleteForMe")
@@ -190,7 +185,7 @@ final class MessageHoldTests: XCTestCase {
         XCTAssertFalse(app.staticTexts[L("You unsent a message.")].exists, "Delete for Me is no unsend")
     }
 
-    /// A message of every kind, held: one shot each with the menu up (the matrix's sheets).
+    /// A message of every kind: one shot each with the menu up (the matrix's sheets).
     func testCaptureHolds() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         var app = launch("seen")
@@ -249,8 +244,8 @@ final class MessageHoldTests: XCTestCase {
         }
     }
 
-    /// The hold's own intervals: the press to the menu being up, and the menu's close to the
-    /// message back in its row. A simulator reports no hitch data; a device does.
+    /// The press to the menu being up, and the menu's close to the message back in its row. A
+    /// simulator reports no hitch data; a device does.
     func testHoldSignposts() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "measured on request only")
         let app = launch("seen")
@@ -285,7 +280,7 @@ final class MessageHoldTests: XCTestCase {
         return app
     }
 
-    /// Opens a conversation from the list (a pinned tile, or a row).
+    /// A pinned tile, or a row.
     private func open(_ title: String, in app: XCUIApplication) -> Bool {
         let list = app.descendants(matching: .any)["messages.list"].firstMatch
         guard list.waitFor(timeout: 30) else { return false }
@@ -317,8 +312,8 @@ final class MessageHoldTests: XCTestCase {
             pause(0.8)
         }
         guard row.exists else { return nil }
-        // Into full view by the distance it lacks, held at the end: a swipe's fling carried a
-        // message past the view on the Duo's short inner pane, and its frame went with it.
+        // By the distance it lacks, held at the end: a swipe's fling can carry a message past the
+        // view on the Duo's short inner pane.
         for _ in 0..<3 where row.exists && !history.frame.insetBy(dx: 0, dy: 8).contains(row.frame) {
             let room = history.frame.insetBy(dx: 0, dy: 8)
             let lack = row.frame.minY < room.minY ? room.minY - row.frame.minY + 12 : -(row.frame.maxY - room.maxY + 12)
@@ -330,20 +325,20 @@ final class MessageHoldTests: XCTestCase {
         return row.exists ? row : nil
     }
 
-    /// The first line of the bubble's text, from the row's top: under the sender's name when
-    /// the row says it (the first message of someone's run in a group).
+    /// From the row's top: under the sender's name when the row says it (the first message of
+    /// someone's run in a group).
     private func bubbleLine(of row: XCUIElement) -> CGFloat {
         row.label.contains(L("Seen by")) || row.frame.height > 60 ? min(40, row.frame.height / 2) : min(20, row.frame.height / 2)
     }
 
-    /// A point on the message's text. `low`: under a quote (a target of its own).
+    /// On the message's text. `low`: under a quote (a target of its own).
     private func point(in row: XCUIElement, own: Bool, low: Bool) -> CGVector {
         let height = row.frame.height
         let y = low ? height * 0.7 : height > 60 ? min(40, height / 2) : min(20, height / 2)
         return CGVector(dx: own ? row.frame.width - 44 : 16 + 28 + 6 + 24, dy: y)
     }
 
-    /// Presses until the menu is up (`item`, or any of the message menu's items).
+    /// `item`, or any of the message menu's items.
     private func hold(_ row: XCUIElement, at offset: CGVector, in app: XCUIApplication, showing item: String?, file: StaticString = #filePath, line: UInt = #line) {
         row.coordinate(withNormalizedOffset: .zero).withOffset(offset).press(forDuration: 0.9)
         let shown = item.map { app.descendants(matching: .any)[$0].firstMatch }
@@ -355,9 +350,9 @@ final class MessageHoldTests: XCTestCase {
         app.closeMessageMenu(file: file, line: line)
     }
 
-    /// One held message's shot. A press that brings no menu (the point fell on a quote, or under
-    /// Jump to Latest on a short screen) tries lower and higher on the message; a message that
-    /// can't be held on this screen is left out of the sheets, and the log says so.
+    /// A press that brings no menu (the point fell on a quote, or under Jump to Latest on a short
+    /// screen) tries lower and higher on the message; a message that can't be held on this screen
+    /// is left out of the sheets, and the log says so.
     private func capture(_ text: String, _ name: String, in app: XCUIApplication, own: Bool = false, low: Bool = false, keyboardUp: Bool = false) {
         guard let row = row(saying: text, in: app) else { return print("hold-capture skipped \(name): no message saying \(text)") }
         let menu = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'chat.menu.' OR identifier BEGINSWITH 'chat.react.'")).firstMatch
@@ -384,12 +379,10 @@ final class MessageHoldTests: XCTestCase {
 
     // MARK: Reading the screen
 
-    /// The screen's pixels under `rect` (points), one per point, as RGB 0 to 1.
     /// The app's window as a picture laid out in the points its elements' frames use. Not
     /// `XCUIScreen.main`: on the Duo unfolded that is the outer screen, dark while the app is on
     /// the inner one, and the inner screen's own shot is landscape while XCUITest's frames there
-    /// are upright, so the face read 0 (fix-duo-menu-keyboard, 2026-12-19, on dev too). The
-    /// window's own picture comes in its frame's shape, wherever the window is.
+    /// are upright. The window's own picture comes in its frame's shape, wherever the window is.
     private func shot(of app: XCUIApplication) -> UIImage {
         let window = app.windows.firstMatch
         let frame = window.frame
@@ -417,10 +410,10 @@ final class MessageHoldTests: XCTestCase {
         return stride(from: 0, to: data.count, by: 4).map { [Double(data[$0]) / 255, Double(data[$0 + 1]) / 255, Double(data[$0 + 2]) / 255] }
     }
 
-    /// How far the colors under `rect` are from the paper under `control`, by hue and not by
-    /// light (a menu's dimming and a lifted message's shadow darken the paper; a face tints it):
-    /// the mean distance of each point's share of red, green and blue from the paper's, and the
-    /// height (from the rect's top, in points) where that tint centers.
+    /// By hue and not by light (a menu's dimming and a lifted message's shadow darken the paper; a
+    /// face tints it): the mean distance of each point's share of red, green and blue from the
+    /// paper's under `control`, and the height (from the rect's top, in points) where that tint
+    /// centers.
     private func tint(of rect: CGRect, against control: CGRect, in image: UIImage) -> (strength: Double, center: Double) {
         func shares(_ p: [Double]) -> [Double] {
             let sum = max(0.02, p[0] + p[1] + p[2])
@@ -442,7 +435,7 @@ final class MessageHoldTests: XCTestCase {
         return (total / Double(all.count), weighted / total)
     }
 
-    /// The mean difference per channel, 0 to 255, of two shots under `rect`.
+    /// The mean per channel, 0 to 255.
     private func difference(_ a: UIImage, _ b: UIImage, in rect: CGRect) -> Double {
         let p = pixels(of: rect, in: a), q = pixels(of: rect, in: b)
         guard p.count == q.count, !p.isEmpty else { return 255 }
@@ -476,11 +469,9 @@ final class MessageHoldTests: XCTestCase {
 }
 
 extension XCUIApplication {
-    /// Closes a message's menu with a tap on the dimmed conversation, clear of the menu and the
-    /// keys. The system places the menu above or below the message; on the Duo's inner pane it
-    /// covers the history's top, where a fixed tap fell on Reply, which rightly took the
-    /// composer and its keyboard (fix-hold-composer-keyboard, 2026-12-19; CountdownHoldTests
-    /// met it first).
+    /// With a tap on the dimmed conversation, clear of the menu and the keys. The system places the
+    /// menu above or below the message; on the Duo's inner pane it covers the history's top, where
+    /// a fixed tap falls on Reply.
     func closeMessageMenu(file: StaticString = #filePath, line: UInt = #line) {
         let items = descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'chat.menu.' OR identifier BEGINSWITH 'chat.react.'"))
         let any = items.firstMatch

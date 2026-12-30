@@ -1,9 +1,8 @@
 import XCTest
 
-/// The pill's leading glyphs (owner, 2026-12-07, build 2612070846): Messages only while something
-/// is unread, Site Comments on every page with a thread. A page with nothing unread and with
-/// unread, the start screen, editing, private and the reader. Skips itself unless `PLAIN_CAPTURE=1`
-/// reaches the runner. Run it through
+/// Messages only while something is unread, Site Comments on every page with a thread: on a page
+/// with nothing unread and with unread, the start screen, editing, private and the reader. Skips
+/// itself unless `PLAIN_CAPTURE=1` reaches the runner. Run it through
 /// `scripts/matrix.sh --rows se,17,duo-outer,duo-inner,se-dark,17-dark,duo-outer-dark,duo-inner-dark -only-testing:PlainUITests/PillCommentsCaptureTests`.
 @MainActor
 final class PillCommentsCaptureTests: XCTestCase {
@@ -33,7 +32,6 @@ final class PillCommentsCaptureTests: XCTestCase {
             let messages = app.buttons["bar.messages"].firstMatch
             XCTAssertTrue(comments.waitFor(timeout: 10), "a page with a thread has Site Comments")
             pause(2)
-            // Messages is the bar's button now, read or unread.
             XCTAssertTrue(messages.waitFor(timeout: 5), "the bar has Messages")
             shot("pill-page-\(name)")
 
@@ -95,7 +93,7 @@ final class PillCommentsCaptureTests: XCTestCase {
         return app
     }
 
-    /// The page sheet's Show Reader, as PillFitCaptureTests opens it.
+    /// From the page sheet, as PillFitCaptureTests does.
     private func openReader(_ app: XCUIApplication) -> Bool {
         for _ in 0..<2 {
             let more = app.buttons["more"].firstMatch

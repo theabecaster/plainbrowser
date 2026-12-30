@@ -1,12 +1,8 @@
 import XCTest
 
 /// Top-bar controls on the iPhone Duo's inner screen stay clear of a status region the system
-/// widens for an incoming call or a Live Activity (owner report, TestFlight, Duo inner portrait:
-/// a button beside the open search field sat under the clock when the quarter-width rule dropped
-/// the widened region).
-///
-/// Runs on the Duo inner screen class (`scripts/matrix.sh` rows `duo-inner` and
-/// `duo-inner-portrait`); elsewhere it skips.
+/// widens for an incoming call or a Live Activity. Runs on `scripts/matrix.sh` rows `duo-inner` and
+/// `duo-inner-portrait`; elsewhere it skips.
 @MainActor
 final class DuoStatusCornerTests: XCTestCase {
     func testControlsStayClearOfAWidenedStatusRegion() throws {
@@ -14,7 +10,6 @@ final class DuoStatusCornerTests: XCTestCase {
         try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "the Duo inner screen class is an iPhone")
         continueAfterFailure = false
 
-        // Read the window's dimensions first and skip outside the Duo inner screen class.
         let probe = XCUIApplication.introSeen()
         probe.launchArguments += ["-PlainInMemoryStore"]
         probe.launch()
@@ -33,14 +28,14 @@ final class DuoStatusCornerTests: XCTestCase {
         let width = windowFrame.width
         probe.terminate()
 
-        // Relaunch with a 199 pt status region at the trailing edge (widened for a call or Live Activity).
+        // 199 pt: widened for a call or a Live Activity.
         let regionMinX = width - 199
         let minXString = regionMinX.rounded() == regionMinX ? "\(Int(regionMinX))" : "\(regionMinX)"
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainInMemoryStore", "-PlainStatusRegion", "\(minXString),0,199,82"]
         app.launch()
 
-        // The status items' leading edge: region minX + 20 (`FixedChoices.statusRegionPadding`).
+        // `FixedChoices.statusRegionPadding`.
         let itemsEdge = regionMinX + 20
 
         let field = app.textFields["searchField"].firstMatch
@@ -48,7 +43,7 @@ final class DuoStatusCornerTests: XCTestCase {
         XCTAssertTrue(field.waitForStableFrame(), "the search field settled")
         print("DUOCORNER field \(field.frame) itemsEdge \(itemsEdge) window \(width)")
 
-        // The search field keeps the top bar's 44 pt row height (`FixedChoices.topBarHeight`).
+        // `FixedChoices.topBarHeight`.
         XCTAssertEqual(
             field.frame.height,
             44,
@@ -70,7 +65,6 @@ final class DuoStatusCornerTests: XCTestCase {
             )
         }
 
-        // End editing the same way other Wide tests close the search sheet (`SidePaneSheetTapTests`).
         let searchRows = app.descendants(matching: .any)["search.rows"].firstMatch
         if cancel.exists && app.showsInWindow(cancel) {
             app.tapMiddle(of: cancel)
@@ -78,8 +72,7 @@ final class DuoStatusCornerTests: XCTestCase {
             app.closeSearchSheet()
         }
         // In portrait the dropdown card starts near x 4, so the default leading-edge outside tap
-        // can land inside the card if Command-period did not close it; tap the dimmed page past
-        // the card's trailing edge.
+        // can land inside the card: tap the dimmed page past the card's trailing edge.
         if !waitUntil(timeout: 3, { (!field.exists || !field.hasKeyboardFocus) && !searchRows.exists }) {
             let card = app.otherElements["searchCard"].firstMatch
             let window = app.windowFrame
@@ -98,7 +91,6 @@ final class DuoStatusCornerTests: XCTestCase {
             waitUntil(timeout: 5) { more.exists && more.frame.width > 0 },
             "More is hittable after closing search"
         )
-        // Read resting button frames once the close spring settles.
         XCTAssertTrue(more.waitForStableFrame(), "the resting More settled after the sheet closed")
         XCTAssertTrue(app.showsInWindow(more), "More is inside the window: \(more.frame)")
 

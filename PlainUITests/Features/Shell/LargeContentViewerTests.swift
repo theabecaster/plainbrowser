@@ -1,11 +1,9 @@
 import XCTest
 
-/// The large content viewer on the chrome's glyphs at the accessibility text sizes
-/// (docs/decisions.md, "Large Content Viewer"). A hold shows the glyph and its name large; lifting
-/// on the glyph acts as a tap, as on iOS's own bars. On Back, Tabs and Reload the hold still opens
-/// their menus, and nothing acts by mistake. The unit tests check every glyph's title and image.
-/// XCUITest cannot read the screen during a hold, so the viewer itself is not asserted here: the
-/// proof run captures it from outside (docs/decisions.md, "Large Content Viewer").
+/// docs/decisions.md, "Large Content Viewer". Lifting on the glyph acts as a tap, as on iOS's own
+/// bars. On Back, Tabs and Reload the hold still opens their menus, and nothing acts by mistake.
+/// The unit tests check every glyph's title and image. XCUITest cannot read the screen during a
+/// hold, so the viewer itself is not asserted here.
 @MainActor
 final class LargeContentViewerTests: XCTestCase {
     private var server: TestServer!
@@ -20,14 +18,14 @@ final class LargeContentViewerTests: XCTestCase {
         return app
     }
 
-    /// Where the hold starts, for the screen captures the proof run takes beside the test.
+    /// For the screen captures taken from outside beside the test.
     private func mark(_ name: String) {
         print("LCV MARK \(name) \(Date().timeIntervalSince1970)")
     }
 
-    /// Closes the menu or sheet that shows `item` with a tap beside it, and checks that it closed.
-    /// Under the top bar (the Duo's inner screen) the menus hang from the bar, and at this text
-    /// size Back's covers the window's top middle: the tap there picked its page.
+    /// With a tap beside it. Under the top bar (the Duo's inner screen) the menus hang from the
+    /// bar, and at this text size Back's covers the window's top middle: a tap there picks its
+    /// page.
     private func dismissMenu(_ app: XCUIApplication, showing item: XCUIElement, tapping point: CGVector? = nil,
                              file: StaticString = #filePath, line: UInt = #line) {
         if let point {
@@ -68,7 +66,7 @@ final class LargeContentViewerTests: XCTestCase {
         attachMainScreen("more-after-hold")
         dismissMenu(app, showing: share)
 
-        // Messages: dragging off after the hold lets go without acting.
+        // Dragging off after the hold lets go without acting.
         let messages = app.buttons["bar.messages"].firstMatch
         if messages.exists {
             mark("messages")
@@ -115,10 +113,9 @@ final class LargeContentViewerTests: XCTestCase {
         mark("end")
     }
 
-    /// The viewer on the bar's buttons that have no menu, each with its own interaction: Back in a
-    /// tab opened from a link (it goes back to its opener and has no history list) and Messages.
-    /// XCUITest cannot read the screen during a hold, so the proof run captures it from outside at
-    /// each mark. Sliding off after the hold acts on nothing.
+    /// Each has its own interaction: Back in a tab opened from a link (it goes back to its opener
+    /// and has no history list) and Messages. XCUITest cannot read the screen during a hold, so it
+    /// is captured from outside at each mark. Sliding off after the hold acts on nothing.
     func testCaptureTheViewerOnBackWithoutHistoryAndMessages() throws {
         let app = try launch()
         app.submit(server.address("/opener"))
@@ -146,12 +143,10 @@ final class LargeContentViewerTests: XCTestCase {
         mark("end")
     }
 
-    /// A hold of an ordinary length (a second) on a bar button with a menu opens the menu at the
-    /// largest text size, as at every other size: the viewer never takes it (fix-page-sheet-landscape,
-    /// 2026-12-11; another lane found the tabs menu out of reach by touch there). Back's history
-    /// menu and Tabs' menu, on the bars that show them. The one exception is the Duo's system
-    /// vertical bar, where UIKit's own large view comes first: there the hold is `barMenuHold`'s
-    /// longer one, and it must still open the menu and not act as a tap.
+    /// A second, at the largest text size, as at every other size: the viewer never takes it. The
+    /// one exception is the Duo's system vertical bar, where UIKit's own large view comes first:
+    /// there the hold is `barMenuHold`'s longer one, and it must still open the menu and not act as
+    /// a tap.
     func testAnOrdinaryHoldOpensTheBarButtonsMenus() throws {
         let app = try launch()
         app.submit(server.address("/a"))
@@ -180,9 +175,8 @@ final class LargeContentViewerTests: XCTestCase {
         mark("end-bar-hold")
     }
 
-    /// A card's close button has no viewer of its own: a hold there is the card's, whose menu
-    /// names Close Tab at the text size (docs/decisions.md, "Large Content Viewer"). The hold opens
-    /// that menu and closes nothing.
+    /// The close button has no viewer of its own: the card's menu names Close Tab at the text size
+    /// (docs/decisions.md, "Large Content Viewer"). The hold closes nothing.
     func testAHoldOnACardsCloseOpensTheCardsMenu() throws {
         // The card's menu without the drag lift under it, which XCUITest waits 60 s on at each
         // step (`TestIsolation.disablesMenuDrag`, as CardsArchiveTests).

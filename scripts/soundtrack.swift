@@ -45,7 +45,7 @@ let framesPerTick = Double(beatFrames) / Double(ppq)
 
 let stemNames = ["guitar", "bass", "brushes", "rhodes", "vibes"]
 
-// MARK: - Levels and budgets (docs/research/intro-sound.md §4)
+// MARK: - Levels and budgets
 
 let fullBandLUFS = -19.0
 let sceneWindow = -22.0 ... -18.0
@@ -465,7 +465,7 @@ func eighth(_ bar: Int, _ position: Double) -> Double { Double(bar * beatsPerBar
 /// One millisecond, in beats, at 96 BPM.
 let msBeats = 0.0016
 
-// MARK: The feel (docs/research/intro-sound.md §2, "Played, not sequenced")
+// MARK: The feel
 
 /// Where a player sits against the grid. Nothing here is random per note except `jitter`: the
 /// same place in the bar is early or late by the same amount every time, as a player's hands are.

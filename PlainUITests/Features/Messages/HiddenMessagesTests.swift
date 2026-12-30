@@ -219,7 +219,7 @@ final class HiddenMessagesTests: XCTestCase {
         XCTAssertTrue(waitForCoverCount(app, before + 1), "the message is covered")
     }
 
-    // MARK: A cover cut by the edge (hidden-rework, 2026-12-11)
+    // MARK: A cover cut by the edge
 
     /// Only a sliver of the cover is drawn below the header: a long press on it opens its menu or
     /// does nothing. A press taken for a tap would show the message after the ask, which answers
@@ -270,7 +270,7 @@ final class HiddenMessagesTests: XCTestCase {
         }
     }
 
-    // MARK: VoiceOver (hidden-rework; docs/research/hidden-rework.md, "What VoiceOver hears")
+    // MARK: VoiceOver
 
     /// In its order: the header (back, the name, its word) before the history, the history top to
     /// bottom; a cover is a button that says who and when, never what; a shown message says what it
@@ -353,7 +353,7 @@ final class HiddenMessagesTests: XCTestCase {
         checkOrder("covered again", word: "chat.showAll")
     }
 
-    // MARK: The reader's place (hidden-rework)
+    // MARK: The reader's place
 
     /// Every frame of the motion (`-PlainHiddenTrace`) has the tapped message's top where the tap
     /// found it, so nothing above it moves. At the newest message, and again part way up the

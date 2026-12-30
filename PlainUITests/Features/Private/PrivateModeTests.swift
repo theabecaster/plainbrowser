@@ -217,7 +217,7 @@ final class PrivateModeTests: XCTestCase {
         XCTAssertFalse(app.webViews.staticTexts["Page C"].exists)
     }
 
-    // MARK: No tabs (owner, 2026-12-07)
+    // MARK: No tabs
 
     /// The screen rests with the keyboard down.
     private func expectNoField(_ app: XCUIApplication, _ why: String, file: StaticString = #filePath, line: UInt = #line) {
@@ -313,7 +313,7 @@ final class PrivateModeTests: XCTestCase {
         XCTAssertEqual(app.buttons["addressPill"].label, "Address")
     }
 
-    // MARK: Closing the field never changes the mode (docs/research/private-mode-edges.md)
+    // MARK: Closing the field never changes the mode
 
     /// The Duo's inner screen: typed keys there are unreliable in the simulator, so the key-driven
     /// steps run on the other screens only.

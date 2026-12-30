@@ -157,7 +157,7 @@ final class TabCloseTests: XCTestCase {
         XCTAssertEqual(app.buttons["addressPill"].label, "Address", "a relaunch is never private")
     }
 
-    // MARK: Lane 6: private rules (owner answers D2, D3, D8, D10, D11)
+    // MARK: Lane 6: private rules
 
     /// Leaving touches nothing in private: the private page waits in its list.
     func testLeavePrivateIsInMoreOnEveryPrivateTab() throws {

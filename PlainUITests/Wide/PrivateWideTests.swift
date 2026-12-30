@@ -219,7 +219,7 @@ final class PrivateWideTests: XCTestCase {
         }
     }
 
-    // MARK: Closing the field never changes the mode (docs/research/private-mode-edges.md)
+    // MARK: Closing the field never changes the mode
 
     /// With the private chrome, the regular page gone.
     private func expectPrivateStart(_ app: XCUIApplication, _ why: String, file: StaticString = #filePath, line: UInt = #line) {

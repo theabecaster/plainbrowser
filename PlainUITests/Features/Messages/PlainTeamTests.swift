@@ -289,7 +289,7 @@ final class PlainTeamTests: XCTestCase {
         XCTAssertFalse(linked.segmentedControls["chat.gallery.tabs"].firstMatch.exists, "no switcher")
     }
 
-    // MARK: The AI card (team-ai-consent, 2026-12-20)
+    // MARK: The AI card
 
     /// On an account that never answered: nothing is answered until a choice; VoiceOver reads the
     /// card top to bottom.

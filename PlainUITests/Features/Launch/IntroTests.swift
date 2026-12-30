@@ -109,7 +109,7 @@ final class IntroTests: XCTestCase {
         assertSearchFieldFocused(again)
     }
 
-    // MARK: Soundtrack (docs/research/intro-sound.md)
+    // MARK: Soundtrack
 
     /// From the log `-PlainSoundtrack silent` shows: the whole engine runs with its output at zero,
     /// so the test Macs stay quiet.
@@ -174,7 +174,7 @@ final class IntroTests: XCTestCase {
         XCTAssertFalse(log.contains("clip:ending"), "an ending chord on Skip: \(log)")
     }
 
-    // MARK: Haptic music (docs/research/intro-haptics.md)
+    // MARK: Haptic music
 
     /// `-PlainIntroHaptics fake`: the whole haptic companion with a recorder in place of the
     /// Taptic Engine (the simulator has none), following the silent soundtrack's clock.

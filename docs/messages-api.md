@@ -609,6 +609,26 @@ Rules:
    signed-out device's rows at once.
 5. Pushes are wake-ups. The queue is the only source of messages.
 
+**Rows that fail [app].** No row blocks the rows behind it for good, and none is passed over
+because something failed for a moment:
+
+- A row that does not read here (a known kind with members of a newer format) is processed as an
+  unknown kind is, and logged. An `envelope` whose `q`, `seq`, `at`, `conversation_id`,
+  `sender_account`, `sender_device`, `client_id` and `class` read ends as `undecryptable`
+  (protocol §11), so a message leaves its placeholder.
+- A `row` event that is cut off, empty or has no `q` ends the stream: the client reads the queue
+  again and reconnects (client rule 6). No later row is processed before it.
+- A row is refused for good when the server answers 404 `not_found` for what it needs (a group the
+  account was removed from before the row was read), or when the store refuses its values (a
+  constraint, a wrong type, too big). It is filed as processed, a message as `undecryptable`.
+  The messages of a group that was never stored here have no chat to leave a placeholder in.
+- Exception: a `device_list` or `account_deleted` row the store refuses waits like any other
+  failure. Passing it over could leave a removed device trusted.
+- Any other failure (no network, 5xx, 401, 426, 429, a full or locked store) keeps the row and
+  every row after it unacknowledged, and is tried again with the backoff of client rule 6.
+- A page whose rows move the cursor nowhere and do not reach `head` ends the paging. The next try
+  waits as after a failure.
+
 ### Event stream
 
 `GET /v1/events` with `Accept: text/event-stream` and the cursor as `Last-Event-ID: <q>` (or

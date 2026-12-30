@@ -36,6 +36,25 @@ extension Wire {
                  senderDevice = "sender_device", clientID = "client_id", envelopeClass = "class", notify,
                  retractSeq = "retract_seq", prekeyID = "prekey_id", enc, ct
         }
+
+        /// Only what names the message, with nothing left to open: it ends as `undecryptable`
+        /// (protocol §11), at its place.
+        init(identityOnly decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            q = try c.decode(UInt64.self, forKey: .q)
+            seq = try c.decode(UInt64.self, forKey: .seq)
+            at = try c.decode(UInt64.self, forKey: .at)
+            conversationID = try c.decode(ID16.self, forKey: .conversationID)
+            senderAccount = try c.decode(ID16.self, forKey: .senderAccount)
+            senderDevice = try c.decode(ID16.self, forKey: .senderDevice)
+            clientID = try c.decode(ID16.self, forKey: .clientID)
+            envelopeClass = try c.decode(EnvelopeClass.self, forKey: .envelopeClass)
+            notify = .none
+            _retractSeq = Nullable(wrappedValue: nil)
+            prekeyID = B64(Data())
+            enc = B64(Data())
+            ct = B64(Data())
+        }
     }
 
     /// A `commit` row (wire §6): one membership commit of a conversation.
@@ -170,7 +189,8 @@ extension Wire {
     }
 
     /// By `kind` (wire §6). A kind this client does not know decodes as `unknown` as long as it has
-    /// `q`: it is acknowledged and ignored.
+    /// `q`: it is acknowledged and ignored. So does a known kind whose members do not read, or one
+    /// such row would fail its whole page each time; an envelope keeps what names its message.
     public enum QueueRow: Wire.Model {
         case envelope(EnvelopeRow)
         case commit(CommitRow)
@@ -214,16 +234,25 @@ extension Wire {
 
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: Keys.self)
-            switch try c.decode(String.self, forKey: .kind) {
-            case "envelope": self = .envelope(try EnvelopeRow(from: decoder))
-            case "commit": self = .commit(try CommitRow(from: decoder))
-            case "device_list": self = .deviceList(try DeviceListRow(from: decoder))
-            case "account_deleted": self = .accountDeleted(try AccountDeletedRow(from: decoder))
-            case "conversation_state": self = .conversationState(try ConversationStateRow(from: decoder))
-            case "request_accepted": self = .requestAccepted(try RequestAcceptedRow(from: decoder))
-            case "block": self = .block(try BlockRow(from: decoder))
-            case "void": self = .void(try VoidRow(from: decoder))
-            case let kind: self = .unknown(kind: kind, q: try c.decode(UInt64.self, forKey: .q))
+            let kind = try c.decode(String.self, forKey: .kind)
+            do {
+                switch kind {
+                case "envelope": self = .envelope(try EnvelopeRow(from: decoder))
+                case "commit": self = .commit(try CommitRow(from: decoder))
+                case "device_list": self = .deviceList(try DeviceListRow(from: decoder))
+                case "account_deleted": self = .accountDeleted(try AccountDeletedRow(from: decoder))
+                case "conversation_state": self = .conversationState(try ConversationStateRow(from: decoder))
+                case "request_accepted": self = .requestAccepted(try RequestAcceptedRow(from: decoder))
+                case "block": self = .block(try BlockRow(from: decoder))
+                case "void": self = .void(try VoidRow(from: decoder))
+                default: self = .unknown(kind: kind, q: try c.decode(UInt64.self, forKey: .q))
+                }
+            } catch {
+                if kind == "envelope", let row = try? EnvelopeRow(identityOnly: decoder) {
+                    self = .envelope(row)
+                } else {
+                    self = .unknown(kind: kind, q: try c.decode(UInt64.self, forKey: .q))
+                }
             }
         }
 

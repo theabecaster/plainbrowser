@@ -6,8 +6,8 @@ import Observation
 import PerfSignposts
 import Storage
 
-/// Settings > AutoFill: the saved addresses and cards (docs/decisions.md, "AutoFill"). Every read
-/// and write is the store's, off the main thread; the model keeps what the list shows.
+/// Settings > AutoFill: the saved addresses and cards (docs/decisions.md, "AutoFill"). The store
+/// reads and writes off the main thread; the model keeps what the list shows.
 @MainActor @Observable
 public final class AutoFillSettingsModel {
     public private(set) var addresses: [AutoFillAddress] = []
@@ -17,8 +17,7 @@ public final class AutoFillSettingsModel {
     public private(set) var isLoaded = false
     /// One line under the list when a save or a delete failed.
     public var errorMessage: String?
-    /// A name to start the first address with (the user's Passport name), so the form is not
-    /// empty where Plain already knows something.
+    /// A name to start the first address with: the user's Passport name.
     public var suggestedName: String?
     private let store: any AutoFillStoring
     /// Runs after every change, so the suggestion bar and the save offers see it.
@@ -35,17 +34,15 @@ public final class AutoFillSettingsModel {
 
     public func load() async {
         canKeepCards = await store.canKeepCards()
-        // The no-passcode line belongs to that state only: once a passcode is back it goes.
         if canKeepCards, errorMessage == AutoFillRules.noPasscodeLine { errorMessage = nil }
         let readAddresses = try? await store.addresses()
         let readCards = try? await store.cards()
         addresses = readAddresses ?? addresses
         cards = readCards ?? cards
-        // A failed read is not an empty list (bug audit W11): the list says so, and the Settings
-        // row shows no count until a read works.
+        // A failed read is not an empty list: the list says so, and the Settings row shows no count.
         guard readAddresses != nil, readCards != nil else {
             if errorMessage == nil { errorMessage = Self.loadFailedLine }
-            // What was read before may be out of date: no count until a read works again.
+            // What was read before may be out of date.
             isLoaded = false
             return
         }
@@ -54,8 +51,8 @@ public final class AutoFillSettingsModel {
     }
 
     static let loadFailedLine = String(localized: "Couldn't load.")
-    /// A save is running: a second tap (Save, or Return then Save) waits for it, so one card is
-    /// never saved twice.
+    /// A save is running: a second one (Return, then Save) is refused, so one card is never saved
+    /// twice.
     public private(set) var isSaving = false
 
     public var canAddAddress: Bool { addresses.count < FixedChoices.autoFillAddressLimit }
@@ -89,8 +86,8 @@ public final class AutoFillSettingsModel {
         await change("card deleted") { try await self.store.deleteCard(id) }
     }
 
-    /// The card itself, after the Keychain asked for Face ID, Touch ID or the passcode. Nil when
-    /// the user said no; `errorMessage` says so when the ask failed.
+    /// The card itself, after the Keychain asked for Face ID, Touch ID or the passcode. Nil when the
+    /// user said no or the ask failed (then `errorMessage` says so).
     public func open(_ summary: PaymentCardSummary) async -> PaymentCard? {
         do {
             let card = try await store.card(summary.id, reason: AutoFillRules.showReason(summary))

@@ -6,10 +6,8 @@ import SwiftUI
 import UIKit
 
 /// Settings > AutoFill: saved addresses and cards, each list with its Add row (docs/ui-reference.md,
-/// "AutoFill"). No switch: with nothing saved, nothing is ever offered. No footers either (owner,
-/// 2026-12-09: "just provide the feature"): the one line is the no-passcode state's, where Add
-/// Card can't work. A card's row shows its brand, last four digits and expiry; opening it asks
-/// for Face ID.
+/// "AutoFill"). No switch: with nothing saved, nothing is ever offered. A card's row shows its
+/// brand, last four digits and expiry; opening it asks for Face ID.
 public struct AutoFillSettingsView: View {
     @Bindable var model: AutoFillSettingsModel
 
@@ -61,7 +59,7 @@ public struct AutoFillSettingsView: View {
                         Text("Add Card").foregroundStyle(model.canAddCard ? Style.accent : Style.inkSecondary)
                     }
                     .disabled(!model.canAddCard)
-                    // Dimmed for want of a passcode: VoiceOver says why on the row itself too.
+                    // VoiceOver says on the row itself why it is dimmed.
                     .accessibilityHint(model.canKeepCards ? "" : AutoFillRules.noPasscodeLine)
                     .accessibilityIdentifier("autoFill.addCard")
                 } header: {
@@ -72,7 +70,7 @@ public struct AutoFillSettingsView: View {
                     }
                 }
 
-                // The no-passcode line already shows under Cards in that state: never twice.
+                // The no-passcode line already shows under Cards in that state.
                 if let error = model.errorMessage, error != AutoFillRules.noPasscodeLine || model.canKeepCards {
                     Section {
                         Text(error).foregroundStyle(.secondary).accessibilityIdentifier("autoFill.error")
@@ -87,15 +85,15 @@ public struct AutoFillSettingsView: View {
         .navigationDestination(item: $openedCard) { card in
             AutoFillCardEditor(model: model, card: card)
         }
-        // A card on screen was released by Face ID for this look at it: leaving the app ends the
-        // look, and the next one asks again.
+        // Face ID released the card for this look only: leaving the app ends it, and the next one
+        // asks again.
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
             openedCard = nil
         }
         .task { await model.load() }
     }
 
-    /// A new address starts with the name Plain already knows (the Passport's), when there is one.
+    /// A new address, starting with the suggested name if there is one.
     private var newAddress: AutoFillAddress {
         var address = AutoFillAddress()
         if model.addresses.isEmpty, let name = model.suggestedName {
@@ -156,8 +154,7 @@ private struct AutoFillCardRow: View {
                 } else {
                     Image(systemName: Glyph.disclosure.rawValue)
                         .font(.footnote.weight(.semibold))
-                        // The system's own chevron color (Add Card, under it): the row's tint
-                        // made it darker.
+                        // The system's own chevron color, as Add Card's: the row's tint makes it darker.
                         .foregroundStyle(Color(uiColor: .tertiaryLabel))
                         .accessibilityHidden(true)
                 }
@@ -169,8 +166,8 @@ private struct AutoFillCardRow: View {
     }
 }
 
-/// One address: every field with the content type iOS fills from the user's own contact card, so
-/// adding the first address is a tap on the keyboard's suggestion.
+/// One address: every field has a content type, so iOS can fill it from the user's own contact
+/// card.
 struct AutoFillAddressEditor: View {
     @Bindable var model: AutoFillSettingsModel
     @State var address: AutoFillAddress
@@ -289,8 +286,8 @@ struct AutoFillAddressEditor: View {
     }
 }
 
-/// One card: number, expiry and the name on it. Never a security code: there is no field for it.
-/// A saved card shows here only after the Keychain released it.
+/// One card: number, expiry and the name on it, never a security code. A saved card shows here
+/// only after the Keychain released it.
 struct AutoFillCardEditor: View {
     @Bindable var model: AutoFillSettingsModel
     /// Nil for a new card.
@@ -307,8 +304,7 @@ struct AutoFillCardEditor: View {
     @State private var name = ""
     @State private var isScanning = false
     @State private var didAppear = false
-    /// A new card's id, made once: every read of `edited` is the same card, so a second Save
-    /// replaces it instead of adding another (bug audit W11).
+    /// A new card's id, made once, so a second Save replaces the card instead of adding another.
     @State private var draftID = UUID()
     /// The app is not in front: the card is not drawn, so the app switcher's picture has none.
     @State private var isCovered = false
@@ -395,7 +391,7 @@ struct AutoFillCardEditor: View {
                     number: reading.number, month: reading.expiryMonth, year: reading.expiryYear,
                     over: (number, expiry)
                 )
-                // What the camera can't read reliably is asked for next.
+                // Next, what the camera can't read reliably.
                 if expiry.isEmpty { cardFocus = .expiry } else { focus = .name }
             }
         }
@@ -424,8 +420,7 @@ struct AutoFillCardEditor: View {
         return card.isValid ? card : nil
     }
 
-    /// One line under the fields while what is typed can't be a card, said only once the field
-    /// is complete enough to judge (never while the user is still typing the number).
+    /// Why what is typed can't be a card, said only once the field is complete enough to judge.
     private var problem: String? {
         let digits = number.filter(\.isNumber)
         if digits.count >= 15, cardFocus != .number, !CardNumber.isValid(digits) { return String(localized: "Check the card number.") }
@@ -442,8 +437,8 @@ struct AutoFillCardEditor: View {
         }
     }
 
-    /// The number and expiry after a scan. A scan that read no expiry keeps the one typed only
-    /// for the same card: another card never takes the last one's date (bug audit W11).
+    /// The number and expiry after a scan. A scan that read no expiry keeps the typed one only for the
+    /// same card: another card never takes the last one's date.
     static func scanned(
         number scannedNumber: String, month: Int?, year: Int?, over current: (number: String, expiry: String)
     ) -> (number: String, expiry: String) {
@@ -459,8 +454,8 @@ struct AutoFillCardEditor: View {
     }
 }
 
-/// The editor's way out, in its pinned header: Back on a pushed screen, Cancel where the editor
-/// is the sheet's only screen. Either leaves without saving.
+/// The editor's way out without saving: Back on a pushed screen, Cancel where the editor is the
+/// sheet's only screen.
 private struct EditorBack: View {
     var isSheetRoot = false
     @Environment(\.dismiss) private var dismiss
@@ -480,15 +475,15 @@ private struct EditorBack: View {
     }
 }
 
-/// An empty field's name in the sheets' secondary ink: the system's placeholder grey read as a
-/// disabled field on paper and on Deep Lagoon (design review, 2026-12-09).
+/// An empty field's name in the sheets' secondary ink: the system's placeholder grey reads as a
+/// disabled field on this ground.
 private func fieldPrompt(_ title: String) -> Text {
     Text(title).foregroundStyle(Style.inkSecondary)
 }
 
-/// A field whose name stays readable once it holds a value: the placeholder while empty, then
-/// the name small above the value, since "Ada" or "Suite 4" alone doesn't say which field it is.
-/// VoiceOver already reads the field's own label, so the small name is hidden from it.
+/// A field whose name stays readable once it holds a value: the placeholder while empty, then the
+/// name small above the value. VoiceOver reads the field's own label, so the small name is hidden
+/// from it.
 struct NamedField<Field: View>: View {
     let title: String
     let isEmpty: Bool
@@ -512,8 +507,6 @@ struct NamedField<Field: View>: View {
             }
             field
         }
-        // The name arrives with the first character: content changing size, never under Reduce
-        // Motion, where it is there at once.
         .animation(reduceMotion ? nil : Motion.content, value: isEmpty)
     }
 }
@@ -536,8 +529,8 @@ public struct AutoFillAddCardSheet: View {
         self.onSaved = onSaved
     }
 
-    /// The device has a camera that reads text (never the simulator): the bar's suggestion says
-    /// Scan Card and the sheet opens with the camera up.
+    /// The device has a camera that reads text (never the simulator): the bar offers Scan Card and
+    /// the sheet opens with the camera up.
     public static var canScan: Bool { CardScannerView.isSupported }
 
     public var body: some View {

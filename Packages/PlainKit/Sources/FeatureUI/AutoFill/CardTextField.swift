@@ -4,11 +4,9 @@ import SwiftUI
 import UIKit
 
 /// The card editor's number or expiry field: a UIKit field that shapes each edit in its delegate
-/// (`CardFieldShaper`) and sets the text and caret in the same call, so a key never lands on text
-/// that is not on screen yet. It looks like the editor's other fields: the body font at the
-/// user's text size, ink text, the placeholder in the secondary ink. The number wraps (a text
-/// view: at the accessibility sizes its last digits would otherwise scroll out of view); the
-/// expiry is one line (a text field).
+/// (`CardFieldShaper`), styled as the editor's other fields. The number is a text view, so it wraps
+/// (at the accessibility sizes its last digits would otherwise scroll out of view); the expiry is a
+/// text field.
 struct CardTextField: View {
     let title: String
     let kind: CardFieldShaper.Kind
@@ -26,7 +24,7 @@ struct CardTextField: View {
     }
 }
 
-/// What both fields share: the caret, an edit applied with its undo, and focus.
+/// What both UIKit fields share: the caret, an edit applied with its undo, and focus.
 @MainActor
 private protocol CardInput: UIView, UITextInput {
     var currentText: String { get set }
@@ -56,8 +54,8 @@ private extension CardInput {
         }
     }
 
-    /// Applies an edit and registers its undo (the field's own undo stack can't follow text set
-    /// in code).
+    /// Applies an edit and registers its undo: the field's own undo stack can't follow text set in
+    /// code.
     func apply(_ edit: CardFieldShaper.Edit) {
         registerUndo(back: currentText, selection: selection)
         place(edit.text, caret: edit.caret)
@@ -65,8 +63,8 @@ private extension CardInput {
     }
 
     func registerUndo(back text: String, selection: NSRange) {
-        // Both field classes answer it (`@objc(undoCardEdit:)`); a protocol extension can't name
-        // it with #selector.
+        // Both field classes answer it (`@objc(undoCardEdit:)`); a protocol extension can't name it
+        // with #selector.
         undoManager?.registerUndo(withTarget: self, selector: NSSelectorFromString("undoCardEdit:"),
                                   object: [text, selection.location, selection.length] as NSArray)
     }

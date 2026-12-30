@@ -235,7 +235,7 @@ final class FakeHost: EngineHost {
         return true
     }
 
-    /// `systemSheetsShow` false: as if the window were going. The sheet closes at once unless
+    /// `systemSheetShows` false: as if the window were going. The sheet closes at once unless
     /// `holdsSystemSheets`; then `closeSystemSheet()` closes it.
     var systemSheets: [(download: Download, content: SystemFileContent)] = []
     var systemSheetShows = true

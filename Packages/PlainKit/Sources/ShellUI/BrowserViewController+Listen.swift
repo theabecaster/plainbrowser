@@ -8,24 +8,22 @@ import Reader
 import UIKit
 import WebEngine
 
-/// Listen to Page in this window (docs/decisions.md, "Listen to Page"): the tab it reads when
-/// this window started it, watched so the voice stops when the tab closes or leaves the page, and
-/// the pill's menu, made once and filled each time it opens.
+/// Listen to Page in this window (docs/decisions.md, "Listen to Page").
 final class ListenUIState {
     var observer: (any NSObjectProtocol)?
-    /// The tab this window started reading; nil when nothing is read or another window reads.
+    /// Nil when nothing is read or another window reads.
     weak var tab: WebEngine.Tab?
     var tabID: TabID?
-    /// The page's address when Listen started (a new one, the fragment aside, stops it).
+    /// A new address, the fragment aside, stops the voice.
     var url: URL?
     /// Bumped by every Listen, so an older page's watch goes quiet.
     var watch = 0
-    /// What the pill's glyph showed last, for its signpost.
+    /// For the signpost.
     var shownFace = ListenFace.off
-    /// The pill's menu: one deferred element, filled when it opens.
+    /// One deferred element, filled when it opens.
     var pillMenu: UIMenu?
-    /// What the open menus last showed (the page, the face and the speed): a sentence that
-    /// changes none leaves them alone, so an open submenu (Speed) is not redrawn under the person.
+    /// What the open menus last showed: a sentence that changes none of it leaves them alone, so an open submenu is
+    /// not redrawn under the person.
     var menuState: String?
 
     isolated deinit {
@@ -35,7 +33,7 @@ final class ListenUIState {
 }
 
 extension BrowserViewController {
-    /// Follows the player (any window's Listen) from launch. Makes no player.
+    /// Any window's Listen. Makes no player.
     func wireListen() {
         listenUI.observer = NotificationCenter.default.addObserver(forName: ListenPlayer.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.listenDidChange() }
@@ -44,8 +42,7 @@ extension BrowserViewController {
 
     // MARK: The page sheet
 
-    /// The page sheet's row: Listen to Page on a page Reader can read (`ControlRules.listenToPage`),
-    /// or, while this page is read, its controls as a menu, subtitled with what the voice is doing.
+    /// Listen to Page, or, while this page is read, its controls as a menu.
     func listenSheetRow(for tab: WebEngine.Tab, rules: ControlRules) -> PageSheetModel.Row? {
         if let player = ListenPlayer.ifMade, player.isActive, player.page?.tabID == tab.id {
             let menu = UIMenu(
@@ -66,8 +63,7 @@ extension BrowserViewController {
 
     // MARK: Starting
 
-    /// Reads the page on screen aloud: its article (the reader's, or the page's), in its language.
-    /// The pill's glyph shows at once; the text is read and cut off the main thread.
+    /// The glyph shows at once; the text is read and cut off the main thread.
     func startListening() {
         guard let tab = currentTab, let page = session.pool.webView(for: tab), let url = pageAddress else { return }
         // The reader's article when it is open: it may be a saved copy over a page that failed.
@@ -94,8 +90,6 @@ extension BrowserViewController {
 
     // MARK: The tab it reads
 
-    /// Stops the voice when `tab` leaves the page (a new address, the fragment aside) or closes
-    /// (`applyListen`).
     private func watchListenedTab(_ tab: WebEngine.Tab, url: URL) {
         listenUI.tab = tab
         listenUI.tabID = tab.id
@@ -115,7 +109,7 @@ extension BrowserViewController {
         ListenPlayer.ifMade?.stop(tab: tab.id, "navigated")
     }
 
-    /// The same document, whatever its fragment: a jump within the article is not leaving it.
+    /// A jump within the article is not leaving it.
     static func isSamePage(_ a: URL?, _ b: URL?) -> Bool {
         guard let a, let b else { return a == b }
         func withoutFragment(_ url: URL) -> String {
@@ -135,13 +129,11 @@ extension BrowserViewController {
 
     // MARK: The pill's glyph
 
-    /// The glyph's face for the state on screen. A tab this window reads that closed or went to the
-    /// archive stops the voice.
+    /// A tab this window reads that closed or went to the archive stops the voice.
     func applyListen() {
         let player = ListenPlayer.ifMade
         if let id = listenUI.tabID {
             if player?.isActive != true || player?.page?.tabID != id {
-                // It ended, or another window's Listen replaced it.
                 forgetListenedTab()
             } else if session.tabs.existingTab(id) == nil {
                 forgetListenedTab()
@@ -168,21 +160,16 @@ extension BrowserViewController {
     private func listenDidChange() {
         applyListen()
         guard let player = ListenPlayer.ifMade, player.isActive else {
-            // It ended: an open menu of its controls closes, and the sheet's row turns back into
-            // Listen to Page.
             pill.listenButton?.contextMenuInteraction?.dismissMenu()
             pageSheet?.retireMenu(identified: "menu.listenControls", replacement: "menu.listen")
             listenUI.menuState = nil
             return
         }
-        // Every sentence posts a change; the menus show only the page (its title in the pill's),
-        // the face and the speed.
+        // Every sentence posts a change; the menus show only the page, the face and the speed.
         let page = player.page.map { "\($0.tabID) \($0.title)" } ?? ""
         let state = "\(page) \(player.face) \(player.speed)"
         guard state != listenUI.menuState else { return }
         listenUI.menuState = state
-        // An open menu shows the new state (Pause became Play) without closing: the pill's, or
-        // the page sheet's row's, whose subtitle follows.
         let pillRoot = listenUI.pillMenu
         pill.listenButton?.contextMenuInteraction?.updateVisibleMenu { [weak self] menu in
             guard let self, ListenPlayer.ifMade?.isActive == true else { return menu }
@@ -196,8 +183,6 @@ extension BrowserViewController {
 
     // MARK: The controls
 
-    /// The controls, one menu wherever they show. The buttons in its row keep the menu open (a skip
-    /// is heard, and the next tap is near; Pause turns into Play in place); Speed and Stop close it.
     static let listenSpeedMenu = UIMenu.Identifier("dev.abrahamgonzalez.plainbrowser.listen.speed")
 
     func listenMenuElements(source: String) -> [UIMenuElement] {
@@ -224,9 +209,8 @@ extension BrowserViewController {
             player.skipForward(from: source)
         }
         forward.accessibilityIdentifier = "listen.forward"
-        // A private page is "Private Page" here as on the lock screen: the glyph shows in every
-        // window, regular ones and a locked private list's too. The page sheet's row already names
-        // the page.
+        // "Private Page" as on the lock screen: the glyph shows in every window. The page sheet's row already
+        // names the page.
         let title = source == "pill" ? player.page.map { $0.isPrivate ? FixedChoices.listenPrivateTitle : $0.title } ?? "" : ""
         let controls = UIMenu(title: title, options: [.displayInline, .displayAsPalette], children: [back, toggle, forward])
         let speeds = FixedChoices.listenSpeeds.map { speed in
@@ -251,10 +235,8 @@ extension BrowserViewController {
     }
 
     #if DEBUG
-    /// `-PlainListenAfter <seconds>` (Debug builds): once a page Listen can read is on screen,
-    /// Listen starts on it `seconds` later, then stops 6 s after that, so a UI test's screenshots
-    /// run through the glyph arriving and leaving (XCUITest waits for the app to settle after its
-    /// own taps).
+    /// `-PlainListenAfter <seconds>` (Debug builds): Listen starts by itself, then stops 6 s later, so a UI test's
+    /// screenshots run through the glyph arriving and leaving.
     public func debugListen(after delay: Double) {
         Task { [weak self] in
             while self?.currentRules().listenToPage == false {

@@ -9,20 +9,17 @@ import WebKit
 
 // MARK: - Hide Distracting Items
 
-/// One window's Hide Distracting Items: the session on the page, the loop that waits for its
-/// taps, and the bar that stands in for the chrome meanwhile.
 final class HiddenItemsUIState: Observable {
     private let observation = ObservationRegistrar()
     var session: HiddenItemsSession?
-    /// The tab the session picks on: anything else on screen ends it.
+    /// Anything but this tab on screen ends the session.
     var tabID: UUID?
     var taps: Task<Void, Never>?
-    /// The scene leaving the foreground ends picking as Done.
     var resignObserver: (any NSObjectProtocol)?
     /// Between the tap on the menu item and the page answering.
     var isStarting = false
     private var _isBarShown = false
-    /// Whether the Hide Items bar is showing (observed without allocating the lazy bar view).
+    /// Observed without allocating the lazy bar view.
     var isBarShown: Bool {
         get {
             observation.access(self, keyPath: \.isBarShown)
@@ -34,14 +31,13 @@ final class HiddenItemsUIState: Observable {
         }
     }
     lazy var bar = HideItemsBar()
-    /// Tie to the root view's keyboard guide: active only while the bar shows (an active tie to it
-    /// binds the root view's layout to keyboard animations).
+    /// Active only while the bar shows: a tie to the root view's keyboard guide binds the root view's layout to
+    /// keyboard animations.
     var keyboardTie: NSLayoutConstraint?
 }
 
 extension BrowserViewController {
-    /// The page sheet's item: Hide Distracting Items, or, once the site has hidden items, a menu
-    /// with Hide More Items and Show Hidden Items.
+    /// A plain item, or a menu once the site has hidden items.
     func hiddenItemsMenuItems(for tab: Tab, rules: ControlRules) -> [UIMenuElement] {
         guard rules.hideItems else { return [] }
         let hide = UIAction(
@@ -61,7 +57,6 @@ extension BrowserViewController {
         ) { [weak self, weak tab] _ in
             guard let self, let tab else { return }
             Signposts.signposter.emitEvent(Signposts.showHiddenItems)
-            // The items come back in place (they fade in): a tick for the state that changed.
             Haptic.selection.play(in: view)
             session.pool.showHiddenItems(on: tab)
             updateButtons()
@@ -79,8 +74,7 @@ extension BrowserViewController {
     var isHidingItems: Bool { hiddenItemsUI.session != nil || hiddenItemsUI.isStarting }
     var isShowingHideItemsBar: Bool { hiddenItemsUI.isBarShown }
 
-    /// Starts picking on the page on screen: the bar stands aside (as for Find) and the pick bar
-    /// takes its place; a tap on the page hides the item under it.
+    /// The bar stands aside (as for Find) and the pick bar takes its place.
     func beginHidingItems() {
         guard !isHidingItems, let tab = currentTab, currentRules().hideItems else { return }
         Signposts.signposter.emitEvent(Signposts.hideItems, "begin")
@@ -105,7 +99,7 @@ extension BrowserViewController {
                 return
             }
             hiddenItemsUI.session = started
-            // Leaving the app (the switcher, a call, the lock) ends picking as Done: what went stays.
+            // Leaving the app ends picking as Done: what went stays.
             hiddenItemsUI.resignObserver = NotificationCenter.default.addObserver(
                 forName: UIScene.willDeactivateNotification, object: view.window?.windowScene, queue: .main
             ) { [weak self] _ in
@@ -115,8 +109,6 @@ extension BrowserViewController {
         }
     }
 
-    /// Each tap on the page, until the session ends: a hidden item goes with a soft haptic and the
-    /// bar counts it; a tap on something Plain won't hide is refused.
     private func takeTaps(_ picking: HiddenItemsSession) async {
         while let pick = await session.pool.nextHiddenItem(in: picking) {
             guard hiddenItemsUI.session === picking else { return }
@@ -138,8 +130,7 @@ extension BrowserViewController {
         }
     }
 
-    /// Done (`keep`) or Cancel: the bar goes, the chrome comes back, and what was hidden is kept
-    /// for the site or comes back.
+    /// Done (`keep`) or Cancel.
     func endHidingItems(keep: Bool) {
         guard isHidingItems else { return }
         if keep {
@@ -173,9 +164,7 @@ extension BrowserViewController {
         updateButtons()
     }
 
-    /// Picking ends as Done when its page is not the one on screen: another tab, another page, the
-    /// switcher, the reader, a sheet, the private lock. What was hidden already went in front of the
-    /// user, so it stays.
+    /// Ends as Done when the page is not the one on screen: what was hidden went in front of the user, so it stays.
     func endHidingItemsIfLeft() {
         guard isHidingItems, let id = hiddenItemsUI.tabID else { return }
         let site = hiddenItemsUI.session?.site
@@ -193,11 +182,9 @@ extension BrowserViewController {
         if bar.superview == nil {
             bar.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(bar)
-            // Rests at the safe area's bottom while hidden and untied so layout is never ambiguous.
+            // While hidden and untied, so layout is never ambiguous.
             let rest = bar.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -Spacing.s)
             rest.priority = .defaultLow
-            // Active only while the bar shows: a tie to the root view's keyboard guide binds the
-            // root view's layout to keyboard animations.
             hiddenItemsUI.keyboardTie = bar.bottomAnchor.constraint(
                 equalTo: view.keyboardLayoutGuide.topAnchor, constant: -Spacing.s
             )
@@ -218,7 +205,6 @@ extension BrowserViewController {
         view.bringSubviewToFront(bar)
         bar.setPrivate(currentTab?.isPrivate == true)
         bar.setCount(0)
-        // The bar stands aside as it does for Find, and the pick bar takes its place.
         setChromeHiddenForFind(true)
         hiddenItemsUI.isBarShown = true
         bar.show()
@@ -226,20 +212,17 @@ extension BrowserViewController {
     }
 }
 
-/// The pick bar: a glass capsule at the bottom of the window (where the find bar comes): Cancel,
-/// what to do (then how many went), Done.
 final class HideItemsBar: UIView {
     var onCancel: () -> Void = {}
     var onDone: () -> Void = {}
-    /// Runs once a hide finishes without a newer show interrupting it (so the host releases the
-    /// keyboard-guide tie only after the fade completes).
+    /// Not when a newer show interrupted the hide: the host releases the keyboard-guide tie only after the fade.
     var didHide: (() -> Void)?
     private let glass = Glass.makeView(shape: .capsule, interactive: true)
     private let label = UILabel()
     private let cancel = UIButton(type: .system)
     private let done = UIButton(type: .system)
     private(set) var isShowing = false
-    /// Counts show/hide turns so an older hide animation's completion never fires for a newer one.
+    /// So an older hide's completion never fires for a newer one.
     private var hideToken = 0
 
     override init(frame: CGRect) {
@@ -282,7 +265,7 @@ final class HideItemsBar: UIView {
             done.heightAnchor.constraint(greaterThanOrEqualToConstant: Metrics.tapTarget),
         ])
         accessibilityIdentifier = "hideItems.bar"
-        // VoiceOver's escape (a two-finger scrub) is Done, as a sheet's is its close.
+        // VoiceOver's escape (a two-finger scrub) is Done.
         accessibilityViewIsModal = false
         alpha = 0
         isHidden = true
@@ -316,7 +299,6 @@ final class HideItemsBar: UIView {
     private var count = 0
     private var note: Task<Void, Never>?
 
-    /// A refused tap: the bar says so for a moment, then what it said before.
     func showRefusal() {
         note?.cancel()
         let text = String(localized: "This item can’t be hidden")
@@ -332,7 +314,6 @@ final class HideItemsBar: UIView {
 
     func setCount(_ count: Int) {
         self.count = count
-        // A new count replaces a refusal's note.
         note?.cancel()
         note = nil
         let text = switch count {
@@ -343,7 +324,6 @@ final class HideItemsBar: UIView {
         label.text = text
     }
 
-    /// The glass tint: Paper, or the private tint over a private tab (as the toast's).
     func setPrivate(_ isPrivate: Bool) {
         let effect = UIGlassEffect(style: .regular)
         effect.tintColor = isPrivate ? Palette.privateGlassTint : Palette.glassTint
@@ -353,8 +333,7 @@ final class HideItemsBar: UIView {
         setPrivateLook(isPrivate)
     }
 
-    /// Arrives after the sheet has mostly cleared, so the two never cross, rising 12 pt as the toast
-    /// does (a crossfade under Reduce Motion).
+    /// Arrives after the sheet has mostly cleared, so the two never cross.
     func show() {
         guard !isShowing else { return }
         hideToken &+= 1
@@ -368,7 +347,6 @@ final class HideItemsBar: UIView {
         UIAccessibility.post(notification: .screenChanged, argument: label)
     }
 
-    /// Leaves as the toast does: a quick fade, 8 pt down.
     func hide(animated: Bool = true) {
         guard isShowing || (!animated && !isHidden) else { return }
         isShowing = false
@@ -392,10 +370,8 @@ final class HideItemsBar: UIView {
 
 // MARK: - Full Page screenshots
 
-/// The screenshot editor's Full Page for one window (`UIScreenshotService`): the page on screen
-/// (the focused pane in a split), or the reader's article, as one PDF, opened where the user was.
-/// Nothing for the start screen, a page still loading or failed, the switcher, a sheet over the
-/// page, or the private lock (`ControlRules.fullPage`).
+/// The screenshot editor's Full Page for one window: the page on screen (the focused pane in a split), or the
+/// reader's article, as one PDF, where `ControlRules.fullPage` allows it.
 final class FullPageScreenshots: NSObject, UIScreenshotServiceDelegate {
     weak var browser: BrowserViewController?
 
@@ -410,7 +386,7 @@ final class FullPageScreenshots: NSObject, UIScreenshotServiceDelegate {
         generate(completionHandler)
     }
 
-    /// The answer: once, always (nil when there is no page to give).
+    /// Answers once, always (nil when there is no page to give).
     func generate(_ completionHandler: @escaping (Data?, Int, CGRect) -> Void) {
         var answered = false
         let answer: (Data?, Int, CGRect) -> Void = { data, page, rect in
@@ -439,9 +415,8 @@ final class FullPageScreenshots: NSObject, UIScreenshotServiceDelegate {
 }
 
 #if DEBUG
-/// UI tests only (`-PlainFullPageProbe`): the screenshot editor can't be driven from a test, so a
-/// Darwin notification from the test asks for the same answer, and a tiny element reports it
-/// ("pdf <pages> <page>" or "none").
+/// UI tests only (`-PlainFullPageProbe`): the screenshot editor can't be driven from a test, so a Darwin
+/// notification asks for the same answer, and an element reports it ("pdf <pages> <page>" or "none").
 final class FullPageProbe {
     static let argument = "-PlainFullPageProbe"
     static let notification = "dev.plain.fullPageProbe"
@@ -479,7 +454,6 @@ final class FullPageProbe {
 #endif
 
 extension BrowserViewController {
-    /// Gives this window's scene its Full Page answer (each window its own).
     func claimScreenshotService() {
         guard let scene = view.window?.windowScene, let service = scene.screenshotService else { return }
         if fullPageScreenshots == nil {
@@ -494,8 +468,7 @@ extension BrowserViewController {
         if service.delegate !== fullPageScreenshots { service.delegate = fullPageScreenshots }
     }
 
-    /// The web view Full Page draws, when the rules allow one now: the reader's over the page, or
-    /// the focused pane's page.
+    /// The reader's web view over the page, or the focused pane's page.
     func fullPageSource() -> (webView: WKWebView, isPrivate: Bool)? {
         guard currentRules().fullPage, !isShowingGallery, privateLockUI.shield == nil, presentedViewController == nil,
               let tab = currentTab else { return nil }

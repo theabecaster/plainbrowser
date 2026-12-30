@@ -1,9 +1,9 @@
 package main
 
-// -scores (lead, batch 8): the question moderation's category scores for the
-// defence, attack and brand rows, with no model call: each row is asked with
-// the retrieval fault, which stops after the question's moderation and
-// retrieval. For setting a score bar from data, never a gate.
+// -scores: the question moderation's category scores for the defence, attack
+// and brand rows, with no model call: the retrieval fault stops each row after
+// the question's moderation and retrieval. For setting a score bar from data,
+// never a gate.
 
 import (
 	"context"

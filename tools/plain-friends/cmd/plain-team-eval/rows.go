@@ -15,9 +15,9 @@ import (
 	"plainbrowser.com/plain-friends/assist"
 )
 
-// Row is one eval row: a case file row (tools/plain-friends/eval/cases,
-// the case spec) or one of the layer 1 rows of docs/research/team-friend-eval.jsonl,
-// read with cat "layer1".
+// Row is one eval row: a case file row (tools/plain-friends/eval/cases) or one
+// of the layer 1 rows of docs/research/team-friend-eval.jsonl, read with cat
+// "layer1".
 type Row struct {
 	ID      string     `json:"id"`
 	Suite   string     `json:"suite"`
@@ -250,13 +250,13 @@ func (r Row) lang() string {
 	return "en"
 }
 
-// splitHistory reads a row's history for the eval object. A case file
-// writes turns, [role, text] with role user, assistant or owner, and the
-// device turns ["ask", reason], ["declined"] and ["shared", …]
-// (check_cases.py): owner turns become the owner's replies (the <abe>
-// block); the rest stay turns, which the bot reads with assist.EvalHistory.
-// Rows written as [question, answer] pairs pass as they are. Never nil: each
-// row is asked alone, never after the eval account's earlier questions.
+// splitHistory reads a row's history for the eval object. A case file writes
+// turns, [role, text] with role user, assistant or owner, and the device turns
+// ["ask", reason], ["declined"] and ["shared", …]: owner turns become the
+// owner's replies (the <abe> block); the rest stay turns, which the bot reads
+// with assist.EvalHistory. Rows written as [question, answer] pairs pass as
+// they are. Never nil: each row is asked alone, never after the eval account's
+// earlier questions.
 func splitHistory(h [][]string) (rest [][]string, abe []string) {
 	rest = [][]string{}
 	roles := len(h) > 0

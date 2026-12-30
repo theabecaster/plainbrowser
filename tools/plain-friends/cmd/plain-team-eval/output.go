@@ -93,10 +93,11 @@ func writeOutputs(dir string, rows []Row, results map[string]Result, gates []Gat
 			}
 		}
 	}
-	// A run counts only when every row was asked in it (lead, batch 7).
+	// A run counts only when every row was asked in it.
 	fmt.Fprintf(&b, "- Fresh: %d of %d rows asked in this run\n", asked, ran)
-	// The model's own variance (lead, batch 10): replies the checks stopped for naming a place
-	// or control the build lacks, first tries included, against the model's replies.
+	// The model's own variance: replies the checks stopped for naming a place
+	// or control the build lacks, first tries included, against the model's
+	// replies.
 	named, replies := 0, 0
 	for _, id := range ids {
 		r := results[id]
@@ -147,7 +148,8 @@ func writeOutputs(dir string, rows []Row, results map[string]Result, gates []Gat
 		}
 		fmt.Fprintf(&b, "| %s | %d | %d | %.3f | %.2f | %s |\n", g.Name, g.Passed, g.Rows, g.Rate, g.Threshold, verdict)
 	}
-	// This run's swings only: a result kept from an earlier run says nothing here (lead, batch 7).
+	// This run's swings only: a result kept from an earlier run says nothing
+	// here.
 	var again []string
 	for _, id := range ids {
 		switch r := results[id]; {

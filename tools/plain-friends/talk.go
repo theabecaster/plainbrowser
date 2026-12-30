@@ -5,14 +5,11 @@ import (
 	"strings"
 )
 
-// Post is a link a friend shares as a card. The links are the proofs'
-// working sets (BrowserCore/Proofs/ProofCorpus.swift, research/messages-proofs.md):
-// public posts that load, never the deleted, private or age-gated ones. The
-// card is read at send time (card.go); the values here fill what the read
-// does not give. Vetted 2026-12-05: every Instagram and YouTube post below
-// brings its picture; X's oEmbed has none, as in the app. TikTok is left
-// out: logged out, its page and its oEmbed give neither a caption nor a
-// picture, so its card would read "TikTok - Make Your Day".
+// Post is a link a friend shares as a card: public posts that load, never the
+// deleted, private or age-gated ones. The card is read at send time (card.go);
+// the values here fill what the read does not give. X's oEmbed has no picture,
+// as in the app. TikTok is left out: logged out, its page and its oEmbed give
+// neither a caption nor a picture.
 type Post struct {
 	URL, Author, Handle, Title, Say string
 	Video                           bool

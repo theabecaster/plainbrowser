@@ -1,11 +1,10 @@
 package main
 
-// The process-wide stop after a state save fails (stream.go, saveFailed).
-// What a friend did is then ahead of its saved state, and only a restart
-// from the disk can't answer a message twice. Every friend stops taking
-// rows, sends the replies already due (5 s for all of them), and the
-// process exits 1; the LaunchAgent starts it again. A reply scheduled but
-// not yet due is lost, as it always was when the process stopped.
+// The process-wide stop after a state save fails (stream.go, saveFailed). What
+// a friend did is then ahead of its saved state, and only a restart from the
+// disk can't answer a message twice. Every friend stops taking rows, sends the
+// replies already due (5 s for all of them), and the process exits 1; the
+// LaunchAgent starts it again. A reply scheduled but not yet due is lost.
 
 import (
 	"context"
@@ -68,9 +67,8 @@ func (f *Friend) drainDue(deadline time.Time) {
 			continue // not due: lost (see the file comment)
 		}
 		if j.do == helloJob {
-			// Review mode's hello is no reply: its record (Welcomed) would
-			// not be saved, so the restart would say it all again. It is
-			// said from the start after the restart instead.
+			// Review mode's hello is no reply: its record (Welcomed) would not
+			// be saved, so the restart would say it all again.
 			continue
 		}
 		if err := j.fn(ctx); err != nil {

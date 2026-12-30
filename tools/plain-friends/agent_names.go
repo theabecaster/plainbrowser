@@ -1,12 +1,10 @@
 package main
 
-// plain-dev's sender names (docs/decisions.md, "plain-dev: agents write to
-// the owner", names of 2026-12-19). A name is "<project>/<task>": the
-// project is the git repository the command runs in (a worktree counts as
-// its main repository), never typed freely; the task is the session's short
-// label (its Rex session name, or its lane). "lead" is Plain's lead,
-// "plainbrowser/lead". Names stored before 2026-12-19 had no project and were
-// all Plain's: canonAgent reads them as "plainbrowser/<name>".
+// plain-dev's sender names (docs/decisions.md, "plain-dev: agents write to the
+// owner"). A name is "<project>/<task>": the project is the git repository the
+// command runs in (a worktree counts as its main repository), never typed
+// freely; the task is the session's short label. "lead" is Plain's lead,
+// "plainbrowser/lead".
 
 import (
 	"errors"
@@ -26,10 +24,9 @@ const (
 	leadAgent     = legacyProject + "/lead"
 )
 
-// canonAgent is a stored name in today's form: a name without a project
-// (stored before 2026-12-19) was Plain's. Those allowed 40 characters; a
-// longer one keeps its first 32 (trailing hyphens cut), the name its lane
-// would type now. "" (a reply to nobody) stays "".
+// canonAgent is a stored name in today's form: an old name without a project
+// was Plain's. Those allowed 40 characters; a longer one keeps its first 32
+// (trailing hyphens cut). "" (a reply to nobody) stays "".
 func canonAgent(stored string) string {
 	if stored == "" || strings.Contains(stored, "/") {
 		return stored
@@ -167,9 +164,8 @@ func readSmall(path string) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(f, 4096))
 }
 
-// projectName makes a folder name a name part: lowercase, every run of
-// other characters one hyphen, at most 32 characters ("plainbrowserAndroid"
-// is "plainbrowserandroid", "abuelo_uchy_home" "abuelo-uchy-home").
+// projectName makes a folder name a name part: lowercase, every run of other
+// characters one hyphen, at most 32 characters.
 func projectName(folder string) (string, error) {
 	var b strings.Builder
 	dash := false

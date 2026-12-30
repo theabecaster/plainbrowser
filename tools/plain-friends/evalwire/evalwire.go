@@ -1,7 +1,6 @@
-// Package evalwire is what the eval runner (cmd/plain-team-eval) and the
-// eval client (plain-friends -eval-client, -eval-enroll) share: the dev
-// server guard, the account file's rules and the line protocol between
-// them (docs/research/team-friend-design.md §12.4).
+// Package evalwire is what the eval runner (cmd/plain-team-eval) and the eval
+// client (plain-friends -eval-client, -eval-enroll) share: the dev server
+// guard, the account file's rules and the line protocol between them.
 //
 // The eval account's credentials (its keys and session) live in one file
 // outside the repository, mode 0600. Nothing here ever prints or logs its

@@ -1,14 +1,13 @@
 package main
 
-// plain-team announce: one message from the team to everybody who has the
-// Plain Team chat (docs/moderation-cli.md, "One message to everybody").
+// plain-team announce: one message from the team to everybody who has the Plain
+// Team chat (docs/moderation-cli.md, "One message to everybody").
 //
 //   - Who: every account whose welcome was sent before --welcomed-before and
 //     whose DM the bot still holds. Left out: a deleted account, one with no
 //     device signed in, and the review accounts (known by their reserved
-//     handles, read from the server as `chats list --who` does). A block is
-//     never told to the blocked side, so the bot cannot count one: the server
-//     drops the message for that person.
+//     handles). A block is never told to the blocked side, so the bot cannot
+//     count one: the server drops the message for that person.
 //   - Once: the outbox key is announce-<id>-<account>, written with the text's
 //     hash and the audit row in one transaction. Its kind is its own, so
 //     neither the day's prune of sent replies nor a deleted chat

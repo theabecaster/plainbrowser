@@ -2,17 +2,16 @@
 
 package main
 
-// The plain-dev item in the login Keychain (build/plain-dev-cli-proof/
-// keychain-acl.md has the proof on macOS 27). One generic password, service
-// com.plainbrowser.plain-dev.<env>, account plain-dev, created by this
-// binary with an access list that trusts this exact binary alone (its
-// ad-hoc signature's cdhash) and so a partition of that cdhash only:
-// another program, `security` included, gets nothing without the owner's
-// login password. Keychain prompts stay off for every call but Adopt, so
-// the CLI never leaves a dialog on the screen. Each read also checks the
-// access list, so an item someone planted with an open list is refused.
-// Every call names the login keychain itself. The SecKeychain calls are
-// deprecated; they still hold on macOS 27.
+// The plain-dev item in the login Keychain. One generic password, service
+// com.plainbrowser.plain-dev.<env>, account plain-dev, created by this binary
+// with an access list that trusts this exact binary alone (its ad-hoc
+// signature's cdhash) and so a partition of that cdhash only: another program,
+// `security` included, gets nothing without the owner's login password.
+// Keychain prompts stay off for every call but Adopt, so the CLI never leaves a
+// dialog on the screen. Each read also checks the access list, so an item
+// someone planted with an open list is refused. Every call names the login
+// keychain itself. The SecKeychain calls are deprecated; they still hold on
+// macOS 27.
 
 /*
 #cgo CFLAGS: -Wno-deprecated-declarations

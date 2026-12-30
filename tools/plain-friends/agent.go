@@ -1,29 +1,28 @@
 package main
 
-// plain-dev: the agents' text line to the owner (docs/decisions.md,
-// "plain-dev: agents write to the owner"). The agents on the owner's Mac
-// write to him from the account @plain.dev, and read his replies. Built
-// as its own binary, `go build -tags plaindev -o plain-dev .` (agent_main.go),
-// macOS only: its keys, session and state live in one login-Keychain item
-// that only this exact binary may read (agent_keychain_darwin.go).
+// plain-dev: the agents' text line to the owner (docs/decisions.md, "plain-dev:
+// agents write to the owner"). The agents on the owner's Mac write to him from
+// the account @plain.dev, and read his replies. Built as its own binary, `go
+// build -tags plaindev -o plain-dev .` (agent_main.go), macOS only: its keys,
+// session and state live in one login-Keychain item that only this exact binary
+// may read (agent_keychain_darwin.go).
 //
 //	plain-dev send --from <task> [--countdown <min>] "<text>"   (or the text on stdin)
 //	plain-dev inbox --for <task> [--since <id>] [--wait <s>] [--json]
 //	plain-dev status [--for <task>] [--json]
 //	plain-dev provision | enroll | rotate-secret [confirm] | rotate-device | adopt | repin | forget [--keep-account]
 //
-// Every command takes --env prod|dev (default prod). The scope lock is
-// enforced here, not by flags: one recipient (the owner's account, fixed
-// in the Keychain item at provisioning), text only, 1,000 characters,
-// a credential filter, rate limits, and every message starts with the
-// sender's name, "[<project>/<task>] " (agent_names.go): the project is the
-// git repository the command runs in, the task the session's label. The
-// name is a label, not an identity: any agent on the Mac can use any task.
+// Every command takes --env prod|dev (default prod). The scope lock is enforced
+// here, not by flags: one recipient (the owner's account, fixed in the Keychain
+// item at provisioning), text only, 1,000 characters, a credential filter, rate
+// limits, and every message starts with the sender's name, "[<project>/<task>]
+// " (agent_names.go). The name is a label, not an identity: any agent on the
+// Mac can use any task.
 //
-// Exit codes: 0 ok, 1 usage, 2 refused by the scope lock, 3 rate limited,
-// 4 remote session or root, 5 not provisioned, Keychain or sign-in
-// refused, 6 network or server, 7 --wait ended with nothing new, 8 the
-// owner has not accepted yet.
+// Exit codes: 0 ok, 1 usage, 2 refused by the scope lock, 3 rate limited, 4
+// remote session or root, 5 not provisioned, Keychain or sign-in refused, 6
+// network or server, 7 --wait ended with nothing new, 8 the owner has not
+// accepted yet.
 
 import (
 	"bufio"
@@ -80,7 +79,7 @@ const (
 	agentAllPerDay    = 40 // every agent's messages a day
 	agentMaxWait      = 3600
 	agentKeepSent     = 2000          // sent records kept for reply routing
-	agentDisplayName  = "Night Shift" // the owner's name for the line (2026-12-17)
+	agentDisplayName  = "Night Shift" // the owner's name for the line
 	agentItemVersion  = 1
 	agentDefaultPollS = 20
 )
@@ -325,8 +324,8 @@ func agentBody(agent, text string) (string, error) {
 // messagesCountdownPresets: 300, 600, 1200, 1800, 3600 seconds), as typed.
 var agentCountdownMinutes = map[string]int{"5": 5, "10": 10, "20": 20, "30": 30, "60": 60}
 
-// countdownMinutes reads --countdown: exactly one of the app's choices, in
-// decimal ("0", "05" or "0x14" are refused).
+// countdownMinutes reads --countdown: exactly one of the app's choices ("0",
+// "05" or "0x14" are refused).
 func countdownMinutes(v string) (int, error) {
 	if m, ok := agentCountdownMinutes[v]; ok {
 		return m, nil
@@ -509,10 +508,9 @@ func (r *agentRunner) friend() (*Friend, error) {
 		return nil
 	}
 	f.observe = r.observe
-	// A new account key or a forked list is never taken by itself. The
-	// owner's: the row stays unacknowledged and every command stops until
-	// the lead has checked with him and runs `plain-dev repin`. Anyone
-	// else's: refused, and their rows are skipped.
+	// A new account key or a forked list is never taken by itself. The owner's:
+	// the row stays unacknowledged and every command stops until `plain-dev
+	// repin`. Anyone else's: refused, and their rows are skipped.
 	f.keyChange = func(account proto.ID, err error) error {
 		if account != r.item.Owner {
 			return err // refused: that contact's rows are skipped, nothing waits on them
@@ -589,8 +587,8 @@ func (r *agentRunner) probeBound(ctx context.Context, token string) (bool, error
 	return false, err
 }
 
-// ready signs in when needed, publishes or tops up keys, and reads the
-// queue to its head (the owner's messages go to the log on the way).
+// ready signs in when needed, publishes or tops up keys, and reads the queue to
+// its head.
 func (r *agentRunner) ready(ctx context.Context) error {
 	err := r.readyOnce(ctx)
 	if err != nil && api.Code(err) == "session_invalid" {
@@ -727,8 +725,8 @@ func (r *agentRunner) observe(in *Incoming) {
 	case "media", "file":
 		rec.Note = "an attachment the CLI does not show"
 	case "reaction":
-		// Only a countdown answer to one of @plain.dev's messages is kept;
-		// a plain reaction is dropped, as before.
+		// Only a countdown answer to one of @plain.dev's messages is kept; a
+		// plain reaction is dropped.
 		if b.Target == nil || b.TAuthor == nil || *b.TAuthor != r.item.Account {
 			return
 		}
@@ -951,8 +949,8 @@ func (r *agentRunner) send(given string, args []string, minutes int) error {
 		Class: proto.ClassMessage, Notify: func(proto.ID) uint8 { return proto.NotifyNormal }}
 	var res api.SendResult
 	if minutes > 0 {
-		// Built as the phone smoke builds one (smoke.go, countdown): the
-		// body's countdown member, and the bundle's, keyed on this client id.
+		// As the phone smoke builds one (smoke.go, countdown), keyed on this
+		// client id.
 		msg.Body, msg.Countdown = agentCountdown(body, line, minutes, r.dm(), r.item.Account, client)
 		msg.Result = &res
 	}
@@ -991,10 +989,9 @@ func (r *agentRunner) send(given string, args []string, minutes int) error {
 	return nil
 }
 
-// notSent reports a failure of a POST that left which proves the server
-// took nothing: a refusal (4xx, not id_reused). A transport failure, a 5xx
-// or an answer that does not parse may have been taken, so it stays
-// counted. (A failure before any POST left is never sent: send checks.)
+// notSent reports a failure of a POST that left which proves the server took
+// nothing: a refusal (4xx, not id_reused). A transport failure, a 5xx or an
+// answer that does not parse may have been taken, so it stays counted.
 func notSent(err error) bool {
 	var ae *api.Error
 	return errors.As(err, &ae) && ae.Status >= 400 && ae.Status < 500 && ae.Code != "id_reused"
@@ -1004,10 +1001,8 @@ type agentRoundTrip func(*http.Request) (*http.Response, error)
 
 func (f agentRoundTrip) RoundTrip(q *http.Request) (*http.Response, error) { return f(q) }
 
-// inbox reads the queue and prints the owner's messages for agent after
-// since: replies to its own messages and messages that reply to nobody.
-// Without --since it starts after what the agent was last shown, else
-// after its first sent message (defaultSince).
+// inbox reads the queue and prints the owner's messages for agent after since:
+// replies to its own messages and messages that reply to nobody.
 func (r *agentRunner) inbox(given string, since int64, wait int, asJSON bool) error {
 	agent, err := r.agentName(given)
 	if err != nil {

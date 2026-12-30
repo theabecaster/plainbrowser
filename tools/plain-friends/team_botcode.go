@@ -13,7 +13,7 @@ import (
 
 // The bot hash the production AI gate compares (assist/bothash.go): the
 // assist package's answer code, and the bot's own files that shape a
-// question before the assistant or an answer after it (Codex, 2026-12-16):
+// question before the assistant or an answer after it:
 // the question's normalisation and context (team.go, team_work.go), the
 // mapping to and from the assistant (team_assist_real.go), and the
 // old-build line, a reply of the bot's own (team_oldbuild.go).

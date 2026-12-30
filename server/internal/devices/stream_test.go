@@ -449,8 +449,8 @@ func TestReportBodyRules(t *testing.T) {
 		`{"t":"group_meta","commit":"` + strings.Repeat("A", 43) + `","photo":` + strings.Replace(ref, "image/jpeg", "image/png", 1) + `,"photo_hash":"` + strings.Repeat("A", 43) + `"}`:   true,
 		`{"t":"group_meta","commit":"` + strings.Repeat("A", 43) + `","no_photo":true,"photo":{"id":"x"}}`:                                                                                  false,
 		`{"t":"group_meta","commit":"` + strings.Repeat("A", 43) + `"}`:                                                                                                                     false,
-		// Plain Team's answers (team-report): what the app shows, by the
-		// app's own rules; the account's AI choice is never shown.
+		// Plain Team's answers, by the app's own rules; the account's AI choice
+		// is never shown.
 		`{"t":"team_a","v":1,"in_reply_to":"q1","kind":"answer","text":"Open Settings.","place":"settings","ai":true}`: true,
 		`{"t":"team_a","v":1,"in_reply_to":"q1","kind":"unknown","text":"` + strings.Repeat("x", 1000) + `"}`:          true,
 		`{"t":"team_a","v":1,"in_reply_to":"q1","kind":"unknown","text":"` + strings.Repeat("x", 1001) + `"}`:          false,
@@ -485,8 +485,7 @@ func TestReportBodyRules(t *testing.T) {
 	}
 }
 
-// A reported reaction prints its emoji and checks as a message-class item
-// (App Review 1.2, ugc-report-block).
+// A reported reaction prints its emoji and checks as a message-class item.
 func TestReportReactionLines(t *testing.T) {
 	if got := reportClass("reaction"); got != protocol.ClassMessage {
 		t.Fatalf("reaction class %d", got)
@@ -497,9 +496,8 @@ func TestReportReactionLines(t *testing.T) {
 	}
 }
 
-// Plain Team's answers are control items. A verified one prints who wrote
-// it; one the reporter's app showed says first that nothing proves it
-// (team-report).
+// A verified answer of Plain Team's prints who wrote it; one the reporter's app
+// showed says first that nothing proves it.
 func TestReportTeamAnswerLines(t *testing.T) {
 	if reportClass("team_a") != protocol.ClassControl || reportClass("team_shown") != protocol.ClassControl || reportClass("team_q") != 0 {
 		t.Fatal("class")
@@ -520,7 +518,7 @@ func TestReportTeamAnswerLines(t *testing.T) {
 }
 
 // A group's new name or photo is a control item and prints what the group
-// showed; a photo is never fetched (report-gaps, 2026-12-20).
+// showed; a photo is never fetched.
 func TestReportGroupMetaLines(t *testing.T) {
 	if got := reportClass("group_meta"); got != protocol.ClassControl {
 		t.Fatalf("group_meta class %d", got)
@@ -541,9 +539,9 @@ func TestReportGroupMetaLines(t *testing.T) {
 	}
 }
 
-// A profile report (People Nearby, report-gaps): one reported account, a
-// handle of the handle rules' shape, a name of at most 64 scalars, and no
-// message needed; its manifest is v2 and covers the profile.
+// A profile report: one reported account, a handle of the handle rules' shape,
+// a name of at most 64 scalars, and no message needed; its manifest is v2 and
+// covers the profile.
 func TestReportProfileShape(t *testing.T) {
 	reporter, ana, leo := ids.NewV7(time.Now()), ids.NewV7(time.Now()), ids.NewV7(time.Now().Add(time.Millisecond))
 	base := func() Report {

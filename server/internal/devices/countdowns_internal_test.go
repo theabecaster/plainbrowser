@@ -34,11 +34,10 @@ import (
 	"plainbrowser.com/server/internal/testpg"
 )
 
-// F5: applyCountdown excludes both former members (absent from
-// conversation_members) and non-accepted members (state = 'request') even when
-// their devices enter the candidate list directly. Removing either the whole
-// conversation_members EXISTS predicate or its m.state = 'accepted' clause in
-// applyCountdown causes this test to fail.
+// Former members (absent from conversation_members) and non-accepted ones
+// (state = 'request') are excluded even when their devices enter the candidate
+// list directly. Fails without the conversation_members EXISTS predicate or its
+// m.state = 'accepted' clause.
 func TestApplyCountdownExcludesNonAcceptedAndFormerMembers(t *testing.T) {
 	ctx := context.Background()
 	pool := testpg.Pool(t)
@@ -122,8 +121,8 @@ func TestApplyCountdownExcludesNonAcceptedAndFormerMembers(t *testing.T) {
 		carolDev: carol,
 		daveDev:  dave,
 	}
-	// Leave d.request/blocked/muted empty so Bob, Carol and Dave all enter
-	// applyCountdown's candidate slice and rely on the SQL membership check.
+	// d.request, blocked and muted stay empty, so Bob, Carol and Dave all enter
+	// the candidate slice and rely on the SQL membership check.
 	d := &delivery{
 		blocked: map[ids.ID]bool{},
 		request: map[ids.ID]bool{},
@@ -403,17 +402,15 @@ func decodeInternalCountdownPush(t *testing.T, payload []byte) decodedCountdownP
 	}
 }
 
-// L3a item 0 + items 2 & 3 (plan §8 step 7a, §13.5 The publisher):
-// (a) lease_expiry_fence_stops_stale_run: run A stalls before sending targets,
-// its 60 s job lease expires, run B claims the job, finishes the start (with
-// carol left in 'retry' at max attempts) and an update publishes a higher w;
-// when run A resumes it must send no start with w < published_w (and stops
-// once it sees the job fence is gone). On the old code run A cached its stamp
-// before claiming targets and never re-checked the job fence, so it claimed
-// carol and sent a push-to-start carrying the stale w < published_w.
-// (b) rereads_published_content_under_publish_lock: while run A is paused with
-// a still-valid fence, published (e, z, w) advances; when run A resumes it
-// re-reads the current published content under the publish lock and sends it.
+// Two cases:
+//
+//   - lease_expiry_fence_stops_stale_run: run A stalls before sending, its 60 s
+//     lease expires, run B claims the job, finishes the start (carol left in
+//     'retry' at max attempts) and an update publishes a higher w. When run A
+//     resumes it must send no start with a stale w.
+//   - rereads_published_content_under_publish_lock: while run A is paused with
+//     a still-valid fence, published (e, z, w) advances. When run A resumes it
+//     re-reads the published content under the publish lock and sends that.
 func TestCountdownStartAfterLeaseExpiryCarriesNewestContent(t *testing.T) {
 	t.Run("lease_expiry_fence_stops_stale_run", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -622,11 +619,10 @@ func TestCountdownStartAfterLeaseExpiryCarriesNewestContent(t *testing.T) {
 			t.Fatal("timed out waiting for run A to stall")
 		}
 
-		// Seed a published tuple distinguishable from both the current clock
-		// (base+5) and the row's newer, unpublished ends_at (base+1200) while
-		// run A's fence is still valid. If sendCountdownStartOne computed a
-		// fresh stamp instead of reusing the published tuple, e, z, w,
-		// stale-date and the DB columns would differ.
+		// A published tuple that differs from both the current clock (base+5)
+		// and the row's newer, unpublished ends_at (base+1200): a freshly
+		// computed stamp instead of the published one would show in e, z, w,
+		// stale-date and the DB columns.
 		e.clk.Advance(5 * time.Second)
 		rowEndsAt := base + 1200
 		wantE := base + 900
@@ -678,8 +674,8 @@ func TestCountdownStartAfterLeaseExpiryCarriesNewestContent(t *testing.T) {
 	})
 }
 
-// L3a test (a): account deletion started while a publisher call is in flight
-// waits for that one call only, and no send happens after deletion commits.
+// Account deletion started while a publisher call is in flight waits for that
+// one call only, and no send happens after deletion commits.
 func TestCountdownDeletionWaitsForOneCallThenNoSendAfter(t *testing.T) {
 	t.Run("start_in_flight", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -936,10 +932,10 @@ func TestCountdownDeletionWaitsForOneCallThenNoSendAfter(t *testing.T) {
 	})
 }
 
-// L3a test (b): expiry (SweepCountdowns, §13.5 row 10) while a publisher call
-// is in flight waits for the publish lock, wins the next lock acquisition and
-// deletes the countdown while the job's lease stays valid, and the publisher
-// sees the missing row ("gone") on its next call and sends nothing more.
+// Expiry (SweepCountdowns) while a publisher call is in flight waits for the
+// publish lock, takes it next and deletes the countdown while the job's lease
+// stays valid; the publisher sees the missing row ("gone") on its next call and
+// sends nothing more.
 func TestCountdownExpiryUnderPublishLock(t *testing.T) {
 	t.Run("start_in_flight", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -1254,11 +1250,9 @@ func TestCountdownExpiryUnderPublishLock(t *testing.T) {
 	})
 }
 
-// L3a test (c): two different concurrent publisher jobs on the same countdown
-// key (a push-to-start job and a channel broadcast job) never have two outside
-// calls in flight at once (max concurrent calls per key == 1 across both
-// Push.Send and Broadcast), and both hold and contend on the countdown's
-// publish advisory lock.
+// Two publisher jobs on one countdown key (a push-to-start and a channel
+// broadcast) never have two APNs calls in flight at once, and both contend on
+// the countdown's publish advisory lock.
 func TestCountdownPublishLockOneCallAtATime(t *testing.T) {
 	t.Run("channel_blocks_start", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -1400,10 +1394,9 @@ func TestCountdownPublishLockOneCallAtATime(t *testing.T) {
 			t.Fatal("sendCountdownChannelOne did not hold publish lock during Broadcast")
 		}
 
-		// While Broadcast is held under the session publish lock, no countdowns
-		// row lock is held: an UPDATE of an unrelated column on countdowns and
-		// an INSERT into countdown_jobs (FK -> countdowns) must both complete
-		// within 2 s without blocking.
+		// No countdowns row lock is held during Broadcast: an UPDATE of an
+		// unrelated column and an INSERT into countdown_jobs (FK -> countdowns)
+		// must both complete within 2 s.
 		writeCtx, writeCancel := context.WithTimeout(ctx, 2*time.Second)
 		if _, err := e.pool.Exec(writeCtx, `UPDATE countdowns SET pushes = pushes + 1 WHERE key = $1`, key); err != nil {
 			writeCancel()
@@ -1644,9 +1637,8 @@ func TestCountdownPublishLockOneCallAtATime(t *testing.T) {
 			t.Fatal("sendCountdownStartOne did not hold publish lock during Push.Send")
 		}
 
-		// While Push.Send is held under the session publish lock, no countdowns
-		// row lock is held: an UPDATE of an unrelated column on countdowns and
-		// an INSERT into countdown_jobs must both complete within 2 s.
+		// No countdowns row lock is held during Push.Send: both writes must
+		// complete within 2 s.
 		writeCtx, writeCancel := context.WithTimeout(ctx, 2*time.Second)
 		if _, err := e.pool.Exec(writeCtx, `UPDATE countdowns SET pushes = pushes + 1 WHERE key = $1`, key); err != nil {
 			writeCancel()
@@ -1734,10 +1726,8 @@ func TestCountdownPublishLockOneCallAtATime(t *testing.T) {
 	})
 }
 
-// L3a test (d): concurrent account deletion, publisher run, channel-lease
-// conversion (storeChannel) and expiry on the same countdown keys across 1,000
-// iterations never deadlock (no SQLSTATE 40P01) and finish within a 5-minute
-// overall deadline.
+// Concurrent account deletion, publisher run, storeChannel and expiry on the
+// same countdown keys never deadlock across 1,000 iterations.
 func TestCountdownLockOrderNoDeadlock(t *testing.T) {
 	const (
 		iterations = 1000
@@ -1774,13 +1764,11 @@ func TestCountdownLockOrderNoDeadlock(t *testing.T) {
 		e.seq += 2
 		seq1, seq2 := e.seq-1, e.seq
 
-		// Clean previous iteration and seed both countdowns in one pipelined
-		// batch so 1,000 iterations stay cheap under -race.
-		//
-		// k1 has a live production channel, a pending sandbox reservation, and
-		// a due update job; k2 has a pending production reservation and a due
-		// start job. On odd iterations k2 is also expired so SweepCountdowns
-		// races alongside deletion, publisher and storeChannel.
+		// One pipelined batch, so 1,000 iterations stay cheap under -race. k1
+		// has a live production channel, a pending sandbox reservation and a
+		// due update job; k2 a pending production reservation and a due start
+		// job. On odd iterations k2 is also expired, so SweepCountdowns races
+		// alongside.
 		var b pgx.Batch
 		b.Queue(`DELETE FROM countdown_jobs`)
 		b.Queue(`DELETE FROM countdown_channels`)
@@ -1912,10 +1900,9 @@ func TestCountdownLockOrderNoDeadlock(t *testing.T) {
 	}
 }
 
-// Trap 1 (session advisory lock leak): cancelling ctx mid-APNs call releases
-// the session advisory lock and destroys the pooled connection; a second
-// publisher call on the same key acquires the lock immediately (within 2 s)
-// and pg_locks shows no leftover advisory lock for the key.
+// Cancelling ctx mid-APNs call releases the session advisory lock and destroys
+// the pooled connection; a second publisher call on the same key acquires the
+// lock within 2 s.
 func TestCountdownPublishLockReleasedOnCancel(t *testing.T) {
 	t.Run("start", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -2131,10 +2118,8 @@ func TestCountdownPublishLockReleasedOnCancel(t *testing.T) {
 	})
 }
 
-// Trap 2 (pool exhaustion): concurrent publish calls across distinct keys are
-// capped below the pool size by a context-aware semaphore, leaving headroom so
-// normal queries (SELECT 1) complete immediately while cap calls are blocked
-// inside APNs.
+// Concurrent publish calls across distinct keys are capped below the pool size,
+// so normal queries complete while cap calls are blocked inside APNs.
 func TestCountdownPublishCapLeavesPoolHeadroom(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
@@ -2301,10 +2286,9 @@ func TestCountdownPublishCapLeavesPoolHeadroom(t *testing.T) {
 	}
 }
 
-// J1c item 6 (Finding D): with DBMaxConns=4, the publish cap clamped to its
-// maximum (DBMaxConns-2 = 2), one connection held as the scheduler's job lock,
-// and all publish calls blocked inside DeleteChannel, a normal pool query
-// (SELECT 1) must still complete within 2 s.
+// With DBMaxConns=4, the publish cap at its maximum (2), one connection held as
+// the scheduler's job lock, and all publish calls blocked inside DeleteChannel,
+// a normal pool query must still complete within 2 s.
 func TestCountdownPublishCapWithSchedulerLockLeavesHeadroom(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
@@ -2422,9 +2406,8 @@ func TestCountdownPublishCapWithSchedulerLockLeavesHeadroom(t *testing.T) {
 		t.Fatal(ctx.Err())
 	}
 
-	// One connection is held by jobs.Runner for the countdown_sweep advisory
-	// lock and capN connections are held by blocked DeleteChannel calls. A
-	// normal pool query must still complete within 2 s.
+	// One connection is held for the countdown_sweep lock and capN by blocked
+	// DeleteChannel calls.
 	qctx, qcancel := context.WithTimeout(ctx, 2*time.Second)
 	var one int
 	qErr := pool.QueryRow(qctx, `SELECT 1`).Scan(&one)
@@ -2511,11 +2494,9 @@ func (e *cdInternalEnv) waitBackendGone(ctx context.Context, pid int32) {
 	}
 }
 
-// B1 / J1a item 5: synchronize strictly after channel preparation via
-// countdownStartBeforeTargets so the held countdowns row lock blocks
-// sendCountdownStartOne's start fence itself (holding AdvisoryClassCountdownPublish
-// and NOT AdvisoryClassCountdownChannel). A token takeover during that row-lock
-// wait must yield no APNs push-to-start to the old token.
+// countdownStartBeforeTargets synchronizes after channel preparation, so the
+// held countdowns row lock blocks sendCountdownStartOne's start fence itself. A
+// token takeover during that wait must yield no push-to-start to the old token.
 func TestCountdownStartTakeoverDuringStampLock(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
@@ -2604,9 +2585,9 @@ func TestCountdownStartTakeoverDuringStampLock(t *testing.T) {
 	unlockTargets()
 
 	waiterPID, query := e.waitBlockedByPID(ctx, lockPID)
-	// Confirm the blocked backend is sendCountdownStartOne's start fence:
-	// it already holds the session publish lock on key, holds NO channel
-	// advisory lock (unlike channelFor), and is waiting on countdowns FOR UPDATE.
+	// The blocked backend must be the start fence: it holds the session publish
+	// lock on key and no channel advisory lock (unlike channelFor), and waits
+	// on countdowns FOR UPDATE.
 	pubPIDs := e.advisoryLockPIDs(ctx, db.AdvisoryClassCountdownPublish, key)
 	if len(pubPIDs) != 1 || pubPIDs[0] != waiterPID {
 		t.Fatalf("publish lock pids = %v, want [%d] (the start fence waiter)", pubPIDs, waiterPID)
@@ -2663,12 +2644,10 @@ func TestCountdownStartTakeoverDuringStampLock(t *testing.T) {
 	}
 }
 
-// J1a item 1: a purge job produced by real account deletion (DeleteAccountData
-// -> deleteAccountCountdowns) retains the anonymous countdown key in
-// countdown_channels.publish_key, runs both its end Broadcast and DeleteChannel
-// through withCountdownPublishLock (taking the session publish lock and
-// concurrency cap), and re-checks the job fence and channel row inside each
-// fence transaction.
+// A purge job made by real account deletion keeps the anonymous countdown key
+// in countdown_channels.publish_key, runs both its end Broadcast and
+// DeleteChannel under the publish lock and cap, and re-checks the job fence and
+// channel row in each fence transaction.
 func TestCountdownPurgeFromDeletionUnderPublishLock(t *testing.T) {
 	t.Run("stale_worker_a_suppressed_after_takeover", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -2922,10 +2901,9 @@ func TestCountdownPurgeFromDeletionUnderPublishLock(t *testing.T) {
 	})
 }
 
-// J1c item 3 (Finding A): deleteChannel's own job fence inside its publish-lock
-// transaction rejects both an expired lease after waiting on the channel row
-// lock and a claim replaced by another worker while the detached ended channel
-// remains present.
+// deleteChannel's own job fence rejects both a lease that expired while it
+// waited on the channel row lock and a claim replaced by another worker while
+// the detached, ended channel is still there.
 func TestCountdownPurgeDeleteJobFence(t *testing.T) {
 	t.Run("expired_lease_after_channel_row_lock", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -3110,9 +3088,8 @@ func TestCountdownPurgeDeleteJobFence(t *testing.T) {
 		}
 
 		// Expire A's lease and let worker B reclaim the purge job while the
-		// channel row stays present. B's claim refreshes claimed_at (so the
-		// lease timestamp is fresh) and replaces claim (so only claim != jobA.Claim
-		// fails A's fence).
+		// channel row stays. B's claim refreshes claimed_at, so only claim !=
+		// jobA.Claim fails A's fence.
 		e.clk.Advance(countdownLease + time.Second)
 		jobsB, err := e.svc.claimCountdownJobs(ctx)
 		if err != nil {
@@ -3158,10 +3135,8 @@ func TestCountdownPurgeDeleteJobFence(t *testing.T) {
 	})
 }
 
-// J1a item 2: every call fence reads the authoritative clock (s.now()) AFTER
-// acquiring its row lock(s). A job 59 s into its 60 s lease that waits 3 s for
-// the row lock (fake clock advanced to 62 s while waiting) must reject the
-// expired lease and send nothing.
+// Every call fence reads the clock AFTER acquiring its row locks: a job 59 s
+// into its 60 s lease that waits 3 s for the row lock must send nothing.
 func TestCountdownFenceUsesClockAfterRowLock(t *testing.T) {
 	t.Run("start", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -3580,11 +3555,10 @@ func (p *ctxBlockingPush) DeleteChannel(ctx context.Context, env apns.Environmen
 	return p.Fake.DeleteChannel(ctx, env, bundle, channel)
 }
 
-// J1a item 3: when an outside APNs call hits its child timeout while the
-// worker's parent context stays healthy, the record transaction's result is
-// preserved, the session advisory lock is released, and the dedicated Postgres
-// connection is destroyed (its backend pid disappears from pg_stat_activity)
-// rather than returned to the pool.
+// When an APNs call hits its child timeout while the worker's context stays
+// healthy, the recorded result is preserved, the session advisory lock is
+// released, and the dedicated connection is destroyed rather than returned to
+// the pool.
 func TestCountdownCallTimeoutDestroysConnection(t *testing.T) {
 	const testCallTimeout = 150 * time.Millisecond
 
@@ -3896,13 +3870,10 @@ func assertNoStartPushToCarol(t *testing.T, sent []apnstest.Sent, carolTok strin
 	}
 }
 
-// J1b item 10 (cross-account): token re-registration in HandlePutPush shares
-// the start fence's countdowns row lock in ascending key order, and
-// claimCountdownTarget locks and re-reads the device's current registration
-// inside the fenced transaction. Moving a token from Bob's install to Carol's
-// (another account) mid-start — between discovery and the fence, while the
+// Moving a token from Bob's install to Carol's (another account) mid-start
+// never sends a start to Carol: between discovery and the fence, while the
 // fence waits on the row lock (HandlePutPush first), or while HandlePutPush
-// waits on the row lock (start fence first) — never sends a start to Carol.
+// waits on it (start fence first).
 func TestCountdownStartNeverReachesTokenMovedToAnotherAccount(t *testing.T) {
 	t.Run("between_discovery_and_fence", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -4004,10 +3975,9 @@ func TestCountdownStartNeverReachesTokenMovedToAnotherAccount(t *testing.T) {
 		defer cancel()
 		e := newCDInternalEnv(t)
 		e.attachAuth()
-		// Isolate HandlePutPush's initial lockTargetCountdownsForDevices row lock
-		// from its secondary hasUnlockedTargetCountdowns restart check so removing
-		// the row lock lets Carol's takeover commit cleanly and exposes any start
-		// push delivered to Carol's install.
+		// Skips the secondary hasUnlockedTargetCountdowns check, so that
+		// removing HandlePutPush's initial row lock would let Carol's takeover
+		// commit and expose any start push to Carol's install.
 		e.svc.countdownPutPushSkipUnlockedCheck = true
 
 		alice := e.user("alice", "production", false)
@@ -4057,8 +4027,8 @@ func TestCountdownStartNeverReachesTokenMovedToAnotherAccount(t *testing.T) {
 
 		// If HandlePutPush failed to hold the countdowns row lock, the start
 		// worker enters Push.Send without waiting; release HandlePutPush so
-		// Carol's install owns sharedTok before Push.Send completes and let
-		// the test fail by observing Carol's install receiving Bob's start.
+		// Carol's install owns sharedTok before Push.Send completes, and the
+		// test fails on Bob's start.
 		pushAttempted := make(chan struct{})
 		putPushCommitted := make(chan struct{})
 		var pushStalled atomic.Bool
@@ -4222,9 +4192,8 @@ func TestCountdownStartNeverReachesTokenMovedToAnotherAccount(t *testing.T) {
 		if got := e.str(`SELECT activity_token FROM devices WHERE device_id = $1`, bob.dev); got != "<null>" {
 			t.Fatalf("bob activity_token after takeover = %s, want <null>", got)
 		}
-		// Observe actual push delivery first so losing either the handler's row
-		// lock or the fence's re-read fails by observing Carol's install receiving
-		// Bob's start.
+		// Push delivery first, so losing either the handler's row lock or the
+		// fence's re-read fails on Bob's start.
 		assertNoStartPushToCarol(t, e.push.Sent(), sharedTok)
 		if !fenceBlocked || !slices.Contains(lockedKeys, key) {
 			t.Fatalf("start fence did not wait on HandlePutPush row lock: fenceBlocked=%v lockedKeys=%v", fenceBlocked, lockedKeys)
@@ -4313,9 +4282,9 @@ func TestCountdownStartNeverReachesTokenMovedToAnotherAccount(t *testing.T) {
 		}
 		fencePID := pubPIDs[0]
 
-		// Launch Carol's HandlePutPush while the start fence holds countdowns(key):
-		// HandlePutPush must block on the same countdowns row lock so it cannot
-		// clear Bob's registration and commit before the start fence commits.
+		// HandlePutPush must block on the countdowns row lock the start fence
+		// holds, so it cannot clear Bob's registration before the fence
+		// commits.
 		putPushStarted = true
 		go func() {
 			putPushDone <- e.putPushHTTP(ctx, carolSess, carolPushTok, "production", map[string]any{
@@ -4427,10 +4396,9 @@ func TestCountdownStartNeverReachesTokenMovedToAnotherAccount(t *testing.T) {
 		}
 	})
 
-	// Pins claimCountdownTarget's cross-device token ownership check
-	// (movedToOther): even if Bob's row was not cleared when Carol's install
-	// received sharedTok (so tok == "" and expected-mismatch checks do not fire),
-	// Carol's install must never receive Bob's start push.
+	// Pins claimCountdownTarget's ownership check (movedToOther): even if Bob's
+	// row was not cleared when Carol's install received sharedTok, Carol's
+	// install must never receive Bob's start push.
 	t.Run("token_also_on_carol_device_caught_by_moved_to_other", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
@@ -4512,10 +4480,9 @@ func TestCountdownStartNeverReachesTokenMovedToAnotherAccount(t *testing.T) {
 		}
 	})
 
-	// Pins claimCountdownTarget's expected-(token,tag,env) mismatch check:
-	// Carol takes sharedTok and Bob re-registers a new token/tag before the
-	// start fence runs (so tok != "", tag != "", and movedToOther == false);
-	// the fence must still reject the target and send no start push.
+	// Pins claimCountdownTarget's expected-(token,tag,env) check: Carol takes
+	// sharedTok and Bob re-registers a new token and tag before the fence runs,
+	// so movedToOther is false; the fence must still reject the target.
 	t.Run("token_moved_to_carol_and_bob_re_registers_caught_by_expected_mismatch", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
@@ -4621,11 +4588,9 @@ func TestCountdownStartNeverReachesTokenMovedToAnotherAccount(t *testing.T) {
 	})
 }
 
-// Pins HandlePutPush's secondary hasUnlockedTargetCountdowns restart defence:
-// when a new countdown targeting Bob is inserted after HandlePutPush's initial
-// lockTargetCountdownsForDevices call and before HandlePutPush commits, the
-// transaction restarts and blocks on the new countdown's row lock instead of
-// committing unlocked.
+// Pins HandlePutPush's hasUnlockedTargetCountdowns restart: when a new
+// countdown targeting Bob is inserted after its initial row locks and before
+// its commit, the transaction restarts and blocks on the new row's lock.
 func TestCountdownPutPushRestartsOnConcurrentNewTarget(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
@@ -4854,9 +4819,9 @@ func TestCountdownPutPushRestartsOnConcurrentNewTarget(t *testing.T) {
 	}
 }
 
-// J1b item 7: every call fence rejects an expired job or countdown using the
-// post-lock clock, and never extends a channel's original delivery deadline;
-// an expired channel proceeds only to cleanup.
+// Every call fence rejects an expired job or countdown by the post-lock clock,
+// and never extends a channel's original delivery deadline; an expired channel
+// proceeds only to cleanup.
 func TestCountdownNoPublishAfterExpiry(t *testing.T) {
 	t.Run("end_job_delayed_past_expiry_in_same_batch", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -4935,9 +4900,8 @@ func TestCountdownNoPublishAfterExpiry(t *testing.T) {
 		}
 		e.push.Reset()
 
-		// Advance past the channel's original 8 h expiry, then delete Alice's
-		// account (creating a purge job whose job deadline is +1 h for cleanup
-		// while the channel's own expires_at is already past).
+		// Past the channel's original 8 h expiry, delete Alice's account: the
+		// purge job's own deadline is +1 h, for cleanup.
 		e.clk.Advance(countdowns.Life + time.Second)
 		if err := db.Tx(ctx, e.pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 			return e.svc.DeleteAccountData(ctx, tx, alice.acct, e.clk.Now())
@@ -4972,10 +4936,9 @@ func TestCountdownNoPublishAfterExpiry(t *testing.T) {
 	})
 }
 
-// J1b item 8: once an end is stored or accepted (published_end / ended_at),
-// every non-end publish is suppressed, and storing the end invalidates pending
-// zero/update jobs so a delayed zero retry never broadcasts an update on an
-// ended channel.
+// Once an end is stored or accepted, every non-end publish is suppressed, and
+// storing the end invalidates pending zero and update jobs, so a delayed zero
+// retry never reaches an ended channel.
 func TestCountdownNoUpdateAfterAcceptedEnd(t *testing.T) {
 	t.Run("zero_retry_invalidated_and_late_non_end_suppressed", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -5005,8 +4968,7 @@ func TestCountdownNoUpdateAfterAcceptedEnd(t *testing.T) {
 		if state := e.str(`SELECT state FROM countdowns WHERE key = $1`, key); state != "ended" {
 			t.Fatalf("state after failed zero = %s, want ended", state)
 		}
-		// Keep the zero retry scheduled for 5 s after settle so settle's end
-		// runs first (exact interleaving of item 8).
+		// The zero retry comes 5 s after settle, so settle's end runs first.
 		settleAt := e.clk.Now().Add(countdowns.Settle)
 		e.exec(`UPDATE countdown_jobs SET due_at = $2 WHERE key = $1 AND kind = 'zero' AND done_at IS NULL`,
 			key, settleAt.Add(5*time.Second))
@@ -5102,12 +5064,10 @@ func TestCountdownNoUpdateAfterAcceptedEnd(t *testing.T) {
 		}
 	})
 
-	// Pins sendCountdownChannelOne's `if row.PublishedEnd || anyEnded` check:
-	// with two channels ordered by id where the higher-id channel already has
-	// ended_at set, the lower-id channel has ended_at IS NULL, and
-	// published_end is false, neither the per-channel endedAt check nor
-	// buildChannelPayloadTx's row.PublishedEnd check fires — only anyEnded in
-	// the send fence suppresses non-end broadcasts on the sibling channel.
+	// Pins sendCountdownChannelOne's `if row.PublishedEnd || anyEnded`: the
+	// higher-id channel has ended_at set, the lower-id one does not, and
+	// published_end is false, so only anyEnded suppresses non-end broadcasts on
+	// the sibling channel.
 	t.Run("any_ended_channel_suppresses_sibling_channel_without_published_end", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
@@ -5174,8 +5134,8 @@ func TestCountdownNoUpdateAfterAcceptedEnd(t *testing.T) {
 		}
 	})
 
-	// Pins buildChannelPayloadTx's own row.PublishedEnd guards for both update
-	// and zero independently of sendCountdownChannelOne's fence check.
+	// Pins buildChannelPayloadTx's own row.PublishedEnd guards for update and
+	// zero.
 	t.Run("build_channel_payload_suppresses_non_end_when_published_end", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
@@ -5217,9 +5177,9 @@ func TestCountdownNoUpdateAfterAcceptedEnd(t *testing.T) {
 	})
 }
 
-// J1b item 9: detaching/tearing down persists the complete final tuple
-// (final_e, final_z, final_w), and every purge retry and environment reuses
-// it unchanged so retries send byte-identical content-state.
+// Detaching stores the complete final tuple (final_e, final_z, final_w), and
+// every purge retry and environment reuses it, so retries send byte-identical
+// content-state.
 func TestCountdownDetachedEndRetryReusesExactTuple(t *testing.T) {
 	t.Run("timeout_retry_5s_later_byte_identical_across_envs", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -5348,8 +5308,8 @@ func TestCountdownDetachedEndRetryReusesExactTuple(t *testing.T) {
 		}
 		storedCS := extractRawContentState(t, ops[0].B.Payload)
 
-		// Delete Alice's account 3 s later, then run purge 5 s after that:
-		// purge must reuse the exact stored end content-state unchanged.
+		// Delete Alice's account 3 s later, then purge 5 s after that: purge
+		// must reuse the stored end content-state.
 		e.clk.Advance(3 * time.Second)
 		if err := db.Tx(ctx, e.pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 			return e.svc.DeleteAccountData(ctx, tx, alice.acct, e.clk.Now())
@@ -5377,11 +5337,9 @@ func TestCountdownDetachedEndRetryReusesExactTuple(t *testing.T) {
 		}
 	})
 
-	// Pins sendCountdownPurgeBroadcast's `case finalE != nil && finalZ != nil && finalW != nil:`
-	// branch: when a channel already stores a complete final tuple and a live
-	// countdowns row still exists under publish_key with a different ends_at /
-	// zero / clock, purge must reuse (final_e, final_z, final_w) verbatim rather
-	// than falling through to `case row != nil:` and minting a new end stamp.
+	// Pins sendCountdownPurgeBroadcast's stored-tuple branch: when a live
+	// countdowns row still exists under publish_key with other content, purge
+	// must reuse (final_e, final_z, final_w) rather than mint a new end stamp.
 	t.Run("stored_final_tuple_takes_precedence_over_live_countdown_row", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
@@ -5469,9 +5427,9 @@ func TestCountdownDetachedEndRetryReusesExactTuple(t *testing.T) {
 		}
 	})
 
-	// Pins sendCountdownPurgeBroadcast's default fallback for legacy detached
-	// channels with partial final columns: preserves final_w and persists the
-	// completed tuple so retries 5 s later send byte-identical content-state.
+	// Pins the fallback for legacy detached channels with partial final
+	// columns: it preserves final_w and stores the completed tuple, so retries
+	// send byte-identical content-state.
 	t.Run("legacy_detached_partial_tuple_preserves_and_persists_on_retry", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
@@ -5556,10 +5514,8 @@ func TestCountdownDetachedEndRetryReusesExactTuple(t *testing.T) {
 	})
 }
 
-// J1b item 11: preliminary target outcome writes run inside a fenced
-// transaction and write only to pending targets (sent_at IS NULL and outcome
-// NULL or 'retry') under a current job claim, so a stale worker never
-// overwrites an accepted start.
+// Preliminary outcomes are written only to pending targets under a current job
+// claim, so a stale worker never overwrites an accepted start.
 func TestCountdownStaleOutcomeNeverOverwritesAcceptedStart(t *testing.T) {
 	t.Run("stale_worker_after_lease_expiry_cannot_overwrite_accepted_start", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -5571,9 +5527,8 @@ func TestCountdownStaleOutcomeNeverOverwritesAcceptedStart(t *testing.T) {
 		conv := e.group(alice, bob, carol)
 
 		key := e.insertCountdown(conv, alice, 600, bob, carol)
-		// Temporarily make Bob and Carol ineligible (muted) when worker A runs
-		// triage so worker A genuinely decides both are ineligible before
-		// stalling prior to recording the outcome.
+		// Bob and Carol are muted while worker A runs triage, so it genuinely
+		// decides both are ineligible before stalling.
 		e.exec(`UPDATE conversation_members SET muted_until = $3 WHERE conversation_id = $1 AND account_id = ANY($2)`,
 			conv, []ids.ID{bob.acct, carol.acct}, e.clk.Now().Add(time.Hour).UnixMilli())
 
@@ -5623,10 +5578,8 @@ func TestCountdownStaleOutcomeNeverOverwritesAcceptedStart(t *testing.T) {
 			t.Fatal("timed out waiting for countdownStartBeforePreliminaryOutcome")
 		}
 
-		// Worker A has decided Bob and Carol are ineligible and is paused
-		// before recording the outcome. Expire A's lease, restore eligibility,
-		// and let worker B accept Bob's start (sent) while Carol gets a
-		// retryable APNs 503 (outcome='retry', sent_at IS NULL).
+		// Expire A's lease, restore eligibility, and let worker B accept Bob's
+		// start while Carol gets a retryable 503.
 		e.clk.Advance(countdownLease + time.Second)
 		e.exec(`UPDATE conversation_members SET muted_until = NULL WHERE conversation_id = $1 AND account_id = ANY($2)`,
 			conv, []ids.ID{bob.acct, carol.acct})
@@ -5656,9 +5609,8 @@ func TestCountdownStaleOutcomeNeverOverwritesAcceptedStart(t *testing.T) {
 			t.Fatalf("after worker B (carol): outcome=%q, want retry", carolOutcomeBefore)
 		}
 
-		// Resume stale worker A with its captured ineligibility decision: its
-		// fenced write must observe the lost claim and overwrite neither Bob's
-		// accepted start nor Carol's retryable target.
+		// Worker A's fenced write must see the lost claim and overwrite neither
+		// Bob's accepted start nor Carol's retryable target.
 		unlock()
 		var resA onceRes
 		select {
@@ -5777,8 +5729,7 @@ func TestCountdownStaleOutcomeNeverOverwritesAcceptedStart(t *testing.T) {
 			t.Fatalf("after worker B: outcome=%q sent_at=%v, want sent + non-nil", outcomeBefore, sentAtBefore)
 		}
 
-		// Resume stale worker A: its fenced outcome write must see the lost
-		// claim and leave Bob's accepted start untouched.
+		// Worker A's fenced outcome write must see the lost claim.
 		unlock()
 		var resA onceRes
 		select {
@@ -5820,8 +5771,8 @@ func TestCountdownStaleOutcomeNeverOverwritesAcceptedStart(t *testing.T) {
 			t.Fatalf("bob sent_at = %v, err = %v", sentAtBefore, err)
 		}
 
-		// Even with a fresh live job claim, writing a preliminary outcome must
-		// not overwrite a target that is no longer pending (sent_at IS NOT NULL).
+		// Even with a live job claim, a preliminary outcome must not overwrite
+		// a target that is no longer pending.
 		now := e.clk.Now()
 		e.exec(`INSERT INTO countdown_jobs (key, kind, due_at, expires_at) VALUES ($1, 'start', $2, $3)`,
 			key, now, now.Add(time.Hour))

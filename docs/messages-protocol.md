@@ -1500,6 +1500,9 @@ Acknowledgement (`messages-api.md` §6) is cumulative, so no failure may block t
 | `unverified` | The decrypted envelope, marked pending, up to 7 days | yes | nothing until verified; after 7 days dropped and "This message couldn't be opened." |
 | `held` | The decrypted envelope, marked held | yes | after Accept (§6) |
 
+A row that does not read, or that the store refuses for good, follows `messages-api.md` §6 "Rows
+that fail": a message ends as `undecryptable`.
+
 Pending and held envelopes are re-checked from step 5 of "Opening", at their own queue number and
 `seq` (§10 rule 3), when the list arrives;
 the replay record is written when they are finally committed. One that is dropped writes none: it

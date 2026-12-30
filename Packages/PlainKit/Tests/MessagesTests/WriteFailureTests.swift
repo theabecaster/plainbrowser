@@ -367,11 +367,12 @@ extension MessagesEngine {
 extension TestDevice {
     /// From now on every `kind` write to `table` on this phone fails and rolls its transaction
     /// back, as a full disk or an I/O error would. A TEMP trigger lives on the one writer
-    /// connection, so reads are untouched and nothing outlives the test's store.
+    /// connection, so reads are untouched and nothing outlives the test's store. It overflows an
+    /// integer: `RAISE` is a constraint error, which refuses a queue row for good.
     func failWrites(_ kind: FailingWrite, on table: String) async throws {
         let store = try #require(await engine.store)
         try await store.write { db in
-            try db.execute(sql: "CREATE TEMP TRIGGER fail_\(kind.rawValue)_\(table) BEFORE \(kind.rawValue) ON main.\(table) BEGIN SELECT RAISE(ABORT, 'injected write failure'); END")
+            try db.execute(sql: "CREATE TEMP TRIGGER fail_\(kind.rawValue)_\(table) BEFORE \(kind.rawValue) ON main.\(table) BEGIN SELECT abs(-9223372036854775807 - 1); END")
         }
     }
 

@@ -16769,6 +16769,11 @@
      "kind": "Fixed",
      "article": "address-suggestions",
      "text": "While you search from the address bar, VoiceOver no longer reads the page behind it."
+    },
+    {
+     "kind": "Fixed",
+     "article": "messages",
+     "text": "One message Plain cannot read or store no longer stops the ones after it."
     }
    ]
   }

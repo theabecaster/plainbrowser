@@ -3,6 +3,7 @@ import Foundation
 import MessagesCore
 import PerfSignposts
 import PlainSQLite
+import SQLite3
 import Synchronization
 
 // The queue and the event stream (docs/messages-api.md §6): fetch, open, check, store, dedupe,
@@ -281,6 +282,11 @@ extension MessagesEngine {
                         noteJoinEvent(join)
                     case .joinEnded(let id, let reason):
                         noteJoinEnded(joinID: id, reason: reason)
+                    case .malformed("row"):
+                        // Cut off, or without its `q`: a later row would move the cursor past it.
+                        // The queue has it, read again before the next stream.
+                        Self.log.error("a row on the stream does not read; reading the queue")
+                        return .dropped
                     case .heartbeat, .unknown, .malformed: break
                     }
                 }
@@ -356,10 +362,18 @@ extension MessagesEngine {
             guard s.live, s.token == token, startStore.sameLease(s.store) else { return false }
             queueDrains += 1
             defer { queueDrains -= 1 }
+            var asked: UInt64?
             while !Task.isCancelled {
                 let cursor = await committedQueue()
                 // The session changed while reading the cursor.
                 guard s.live, s.token == token, startStore.sameLease(s.store) else { return false }
+                // The last page moved nothing and was not the head: the same question would get it
+                // again, so this ends as a failed read does.
+                if let asked, cursor <= asked {
+                    await recordQueueReadCompletion(accountTag: drainAccountTag, readLc: drainReadLc, reachedHead: false, in: startStore.base)
+                    return false
+                }
+                asked = cursor
                 let page: Wire.QueuePage
                 do {
                     page = try await api.call("GET", "/v1/queue?after=\(cursor)&limit=\(FixedChoices.messagesQueuePage)", token: token)
@@ -474,40 +488,8 @@ extension MessagesEngine {
         var unnotifiedCommitted = Set<ID16>()
         var ok = true
         let canBatch = rows.count > 1 && queueRowBeforeHandle == nil && applyAfterCommit == nil && applyAfterWrite == nil
-        if !canBatch {
-            for row in rows {
-                // A repeated `q` is skipped (rule 7).
-                guard row.q > cursor else { continue }
-                guard s.live, s.token == used, startStore.sameLease(s.store) else {
-                    ok = false
-                    break
-                }
-                if let hook = queueRowBeforeHandle { await hook() }
-                // Right before `handle`, with no suspension in between, so a session switch
-                // mid-batch never writes a row into another account's store.
-                guard s.live, s.token == used, startStore.sameLease(s.store) else {
-                    ok = false
-                    break
-                }
-                do {
-                    if let conversation = try await handle(row) {
-                        touched.insert(conversation)
-                        // A single envelope already emitted `.messagesCommitted` inside
-                        // `applyBody`.
-                        if case .envelope = row {} else {
-                            unnotifiedCommitted.insert(conversation)
-                        }
-                    }
-                } catch {
-                    handleSessionError(error, token: used)
-                    let e = error as NSError
-                    Self.log.error("queue row \(row.q) (\(row.kind, privacy: .public)) waits: \(e.domain, privacy: .public) \(e.code, privacy: .public)")
-                    ok = false
-                    break
-                }
-                cursor = row.q
-            }
-        } else {
+        var isRefused = false
+        if canBatch {
             let pendingRows = rows.filter { $0.q > cursor }
             let envelopeRows = pendingRows.compactMap { row -> Wire.EnvelopeRow? in
                 if case .envelope(let e) = row { return e }
@@ -678,7 +660,8 @@ extension MessagesEngine {
                 case .void(let r):
                     batch.append(.commitOnly(q: r.q))
                     staged = true
-                case .unknown(_, let q):
+                case .unknown(let kind, let q):
+                    Self.log.error("queue row \(q) (\(kind, privacy: .public)) does not read here; passed over")
                     batch.append(.commitOnly(q: q))
                     staged = true
                 case .envelope(let e):
@@ -794,6 +777,9 @@ extension MessagesEngine {
                     default: break
                     }
                     if !ok { break }
+                } catch where Self.isFinalForRow(error) {
+                    isRefused = true
+                    break
                 } catch {
                     handleSessionError(error, token: used)
                     let e = error as NSError
@@ -812,12 +798,49 @@ extension MessagesEngine {
                     cursor = flushed.lastQ
                     touched.formUnion(flushed.touched)
                     unnotifiedCommitted.subtract(flushed.notified)
+                } catch where Self.isFinalForRow(error) {
+                    isRefused = true
                 } catch {
                     handleSessionError(error, token: used)
                     let e = error as NSError
                     Self.log.error("queue batch waits: \(e.domain, privacy: .public) \(e.code, privacy: .public)")
                     ok = false
                 }
+            }
+        }
+        // One at a time finds the row a batch was refused for, and leaves the others alone.
+        if !canBatch || isRefused {
+            for row in rows {
+                // A repeated `q` is skipped (rule 7).
+                guard row.q > cursor else { continue }
+                guard s.live, s.token == used, startStore.sameLease(s.store) else {
+                    ok = false
+                    break
+                }
+                if let hook = queueRowBeforeHandle { await hook() }
+                // Right before `handle`, with no suspension in between, so a session switch
+                // mid-batch never writes a row into another account's store.
+                guard s.live, s.token == used, startStore.sameLease(s.store) else {
+                    ok = false
+                    break
+                }
+                do {
+                    if let conversation = try await handleOrFile(row) {
+                        touched.insert(conversation)
+                        // A single envelope already emitted `.messagesCommitted` inside
+                        // `applyBody`.
+                        if case .envelope = row {} else {
+                            unnotifiedCommitted.insert(conversation)
+                        }
+                    }
+                } catch {
+                    handleSessionError(error, token: used)
+                    let e = error as NSError
+                    Self.log.error("queue row \(row.q) (\(row.kind, privacy: .public)) waits: \(e.domain, privacy: .public) \(e.code, privacy: .public)")
+                    ok = false
+                    break
+                }
+                cursor = row.q
             }
         }
         if !unnotifiedCommitted.isEmpty {
@@ -898,6 +921,33 @@ extension MessagesEngine {
 
     nonisolated static func commitQueue(_ q: UInt64, in db: Database) throws {
         try db.execute(sql: "UPDATE account SET queue_committed = max(queue_committed, ?) WHERE id = 1", arguments: [Int64(q)])
+    }
+
+    /// The error is about the row itself, and a retry meets it again: the server says what the row
+    /// needs is not there, or the store refuses its values. Anything else (no network, a full or
+    /// locked store, a session to renew) may pass, and the row waits.
+    nonisolated static func isFinalForRow(_ error: any Error) -> Bool {
+        if let error = error as? APIError { return error.status == 404 && error.code == "not_found" }
+        guard let error = error as? DatabaseError else { return false }
+        return [SQLITE_CONSTRAINT, SQLITE_MISMATCH, SQLITE_TOOBIG].contains(error.resultCode)
+    }
+
+    /// `handle`; a row refused for good is filed as processed, so the rows behind it go on
+    /// (protocol §11). A message then leaves the placeholder of one that could not be opened.
+    private func handleOrFile(_ row: Wire.QueueRow) async throws -> ID16? {
+        do { return try await handle(row) } catch where Self.isFinalForRow(error) {
+            let e = error as NSError
+            Self.log.error("queue row \(row.q) (\(row.kind, privacy: .public)) refused: \(e.domain, privacy: .public) \(e.code, privacy: .public)")
+        }
+        guard let s = scope, s.live, let store = s.store, let own = s.own else { throw StoreRetired() }
+        if case .envelope(let e) = row {
+            do {
+                try await recordFailure(e, result: 0, placeholder: e.envelopeClass == .message && e.senderAccount != own.account)
+                return e.conversationID
+            } catch where Self.isFinalForRow(error) {}
+        }
+        try await store.write { db in try Self.commitQueue(row.q, in: db) }
+        return nil
     }
 
     private func handle(_ row: Wire.QueueRow) async throws -> ID16? {
@@ -1081,7 +1131,8 @@ extension MessagesEngine {
         case .void(let r):
             try await startStore.write { db in try self.commitQueue(r.q, in: db) }
             return nil
-        case .unknown(_, let q):
+        case .unknown(let kind, let q):
+            Self.log.error("queue row \(q) (\(kind, privacy: .public)) does not read here; passed over")
             try await startStore.write { db in try self.commitQueue(q, in: db) }
             return nil
         }
@@ -1159,11 +1210,11 @@ extension MessagesEngine {
         return ((try? await store.read { db in try db.int("SELECT 1 FROM held_commit LIMIT 1") }) ?? nil) != nil
     }
 
-    private func hasHeldCommits(_ conversation: ID16) async -> Bool {
+    private func hasHeldCommits(_ conversation: ID16) async throws -> Bool {
         guard let store else { return false }
-        return ((try? await store.read { db in
+        return try await store.read { db in
             try db.int("SELECT 1 FROM held_commit WHERE conversation_server_id = ? LIMIT 1", [conversation.uuidString])
-        }) ?? nil) != nil
+        } != nil
     }
 
     /// A commit row that waits for its actor's key: kept at its place in the queue and
@@ -1219,10 +1270,10 @@ extension MessagesEngine {
             return nil
         }
         let conversation = row.conversationID
-        if var chain = await chain(of: conversation) {
+        if var chain = try await storedChain(of: conversation) {
             let floor = chain.lastRowSeq
             // Rows behind a commit that waits, wait with it, in order.
-            if await hasHeldCommits(conversation) {
+            if try await hasHeldCommits(conversation) {
                 try await holdCommit(row, commit, after: floor)
                 return nil
             }
@@ -1467,7 +1518,7 @@ extension MessagesEngine {
         }
 
         // Rule 3: `seq` strictly increases per conversation, whatever the outcome.
-        var chain = await chain(of: conversation)
+        var chain = try await storedChain(of: conversation)
         guard s.live else { return nil }
         if var c = chain {
             guard c.admit(rowSeq: row.seq) else {
@@ -1484,7 +1535,7 @@ extension MessagesEngine {
             return conversation
         }
 
-        if await hasHeldCommits(conversation) {
+        if try await hasHeldCommits(conversation) {
             guard s.live, let readStore = s.store, startStore.sameLease(readStore) else { return nil }
             // A commit of this conversation waits for its actor's key: whatever came after it waits
             // behind it at its own place, whatever version it names, and is checked once the commit
@@ -1523,7 +1574,8 @@ extension MessagesEngine {
         var outcome = check()
         if outcome == .unverified {
             // Fetch the list and try once more (step 5).
-            try await refreshDevices(sender)
+            // An account the server does not have leaves it `unverified` (storage S6.1).
+            do { try await refreshDevices(sender) } catch { guard Self.isFinalForRow(error) else { throw error } }
             guard s.live else { return nil }
             outcome = check()
         }
@@ -1874,8 +1926,8 @@ extension MessagesEngine {
             else { continue }
             // Its conversation is not readable now (not yet stored, or "Can't verify"): it stays.
             guard let chain = await chain(of: conversation) else { continue }
-            // Still behind a commit that waits: it stays.
-            if await hasHeldCommits(conversation) { continue }
+            // Still behind a commit that waits, or that cannot be read now: it stays.
+            guard (try? await hasHeldCommits(conversation)) == false else { continue }
             guard s.live, let readStore = s.store, startStore.sameLease(readStore) else { return }
             let p = EnvelopePlaintext(header: h, headerBytes: header, body: body, sig: sig, bucket: MessagesRules.paddingBuckets[0])
             let device = held.device, client = held.client

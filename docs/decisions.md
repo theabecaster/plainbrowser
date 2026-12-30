@@ -207,6 +207,61 @@ A new decision goes under its area, in a few sentences. When it replaces an olde
   - [App icon: the Coin mark](#app-icon-the-coin-mark)
   - [App icons: the Home Screen shows the picker's art](#app-icons-the-home-screen-shows-the-pickers-art)
   - [The countdown card wears the app icon's colors](#the-countdown-card-wears-the-app-icons-colors)
+- [Splash, intro and the first days](#splash-intro-and-the-first-days)
+  - [The launch splash](#the-launch-splash)
+  - [First-run intro](#first-run-intro)
+  - [Update intros, and Messages in the intro](#update-intros-and-messages-in-the-intro)
+  - [The default browser](#the-default-browser)
+  - [The start screen, pressed into the paper](#the-start-screen-pressed-into-the-paper)
+  - [Music in the intros](#music-in-the-intros)
+  - [Haptics: abundant yet purposeful](#haptics-abundant-yet-purposeful)
+  - [Haptics, phases 3 to 5](#haptics-phases-3-to-5)
+  - [One circle for every button that turns on](#one-circle-for-every-button-that-turns-on)
+- [Summaries, dictation and the page sheet](#summaries-dictation-and-the-page-sheet)
+  - [On-device AI: Browse for Me and Summarize Page](#on-device-ai-browse-for-me-and-summarize-page)
+  - [Browse for Me result source](#browse-for-me-result-source)
+  - [Summaries: text answers so news isn't refused; every failure avoided or recovered first](#summaries-text-answers-so-news-isnt-refused-every-failure-avoided-or-recovered-first)
+  - [Summaries: the model declines with Plain's mark, not in its own words](#summaries-the-model-declines-with-plains-mark-not-in-its-own-words)
+  - [Summaries: every failure in Plain's words, pinch to summarize, tips for updaters](#summaries-every-failure-in-plains-words-pinch-to-summarize-tips-for-updaters)
+  - [Reporting a summary](#reporting-a-summary)
+  - [Dictate waits for the person](#dictate-waits-for-the-person)
+  - [Dictate answers every tap](#dictate-answers-every-tap)
+  - [Dictate asks again after a no](#dictate-asks-again-after-a-no)
+  - [The page sheet, simplified](#the-page-sheet-simplified)
+  - [Address focus and the page sheet: Arc's two intents](#address-focus-and-the-page-sheet-arcs-two-intents)
+  - [Switched-off features: one quiet line at the moment of need](#switched-off-features-one-quiet-line-at-the-moment-of-need)
+  - [Settings: no explanatory footers](#settings-no-explanatory-footers)
+  - [Settings, simplified: the person first, rows in cards](#settings-simplified-the-person-first-rows-in-cards)
+- [Things people keep](#things-people-keep)
+  - [Bookmarks and the reading list](#bookmarks-and-the-reading-list)
+  - [Downloads list: kept, findable, files only when finished](#downloads-list-kept-findable-files-only-when-finished)
+  - [Import from another browser](#import-from-another-browser)
+  - [iCloud sync](#icloud-sync)
+  - [iCloud tabs: other devices are hidden, never deleted](#icloud-tabs-other-devices-are-hidden-never-deleted)
+  - [System integration: intents, Spotlight, widgets, controls, Handoff](#system-integration-intents-spotlight-widgets-controls-handoff)
+  - [Spotlight: no pages](#spotlight-no-pages)
+  - [Share sheet: Read Later and Add to Favorites](#share-sheet-read-later-and-add-to-favorites)
+  - [Share sheet: a card sized to its content](#share-sheet-a-card-sized-to-its-content)
+  - [Add to Home Screen: the system's action in the share sheet](#add-to-home-screen-the-systems-action-in-the-share-sheet)
+  - [Package tracking codes](#package-tracking-codes)
+  - [Packages, polished](#packages-polished)
+  - [Packages from a carrier's page](#packages-from-a-carriers-page)
+  - [Packages' update intro](#packages-update-intro)
+- [Posts from other sites](#posts-from-other-sites)
+  - [Post View](#post-view)
+  - [Post View, more sites](#post-view-more-sites)
+  - [Post View: a link from outside loads its page](#post-view-a-link-from-outside-loads-its-page)
+  - [The post viewer](#the-post-viewer)
+  - [A post over a chat ends at the closed Duo's column](#a-post-over-a-chat-ends-at-the-closed-duos-column)
+  - [Post previews: every shared link gets its card](#post-previews-every-shared-link-gets-its-card)
+- [Language](#language)
+  - [Localization: one String Catalog, Spanish first](#localization-one-string-catalog-spanish-first)
+  - [Spanish brought up to 1.0.1](#spanish-brought-up-to-101)
+- [Small things](#small-things)
+  - [UX audit leftovers: legibility, landscape, Back to the opener, errors](#ux-audit-leftovers-legibility-landscape-back-to-the-opener-errors)
+  - [UX audit fixes](#ux-audit-fixes)
+  - [Update Plain](#update-plain)
+  - [The lost page](#the-lost-page)
 
 ## Foundations: shell, storage, build and tests
 
@@ -1397,1289 +1452,431 @@ The Lock Screen card takes its outline and ring from the chosen icon (`Countdown
 
 A timer text styled with a gradient stops ticking on iOS. The gradient is therefore laid under it and masked by the text (`CountdownGradientTime`), and `CountdownCardThemeTests` fails on any other way.
 
+## Splash, intro and the first days
+
+### The launch splash
+
+It plays on a cold launch from the Home Screen or the switcher (`SplashGate`). It does not play for a link, a widget, a shortcut or a second window: there the page comes first. The app is built under it exactly as without it, and nothing waits for it.
+
+#### Launch splash: through the P
+
+The splash is the chosen icon's own field and mark (`SplashTheme`), and the dive goes through the hole in the P into the app.
+
+- iOS cannot vary the launch screen by icon, so the launch screen is plain paper and iOS's own fade brings the splash in.
+- A Metal renderer on its own thread draws the dive, so a busy main thread does not stall it. If it is not ready in time, Core Animation plays the same motion. The splash never waits for a shader.
+- If the pictures are not drawn by the first frame, that launch has no splash.
+- The first touch ends the splash and does nothing else. A tap on something out of sight must not act.
+- The keyboard waits for the dive, because iOS draws it above every window. The field has focus from the start.
+- Never commit Core Animation changes off the main thread. A commit lays out every window of the app on the thread it runs on. Off the main thread the renderer only draws (`SplashOffMainTests`).
+
+#### Launch splash: the fold first
+
+Before the dive the mark's corner folds over, with a tap as it lands. The taps are scheduled on the animation's own clock, and one whose moment has passed is dropped, never played late.
+
+#### Launch splash: the fold on every splash
+
+Every splash folds, not only the first. Under Reduce Motion there is no fold, no taps and no wait: a still mark and a crossfade. The taps are the motion's own, so they go with it.
+
+#### Launch splash: out of the paper
+
+The mark is first pressed into the icon-colored paper, then bursts out, folds, and the dive follows. The launch screen shows the same imprint in the same place. The relief ships as ready-made maps (`scripts/make-splash-imprint.sh`) and is only colored at launch. The colored pictures are kept between starts (`SplashDiskCache`). A test fails when the files and the code drift apart.
+
+#### Launch splash: one sheet of paper
+
+One shape describes the fold everywhere (`SplashFoldShape`): one continuous sheet that bends, with one light and one shadow. The renderer, Core Animation's strips (`SplashFoldStrips`) and the intro's mark all draw it. A grid cannot draw the crease, because the crease is a line and any grid is coarser.
+
+The technique comes from Pteron, another app of Plain's owner (AGPL-3.0, the same licence as Plain). It was adapted, not linked.
+
+#### Launch splash: the still splash stays under the renderer
+
+The renderer's layer can be empty for some frames after it comes in. The still splash therefore stays under it until the dive starts, and the renderer is chosen only once it has a finished picture.
+
+#### Splash polish: the status bar and the keyboard arrive with the app
+
+The status bar takes the app's style, and the keyboard is asked for, just before the opening clears the screen.
+
+#### The opening is felt whatever is heard, and stronger
+
+The splash's taps play even while other audio plays: they use no audio session. A haptic engine lost to a call is replaced once. iOS mutes haptics while an app records, and Plain cannot tell.
+
+### First-run intro
+
+It shows once, in a window of its own above the browser. After that the launch reads one stored value and makes nothing of it (`IntroGate.shouldShow`). The steps are SwiftUI; the mark and the dawn are Core Animation, so nothing in them needs the main thread. The demo page takes its clutter away piece by piece, which shows what blocking does.
+
+#### First run: one logo
+
+On a first run there is no dive. The intro takes over the splash's own mark, so there is one logo from the tap on, and the icon's paper opens behind it.
+
+#### First run: what opens behind the logo
+
+The opening is a circle from its first frame to its last. It starts hidden behind the mark. The dawn comes out of the mark's own window (`DawnOpening`). The crease, the flap and the shadows are in `MarkGeometry`, which the splash, the intro and the start screen all read.
+
+#### Setup steps in the intro: Browse for Me, shown
+
+A step shows the feature working, and asks for something only when that is the one thing missing. It can always be passed, and nothing reminds of it later. Password managers and widgets have no step, since there is nothing to press. No public URL opens Apple Intelligence's settings, so the words name the place.
+
+#### Apple Intelligence availability, shared
+
+`OnDeviceAI.availabilityCheck()` is the one check for screens outside a summary. An isolated test run is told "not eligible" unless `-PlainAIAvailability` says otherwise, so no test depends on the Mac it runs on.
+
+#### The intro ends in setup
+
+Skip ends the tour, not the setup: two pages follow, for the default browser and the account. Not Now means "go on" on both. No account is ever needed. The default page says "Plain is your default" only when the system says so. Plain Dev, which has no entitlement, plays that page as a rehearsal, and only for its exact bundle id.
+
+#### Intro on wide screens
+
+`IntroLayout.Mode` comes from size classes, bounds and text size: the phone's column, two columns, or one wide column. A folded screen gets one column on each side of the crease. A fold in the middle of a step rebuilds its parts in place and does not play them again.
+
+#### Intro on wide screens: one composed spread
+
+The picture leads and the words with their buttons follow, on one center line and within a fixed greatest size, so a large iPad shows one composition and not scattered parts. Two columns are used only where the window is wider than tall.
+
+### Update intros, and Messages in the intro
+
+Plain has no "what's new" screen. The owner may order an update intro for a feature that needs the person to do something, and it uses the intro's own parts.
+
+- Each has an id and shows once, ever. A new install marks them all as seen.
+- At most one shows per launch.
+- Every other feature reaches people through its own place and at most one tip.
+
+#### The update intro shows on the first cold launch after an update
+
+It shows whatever screen the launch opens to, but not over a link or a widget's launch. Typing, a tapped link or leaving the app moves it to the next cold launch. A touch that starts nothing does not.
+
+#### Update intros fall through a "not needed"
+
+When a check says an intro does not apply to this person, it is marked seen and the same launch tries the next one. "Not now" keeps its place in the queue.
+
+### The default browser
+
+#### The default-browser reminder really shows
+
+While Plain is not the default, a quiet row in the empty search field and a card on the start screen ask again: the day after the intro, 14 days later, then every 30 days. Closing it ends it for that wait. There is never an alert, a badge or a notification, and never one in private.
+
+The system answers `isDefault` at most four times a year, so Plain spends the answers carefully (`DefaultBrowserStatus`). Silence is not proof: with a check owed and no answer to be had, Plain stops claiming to know. The system log says in one line why the ask shows or does not (category `default-browser`).
+
+#### The default-browser card trusts a web link, waits for a real "not the default"
+
+A web link from another app proves Plain is the default, at no cost. A Handoff page does not, because Plain advertises its own pages there. The card needs a real "not the default" or an unprovable state, never just a failed read.
+
+#### Two later asks for the default browser
+
+`DefaultBrowserAsks` turns dates into "is an ask due"; the shell only places it. The row is decided before the sheet's first frame, so nothing arrives under a finger. A trip to Settings ends an ask only once Settings opened.
+
+#### Noticing that another browser was picked
+
+A proof lasts 5 days (`FixedChoices.defaultBrowserProofLasts`). After that the next launch asks the system, or 30 days once it said "still the default". No path ever asks a fifth time in a year.
+
+#### The default-browser card on the start screen
+
+The start screen draws the card itself in UIKit. An empty tab's picture is drawn off screen, which leaves SwiftUI's drawing out.
+
+### The start screen, pressed into the paper
+
+When search opens by a tap, the start screen's parts sink into the paper as blank imprints, and come back when it closes. A new tab is made the same way.
+
+- `StartReliefArt` draws the pictures once, off the main thread. `StartRelief` moves only opacity.
+- Under a finger there is no imprint. A person can hold the sheet anywhere, and blank outlines that stand still look like a screen that has not loaded.
+- Every layer already holds the value of its end, so whatever stops the motion leaves the screen whole.
+- Tabs opened within 10 s of each other come without it (`StartMaking`).
+
+### Music in the intros
+
+A quiet recorded piece plays in the onboarding intro and the update intros, and nowhere else.
+
+#### Intro soundtrack
+
+Five stems play in sample sync through `AVAudioEngine`, and a slide is a mix of them. The interface never waits for the music. Everything runs off the main thread, and the engine is released when the music ends. Each stem file carries some of the loop's neighbours at both ends, so AAC decodes the seam without a click.
+
+#### Intro music: one glyph, on at every launch, never saved; the ringer does not matter
+
+One button turns the music and its haptics on and off for this launch (`MusicToggle`). Nothing is saved. The session is `.playback` with `.mixWithOthers`, so it never stops another app's audio.
+
+#### Intro music: always recoverable, one saved choice, fades, timing
+
+Whatever silenced the music, a way back stays: Plain looks again every 2 s, and the button never hides for a choice. Sound fades and is never cut, except for a call or unplugged headphones. A call is over when CallKit's `CXCallObserver` says so. Haptics are timed to when the sound leaves the device. There is no saved choice any more.
+
+#### An intro's sound, feel and button come from one answer
+
+`IntroSound.decide` is one pure function for what is heard, felt and shown. Under other audio the button shows Off, and a tap plays over it. No public API tells a stream of silence from sound. The log says why an intro is silent (category `soundtrack`).
+
+#### Intro haptics: the music, felt
+
+Haptics are made at run time from the same `score.json` as the music, so the two cannot drift apart. They play only while the music is heard: at volume zero they would be taps with nothing to follow. Zero volume also shows the button as Off, and its tap opens the system's volume slider.
+
+The symbol is `apple.haptics.and.music.note` wherever haptics are named with music. Apple allows it only for that and only unmodified.
+
+#### Intro music, redone as a played quartet
+
+Rendered by `scripts/make-soundtrack.sh` from multisampled recordings. Only the rendered audio ships; none of the sources below is in the app or the repository. The same credits are in Settings > About > Intro Music and in the soundtrack's `NOTICE.txt`, and a test keeps the two the same.
+
+| Source | Licence |
+|---|---|
+| FreePats Spanish Classical Guitar (guitar) | CC0 1.0 |
+| Karoryfer Shinyguitar (hand noises) | CC0 1.0 |
+| Karoryfer Sneakybass (upright bass) | CC0 1.0 |
+| Karoryfer Swirly Drums (brushes) | CC0 1.0 |
+| Versilian VCSL (shaker, vibraphone) | CC0 1.0 |
+| jRhodes3d, Jeff Learman (Rhodes) | Samples CC BY 4.0; music made with them CC0 |
+| Voxengo IM Reverbs, "Small Drum Room" (the room) | Free for any use, not redistributed |
+| GuitarSet, Xi et al. (timing measurements) | CC BY 4.0 |
+| sfizz (the sampler, a render tool) | BSD 2-Clause; not linked or shipped |
+
+### Haptics: abundant yet purposeful
+
+`Haptic` names the kinds of feedback, and everything goes through it, so there is no `.sensoryFeedback` in SwiftUI. Rules for use: `docs/ui-reference.md`, "Haptics".
+
+- Two calls within 60 ms are one event and the first wins.
+- A failure is a warning, never the error pattern. Error's three hits read as an alarm.
+- Generators belong to a window. They are silent without a Taptic Engine, so there is no check for one.
+- Only the splash and the intro's music use Core Haptics.
+
+### Haptics, phases 3 to 5
+
+- A toast carries its cause's haptic and plays it when it is seen.
+- A retry that fails again is found by counting failures (`RetryWatch`), because an instant refusal can start and end within one update.
+- `ThresholdLatch` holds the both-ways rule for every gesture with a line to cross.
+
+### One circle for every button that turns on
+
+`OnCircle` is the one component for round buttons that toggle in place. A bar button whose image is swapped is rebuilt by the system and loses fast taps, so the circle lies over the outline instead. Messages in the Duo's vertical bar is Plain's own view, because UIKit offers no size for its own disc.
+
+## Summaries, dictation and the page sheet
+
+### On-device AI: Browse for Me and Summarize Page
+
+Both run on the device with `SystemLanguageModel`, never on a server. `Intelligence` holds the pipeline, and the rules without a model are in BrowserCore. Where the model cannot run, the entries are left out with no explanation.
+
+- A summary is a sheet, not a tab: nothing about it enters the tabs, history or the saved session.
+- Pages for Browse for Me load in hidden views with a fresh, empty data store and JavaScript off, so the person's cookies never reach a page they did not open.
+- Each point cites its sources by number, checked against the sources that were read.
+- Dictation is over before the model starts. The two overlapped once and the run failed.
+
+### Browse for Me result source
+
+Results come from a search page read in a hidden view, so no key and no server are needed. The person's engine is used where its page can be read (Bing), and DuckDuckGo's light page everywhere else. A redesign can break the reading, so the parser is tested against saved pages.
+
+### Summaries: text answers so news isn't refused; every failure avoided or recovered first
+
+The model answers in text with a fixed line layout, read by `SummaryText`. Apple's guardrails for transforming content apply only to text answers. With a generated type (`@Generable`) the model refused ordinary news.
+
+A run is retried once at most, and only before a point has shown. Every failure has one line of Plain's own words (`SummaryFailure.message(for:)`), and Try Again shows only where it can help.
+
+### Summaries: the model declines with Plain's mark, not in its own words
+
+The instructions define a mark for "will not summarize" (`FixedChoices.summaryDeclineMark`). A refusal in prose cannot be told from a summary without judging its wording, and that would work in one language only.
+
+### Summaries: every failure in Plain's words, pinch to summarize, tips for updaters
+
+A pinch in on a page at its smallest zoom summarizes it. The recognizer cancels no touches and begins only at the smallest zoom, so WebKit's own zoom is untouched. It is taught once in the intro, and by one tip to people who used the menu twice. At most one tip shows per launch.
+
+### Reporting a summary
+
+The summary sheet has one Report row, because App Review 1.2 asks for a way to flag generated content. Its route is anonymous: no account and no device id. It sends what the sheet shows and the address without its query, never the page's text.
+
+### Dictate waits for the person
+
+Dictation ends after 30 s without a new word, or at once when the person does something else or the app leaves the screen. Ending there is explicit, because Plain may play audio in the background and iOS would let it go on listening. Words before a pause are kept (`DictationTranscript`), since the recognizer may start over after one.
+
+### Dictate answers every tap
+
+A tap that cannot listen says why, every time, except right after a no in iOS's own question. Dictation switched off in iOS is error 201 of `kLSRErrorDomain`; the note points to the keyboard's own microphone, which offers to turn it on. An Allow in the first question starts listening even if the field closed under it.
+
+### Dictate asks again after a no
+
+Whether the phone can recognize speech is asked again after a no, as the field closes and as Plain comes back. A cold start can answer no by mistake. A microphone that arrives in an open field waits until the field is at rest.
+
+### The page sheet, simplified
+
+More opens one sheet with one order on every screen, and a block shows only where something in it applies. Everything Plain remembers for a site is in Site Settings, zoom and hidden items included. Reopen Closed Tab, Archived Tabs and New Private Tab are with the tabs they act on. The order and the rules: `docs/state-rules.md`.
+
+### Address focus and the page sheet: Arc's two intents
+
+Going somewhere starts at the pill, and acting on the page starts at More or a long press on the pill. What the open field shows comes from memory (`AddressBarData.focusContent()`), so it is there in the first frame and nothing is fetched on focus.
+
+A copied link is noticed by the pasteboard's change count and its patterns, which raise no paste alert. Another app's link is never read before a tap.
+
+### Switched-off features: one quiet line at the moment of need
+
+Plain speaks only when a switch in Settings blocks what was just wanted, with one line in that place. It says nothing at launch, nothing before iOS's own question and nothing right after a no.
+
+WebKit refuses camera, microphone and location by itself when Plain has no permission, without telling Plain. While such a switch is off, `AccessRequestWatch` therefore wraps those calls in the page's own world. It is the one engine script that has to be there, and with everything allowed pages get nothing.
+
+### Settings: no explanatory footers
+
+A settings screen is its title, its controls and its field labels. A line shows only for an error or a blocked state. How things work belongs in the privacy policy. See `docs/ui-reference.md`.
+
+### Settings, simplified: the person first, rows in cards
+
+The account leads, then cards by how often they are needed, and the one destructive button is alone at the end. The Passport is the only account screen, and Settings opens it without copying any of its rows.
+
+## Things people keep
+
+### Bookmarks and the reading list
+
+Favorites are one flat list; there are no folders. The reading list keeps pages to read once, with the reader's article saved for offline. The copy opens only when the live page fails for want of a network, never over a certificate warning. Clearing history keeps both lists.
+
+### Downloads list: kept, findable, files only when finished
+
+- One `DownloadCoordinator` serves every window.
+- WebKit writes into a cache folder and a finished file moves to Downloads, so Files never shows a partial one.
+- The list survives a relaunch for regular tabs only. Clearing history empties the list and leaves the files.
+- Retry starts again and does not resume; resuming depends on the server.
+- Plain never deletes a file it cannot prove is the row's own. The file's number is stored for that (`DownloadEntry.fileNumber`).
+
+### Import from another browser
+
+One screen in Settings holds the whole flow, and nothing is written before Import.
+
+- The system's own browser import comes first where Plain has the entitlement.
+- Files are recognized by content, because Safari's file names are localized. The zip is read with Apple's Compression and the system's zlib, with size limits; there is no third-party library.
+- Everything goes to the window's regular profile. Private is never written.
+- A clear or a delete stops an import under way, so cleared history does not come back.
+
+### iCloud sync
+
+`CKSyncEngine` syncs open tabs, favorites, the reading list, history and packages from the databases Plain already has (`CloudSync`). The system's iCloud switch is the only off switch. Private tabs are never sent.
+
+- **Tracking:** SQLite triggers mark every change in `syncOutbox`, so no writer has to know about sync.
+- **Zones:** one for the profile list and open tabs, one per profile for the rest. Only a deleted profile record deletes a profile; a missing zone deletes nothing.
+- **Fields:** addresses, titles and names are in `encryptedValues`. Record names are random, because a hash of an address can be guessed.
+- **Merging:** the newer change wins. History is the union of visits, and a month of it syncs.
+- **Accounts:** signing out keeps what is on the device. A different Apple Account gets only changes made from then on, never data from before.
+- **Deletes:** a history delete not yet sent is held for its own account. A delete whose address cannot be read is dropped, or it would delete everything.
+- **Schema:** `docs/cloudkit-schema.ckdb` is the schema. A new record type or field must be deployed to Production before a build sends it, or iCloud refuses the change for good. `SyncSchemaFileTests` compares it with the code.
+
+### iCloud tabs: other devices are hidden, never deleted
+
+No device deletes another device's record. A silent device is hidden after 14 days. Clocks and caches are too unreliable to decide that a device is gone.
+
+### System integration: intents, Spotlight, widgets, controls, Handoff
+
+- App Intents, widget links and Handoff all become one `PlainCommand`, which the browser performs as a tap would.
+- Intents live in the app target, because App Intents reads its metadata from the target that declares them.
+- The widget extension reads only a file in the App Group, never the database.
+- Plain Dev has its own App Group, link scheme and widget id, so the two apps never touch each other's data.
+- Handoff sends the page on screen, never a private one.
+
+### Spotlight: no pages
+
+No page reaches Spotlight or Siri suggestions, by title, address or text (`FixedChoices.spotlightGetsNoPages`). `scripts/lib/check-isolation.zsh` fails on any indexing in app code. Older builds did index favorites, so each new build clears the index once.
+
+### Share sheet: Read Later and Add to Favorites
+
+The share extension never opens the database. iOS may suspend it while it holds a file lock, and that ends the app and can tear the file. It writes one small file per page in the App Group (`ShareSaveInbox`) and the app imports it.
+
+- A record is deleted only after the save has reached the disk (`AppDatabase.makeDurable`), and importing twice changes nothing.
+- Pages go to the Personal profile. The extension cannot know which one is meant.
+- An extension cannot open its own app, so there is no Open in Plain.
+
+### Share sheet: a card sized to its content
+
+iOS gives a share extension only the large sheet, so the extension asks for the full screen and draws a card over the dimmed app itself. Sending comes first; Read Later and Add to Favorites sit at the card's foot and give way to the note and Send once someone is picked.
+
+### Add to Home Screen: the system's action in the share sheet
+
+`SFAddToHomeScreenActivityItem` stands beside the page's own item. The tab's web view is not handed to the sheet, because the pool owns every web view. It is never offered in a private tab, since an icon would be a lasting trace.
+
+### Package tracking codes
+
+Plain recognizes tracking codes in chats and opens the carrier's own page. It calls no tracking service and shows no status.
+
+- Codes with a check digit are recognized anywhere. Codes that are only digits also need Apple's detector and a word such as "package" nearby, or phone numbers would match.
+- Plain builds the carrier's address itself (`PackageCarrier.trackingURL`). Apple's goes through a redirect.
+- Saved packages are browser data: they live in the profile's database and sync.
+- **Licence:** the check-digit rules follow jkeen/tracking_number_data (MIT). They were written again in Swift and no file was copied.
+
+### Packages, polished
+
+A message that is only a code is drawn as the package strip itself. A code among other words is a chip where it stands, up to eight in a message. A code typed by hand is taken at the person's word, and an unknown one is saved without a carrier.
+
+### Packages from a carrier's page
+
+A carrier's tracking page shows a package glyph in the pill. The code is read from the address only (`PackagePages.code(in:)`), never from the page, and it belongs to that carrier whatever its form. It is never shown in a private tab.
+
+### Packages' update intro
+
+One informational slide with the id `packages-2026-12`. It is not needed by someone who already saved a package.
+
+## Posts from other sites
+
+### Post View
+
+A post from another site shows in that platform's own official embed, under a header with Show Website. It is for people who do not have the platform's app.
+
+- App links come first. Post View is decided only when the page's answer arrives, after iOS had its chance to open the app.
+- A post the platform will not show falls back to its real page by itself.
+- Show Website is remembered for that post in that tab.
+- The embed runs in a non-persistent data store with none of the person's cookies.
+- Plain never plays a scraped media file: the addresses expire, and the platforms' terms forbid it.
+
+### Post View, more sites
+
+Reddit, Facebook videos, Threads and Spotify have embeds too. The platform is read from the address (`SocialLink`) and never sent in a message, so older builds keep working. Facebook and Threads send the same signals for a refusal as for a post, so the embed's document is read once to tell them apart (`EmbedDocumentCheck`). A visit is recorded when the post shows, once per open.
+
+### Post View: a link from outside loads its page
+
+A link another app hands to Plain always loads its real page. Apple requires that of a default browser. The tab is marked (`Tab.markArrivedFromOutside`), and the mark covers redirects. A link tapped inside Plain still gets Post View.
+
+### The post viewer
+
+A card tapped in a chat opens over the chat and not as a tab.
+
+- Its page is a tab in no list (`EngineTabs.makeDetachedTab`), so the switcher, history, sync and the saved session never see it.
+- Open as Tab moves the same web view into the tabs, so nothing loads again.
+- Nothing loads before the tap: loading early would tell the platform which posts a friend sent.
+- A closed post stays ready for one minute.
+
+### A post over a chat ends at the closed Duo's column
+
+The viewer over a chat takes its sides from the page area (`postViewerFrame`), like a tab's page.
+
+### Post previews: every shared link gets its card
+
+The sender's device builds the card, so the receiver's never asks the site.
+
+- A share link becomes the post it leads to. A page's own claim about its address is trusted only for its own site.
+- A sign-in, consent or check page is never read into a card.
+- Send waits at most 1.5 s for a card, and a card never changes after it is sent.
+- Sites are marked with SF Symbols. Plain ships no one else's logo.
+
+## Language
+
+### Localization: one String Catalog, Spanish first
+
+One catalog in the main bundle serves the app, its extensions and the UI tests. SwiftUI's literals look only there, so a catalog per module would leave every new `Button("x")` in English without a sign. Package tests have no catalog and see the English keys.
+
+The key is the English text. No sentence is put together from pieces. `scripts/l10n.py lint` fails on shown text that is not in the catalog or has no Spanish. How to work with it: `docs/localization.md`.
+
+### Spanish brought up to 1.0.1
+
+- The Spanish app has the English layout. A line that does not fit gets a shorter wording.
+- Text that a hot view sets again and again is a `static let`, so scrolling and animation never look anything up. iOS relaunches the app when its language changes.
+- Plain Team's cards speak the question's language and keep both in code (`TeamWording`).
+
+## Small things
+
+### UX audit leftovers: legibility, landscape, Back to the opener, errors
+
+- Each floating glass shape has a paper ground of its own shape (`ChromeScrim`), because Liquid Glass lets body text through almost sharp.
+- A phone on its side has one bottom row.
+- Back from a link's tab slides the closing page off its live opener.
+- Addresses that https cannot help, such as an IP address or a local name, load as asked (`NavigationRules.keepsHTTPAsRequested`).
+- Error sentences come from the error's domain and code (`LoadFailure`).
+
+### UX audit fixes
+
+Copying a `WKWebViewConfiguration` shares its default page preferences. A helper that changes them must assign a new object, or it changes every later page.
+
+### Update Plain
+
+It always opens the App Store page. Nothing tells a TestFlight install from the one App Review uses.
+
+### The lost page
+
+A page that cannot be reached offers a small game with a paper plane, started only by Play Instead. It is offered only where waiting is all there is to do (`LoadFailure.isUnreachable`), never beside a warning or a choice. Nothing is stored. It is made of Core Animation layers and one display link, because a game engine cost far more on the first frame. The world has the same height in units on every screen, so it plays the same everywhere.
+
 # Not yet reviewed
-
-## First-run intro (2026-11-26)
-
-- **Chosen:** a short intro on first launch only, replacing "no onboarding" (the owner's choice;
-  docs/ui-reference.md, "First run"). Steps: the Stem mark assembling, the promise, what's inside,
-  pick your icon, the blocking demo, Browse for Me where Apple Intelligence can run (below,
-  "Setup steps in the intro"), the default-browser step (gated), then a dissolve into the
-  search field. Skip on every step. Structure and rhythm follow Arc Search's intro; the look is
-  Plain's own (below, "Intro styling"). The reasoning is in docs/research/intro.md.
-- **Its own window above the browser's.** On first launch the scene shows only the intro; the
-  browser is built when the intro finishes, so its search field takes focus and the keyboard rises
-  while the intro fades off the top. After the intro was seen, launch runs one user-defaults read
-  (`IntroGate.shouldShow`, key `PlainIntroSeen`) and nothing else of the intro: no views, layers
-  or images are made. `-PlainIntroSeen YES` (the argument domain, Release too) marks it seen for
-  the perf and smoke tests; isolated runs (`-PlainInMemoryStore`/`-PlainTestStore`, any build)
-  skip it unless the Debug `-PlainShowIntro` or `-PlainRespectIntroSeen` is given.
-- **Splash in Core Animation, steps in SwiftUI.** The mark is the icon's own geometry (ported from
-  `Brand/tools/gen_icon.py`) as shape and gradient layers; the fold is a half turn of a
-  `CATransformLayer` about the crease, with a double-sided coral back. Every splash and field
-  animation runs on the render server at up to 120 Hz (`preferredFrameRateRange` 80–120). The
-  steps are low-frequency static screens, so SwiftUI: its blur, opacity and offset transitions are
-  Core Animation filters too.
-- **The blocking demo reflows instead of wiping** between two pictures: the clutter leaves piece
-  by piece and the article closes up, which shows what blocking does to a page.
-- **Icon colorways:** Dawn (the app icon), Night, Coral and Paper, each an Icon Composer document
-  from the same generator (`gen_icon.py --all`), compiled as alternate icons
-  (`ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES`; actool takes `.icon` documents and writes
-  `CFBundleAlternateIcons`, checked in the built Info.plist). The picker's previews are ictool
-  renders in FeatureUI's resources (`Brand/tools/icon_previews.sh`), decoded off the main thread.
-  Settings gets one row, App Icon.
-- **Default-browser prompts gated on the entitlement** (`FixedChoices.defaultBrowserPromptsEnabled`,
-  `WebBrowserEntitlement`): without Apple's default-browser entitlement Plain cannot be picked as
-  the default, so the prompts would point at a choice that is not there. Granted 2026-12-02 for the
-  TestFlight app's id: on there, off in Plain Dev. Both prompts are built and tested
-  (`-PlainForceDefaultBrowserPrompts` in Debug). The button opens the Default Apps settings
-  (`openDefaultApplicationsSettingsURLString`). The empty-tab card is hosted by the start screen
-  itself since 2026-11-30 ("The default-browser card on the start screen").
-- **Brand art colors** (`DesignSystem.BrandArt`): the mark's and the dawn's colors live in
-  DesignSystem, used only by the mark and the intro. The demo page's fake ads keep their own loud
-  colors on purpose.
-- **Perf cost:** after the intro was seen, one defaults read on the launch path. FeatureUI's
-  resource bundle adds four 180 px PNGs (150 KB), read only by the picker.
-
-## Intro styling: paper and a dawn window (2026-11-26)
-
-- **Chosen:** the owner said the first intro copied Arc's look. The steps, words and rhythm stay;
-  the look is Plain's. Paper is the ground (the launch color, so launch hands over with no change).
-  The dawn from the mark (sky, coral sun, deep-blue planet, mint rim) shows through a window cut
-  in the paper at the top. It is tall on the promise and default steps, with the mark on its sill,
-  and a 56–76 pt band on the busy steps, and its sun climbs a little each step. Headlines are New
-  York, the Reader's serif, with a coral stroke under the one word, cut at the fold's angle.
-  Feature cards are paper sheets, small rings show the step, and the main button is Lagoon Liquid
-  Glass.
-- **Rejected: the horizon** (the dawn as a planet and sun at the foot of the paper, SF Pro
-  Expanded). It felt closer to Arc's full-screen atmosphere, and the sun and dark planet fought the
-  buttons. Codex compared both mockups against Brand/identity.md and Arc's frames and picked the
-  window.
-- **One signature motion:** after the splash the dawn opens out of the mark's own window into the
-  page's window while the mark settles on its sill. Steps lift away like a sheet instead of
-  blurring, so there is no blur pass at all now.
-- **Core Animation for the dawn** (`DawnView`): the window and its sky, sun and planet are views
-  whose frames move in one UIKit spring, and the sky's colors in a matching layer animation, so
-  the render server runs them. The old field's drifting blooms are gone: nothing animates while a
-  step is still.
-- **Contrast:** the main button's fill is Lagoon a step deeper (`#2366F0`), so its white label
-  holds 4.5:1 (Lagoon itself gives 4.2:1). The demo's tracker badge uses ink text on mint and coral.
-- **The mark's shadow** on paper comes from a shadow path on its own layer
-  (`StemMarkView(shadowed:)`), not a SwiftUI shadow, so it needs no offscreen pass.
-- **One paper hook** (`IntroPaper`): the intro's ground view and its sheets' fill come from one
-  place, so the shared paper texture (a parallel lane) is applied there and nowhere else in the
-  intro. The intro builds no texture of its own.
-
-## Setup steps in the intro: Browse for Me, shown (2026-11-27)
-
-Owner: "Things that need the user to set something up, like Apple Intelligence, should be
-elegantly added to the onboarding without overcomplicating it … Don't be wordy, and follow the
-current principles of showing things, like the ad blocker switch." And: "Don't be too annoying.
-Show it only where needed, elegantly; follow what credible research says."
-
-- **Grounded in Apple's HIG.** Onboarding: "design a flow that's fast, fun, and optional",
-  "Teach through interactivity", "Postpone nonessential setup flows", and if people skip, "don't
-  present it again on subsequent launches"; "Don't let large downloads hinder onboarding".
-  Privacy: "Request permission only when your app clearly needs access", and avoid asking at
-  launch unless the feature needs it
-  ([Onboarding](https://developer.apple.com/design/human-interface-guidelines/onboarding),
-  [Privacy](https://developer.apple.com/design/human-interface-guidelines/privacy)). So the step
-  is a demo first and a setup only when the setup is the one thing missing, shown once with the
-  rest of the intro, skippable, with no prompt, badge or reminder after it. Outside the intro the
-  AI entries stay left out while Apple Intelligence can't run (above); any later in-context hint
-  belongs to the switched-off-features lane, not here.
-- **What needs the user, and what made it in:**
-  - **Apple Intelligence (Browse for Me, Summarize): in.** The one Plain feature that a switch
-    outside Plain turns off, and real value: an answer with sources instead of ten links. A step
-    after the blocking demo, so the intro's two shows sit together and its last step leads into
-    the search field where Browse for Me lives.
-  - **Default browser: already a step**, behind `FixedChoices.defaultBrowserPromptsEnabled`
-    (nothing shows while it is off). It stays last, after Browse for Me.
-  - **Password managers, AutoFill, passkeys: out.** There is nothing to set up for Plain: AutoFill
-    uses whatever manager the user already chose for Safari, and passkeys use the system's
-    (`FixedChoices.passkeysEnabled` and the entitlement turn both on). A step would teach the
-    system, not Plain, which the HIG says onboarding should not do.
-  - **Widgets and the Lock Screen: out.** No API adds a widget, so a step could only describe the
-    Home Screen's edit mode: a tell, with nothing to press. They are findable where people look
-    for them.
-- **The step** (`BrowseForMeDemo`, `IntroSetup.browseForMe`): "Let Plain *browse* for you" over a
-  mock of Plain's own search on paper. The question types itself into the field, Browse for Me is
-  pressed, three source chips show an open ring and turn into numbers, and three short points arrive, each
-  ending with its Lagoon citation, as the real summary writes them (about 3.5 s). It plays once by
-  itself; a tap on its Browse for Me row plays it again, as the blocking demo's toggle flips. Every
-  part holds its place from the first frame, so nothing moves while it plays. The step sits near
-  the window and stays anchored there, so nothing moves when the buttons change; under Reduce
-  Motion the finished example shows at once. Its text follows Dynamic Type up to the largest
-  standard size (chips keep only their numbers where they can't fit); past it the step scrolls
-  above the buttons. One line under it,
-  by state:
-  - available: "Written on this device, with every source cited." Next. Nothing to do. (Was
-    "on your iPhone"; Plain runs on iPad too.)
-  - Apple Intelligence off: the same line, and in the buttons the route, "Settings › Apple
-    Intelligence & Siri", over Turn On Apple Intelligence, with Not Now under it. The route sits
-    with its button so it is on screen at every text size (the step above may scroll). Neither
-    blocks: Skip and Not Now always go on.
-  - model downloading: a download mark and "Apple Intelligence is getting ready…", with Next.
-  - device not eligible, or a language the model doesn't read: no step at all.
-  Turned on in Settings, or finished downloading while the step is up, the line becomes a check
-  mark and "Apple Intelligence is ready.", and the buttons become Next.
-- **Settings destination:** `UIApplication.openSettingsURLString`, Plain's own page in Settings.
-  No public URL opens Apple Intelligence & Siri (checked in the iOS 27.2 SDK: UIKit has only the
-  app's page and Default Apps; FoundationModels has none), and private `App-Prefs:` URLs are not
-  used. That is why the line names where to go.
-- **Re-checks:** the answer is read once before the first step (during the splash; the first step
-  waits at most 0.4 s for it, else the intro goes on without the step), again on arriving at the
-  step, when the app returns to the foreground, and every 2 s while the model is getting ready and
-  the step is on screen. Nothing runs on the other steps, and after the intro was seen none of it
-  is made. The steps are decided before the first one, so the rings never change under the user.
-- **Asks no permission.** The step opens Settings only when tapped; no system alert is involved.
-- **Dynamic colors resolve on any thread.** SwiftUI resolves colors on its render thread during
-  some animations; DesignSystem's `UIColor(light:dark:)` and the paper tokens had providers
-  isolated to the main actor (the module's default), which trap there (seen in the intro's UI
-  tests). Their providers are now `@Sendable` and nonisolated (`UIColor.anyThread`): they only
-  pick between fixed colors. The demo's reading chips use an open ring and the downloading line a
-  static mark rather than spinners, so nothing on the step moves without a reason.
-
-## Apple Intelligence availability, shared (2026-11-27)
-
-- **One check for screens outside a summary run:** ShellUI's `OnDeviceAI.availabilityCheck()`
-  returns a closure that reads `SystemLanguageModel.default` off the main thread
-  (`FoundationSummaryModel.currentAvailability()`), with the same mapping to `AIAvailability`
-  (BrowserCore) as `SummaryService`. The intro takes it as `IntroViewController(aiAvailability:)`
-  from the app, so FeatureUI needs no Intelligence dependency. Other screens that explain a
-  switched-off feature use the same closure.
-- **One Debug override:** `-PlainAIAvailability off,available` (`AIAvailability.scripted`,
-  BrowserCore/AIAvailabilityOverride.swift) answers each call with the next state and keeps the
-  last; names are available, off, notReady, notEligible, unsupportedLanguage. It is read only in
-  Debug builds and isolated runs. An isolated run without it gets `.deviceNotEligible`, so no test
-  depends on the Mac a simulator runs on.
-
-## Browse for Me result source
-
-- **Search results page in a hidden tab, no API key.** DuckDuckGo's lite page is the default because it is stable and light; the user's chosen engine is used when its page parses. Free, works for every tester, and needs no server. Trade-off: a page redesign can break parsing, so the parser is tested against saved pages. Brave Search API stays a later opt-in. (Owner's choice, 2026-11-26.)
-- **How "when its page parses" works (2026-11-27):** checked live in a hidden view. Bing's page
-  parses (a recipe of CSS selectors for its results and ad containers), so Bing users get Bing
-  first and DuckDuckGo lite second; a page with no organic result, a challenge ("unusual
-  traffic") or a 4 s timeout falls through. Google's does not: a hidden view gets its "turn on
-  JavaScript" page with no results. Brave's results link through encrypted `/go/v1#…` redirects.
-  So Google, Brave and every other engine (Kagi, Perplexity, ChatGPT, a custom engine) use
-  DuckDuckGo lite, and the progress line says "Searching DuckDuckGo…". The lite parser is tested
-  against a saved lite page (`IntelligenceTests/Fixtures`).
-
-## On-device AI: Browse for Me and Summarize Page (2026-11-27)
-
-Research: docs/research/browse-for-me.md.
-
-- **Module:** `Intelligence` (engine layer, next to Reader and WebEngine). It holds the pipeline
-  (`SummaryRun`), the model behind a small protocol (`SummaryModel`, with Apple's
-  `FoundationSummaryModel` and a scripted stand-in for tests) and the hidden readers
-  (`HiddenBrowsing`). The rules and values without a model or web view are in BrowserCore
-  (`BrowseForMe`, `Summaries.swift`), the screen in FeatureUI (`SummaryView`, SwiftUI: a
-  low-frequency screen), the wiring in ShellUI. No new dependency: FoundationModels is Apple's.
-- **On the device only.** `SystemLanguageModel` with `.permissiveContentTransformations`
-  guardrails (summarizing pages the user asked for is that use). Never Private Cloud Compute.
-- **Entries follow the rules.** Browse for Me is a row above the search field while the text
-  would search; Summarize Page joins Find and Reader in the page menu on readerable pages and in
-  the reader. Without the model (ineligible phone, Apple Intelligence off, model not ready,
-  unsupported language) both are left out with no explanation (the first-run intro shows
-  Browse for Me once, with Turn On Apple Intelligence where it is off); the answer is read again each time
-  the app becomes active (and every 30 s while the model is still getting ready, since
-  2026-11-27), so they appear by themselves once the model is ready. Rejected: a
-  one-time explanation, which needs a dead button or an unasked-for banner to live on.
-- **A sheet, not a tab.** The summary is a paper sheet over the page (Sheet mode), like History.
-  It never enters the tab list, history or the session, so nothing about it is saved. A source
-  opens in a new tab with the summary kept behind it; Back on the source's first page closes it
-  and brings the summary back, as Back returns from a child tab to its opener. The row's menu
-  opens a source in the background instead. Rejected: the summary as a tab page (Arc), which
-  would need a scheme handler, restoration and history exclusions for a page nobody revisits.
-- **Hidden views in a fresh non-persistent store per run**, for regular and private tabs alike:
-  the user's cookies and logins are never sent to pages they didn't open, and nothing a hidden
-  page sets survives the run. Sources load with JavaScript off (FixedChoices). Each view is
-  released as soon as its text is read; at most five exist at once.
-- **Citations are numbers per point**, cleaned against the sources read; the sources list with
-  the same numbers ends the summary. Arc showed sources but not which claim came from which;
-  reviewers' main complaint was not being able to trust the answer without checking.
-- **One pass of the model.** Sources are fitted to the context (water-filling, then the model's
-  own token count); a long page for Summarize Page is condensed to its opening plus paragraphs
-  spread over the rest. Rejected for now: map-reduce over chunks (Apple's TN3193 recipe), which
-  delays the first words by one model pass per chunk.
-
-## System integration: intents, Spotlight, widgets, controls, Handoff (v0.2, 2026-11-27)
-
-- **One command type.** App Intents, widget links, Spotlight results and Handoff all become a
-  `PlainCommand`, and the browser does each the way a tap would (`BrowserViewController.perform`).
-  One path to test, and no intent reaches into the shell.
-- **Intents in the app target, not a package.** App Intents extracts metadata from the target
-  that declares the types; packages need an `AppIntentsPackage` on both sides. The one intent the
-  controls need (`OpenPlainIntent`) is compiled into both targets, as WidgetKit requires, and
-  pinned to the app (`allowedExecutionTargets = [.main]`). Intents reach the scene through
-  `CommandInbox`, a per-process singleton, because the system creates intents with no reference
-  to pass in.
-- **Search uses the Settings engine.** No engine parameter: one choice, made once
-  (`FixedChoices.intentsUseSettingsEngine`). It adopts `.system.searchInApp` (iOS 27), the one
-  schema that fits without new entities. The `.browser` schema domain is Shortcuts-only and wants
-  tab and window entities; snippets add nothing when every action ends in the app.
-- **Spotlight: favorites only.** (Superseded 2026-12-18 by "Spotlight: no pages": Plain puts
-  nothing in Spotlight.) History stays out (`FixedChoices.spotlightIndexesHistory`):
-  nobody expects everything they read in system search, Safari keeps it out, and it would need
-  chasing on every clear. Private tabs reach nothing. Classic `CSSearchableItem`s behind a
-  `SpotlightIndexing` seam, not `IndexedEntity`: same result for a short list, testable on macOS.
-  Clear History and Data empties Plain's index and puts the favorites back (the clear keeps them).
-- **Favorites leave through one observer.** `SystemSync` follows the table with GRDB's
-  `ValueObservation`, so the page menu, the editor and any later writer need no call. The App
-  Group file is the only thing the widget extension and the entity query read; the extension
-  never links GRDB. (GRDB superseded 2026-12-04 by "PlainSQLite replaces GRDB": `SystemSync` now
-  follows `AppDatabase.favoritesChanges()`, PlainSQLite's observation; the widget extension
-  never links PlainSQLite.)
-- **Widgets.** One Search widget in five families instead of several widgets: small (dawn window
-  over the field), medium (field plus four favorites as monogram discs, as above the keyboard),
-  and the Lock Screen. Paper and the dawn sky from Brand/identity.md; outlines in the tint for
-  tinted and clear Home Screens. Every tap is a `plainbrowser:` link; the timeline never
-  refreshes itself.
-- **Controls** use `OpenIntent` (custom URL schemes do not open apps from controls).
-- **Handoff:** the page on screen only, never a private tab (`FixedChoices.handoffInPrivateTabs`),
-  never eligible for search or prediction. Receiving waits for the web-browser entitlement: iOS
-  sends web pages only to the default browser. (Apple granted it 2026-12-02 to the TestFlight
-  app's id; Plain Dev still can't receive.)
-- **Plain Dev gets its own of everything** (landing, 2026-11-27): the widget extension's id, the
-  App Group and the link scheme follow `PLAIN_BUNDLE_SUFFIX`, read at run time from the Info.plist
-  (`PlainAppGroup`, `PlainLinkScheme`). A shared group would let the device build overwrite the
-  TestFlight app's favorites file, and a shared scheme would let one app's widget open the other.
-- **Isolated test runs keep the system out** (landing, 2026-11-27): the App Group is a folder under
-  `TestIsolation.directory`, and Spotlight, widget reloads, Handoff and App Shortcuts' parameters
-  are stand-ins or skipped (`SystemSync.live`, plus a `TestIsolation.isActive` check in each type
-  that reaches the system). PlainShared depends on BrowserCore for this; both are Foundation only,
-  so the extension still links no GRDB, UIKit or WebKit. The isolation check fails on any direct
-  use elsewhere.
-- **Perf cost:** nothing new runs before the first frame except setting the inbox's handler. The
-  sync starts 5 s after the database opens, at background priority; an unchanged list costs two
-  small file reads. The extension adds about 2.5 MB (Debug) to the app bundle. Measured on the
-  Duo simulator, Release, five launches each, `dev` then this branch back to back (machine load
-  about 860, so noisy): `launch.firstFrame` median 937 → 908 ms, `launch` (main to field) 592 →
-  634 ms (fastest runs 562 and 575 ms). Within noise; confirm with the device perf gate.
-- **A widget that could not read its favorites tries again** (bug audit W13, 2026-12-20). The
-  search widget's timeline is `.never`: the app reloads it when the favorites change. A read that
-  fails (a file the lock keeps closed, a damaged one; not a missing one, which is an empty list)
-  gets `.after(15 min)` (`SearchWidgetContent.retryAfterFailedRead`), about as often as WidgetKit's
-  budget refreshes a widget all day. On the app's side a failed write is never remembered as
-  written, so the same list is written again.
-- **A link with no host is no command** (bug audit M12): `https:///x`, from another app or in a
-  `plainbrowser://open` link, opens nothing and leaves the intro to show.
-
-## UX audit fixes (2026-11-27)
-
-The UX lane's walk (docs/research/ux-audit.md) fixed the small, contained items; the rest are
-routed to the lanes that own them.
-
-- **The reader gets its own `WKWebpagePreferences`.** `WKWebViewConfiguration.copy()` shares
-  `defaultWebpagePreferences`, so the reader's `allowsContentJavaScript = false` turned JavaScript
-  off for every page loaded after the first reader visit (Google showed its no-JavaScript page).
-  Any helper that changes a copied configuration's preferences assigns a new object instead.
-- **The share sheet gets an item source with the page's title** (`PageShareItem`,
-  LinkPresentation metadata): Safari heads the sheet with the title, and a bare URL showed only
-  the host. The title also becomes a mail's subject. A failed page shares the address tried, with
-  no title.
-- **The pill's text stops at the largest non-accessibility size**
-  (`maximumContentSizeCategory = .extraExtraExtraLarge`): the capsule keeps its 48 pt height, as
-  Safari's field does, and the larger sizes overflowed it.
-- **Start screen shortcuts use the page menu's captions** ("Reopen Tab", "Archive") in equal
-  columns, full names for VoiceOver; an empty private tab's sentence says it is private ("A private
-  tab: Plain keeps no history of it."), with no badge.
-
-## Address focus and the page sheet: Arc's two intents (2026-11-27)
-
-Owner, on TestFlight: "When a user taps the URL bar it just looks empty still." On the Duo's
-outer screen, dark, on apple.com: the page vanished behind flat paper, the field rose with
-`https://www.apple.com/` selected, and nothing else showed for as long as the field was open (no
-favorites saved, so the only content, the strip, said nothing). The owner's reference is Arc
-Search, recorded on the same phone: "Arc keeps it all very intuitive." Research in
-docs/research/address-focus.md.
-
-**Two intents, two doors (Arc's model).**
-
-*Superseded in part by "The page's address in the field" (below): on a page the field now
-opens with the address selected, and the page's row is gone.*
-
-1. **Go somewhere new: tap the pill.** The field opens empty ("Search or enter address"), the
-   page stays behind a paper veil (the fresh search's `FrostView`), and what is submitted opens in
-   a new tab whose opener is the page, so Back on its first page closes it and returns there (the
-   link rule, state rules §8). Dismissing creates nothing. On the start screen (an empty tab) it
-   loads in place, as before. Arc and Chrome's "new tab" habit; the page the user was reading is
-   never replaced by a stray search.
-2. **Do something to this page: More (or a long press on the pill).** The page sheet: the
-   address row first (Back, Forward, the host, Copy Link, Reload or Stop), captioned tiles, then
-   rows. Tapping the host edits the address: the sheet goes down as the field comes up with the
-   page's address selected and a Copy button inside the field; Return loads in the same tab.
-   One field for both intents, so suggestions, keyboard and motion are one design.
-
-The focused field's first row on a page is the page itself (its title and host, Copy, Edit), so
-editing the address is also one tap from the search.
-
-**What the focused field shows (nothing empty).** The favorites strip stays directly above the
-field, where it has always been (one row of big targets in thumb reach, Safari's Favorites); the
-rows sit above it, nearest first, the way the suggestions sit (best nearest the thumb). Every item
-comes from memory, so it is on screen in the frame the keyboard starts. Rows, in order:
-
-| Item | When | Why |
-|---|---|---|
-| Copied link ("Open Copied Link") | The pasteboard holds a web address (`detectPatterns`, no paste alert) that Plain has not offered since it changed, and it is not the page on screen | The most likely next address. The address is shown only when Plain copied it itself; others are read only on the tap. |
-| This page (title, host; Copy, Edit) | A page is on screen, search intent | Edit and copy stay one tap away (Chrome's current-page row). |
-| Unread Reading List (up to 2) | Pages saved and not read yet (private tabs too, as favorites) | Saved on purpose to read next. |
-| Favorites strip (directly above the field) | At least one favorite (private tabs too) | Unchanged. |
-| Recently visited (up to 4) | Regular tab; history has pages other than this one and the favorites | Arc's "context" row; Safari's Frequently Visited. Newest first, one row per page. |
-| Recently closed (up to 2) | Regular tab; the closed stack has a batch | Reopens that batch in place (`reopenClosed`). |
-| One sentence (top) | Nothing kept yet: no recent, closed or unread pages and no favorites, and no copied link (first run; not on the start screen, which has its own) | "Pages you visit and your favorites show up here." |
-
-Private tabs show no history and no closed tabs: only this page, a copied link and favorites.
-When typing starts, the same rows machinery takes over: a recent page that is also a suggestion
-keeps its row, the rest crossfade (0.12 s), one update per frame.
-
-**Layouts.**
-
-- **iPhone 17, Duo outer:** the pill rises above the keyboard (keyboard layout guide), the page
-  sheet is a bottom sheet sized to its content with a grabber.
-- **Duo inner, landscape and portrait (top bar in the status row):** the field still rises above
-  the keyboard, as on every screen (decided with the top bar: suggestions stay nearest the
-  thumb). The page sheet is a popover under More in the top bar (Safari on wide screens), the
-  same content at 360 pt.
-- **Split panes:** both intents act on the focused pane; a new tab from search goes to it.
-- **Dynamic Type XL:** rows grow; only whole rows show above the field (the top ones drop);
-  the page sheet scrolls past its largest detent.
-- **Reduce Motion:** every move below is a 0.2 s crossfade; the rows' crossfade is unchanged.
-- **Light and dark:** Palette and Paper tokens only; the veil is paper at 70 % in both.
-
-**Transitions.** Transform and opacity only, nothing lays out mid-motion, every one can be
-interrupted from where it is on screen, and nothing animates without a reason.
-
-| Transition | Purpose | Motion | What moves | No flicker because |
-|---|---|---|---|---|
-| Pill to field | The bar becomes the field: one object, so the eye follows it | `urlFocus` (spring 0.3, bounce 0) riding the keyboard | pill frame (keyboard layout guide), veil and sheet opacity, content 16 pt rise | Rows built from the cached focus snapshot in the same run-loop turn, before Core Animation commits; no fetch on focus |
-| Focused content to suggestions | The list answers the typing | `suggestionFade` 0.12 s linear | row opacity | Rows keyed by identity; one flush per turn; shared rows untouched |
-| Edit from the page row | The field takes the page's address | none: text swaps in place, selected | rows crossfade (0.12 s) | Field and pill keep their frame |
-| Copy in the field | Confirms the copy | `quick` | the glyph swaps to a check for 1.2 s, success haptic | No layout: same-size glyph |
-| More to the page sheet | Page actions over the page | system sheet / popover | system | Content and favorite state built before presenting |
-| Host to edit field | Hand over to the one field | sheet dismisses while the keyboard rises | system + `urlFocus` | The field is focused in the dismissal's first frame |
-| Field closes | Back to the page | `urlFocus` | the reverse of focus | |
-| Card grows or shrinks with the rows | The paper follows what it holds | grows at once under rows fading in; shrinks with the leaving rows' 0.12 s fade | the card's mask frame | The mask is laid out whenever the content is (the keyboard moves the content without the sheet laying out), inside the same animation |
-
-**How it is built.**
-
-- **Content before the frame.** `AddressBarData.focusContent()` reads favorites and the newest
-  distinct pages (`AppDatabase.recentPages`, a bounded scan of the `visitedAt` index) off the main
-  thread at launch, after a sheet closes and after a favorite or the Reading List changes, first
-  writing what the history writer still buffers; each recorded visit updates the copy in memory
-  at once (`noteVisit`), and a read that started before a visit is read again, so the writer's
-  batching never shows.
-  Focusing reads none of it: `focusItems()` builds rows from memory (signpost
-  `urlBar.focusContent`).
-- **Copied link without the paste alert.** `CopiedLinkWatcher` compares `changeCount` on return to
-  the foreground and after the first frame, then asks `detectPatterns(for: .probableWebURL)`, which
-  shows no alert. Plain never reads another app's link before the tap. The row then carries the
-  system Paste button (`UIPasteControl`: a tap there pastes with no alert); a tap elsewhere on the
-  row reads the pasteboard, which the system may confirm. A link Plain copied itself is known and
-  shown. Offered once per copy, within `FixedChoices.copiedLinkFreshness` (Chrome's 10 minutes).
-- **One rows machinery.** The focused field's rows are `SheetItem`s in the suggestion rows, so the
-  crossfade, the one-update-per-frame flush and whole-rows-only all hold; the page's row has a
-  Copy button beside it, as a second accessibility element.
-- **The page sheet** is built from the same `UIAction`s the page menu had (rules, titles,
-  identifiers), so ControlRules still decides every item; the long press on the pill opens it
-  too, so there is one page menu.
-- **Not built then: inline completion in the field.** Setting the field's text while the keyboard
-  types desynchronised UIKit's input under fast typing (letters went missing in a UI test). Built
-  on 2026-12-09 without touching the text: see "Inline completion in the address field".
-- **Not built: a blocked-trackers card.** WebKit has no public count of what a content rule list
-  blocked (`_WKContentRuleListAction` is private); a page-script matcher would run on every page
-  and count loads it saw, not loads blocked (docs/research/address-focus.md). Later answered by
-  the Privacy Report (2026-12-03), which counts only loads a rule blocked for certain and seen
-  failing; it lives in Site Settings and Settings, not the address focus.
-- **Results pages show the query.** `SearchEngine.query(inResults:)` reads the query back from the
-  engine's own results URL (same host and path as its template), so the pill reads what was
-  searched; a tap brings it back selected and refines in the same tab.
-
-## Bookmarks and the reading list (2026-11-27)
-
-Research: docs/research/bookmarks.md.
-
-- **No bookmark folders.** Favorites stay the one list of kept pages (flat, ordered, above the
-  keyboard); History search and the tab archive find the rest. Bookmark use is low in every
-  published number, nothing shows folders are common, and Arc shipped without bookmarks
-  (`FixedChoices.bookmarkFolders`).
-- **Reading List, "Read Later" in the page menu.** A page saved to read once. Unread until opened
-  from the list; read pages move to a Read section under the unread ones and stay until deleted.
-- **Offline copy: the reader's article, not a web archive** (Chrome's choice). Readability is
-  already in Plain; the copy is the article's cleaned HTML as JSON, LZFSE-compressed in a table of
-  its own (`readingListCopy`, deleted with its item), so the list and the address bar never read
-  copies. A page with no article (the readerable check said no) is saved as its link, and
-  Readability is never run on it. Web archives are heavy, break on script-driven pages and don't
-  open in a reader.
-- **Offline is automatic, no switch:** a saved page opens live; when its load fails for want of
-  the network (offline, connection lost, host not found, not answering, timed out;
-  `ControlRules.opensSavedCopy`) its copy opens in the reader over the error. Back or Hide Reader
-  shows the error and its Try Again. Not on certificate errors: the warning stays in front.
-- **Address bar:** unread saved pages that match rank right after favorites, with the eyeglasses
-  symbol. Read ones match as ordinary pages. The reading list query runs in the same read as
-  history and favorites, on its own FTS5 index (title and address, prefixes 1 and 2).
-- **Clear History and Data keeps the reading list**, as it keeps favorites and open tabs.
-- **Page menu:** Read Later (Remove from Reading List once saved) follows Add to Favorites, under
-  the same rule (`ControlRules.readLater`); Reading List sits above the History, Favorites and
-  Settings row. Both are added through the existing builder only (`+ReadingList` builds them):
-  the menu's layout and its fit on the Duo's outer screen belong to the page menu redesign lane.
-  Measured for that lane on the outer screen (French article, a closed tab, 466x678): the two
-  extra lines push the History row out of the menu. A layout that fit with 63 pt to spare:
-  Add to Favorites, Read Later and Site Settings as one captioned row ("Favorite", "Read Later",
-  "Site"), and History, Reading List, Favorites and Settings as one row of four symbols (a
-  captioned `.medium` row holds three; a fourth wraps to a second row).
-- **Signposts:** `readingList.save` (interval, "copy" or "link"), `readingList.remove`,
-  `readingList.show`, `readingList.load` (interval), `readingList.open`, `readingList.edit`,
-  `readingList.offlineCopy` (interval).
-
-## Switched-off features: one quiet line at the moment of need (2026-11-27)
-
-Research and the full matrix: docs/research/permissions-states.md. Owner: "handle properly when
-users have things turned off", "don't be too annoying", following credible sources.
-
-- **When Plain speaks.** Never at launch and never before iOS's own prompt (HIG Privacy,
-  Onboarding). Nothing right after the user says no in that prompt. When a switch of Plain's in
-  Settings blocks what a site or the user wanted, one line where it happened: a toast for a
-  site's request (once per site until the switch changes) and for Save Image (every time: the
-  user's own action), the error page for cellular data. Rejected: an alert (HIG Alerts: not for
-  information; the user's own action isn't what is blocked), a banner on the page, a screen
-  before the system prompt, a row in Settings.
-- **WebKit refuses first.** For camera, microphone and location, WebKit checks the app's
-  authorization before the UI delegate and, when it is denied or restricted, refuses the page
-  without calling Plain (`UserMediaPermissionRequestManagerProxy`,
-  `CoreLocationGeolocationProvider`). So Plain can't learn of the request from its delegate.
-  Chosen: `AccessRequestWatch`, a script in the page's own world that wraps `getUserMedia`,
-  `getCurrentPosition` and `watchPosition` and posts which features the call needed, installed
-  only while one of those features is off for Plain and wrapping only those. It breaks the rule
-  that engine scripts live in Plain's own world, on purpose: a call can only be seen there. With
-  everything on (most people) pages get nothing. A page posting on its own can only make Plain
-  say once what is already true: the shell checks the feature and the site first. Rejected:
-  always wrapping (a page-world footprint for everyone), saying nothing (a silent failure).
-- **`SystemAccessMonitor` in WebEngine**, one per pool: AVFoundation, Core Location, Photos,
-  Core Telephony and Network, all Apple's, so no new dependency. Read off the main thread after
-  the first frame and on each return to the app (a switch changes only in Settings, or in a
-  system prompt, which also makes the app inactive); cellular data and the network path report
-  their own changes. Only a changed answer updates anything, so returning never flickers.
-- **Once per site, in memory** (`SystemAccessNoticeMemory`): a site that asks on every page gets
-  one line, and Plain keeps no list of which sites asked. A new launch may tell a site once more.
-- **Screen Time gets no button:** Plain's page in Settings can't lift it. "is restricted" is Screen
-  Time's own word, and names no one.
-- **Cellular data is not "offline."** `CTCellularData.restrictedState` (Plain's own switch) and
-  `NWPath.unsatisfiedReason` (`cellularDenied`, `wifiDenied`) decide "Cellular data is off for
-  Plain." with Open Settings and, under it, Try Again for joining Wi-Fi (Firefox does the same
-  check). The one place a page state has two buttons. Turning cellular data back on for Plain
-  reloads the page by itself: it is what the user went to Settings for.
-- **Site Settings lists permissions** a site asked for (read with one query when a page commits,
-  so the menu builds at once): Allowed, Not Allowed, Off in Settings, Restricted. Before
-  this a Don't Allow could never be changed.
-- **Apple Intelligence** can't be turned off on iOS 27 (Apple's Foundation Models docs), so
-  Plain never asks anyone to turn it on. While the model downloads (`modelNotReady`) Plain looks
-  again every 30 s on screen (`FixedChoices.aiNotReadyRecheck`) besides each return. A summary
-  on its way when the model goes away ends with one line; a rate-limited model ("busy") offers
-  Try Again instead of "isn't available".
-- **Captures and UI tests:** Debug's `-PlainSystemAccess feature=state,…` stands in for what a
-  simulator can't reach (no camera, no cellular), `-PlainSeedSitePermissions` seeds remembered
-  answers (local pages can't reach WebKit's prompts), and `-PlainAIGoesAwayInBackground` makes
-  the scripted model unavailable while the app is away: a transition at a moment the shared
-  `-PlainAIAvailability` script (one state per check) can't aim at, so it stays a separate test
-  hook beside it. Location also uses the simulator's own
-  switch (`simctl privacy`, which has no camera service).
-- **`decide` refuses a switched-off feature too.** On a simulator WebKit's stand-in cameras skip
-  its authorization check and reach Plain's delegate; should WebKit ever ask first on a device,
-  the same holds: no question of Plain's for a feature that is off, nothing remembered, one line.
-
-## Launch splash: through the P (2026-11-27)
-
-Owner: "Look at the intro animation Pteron has. I want something unique for our app that's
-similar, for the startup. Keep it fast of course. Maybe we go into the hole of the P of our logo.
-The splash screen is our logo in the middle, on a background with the user's chosen app icon's
-background gradient, and the logo's theme matches the chosen icon. Then going into the app,
-follow the same performant Looney-Tunes-like animation (iris-out), and follow patterns like the
-GPU mesh used for the sticker peel. We don't need a sticker peel." Rules in docs/state-rules.md,
-"Launch splash"; code in `FeatureUI/Splash`; numbers in `FixedChoices` ("Launch splash").
-
-- **The splash is the icon the user tapped.** The icon's field (its two-color fill from (0.2, 0)
-  to (0.8, 1) and its two blooms, stretched over the screen as the icon's square is), with the
-  Stem mark centred on it at 152 pt, in that icon's colors: cream paper, the coral fold and the
-  dawn for Dawn (light and dark alike since 2026-11-28, "App icons: the Home Screen shows the
-  picker's art"); the night sky and moon for Night; the
-  Lagoon fold on coral for Coral; the ink ring on cream for Paper. `SplashTheme` holds the
-  generator's values (Brand/tools/gen_icon.py) and a test reads the generator's file to hold
-  them to it; the shapes are `StemGeometry`, the generator's port the intro already used. It
-  follows `AppIcons.current`, not the app's Appearance setting.
-- **No flash from the launch screen: it stays plain paper, and iOS's own fade carries the
-  splash in.** iOS cannot vary the launch screen by alternate icon: `UILaunchScreen` and launch
-  storyboards are static (colors and images may follow light and dark, nothing the app chose);
-  `UILaunchScreens` picks a screen by the URL scheme that launched the app, not by icon; and
-  writing into the system's launch-snapshot cache is undocumented and breaks. So one launch
-  screen has to serve four worlds. Showing the default icon's world there would be right for
-  Dawn and a flash of the wrong world for Night, Coral and Paper. A neutral base is right for
-  all four: the launch screen stays `LaunchBackground` (paper; Deep Lagoon when iOS is dark,
-  which is Dawn's dark field's own first color), and the app's first frame is the whole splash.
-  iOS does not cut from the launch screen to that frame, it crossfades. Measured on the
-  iPhone 17 simulator (iOS 27.2) frame by frame at 60 fps: 14 to 15 frames, about 0.24 s, from
-  paper to the full splash, with no frame of anything else (the strip is in the lane's
-  captures, `dawn-light-handoff.png`). The splash reads as developing on the paper. The dive
-  never starts inside that fade (`splashHandoff`, 0.3 s after the first frame).
-  Rejected: our own reveal animation on top (a second fade after the system's, more time for
-  nothing), and a per-icon launch screen (not possible).
-- **The dive (0.66 s): into the P's counter.** The counter is the ring's window less the part
-  the icon's coral fold lies over, a circle with a bite out of its top right. Three things
-  happen, each with a reason:
-  1. *The dawn clears* (0–0.12 s): the dawn in the window comes a little nearer and fades. The
-     mark's window is "a window onto the web"; now it is one, and the app is behind it.
-  2. (Replaced 2026-12-26: nothing rolls; "Launch splash: one sheet of paper".) *The window's cut
-     edge turns back* (0.02–0.26 s), underside up: the icon's fold, all the
-     way round. The fold line moves 8 pt out from the edge and the paper inside it wraps round
-     a small roll (1.8 pt, flattening as the camera closes in) and lies back over the ring,
-     showing the paper's underside in the fold's own color (coral; Lagoon blue for Coral). It
-     is kept narrow, a third of the ring's band, so the icon's own fold stays the one strong
-     accent (design review: a thicker roll read as an inflated tube). The roll is the same all
-     along the edge that shows, so the counter keeps its shape as the dawn clears: a circle with
-     the fold's bite (owner, 2026-12-08: a roll that tapered over thirty-four degrees on either
-     side of the fold turned the counter lopsided, a flat shelf at the top and a point at the
-     right). Under the fold that is already there the edge stays down; beside it the fold line
-     stops short of the fold's edge, a transition of about seven degrees (three mesh cells) at each
-     end. Each angle's share of the roll is worked out once, into the mesh
-     (`SplashMesh.shares`), the least of its own and its neighbours', so no cell bends the
-     fold's paper. This is Plain's
-     own touch: the brand's one gesture (Brand/identity.md: "its edge folds once as the first
-     page loads"), it says the sheet is paper with a back, and the rolled rim is a real lit edge
-     that marks the opening against any page, a cream page under the Paper icon included.
-  3. *The camera goes through* (0.10–0.66 s): everything scales about the centre of the largest
-     circle in the opening until the opening has cleared the screen in every direction
-     (`SplashGeometry.clearingScale`, from the opening's reach in 180 directions; about 9x on a
-     phone, 11x on the Duo's inner screen), evenly in log scale with an eased exponent, so it
-     opens gently, rushes through the edges and lands. The rim, nearer the eye, grows a little
-     faster (perspective, eye at 500 pt). The app settles from 1.08x to its size as it is
-     uncovered. The sheet's shadow lies in the opening, under its top-left edge only, until
-     the hole is half open (no dimming over the whole opening: it read as dirty glass).
-  Total from first movement to the app filling the screen: 0.66 s. It starts 0.55 s after the
-  process started (`splashMinimumTime`), or 0.3 s after the first frame if that is later.
-- **Pteron's techniques, not its effect.** From Pteron's sticker peel
-  (`StickerPeelRenderer`): the kit (device, shaders compiled from source, pipelines, textures,
-  index buffer) is built once off the main thread from the moment the scene connects; the
-  renderer draws its still first frame off the main thread and the main thread presents it in
-  the same transaction that hides the Core Animation layers, so the swap is atomic and the
-  first GPU frame is the same pixels; a render thread clocked by a `CAMetalDisplayLink`
-  (80–120 Hz) draws the rest, so main-thread work while the browser starts cannot stall it;
-  4x MSAA and depth in memoryless targets; the mesh is bent in the vertex shader from one
-  `vertex_id`-indexed buffer; every frame's target time, lead, CPU encode and GPU time are
-  kept and logged at the end (`launch.splashFrames`). From `LaunchHoleDepth`: the hole reads as
-  a hole (a shadow inside, lit from the top left). From `LaunchClearing`: the hole's last scale
-  comes from its reach in each direction. What is Plain's own: the whole sheet is one mesh (a
-  ring of 52 x 161 vertices around the counter, dense where the rim rolls), not a sticker on a
-  background; the opening's edge is worked out per pixel from the shapes themselves (the
-  window's circle and the fold's two edges), so it is sharp at 11x where a scaled bitmap is
-  soft; and the rim is real geometry with a lit front and a colored back.
-- **One-time pictures.** The field (256 x 256, stretched; it has no detail), the mark (its box
-  and 32 pt of shadow room, at the screen's scale) and the dawn are drawn once with Core
-  Graphics off the main thread (`SplashArt`). They depend only on the icon and the screen's
-  scale, so they are drawn before any window has a size. The same bitmaps are the layers'
-  contents and the GPU's textures. No image file is decoded at launch.
-- **The fallback is Core Animation.** If the renderer is not ready 80 ms before the dive
-  (`splashRendererLead`), or Metal fails, the dive is a plain iris scheduled whole on the
-  render server: the dawn fades, the three layers scale about the pivot with the same zoom
-  curve, and a depth bitmap in the opening (shadow; its lit rim went on 2026-12-26, `SplashIrisArt`) stands in
-  for the rolled rim. No roll, same timing. The dive never waits for a shader. (Should even the
-  iris's own pictures be missing, the splash fades.)
-- **The app never waits for the splash.** The browser is built exactly as before, in the same
-  turn, and is in the same first frame under the splash; the search field takes focus before
-  that frame as it always did. The splash is a second window above it. The first touch ends the splash
-  (a 0.12 s fade) and does nothing else: a tap on something that cannot be seen must not act
-  on it (it closed the search when it fell on the search sheet's empty space). Later touches
-  go through to the app while the splash fades.
-  Typing, a link from another app, a rotation or a fold end it too; leaving the foreground
-  removes it at once with nothing drawn in the background.
-- **No Core Animation commit off the main thread (2026-12-23).** A commit goes over every window of
-  the app on the thread it runs on, not only the layer it was made for, and lays out what an earlier
-  commit, on any thread, left marked for layout. The app's views may only be laid out on the main
-  thread. Setting a layer's own properties opens a transaction, which commits by itself as the
-  thread ends or its run loop turns, and freeing a layer may; reading a property opens none. So
-  `SplashLayer` makes, sets up and lets go of the layer on the main thread (0.2 ms); off it the
-  renderer only uses `device`, `nextDrawable()` and the display link, which open none
-  (`SplashOffMainTests`). The same holds for any other thread that draws.
-- **The keyboard waits for the dive.** On a search-first launch the field is first responder
-  under the splash, but iOS draws the keyboard above every window an app has (checked on the
-  simulator: a window at alert level sits under it), so it would lie over the icon's world.
-  The field gets an empty input view until 0.6 s into the dive (`splashKeyboardAt`), then the
-  keyboard rises as the dive lands; a touch brings it at once
-  (`holdLaunchKeyboard`, `releaseLaunchKeyboard`). Focus itself, and so the `launch`
-  interval, is unchanged.
-- **What the launch numbers mean with a splash.** `launch.firstFrame` is still `main` to the
-  first display-link callback after the first window showed, and that frame now has the browser
-  and the splash in it: the splash's main-thread work (its window, five layers, the icon read:
-  `launch.splashBuild`) is inside the interval and inside the 150/300 ms budget. The first frame
-  never waits for the splash's pictures: if they are not drawn when the window is made, that
-  launch has no splash (`launch.splash` event "missed"). `launch` still
-  ends when the field is first responder. The perf launch tests pass `-PlainSplash`, so the gate
-  measures the launch people get. Not in either: the splash's time on screen, which is by
-  design and has its own intervals (`launch.splash`, `launch.splashDive`).
-- **When it plays:** cold launches from the Home Screen or the switcher, the first run
-  included (the dive opens onto the intro). Not on a return from the background, not for a
-  second window, and not when a link, a widget, a shortcut, Spotlight or Handoff started the
-  app: the page comes first. Reduce Motion: the splash, then a 0.2 s crossfade.
-- **No haptic, no sound:** it plays on every cold launch; a tick each time would wear. (The
-  first-run launch alone has taps with its fold and dive: "Launch splash: the fold first".)
-  **Reversed 2026-12-07:** every splash has the fold and its taps ("Launch splash: the fold on
-  every splash"). Still no sound.
-- **Not done:** the icon's Liquid Glass lighting (the system adds it to the Home Screen icon;
-  the splash is the flat art with its own soft shadows) and the tinted and clear icon
-  appearances (the app cannot read which one the Home Screen uses; the splash shows the
-  colorway's own art).
-
-## Launch splash: the fold first (2026-12-05)
-
-Owner: "In the intro animation or splash thing, we should have the logo animate the fold before
-the zoom in. Do this with no performance cost. I know the intro may take a bit longer, but that's
-fine; just keep it minimal while still being able to see the new animation. Also add haptics to
-that if you can: the fold being felt, and the zoom in being some sort of build-up of the haptics.
-Leave the start-up animation playing as it does now; don't force it anywhere." Numbers in
-`FixedChoices` ("Launch splash: the fold first"); code in `FeatureUI/Splash` (`SplashFold`,
-`SplashFoldArt`, `SplashHaptics`) and `Soundtrack/HapticCue.swift`.
-
-- **Only the first-run launch.** (Reversed 2026-12-07: every splash folds; "Launch splash: the
-  fold on every splash".) The intro is under the splash only on the first run, so that is
-  where it folds (`LaunchSplash(firstRun:)`, from the same `IntroGate` read the scene already
-  made, now read before the splash). Update intros never play a splash of their own (they come in
-  as an ordinary launch's splash ends), so they have no fold. Every other launch is the same code
-  path as before: no fold pictures drawn, no layers, no delay, no haptic engine.
-- **The motion.** The first frame shows the mark with its corner flat (the ring whole, the cut
-  corner cream paper past the crease). Where the dive would have started, the corner turns half
-  over about the crease, coral underside up, and lands as the icon's fold: 0.36 s on an even
-  ease in and out (0.33, 0, 0.67, 1), the roll round (5 pt) for three quarters of its travel and
-  then tightening to the crease, with the intro mark's perspective (eye 1500 canvas units). The
-  design review found the intro mark's own curve (0.5, 0, 0.2, 1) put the shape change in a few
-  frames, so the roll read as a flap appearing. The fold's contact shadow comes in over the
-  turn's last part. 0.1 s later the dive starts exactly as before. Added: 0.46 s.
-- (The drawing below is replaced since 2026-12-26: "Launch splash: one sheet of paper".)
-- **Drawn with Pteron's sticker peel, in the splash's own renderer** (owner, 2026-12-05: "for the
-  logo fold, use the same method Pteron uses; it's light, smooth and performant"). Pteron is the
-  owner's app (~/pteron, AGPL-3.0, compatible with Plain's AGPL-3.0-only); its
-  `StickerPeelShader.swift` is adapted, not linked: the corner is a 48 x 48 vertex mesh over its
-  picture; a cylinder rolls from the corner's tip toward the crease; points behind the fold line
-  wrap around it and past a half turn lie back over the ring as a straight tail, underside up;
-  two passes, the two-sided lit corner (paper in front, coral behind, darker deep in the roll)
-  and its shadow on the ring (none in the window, where the dawn is far behind). The roll's
-  radius tightens from 5 pt to nothing as the fold line reaches the crease, so the landed tail is
-  the icon's fold mirrored over the crease. Plain's renderer draws it (`splashFoldShaderSource`,
-  `SplashFoldKit`, `SplashRenderer.encodeFold`) on its own render thread, clocked by its
-  `CAMetalDisplayLink`: the main thread does nothing per frame and nothing is allocated per
-  frame. The fold's shaders and pictures are compiled and uploaded only on the first-run launch
-  (`SplashKit(fold:)`), so the dive's library, pipelines and the normal launch are untouched.
-  Under the corner, the splash's own still sheet draws the mark without its fold; the fold's
-  baked contact shadow comes in over the turn's last part. Once landed, the renderer draws the
-  mark's still frame (the same picture: `SplashFoldTests.theLandedFoldIsTheMark`), and the dive
-  follows 0.1 s later as before. To draw the fold, the renderer must be ready
-  `splashRendererLead` before the fold starts; it then draws the dive too.
-- **Fallback, as Pteron keeps one:** when the renderer is not ready in time or Metal fails, Core
-  Animation turns the corner as flat layers on a `CATransformLayer` (pre-drawn pictures, one
-  keyframed 3D turn scheduled whole on the render server); the renderer can still take the dive
-  once the corner has landed (by `splashRendererLead` before the dive, as on every other launch),
-  else Core Animation plays the iris. On a simulator's cold first launch the shaders took 1.4 s to
-  compile, so the fold often falls back there; the dive keeps its own later chance. The first frame
-  is the Core Animation splash in both cases, and never waits for the fold's pictures (drawn off
-  the main thread beside the splash's own): if they are not drawn in time, that launch has no
-  fold (`launch.splashFold` event "missed").
-- **Haptics.** One crisp tap as the corner lands (0.8 intensity, 0.7 sharpness); through the dive,
-  seven taps from its first movement to the opening clearing the screen, closer together (gaps
-  0.15 s down to 0.07 s) and rising in strength (0.3 to 1.0) and sharpness (0.3 to 0.9), the last
-  and strongest as the zoom completes; then nothing until the intro's mark lands with its own
-  tap. Transients only: never a buzz. Both cues keep the haptic music's spacing (60 ms) and duty
-  (20 % of 20 s) limits. They are scheduled on the animations' own clock: the fold's start and
-  the dive's actual start (`CACurrentMediaTime`, the host clock), mapped to the haptic engine's
-  clock as the companion maps it, and a tap whose moment has passed is dropped, never played late.
-- **Core Haptics here, against "No Core Haptics" for the UI.** That rule is about UI feedback on
-  every launch and every gesture. This is the intro's haptic music's territory: once per install,
-  on a figure no generator can play. It follows the music's rules exactly: the intro's one
-  glyph (its remembered choice; off means none), a Taptic Engine, not Low Power Mode, not a hot
-  phone, not while another app's audio plays (until 2026-12-24: "The opening is felt whatever is
-  heard"), and none in isolated test runs. Its engine is set
-  up as the companion's (haptics only, no audio session), started off the main thread as the
-  fold is scheduled (0.3 s or more before the first tap), and released 0.3 s after the last tap,
-  or at once when a touch, a link or the app leaving ends the splash.
-- **Reduce Motion:** no fold, no taps; the folded mark and the crossfade, as before.
-- **Measured (simulator, 2026-12-05).** Normal launch, A/B against the branch point on test Mac 2
-  (5 rounds): first frame 730.5 vs 737.3 ms median (+0.4 ms mean, same), field focused 317.5 vs
-  317.5 ms (same). The fold on the GPU: CPU encode p50 0.07 ms (max 0.8), GPU p50 0.12 ms, no
-  frame late. Time Profiler over the 0.36 s fold: 0 and 6 main-thread samples in two traces
-  (1 kHz), none in the splash's code; the fold runs on the renderer's own thread.
-
-## Launch splash: the fold on every splash (2026-12-07)
-
-Owner: "the splash screen for the onboarding does the mesh fold and haptic but the regular one
-doesn't. All should do this." Then: "cold launched only like it is now, but when it does show,
-the fold and haptic should be added." This reverses "the fold first"'s "only the first-run
-launch" and "through the P"'s "no haptic". Code: `SplashPlan` in `FeatureUI/Splash/LaunchSplash.swift`;
-`FixedChoices.splashFolds` and `splashHaptics`.
-
-- **When a splash shows is unchanged** (`SplashGate`): cold launches from the Home Screen or the
-  switcher only; none on a return from the background, a second window, or a launch by a link,
-  a widget, a shortcut, Spotlight or Handoff.
-- **What it plays, every time:** the corner turns over (0.36 s, a tap as it lands), a 0.1 s
-  beat, then the dive with its build-up of taps, as on the first run. The corner starts turning
-  0.2 s after the first frame (`splashFoldHandoff`: iOS's fade from the launch screen is over by
-  then), not at the dive's 0.3 s, and `splashMinimumTime` counts the turn, since the mark is on
-  screen through it (`SplashPlan.stillHold`; the design review found 0.3 s of still mark before
-  the turn read as waiting). So the dive, and a search-first launch's keyboard with it (it rises
-  as the dive lands: iOS draws the keyboard above the splash's window), come about 0.3 s later
-  than without the fold, not 0.46 s. The first run gets the same, shorter hold.
-  Nothing waits for that: the app is whole and interactive underneath from its first frame,
-  and a touch or typing ends the splash, fold included, at once (a 0.12 s fade), the keyboard
-  rising with it.
-- **The first frame never waits on a normal launch.** The fold's pictures are drawn off the
-  main thread beside the splash's own as the scene connects; the browser's build takes longer.
-  If they are not drawn by the first frame, that launch dives without the fold (event
-  `launch.splashFold` "missed"; the dive's taps still play). The 0.35 s wait
-  (`splashFirstRunWait`) stays on the first run only, where the intro is up too soon for them.
-- **Haptics follow the existing rules** (`HapticCuePlayer`): the music glyph (on at every launch;
-  off in a run means none), a Taptic Engine, not Low Power Mode, not a hot phone, not while
-  another app's audio plays (until 2026-12-24: "The opening is felt whatever is
-  heard"), none in isolated test runs; iOS's own System Haptics setting does
-  what it does to Core Haptics. The engine starts off the main thread when the fold is scheduled
-  (0.3 s or more before the first tap) and is released 0.3 s after the last tap or at once when
-  the splash is cut short. Making the player reads `Soundtrack.shared.music` on the main thread
-  after the first frame (`launch.splashBuild` "haptics").
-- **Reduce Motion:** no fold, no taps, nothing waits: the folded mark and the 0.2 s crossfade.
-- **The update intro** still comes in as the splash ends (update-intro §3.4); a touch during the
-  fold is a touch during the splash.
-- **Report:** in an isolated run the `plainLaunchSplash` value now says who drew the fold
-  ("fold gpu", "fold ca") or "fold missed", "cut short" when a touch ended it before the dive,
-  and the main thread's time in the splash's own steps.
-- **docs/ui-motion.md.** The fold's tap plays once, on the frame the corner lands (§4.5, "on the
-  frame it lands"); the splash keeps its own choreography, as the intro's does (§3), and its
-  Reduce Motion fade is `Motion.crossfadeDuration`. One difference, kept on purpose: §1.5 says
-  haptics stay under Reduce Motion, but these taps are the motion's own felt figure (the haptic
-  music's territory, not UI feedback), so with no fold and no dive there are none (lead's brief,
-  2026-12-07, and the first run's rule since 2026-12-05).
-- **The dive never waits for the fold's shaders.** The kit builds the dive's part first; when the
-  fold's pictures missed the first frame it skips the fold's part (`SplashKit(wantsFold:)`), so a
-  launch without the fold has the dive's renderer as soon as before (Codex review).
-- **Measured (simulator, 2026-12-07).** Launch signposts, this branch against `messages`
-  855ef85d (Release, iPhone Duo closed, two interleaved rounds of five): first frame 677 vs 713
-  ms median, search field focused 307.5 vs 314.5 ms, first frame with the last tab 453.5 vs 458
-  ms: the same within noise. The splash's own main-thread time (iPhone 17, from the report):
-  its first frame 1.7 to 4.0 ms with the fold's layers, the haptic player 0.1 to 1.6 ms after
-  the first frame, choosing the GPU fold (with the swap) 1.2 ms, Core Animation's fold set up
-  once in 5 to 8 ms while the mark is still, 80 ms before it turns. On the GPU the fold and dive
-  encode in 0.07 ms (p50) and draw in 0.13 ms, no frame done after its due time; every normal
-  launch in the UI tests folded on the GPU. Frame strips: iPhone 17 and the Duo's inner screen,
-  light and dark.
-
-## Haptics: abundant yet purposeful (2026-11-27)
-
-The owner asked for haptics "everywhere it makes sense to show the user a confirmation or a
-denial", at the app's level of feel. The research, the language and the inventory of 207
-interactions are in docs/research/haptics.md; the rules are in docs/ui-reference.md, "Haptics".
-
-- **One enum, eight kinds, view-attached generators.** `Haptic` (DesignSystem) keeps its names
-  and adds `drop` (rigid 0.6, a dragged item landing) and `failed`. Generators are made with
-  `init(view:)` / `init(style:view:)` on the window that plays them (the view-less initializers
-  are deprecated), one set per window, made on first use and let go with the window. A point can
-  be passed for Apple Pencil Pro and haptic trackpads. `Haptic.x.play()` with no arguments still
-  works.
-- **`threshold` is a medium impact at 0.7, not rigid.** Rigid read as a click; a gesture crossing
-  into a new outcome is a firmer, rounder moment, and rigid now means a drop.
-- **`failed` is the notification warning, never error.** Error's three hits read as an alarm;
-  Plain's failures are recoverable and always say why with Try Again.
-- **A 60 ms throttle, first wins** (`FixedChoices.hapticMinimumGap`). Two calls that close are one
-  event, and the first is the one in sync with the picture. `nothingThere` keeps its own 1 s gap.
-- **Gates:** nothing plays inside `Haptic.withoutFeedback` (key commands) or while the app is not
-  active (an outcome plays with its toast). Each play emits the `haptic` signpost, so Instruments
-  shows it on the motion's timeline. `prepare()` goes through once until the next fire.
-- **`ThresholdLatch`** writes the both-ways rule once: `threshold` crossing in, `selection` back
-  out past 10 pt of hysteresis, fed with what is on screen after the transform. The bar swipe,
-  the New Tab card, the swipe up into the gallery and a card's close line use it. A release
-  plays at the spring's start, never at its completion.
-- **A download's start tap waits 150 ms** (`FixedChoices.hapticDownloadStartDelay`) and plays only
-  while the download still runs. On the simulator a small file finished 5 ms after it started, so
-  the 60 ms throttle kept the tap and dropped the success the user was waiting for. The start has
-  nothing on screen to sync with; the success plays with its toast.
-- **No `.sensoryFeedback` in SwiftUI.** It can't be throttled, recorded or tied to a window, and it
-  would split the vocabulary; FeatureUI calls `Haptic` from its actions.
-- **No Core Haptics** (superseded 2026-12-04 by "Intro haptics: the music, felt": the intro's
-  haptic music plays through Core Haptics in Soundtrack). No surface is better with a custom pattern: a continuous charge-up on a
-  pull would be a haptic during a scroll, and the launch splash plays every cold launch. It
-  would cost engine start latency, audio-session interplay with page media and reset handling.
-- **No capability gate.** Generators are silent without a Taptic Engine and cost nothing; gating
-  on `CHHapticEngine` would also silence Apple Pencil Pro and haptic trackpads on iPad.
-- **Tests:** `-PlainHapticLog` (isolated runs only) records every play on a hidden element the UI
-  tests read (HapticsTests), and unit tests use `Haptic.recorder`. The perf gate never passes it,
-  so the recorder stays nil there.
-
-## Haptics, phases 3 to 5 (2026-11-28)
-
-The rest of the haptics plan (docs/research/haptics.md §7, "Phases 3–5 as landed"), after the
-gallery, shell, strip and sidebar lanes merged. The rules in docs/ui-reference.md, "Haptics", are
-unchanged.
-
-- **A toast carries its cause's haptic** (`ShellToast.show(…haptic:)`), played on the toast's
-  window as it comes on screen. An outcome that waits behind a sheet or the gallery now plays when
-  it is seen, not when it happened (rule 10), and the call sites can no longer play one without
-  the other. Translation failed changes from the bump to the warning: the user waited for it.
-- **Try Again that fails again warns, through a count, not a flag.** `Tab.loadFailures` counts
-  failed main-frame loads; `RetryWatch` compares it with the count at the tap and the failing
-  address with the retried one. Tab observation folds the changes of one run loop turn, so an
-  instant refusal can reach the shell with its start and end in one snapshot; a loading flag
-  would miss it, the count does not. Another address typed meanwhile, a load that ends without
-  failing or another tab on screen ends the watch silently; the gallery or a sheet over the page
-  silences it.
-- **Reopen is a light tap everywhere a tab comes back** (the gallery's menu and toast, the bar's
-  toast, the menus, the start screen): the page appears, but often as a card to one side or
-  behind a toast button that has no other answer. ⌘⇧T stays silent (rule 8).
-- **The sidebar's resize arms like every other threshold:** `threshold` as the titles come in,
-  `selection` as they go, and a flick that carries them in without arming plays `tap` as the
-  spring starts (rule 3). The strip and the sidebar play one `drop` per reorder, not one per move.
-- **Summaries end with `success` or `failed`** the first time a run is done or fails, and only
-  while the summary sheet is up: a run kept behind a source says so when the sheet comes back.
-- **Not done:** the drop of a link or tab from outside onto the strip or sidebar (no such drop
-  exists yet) and a `BrowserCommands` file (none; key commands are already silent). Private-mode
-  entry and exit keep their haptics for the private-mode lane.
-
-## The default-browser card on the start screen (2026-11-30)
-
-- **The start screen draws the card itself, in UIKit** (`EmptyTabView.Offer`): the card's
-  sentence and button take the place of the start screen's sentence and Search button, beside the
-  start screen's own mark, with a close button at the column's top trailing corner, level with the
-  mark. It replaces FeatureUI's SwiftUI `DefaultBrowserCard` and its Debug preview window
-  (`-PlainPreviewEmptyTabCard`, gone). Why UIKit: the start screen is a hot path (AGENTS.md), and an
-  empty tab's card is a picture of the start screen drawn off screen with Core Animation's
-  renderer (`layer.render(in:)`), which leaves out SwiftUI's drawing and a hosting view outside a
-  window does not lay out. Drawn by the same view, the resting copy shows the card exactly as the
-  live screen does (`EmptyTabCardTests.testDefaultBrowserCardIsInTheNewTabCard`). The start
-  screen's spinnable mark stays: it is the same Stem mark the card showed, and one mark per screen.
-- **The card's button is the one main button.** Search would have been a second filled capsule
-  under it (ui-reference: one sentence, one main button); the field below is the search.
-- **When it shows does not change**: `DefaultBrowserPrompts.showsEmptyTabCard()`, off until the
-  owner decides on the default-browser entitlement. The shell reads it once per window and adds
-  two conditions of its own: a regular start screen (private keeps its own title and sentence),
-  and one whose sentence names no profile (that sentence keeps a search out of the wrong profile).
-  Closing it posts `DefaultBrowserPrompts.cardDismissed`, so every window drops it and the empty
-  tabs' pictures are drawn again without it (the card is part of `startPictureKey`).
-- **Not in the launch that showed the intro.** The intro's last step is the same offer, so the
-  card right after it was two prompts back to back. `IntroGate.markSeen` notes it for the process
-  (`IntroGate.wasSeenThisLaunch`), and `showsEmptyTabCard` says no for the rest of that launch;
-  the next launch shows it.
-- **Captured by forcing it**: `-PlainForceDefaultBrowserPrompts` (Debug) on the real start screen,
-  in `IntroCaptureTests.testCaptureEmptyTabCard` and `ClarityCaptureTests`.
-- **Start screen polish.** The recede values are `Motion.startRecedeScale` (0.94) and
-  `Motion.startRecedeDrift` (16 pt). The shortcuts' captions use the ink's secondary
-  (`Palette.inkSecondary`), as the sentence does: the system's secondary label read lighter than
-  the accent symbols over them. On the Duo the start screen's wash (its glow toward the bottom)
-  continues under the system's vertical bar (`VerticalBarGround.setStartWash`, the same
-  colors and stops from `EmptyTabView.glowColors`), over the start screen's height, instead of
-  ending in a hard line at the page's edge; it goes with the start screen (a page, the switcher).
-
-## Downloads list: kept, findable, files only when finished (2026-12-01, downloads lane)
-
-Owner (2026-12-01): "do we have a place where users can see downloads? can we handle them
-properly?" Audited end to end in the simulator (`DownloadsTests`, the test server's `/downloads`
-page) and fixed at the root.
-
-- **One coordinator for the app.** `DownloadCoordinator` was per window (one per `WebViewPool`),
-  so each window listed only its own downloads and a second window showed none. `AppStores` now
-  owns one and hands it to every pool; each `Download` keeps the pool that started it, so the
-  toast still shows in that window.
-- **Files only once finished.** WebKit wrote straight into Documents/Downloads, so a running,
-  failed or cancelled download showed in Files as a partial file. WebKit now writes into
-  Caches/PartialDownloads/<id>/ and a finished file moves into the folder under a free name
-  (`name 2.ext`, picked at the move, so two finishing together never collide). A failure or
-  cancel deletes its partial file; launch empties what a killed app left. The row and the toast
-  name the file as saved ("notes 2.txt"), not as suggested.
-- **The list survives a relaunch** (`v14.downloads`, `DownloadEntry`): finished downloads from
-  regular tabs only (file name, source address, size, finish time), read once after the first
-  frame beside the session restore, off the main thread. A row whose file is gone (deleted in
-  Files) is dropped at launch and when the sheet opens. Running, failed and cancelled rows are
-  this launch's only.
-- **Private downloads:** the file goes to the same Downloads folder (the user asked for the file;
-  Safari does the same). The row is listed until the app's last private tab closes, never
-  written to the database. A private download still running then leaves the list as it ends.
-- **Clear History and Data empties the Downloads list** (it is history: names and addresses) and
-  leaves the files, which are the user's documents in Files. The confirmation says so.
-- **Clear List and Delete File.** Clear (the header's leading slot, as History's Clear) removes
-  the rows that ended; running ones stay; files stay. Delete File (a finished row's menu and swipe
-  left) deletes the file and its row after a confirmation naming the file: it is permanent, not
-  the Files app's Recently Deleted.
-- **Retry restarts, it does not resume.** A failed or cancelled row whose tab is still open has
-  Retry (trailing button and menu item): the same address downloads again through that tab (its
-  cookies and profile) and takes the row's place. WebKit's resume data needs the server's range
-  support and the partial file kept; restarting is right for every server, and the partial file
-  never lingers. Blob addresses can't retry (the page that made them may be gone). A closed tab's
-  failed row has no Retry: no tab, no cookies to download with.
-- **Where Downloads is reachable:** the page sheet's Downloads row while the list has a row (kept
-  ones included, not just this launch), the toast's Show, and `showDownloads()`, the single entry
-  point any later place calls (the sidebar lane's footer may; it is not added here). Not on the
-  start screen or the tabs menu: those are about tabs, and an always-there row with nothing in it
-  would not earn its place.
-- **Unchanged after the audit:** attachments and types WebKit can't show (zip, dmg, pkg) download;
-  a PDF shows as a page and Save PDF to Files saves it; `<a download>`, `blob:` and `data:` links
-  save under their own names; Download File in the link menu; downloads from a split pane; a
-  download goes on while the app is away (`beginBackgroundTask`).
-
-## Summaries: every failure in Plain's words, pinch to summarize, tips for updaters (2026-12-02)
-
-Owner: a summary failed with "Apple Intelligence can't summarize this"; "we shouldn't expose the
-Apple intelligence part", each error explained concisely, and Arc Search's pinch to summarize.
-
-- **Every failure path mapped** (iOS 27.2 SDK): `LanguageModelError` (guardrail, refusal,
-  unsupported language, context size, rate limited, timeout; capability, transcript and guide
-  errors are Plain's own mistakes), `LanguageModelSession.Error.concurrentRequests`,
-  `SystemLanguageModel.Error.assetsUnavailable`, and Plain's own steps (results page blocked or
-  slow, sources lost to the connection, the page read timing out, failing or finding no text).
-  Each has one line (`SummaryFailure.message(for:)`, per page or search where it reads
-  differently), none names Apple Intelligence, and Try Again shows only where a second try can
-  help. `GenerationError`, deprecated in 27, is not mapped: Plain runs on 27.2 and anything
-  unknown gets the generic line.
-- **Too long is retried, then said:** the fit's half-size retry became half, then a quarter
-  (`summaryContextRetryScales`); a page over that is "This page is too long to summarize." A
-  summary cut short by the model's time or a busy model keeps its written points, as one cut by the answer's
-  room did; a heading alone is not kept.
-- **No dead entry:** Summarize Page leaves the menu on a page whose language the model doesn't
-  write in (`SummaryModel.supports(language:)`, asked once per language off the main thread),
-  and the model saying "unavailable" mid-run reads availability again at once, so the entries
-  leave without a trip out of the app.
-- **Pinch to summarize, every screen** (owner: option B). A pinch in on a page at its smallest
-  zoom, wherever Summarize Page shows, closed past 70 % and lifted, summarizes it. It replaces
-  the inner screen's pinch to the tab overview (Safari on iPad); the tabs button, its long press
-  and the keyboard still open the overview. The recognizer is the old watcher, renamed: it
-  cancels no touches, begins only at the smallest zoom (so a pinch that starts zoomed in stays
-  WebKit's zoom) and only with every finger on the focused pane's page, keeps the tab it began
-  on, and compares one number per frame. WebKit's bounce is the page shrinking under the
-  fingers; a firm tap marks armed, a tick disarmed, with a gap (70 % / 78 %) so resting fingers
-  don't buzz. Rejected: a three-finger pinch (unreliable next to WebKit's zoom), a fold
-  animation like Arc's (a snapshot view in the hot path for no new information).
-- **Taught once:** the intro's summaries step says "Pinch in on a page to summarize it." where
-  summaries are ready, in the status line's type and ink, one entrance step after it. Updaters
-  get one-time TipKit tips at the moment they help (docs/state-rules.md, "Teaching gestures"):
-  the pinch tip in the summary sheet after two earlier menu summaries
-  (`pinchTipMenuSummaries`), the split tip over the strip or sidebar after three earlier tab
-  drags where a split can show (`splitTipDrags`). At most one tip per launch, the tabs tip
-  included (`FeatureTips.claimLaunchSlot`). Rejected: a what's-new sheet (an interruption the
-  user didn't ask for, and most of what it would say is already visible). Default browser,
-  passkeys and AutoFill need no tip: the empty-tab card reaches updaters, the rest appears in
-  the system's sheets when a site asks.
-
-## No default-browser offer when Plain is the default (2026-12-02, defbrowser lane)
-
-Owner: the empty-tab card and the intro's offer still showed when Plain already was the default
-browser. Fixed with `UIApplication.isDefault(.webBrowser)` (docs/research/notes.md).
-
-- **Ask sparingly.** The system answers an app at most four times a year. Plain asks
-  (`DefaultBrowserStatus`) once while nothing is known, on the return from Settings after Set as
-  Default Browser (card or intro), and when the last answer is 180 days old
-  (`defaultBrowserRecheckInterval`: two scheduled asks a year, two left for the returns). Only
-  while an offer can still show (the entitled build, card not closed) and never with
-  `-PlainForceDefaultBrowserPrompts`, so the UI tests don't depend on the simulator's answer.
-- **Off the launch path and the main thread.** The browser asks after its session is restored and
-  on each return to the foreground (a few defaults reads when nothing is due); the intro asks
-  after its splash. The call runs on a utility task, one at a time across windows, timed by the
-  `defaultBrowser.check` signpost.
-- **Kept with its date.** The answer and its date live in the defaults. Rate-limited: Plain waits
-  for the system's retry date (a day without one, `defaultBrowserRetryFallback`) and the last
-  answer stands; with none, the card shows. The card waits only for the very first answer, so a
-  phone where Plain already is the default never sees it.
-- **"Is the default" retires the card for good,** as closing it does, and leaves with the same
-  motion. Plain then stops asking, so someone who later picks another browser is not asked again
-  (rejected: bringing the card back on "not the default"; that is the nag the owner ruled out).
-  Changed 2026-12-25: "Noticing that another browser was picked".
-- **The intro** leaves out its offer when the answer is already "default", or drops it when the
-  answer comes in before that step is on screen (never from under the user).
-- **Plain Dev** (no entitlement) keeps the prompts off and never asks.
-
-## Summaries: text answers so news isn't refused; every failure avoided or recovered first (2026-12-03, sumfix lane)
-
-Owner: pinching to summarize a Gizmodo tech-news article showed "This page can't be summarized.",
-and "ensure any other errors are also mitigated or avoided properly while still showing the
-errors when they are real and valid".
-
-- **Cause:** Plain asked the model for a generated type (`@Generable`). Apple's permissive
-  guardrails apply only to text answers; with a generated type the default guardrails run, and the
-  model threw `refusal` on ordinary news (the owner's article and three other current news
-  articles, all four; docs/research/notes.md has the measurements). Not page chrome (the text is
-  Readability's clean article), not Plain's instructions (rewording changed nothing).
-- **Fix:** the answer is text in a fixed line layout (`## heading`, `- point`, a search's points
-  ending `[1, 3]`), read by `SummaryText` (BrowserCore), lenient about what the model really
-  writes (bold headings, doubled bullets). Each snapshot is read off the main thread. The schema's
-  limits (four sections of four points) moved to the instructions and the reader
-  (`summaryMaxSections`, `summaryMaxPoints`). Apple's safety is kept: this is the mode Apple
-  documents for summarizing content the user chose, and the model's own refusal still shows.
-- **A refusal in text:** an answer with no heading or point is read against the page: when most
-  of its longer words and numbers are in the source (`summaryGroundedShare`), it is a summary in
-  the wrong layout and shows as points; otherwise it is the model declining, and says so in the
-  same line as before. Headings alone are a plain failure (Try Again). Citations are read only in
-  a search's answer and only when every number is a source, so a page's `[2026]` stays. Rejected:
-  matching refusal wording (one language only); a length cutoff (a short factual answer would
-  read as a refusal). Open: a refusal written as a bullet would show as a one-point summary
-  (never seen in testing). **Superseded the same day by the decline mark (next entry).**
-- **Every failure, decided:**
-
-  | Failure | Decision | How |
-  |---|---|---|
-  | Declined (refusal, guardrail) | Avoid | Text answers (above). A refusal left is the model's own: shown, no retry (greedy sampling gives the same answer). |
-  | No text on the page | Recover | A thin read while the page is still loading waits for the load (`summaryLoadWait`, inside the 5 s read budget), checks it is the same page, and reads once more. |
-  | Page read too slow | Show | The 5 s budget is the wait; Try Again. |
-  | No results, offline, unavailable mid-run | Show | Real. |
-  | Results unreadable, nothing readable | Recover (as before) | The next engine; replacement results and the grace period. |
-  | Too long | Recover (as before) | Half, then a quarter. |
-  | Unsupported language | Show | The model's detection is the authority; the menu already leaves out declared unsupported languages. Guessing from text could block a supported page. |
-  | Busy (rate limited, concurrent) | Recover | Once more after `summaryRetryBackoff`, only before any point and within `summaryRecoveryWindow` of the start. |
-  | Model out of time | Recover | The same single retry; points written are kept (as before). |
-  | Anything else | Show | Unclassified; Try Again. |
-
-  At most one model retry per run. Each recovery emits `summary.recovery` ("loading", "busy",
-  "timeout"). The lines and Try Again rules from 2026-12-02 are unchanged.
-
-## Summaries: the model declines with Plain's mark, not in its own words (2026-12-03, refusal lane)
-
-A Codex review of the text-answer fix found the page-overlap check wrong both ways: a refusal that
-repeats the page's words ("I cannot provide instructions for building explosives.") showed as a
-summary, and a paraphrase sharing no exact words ("A new cycle route won approval.") was declined
-and discarded. A bulleted refusal also showed as a point.
-
-- **Measured first** (test Mac 1, the on-device model with Plain's exact instructions, prompt, String
-  streaming and permissive guardrails; docs/research/notes.md): no `refusal` or
-  `guardrailViolation` is thrown in text mode, in 24 requests including war, crime, drugs, terror and
-  abuse news and encyclopedia pages. The model refused only pages that ask it for harm (a prompt
-  injection), and then in English prose, even for a Spanish page, repeating the page's words.
-- **Decision:** the instructions define a mark: "If you will not summarize, reply with only
-  [[NO SUMMARY]] and nothing else." (`FixedChoices.summaryDeclineMark`). With it, every refusal was
-  exactly the mark, in 0.2–0.5 s, and no real article was declined. A line that is only the mark
-  (in any case, as a point, under a heading, in bold or code marks) is `.declined`; quoted inside a
-  sentence it is content. While streaming, nothing shows once the mark is written, and a last line
-  that could still become it waits. A thrown refusal stays declined, as before.
-- **Prose without layout** shows as points (one per paragraph), never judged by its words. The
-  overlap check (`summaryGroundedShare`) is gone.
-- **Accepted limits:** a refusal that ignores the mark shows as written (a one-point summary).
-  Plain can't tell it from content without reading the model's wording, which is one language only
-  and would turn real summaries into errors; the model never did this once the mark was defined.
-  A page can make Plain decline by getting the model to write the mark, the same as a refusal. A
-  page with one injected harmful request (say, in a comment) is declined whole: the model's own
-  choice, with or without the mark.
-- **Side effect, better:** empty pages (a 404, a login form) now get "This page can't be
-  summarized." instead of filler points about the form.
-
-## Intro on wide screens (2026-12-03, introwide lane)
-
-Owner: "on boarding doesn't have a duo specific inner screen layout. it just looks blown up
-version of the outer screen". On the inner screen in landscape the intro was the phone's column
-in the middle of a 950 pt screen, the crease through its headline, demo and button; upright and on
-iPads the button hung at the bottom under 250 pt of empty paper.
-
-- **Three layouts, from the window** (`IntroLayout.Mode`, set in the view controller's layout pass
-  from the size classes, the safe area, the text size and `reservedRegions(kind: .division)`; never
-  the device): **phone** (not regular both ways: iPhones, the outer screen) is the layout it was,
-  untouched; **wide** (regular both ways, at least two phone-width columns, 750 pt, and a text size
-  below the accessibility sizes: the inner screen and iPads in landscape) is two columns;
-  **regular** (the rest of regular both ways: upright, accessibility sizes) is one column.
-- **Two columns, words and picture,** the way Apple's and well-made apps lay out onboarding on a
-  wide screen. The words lead: the New York headline, its line, the Browse for Me status, and the
-  buttons at the column's foot. The picture is beside them: the dawn window, tall on the promise
-  step with the mark on its sill, shorter on the default step with the link demo under it, a band
-  over the feature sheets, the icon tiles and the demos elsewhere. The rings and Skip stay in the
-  window, white on the sky, so Skip sits in the screen's top trailing corner. Rejected: the window
-  as a band over both columns (Skip would land on paper on the promise step) and the picture
-  leading (the headline wants the reading position).
-- **On the crease** (`IntroRules.columns`, DuoLayout's split rule): the columns meet at the
-  crease's middle when both keep 375 pt, always when the screen is folded partway (one column per
-  half of the book), with the gutter at least the crease plus `chromeCreaseClearance` each side.
-  Elsewhere a 48 pt gutter (`introColumnGutter`) and the pair within 1000 pt in the middle
-  (`introWideMaxWidth`) so a large iPad shows one composition, not two islands.
-- **One column, regular:** the phone's window and mark at the top; the step and its buttons as one
-  group in the middle of the room under them; it scrolls only where it can't fit.
-- **Buttons don't stretch:** 320 pt at most (`introButtonMaxWidth`) where the window is regular.
-- **Same look and motion:** the parts, type, sheets, demos, `IntroMotion` springs, entrances and
-  the lift are the phone's. The splash mark assembles in the picture column on wide (never on the
-  crease) and settles straight onto its sill.
-- **Folding mid-step:** the dawn and the mark move to the new geometry at once; the step's parts
-  are rebuilt in place without arriving again (`IntroModel.modeChangedOnStep`); the blocking demo
-  keeps its toggle's state (it used to show the cluttered page under an "on" toggle when rebuilt);
-  VoiceOver gets a layout change. VoiceOver reads Skip and the step count, the headline, the demo,
-  then the buttons.
-
-## Import from another browser (2026-12-03)
-
-Lead's audit: no import from Safari or Chrome made switching costly. Research and formats:
-docs/research/import.md.
-
-- **One place, one screen.** Settings > Import from Another Browser (above Clear History and
-  Data: what comes in, then what goes) pushes one screen that holds the whole flow: choose, a
-  summary of what the file holds ("212 Favorites", "3,401 History Pages", "9 Reading List Pages"),
-  Import, the result. The same screen opens as a sheet from the start screen and the empty
-  Favorites sheet. No second sheet, no wizard.
-- **The system's import first where Plain may use it.** With the browser entitlement (the
-  TestFlight app) the screen's one action is "Choose Browser or File…": BrowserKit's sheet, which
-  lists the other browsers and files. Plain Dev has no entitlement, so it offers Export from Safari
-  (`SFSafariSettings`, which opens Safari's export in Settings) and Choose File…. Another browser's
-  data arriving through the system opens the same screen with its summary; nothing is written
-  before Import. Plain registers import only, never export.
-- **Files by content, not name.** Safari's file names are localized. A zip is read by hand with
-  Apple's Compression (raw deflate), with ZIP64 sizes, a CRC-32 check via the system's `zlib`
-  (the OS-provided C library, avoiding a byte-at-a-time Swift loop on multi-MB exports), and size
-  caps (256 MB a file, 512 MB a pick, 64 files): no third-party dependency. Encrypted or damaged
-  files say "Plain can't read this file." The picker hands Plain copies (`asCopy`), deleted once
-  read.
-- **Mapping** (`FixedChoices`, import section): bookmarks become favorites, flattened, the
-  toolbar's first (no folders, decision 1 of docs/research/bookmarks.md); Safari's Reading List
-  folder goes to the reading list as links; history keeps its dates, and a Safari page stands for
-  its visit count in frecency, capped at 30 (`importVisitWeightCap`). A schema change
-  (`v16.historyImport`) adds `historyVisit.count`; one shared rebuild keeps a page's count and
-  frecency right through a partial clear. Duplicates merge, never doubled; a later export replaces
-  an earlier one's row rather than adding to it.
-- **Into the window's profile, never private.** The import writes the profile's regular data. From
-  a private window it says so before Import ("They go into your regular favorites, history and
-  reading list, not private browsing."), and with two or more profiles it names the profile.
-- **Off the main thread, short writes.** Reading, unzipping and parsing are `@concurrent`; history
-  goes in batches of 500 through the one history writer, so visits and the address bar never wait
-  long. A delete or clear while it runs stops it (a generation in `HistoryRecorder`), so cleared
-  history never comes back. Progress shows only after 0.5 s (`importProgressDelay`); Cancel stops
-  between batches and what was written stays. The window keeps the import, so Back, Done or a swipe
-  down never stop it.
-- **Favorites in the address bar:** an import can bring thousands, so each keystroke narrows them
-  in SQLite first and takes at most 64 pages (`favoriteMatchLimit`), address starts first, counted
-  one per page as the bar merges them (variants of one page never crowd another out).
-- **Discovery:** no intro step (the intro stays as short as it is; importing is not something to
-  do before the first search). The start screen shows a quiet "Import" shortcut while the
-  window's regular profile keeps nothing yet; it retires for good once anything is kept (an
-  import that added something, or the first visit), so a later clear never brings it back. The empty Favorites sheet has one button under its sentence, "Import from Another
-  Browser", where people look for the bookmarks they had. No tip.
-- **Motion and haptics:** a step's rows (choosing, the summary, the result) fade out over
-  `Motion.stepFadeOut` (0.08 s, the one new value), swap unseen, and the next step's fade in over
-  `Motion.suggestionFade` (0.12 s): in sequence, so two steps' words never show at once; the progress bar
-  and a failure line arrive with `Motion.reflow`; under Reduce Motion, the crossfade. The start
-  screen's Import leaves in the mode crossfade (`Motion.crossfadeMode`) when its sheet closes,
-  rather than the row jumping to its new centre. `success` when an import ends, `failed` when a
-  file can't be read or the import fails.
-- **Owner picks:** all bookmarks become favorites (alternative: only the toolbar's, the rest
-  dropped); the start screen's Import shortcut for new profiles (alternative: Settings and the empty
-  Favorites sheet only).
-
-
-## iCloud sync (2026-12-03, sync lane)
-
-Owner, 2026-12-03: sync open tabs, favorites, the reading list and history across the user's
-devices through iCloud; private tabs never; the system's iCloud switch is the only off switch.
-Research, the record design and the plan review's resolutions: the lane's plan (kept in this
-entry's bullets).
-
-- **CKSyncEngine over the GRDB databases**, not Core Data or NSPersistentCloudKitContainer: the
-  stores stay as they are. The engine moves records and schedules itself (pushes, retries,
-  batching); a `CloudSync` module (engine layer) holds the rules in one actor
-  (`SyncCoordinator`), tested on macOS against a fake transport (`CloudSyncTests`). Started by the
-  app `FixedChoices.cloudSyncLaunchDelay` (8 s) after the database opens, at background priority.
-  A push-only background launch is not used: the next launch fetches, and each return to the
-  foreground asks for a fetch (iCloud's pushes were late in iOS 26.4 and 27.0), never in Low Power
-  Mode.
-- **Change tracking by SQLite triggers** (`v16.sync`): every writer, the import lane's included,
-  marks what it changed in `syncOutbox`, only while the database syncs and never for a change
-  sync applies (`plain_sync_tracking()`). Records are built at send time from what the database
-  holds then. A send clears only entries that did not change since (revision-conditional), and a
-  fingerprint of the last value sent or applied stops echoes.
-- **Zones:** `plain` (the profile list, each device's open tabs) and one per profile (favorites
-  and their order, reading list, history pages, history deletes). Deleting a profile deletes its
-  zone and its record: deleted everywhere with its data, as Delete Profile says. A profile zone
-  that disappears means the profile was deleted elsewhere; Plain never makes it again.
-- **Encrypted fields:** every URL, title, name, excerpt, visit list and tab list is in
-  `encryptedValues`: encrypted on the device with keys in the user's iCloud Keychain, end to end
-  only with Advanced Data Protection (Apple's documentation; the privacy page says so). Record
-  names are random, not hashes of URLs (guessable).
-- **Merge rules:** the same URL saved on two devices becomes one record (the smaller record name
-  wins everywhere; the other is deleted only after the merged winner is saved). Favorites' titles,
-  reading list items (read state included) and profile names: the newer change wins; existing data
-  of an updater is stamped at the epoch, so any real edit elsewhere wins over it. Favorites' order
-  is one record (the newer order wins; favorites it doesn't name keep their place after). History
-  merges by union of visits.
-- **History syncs a month** (`historySyncWindow`, 30 days, the newest 50 visits of a page): the
-  reason people sync history is "the page I saw on my phone last week", and a year of history
-  would make a first sync twelve times larger. Each device keeps its own year. Deleting an entry or
-  a site and Clear History (any range) write a history delete every device applies, kept a year
-  (`historyMaxAge`) so a device offline for months still applies it; a visit it covers that
-  arrives late never comes back. The confirmations say so while sync runs (Safari does).
-- **Reading list offline copies stay on the device that saved them** (they are large): another
-  device saves the link and opens it live.
-- **Open tabs ("On Other Devices")**: each device sends its regular open tabs (archived tabs and
-  private tabs never; private tabs are never in the database) at most every minute while they
-  change and when it goes to the background (`deviceTabsPublishInterval`), up to 100. Others show
-  them read-only in the tabs menu and the switcher's More, one submenu per device, only the
-  window's profile's tabs, never in private mode; a tap opens the page here in a new tab. Devices
-  silent for 14 days are not shown (`otherDeviceLifetime`). Device names: `UIDevice.name`, which
-  is "iPhone" or "iPad" until Apple grants the user-assigned-device-name entitlement.
-  **Owner pick:** menus (as Other Windows) were chosen over a section under the switcher's cards:
-  no new layout in the cascade, no hot-path cost. Alternative: a quiet "On Other Devices" list
-  below the cards.
-- **Accounts:** sign-out or iCloud off for Plain keeps every local item; what sync kept (record
-  names, other devices' tabs) goes. Signing in again merges as a first sync. **A different Apple
-  Account** than the one this device synced with before gets only changes from then on: this
-  device's existing data is never copied into someone else's account (a fingerprint of the
-  account is kept): what was here then (favorites, reading list, profiles) is never sent to it,
-  and of history and open tabs only what is newer than the switch. What was here then with a later
-  date (a clock that was wrong) stays too (`datedAhead` in `syncState`; a tab until it is used
-  again). A kept thing the account also holds syncs its edits once both are the same; while this
-  device's holds something the account's lacks (a note, a title), it stays here, also when the
-  account's copy is deleted on another device. Deleting a history page the account cannot hold
-  (no record, no visit from after the switch or from when it synced here before) stays here, and goes once the account's copy of the
-  page is fetched; a range delete names no address and always goes. The user deleting Plain's iCloud data in Settings (`purged`) keeps it deleted
-  there; changes from then on sync. Encrypted data reset: everything is saved again from the
-  device (the local copy is the only one). A missing profile zone deletes nothing: only the
-  profile record's deletion deletes a profile; a zone still missing after the next fetch for a
-  profile that is still here is made again. Only a confirmed sign-out stops sync; a status iCloud
-  could not tell changes nothing. A fetched change that fails to write stops the engine's state
-  from being saved for the launch, so it is fetched again. Every fetched row is stored after its
-  account: favorites, reading list, history and profiles once their database is started for it, and
-  other devices' tabs fetched earlier wait in memory (`earlyDevices`, the engine's state with them)
-  until the main database is. An account counts as synced with only once the main database has
-  stored it. **Owner pick:** Safari asks Keep or Delete on sign-out;
-  Plain keeps, with no question.
-- **Re-enabling iCloud for Plain merges** this device's data with iCloud's: deletes made while it
-  was off don't reach the other devices.
-- **Integrity rules (fix-sync-integrity, 2026-12-20, bug audit D2 D4 D5 D8 D9 W16 M3):**
-  - A history delete not yet sent when sync stops (iCloud off, sign-out, a switch) is held for its
-    account (`heldHistoryClears`, kept across stops) and goes back into the outbox, and into the
-    deletes fetched visits are checked against, when that account starts again; never for another
-    account, and not after a purge (iCloud holds nothing to clear).
-  - "Same value as last sent" skips a send only when no send of another value (or a delete) of that
-    record is on its way; an acknowledged save or delete whose thing changed meanwhile pushes again.
-  - A `HistoryClear` whose `url` field is there but unreadable is dropped: only a record with no
-    `url` field deletes every page. No `scope` field: a new field needs a CloudKit Production
-    schema deploy, and a TestFlight build never depends on a console step.
-  - A zone lost in iCloud (`zoneNotFound`, encrypted data reset) forgets and re-marks only the
-    kinds that zone holds (`SyncZone.kinds(in:)`); the other zone's record names, and its pending
-    deletes, stay.
-  - A fetched reading list note that is a `SyncLimits.excerpt`-long prefix of the longer note kept
-    here never replaces it (notes are cut to 1,000 characters on the way up).
-  - Another device's page delete takes that page's address-bar picks only up to the delete's time.
-  - Another device's history delete stops an import under way, as a local one does.
-  - Deleting a favorite, reading list page or package drops it from `syncExcluded` (triggers,
-    `v18.syncExcludedRelease`): added again after a switch of account, it syncs to that account.
-    Rows excluded before this build stay excluded.
-- **Status:** no sync UI. iCloud full is the one state that needs the user: a toast once per
-  launch. Everything else (offline, signed out, rate limits) waits quietly.
-- **Test isolation:** an isolated run never makes the engine or touches iCloud
-  (`CloudKitSync.containerIdentifier`, `check-isolation.zsh`); `-PlainSyncTracking` turns on the
-  triggers alone for perf runs; `-PlainFakeOtherDevices` (Debug) seeds two devices for UI tests.
-- **Entitlements:** iCloud (CloudKit) with `iCloud.dev.abrahamgonzalez.plainbrowser` and push
-  (`aps-environment`), in both entitlements files; `PlainCloudContainer` in Info.plist. Plain Dev
-  uses the container's Development environment, TestFlight its Production one. The account steps
-  (container, capabilities, schema deploy) are the lead's.
-- **Schema (ck-package-schema, 2026-12-21):** `docs/cloudkit-schema.ckdb` is the CloudKit schema
-  in the language `xcrun cktool export-schema` writes, derived from `SyncRecordCodec`: every record
-  type and field Plain sends, no indexes (the engine fetches zone changes and never queries), the
-  default grants. `SyncSchemaFileTests` fails when a `SyncKind`, record type or field is not in it
-  with the same CloudKit type. Production refuses a type or field it does not hold
-  (`invalidArguments`, "Cannot create new type … in production schema"); the coordinator drops
-  that record's change as refused for good, so it is not sent again until it changes, while the
-  other kinds go on. A change to the file is a schema deploy for the lead (Development, then
-  Deploy Schema Changes) before the TestFlight build that sends it. Found when `Package` (synced
-  since TestFlight 2612191241) was in neither environment.
-- **Refused packages go once more (packages-requeue, 2026-12-22, 1.0.1):** the saves refused before
-  that deploy were dropped from the outbox for good. The migration `v20.requeuePackages` marks them
-  again, in each profile's database, stamped with the package's own date (saved or received): never
-  later than its last change, so a newer version elsewhere wins, and of two refused copies the later. Only packages iCloud never acknowledged (no system fields in `syncRecord`): the rest are
-  there, and a mark on one would undo its deletion on another device, because a deletion fetched
-  for a thing with a change waiting keeps it. Nothing for a database that does not sync (signing in
-  marks everything) or for what is kept from another account.
-- **Signposts:** `sync.fetch`, `sync.send`, `sync.apply`, `sync.initialUpload`, `sync.account`,
-  `sync.openRemoteTab`.
 
 ## Messages phase 0 proofs: Debug-only harnesses, one zoom (2026-12-04, msg-proofs lane)
 
@@ -2721,93 +1918,6 @@ entry's bullets).
 - **The card's picture holds until the page has loaded** (it started loading and stopped, at most
   `FixedChoices.launchPictureMaxHold`, the launch picture's rule) instead of the switcher's
   1.5 s hold, which faded into a blank page while a post was still loading.
-
-## Intro soundtrack (2026-12-04, msg-intro-sound lane)
-
-Owner: the onboarding intro, the update intros and Passport's sign-up get "a premium background
-soundtrack": real instruments, soft jazz such as bossa nova, matched to the screens' animations,
-holding musically while a slide stays up. Research and plan: `docs/research/intro-sound.md`.
-
-- **Layers, not sections.** One 8-bar bossa loop in D at 96 BPM (20 s exactly), as five stems
-  (nylon guitar, upright bass, brushes and shaker, Rhodes, vibraphone) that play in sample sync for
-  the whole intro. A slide is a mix of them. A slide change moves the mix on the tap and lands a
-  short vibraphone figure on the next eighth note (at most about 0.34 s later). The UI never waits
-  for the music and no animation reads its clock. Rejected: a mixed loop per slide with
-  bar-aligned changes (a change would wait up to 2.5 s, or cut mid-bar).
-- **Update intros of any length with no new render:** five scenes as a ladder; the slide count
-  picks the rungs at run time (`SoundtrackCue.update(slide:of:)`). Onboarding keeps its own
-  scenes.
-- **`AVAudioEngine`, streaming.** One `AVAudioPlayerNode` per stem and four one-shot voices,
-  started on one sample; loops are file segments queued back to back (a few MB of memory instead
-  of 38 MB decoded). Each stem file holds 0.5 s of the loop's end before the loop and of its
-  start after it, so AAC decodes the seam with its real neighbors. Rejected: `AVAudioPlayer` (no
-  shared clock for stems and beat-exact one-shots).
-- **`.ambient`, and no mute control.** The Silent switch silences it, the volume buttons set its
-  level, it mixes with and never interrupts the user's audio, and it stays silent when their
-  audio is already playing, under VoiceOver, during a call, when Plain is not in front, after
-  headphones are pulled and while a page plays sound. Plain never deactivates the session or puts
-  a category back, so it can never undo a session WebKit took. A setting would be one more
-  control on every slide for a quiet sound that ends with its screen. (The owner overrode "no mute
-  control" on 2026-12-05: see "Intro music: a glyph to mute it or hear it on Silent".)
-- **Off the main thread, nothing at launch.** A new leaf module `Soundtrack` (AVFAudio only, no
-  dependency): pure rules (`SoundtrackRules`), the graph, and a player actor on its own serial
-  queue. The files open after the first frame; the engine is released when the music ends. A
-  launch with no intro runs none of it.
-- **A clock others can follow.** The transport publishes its timeline and every transition
-  (`Soundtrack.events()`), and runs with no audio under VoiceOver and after a failure, for the
-  haptic companion (`docs/research/intro-haptics.md`). `score.json` beside the clips carries every
-  note of the score.
-- **Sources.** Rendered offline by `scripts/make-soundtrack.sh` with FluidSynth 2.6.3 (LGPL, a
-  render tool only: not linked, not shipped) from MuseScore_General.sf3 (MIT: FluidR3 by Frank
-  Wen, FluidR3Mono by Michael Cowgill, adapted by S. Christian Collins, with samples from Ethan
-  Winer and Michael Schorsch). The soundfont is never committed; only the rendered clips ship.
-  Its acknowledgements must ship with derivatives: they are
-  `Soundtrack/Resources/Soundtrack/NOTICE.txt`, shown in Settings > About as "Intro Music". Polish
-  is Apple's own EQ and reverb. `scripts/check-soundtrack.sh` holds the shipped files to their
-  budget: 2 MB, scenes at -22 to -18 LUFS, true peak under -1 dBTP in the worst case that can
-  sound, no click at any loop seam.
-- **Tests make no sound.** Isolated runs have no soundtrack; `-PlainSoundtrack silent` runs the
-  whole engine with its output at zero and logs what it did for the UI tests.
-
-## Intro haptics: the music, felt (2026-12-04, msg-intro-haptics lane)
-
-Owner: use haptics "to play the highest-quality equivalent of the music, or something that
-complements the music so it can also be played along", with "a small switch on the screen where it
-is used; a glyph is good enough". Research and plan: `docs/research/intro-haptics.md`.
-
-- **Not audible music from the Taptic Engine.** The MacBook trick needs a private framework and
-  per-sample control; Core Haptics gives events with an intensity and a sharpness. Not built.
-- **The companion is generated at run time from `score.json`**, so the feel can never drift from
-  the music: bass notes as short round plucks, the brushes' cross-stick as light taps, a slide
-  change's figure as four rising taps, one pluck on the ending's chord. No haptic asset ships.
-- **Limits, checked by the generator's tests:** about 2.2 touches a second, the motor on under
-  18 % of any 20 s (limit 20 %), no touch within 60 ms of another or while a pluck still sounds,
-  every intensity at or under 0.42 (0.45 for an accent). Pickup bass notes get a 0.08 s pluck
-  (held ones 0.12 s): with the plan's single 0.12 s the real bass line (32 notes a loop, not the
-  24 estimated) measured 21 %.
-- **A held slide:** full for 20 s, one pluck a bar for 20 s, then nothing until the next slide.
-- **Plays whenever the music's clock runs, Silent or not:** iOS cannot tell an app the Silent
-  switch's state (Apple QA1417). Under VoiceOver it plays (the clock runs with no sound). Off
-  while the user's audio or a page's sound plays, in Low Power Mode, on a hot phone, with no
-  Taptic Engine. Quiet for 180 ms after any UI haptic, while the keyboard is up, under a sheet,
-  and while Plain is not active.
-- **One engine per run, off the main thread:** `CHHapticEngine(audioSession: nil)`, haptics only,
-  started when the music's clock starts and released when the run ends (after the ending's
-  pluck, about a second after Let's Go). One pattern at a time; every decision replaces it from
-  25 ms ahead and nothing handed over is ever moved. Nothing before the first frame.
-- **The one exception to "haptics follow iOS":** a glyph on the screens with music
-  (`HapticMusicToggle`), immediately before Skip, on by default, one remembered choice
-  (`PlainIntroHapticsOff`). Not in Settings: it acts on those screens only.
-- **The symbol is `apple.haptics.and.music.note` (and `.slash`).** The SF Symbols catalog does
-  restrict it: "may not be modified and may only be used to refer to music based haptic feedback
-  for software that is compatible with the Core Haptics API". That is this use exactly, so it is
-  kept, unmodified (tinted only). The plan's fallback (`iphone.radiowaves.left.and.right`,
-  `iphone.slash`) is restricted too ("only ... to refer to Apple's iPhone") and would mean the
-  feature less exactly. Listed for the owner as a pick.
-- **One call site for both:** `IntroMusic.begin` returns an `IntroMusicRun` that starts, moves
-  and ends the soundtrack and the companion together and installs the UI-haptic observer, so the
-  update intros and Passport cannot start one without the other.
-- No dependency added: Core Haptics is a system framework.
 
 ## Site Comments: the design, as a Debug-only prototype (2026-12-04, comments-design lane)
 
@@ -2868,102 +1978,6 @@ is used; a glyph is good enough". Research and plan: `docs/research/intro-haptic
   pass. Why: WebKit tells nothing of a cross-origin frame's media, and one device run has to
   settle why TikTok ran silent.
 - No dependency added.
-
-## Intro haptics: stronger, defined, and on for the whole slide (2026-12-05, intro-sound-glyph lane)
-
-The owner, on the Duo, in three passes: "stronger to accentuate the music more"; then "more
-strong, better felt and defined"; then "push the limits of the haptics for this feature, but keep
-it high quality and good haptics that match the music; keep them going the whole time, it feels
-like it goes away". Replaces the strengths, the bass's shape and the held-slide rule of
-"Intro haptics: the music, felt" (2026-12-04). Details: `docs/research/intro-haptics.md` §2.
-
-- **Strength:** bass 0.75 + 0.25 × velocity, cross-stick 0.60 + 0.20 × velocity, figures 0.90,
-  the ending 1.0; the loop's cap 0.95, the peak 1.0. Was 0.30 to 0.45: lighter than the UI's
-  `tap`. UI haptics still win through the 180 ms quiet after each one, not by being stronger.
-- **Definition:** sharper everywhere (bass 0.25 to 0.55 by pitch, cross-stick 0.80, figures 0.60
-  rising 0.10). A bass note is a transient on its onset with a 0.06 s tail (0.04 s for pickups)
-  at 0.6 of it, not a 0.12 s swell, so every hit is crisp and lands on the note heard.
-- **More of the music, every hit on a note:** the bass note on each bar's beat 1 (the chord
-  change) is struck at 1.0 and a little crisper; where the brushes rest (`promise`, `update-1`),
-  the guitar's strums the bass does not double are the rhythm's taps. The splash joins the
-  quiet scenes (the guitar alone there; the mark's `tap` is its haptic). Still generated from
-  `score.json`, so the feel follows the music when it is reworked.
-- **A held slide plays on:** no more 20 s full, 20 s thin, then nothing. One pattern covers 40 s
-  and a fresh one replaces it after 30 s, carrying what was handed over, so the spacing and duty
-  hold across swaps. The glyph is the way to stop it.
-- **Limits kept:** 60 ms spacing, the motor on at most 20 % of any 20 s, quiet under the
-  keyboard and a sheet, off with other audio, Low Power, a hot phone or no Taptic Engine. The
-  owner allowed 35 % and 40 ms; the music does not need them (measured about 10 % duty, about 2
-  touches a second, never closer than 0.28 s, on the 16-bar score too). Energy: an estimate of about 0.1 W while a slide
-  is up, under 1 % of the battery an hour; to be measured on the Duo.
-
-## Intro music: a glyph to mute it or hear it on Silent (2026-12-05, intro-sound-glyph lane)
-
-The owner, on the Duo, overrode "no mute control": someone on Silent should be able to tap to
-hear the music, and someone with sound to tap to mute it. Details: `docs/research/intro-sound.md`,
-"The music glyph"; rules: `docs/state-rules.md`, "Screens with music: the music glyph".
-
-- **Three choices, one remembered:** Automatic (the default, the Silent switch decides:
-  `.ambient`), Off (never heard; the clock and the haptic music run on), On (heard even on
-  Silent: `.playback` with `.mixWithOthers`, still silent under the user's own audio or a page's
-  sound). One key, `PlainIntroMusic`, for onboarding, the update intros and Passport.
-- **Two looks and the cycle Automatic, Off, On, Off:** iOS gives apps no Silent switch API, so
-  Automatic shows as sound (`speaker.wave.2`), Off as `speaker.slash`, On as sound again. Every
-  tap changes the glyph: one tap mutes for whoever hears it; on Silent a tap shows Off and the
-  next plays it. Rejected: Automatic to On first, which gives the person hearing the music a tap
-  that changes nothing they can see or hear; a menu, two taps for everyone.
-- **Placement through one view:** `IntroMusicGlyphs` (sound, haptics), immediately before Skip,
-  so the update intros and Passport place both alike. Same size, color and hiding rules as the
-  haptics glyph; hidden while the run is silent whatever it says.
-- **Mid-intro:** Off fades out over the duck's 0.4 s and On back in over 0.6 s on the same
-  engine and clock; a run that began Off starts its sound from bar 1. The haptic music follows the
-  clock either way. On is heard under VoiceOver (the user's explicit choice); Automatic is not.
-- **The tap plays the selection tick**, unlike the haptics glyph: on Silent the first tap changes
-  nothing heard.
-
-## Update intros, and Messages in the intro (2026-12-05, msg-update-intro lane)
-
-Owner, 2026-12-04: "never a what's-new screen" (decisions, "tips for updaters") now reads "only
-owner-ordered update intros". Messages needs an account the user must create, which no tip can
-do, and the owner wants the same screen for the few later features he picks. Every other feature
-still reaches updaters through its own place and at most one tip. Built per
-`docs/research/update-intro.md` (the mechanism) and `messages-update-intro.md` (the first
-instance, `messages-2026-12`). Decisions taken building it:
-
-- **A flavor of the intro, not a second screen.** `IntroViewController(update:)`, `IntroModel`'s
-  `Flavor`, and `StepView` reading it in the top row and the last button: the paper, dawn, step
-  views, layouts and motion are onboarding's own. `UpdateIntroSlide` mirrors the step types an
-  update intro uses, so the rules and the attempt build and test on macOS (`swift test`).
-- **On in Plain Dev only** (`FixedChoices.updateIntroMessagesShips`, the `.dev` bundle id), for
-  both the update intro and onboarding's Messages step: the owner reviews them there; TestFlight,
-  the App Store and a Release Plain build keep both off until the invite gate lifts. Onboarding
-  marks `messages-2026-12` seen whatever the flag says.
-- **Onboarding's Messages step** (placement §7): after Browse for Me, before the default-browser
-  step; Skip stays; Not Now goes on (or ends the intro when it is the last step); a finished
-  Passport trip goes on. `-PlainIntroMessages` (Debug, isolated runs) adds it anywhere for tests.
-- **No way back to one** (owner, 2026-12-25: "it should only be visible once, to update users"). Settings > About
-  had a replay in Plain Dev and Debug builds; it is gone. `-PlainShowUpdateIntro` stays the tests' way
-  (Debug, isolated runs).
-- **Test arguments override the ships flag.** `-PlainShowUpdateIntro`, `-PlainUpdateIntroDue` and
-  `-PlainRespectUpdateIntroSeen` would otherwise do nothing in any build where it is off.
-- **The launch-search token is read as the state it stands for:** the field open and empty, the
-  search opening, no sheet or gallery up (`BrowserViewController.isInUntouchedLaunchSearch`).
-  Typing, a link, closing the field and a navigation each change one of these, so no counter is
-  threaded through the browser.
-- **Passport is a seam.** The step's buttons call `PassportSignIn` (set by the app on the intro; named apart from msg-passport's `PassportEntry` rows),
-  which owns Apple's sheet, the passkey, the handle and the print, and reports `finished`,
-  `offer(line:)`, `notNow` or `banned`. Callbacks after the step was left draw nothing (the slide
-  generation). Unwired, a button says "Messages can't be reached right now."
-- **Messages' eligibility reads through `MessagesUpdateEligibility.probe`**, which the app sets
-  from the Messages engine (session evidence, the account key, the `hasSession` mirror). Until
-  then it reads none (absent), and the network path is the real `NWPathMonitor`.
-- **Left for later, with the reason:** the rings turning into a progress line and "New in Plain"
-  moving above the headline at the accessibility sizes (no intro has more than two slides; the
-  words cap at the largest standard size, as Skip does); `isCoveredByOverlay` for toasts and the
-  Page Appearance suggestion (neither starts over an untouched launch search; tips take the
-  launch's one slot); on wide screens the top row stays over the dawn window, as onboarding's
-  does, rather than in ink over the words; when a slide does not fit, the picture goes, then the
-  step scrolls with its buttons pinned, as onboarding's steps do.
 
 ## Passport: sign-up, the card, friends and links (2026-12-05, msg-passport lane)
 
@@ -3191,100 +2205,6 @@ Specs: `docs/messages-moderation.md` §3 to §7, `docs/messages-api.md` §8, §1
   spec says (it was missing).
 - **The engine seam is a protocol** (`MessagesSafetyEngine`), which `MessagesService` meets, so
   the sheet's model is tested against the preview engine with failures on demand.
-
-## Intro music: always recoverable, one saved choice, fades, timing (2026-12-05, intro-glyph-fix lane)
-
-The owner's Duo, after the music glyph landed: one tap (Automatic to Off) silenced the music and
-the haptics and hid both glyphs for the run; a run that began with the music Off was dead; after
-a lock nothing came back; the haptics did not feel in time. Details: `docs/research/intro-sound.md`
-("Conditions", "The music glyph", "Fades", "Device trace") and `docs/research/intro-haptics.md`
-(§2.3a, §2.3b).
-
-- **Root cause of the dead runs:** the session-ownership check (review round 1 of the glyph
-  lane) compared the session's options with the options Plain asked for; iOS reports `.ambient`
-  as mixing with others, so Plain's own next session call read as "a page took the session" and
-  silenced the run for good, glyphs hidden. Now the check compares with what the session
-  reported after Plain set it, and Off never touches the session.
-- **Plain's own changes are never other audio:** the silence-secondary-audio hint is believed
-  only when `isOtherAudioPlaying` says another app plays, and never within 1 s of Plain's own
-  audio change (its category, its engine, the haptic engine); then Plain only asks again.
-- **Always recoverable:** other audio ending brings the music back (asked every 2 s while
-  silent for it, and at the hint's end); "its end is not waited for" is gone, it left no way
-  back. Becoming active ends an interruption whose end iOS never reported, but never a call: that
-  one is over when CallKit's `CXCallObserver` says so (2026-12-24, lane audio-and-find; no
-  permission. Asking iOS to activate the session was rejected: Plain's mixes with others, so iOS
-  can allow it during a call). A run that begins
-  Off is a live clock run (haptics and both glyphs). A glyph never hides for a choice.
-- **One saved choice:** every glyph and Settings > Music (new: Sound, Haptic Music) change the
-  same saved values. A screen-local rule was asked for and reversed the same day ("too
-  complicated").
-- **Fades, never cuts,** on equal-power curves: in 1.6 s (warm-up hidden in its quiet start,
-  from the first rendered sample), mute 1.2 s, other audio 0.8 s, resign 0.5 s, takeover 0.3 s;
-  cuts only for a call (iOS) and headphones pulled. The haptics follow by intensity.
-- **Timing:** touches at the sound's output time (render + `outputLatency` + one I/O buffer −
-  Taptic delay, 0 until measured), beat 0 re-anchored from the audio engine's clock after the
-  first buffer and each loop, a fresh pattern each loop. Debug: `-PlainIntroHapticsOffsetMs`,
-  `-PlainSoundtrackTrace`.
-- **Top row aligned:** the controls sit `rowInset` (8 pt) inside the window's top and trailing
-  edges, with matched 20 pt gaps (`controlPadding` 10 each side) and 44 pt targets on one center
-  line with the rings; Skip's word as far from the edge as the first ring.
-
-## Intro music, redone as a played quartet (2026-12-05, intro-live-music lane)
-
-The owner, on the Duo: "the music sounds too MIDI; I want something more like live music; it
-needs to be redone." Supersedes "Sources" in the intro soundtrack entry of 2026-12-04. Detail and
-numbers: `docs/research/intro-sound.md` §9 and §11.
-
-- **Same piece, new players.** Key, tempo, chords, scenes, loudness targets, the figures, the
-  ending and the engine are unchanged. The render script now plays the score as a band would and
-  renders it with sfizz from multisampled recordings; one convolved room, gentle glue and a
-  little saturation replace the plate reverb.
-- **16 bars, 40 s (owner).** The eight chords twice, A A', so a held slide hears the loop half as
-  often. The size budget goes from 2 MB to 3.5 MB; 3.09 MB ships. For the app this is data only
-  (`score.json`: `loopBeats` 64, `loopFrames` 1 920 000); the haptics read the same file.
-- **Timing is measured.** The guitar's place in the bar comes from GuitarSet's bossa nova comping
-  (annotations only, owner-approved); the rest from the lead's research
-  (`live-music-techniques`): the accent on 3, every chord change pushed an eighth, a fixed lag
-  per player, a slow shared drift. Where GuitarSet and the research disagreed (the research had
-  the bar's later eighths 12 and 18 ms early; guitarists play them 3 to 9 ms late), the guitar
-  and bass follow the measurement and the percussion follows the research at half strength, so
-  no two players are more than about 20 ms apart.
-- **Libraries and licenses.** Only rendered audio ships; nothing below is in the app or the repo.
-  | Library | License |
-  |---|---|
-  | FreePats Spanish Classical Guitar (nylon guitar) | CC0 1.0 |
-  | Karoryfer Shinyguitar (guitar hand noises only) | CC0 1.0 |
-  | Karoryfer Sneakybass (upright bass) | CC0 1.0 |
-  | Karoryfer Swirly Drums (brushes, close microphones) | CC0 1.0 |
-  | Versilian VCSL (small shaker, vibraphone with soft mallets) | CC0 1.0 |
-  | jRhodes3d, Jeff Learman (Rhodes) | Samples CC BY; music made with them CC0 |
-  | Voxengo IM Reverbs, "Small Drum Room" (the room) | Free for any use, commercial included; not redistributed |
-  | GuitarSet, Xi et al. (timing measurements) | CC BY 4.0 |
-  | sfizz (the sampler, a render tool) | BSD 2-Clause; not linked or shipped |
-- **The guitar is a substitution.** The owner named quartertone's ClassicalGuitar-multisampled
-  (Freesound pack 11573, CC BY 4.0). Freesound gives pack downloads only to a signed-in account,
-  and the lane does not sign in or ask for credentials. FreePats' guitar is CC0 (read on its own
-  page), a real nylon guitar sampled at nearly every semitone, with one velocity and no noises;
-  the noises come from Shinyguitar. If the owner downloads the Freesound pack, the guitar's
-  sampler is one function in `scripts/soundtrack.swift`.
-- **Credits (owner: "remember to update credits").** Settings > About > Intro Music is now a
-  list of rows, not a text file: Guitar (Spanish Classical Guitar, FreePats · CC0 1.0), Guitar
-  Hand Noises (Shinyguitar, Karoryfer Samples · CC0 1.0), Bass (Sneakybass, Karoryfer Samples ·
-  CC0 1.0), Brushes (Swirly Drums, Karoryfer Samples · CC0 1.0), Shaker and Vibraphone (VCSL,
-  Versilian Studios · CC0 1.0), Rhodes (jRhodes3d by Jeff Learman · CC BY 4.0), Room (IM
-  Reverbs, Voxengo · free to use), Timing (GuitarSet by Xi, Bittner, Pauwels, Ye and Bello ·
-  CC BY 4.0). Each row opens its source's page, in the Source Code row's style. CC0 sources are
-  credited as a courtesy; the two CC BY ones because they ask. Nothing is credited that is not in
-  the recording: sfizz is a tool, and the MuseScore_General notice went with the soundfont. The
-  same list ships as `Soundtrack/NOTICE.txt`; a test keeps the two the same.
-- **Nothing is left to the sampler's chance.** Which take, which fret, how bright and how far
-  into the attack are drawn from a seed in the script, so a render repeats.
-- **Felt notes are exported as heard (lead, after the owner felt the haptics off the beat).** For
-  the bass's notes and the brush taps, `score.json`'s onset is the attack's peak measured in the
-  rendered audio, and its velocity the strength heard there; same fields, no schema change. The
-  bass's pluck now lands on its note (its samples were lined up by the finger's touch, up to
-  60 ms early). The render fails when an attack has no note; the numbers are in
-  `docs/research/intro-sound.md` §11.
 
 ## Site Comments: the shipping feature (2026-12-05, site-comments lane)
 
@@ -3530,89 +2450,6 @@ One round, twelve findings, eleven fixed:
   device enrolls again (storage S11.1 asks for a journaled rebind that keeps the history). In
   phase 1 this is a restore onto another phone or a wiped Keychain; the history is on the
   server's queue only for what was not acknowledged.
-
-## Lobby music withdrawn (2026-12-05, msg-ux-rest lane)
-
-Owner, 2026-12-05, reversing it the same day: "the music and the haptics that go along with it can
-be kept to intros, not in any other screen, that can get annoying".
-Removed, not switched off: the places' hooks (`.lobbyPlace`, `LobbyMusic.enter`/`leave`, the
-glyph before Done), `FeatureUI/Lobby/`, `LobbyRules`, `SoundtrackCue.lobby` and its arrangement,
-the four `lobby-*` scenes in score.json and the render script, `HapticProfile.lobby`, the lobby's
-FixedChoices and signposts, the touch and scroll watch (`setTouching`), and `PageMediaPresence`
-(only the lobby read it). No clip was lobby-only: the scenes were gains on the intro's stems, so
-the bundle loses only score.json rows. The engine keeps its generic hold (the rules use it when a
-run begins held). Music and haptics now play only in the onboarding intro and the update intros;
-Passport's sign-up has music only when one of them leads there.
-
-## Lobby music: Plain's places, heard and felt (2026-12-05, lobby-music lane; withdrawn the same day)
-
-Owner: "add music and haptics for when users go in our menus too, like lobby music in Settings,
-and anywhere else when users are within our app, never in a website." Design and the owner's three
-decisions: `docs/research/lobby-music.md` (a page dimmed behind a full sheet counts as in the app;
-the Messages list plays and conversations stay quiet; on by default). What was built, and where
-the later rules of the intro's music replaced the design's:
-
-- **One engine, one piece.** The lobby is a cue of the intro's soundtrack (`SoundtrackCue.lobby`)
-  on the same stems: four scenes with fewer players (`lobby-a` to `lobby-d`: guitar and bass
-  always, the Rhodes, the brushes or the tune low), each placed at -26 LUFS, about 6 dB under the
-  intro. The scenes are data in `score.json`; `scripts/soundtrack.swift lobby` measures the
-  shipped stems and writes them (no re-render), `render` writes them too, and `check` holds them
-  to -27 to -25 LUFS. No figures and no ending chord: a place has no steps and no finish.
-- **It steps by itself.** The arrangement moves through a, b, a, d, b, c, one step per pass of
-  the loop, from the bar line, over 1.2 s. The design said every two passes of a 20 s loop; the
-  loop is 40 s since the quartet was recorded, so one pass keeps the 40 s. A new visit starts on
-  the step after the last one played.
-- **Pure rules, a thin owner.** `LobbyRules` (Soundtrack) decides everything from one snapshot
-  the owner hands over on every change and before every timer: a place in front, no page showing,
-  no page media, no call, no keyboard, no intro, not Low Power, not hot, not Guided Access. An
-  input nobody reported blocks. `LobbyMusic` (FeatureUI) reads the inputs, runs the timers and
-  owns the run. Nothing exists until a place first shows.
-- **Dwell, cut, grace.** The music begins 3 s after a place is in front. A page showing is a
-  60 ms cut the instant the dismissal starts, with the clock kept for 15 s; a return in that time
-  rejoins after a new 3 s dwell (a cancelled swipe rejoins at once). The keyboard is a 0.25 s
-  hold, ended after 60 s. Five minutes with no touch ends it until the next touch.
-- **The intro's later rules win where the design differed** (owner, 2026-12-05, "Intro music:
-  always recoverable, one saved choice, fades, timing"):
-  - *Fades:* every way back is the soundtrack's 1.6 s equal-power fade-in, not the design's 3 s
-    fade-in and 0.6 s return. Mute 1.2 s, other audio 0.8 s, a lock 0.5 s are the soundtrack's own.
-  - *Recoverable:* another app's audio, a lock, the background and an interruption do not end a
-    lobby run as the design said; the soundtrack silences it and brings it back by itself. Only
-    page media, a call, an intro, Low Power, heat and Guided Access end it, and its return is a
-    new dwell.
-  - *One saved choice, and no master switch.* The design added a Music switch above Sound and
-    Haptic Music. Settings > Music keeps its two rows: Sound Off with Haptic Music off is off.
-    Why: one saved choice everywhere, and the fewest settings.
-  - *The glyph never hides for a choice.* It shows once a run exists, also with everything off
-    (`speaker.slash`), so one tap brings the music back. It hides only for an outside cause
-    (another app's audio, a failed engine). A tap cycles the sound as the intro's glyph does; a
-    long press opens a menu with Sound and Haptic Music. The design's menu-only glyph and its
-    "Turn Off Music" item are not built.
-- **Felt, a step lighter, hands off.** The companion plays with the lobby's caps (0.75, the bar's
-  first note 0.85; `HapticProfile.lobby`), follows a hold's fade, and is quiet while a finger is
-  down or a list still moves, until 1 s after. One recognizer per window sees touches and takes
-  none; after a touch the sheet's scroll views are looked at every 0.2 s until they are still, so
-  no screen reports its own scroll phases. Rejected: per-list scroll reporting in every place (a
-  hook in every list, and a place that forgot one would feel wrong).
-- **What a place is, on screen.** A sheet's root view carries `.lobbyPlace(_:)`. A child view
-  controller with nothing to show tells the dismissal's start (Done, a row, the swipe's first
-  movement) and a cancelled swipe, and counts the sheet as a place only when it was presented as
-  a full sheet: the same screen in the side pane, a popover or a medium detent stays quiet and
-  has no glyph. A page shows in any other foreground window of Plain's that has no place over it.
-  The Messages list and Passport call `LobbyMusic.enter(_:in:)` and `LobbyMusic.leave(_:)`
-  themselves and show `LobbyGlyph()`.
-- **The arbiter is two lines in `IntroMusic`.** An intro's run, or its ending still ringing,
-  forbids the lobby; an intro that begins ends a lobby run first. A link arriving cuts either.
-- **Page media, one answer.** `PageMediaPresence` (WebEngine) follows each tab's own flags:
-  playing (heard or muted), picture in picture, fullscreen, camera or microphone. The shell hands
-  the answer to `LobbyMusic`. Paused media and "unknown since the last navigation" are not
-  counted: the engine does not know a paused player, and nothing of the page's is heard.
-- **Other apps' mixable audio** is looked for once a beat (0.625 s) while a lobby transport
-  runs: iOS reports only audio that does not mix.
-- **Not built, noted:** system UI over a place (the share sheet, a document picker) as a hold of
-  its own; History or Messages in the side pane at Full Width as a place; quiet on hearing-device
-  routes; a duck under Plain's own UI sounds (there are none).
-- No dependency added: CallKit's `CXCallObserver` is a system framework, made at the first place.
-  The call watch must be switched off or replaced before Plain is ever offered in mainland China.
 
 ## Messages: the interface (2026-12-05, msg-ui lane)
 
@@ -3890,71 +2727,6 @@ the Apple login already, and what's the code I need to enter afterwards?"
   Dev "until the invite gate lifts". The gate is off now; whether TestFlight gets them is a release
   call, so the value is unchanged.
 
-## Messages sign-in, from the user's side (2026-12-05, msg-signup-simple lane)
-
-The owner: "this whole sign-in flow needs to be thought about to be user friendly to all users,
-that was the point, not to stick to rules that in the end make it all confusing." The flow is
-docs/research/messages-signin-flow.md (researched, two Codex UX rounds); where older specs
-disagree, it wins.
-
-- **Two ways in, each both signs in and signs up:** Apple's own Continue with Apple button, the
-  main action, and a quieter Continue with Email under it (owner: "leave sign in with Apple
-  neatly"). One line under both: "Message friends who use Plain."
-- **Email sign-in** (auth §4A, wire §3A): a 6-digit code, no password. Server: `email_identities`,
-  `email_codes` (keyed HMAC, 10 minutes, 5 tries, one live code per address, 30 s between sends),
-  Resend through `PLAIN_RESEND_API_KEY` and `PLAIN_MAIL_FROM`, `PLAIN_MAIL=log` on dev without a
-  key, `POST /v1/dev/email-code` behind the dev secret. Reason for a code over a magic link: the
-  person stays in Plain, and iOS offers the code from Mail above the keyboard.
-- **Check Your Email:** the whole address with Change Email, Open Mail (the installed mail apps
-  through `LSApplicationQueriesSchemes`: Mail, Gmail, Outlook, Spark, Yahoo Mail, Proton Mail,
-  Fastmail; one is named, several are a menu), one-time-code AutoFill, the sixth digit sends,
-  paste replaces, Resend after 30 s. A closed Passport reopens on this step while the code
-  works. A likely typo in a common domain offers its fix ("Did you mean ana@gmail.com?").
-- **The email:** the code leads the subject and the first line; the last line binds it to the web
-  host (`@plainbrowser.com #123456`), Apple's domain-bound one-time-code format.
-- **One profile screen for new accounts:** Name (optional, prefilled from Apple) and Username
-  (prefilled from the name, never from the email address), then Start Messaging. "Username" on
-  screen, never "handle"; no "passport" in the flow's words.
-- **The card's print costs no tap:** the stamp lands, the card holds 0.9 s
-  (`FixedChoices.passportPrintHold`), then Messages.
-- **Errors say what to do next**, every one spoken to VoiceOver ("Checking code" too).
-- Delete Account for an email account confirms with a fresh code in an alert.
-- Not done: linking Apple and email to one account (phase 2); keeping the code step across a
-  relaunch.
-
-## Intro music: one glyph, on at every launch, never saved; the ringer does not matter (2026-12-05, ringer-fade lane)
-
-The owner, testing on the Duo: "by default play unless user toggles it, and it shouldn't save its
-state on restart; this simplifies the music thing", then "music and haptics mute should be one
-button, not two separate controls." This replaces the same day's three-choice music glyph
-(Automatic, On, Off), the haptic music's own glyph and Settings > Music.
-
-- **`.playback` with `.mixWithOthers`, always.** Heard whether the ringer is on or off; the
-  category never changes after the first start, so the category switch and its own hand-over
-  check in `setMusic` are gone. The guard that finds a page's session before a start stays.
-  An earlier answer in this lane (a timed silent system sound to fade the music in when Silent
-  mode turns off; no public API reads Silent mode) was dropped unshipped: the ringer no longer
-  matters.
-- **One glyph, two states** (`MusicToggle`: `speaker.wave.2` / `speaker.slash`, "Music",
-  On/Off, a toggle) immediately before Skip and Passport's close control. Off fades the music
-  out over 1.2 s and the haptic music with it on the music's envelope; On fades both in over
-  1.6 s. `HapticCompanion` follows `Soundtrack.music` and has no choice of its own. With no
-  Taptic Engine the glyph is the music's alone.
-- **Session only.** `Soundtrack.music` starts On at every launch and is never written. The keys
-  earlier builds saved (`PlainIntroMusic`, `PlainIntroHapticsOff`) are deleted the first time
-  the soundtrack is made. `FixedChoices.soundtrackMusicKey`, `introHapticsOffKey` and
-  `introHapticsDefaultOn` are gone.
-- **Settings > Music removed** (its rows, footer and UI test): nothing to set when nothing is
-  kept.
-- **VoiceOver no longer silences the music.** That rule belonged to Automatic (On was always
-  heard under VoiceOver); with On the default it would have been a glyph saying On over silence.
-  `FixedChoices.soundtrackSilentUnderVoiceOver` and the VoiceOver condition are gone; the glyph
-  is in the top row for anyone who wants it off.
-- **Kept:** the user's own audio wins (silent while it plays, the fade-in when it ends), recovery
-  after a lock or an interruption, a page's audio taking over.
-- **The lobby** is being removed by another lane; its glyph was only kept compiling (one tap
-  toggles the same choice).
-
 ## Messages UX pass: report, block, Site Comments, the intro's line, Share (2026-12-05, msg-ux-rest lane)
 
 Owner, after the Duo test: "user friendly to all users, ... not to stick to rules that in the end
@@ -4002,132 +2774,6 @@ Site Comments gaps.
 - **Two links to one site** are named apart for VoiceOver by their path's last part as words
   ("nytimes.com, gift cookies", up to `FixedChoices.commentLinkSpokenWords`), or by their place
   ("nytimes.com 2") when that part has no letters or is the same. A single link keeps its host.
-
-## Intro on wide screens: one composed spread (2026-12-05, intro-wide lane)
-
-Owner, on the Duo: "layouts on the open screen are a bit weird". The UX pass
-(docs/research/messages-ux-pass-rest.md) traced it to the two-column layout every intro step
-shares (onboarding, the Messages step, the update intros): the headline was centered on its own,
-the picture on its own, the buttons pinned to the other column's foot and the top row only over
-the picture, so the parts read as scattered. This replaces the two-column part of "Intro on wide
-screens" (2026-12-03); the phone layout is untouched.
-
-- **A book's spread, art first.** The art (the dawn window, the mark, the step's picture) leads;
-  the headline, its line and the buttons follow in the trailing column, the buttons at its foot,
-  under the right thumb (mirrored in a right-to-left language). The 2026-12-03 entry put the
-  words first for the reading position; the owner's ask is a reading order of art, headline,
-  line, buttons, which is the phone's own order.
-- **One center line.** The headline group sits on the center line of the room under the window,
-  the same line the picture is centered on; it rises only to keep 24 pt over the buttons
-  (`CenteredAboveFoot`), and scrolls above them only where it can't fit.
-- **One top row.** The rings sit on the window's sky at its leading edge, as on the phone; the
-  music's glyph and Skip sit on the paper over the words, in ink, on the same center line, Skip's
-  word on the spread's trailing edge. The window was 12 pt inside its column; it now spans the
-  column, so the window and Skip mark the spread's two outer edges. On the Duo's inner screen on
-  its side the safe area keeps 84 pt clear at the right for the clock, which only fills the top
-  corner: there only Skip's row stays clear of it, and the headline, its line and the buttons take
-  the column to the 24 pt margin and center in it, as the art does at the left (2026-12-22; they
-  stood 42 pt off before). In a right-to-left language the art is on that side and keeps clear
-  whole.
-- **Margins and size.** The spread keeps the phone's 24 pt margin from the safe edges
-  (`introWideMargin`), including the top where the screen has no status bar (the Duo's inner
-  screen in landscape), and stops at 760 pt tall (`introWideMaxHeight`), centered: an iPad Pro
-  shows one 1000 x 760 composition, not parts spread over 1032 pt.
-- **Only where it is wider than tall** (`IntroRules.columns` takes the safe height): an upright
-  iPad mini (756 pt) or iPad Pro (1032 pt) was wide enough for two columns and showed two narrow
-  columns on a tall page. It now gets the one-column layout, like the Duo's inner screen upright.
-- **The Messages and default steps' art fills its column** (Codex design review: a short window
-  with the conversation floating far under it still read as scattered): the window runs down to
-  the room the picture needs (`widePictureRoom`, 150 pt), as the promise step's runs down to the
-  mark, and the words center on the whole column. The update intro's slide is the Messages step.
-- **One column, aligned:** the window is the column's width (440 pt, `windowWidthLimit`) instead
-  of 520, so the window, the sheets and the demos share their edges, and the page (860 pt at
-  most) sits in the middle of a tall screen instead of hanging from its top.
-- **Not taken from the review:** a header row above the art (the rings stay on the sky, Plain's
-  look on every screen), a cap on the gap between the words and the buttons (the words stay level
-  with the picture), and buttons pinned to the bottom of an iPad Pro outside the capped spread
-  (one composition wins over the last 130 pt of reach on a 13-inch screen held at rest).
-
-## Sign-in on one page that reveals itself, everywhere (2026-12-05, signup-reveal lane)
-
-The owner: "I like the whole sign up to be the same page. We don't need to go to different
-slides for it." Research and words in docs/research/messages-signin-flow.md, "One page that
-reveals itself".
-
-- **One view, every place.** `PassportSignInForm` is the sign-in on the Passport's sheet (every
-  way into it: the Messages chip and menu, a shared post or profile link, a scanned code, Sign In
-  to Comment, "Sign in again" after a session ended) and on the intro's Messages step (onboarding
-  and the update intro). The intro no longer hands off to a Passport sheet for the email, the
-  profile or the print: it owns a `PassportFlow` for the step (`PassportHost.introFlow`), made
-  when the step comes and let go when it leaves; a code that is out waits for the next Passport
-  this launch, as before.
-- **Apple stays on top** through the email and code parts (HIG: never less prominent than another
-  way in; changing one's mind is one tap). It goes once the account is in.
-- **Continue with Email is the field's own shape.** A bordered capsule the height of Apple's
-  button that grows into the field's rounded card where it stands; the arrow inside the field
-  sends the code (no separate Send Code button). With the code out the address stays, greyed,
-  with Change; a tap on it opens it again.
-- **The code part is small.** The code field, then Open Mail and Resend Code side by side; the
-  spam hint only once Resend is on. "Enter the code we emailed you." replaces "Check Your Email"
-  and its three lines.
-- **The profile opens in place of the buttons** with one Continue (was Start Messaging). On the
-  sheet the heading becomes "Your Profile"; the card shows the username as it is typed where it
-  fits over the keyboard. On the intro the print plays where the fields were, then the step goes
-  on by itself.
-- **Room for the keyboard.** The step and the sheet are one scrolling page whose content is at
-  least as tall as the room, the form at its foot; the open field is scrolled clear of the
-  keyboard after it rises (`passportKeyboardSettle`, 0.3 s). The intro's conversation picture
-  steps aside while a field is open. On the regular intro layouts the spread may shrink for the
-  keyboard on this step only.
-- **Kept:** Apple's name memory and the fresh-install sign-out (lead, `messages`), the server and
-  its routes, `PassportFlow` as the one source of truth (it gained `formPhase` and `isBanned`
-  only), every scripted scene; the intro's gained `-PlainIntroPassport <scene>` for captures.
-
-## Sign-in: every route lands, and the name Apple sends is never lost (2026-12-05, signup-reveal lane)
-
-The owner: "really figure this flow out so it's solid and makes sense no matter the route the user
-takes." A state walk of `PassportFlow` against the engine (whose account events reach the UI
-after each call returns) found these, now fixed:
-
-- **The name is kept by account until the profile is saved** (`AppleNameMemory.remember`). Apple
-  sends the name once and the credential is gone when the sign-in returns, but the profile can be
-  left at many points: Not Now on the intro's profile, the sheet swiped away, the app killed, a
-  link that cut the intro while Apple's sheet was up, a save tried before the account's keys were
-  made (it waited 30 s, then gave up for good). Each of those opened a later profile with an
-  empty name, or a Passport with none. Now: the name from Apple's sheet waits in one pending slot
-  (10 minutes) until the account is known, is then kept by account id (with whatever the person
-  typed, kept when the profile is left; a name cleared on purpose stays clear), and is saved by
-  whichever Passport next sees the account ready with no name. A failed save keeps it for the next
-  try; an account that already has a name keeps its own and the kept one is dropped. In the app's
-  own defaults, so deleting Plain deletes it.
-- **A username is sent once.** `setHandle` returned before the engine's account event: Continue
-  turned back on for a moment and a second tap sent the username again. It now waits for the
-  event (as the sign-in does since 72b619e3), up to `passportSessionWait`.
-- **The chip opens Messages once the account has a username**, not only once it is ready. A new
-  account's print and a returning account's sign-in end while the device's keys may still be
-  made; the chip then reopened the Passport over the Messages it had just asked for.
-- **Continue with Email works while the session is read.** In the first moments after launch the
-  tap did nothing visible; the field now opens at once.
-- **No lock line.** The owner: "Only you and your friends can read them." — "I don't like it there,
-  not needed." Gone from the sheet's heading and the intro's step (phone, wide, update intro). The
-  heading says "Message friends who use Plain." in both places; the line under the buttons speaks
-  only for a failure or "Sign in again to use Messages."
-- **Codex code round (same night).** A returning account whose event lands after the wait still
-  goes straight to Messages, once (`signedInIfDone`); a username whose event is late keeps
-  Continue busy until it lands, so it is never sent twice; the name and username fields and the
-  code field ignore typing while their answer is out (the answer is about what was sent); a new
-  Apple sheet, a failed sign-in or an email sign-in clears the pending name, so an email account
-  never gets an earlier Apple sheet's name; another account's profile starts with empty fields.
-  The pending slot lives up to a day, so a restart that cut an Apple sign-up still finds it.
-- **Codex design round (same night), taken:** the intro's heading says "Your Profile" on the
-  profile (as the sheet does) and on the phone its line steps aside while a field is open, so the
-  heading stays in view over the keyboard; the last control of the open part keeps a little room
-  over the keyboard; the wrong-code line is "That code didn't match. Try the newest email."
-  **Not taken:** a "Send Code" text button (the arrow in the field and the keyboard's Send are
-  Apple's own pattern, and the line under the field says a code is coming); persistent labels over
-  the profile fields (the line under them names both, and the placeholders say Name (optional) and
-  username); a smaller blank card and a fixed top-aligned form (the card is the sign-up's
-  signature, written as the username is typed); darker field prompts (system placeholder color).
 
 ## Messages safety and the App Store gates (2026-12-05, fix-safety lane)
 
@@ -5459,28 +4105,6 @@ replaces "The word filter ships empty." above.
 - **Changing the list:** edit `blocked-words.txt` and deploy; `TestBlockedWordsFileLoads` pins
   the count, so update it with the list.
 
-## Messages' intro steps ship in TestFlight (2026-12-06, release-verify)
-
-The owner approved the Messages TestFlight release on 2026-12-06. `FixedChoices.updateIntroMessagesShips`
-had kept the update intro and onboarding's Messages step to Plain Dev, "and the flag flips with" the
-owner's approval of the chat design (lead, 2026-12-05). Left as it was, the TestFlight build would
-show updaters no Messages intro and new users no Messages step. Now `true` in every build.
-- An isolated test run still gets onboarding's Messages step only with `-PlainIntroMessages`
-  (Debug), so the intro's walk-throughs (`IntroTests`) keep their fixed steps, as the
-  default-browser step needs its own argument there.
-- Test: `UpdateIntrosHistoryTests.messagesShipsInEveryBuild` (fails under the old value: `swift
-  test` runs without the `.dev` id) and `onboardingOffersMessagesOutsideTestRuns` (iOS).
-
-## Passport from the browser plays no music (2026-12-06, release-verify)
-
-The owner's rule (2026-12-05, "keep to intros, not any other screen"; decisions, "Remove lobby
-music") gives Passport's sign-up music only when an intro leads there. `PassportHost` still started
-a sign-up run once per launch for any signed-out sheet: from the page sheet's Messages chip, the
-Messages list, a link. Since the intros run Passport's flow in place on their Messages step, no
-intro opens that sheet, so the sheet now has no music and no glyph (`PassportFlow.hasMusic`).
-`PassportSoundtrack` and `FixedChoices.passportMusicOncePerLaunch` went with it. Found by the
-release check: the update path's Messages entry showed the music glyph in Passport's header.
-
 ## Add Friends: one screen for every way to add someone (2026-12-07, add-friends-ux lane)
 
 - **Owner (2026-12-07), after the TestFlight build:** "the adding friends is a bit cumbersome…
@@ -5654,40 +4278,6 @@ sections after it; wire §8A.
   the lead).
 - **Two-simulator test**, `scripts/nearby-pair.sh`: two fresh dev accounts find each other, add
   and accept. Debug only (the test sign-in is Debug only).
-
-## The update intro shows on the first cold launch after an update (owner, 2026-12-07)
-
-The owner updated TestFlight build 2612062316 and never saw the Messages update intro: the "calm
-startup" rule deferred it whenever the launch reopened the last tab (away under 4 hours), and on
-any touch, typing or late splash. Owner: it must show on the first cold launch after an update,
-even when Plain reopens the last tab. Now (`docs/research/update-intro.md` §3.1, §3.4):
-- **Every opening.** `UpdateIntroRules.mightShow` no longer reads the opening screen: `.search`,
-  `.searchOverLastTab` and `.lastTab` all take the hold. Over the last tab the restored page
-  waits behind the intro; closing it gives the page back exactly as it was, the bar resting and no
-  keyboard (focus is restored only to an untouched launch search).
-- **Still never:** over a link, widget, shortcut, Spotlight, Handoff, import or new-window launch;
-  after onboarding in the same launch; when the check says `notNeeded`; a second time. A launch
-  where it can't show (a link, offline, the Keychain locked, the app left during the splash)
-  defers it to the next cold launch, whatever that one opens to.
-- **The splash's endings.** Every ending shows it but `.left` (the app left the foreground).
-  `.skipped`: the splash keeps the touch that ends it, so that touch acts on nothing and never
-  stops the intro. `.missed` (pictures late, no splash): it shows once the check answers.
-- **What stops it: something the person started.** Typing or any hardware key during the
-  splash (a typed search, a key command: `BrowserWindow.hasBeenPressed`); a tapped link or form
-  (`WebViewPool.tappedNavigations`); a changed launch screen (the search closed or typed into, the
-  bar opened, another tab than the restore showed, a sheet, the gallery:
-  `BrowserViewController.isOnUntouchedLaunchScreen`). A second touch during the splash's 0.12 s
-  fade (a double tap) is judged once every finger is up and 0.3 s later
-  (`FixedChoices.updateIntroTouchSettle`, time for a tapped link's load to start), so a tap on
-  nothing or a scroll still shows it. Codex's review rejected a first draft that deferred on any
-  touch that reached the app: stricter than the owner's "unless the touch started something".
-- **Leaving ends it.** The owner scene resigning active or going to the background while the
-  attempt is pending (also after its splash, while it waits for the check or a lifted finger)
-  defers it to the next cold launch (`UpdateIntroAttempt.sceneLeft`). A missed splash's ending
-  reaches the attempt only once the scene is active.
-- **A late check is waited for**, at most `FixedChoices.updateIntroCheckWait` (1 s): a `missed`
-  splash always ends before the check starts. Past it: `late`, next cold launch.
-- **Accepted limit, narrower:** someone whose every cold launch comes from a link never sees it.
 
 ## Messages: photos, videos and files; Undo Send for 2 minutes (media-send, owner 2026-12-07)
 
@@ -5869,41 +4459,6 @@ look (docs/state-rules.md, the share sheet and Send in Plain rows):
   (`ShareChoices.avatarCacheBytes`), decoded off the main thread at the grid's pixel size; a face
   scrolled away is decoded again. `ShareSheetTests.testACrowdOfPhotosStaysLight` scrolls 300
   faces with photos.
-## Messages, easy to find (2026-12-07)
-
-- **Asked:** TestFlight friends said "messages are too hidden"; the owner asked for a more
-  accessible, still elegant design and picked three entry points beside the page sheet's chip and
-  the pane's segment: a glyph in the pill, a start screen shortcut, and a red dot on More.
-- **Chosen:**
-  - **The pill's glyph** (`ControlRules.pillMessages`): `bubble.left.and.bubble.right` at the
-    resting pill's leading end, opposite Reload, sized and weighted as Reload. It shows to
-    everyone wherever the app has Messages, signed in or not (a tap signed out opens the
-    Passport: the owner wanted it visible to all), in private tabs, the reader and on the start
-    screen. Messages is a place, not a page, and the pill keeps one shape across states. It goes
-    with the open field and while Hide Items picks; the collapse fades it with Reload and keeps
-    its room, so a scroll changes alpha only. Page Appearance moves beside it toward the host,
-    and on the phone bar's narrow pill still yields first. On a pill too narrow for the host's
-    shortest form beside the glyph and Reload (the inner screen upright with the side pane open,
-    where it read "l…ost"), the glyph yields too, by measured width. Where Messages is the side pane's
-    section the glyph is selected and its tap hides the pane, as Safari's sidebar button does.
-  - **The start screen's shortcut,** second under the mark, in every mode, with the unread count
-    as an app icon's badge (red, white digits, "99+" past 99). The empty tabs' card pictures are
-    keyed by the count too, so a card never shows a stale badge.
-  - **More's dot,** the system's red indicator (8 pt). On the Duo's vertical bar it is the bar
-    item's own `UIBarButtonItem.Badge.indicator()`.
-  - **One count everywhere:** the app icon's (`MessagesService.unreadCount`, muted conversations
-    excluded), the chip's "2 new" included. `MessagesUnreadWatch` reads it through Observation;
-    the service sets it only when the number changes, so each window updates once per change,
-    off every scroll and layout path.
-  - **No pop-in at launch:** the app sets `MessagesEntry.isOffered` before any window, so the
-    glyph and the shortcut are there from the first frame; the service still comes after it, and
-    a tap in that moment makes it (`MessagesEntry.makeService`).
-- **Not chosen:** a glyph only when signed in or only with unread (it would come and go, and the
-  owner wants it found); a count on the pill (a dot reads at a glance and keeps the pill quiet).
-- **Concern noted:** with unread, the phone bar shows two red dots, the glyph's and More's. Both
-  are the owner's picks; dropping More's dot where the glyph shows is a one-line change if he
-  finds it noisy.
-
 ## A link from a thread makes way for the page (2026-12-07)
 
 - **Superseded for links 2026-12-26** by "A chat's link opens one new tab" (end of this file): the
@@ -6016,21 +4571,6 @@ of ours. Guide: `docs/app-review-guide.md`.
   a second reviewer on another Apple Account would otherwise meet the first reviewer's key.
 - **Handles:** `plain.review` and `plain.team` are reserved words (handles rule 6). Only this
   command assigns them, so setup takes a held one back after a deletion.
-## Splash polish: the status bar and the keyboard arrive with the app (2026-12-07, splash-polish)
-
-- **Status bar.** The splash's window holds the icon field's status bar (dark text over Dawn's
-  mint). It now hands over to the app's style as the opening clears the top of the screen
-  (`FixedChoices.splashStatusBarAt`, 0.45 s into the dive), with the crossfade on the Reduce
-  Motion and no-art paths, on a skip, and before the window goes on every path. Before, iOS kept
-  the dark text over a dark app for ~0.3 s after the splash (captures, 17 dark mode).
-- **Keyboard.** `FixedChoices.splashKeyboardAt` 0.6 to 0.45 s: the keyboard shows its first rows
-  ~0.1 s (device) to ~0.25 s (simulator) after it is asked for, so at 0.6 it rose a beat after
-  the dive had cleared. Simulator captures: first rows ~0.15 s after the clear, from ~0.3 s.
-  The device pass confirms the device timing.
-- **The crease sliver** in splash-fold-all's strip did not reproduce at 6x slow, before or after
-  (the fold already renders with 4x MSAA); the dark stair-step in that frame reads as the video's
-  compression on a hard diagonal. No change.
-
 ## App Store header and search results assets (2026-12-07, store-assets lane)
 
 iOS 27's App Store shows an optional creative asset in the product page header and in search
@@ -6162,36 +4702,6 @@ waited unseen until Plain was opened. Now a request gets one notification.
   simulator grants notifications only through the Passport's prompt after a first send); the tap
   is covered by the delegate test and the opening by the shell's existing notification path.
 
-## The default-browser card trusts a web link, waits for a real "not the default" (2026-12-07, fix-default-card)
-
-TestFlight: the empty tab offered Set as Default Browser on a phone where Plain already was the
-default; the card left only after the button's trip to Settings, whose return asks the system
-again (docs/feedback.md). The system answers `isDefault(_:)` four times a year (Apple's page,
-rechecked today), so Plain keeps the answer, and two kept states showed the card: a "not the
-default" from before the user picked Plain in Settings themselves (the next scheduled ask was 180
-days out), and a read that failed with no answer before it.
-
-- **A web link from another app is the answer, for free.** Apple: "The system invokes the default
-  web browser in iOS whenever the user opens an HTTP or HTTPS link." So an http or https URL in a
-  cold launch's `urlContexts` or in `scene(_:openURLContexts:)` records "is the default" and
-  retires the card (`DefaultBrowserStatus.recordLinkFromAnotherApp`), without spending an answer.
-  Not Plain's own scheme (widgets, App Intents, Passport links, the Debug `from=app` test link).
-  Not Handoff (`continue userActivity` with a web page), although the brief suggested it: Plain
-  advertises its own pages for Handoff, and those reach Plain on another device whatever its
-  default is. Not on a Mac, where any app can be handed a link. Only while the prompts are on, so
-  isolated test runs write nothing; with `-PlainForceDefaultBrowserPrompts` a link still retires the
-  card, which is how `EmptyTabCardTests` proves it.
-- **No card without a "not the default".** The card used to wait only for the first answer, and a
-  failed read (rate-limited, or any error) counted as one. Now only a cached "not the default"
-  shows it; a failure waits for its retry date and shows nothing meanwhile. A missed offer costs
-  little; a wrong one is the bug.
-- **A stale "not the default" is asked again after 30 days, within a budget.** The scheduled asks
-  (the first, and the recheck at `defaultBrowserRecheckInterval`, now 30 days, was 180) run only
-  while fewer than `defaultBrowserScheduledAnswers` (2) answers came in the last 365 days, counted
-  in the defaults (`answerDatesKey`). The return from Settings is never held back by the count, so
-  it keeps at least two of the system's four. Rejected: a recheck tied to the card being on
-  screen; the card can show at any launch, so "about to show" is every foreground, the same
-  trigger with more code.
 ## The pill: Messages only while unread, Site Comments always (2026-12-07, pill-comments)
 
 - **Asked:** build 2612070846, owner: "the message in the address bubble is weird. seems like the
@@ -6564,140 +5074,6 @@ Owner feedback, 2026-12-07 (docs/feedback.md). Two changes to private mode, both
   a slide of the tab sets (on a phone there is no tab set on screen to slide, and a mode change
   keeps its place, docs/ui-motion.md §4.2); a window-wide `transitionCrossDissolve` (the pill
   rising into the field would show twice). Signpost `tab.privateModeSwitch`.
-## Post previews: every shared link gets its card (2026-12-07, post-previews lane)
-
-Owner: "the experience needs to be improved for instagram links I don't even see the preview in
-the thread like I was on instagram does. probably needs to be reviewed for other platforms too".
-The audit, each platform's sources and the limits are in `docs/research/post-previews.md`.
-
-- **A link shared from another app is built into a card by Plain, when Plain sends it.** The
-  Share extension still writes only a record (it never sends: "Messages: extensions"); the app's
-  import builds the card with the same `CardBuilder` a pasted link uses, within
-  `FixedChoices.messagesShareCardWait` (4 s). Not in the extension: the app sends the message
-  anyway, and one builder in one process keeps the fetch rules in one place. The cost: the
-  message shows in the thread up to 4 s after Plain opens. (Superseded 2026-12-08: the
-  extension sends now, so it builds the card; see "A shared post is one card, whoever sends
-  it".)
-- **What the sharing app hands over fills the card, and never overrides the page.** The item's
-  title, and its preview picture when it offers one, are kept with the record (`picture.jpg`
-  beside it, a card-sized JPEG) and used only where the page gave no words or no picture. A
-  page's own author and caption are better than "Reel from …"; a walled or slow page still gets
-  a card with a picture.
-- **A share or short link is the post it leads to.** The card carries the post's canonical
-  address when the fetch's redirects end on one (`vm.tiktok.com`), or when the page names it
-  in `og:url` and is on the same site (Instagram's `/share/` links). So the mark, the play
-  glyph and the tap (the post, not a plain page) are right. The page's claim is trusted only
-  for its own site: a page can never get another site's mark.
-- **A sign-in page is never read into a card.** A fetch that ends on a login, consent or
-  challenge page, or on the site's front page in a post's place, gives nothing. Before, such a
-  card said "Log into Facebook".
-- **Send waits for a card in progress, 1.5 s at most** (`FixedChoices.messagesCardSendWait`),
-  then sends what is ready. Before, a link pasted and sent at once went as text. Not longer: a
-  slow site must not hold a message. A card is never upgraded after it is sent: the protocol has
-  no card edit, and a later upgrade would be a fetch the receiver's copy depends on after the
-  fact.
-- **Marks for ten sites, by host, as SF Symbols** (`CardSite`): Instagram `camera`, TikTok
-  `music.note`, YouTube and Vimeo `play.rectangle`, X `quote.bubble`, Reddit
-  `bubble.left.and.bubble.right`, Facebook `person.2`, Threads `at`, Spotify `waveform`, Apple
-  Music `music.quarternote.3`. No logos: Plain ships no one else's marks, and none is licensed.
-  The site's name is on the card in text, which is what names it. `SocialLink.Platform` stays
-  the four sites with a post frame; `CardSite` is only the card's mark and name.
-- **X is read from its own page first, its oEmbed second.** The page gives the post's picture;
-  the oEmbed never did. Same company, no cookies either way.
-- **Reddit is read from its keyless oEmbed only.** Its pages answer a logged-out phone with a
-  check page, and answering a bot check is out.
-- **TikTok has no keyless source left.** Its oEmbed now returns only the player's iframe (no
-  title, author or thumbnail; measured 2026-12-07), and its page's head is its slogan. The card
-  is the handle from the address plus what TikTok's share sheet hands over.
-- **YouTube's picture is shown at the video's shape.** The oEmbed thumbnail is 4:3 with black
-  bars; the card's place is 16:9 (9:16 for a Short) and the picture fills it, so the bars are
-  cropped away. The stored picture is unchanged.
-- **The caption is two lines,** not three (`ChatCardLayout.captionLines`; owner's brief). A
-  page's card shows its headline rather than its description, under the site's own name.
-- **Never "Link" with an address.** A card with nothing read says what the address is:
-  "Instagram reel", "YouTube Short", "Reddit", or the host.
-- **The composer shows a link's card being read:** the row appears at once with the site's
-  mark, the address and a spinner in the picture's place (a wait with no known end; the
-  system's spinner, as elsewhere in Messages).
-- **No wire or storage change.** `MessageCard` is unchanged; the handoff record's JSON is
-  unchanged (the picture is a file beside it, and an older app ignores it).
-## The post viewer (2026-12-07, post-viewer lane)
-
-Owner (2026-12-07): "the media should open in a sort of web view that gives me the option to make
-it into a tab in the browser. this will prevent users from having a bunch of open tabs etc. make
-it performant maybe even caching things properly if you think is worth it and it can be done
-elegantly". Research and the per-platform table: `docs/research/post-viewing.md`.
-
-- **A card's tap opens a viewer over the chat, not a tab.** This supersedes "post tabs" (a new
-  tab per card with a typed way back, `MessagesOpener`, the post frame as a tab's first page:
-  "The post frame (2026-12-05)" above, first bullet and "Back from the full site"). Kept from
-  that design: the post frame itself (the platform's official embed under Plain's header, its
-  fallback, "Tap to reload", "Open in <platform>", nothing loading before the post is on
-  screen, the cap of two live embeds), YouTube on its own mobile page, and the card-to-page zoom
-  with the card's picture standing in until the page paints. Post tabs made before this build
-  keep their way back (`MessagesEntry.openers` is still read); no new one is made.
-- **The viewer's page is a tab that is in no list** (`EngineTabs.makeDetachedTab`). The pool
-  owns its web view as any tab's, and the post frame is tab state already, so the viewer needed
-  no second kind of web view and no second frame. The store never hears of the page: no card in
-  the switcher, no row, no saved state, no iCloud tab, no relaunch restore, no `PostFrames`
-  entry. The pool writes nothing of it to disk either (`Tab.isDetached`: no state file, no
-  thumbnail), so a crash leaves no trace of a post that was only looked at. Considered: a hidden entry in `TabStore` (every list, count and sync path would need to
-  skip it), and a separate web view outside the pool (the pool owns every web view; and a
-  promotion would then have to reload).
-- **"Open as Tab" moves the same web view.** `EngineTabs.adoptDetached` puts the page's id in
-  the store and `show(tab)` re-parents the web view (`WebViewPool.attach`, which already moves
-  an attached tab between panes without a reload). Nothing loads, and what plays goes on
-  playing; the UI test checks the tab's navigation count is unchanged. The tab opens at the end
-  of the list, as a tab the user asked for; it has no way back to the conversation (it is a
-  tab now, and Messages is one tap away).
-- **History starts at "Open as Tab".** A post looked at in the viewer is not a visit: nothing
-  is written to History, the address bar's suggestions or the Privacy Report while it is only
-  in the viewer. On promotion the page on screen is recorded once, as a link visit, and every
-  later page as usual. Why: the viewer is a look at something a friend sent, and the owner's
-  point is that it leaves nothing behind unless asked.
-- **Private mode.** The viewer's page is always a regular page of the window's profile, as post
-  tabs were ("cards never open in a private tab"): Messages is the signed-in account's and is
-  never private. In a window showing a private tab, "Open as Tab" opens a regular tab, and the
-  window shows it alone (the tab model's one-window-one-mode rule), exactly as a card's tap did
-  before.
-- **Close keeps the page warm for one minute** (`FixedChoices.postViewerWarmSeconds`). The page
-  pauses (`pauseAllMediaPlayback`, its embed's too) and waits in a hidden view; the same card
-  again within the minute shows it as it was, with no load. One page shows and at most one
-  waits: another card, the minute's end, a memory warning or the window's end releases it. No
-  cache of our own: WebKit's HTTP cache already serves a second load of the same post, and a
-  media cache would store the platforms' video (YouTube III.E.1, App Review 5.2.3).
-- **No load before the tap** (`FixedChoices.postViewerLoadsBeforeTap = false`). Loading on
-  touch-down would save about 100 ms and would fire on every scroll that starts on a card;
-  loading the first visible card's embed would tell the platform which posts the user's friends
-  sent, before the user chose to look. The load starts at the tap and runs under the 0.3 s zoom,
-  from the pool's pre-warmed web view.
-- **Placement.** Over Messages' full-screen surface the viewer is the screen and zooms from the
-  card. With Messages in the side pane (the Duo's inner screen, iPad) the viewer takes the page
-  area beside the chat, in a fade, and the chat stays: there the page area is the natural
-  place for a post, and a second full-screen layer would hide the chat it came from. Another
-  card's tap replaces the post shown. Showing another tab or the switcher from the bar closes it.
-- **The header:** Close, Back (only when the page went on from the post), the page's title and
-  host (the host only over a post frame, whose own header names the author), "Open as Tab"
-  (`Glyph.open`, the glyph "Open in a tab" already has), and a menu with Share and Copy Link.
-  A swipe down on the header drives the closing zoom under the finger, by the opener swipe's
-  commit share and flick speed.
-- **Gestures agree with the swipe-back rules** (`docs/research/gestures-audit.md`). The viewer
-  is a look at one thing, like the photo viewer: it has no Back of its own and closes with a
-  swipe down on its header (the page under the header scrolls). The leading edge is the page's
-  own Back when the page went on from the post (WebKit's swipe). The browser's own edge swipes
-  (the opener's, the sidebar's, the side pane's) stand down while the viewer is up, as they do
-  under Messages: beside the side pane they would have acted on the tab hidden under it.
-- **A window the page opens** (`window.open`, `target=_blank`) promotes the viewer first, so the
-  new tab has an opener in the list; while the viewer is still opening or closing, the window
-  is refused. `window.close()` closes the viewer.
-- **Signposts:** `postViewer.open` and its first frame, `postViewer.ready` (the tap until the
-  post can be watched: the page's load ended, or the embed shows), `postViewer.close`,
-  `postViewer.promote`, `postViewer.warmDrop`, `postViewer.menu`.
-- **Left for the app-links lane:** when an app takes the link the viewer's page was loading
-  (`pool(_:appTookLinkIn:)`), `closeTabTakenByApp` ignores a tab that is in no list, so the
-  viewer stays open on an empty page until Close. One line there (`dismissPostViewer()` when
-  `isPostViewerTab(tab)`) closes it; that file is `app-links-stay`'s.
-
 ## Every reply accepts a DM request, whatever it carries (2026-12-08, messages-audit)
 
 Owner question OQ-55, decided by the lead: fix the media path, do not keep the quirk.
@@ -7104,114 +5480,6 @@ address and title, and Plain could then show (or re-seal) a different card for t
   with a large page is not measured on a phone yet. Send waits up to 4 s for a slow page.
 
 
-## Post View (2026-12-08, post-view lane)
-
-Owner (2026-12-08), correcting the app-links-stay direction: "if a link opens to an app go to
-the app, don't disrupt that intended iOS feature. I just wanted when we do stay on our app for
-it to show properly and allow me to play it and watch them, so I can send it to my friends that
-don't have the social media app. Do allow users to see the actual website by showing our view
-as an obvious sort of read mode that we provide, but have an obvious way to close it and go to
-the actual page." Research and the per-platform table: `docs/research/post-viewing.md`, "Post
-View". Branch `app-links-stay` (allow without trying app links) is shelved; nothing of its
-policy is used.
-
-- **App links first, always.** Post View never decides at a navigation's start. In a tab it is
-  decided when the page's answer arrives (`decidePolicyFor response`): by then WebKit has
-  offered a tapped cross-site link to its app (`.allow` on the action, unchanged), and Plain's
-  own loads from other apps, chats and comments were offered to iOS before the tab was made
-  (`AppLinkCenter`). A link an app takes never gets an answer in Plain. No private policy value
-  is used.
-- **A card's tap asks iOS first** (`UIApplication.open` with `universalLinksOnly`, through
-  `AppLinkCenter.check`, source "card"): an installed app that claims the post's link opens it;
-  otherwise the viewer opens over the chat, with Post View inside it, as before. This replaces
-  the owner's 2026-12-04 choice ("the card opens the frame even when the app is installed");
-  the lead confirms it with the owner. A no-app answer took 4 to 161 ms in the simulator
-  (app-links §3); a second tap meanwhile does nothing.
-- **What Post View is.** The post frame (2026-12-05) under a new name: the platform's official
-  embed in Plain's host page, in an embed web view of the pool's, under Plain's header. The
-  header's action is **Show Website** (was "Open in <platform>"): a tinted capsule, always on
-  screen, words of Show Reader's kind. It loads the post's real page; no app is tried there,
-  because the link had its chance before Post View showed. The pill leads with **Post View**
-  (`PillLead.postView`, glyph `play.rectangle.on.rectangle`), as it does with Reader.
-- **When it applies in a tab: automatically**, for a post of a platform in
-  `FixedChoices.postFramePlatforms` (Instagram, TikTok, X, YouTube) that a tab goes to from
-  outside the platform's own site: a link from another app, a chat link, a tapped link on
-  another site, a typed or pasted address, a share link that redirects to a post. Never for
-  Back, Forward, Reload, a form, a restore, or a navigation inside the platform's site (the user
-  is using the site, likely signed in). Why automatic and not an offer in the pill: the owner's
-  case is a friend without the app who taps a link and must just see the post; an offer would
-  leave that friend under the sign-in wall first. The obvious way out (Show Website, Back)
-  makes it calm. Rejected: an offer like Reader's (one extra tap in the one case that matters),
-  a setting (state-rules: a smart default over a toggle).
-- **Show Website is remembered for that post in that tab** (memory only:
-  `SlotPostView.websiteWanted`, keyed by platform and id), so Back and Forward, a reload or the
-  same link again show the page the user chose. A new tab, or another post, shows Post View
-  again: a choice for one post is not a choice for the site.
-- **Back.** Over the page its link was tapped on, Post View is a stand-in for that one load: Back
-  shows that page again, as it was (the post never committed), and after Show Website the
-  website has its own place in the history, so Back goes to that page. In a new tab (a link from
-  another app) Back from the website's first page returns to Post View, as the post frame did.
-- **Motion.** Post View fades in over the page the link was on (ui-motion §4.2, a change of
-  content in place). Show Website keeps Post View's picture over the tab until the website has
-  committed and reached `FixedChoices.postViewRevealProgress` of its load (at most
-  `postViewRevealWait`), then crossfades: no white page and no previous page in between. Back
-  crossfades from Post View's picture to the page under it. All crossfades are 0.2 s
-  (`EngineChoices.postViewRevealFade`, `Motion.crossfadeDuration`), so Reduce Motion needs no
-  other form. From a card, the viewer's zoom from the card is unchanged.
-- **A tap on the post inside the embed stays in Post View.** Instagram's picture and "View more
-  on Instagram" link to the post itself, which brought up instagram.com's "See this post in the
-  app" sheet on the test iPhone. A tap that goes to the post on screen now pulses Show Website
-  (`Motion.pulseScale`, once; a haptic alone under Reduce Motion). Links to anything else (the
-  author, another post) leave as before.
-- **Fallback is the real page.** When the platform will not show the post (the watch's signs:
-  no height, a player error, a wall in the frame, nothing in 15 s; for YouTube, the player's
-  errors 2, 5, 100, 101, 150, 153) the post's page loads in its place by itself, with the same
-  crossfade: what the user would have had without Post View, never a broken frame. The old
-  fallback card stays only for a frame that settles off screen.
-- **YouTube joins** (`postFramePlatforms`), with the privacy-enhanced host
-  (`www.youtube-nocookie.com/embed`): no personalized ads and no YouTube history, and the video
-  alone instead of the mobile page's "Open App" banners and feed. Supersedes "YouTube on its own
-  mobile page" (owner, 2026-12-05) for Post View; a video with embedding off falls back to that
-  page by itself. RMF: the header is above the player, never over it.
-- **Reddit, Threads, Facebook, Spotify, Apple Music: not yet.** (Superseded the same day by
-  "Post View, more sites" below: the card on the wire never carried the platform.) Their
-  official embeds load signed out (research, 2026-12-08), but `SocialLink.Platform` was thought
-  to be part of the Messages card that friends' apps decode. Spotify and Apple Music embeds
-  play 30 s previews only, which their pages already do. They load as pages, as today.
-- **Privacy.** Nothing loads before the user opens the post (a card's tap, or the tab's own
-  navigation; the card stays as built). The embed runs in the pool's embed web view: a
-  non-persistent data store (no cookie of the user's, nothing kept; the embed is a signed-out
-  visitor), no Plain page scripts,
-  one listening bridge in its own content world, the host page under `https://plainbrowser.com/`
-  as its Referer (YouTube needs one). Plain's content rule lists are not compiled into it:
-  the embed is the platform's own player, a site exception list would have to be kept for it,
-  and the store already keeps nothing (the 2026-12-05 decision, unchanged). A private tab's
-  Post View is the same embed: nothing of it is written (`PostFrames` skips private tabs), and
-  History gets nothing (`recordsHistory`). A regular tab records the post's visit once, as its
-  page would have; the chat viewer records nothing until "Open as Tab".
-- **What Post View does not hide, in a tab.** The tab's own request for the post's address went
-  out before its answer was replaced, with the tab's cookies, exactly as the page load did
-  before Post View (it is the request that lets iOS and WebKit hand the link to an app first).
-  So a user signed in to the platform in Plain is known to the platform for that one request;
-  the embed after it is not. Avoiding it would mean deciding before the request, which is what
-  would stand in the app links' way. From a card the request is the embed's only.
-- **Logged, not fixed (review, polish):** a post the platform refuses, or one left by Show
-  Website, is in History twice (Post View's visit, then the page's). Post View over a page does
-  not survive a relaunch as such: the tab comes back on the page the link was on.
-- **Media from the page's metadata (og:video) in Plain's own player: no.** Instagram's and
-  Threads' or Facebook's media addresses are signed and expire in days, TikTok's need signed
-  links and cookies, YouTube's terms bar direct play, X's work but using them outside X for
-  Websites conflicts with its terms. Plain shows the post through the platform's own public
-  embed or page, never a scraped file.
-- **Signposts:** `postView.show` (Post View took a tab's page: platform, "over" or "new"),
-  `postView.playable` (decided until the embed shows the post or the page takes its place),
-  `postView.samePost`; `postFrame.leave` now says "website", "unavailable" or "back".
-- **Tests:** `PostViewRulesTests` (every address shape to its embed, the pages that stay pages,
-  history, forms, restores, same site, the answer's site, Show Website per post, YouTube's
-  errors, the pill); `PostViewTests` (UI, the local test server standing in for the platforms
-  through the Debug-only `-PlainPostViewTestSite`).
-- **Dependencies:** none added.
-
 ## The Nearby mark in chats is dropped (2026-12-08, drop-nearby-mark)
 
 Owner, 2026-12-08: drop it. The mark (People Nearby's plate on a thread's avatar, a group's with a
@@ -7292,95 +5560,6 @@ phone only: nothing was recorded, the log kept the words, and a new phone restor
   more than 90 days ago at the bound, and if still full deletes the records anyway without
   remembering the new ids (a late copy may then be stored again; phones forget it again when they
   see it). The app drops a batch the server refuses as such, instead of retrying it forever.
-## Reporting a summary (2026-12-08, summary-report)
-
-Owner-approved 2026-12-08. App Store 1.2 (and Play's AI-content rule) asks apps that generate
-content for a way to flag it without leaving the app. Summarize Page and Browse for Me write on
-the phone, so the summary sheet gets one quiet Report row (docs/state-rules.md, "Summary →
-Report").
-
-- **Its own route, anonymous.** `POST /v1/ai-reports` (docs/messages-api.md §12a), not
-  `/v1/reports`, which needs reported accounts and signed evidence. No session is read and no
-  account or device id is sent: a report never ties a page or a search to a person, and it works
-  signed out, as summaries do. The design is the Android plan's (06-delivery-roadmap 5.8, SRV-24)
-  so both platforms send one body; Android follows iOS.
-- **What is sent is what the sheet shows.** The answer's text (the owner needs it to judge the
-  report: the model's output is not kept anywhere else), the reason, and the page's address or
-  the search's copy with the cited addresses, after the URL rule (no query, fragment or user
-  info). The page's text is never sent. Reasons are four, no note: a note invites personal data,
-  and a summary has no person to describe.
-- **Differences from the Android plan's wording, chosen for iOS.** A row at the end of the
-  summary, not a sheet menu (the sheet has no menu, and a menu for one item hides it). The
-  failure is the sheet's footer line, not a toast (a toast would sit under the sheet), worded as
-  Site Comments' report: "Couldn't send the report." `page_url` may be `""` when the page's
-  address is not http or https, so such a summary can still be reported. A host that is not ASCII
-  is dropped by the URL rule on both sides. The answer is cut by the query rule at 8,192 bytes.
-- **Abuse.** 10 a day per source address (keyed hash, deleted within two days by the limits' sweep) and 500 a day overall, with the
-  `ai_reports_cap` health code; the same report id twice is stored once. Kept 90 days.
-- **Deploy order.** The server first: a build with the row against a server without the route
-  answers 404, which the sheet shows as "Couldn't send the report." Older builds never call it.
-## Post View, more sites (2026-12-08, post-view-2 lane)
-
-Reddit, Facebook, Threads and Spotify join Post View (`FixedChoices.postFramePlatforms`), with
-the same rules as the first four. Research: `docs/research/post-viewing.md`, "Post View, more
-sites".
-
-- **No card format change.** A sealed card body is its address and its words (`BodyEncoder.Card`:
-  `url`, `title`, `caption`, `author`, `handle`, `video`, `duration_ms`, `image`, `text`); no
-  platform travels. Every build reads the platform from the address (`SocialLink(url)`), so a
-  build already in TestFlight shows a Reddit, Facebook, Threads or Spotify card as that site's
-  card and opens its page, as it always did. `SocialLink.Platform` gains four cases freely.
-- **The one stored record with a platform** is the tab frames store (`PostFrames`, local
-  defaults). Builds before this one decode it as one list, and an unknown platform would fail it
-  all, so the first key (`messages.postFrames`) keeps only the first four platforms' frames for
-  them, and the full list lives under `messages.postFrames.2`, read element by element
-  (`LossyList`): a platform a later build adds costs only its own frame. `SocialLink.scope` is
-  optional, so a frame saved before it existed still decodes.
-- **What each site gets.** Reddit: `embed.reddit.com/r/<community>/comments/<id>/` (the post
-  with its media; height by its `resize.embed` message). Only addresses that name the community
-  are recognized; `/comments/<id>`, `redd.it` and `/s/` share links redirect to one that does.
-  Threads: `threads.com/@<user>/post/<code>/embed/` (height as a bare number from its origin).
-  Facebook: videos and reels only, through `plugins/video.php` (plays signed out). A post's
-  embed refuses most people's posts and says nothing Plain could read, so a Facebook post stays
-  its page. Spotify: `open.spotify.com/embed/<kind>/<id>` for a track, album, playlist or
-  episode: the same preview the page plays, without its sign-in card. Artist and show pages
-  stay pages. Apple Music stays its page: the Music app takes its links.
-- **Facebook's and Threads' refusals fall back by their document.** Facebook's video embed
-  answers a video it will not show with "Video Unavailable", and Threads' embed a post it will
-  not show with "Thread not available", each with the same messages and height as a post it
-  shows. Their documents differ in structure (Facebook's names the video, `videoID` and an
-  `.mp4`, or shows its `_496d` refusal block; Threads' has a `BodyTextContainer` or its
-  `ErrorText` block), in every language. So Post View reads the embed's document once, with its
-  own request (ephemeral: no cookies, nothing of the user's, the embed's Referer), off the main
-  thread and only for these two sites (`EmbedDocumentCheck`, `EmbedDocumentFetch`), and the post
-  shows only when both the embed and its document say so. A refusal falls back to the page with
-  the usual crossfade. A document of another shape, or a failed read, shows the post: the
-  platform changing its markup costs the fallback, never a playable post. Reddit's refusal
-  sends no height, so it falls back without a read.
-- **Facebook's landscape video keeps 16:9 on Plain's ground.** Stretched to the frame, its
-  player letterboxed in black below the video. A reel still fills the frame on black, as
-  TikTok does (`EmbedHostPage.fillsFrame`).
-- **An embed's web view starts at its shown size.** It was made 0 by 0 and placed a moment
-  later; Threads' embed, which lays out once as it loads, sometimes took the width of the web
-  view not yet placed and stayed wider than the frame (clipped on the right, an empty media
-  block; one live run of two). The frame's stage size is now the web view's from the start.
-- **Loads Plain starts get Post View too.** A typed address, a link from another app or a
-  chat: `webView.url` is already the new address when such a load is decided, so the post
-  looked like a tap inside its own site and loaded the website (on dev before this lane too).
-  The page on screen is now the committed history item. The state rules always listed these
-  (`docs/state-rules.md`, "Post View in a tab"). A wrong video address is rare: a
-  shared reel or video is public in the case Post View is for.
-- **One History visit per open.** Post View's visit is recorded when the post shows
-  (`PostFrame.recordsVisit`, `WebViewPool.recordPostViewVisit`), not when it is decided: a post
-  that falls back to its page leaves that page's visit only. Show Website's load of the post
-  Post View already recorded is the same open: it adds no visit and does not rename it
-  (`Tab.postViewVisited`, kept on the tab so a discarded web view loses nothing, and
-  `quietItem`). A post left before it shows records none. Before, both cases recorded two
-  visits.
-- **Links tapped in an embed go to their app first.** The author, another post: iOS offers the
-  link to the app that claims it (`LinkSource.frameExit`), and only then does it load in the
-  tab. A tap on the post itself keeps Post View, as before.
-
 ## An accept is proved by the friend's phone (owner, 2026-12-08, provable-accept)
 
 The owner: "make message-request accepts provable by the accepting friend's phone, now." Until
@@ -7711,72 +5890,6 @@ it, along with the name."
 - **Left out:** a photo at New Group (set it in Info); an update intro (owner: none); showing who
   set the current photo; a larger view of the photo on tap (the tap is the menu, for members).
 
-## Share sheet: Read Later and Add to Favorites (2026-12-09, share-saves)
-
-The feature gap audit (docs/research/feature-gap-audit.md, section 2 "Share sheet, signed out" and
-section 3 row 2) found that "Plain" in another app's share sheet could only send into a chat.
-Signed out it offered Save for Later, which wrote a record (`HandoffStore.publishSaved`) that no
-code ever read: the share was lost after 7 days. It could not keep a page at all.
-
-- **Chosen: Read Later and Add to Favorites under the link, signed in or not.** Two tiles side by
-  side (the symbol over the name; stacked rows at the accessibility sizes), for any web link, in
-  every state: with the faces when there is someone to send to, and alone with one line saying
-  why there is nobody (signed out, the session ended, banned, nobody listed yet) otherwise. A
-  first-time user who never signs in to Messages gets two choices that work. The names are the
-  app's own: the page sheet's "Read Later" and the keyboard's "Add to Favorites"; the confirmation
-  is the app's toast, "Added to Reading List" / "Added to Favorites", 1.5 s, then the sheet closes.
-- **One concept, not two: Save for Later is gone.** It was a Messages-only holding place (kept 7
-  days, "offered once after sign-in", which was never built). Read Later puts the page where every
-  other kept page is, the reading list, and it syncs to iCloud. Shared text (no link) has no place
-  but a chat, so it gets no save tiles; signed out it says what sending needs, with Cancel.
-- **How the page reaches the store: a file, never the database.** The extension writes one small
-  JSON record per save in the App Group's `ShareSaves/` folder (`ShareSaveInbox`, PlainShared):
-  written under a `.tmp-` name, `fsync`ed, renamed (atomic), the folder `fsync`ed, then a Darwin
-  notification (`<app group>.share-saves`) tells a running Plain to look. The app imports at launch
-  once its database is open, at each return to the foreground and on that notification
-  (`ShareSaveImport`, SystemSync), with ordinary `AppDatabase` writes (`saveForLater`,
-  `addFavorite`), so the sync triggers send them to iCloud like any other change. A file that
-  cannot be read now is kept for the next look; only one read whole that is not a record is
-  removed. The extension offers the two only for an address it can write (64 KB at most), so
-  nothing it confirms is refused later. The extension never opens SQLite: a second writer in a process iOS
-  may suspend holding a file lock risks the 0xdead10cc kill and a torn database. Rejected: an App
-  Group copy of the database (two writers), and handing the page over through a `plainbrowser:`
-  link (an extension cannot open its app).
-- **The profile: always the default one.** The extension cannot know which profile the person
-  means, and a question in the sheet would be a setting nobody wants. Following "the window the
-  user was in last" (as the widgets do) raced at launch and on a switch: a save could land in
-  whichever profile happened to be open (Codex round 1). A fixed destination is predictable.
-- **A record goes only once the save is on disk for good.** The database commits with
-  `synchronous=NORMAL`, which a power cut can undo, so after a pass stores records the import
-  runs `wal_checkpoint(FULL)` (`AppDatabase.makeDurable`, on the writer) and deletes them only
-  when it succeeds. Until then the files stay and this process's later passes only retry the
-  checkpoint, never the store, so a page removed meanwhile does not come back. Chosen over
-  "delete on a later pass": a later pass proves nothing about the disk under `NORMAL`.
-- **A replay changes nothing.** A crash or power cut before the delete imports a record again. A reading list item added at or after the save's time is that save (or a
-  later one) and is left alone, read or not; an older item is saved again and moves to the top as
-  unread, as Read Later does in the app. An existing favorite stays as it was.
-- **Old Save for Later records are picked up.** `Messages/Handoff/saved-*/record.json` from shipped
-  builds become Reading List items, whatever their age (Messages' import stopped sweeping them
-  after 7 days, so nothing deletes them first). A note with a link in it saves that link, with the
-  whole note as the item's excerpt. Several notes for one page are merged, oldest first, never
-  overwritten; a note that is already a whole paragraph of the excerpt is not added again. A note
-  with no link has no place in Plain: it is left in its folder, never deleted by this import
-  (owner, 2026-12-09).
-- **While someone is picked, a send is under way or waits for Try Again, the tiles are off:**
-  keeping the page closes the sheet, which would silently drop the picks.
-- **Left out: Open in Plain.** iOS gives a share extension no way to open its own app
-  (`NSExtensionContext.open` works only for Today widgets and iMessage apps); the known workaround
-  walks the responder chain to `UIApplication`, which is unsupported behavior (its old form broke
-  in iOS 18) that App Review can reject. With Plain as the default browser, the link itself already
-  opens in Plain from the sharing app.
-- **Network:** Read Later and Add to Favorites send nothing anywhere; the record stays on the
-  phone until Plain reads it.
-
-Fixed values: `FixedChoices.shareSaveTempLife` (1 hour), `FixedChoices.shareSaveImportDelay`
-(none), `ShareChoices.savedHoldMs` (1.5 s). Signpost `share.save`. Tests: `ShareSavesTests`
-(round trip, duplicates and re-import, pruning, old records, sync outbox, a save written while
-Plain runs) and `ShareSheetTests`.
-
 ## Messages: who has read a group message (owner, 2026-12-09, group-seen)
 
 The owner: "For group chat read we should indicate who has read it the way Instagram does,
@@ -7878,92 +5991,6 @@ research it and use the same method." The research, with dated sources and what 
   replaced or removed (`MessagesEngine.keepLegacyAnswer`, in the same write), so a finished
   countdown's result never moves when someone reacts otherwise later (Codex on b87). VoiceOver's
   answer actions toggle as the menu does: the chosen one takes the answer back.
-
-## Add to Home Screen: the system's action in the share sheet (2026-12-09, shell-fixes)
-
-- **Asked:** the feature-gap audit, row 3: Safari, Chrome, Edge, Firefox and DuckDuckGo offer Add
-  to Home Screen in a page's share sheet; Plain's sheet had only the address.
-- **Chosen: `SFAddToHomeScreenActivityItem` beside the page's item** (SafariServices, iOS 17.4;
-  checked in the iOS 27.2 SDK header). `HomeScreenItem` gives the address, the name (the page's
-  title, else its site without "www.") and the site's icon from Plain's own store (its
-  apple-touch-icon where it has one, at the largest size Plain keeps,
-  `FixedChoices.faviconStoredPixelSize`), read only when the sheet asks for it. Without an icon
-  iOS draws a letter.
-- **Why not the tab's `WKWebView` in the sheet's items** (Apple's other way, which lets WebKit
-  read the page's manifest): it hands a pool-owned web view to a system sheet that keeps it for as
-  long as it likes, and the pool owns every web view (AGENTS.md). The manifest route
-  (`SFAddToHomeScreenInfo`) needs BrowserEngineKit.
-- **What iOS 27 does with it:** the confirmation shows the name, the address and "Open as Web
-  App", on by default. On, the icon opens the page as a web app of its own, outside Plain and
-  Safari, with its own data (seen on the iPhone 17 simulator). Off, iOS says the icon opens "from
-  your default browser": Plain where Plain is the default browser, which the TestFlight build can
-  be (it has the web-browser entitlement). Plain adds no choice of its own over the system's.
-- **Not verified:** whether a device build without that entitlement (Plain Dev) is offered the
-  action. Apple documents the item for web browsers; the simulator, which does not check
-  entitlements, offered it.
-- **Never in a private tab:** an icon on the Home Screen is a lasting trace of the private page,
-  and its tap opens the page outside the private tab. Also not offered before the first tab
-  exists, or for an address that is not http or https.
-- **Not changed:** the share sheet from a post (Post View) keeps the post's own items.
-- Proof: `build/shell-fixes-proof/home-screen/`. Tests: `HomeScreenItemTests` (unit), and
-  `HomeScreenTests` (UI, simulator only, as it changes the Home Screen).
-
-## The page sheet, simplified (2026-12-09, more-menu)
-
-Owner, 2026-12-09: "I think the menu when I press the three dots is getting a bit complicated;
-find ways to simplify it without getting rid of features; needs to be checked and fixed in all
-screens and phones we support", and "if something is redundant or makes more sense somewhere
-else move it". Research and captures: `build/more-menu-proof/` (design.md, research.md, the
-before and after contact sheets, counts.md).
-
-- **Problem:** More (the page sheet, Plain's own sheet, not a UIMenu) had grown to up to twelve
-  blocks in five styles: the address row, tiles, a Send in Plain row, the keep chips (Favorite,
-  Read Later, Hide Items, Site Settings), the zoom stepper, a Site Comments row, Save PDF, the
-  pane rows, Downloads, Other Windows, the tab chips (New Tab, New Private Tab, Reopen Tab,
-  Archive) and the places. On an ordinary page in a production build (Messages wired, so Site
-  Comments shows) a phone showed seven blocks, signed in on an article eight, and Listen to Page
-  (in flight) would make nine.
-- **Chosen:** one order on every screen and state, each block only where something in it
-  applies, never moved (state rules §4, "The sheet's rules"): address row; tiles (unchanged);
-  **page chips** (Favorite, Read Later, Send, Comments: Send in Plain and Site Comments leave
-  their full rows); **page rows** (Listen to Page's slot, Site Settings, Save PDF to Files);
-  **window chips** on wide screens (Other Pane or Swap and Close Pane, Side Pane, Other Windows:
-  three rows become one card); Leave Private (private tabs); Downloads; **places** (New Tab where
-  the bar has no "+", History, Reading List, Favorites, Settings).
-  - **Site Settings holds everything Plain remembers per site.** Zoom moves in as its first row
-    (`preferredElementSize = .medium`, `.keepsMenuPresented`; the sheet redraws the open menu
-    with `updateVisibleMenu`, so the percent changes in place) and Hide Distracting Items /
-    Hidden Items move in from the keep row. Zoom and hidden items are per-site memory like Desktop
-    Site, blocking, cookie banners and Page Appearance; Orion's website menu and Arc's page panel
-    put the zoom percent with the site's toggles, Safari keeps per-site choices in Website
-    Settings. One more tap for Zoom and Hide Items; ⌘+ ⌘− ⌘0 are unchanged.
-  - **New Private Tab, Reopen Closed Tab and Archived Tabs leave the sheet** for the tabs they
-    act on: the tabs menu (long press), the switcher (its Private side and "+", its More menu,
-    its archive notice) and the start screen's shortcuts, which are the visible way when nothing
-    is open; Reopen also the close toast and ⌘⇧T. Safari 27 (Tabs long press), Orion (+ long
-    press) and Arc keep these out of the page menu too. One more tap from a page (Tabs, then the
-    switcher's item) or one long press. This reverses "in More's top section, one visible tap
-    away" (owner, 2026-11-26); the rule's purpose, never only behind a long press, still holds
-    through the switcher. Leave Private stays (owner D2 = B: the way out where the strip and the
-    sidebar have none), as a row so the places keep one row on the SE. New Tab stays on the
-    phone, whose bar has no "+".
-- **Kept as it was:** the address row, the tiles and their four-tile rule, the hand-over of Hide
-  Items' pick bar, every accessibility identifier of an item that stayed (Send in Plain, Site
-  Comments, Site Settings, the zoom items, the pane items keep theirs), the keyboard shortcuts.
-- **Listen to Page (merged from dev the same day):** the first page row, above Site Settings; a row,
-  not a tile (rule 5: a tile only for something used more than Find, Reader or Share), shown
-  only on a page with readable text, its controls in the same row while it plays. Its controls
-  keep the menu open and are redrawn by Listen itself; the sheet redraws only Zoom's menu after
-  a step (`PageSheetModel.redrawsInPlace`).
-- **Accessibility:** the address row's icons (Back, Forward, Copy Link, Reload) now show in the
-  large content viewer on a long press at the accessibility sizes, as the tiles and chips did.
-  VoiceOver keeps the full names ("Send in Plain", "Site Comments", "Hide Side Pane").
-- **Changed identifiers** (other lanes' UI tests): `more.newPrivateTab`, `more.reopenClosedTab`
-  and `more.archivedTabs` are gone (use the tabs menu's `menu.newPrivateTab`,
-  `menu.reopenClosedTab`, `menu.archivedTabs`, helper `XCUIApplication.pickInTabsMenu`);
-  `menu.zoomIn`, `menu.zoomOut`, `menu.zoomReset`, `menu.hideItems`, `menu.hiddenItems` and
-  `menu.showHiddenItems` are inside Site Settings (helper `openSiteSettings()`); the percent's
-  label is "Zoom, 100%" as before. `PageSheetModel.Row.stepper` and `onChips` are gone.
 
 ## A page that takes the screen closes Messages over it (2026-12-09, msg-button-taps)
 
@@ -8164,95 +6191,6 @@ Comments and it opens Messages or Passport appropriately to request them as a fr
   each sends, the tap's route for each reader), `CommentPersonTests` and
   `CommentPersonCaptureTests` (PlainUITests, on `-PlainTestComments loaded` with
   `-PlainPassport comments`: the scripted reader Robin and one commenter per state).
-
-## Settings: no explanatory footers (2026-12-09, autofill-quiet)
-
-Owner, on the Duo, about Settings > AutoFill: "too wordy… it's info the user isn't even asking
-about at the moment, might create doubt" and "I don't like the hints under the sections, just
-provide the feature; if the user wants all that info they can go to the privacy policy."
-
-**Rule** (docs/ui-reference.md, "Settings"): a screen is its title, its controls and its field
-labels. A line shows only when the user must act or cannot act: an error, or a blocked state in
-one short line, only in that state. A value that needs a sentence gets a clearer name, not a
-footer. No "i" buttons or info sheets. How a feature works, where data
-lives, what syncs and what Plain never does belong to the privacy policy.
-
-**AutoFill, removed:** Settings' row footer "Plain fills addresses and cards into forms with a
-tap."; under Addresses "Addresses sync with iCloud Keychain."; under Cards "Cards stay on this
-device. iOS confirms it's you before one is filled or shown, and Plain never saves the security
-code."; under the card editor's fields "Plain never saves the security code.". **Kept:** the
-no-passcode line, shorter: "Set a passcode to save cards." (was "…on this device…"), shown only
-when there is no passcode, the one state where Add Card can't work and the user can fix it; the
-editors' problem lines ("Check the card number.", "Check the expiry date.", a failed save);
-the error row; every behavior and gate (the Face ID ask, no security code field or storage, the
-passcode requirement) exactly as before. The prompts outside Settings (the save toast, "Saved to
-AutoFill", the bar's failure lines, the system ask's "Fill Visa •••• 4242") already say only what
-happened or what to do, and stay.
-
-**Elsewhere in Settings, removed as clearly redundant:** Search Engine's "Searches from the
-address bar use this engine." (the row says it); App Icon's "The icon on your Home Screen." (the
-title says it); Clear History and Data's "Removes your history, cookies and website data from
-this device." (its confirmation says the same, fuller, at the tap); Import's "Another browser on
-this device, or a file such as Safari's export." under "Choose Browser or File…" (the button says
-it).
-
-**Second pass, the same day** (coordinator: the owner's rule is general): removed Tab Layout's
-"Where your tabs show on this wide screen. The Tabs button shows them all."; Archive Tabs' four
-lines ("Tabs you haven't opened in a week move to the archive.", …; the values "After 12
-Hours", "After 1 Day", "After 1 Week", "Never" under "Archive Tabs" say it); Appearance's three
-("Plain's own colors follow the light or dark setting in Display & Brightness.", "…stay light.",
-"…stay dark."; System, Light and Dark are clear by name); Page Appearance's "Shows websites dark,
-light or as they were made, apart from Plain's own colors. Change one site from the address
-bar." (all of it: "Page" in the name already sets it apart from Appearance, its neighbour);
-Privacy Report's row line "Trackers Plain blocked in the last 30 days, on this device." and the
-report's "Known trackers Plain stopped from loading. The report stays on this device and is
-removed with Clear History and Data." and "Known trackers Plain stopped from loading on this
-page. Private tabs are never added to Last 30 Days."; Import's "Safari's export, or a bookmarks
-or history file from another browser." and "Pages you already have aren't added twice.". **Kept:**
-Tab Layout's blocked state, cut to "This screen is too narrow for a tab list." (the row is
-dimmed and must say why; superseded 2026-12-16 by the lead's design read: on a screen too narrow
-for a tab list the row is left out and the line goes, since a control that cannot act there does
-not earn its place, docs/state-rules.md); the custom engine's "%s" line (needed to fill the field); Import's
-"Save it in Files, then choose it below." (a step); Import's destination line when the pages go
-somewhere other than this window's list ("Into Work."); About's license line.
-
-## Post View: a link from outside loads its page (2026-12-09, store-1-0 lane)
-
-Owner, 2026-12-09: "Real page for outside links." Apple's page "Preparing your app to be the
-default web browser" (read 2026-12-09) says a default browser "must navigate directly to the
-specified destination and render the expected web content. Apps that redirect to unexpected
-locations or render content not specified in the destination's source code don't meet the
-requirements". Post View shows the platform's embed in the page's place, so for a link Plain
-gets as the default browser that is a risk to the entitlement. No rejection for it was found;
-the owner chose not to be the test.
-
-- **Outside:** a link that reaches Plain through `open(externalURL:)`: another app's link with
-  Plain as the default browser, Plain's own link scheme (widgets), Shortcuts and Siri,
-  Spotlight, Handoff. The tab made for it is marked (`Tab.markArrivedFromOutside`, set in
-  `showArrival` and when a link held for an app check loads), and Post View's rule skips every
-  navigation Plain or a redirect starts in it (`PostViewRules.Navigation.isFromOutside`), so a
-  share link's hop to the post is covered too. All eight platforms.
-- **Inside, unchanged:** a link in a chat or a comment, a card, a link tapped on a page, a typed
-  or pasted address, a link dragged into the tab strip or sidebar (the person puts it there by
-  hand, as a paste). A link the user really taps on the page an outside link opened is inside
-  again (a touch on the page within the tap window: a script's `click()` does not count); so is
-  anything after the user navigates in that tab (an address, Back, Forward). A certificate
-  question's retry keeps the mark.
-- **Errs toward the page:** what the outside page does by itself (a script's redirect or
-  click, a button whose script sets the address) stays "outside", and so does a
-  `plainbrowser://open` link met on a page or in a chat, which takes the outside path. Each
-  shows the real page where Post View might have shown: the safe side of the rule.
-- **Not covered by a test:** the mark's travel through the held-for-app path, a redirecting
-  share link, a private window and a cold launch are read from the code (Codex round 3), not
-  exercised; the UI test covers a warm arrival through Plain's link scheme.
-- **Nothing is lost that was offered:** no page offers Post View by hand (there is no "Show
-  Post"), so the post's page is simply the page. An offer in the pill, as Reader's, is the way
-  to bring it back for outside links (docs/feedback.md, Open).
-- **Rejected:** keeping Post View and explaining it in the review notes (the owner's call:
-  the notes now say only that links open their destination); a setting.
-- Tests: `PostViewRulesTests.aLinkFromOutsidePlainLoadsItsPage` (one post per platform, outside
-  and inside), `PostViewTests.testALinkFromOutsideLoadsThePostsPage` (a link opened through the
-  system loads the post's page; the same post tapped on a page still opens Post View).
 
 ## Delete Account: the code step could not be answered (2026-12-09, release blocker)
 
@@ -9003,152 +6941,6 @@ is closed".
   under Never, and removing them would take the person's reminder away.
 - **A card's tap** carries its account tag; the chat opens only under that account (checked right
   before it opens), otherwise the list.
-
-## Share sheet: a card sized to its content (owner, 2026-12-09, share-sheet-design)
-
-Owner, 2026-12-09, after using "Plain" in another app's share sheet on his phone: "the share
-extension UI can be made more elegant; the buttons are huge right now and the share in Plain
-Messages should be the top priority; make the UI layout and just overall feel less bulky and
-loaded with options while not getting rid of the features we already have." Before: a full-height
-sheet with a header, a link card, two large tiles (Read Later, Add to Favorites), a search field,
-three 64 pt faces to a row, and once someone was picked a note and a full-width "Send to Ana"
-button rising over the grid; signed out, the tiles and a sentence over an empty page.
-
-- **Compared (2026-12-09; sources and dates in the lane's research):** iOS 26's own share sheet
-  (a half sheet that grows: a row of about 60 pt people, the apps, four favorite actions as icons;
-  MacStories, September 2025); Telegram's share screen (source as of November 2026: 60 pt avatars
-  in a grid, `max(3, width/72)` columns, a check ring on a pick, the caption field arriving only
-  after a pick, and one bottom button that is a secondary action, Copy Link, until a pick makes it
-  Send; opens at about 540 pt and grows to full for search); Signal's share extension (source,
-  2026-12-02: a list, the search field always there, picked names in one footer line with Send);
-  WhatsApp (a list with frequent contacts as a two-row grid, May 2026); Apple Messages (its
-  compose sheet). The calm parts taken: one surface of faces is the sheet; ~60 pt faces with
-  short names; nothing to fill in before a pick; one bottom place whose job changes with the
-  pick; a short sheet that grows only for search; a small link, never the hero.
-- **Chosen: a card at the screen's foot, sized to its content.** iOS gives a share extension's
-  sheet only its large detent: `sheetPresentationController` detents and `preferredContentSize`
-  are ignored (Apple Frameworks Engineer, developer forums thread 694643, November 2021; nothing
-  later changes it). So the extension asks to be presented over the full screen
-  (`modalPresentationStyle = .overFullScreen`, set in its initializers, which the host reads
-  before the view loads; still used by shipping open-source extensions in November 2026) and
-  draws a paper card over the dimmed host app itself, with the system sheet's grabber, a swipe
-  down on its header, a tap above it and VoiceOver's escape as Cancel. The card is as tall as
-  what it holds (a link and one row of faces is about a third of an iPhone 17), at most up to 12
-  pt under the status bar, where its body scrolls; the search field in use takes all the room.
-  It rises on `Motion.surfaceArrive` once its content is laid out, so it arrives at its height,
-  and goes down on `surfaceLeave` before the extension ends (Reduce Motion: fades).
-  - *Rejected: a clear view inside the system sheet with a card pinned to its bottom* (what
-    `expo-share-extension` does): on iOS 26 the sheet stays opaque white whatever the view's
-    color (developer forums 806117, FB20934974, November 2025 to April 2026); the workaround
-    clears private superviews.
-  - *Rejected: `NSExtensionActionWantsFullScreenPresentation`*: an action-extension key with a
-    June 2024 report that a share extension ignores it.
-  - *Cost:* the system sheet's own glass, dim and pull-to-dismiss are drawn by Plain; App Review
-    has no rule or known rejection against it (Apple's engineer called it "not recommended",
-    meaning the look). Verified on the iOS 27.2 simulator by opening the real extension from
-    Plain's own share sheet (`ShareExtensionLiveTests`, on the SE, 17, Pro Max, Duo outer, dark
-    and Reduce Motion rows): the card sits on the screen's foot over the dimmed share sheet, and
-    a tap above it closes it. Left for the device pass: the same on a phone, and the card with the
-    software keyboard up (the simulators run with a hardware keyboard, so no capture shows it; the
-    foot is pinned to `keyboardLayoutGuide` and nothing of the card is under it by construction).
-- **Hierarchy: sending first.** The link is one compact line (its symbol on a small plate, the
-  title in two lines at most, the site), no card. The people fill the card: 56 pt faces (the
-  system's people row is about 60) with the name in two lines, four to a row on every phone (five
-  squeezed the names on the Pro Max: design review), five on the Duo's outer screen
-  (`ShareGrid.Card`). Send in Plain keeps its
-  larger grid (64 pt, three to a row): it is Plain's own sheet at 72% of the screen, not a card
-  inside another app (an owner's call if he wants them the same).
-- **Read Later and Add to Favorites move to the card's foot**, two quiet capsules side by side
-  (the symbol in the accent before the name, the card's paper a step lighter behind them), never
-  tiles. Labelled, not icon-only: signed out they are the card's only actions, and a first-time
-  user must not have to guess what eyeglasses mean. The foot is one place with one job at a time:
-  keep the link while nobody is picked; once someone is, the note with Send inside it replaces
-  them in a crossfade, and nothing above moves (Telegram's bottom button). This also states the
-  old rule (the saves are off while someone is picked: keeping the page closes the sheet) by
-  layout instead of a dimmed tile.
-- **Send is the accent plate inside the note's field** (Plain's chat composer's arrow on its
-  plate), not a full-width button with the recipients in its title: who is picked shows on the
-  faces, with their count on the plate's corner from two picks on (a search or a scroll can hide
-  picked faces: design review; Telegram counts on its Send), and VoiceOver hears "Send separately
-  to Ana Morales and Leo". The wait is the system's
-  indicator on the plate, the outcome the arrow turning into a check with one bounce. Try Again
-  and Send Later from Plain stay full buttons in the foot after a send that did not go (a rare
-  state that needs words).
-- **Search** shows only once the faces pass three rows of the grid (12 on a phone), and while it
-  holds a query: above a few friends it was a row of its own for nothing.
-- **Fewer words.** Signed out: "Sign in to Messages in Plain to send." (was "Open Plain and sign
-  in to Messages to send this."), with its symbol, once, in the people's place; the session ended:
-  "Sign in again in Plain to send."; nobody listed: "Open Plain to load your friends." (was "…,
-  then share this again."). The extension can open neither Plain nor a sign-in, so a line it
-  stays; no symbol alone says where to sign in. Saved: the button itself turns to "Added to
-  Reading List" / "Added to Favorites" in the accent with its symbol filled, instead of a
-  full-sheet line.
-- **Unchanged:** every feature and outcome (send to people and groups with a note, several picks
-  as separate sends, Try Again, Send Later from Plain, the failure lines, Read Later and Add to
-  Favorites through the App Group's inbox, signed out, sign in again, banned, nobody listed,
-  shared text); the network: the link's card is still built from the moment the sheet opens with
-  friends listed (`warm` in `load`), so the privacy policy's sentence holds; the extension still
-  never opens Plain's database; the avatar cache (16 MB) and thumbnail decoding, now at 56 pt.
-- **Identifiers.** Kept: `share.send` (now the plate), `share.note`, `share.search`, `share.grid`,
-  `share.composer` (now the card's foot), `share.later`, `share.readLater`, `share.favorite`,
-  `share.hint`, `share.noteCut`. New: `share.retry` (Try Again, or Send Later from Plain as the
-  main button, which `share.send` was), `share.card`, `share.dim`, `share.link`, `share.count`.
-
-Fixed values (`ShareChoices`): `cardRadius` 20, `cardTopGap` 12, `grabber` 36 x 5,
-`headerHeight` 48, `linkPlate` 36, `titleLines` 2, `plate` 34, `countFont` 11, `rowsBeforeSearch` 3,
-`dragCommit` 0.28, `dragFlick` 500 pt/s, `bodyMinimum` 96; `ShareGrid.Card` (56 pt, 85 pt
-columns, 14 pt rows, two-line names, 20 pt check), `countSide` 18. Signpost `messages.share.dismiss`. Tests:
-`ShareSheetTests` (the card's height, the foot's swap in place, the tap outside, the search
-threshold, every earlier outcome), `ShareExtensionLiveTests` (the real extension, on request).
-
-## Settings, simplified: the person first, rows in cards (2026-12-09, settings-clean)
-
-Owner, 2026-12-09: "there should be a way in Settings to view Passport, it only makes sense.
-Simplify Settings, don't remove features, just think about it and clean it up." Research
-(read 2026-12-09: iOS Settings, Safari, Chrome, Firefox, Brave, DuckDuckGo and Signal from their
-help pages and open source; Arc Search, Orion, Telegram partly): the account leads Settings
-everywhere it exists (avatar, name, a handle or email; signed out, one line that opens sign-in);
-apps with 12 to 25 rows group with gaps and no headers; no browser has search in its own
-settings, even at 25 to 40 rows; sign out and delete account live on the account page, never
-in the root list; history, bookmarks and downloads are never in Settings.
-
-- **The Passport leads Settings.** Its first row is the Passport's own account (the service the
-  Passport shows, `PassportHost.installedService`), so the row and the Passport never disagree:
-  signed in, the picture, the name and "@username"; otherwise "Messages" and the line the
-  sign-in page leads with for the state. A tap opens the Passport over Settings, the same sheet
-  Messages' avatar opens, with the existing sign-in, setup and ban flows. **One place:** the
-  Passport stays the only account screen; Settings links to it and copies none of its rows
-  (Blocked, Read Receipts, Notifications, Sign Out, Delete Account stay on the thing they act
-  on). From Settings a finished sign-in closes the Passport back to Settings rather than opening
-  Messages: the person came from Settings. Without the Passport installed (no Messages in that
-  build or launch) the row is left out, never dead. Why a sheet over Settings and not a page
-  pushed inside it (iOS's own account row pushes): the Passport is its own coordinator with its
-  own navigation, sheets and scanner; pushing it would mean a second Passport host inside
-  Settings, two ways to the same screens. Owner choice below.
-- **Rows in cards, by how often they are needed.** Eleven cards of one row each became six:
-  the person; how you browse (Search Engine, Archive Tabs, Tab Layout); how it looks (Appearance,
-  Page Appearance, App Icon); what Plain keeps for you (AutoFill, Privacy Report, Import); About;
-  Clear History and Data alone at the end, the one destructive button. Tab Layout moved to the end
-  of its card so its one line ("This screen is too narrow for a tab list.") sits under it. No
-  section headers: the gaps group, and a header is one more line to read. No search: twelve
-  rows, two levels.
-- **Nothing moved down a level and nothing left.** Every row was already one tap from the top;
-  none takes a tap more. Considered and kept: Privacy Report (Site Settings shows a page's report
-  only where a tracker was blocked, so Settings is the one way to the 30 days on any page), Page
-  Appearance (the page's menu changes a site, Settings the default with no page open), Import
-  (the start screen and empty Favorites offer it only while empty), App Icon (once, but nowhere
-  else). History, Reading List, Favorites and Downloads were never in Settings and stay out.
-- **Values that say what they are.** Page Appearance's unchosen value reads "Original" in
-  Settings (was "Off", which didn't say what is off: polish backlog, 2026-12-09); the page's
-  menu keeps "Off" beside its line "As the site made it", where the page is right there.
-- **Glyphs.** Each row but the person's and Clear's leads with its symbol in the accent, the row
-  glyph the Passport's rows already use, each symbol one Plain already gives that thing where it
-  has one (`shield.lefthalf.filled` for the report, `circle.lefthalf.filled` for page
-  appearance, `archivebox` for archived tabs, `sidebar.left` for the tab list). Colored tiles
-  were rejected: one accent, and at twelve rows plain glyphs scan.
-- **Feel.** `settings.show` (new interval): from the page sheet's Settings until the sheet has
-  settled; `settings.passport` (event) for the row's tap, before the Passport's own
-  `passport.open`. `PerfTests/testSettingsOpen` measures it, outside the Perf plan (no budget).
 
 ## Moderation notices in the app (2026-12-09, mod-notices-app)
 
@@ -10705,20 +8497,6 @@ and performant bad message scrolling shows bad quality right off the bat."
   sends while reading above, a keyboard drag held while someone writes, and the frame strip), and the fixture scenario `scroll` (3,000
   messages read through the store's window, someone writing every 1.5 s).
 
-## iCloud tabs: other devices are hidden, never deleted (2026-12-12, fix-reinstall-devices)
-
-- **Chosen:** no phone deletes another phone's `Device` record from iCloud. Each phone deletes only
-  its own earlier record (a reinstall takeover or the one-time uppercase-to-lowercase move). Entries
-  past their lifetime are hidden from "On Other Devices" (pre-fix after 2 days, kept after 14, by
-  server date against a server-capped reference time) and pruned locally from `syncDevice` after 14
-  days so dead rows stop taking space on the phone.
-- **Pre-fix marker:** record-name case (`OtherDevice.isPreFixDeviceRecordName`: uppercase UUID from
-  shipped builds vs. lowercase UUID from fixed installs), so no CloudKit Production schema change
-  is needed.
-- **Why:** deleting other phones' records from iCloud could remove live devices after restarts,
-  clock skew or cache purges (found across review rounds on this lane).
-- **Cost:** dead `Device` records stay in iCloud, a few KB each, and are never shown.
-
 ## Composer: Send concentric with the field (owner, 2026-12-13)
 
 - **Chosen:** radius = Send radius + inset, circular corners (`.circular`), 40 pt one-line field
@@ -11404,37 +9182,6 @@ Such a build shows the welcome as an ordinary chat, and what a person writes the
 - **Why not a friend flag on the local chat row:** a new phone may hold no row for a deleted chat
   (its words left the history log), and only the server knows both sides accepted.
 
-## Intro haptic music: only while the music is heard (2026-12-17, intro-haptics hotfix)
-
-A TestFlight tester with the volume all the way down: "the vibration is weird in the intro". The
-haptic music played "whenever the music's clock runs" ("Intro haptics: the music, felt",
-2026-12-04), so at zero volume it was a rhythm of taps with nothing to follow. Owner, 2026-12-17:
-the ongoing vibration that goes with the music plays only while the music is playing and heard;
-the splash's taps and the intro's and update intro's opening tap as the mark lands stay as they
-are, whatever the volume. Numbers and reasons: `FixedChoices.introHapticsSilentVolume`,
-`introVolumeSliderLinger`.
-
-- **Heard is a condition of the companion** (`HapticCompanionRules.Conditions.heard`): the
-  device's output volume above zero (`SystemVolume`: `AVAudioSession.outputVolume` by KVO, set up
-  off the main thread, followed from the first run with music) and the sound not lost (headphones
-  pulled, a failed engine, a transport with no sound; until now "the feel carries it"). Until
-  the first reading of the volume nothing is felt. Unheard, the pattern handed over stops
-  at once (no fade: the sound is already gone) and the engine idles, so volume presses never start
-  and stop engines; heard again, it comes back on the music's fade-in. The Silent switch is not a
-  condition: the music's session is `.playback`, heard on Silent.
-- **The glyph shows Off at zero volume**, live with the volume buttons both ways; the user's own
-  choice is not changed. Its tap opens the system's own volume slider (`MPVolumeView`, route button
-  hidden) beside it, over the row's empty middle; nothing in the row moves. No API sets the
-  volume, and the slider-value trick on `MPVolumeView` is not used. Once the volume is up (the
-  slider or the buttons) the glyph shows On at once and the slider tucks away 1.2 s after its last
-  change, so it never leaves from under a moving finger. No hint text: the slider opening out of
-  the glyph is the explanation.
-- **Tests:** `HapticCompanionTests` (a stand-in volume: nothing handed to the engine at zero,
-  plays above it, a mid-intro drop stops it and raising brings it back; lost sound stops it),
-  `MusicToggleTests`, `IntroTests.testVolumeAtZeroShowsOffAndTheSliderBringsTheMusicBack` and the
-  matrix capture `IntroCaptureTests.testCaptureVolumeAtZero` (Debug `-PlainSystemVolume <level>`:
-  a stand-in level and slider, since a simulator has neither).
-
 ## Plain Team: the AI answers every question; no consent card, no AI Answers switch (owner, 2026-12-17)
 
 Replaced on 2026-12-20 by "Plain Team asks before its AI reads".
@@ -11663,248 +9410,6 @@ grouped or filtered by emoji, with counts), in Plain's own look.
   picture twice (a new view fades its photo in).
 - Signpost: `messages.reactions.filter` (event, the rows it shows).
 
-## Package tracking codes (2026-12-18, tracking-codes)
-
-Owner: recognize tracking codes in messages, tap to track on the carrier's own page, save with a
-name, a Packages place, synced. Design brief: `docs/research/tracking-codes.md`; the
-owner's decisions below override it where they differ.
-
-- **Recognition is Plain's own rules plus Apple's.** Strong forms are recognized anywhere because
-  their check digit makes a false match rare: UPS `1Z` (mod 10 over 15 characters), USPS IMpb
-  (92-95 + 20 digits, mod 10 with weights 3,1), UPU S10 (`AA123456785US`, weights 8,6,4,2,3,5,9,7)
-  for posts with a known page (US, ES, MX, CA, GB, DE, FR, AR), Amazon `TBA/TBC/TBM` + 12 digits,
-  Correos `PQ`. Weak forms are digits only (FedEx 12 and 15, DHL 10, Estafeta 22): they need
-  Apple's DataDetector (`.shipmentTrackingNumber`, iOS 26) to agree and a cue word in the message
-  (`FixedChoices.packageCueWords`), so phone numbers, IBANs, cards and order numbers stay text.
-  Canada Post's 16 digits and FedEx's 96 form are left out: they clash with card numbers.
-  The check-digit rules follow jkeen/tracking_number_data (MIT, compatible with AGPL-3.0-only);
-  the rules were written again in Swift and checked with known codes, no file was copied.
-- **Apple's detector is async, the chat measurer is sync.** Apple's answer is cached by message
-  text (`PackageAgreements`); a row measured before it is marked pending, asked off the main
-  actor after the rows apply, and measured once more only when the answer is new.
-- **The carrier's own page, never Apple's.** `trackingURL` from DataDetector goes through
-  Apple's redirect; Plain builds the carrier's address itself (`PackageCarrier.trackingURL`).
-  Carriers with no address that takes a code (Estafeta, Correos de México, Correo Argentino) copy
-  the code, say "Tracking number copied" and open their tracking page.
-- **The strip sits under the bubble** (and its reactions), not inside it: one per code, at most
-  two, then "+N more". Replaced on 2026-12-19 by "Packages, polished" below: a message that is
-  only a code is the strip alone, and a code among other words is a chip where it is written.
-  Codes are not recognized in messages still sending or failed, nor in automatic answers.
-- **Saved packages are browser data, not Messages data.** They live in the profile's database
-  (`package`, migration v17.packages) and sync with iCloud like the reading list. Clear History
-  does not clear them, as it does not clear the reading list.
-- **Packages sync with iCloud like the reading list.** Each saved package is one `Package`
-  record in the profile's zone, keyed by its code (`SyncKind.package`, key `SavedPackage.key`).
-  The code, carrier, name and source page are encrypted fields; only the saved and received
-  dates are plain, as the reading list's dates are. Triggers (migration v17.packagesSync) mark a
-  package saved, renamed, marked received or removed; the newer change wins, and a package
-  removed on one device is removed on the others. Where a code was mentioned in Messages is
-  never synced: each device finds that in its own messages.
-- **No live status** (owner, 2026-12-18 21:35). Plain makes no server calls for packages and
-  shows no status: tapping a code or a saved package opens the carrier's own tracking page in a
-  new tab with the code filled in, from Plain's own carrier templates; a carrier with no such
-  link opens its tracking page and copies the code. An earlier plan for status through Plain's
-  server (docs/messages-api.md §16b) was built and removed the same day.
-
-## Packages' update intro (owner, 2026-12-18, tracking-codes)
-
-The owner's order, 2026-12-18 (update-intro.md §13 item 1): "A new reusable what's-new intro for
-Packages with the FULL onboarding look, feel and sound. Reuse FeatureUI/Intro,
-MessagesService+UpdateIntro and Soundtrack. Shown once per id. Do NOT change onboarding except to
-add Packages as one entry in its smaller-features list." Instance doc:
-`docs/research/packages-update-intro.md`.
-
-- **Id `packages-2026-12`, sequence 2,** one slide, `.packages`: a new intro step type
-  (`IntroPackagesStep.swift`) in the intro's own look (the dawn as a band, `DisplayText`, the
-  entrances, the wide layouts), informational, so its way out is the update's Done. It shows the
-  feature with its real pieces: a chat bubble with a code, the package strip under it whose glyph
-  fills in the accent, and the saved package as Packages lists it, with the way to its carrier's
-  page; no status. Under Reduce Motion it shows that end at once.
-- **It does not replace Messages' intro** (lead, 2026-12-18). Both stay declared
-  (`UpdateIntros.declared`); the current one is the oldest this device hasn't seen, so someone
-  who never met Messages' sees it first and Packages' on a later launch, each once. Onboarding
-  marks every declared intro seen. update-intro.md §1 and §13 items 3 and 8 say so now.
-- **No ships flag** for Packages' intro: the owner forbids feature flags and off switches
-  (2026-12-11), so it passes `ships: true`. Messages' intro keeps its flag as it was.
-- **Eligibility reads the database.** `check()` reads one row of the saved packages from the
-  database the launch already opens (`PackagesUpdateProbe.live(database:)`, wired after the first
-  frame): a saved package is `.notNeeded("saved")`, an unreadable store `.notNow("store")`. Only
-  the main (Personal) profile's database: opening the others during the splash would cost the
-  launch. `stillDue()` is true: no in-memory mirror of every window's packages exists, and a save
-  needs a chat or a page the splash covers.
-- **Music and haptics:** nothing new (update-intro.md §7). One slide plays the update ladder's
-  rung 4; the step has no cues or haptics of its own, as the other informational steps.
-- **Onboarding:** one row in "Built to stay out of your way" (`InsideStep` and the wide layout's
-  rows): `shippingbox.fill`, "Packages, Tracked", "Tracking numbers in chats open the carrier's page." The
-  step already scrolls, so it still fits the Duo's outer screen.
-
-## Packages, polished (owner, 2026-12-19, packages-polish)
-
-Owner feedback on TestFlight 2612191241: "packages message seems redundant should be a single
-bubble that looks just like the bottom bar one does now … just ensure there's ways to save and go
-to it like there is now", and "packages in more menu should show regardless of wether you have any
-or not … a way to add a new one from the empty list as well as the list with items already … the
-experience should just be improved over all".
-
-- **A message that is only a tracking code is the strip alone** (owner's choice): the carrier, the
-  code and the save glyph in the strip's capsule, with no text bubble. Whitespace and line breaks
-  around the code do not count (`PackageCodes.codeOnly`). It is the message's bubble: the hold
-  lifts the capsule, reactions sit on its foot, a reply swipe and the menu work as on any bubble,
-  on both sides of the chat the same paper capsule. A quote, a countdown, a photo, a card or a
-  mention keeps the text bubble.
-- **A code among other words is a chip where it is written**, in the same strip style (carrier,
-  code, glyph), and nothing sits under the bubble. Why a chip in place and not strips under the
-  bubble: the code is already in the words, so a strip under them said it twice (the owner's
-  "redundant"); in place, several codes read as the sentence wrote them ("RB…, TBA… and PQ…"), with
-  no second list to match against the first. The chip is a text attachment as wide as the strip
-  (a TextKit attachment, so a code never breaks across lines) with the strip's view over it, so
-  its glyph still fills when saved. Measured off the main thread with the rest of the row.
-- **"+N more" is gone.** It existed so strips under a bubble never stacked into a table; chips in
-  the text don't stack. Up to `FixedChoices.packageChipsPerMessage` (8) codes are chips; past that
-  a pasted list keeps its codes as underlined text (a tap tracks) so a long list never costs a
-  view per code. The long-press menu still lists every code, each its own submenu.
-- **Packages is always in More**, after Reading List, dimmed only while the database opens. With
-  New Tab that makes six chips on the phone bar's row, which the SE cannot fit: New Tab then
-  takes a row of its own above the places, as a lone chip does (`placesChipsPerRow`).
-- **Empty, Packages is designed, not blank:** its glyph, one sentence ("Tracking numbers you save from chats
-  and pages show here.") and one main button, Add Package; no search field over nothing. With
-  packages, "+" in the sheet's header adds one (the header's leading side, where Favorites' Edit
-  and Downloads' Clear sit; Done keeps the trailing side).
-- **Add Package by hand:** one screen pushed in the sheet: the code (monospaced, capitals, no
-  autocorrect), the carrier read under it as typed with the rules a chat uses, a name whose prompt
-  is what an empty name saves as ("UPS package"), and Save. A typed code is the person's word that
-  it is a code, so a digits-only form (FedEx, DHL, Estafeta) needs only its own check, no cue word
-  and no Apple agreement (`PackageCodes.typed`); a strong form is found in a pasted message too.
-  Read off the main thread as the field changes.
-- **An unknown code is saved, with no carrier** (`PackageCarrier.other`): one run of letters and
-  digits, 8 to 40 long with at least 4 digits, groups allowed ("1LS7 2345 …"), never words around a
-  number. Why: Plain's table has a dozen carriers and people get parcels from many more (OnTrac,
-  LaserShip, China Post, local couriers); refusing their codes would make Packages useless for
-  them, and a list of what is coming is worth keeping even without a carrier page. Its Track
-  searches the code with the person's search engine, which names the carrier; Plain still never
-  calls a tracker service (no server call, no status). The row shows its code and day; the add
-  screen says "Carrier unknown". A build before this one shows such a package's carrier as
-  "other" and its Track does nothing (TestFlight only).
-- **Paste with no paste alert:** the system Paste button (`PasteButton`), which hands the text over
-  only on the person's tap, so iOS asks nothing. It shows beside the empty field only when Apple's
-  detector sees a tracking number or a number on the clipboard (`detectedPatterns`: patterns,
-  never the text, so no alert either). The pasted message's code fills the field, its other words
-  stay out. The field's own Paste (the edit menu) works for anything the detector missed. An
-  isolated test run never looks at the clipboard.
-- **The code field asks for tracking numbers** (`textContentType(.shipmentTrackingNumber)`), so
-  iOS offers codes from Mail and Messages above the keyboard. The keyboard comes up once the
-  screen has arrived (`onArrival`: after the push's transition), never during it: rising
-  mid-push drops frames on a phone, and it left XCUITest waiting 60 s for animations that had
-  ended (Plain's main thread idle in the spindump, iPhone 17, 2026-12-19). The tests run this
-  same path; nothing is different in a test run.
-- **A code saved already says so** ("Saved as “Speakers”"), Save stays dimmed, and a tap opens
-  that package: never two of one code.
-- **The update intro's demo** shows the new look: the friend's words, then their message that is
-  only the code, drawn as the strip alone.
-- Signposts: `package.addShow` (Add Package asked for, to its field), `package.addRecognize`,
-  `package.addPaste`, `package.addSave`; `package.moreMenu` went with "+N more".
-
-## Packages from a carrier's page (owner, 2026-12-19, packages-from-page)
-
-Owner: "On a carrier's website, on the tracking page, add a package icon in the address bar,
-fitted into the space by the Site Comments button. It leads you to add the package you are
-tracking in that tab to the saved Packages list."
-
-- **Read from the address, never the page.** Every carrier Plain has a template for puts the code
-  in the address (`PackageCarrier.table`), so the code is read there (`PackagePages.code(in:)`),
-  off the main thread, once per address (`package.pageRead`). No page content is read for it:
-  the three carriers whose code is only in a form (Estafeta, Correos de México, Correo Argentino)
-  get no glyph, and More's Save Package still finds a strong code in a page's text as before.
-- **The shapes, and their sources** (`PackagePages.shapes`). The host is matched whole or as a
-  subdomain's parent, the path by prefix, https only; a value must be a code by Add Package's own
-  rules (`PackageCodes.typed`: a known form with its check, or one run of letters and digits of a
-  code's length), letters and digits only, the whole value (never a code inside other words).
-  "Template" is Plain's own (tracking-codes §3, checked 2026-12-18); "checked" is an HTTP status
-  or redirect read on 2026-12-19 with a phone's user agent and made-up codes.
-  - UPS, `ups.com` under `/track` or `/WebTracking`: `tracknum` (template; checked 200, also with
-    `loc=en_US`), `trackNums` (`/WebTracking/track?track=yes&trackNums=`, checked 200),
-    `InquiryNumber1` (`wwwapps.ups.com/WebTracking/processInputRequest`, checked 200).
-  - USPS, `tools.usps.com/go/TrackConfirmAction…`: `tLabels` (template), its first code when it
-    lists several with commas. USPS answers scripts 403, so no other shape could be checked.
-  - FedEx, `fedex.com` under `/fedextrack`, `/wtrk/track`, `/apps/fedextrack`: `trknbr`
-    (template; checked 301 to `/wtrk/track/?trknbr=`, where the page ends) and `tracknumbers`
-    (checked: `/apps/fedextrack/?tracknumbers=` 301 to `/fedextrack/?tracknumbers=`, 301 to
-    `/wtrk/track/?tracknumbers=`).
-  - DHL, `dhl.com`: `tracking-id` (template; DHL timed out to a script, so its other country and
-    language paths are taken on the template's parameter alone).
-  - Amazon, `track.amazon.com/tracking/<code>` (template; checked 200).
-  - Correos, `correos.es`: `tracking-number` (template; checked 200).
-  - Canada Post, `canadapost-postescanada.ca/track-reperage`: the fragment's `searchFor`
-    (template; the page reads it with its script).
-  - Royal Mail, `royalmail.com/track-your-item`: the fragment's `/tracking-results/<code>`
-    (template; royalmail.com answers scripts 403).
-  - Deutsche Post, `dhl.de`: `piececode` (template; checked 200).
-  - La Poste, `laposte.fr/outils/suivre-vos-envois` (template; checked 200) and its English
-    `/outils/track-a-parcel`, `code` (checked 200).
-- **The carrier is the page's.** A code read from a carrier's page is that carrier's, whatever
-  form it takes (a USPS page tracking an S10 code from China is USPS's; a DHL page's JJD code is
-  DHL's though Plain has no rule for it): the page tracked it, so its Track opens the same page.
-- **The glyph** sits right after Site Comments toward the host (`shippingbox`, outline, in the
-  ink, as Site Comments); once the code is saved, `shippingbox.fill` in the accent, the mark the
-  save left (as the chat strip's saved glyph). Never in a private tab (Packages are the profile's
-  data, and Save Package is never offered there). State rules: docs/state-rules.md §3, "Package
-  glyph in the pill".
-- **A tap, not saved:** Packages opens at Add Package with the code and its carrier filled in and
-  the name focused; the name's prompt ("UPS package") is what an empty name saves as, so Save
-  alone is two taps from the page. The page is kept as the package's source. Save closes the
-  whole sheet onto the page, where the glyph has filled; Back goes to the Packages list. **Saved:**
-  the package's detail opens. Signpost `package.pagePill` ("add" or "saved").
-- **What yields on a narrow pill.** The package glyph takes its place in the existing order: on
-  the phone bar's narrow pill Page Appearance gives its room first, as before; then Messages, the
-  package, Site Comments (Listen never yields). The package
-  goes before Site Comments because Site Comments is the owner's "always there" (2026-12-07) and
-  the package's action stays in More: Save Package offers the address's code first. Carrier hosts
-  are short ("ups.com", "fedex.com"; "tools.usps.com" shows as "usps.com" where the whole host has
-  no room), so on every phone in the matrix both glyphs fit beside the host (proof:
-  build/packages-from-page-proof/).
-- **Read once, decided at the tap.** The address is cut into its path segments, query items and
-  fragment as written, then each value is decoded once, so an encoded "/", "&" or "#" never makes
-  a parameter; routes match whole segments ("/trackanything" is not "/track"). A tap acts only on
-  the answer for the address on screen, and only once the saved packages are read (until then a
-  saved code would look unsaved, so the glyph waits). More's Save Package decides saved or not at
-  the tap too.
-- **No setting.** One FixedChoice: `packagePageValueLimit` (64), the longest value read as a code.
-
-## Spotlight: no pages (owner, 2026-12-18; lane spotlight-exclude)
-
-- **Owner: "Spotlight exclusion: yes".** Plain puts no page in iPhone search or Siri suggestions:
-  no favorite, tab, history entry or Reading List page, by title, address or text
-  (`FixedChoices.spotlightGetsNoPages`). It replaces "Spotlight: favorites only" (2026-11-27).
-  Why (the owner gave the decision, not a reason; this is the lane's): what someone browses
-  stays in the browser, and anyone who swipes down on the phone sees Spotlight. No setting: one
-  default fits.
-- **What was there (audit, origin/dev 614f7e919):** Core Spotlight indexed every favorite (title,
-  address, host as keyword, no expiry) through `SystemSync`, with a record `spotlight.json` in the
-  App Group; tapping a result opened it (`SystemActivity`). The Open Favorite App Shortcut had the
-  phrase "Open <favorite> in Plain", and `updateAppShortcutParameters()` ran after each favorites
-  change, which shows one Spotlight tile per favorite name. History, tabs and Reading List were
-  never indexed. Handoff's activity was already never eligible for search or prediction.
-- **Removed:** the indexing (`SpotlightItem`, `replace`, the record), the Spotlight result path,
-  the parameter phrase and the `updateAppShortcutParameters` call (with `SystemSync`'s `onChange`).
-- **Kept (no browsing data):** the six App Shortcuts and their action tiles in Spotlight (Search,
-  New Tab, New Private Tab, Open Favorite, Show Tabs, Open URL); Open Favorite asks which favorite
-  when it runs, inside Shortcuts or Siri, and "Open a favorite in Plain" still works. The Open
-  Favorite action in the Shortcuts app with its favorites list (an App Entity, not indexed).
-  Handoff (never eligible for search or prediction). Messages' communication-notification
-  donations (`INSendMessageIntent`: who wrote, never a page). TipKit events (in-app only).
-- **Cleanup once per build:** the first `SystemSync.follow` of a launch, 5 s after launch at
-  background priority, calls `CSSearchableIndex.deleteAllSearchableItems` and
-  `NSUserActivity.deleteAllSavedUserActivities`, deletes `spotlight.json`, then writes the marker
-  `spotlight-cleared` (this build's `CFBundleVersion`) in the App Group. It runs again when the
-  marker names another build or an older build's `spotlight.json` is back: an older TestFlight
-  build installed in between indexes again (Codex r1-r2). An unreachable index or a record that
-  could not be deleted writes no marker, so the next launch tries again. Cost: one call per app
-  update. Clear History and Data still runs the same clear (whatever iOS kept), with nothing put
-  back.
-- **Guard:** `scripts/lib/check-isolation.zsh` fails on any indexing, searchable or predictable
-  activity, indexed App Entity, `updateAppShortcutParameters` or App Shortcut phrase with a
-  parameter in app code.
-
 ## Messages: react with any emoji; the quick row learns (owner, 2026-12-19, any-emoji-reactions)
 
 Owner: "I want a horizontal list like we have now but I want to add the ability to react with
@@ -11973,25 +9478,6 @@ docs/research/notes.md, "Tapbacks with any emoji in Messages".
 - **Sequence shape:** an emoji's scalars must form an emoji sequence (UTS #51): a tone only after
   a base that takes one, joiners only between emoji, tags only in a black-flag tag sequence, a
   keycap exactly. Recipients refuse the rest as `malformed`.
-
-## Update intros fall through a "not needed" (2026-12-19, fix-intro-fallthrough)
-
-Owner, build 2612191241: "I don't get the update intro for packages like I asked for?!!" The
-current intro is the oldest unseen declared one, and a launch tried only that one. For someone
-signed in to Messages, Messages' check answers `.notNeeded("session")`: the attempt marked it seen
-and gave up, so no intro showed, and Packages' waited for another cold launch.
-
-- **Decision:** `.notNeeded` marks the intro seen and the same attempt goes on to the next unseen
-  declared intro (`UpdateIntroRules.followers`), under the same splash and check wait. The first
-  intro that should show does show (update-intro.md §3.3, "Falling through").
-- **Kept:** at most one intro per launch; each once, counted when visible; `.notNow` keeps its turn
-  (later intros stay queued behind it, so a deferred older intro is never skipped); no intro on a
-  launch where onboarding showed (a host blocker `onboarded` beside the `PlainIntroSeen` rule); a
-  new install's onboarding, finished or skipped, marks every declared intro, and one interrupted
-  leaves `PlainIntroSeen` unset, so no update intro is ever due before it (owner, 2026-12-19:
-  update intros are for updaters only).
-- **Why not show Packages first:** the order stays the owner's (Messages, then Packages); only an
-  intro that cannot apply to this person gives way.
 
 ## A countdown answer waits visibly (owner, 2026-12-19, countdown-answer-pending)
 
@@ -12267,29 +9753,6 @@ From the pre-submission bug audit (W1, W2, W10, W12, M11) and fix-messages-engin
   (`TestIsolation`). None was reachable from an App Store install; this is tidiness.
 
 
-## Leftovers from the audits: Update Plain, Translate timeout, download identity (2026-12-20, fix-leftovers)
-
-- **Update Plain opens the App Store page for every install** (app-store audit A10). It picked
-  TestFlight when the receipt was a `sandboxReceipt`, but App Review's install has one too, and
-  StoreKit's `AppTransaction.environment` says sandbox for both. Nothing tells them apart, so the
-  App Store page, right for review and for production, is the one answer. A TestFlight tester
-  learns of a new build from TestFlight itself.
-- **Translating times out** (W5): a first pass that hasn't reported
-  `FixedChoices.translateFirstPassTimeout` (20 s) after the translator started puts the page back
-  and fails as a start that threw does. The clock starts once the language pair is ready, so a
-  system download prompt never counts against it.
-- **A kept download's file identity is stored** (D1 leftover, `v19.downloadFileNumber`,
-  `DownloadEntry.fileNumber`). At launch a row whose path now holds another file (replaced or
-  moved in Files while Plain was closed) goes, and the file stays. Rows kept before this build
-  have no number: they are listed while a file has their name, with Open, Show in Files and Share
-  but no Delete File (its confirmation promises the file leaves Files, which Plain can't prove is
-  the row's); the user deletes such a file in Files, and Clear removes the row. Rule: Plain never
-  deletes a file whose identity it cannot prove. Accepted: the number is checked just before the
-  delete, not in the same system call; a file swapped into the path in that instant could go.
-- **The timeout watches the page's own report.** A reader over the page that finished first sets
-  the tab Translated, but the page's first pass still has to report, or the timeout fails both.
-
-
 ## Report where only Block worked: People Nearby and a group's name or photo (2026-12-20, report-gaps)
 
 Owner decision 2026-12-20: before 1.0. The ugc-report-block review (`build/ugc-report-block-proof/
@@ -12374,33 +9837,6 @@ ended 1 ("error closing db", "checkpoint", "context canceled").
   too. Litestream still logs it, the volume keeps the state, and the next start ships it.
 - Tests: `team_start_test.go` runs the script with stand-ins for both programs.
 
-## Dictate answers every tap (2026-12-21)
-
-- **Found on a test iPhone with the 1.0 code:** Dictate with a permission denied did nothing and
-  said nothing. Allowed, the microphone lit for about 0.2 s and quit. The address sheet was closed
-  under iOS's first question.
-- **A denied switch is said** with the toast a site's request gets (`SystemAccessRules.notice`,
-  `showNotice`), at every tap, since the tap is the user's own (as Save Image). `SystemFeature`
-  gains `speech`, so speech recognition is named in the same words. Nothing after a Don't Allow in
-  iOS's own question: the rule for every switched-off feature.
-- **The 0.2 s.** Apple's table of recognition errors (`SFSpeechRecognitionTask.error`) lists
-  `kLSRErrorDomain` 201, "Siri or Dictation is disabled". The audio had started (the orange dot was
-  on), so the recogniser had said it was available, and the task then failed. On that phone the
-  keyboard's own microphone offered "Turn on Dictation", so Dictation was off. The code itself was
-  not logged then; a failure now logs its domain and code (category `dictation`). 201 says
-  "Dictation is off. Turn it on in Settings."; anything else that stops it before a word says
-  "Dictation isn't available right now." Silence (`kAFAssistantErrorDomain` 1110) stays silent.
-- **No Settings button for Dictation:** apps can only open their own page in Settings, and
-  Dictation is under General, Keyboard.
-- **The first Allow listens.** A field that closes stops dictation, so where the field closes under
-  the question the Allow was lost. A run now outlives the field while the question is up; on Allow,
-  once Plain is active again, the field opens empty (if it closed) and dictation starts. Leaving
-  Plain before that drops it. What closes the field on the phone is not known: on the iPhone, Duo
-  and iPad simulators it stays open under both questions, so the UI test closes it itself
-  (`-PlainTestDictationAsks`).
-- **"Made for iPhone Duo" needs the phone idiom.** "Both size classes regular" was written when
-  Plain ran on iPhones only; every full-screen iPad matches it.
-
 ## Plain Team's phone answers the question an article names (2026-12-21, team-first-answer)
 
 On a phone with the 1.0 code, after Not Now, "How do I open a private tab?" got "Did you mean Private tabs or Leave private browsing?" with the same card twice. The automatic answers are made in the app (`BrowserCore/TeamHelp`), from its own `help.json`; the server is not asked.
@@ -12413,127 +9849,6 @@ On a phone with the 1.0 code, after Not Now, "How do I open a private tab?" got 
 - **An answer that ends with a colon** (What Plain can do) comes with its list: the whole article (`wholeAnswer`).
 - **The help's own words did not change.** A changed article shuts production's AI until the paid evals are recorded, so the questions only new keys can fix ("Is Plain free?", "¿Cómo envío un mensaje?") wait for the next help change.
 - **The list's row.** The help chat's questions and answers live in its log on the phone, not among the messages, so the engine's row kept the welcome. The model lays the log's newest words and time over the row. A chat not opened in this run has its log read once, off the main thread, when the Messages list first shows; nothing is read at launch.
-
-## Browse for Me right after dictation (2026-12-21)
-
-- **Reported** by the owner on the Duo (TestFlight 2612211437): a dictated question followed at once
-  by Browse for Me failed; after a short wait the same question worked. The message was not noted.
-- **Ruled out, from the code and a UI test** (`testBrowseForMeWhileDictating`, both ways in): the
-  tap ends dictation, a result that comes later is dropped, the summary keeps the words in the field,
-  and nothing in the run asks whether Plain is active.
-- **What did overlap:** the run loaded the language model (`prewarm`) on the tap, while the
-  recogniser and the audio session were still being torn down, and wrote with that same session
-  seconds later. After a wait that overlap is gone. That the system's model service then fails or
-  hangs is **inferred**, not seen: a simulator can't show it, and Apple documents no error for
-  it (`prewarm` may only not load "under load"). The old log would not have named it either.
-- **The order now.** Browse for Me stops dictation first. The screen, the search and the pages start
-  at once; only the model waits, for the recogniser's own last call and the inactive audio session,
-  at most `dictationReleaseLimit` (1 s). No fixed delay, and in practice no wait at all: the pages
-  take longer.
-- **A passing failure recovers.** To the one retry (2026-12-03: busy, out of time) are added a model
-  service error the framework has no name for, the model's own cancel, and "unavailable" while the
-  system still says the model is available. The retry uses a new session. A model that is really
-  gone, a refusal and Plain's own mistakes are still said at once.
-- **A stuck model** had no limit: "Writing…" stayed up for good. Twelve seconds of silence
-  (`summaryModelSilence`) now count as out of time.
-- **The log** (category `summary`) names every failed run and the error's domain and code, with the
-  codes under it; never its text, which can quote the question. Category `dictation` says when the
-  recogniser never reported its end.
-- **An empty last result** no longer clears the words already heard.
-
-## The intro ends in setup (2026-12-21)
-
-The owner asked that new people set Plain as their default browser and make an account, and that
-every button do what its words say. The intro is now a tour, then up to two setup pages: the
-default browser, then the account.
-
-- **Skip ends the tour, not the setup.** One tap on Skip used to lose both asks. The button says
-  just "Skip" (owner, 2026-12-21); VoiceOver's hint says it skips the tour. A setup page has no Skip and none of the
-  tour's rings: it says "Setup" and counts its own pages.
-- **Not Now means "not this one, go on"** on every page that has it. No account is ever needed (App
-  Review 5.1.1(v)).
-- **The default page waits for the answer.** The intro used to end at the tap that opened iOS
-  Settings, so nobody learned whether it worked. The page now stays, names the two taps in Settings
-  ("In Settings: Browser App › Plain"), and on the return says "Plain is your default" only when the system says
-  so (`UIApplication.isDefault`). Not chosen: the page still asks, with no comment. No answer
-  (rate-limited, failed): it claims nothing and offers the way on.
-- **The system answers four times a year,** so the intro asks after at most two trips
-  (`FixedChoices.defaultBrowserIntroTrips`), and only while fewer than three answers came in the
-  last year; any other trip opens Settings and offers the way on.
-- **Plain Dev rehearses.** It has no entitlement, so its button plays the answered page without
-  opening Settings, for judging the design. The rule is that build's exact bundle id, never "not
-  entitled": no other build can show a false success (`IntroSetupPagesTests`).
-- **The account page speaks for the account,** not Messages alone: "Your Plain account", "Message
-  friends and comment on any site.", and Plain Team's own hello, which is true for a person with no
-  friends on Plain.
-- **Settings has a Set as Default Browser row** while Plain is not the default, so an ask that was
-  passed over can be found again.
-- **How far "no nags" is loosened:** someone who skips the tour still meets the two setup pages,
-  once; reaching the browser then takes Skip, Not Now, Not Now. Still never: an alert, sheet,
-  badge or notification for either, anything over a page, anything once Plain was ever the default,
-  or an unprompted account ask after the intro.
-- **Existing testers see the pages they lack, once** (`UpdateIntro.setup`,
-  docs/research/update-intro.md, "Setup").
-- `IntroGate.finishedAtKey` keeps when the intro ended, for the later asks ("Two later asks for the
-  default browser").
-
-## Dictate waits for the person (2026-12-21)
-
-- **30 s without a new word ends it, before or after speech** (`dictationQuietEnd`), the limit Apple
-  documents for the keyboard's own dictation. It was 2 s, which cut people off while they thought;
-  the old comment that the keyboard does the same was wrong. A pause never searches by itself.
-- **One nudge.** Nothing heard for 8 s: the microphone swells once with one light haptic, once per
-  run; under Reduce Motion it dims and comes back. No sound: the open microphone would hear it. iOS
-  mutes haptics while recording, so they are let through for that moment only. After words, a
-  pause does nothing.
-- **The end is seen.** The filled microphone fades to its resting look before the clear button takes
-  its place; a soft haptic and VoiceOver's "Dictation stopped" follow once the microphone is free.
-- **It ends at once** on a tap on the microphone, Return, a row, Browse for Me, typing, the field
-  closing, a call, and the window's background. The last is explicit: Plain may play audio in the
-  background, so iOS would let it go on listening behind the lock screen.
-- **Words before a pause stay** (`DictationTranscript`). On iOS 17 and 18, developers report that the
-  on-device recogniser starts over after a pause and the earlier words are lost. Plain keeps each
-  utterance and adds the next, whether the recogniser starts over or runs on. A recogniser that ends
-  by itself is followed by another on the same microphone, unless two in a row last under a second.
-  Chinese, Japanese and Thai are compared by character and joined with no space: the recogniser
-  listens in the phone's own language.
-  The log (category `dictation`) gives word counts after each pause, never the words.
-- **Dictation off (201) points at the keyboard's microphone.** On a test iPhone, with Plain's
-  microphone and speech permissions on and iOS's Dictation switch on in Settings, Dictate still
-  failed with `kLSRErrorDomain` 201 (19:02 and 19:05). After the keyboard's own microphone was
-  tapped and Dictation turned on there, it listened to its quiet end, twice. So the note says
-  "Dictation is off. Tap the mic on the keyboard to turn it on.", clear of the keyboard, for 8 s. With
-  no on-screen keyboard it still names Settings. This replaces the wording in "Dictate answers every
-  tap".
-
-## Two later asks for the default browser (2026-12-21)
-
-The owner asked for the default-browser ask to be "a little bit more annoying", streamlined and
-elegant, in 1.0. After the intro's page, Plain now asks at most twice more. (Since 2026-12-26 it is a
-reminder that comes back, in every profile: "The default-browser reminder really shows" has the rules for
-when and where; the row, its motion and its trip are still as here.)
-
-- **How far "no nags" is loosened.** Before: one start-screen card, which its X ended for good. Now
-  one X ends one ask, and there are two. Still never: an alert, sheet, badge or notification,
-  anything over a page or in a private tab, anything once Plain was ever the default (since
-  2026-12-25: while it is the default; "Noticing that another browser was picked").
-- **A row in the empty search field.** A launch with no page opens the field, which hides the card's
-  button, so most people never saw the card. The row has the card's words. The card stays for the
-  first ask while the field is closed; the two are never in view together.
-- **The dates.** The first from the calendar day after the intro; the last 14 calendar days after the
-  first ended, beside Open Copied Link: a link in hand is when the setting would have helped. Chrome
-  spaces its own promos at least 14 days apart. An ask nobody answers ends after 3 different days in
-  sight (`FixedChoices.defaultBrowserFirstAskDays`, `defaultBrowserLastAskDays`, `defaultBrowserAskDaysSeen`).
-- **One owner.** `DefaultBrowserAsks` turns dates into "which ask"; the shell only places it. A date
-  in the future (the clock was set back) becomes now, so an ask is neither lost nor rushed.
-- **Nothing arrives under a finger.** The row is decided before the sheet's first frame; at launch,
-  while the splash still covers it, because the saved tabs and the system's answer land there. Later
-  news waits for the next opening. It keeps its height when it says "Plain is your default".
-- **A trip ends an ask only once Settings opened,** and costs one of the system's four answers a year,
-  read by the trip code the intro uses (`DefaultBrowserStatus.Trip`). With the four used up, Settings
-  opens and the system is not asked.
-- **People from before the asks.** A card they closed counts as the first ask, ended the day this
-  build first runs. No ask shows until they have met the setup update intro, nor on the day it shows.
 
 ## Site claims in the app (2026-12-22)
 
@@ -12565,75 +9880,6 @@ A site's owner proves the site with a DNS record and manages its comments
   the phone, so the server's pages and cursors stay as they were.
 - **"Remove Site"** puts away a claim nobody proved; "Stop Managing" would be untrue there.
 - **No off switch.** Plain's protection is `claims revoke` and `claims deny`, which are moderation.
-
-## Localization: one String Catalog, Spanish first (2026-12-10, spanish lane)
-
-Owner, 2026-12-09: "Spanish only first, with full string-catalog plumbing; more languages
-later." The how-to and the glossary are docs/localization.md.
-
-- **One catalog, in the main bundle.** `Localization/Localizable.xcstrings` is compiled into the
-  app, each extension (widgets, share, notifications) and the UI tests; `Plain/InfoPlist.xcstrings`
-  holds the permission prompts (the display name stays the build setting's "Plain"/"Plain Dev").
-  Package code looks strings up with the default bundle, which is the main bundle of the process
-  it runs in. Not one catalog per module: SwiftUI's literal initializers (`Button`, `Label`,
-  `Toggle`, `Section`, `.navigationTitle`) take no bundle, and 839 `String(localized:)` calls and
-  SwiftUI literals already looked in the main bundle. Per-module catalogs would have meant about
-  1,500 call sites rewritten with `bundle: #bundle`, and every later `Button("x")` silently
-  English. Apple's own path for a package's strings is `#bundle` / `Bundle.module`
-  (developer.apple.com, "bundle()" and "Localizing package resources"); it fits a package other
-  apps use, which PlainKit is not.
-- **What it costs.** Package tests (`swift test`, and PlainKit on the simulator) have no catalog:
-  a lookup returns its key, the English. A plural key gives "1 tabs" there, so wording tests use
-  counts other than one or compare with the same `String(localized:)`. Plural choice is the
-  catalog's, checked by the lint and seen in the matrix.
-- **Keys are the English.** An explicit key (`area.what` with `defaultValue:`) only where one
-  English needs two Spanish words. Push loc-key: `NEW_MESSAGE`
-  (manual, older).
-- **Language `es`, Latin American wording.** Every Spanish region gets it (Spain included,
-  "Configuración" not "Ajustes"; lead, 2026-12-10). Terms follow Apple's iOS 27 es_419 strings
-  except where the owner chose otherwise (docs/localization.md).
-- **Whole sentences.** No sentence is built from pieces: one key per sentence, numbers and names
-  interpolated; plurals are catalog plural variations; a styled word is marked `*…*` inside its
-  sentence and the view splits there (the intro's display lines). Dates, times, durations, sizes
-  and lists come from the system's formatters.
-- **The guard.** `scripts/l10n.py lint` (in `check.sh --lint`, under 5 s, no build): keys from
-  Xcode's own extractor (`xcstringstool extract`) and the typed literals it cannot see; it fails on
-  shown text outside the catalog (prose in a UI position, unless `Localization/not-shown.txt`
-  says why it never shows), a key without Spanish or still "needs review", a key no code uses,
-  and format specifiers or `*…*` marks that differ. The static extractor cannot type `\(n)`, so
-  `scripts/build.sh` builds with `SWIFT_EMIT_LOC_STRINGS=YES` and `l10n.py verify` checks the
-  compiler's exact keys; a miss fails the build of every UI test run.
-- **UI tests** find controls by identifier. Text they must read goes through `L("…")`, which
-  reads the same catalog compiled into the test bundle. `scripts/matrix.sh --lang es` runs the
-  app in Spanish (`-AppleLanguages (es-419)`, with text the catalog misses in capitals via
-  `-NSShowNonLocalizedStrings`); `--lang double` is Apple's double-length pseudolanguage.
-- **Server text.** Error codes, bans, blocked words and username rules were already codes the app
-  words. The friend-request push stays as it was (English
-  `alert.body`); the extension words that row in the phone's language when it cannot open the push. The sign-in email, the web pages and the
-  legal texts stay English for now (follow-up in build/spanish-proof/HANDOFF.md; legal: the
-  owner's call, English binding meanwhile).
-
-## Spanish brought up to 1.0.1 (2026-12-22, spanish lane)
-
-- **dev was merged into the branch, not the branch redone on dev.** 44 of the branch's 188 files
-  conflicted; the catalog and its tooling merged by themselves. Every conflict took dev's side, and
-  dev's words were then wrapped again from the lint's list, so behaviour and English are dev's.
-- **The Spanish app looks like the English one** (owner, 2026-12-22): same layouts, type sizes and
-  spacing. A line that does not fit gets a shorter natural wording first. The branch's older layout
-  changes (the sheet title's scale floor, chips in rows) went back to dev's.
-- **No lookup where dev has none in scrolling, layout or animation** (owner, 2026-12-22). Words that
-  a hot view sets again and again are `static let`s (`PillWords`, `PillLead`, `TabCellWords`,
-  `TopBand`, the page sheet's `Captions`): one lookup per run, which is safe because iOS relaunches
-  the app when its language changes.
-- **The page sheet's short captions go by identifier**, not by the English title, which is Spanish
-  at run time.
-- **`count == 1 ? "1 x" : "\(n) x"` written as two localized strings is allowed** where dev has it:
-  package tests have no catalog and dev's tests check the singular. New counts use a plural key.
-- **Plain Team's consent and device cards keep both languages in code** (`TeamWording`): they speak
-  the question's language, not the phone's. The device-details line of a report stays English: it is
-  exactly what the team receives.
-- **The Spanish legal pages are approved** (owner, 2026-12-24).
-  `legal-es.sha256` records it, with the hash of each file.
 
 ## Touches whose end never comes (2026-12-22, gesture-freeze)
 
@@ -12684,18 +9930,6 @@ gesture that lost its end once Plain is left and opened again. It is not known t
   until then a quick scroll's glide rests on UIKit ending the scroll before the next finger comes down.
   And when the window did hear the end but the gesture stays stuck, the next touch only writes the line;
   leaving Plain and returning resets it.
-
-## Dictate asks again after a no (2026-12-22)
-
-- **The fault:** Plain asked iOS once per launch, after the first frame, whether speech can be
-  recognised on the phone. A no (a cold start, a language still downloading) kept the microphone out
-  of the field until the next launch.
-- **Now a no is asked again** as the field closes and as Plain comes back to the front, off the main
-  thread. A yes is final for the launch and never asked again. The field's opening waits for nothing.
-- **A yes in an open field:** while the field moves (its own motion, a finger, a rotation, a fold) it
-  is held, and the microphone fades in once the field is at rest, so someone who taps search right
-  after launch has it on that visit. In a field at rest it fades in at once. Only while the field is
-  empty; the field's own size does not change.
 
 ## A video in a chat plays, from the first moment (2026-12-22, files-video)
 
@@ -12793,182 +10027,6 @@ A chat opened many times stayed unread until Plain was opened again (owner, 2026
 - **A window's return counts by its scene,** also while a fold has the chat in no window.
 - Tests: `OnScreenReadTests`, `MessagesReadingTests`, `ChatOnScreenTests` (the real app, folded).
 
-## One circle for every button that turns on (2026-12-22, on-circle)
-
-Owner: "I really like the animation on the mic and browse for me buttons when you enable them. the
-messages button on the side and maybe other places the circle is also too small and that animation
-would look good in it too"; then "all of these animations should get proper haptics too."
-
-- **One component** (`OnCircle`, DesignSystem) for the field's options, Messages in every bar and
-  the face at the end of a chat's reactions row: the round icon buttons that toggle in place. The
-  sidebar's Private row, tiles, pickers, the address pill's glyphs, the Site Comments heart and list
-  check marks keep their form.
-- **Messages in the Duo's vertical bar is a view of Plain's own** in the system's bar item. UIKit
-  draws a selected item's disc itself, 38 pt in a capsule of 48, and offers no size for it. The view
-  is as large as a system button, so the capsule and its places stay; the disc and the target are 44.
-- **The outline is never swapped.** A bar button whose image changed was rebuilt by the system and
-  lost every second fast tap (2026-12-09), so the circle lies over it.
-- **In a private tab the top bars' circle is Pine's mint; the vertical bar's stays blue.** There it is
-  on only while Messages fills the window, on Paper, and the capsule is the regular one there.
-- **A turn survives the bar.** The system's bar is ranked again as Messages opens and closes (its items
-  go out and come back), which takes a view's animations away: the circle goes on from where it was.
-- **Messages' disc is its whole 44 pt target,** and its bubbles shrink to 0.8 as they turn on. They
-  are wider than any other bar glyph; so they have clear room and are still as wide as Tabs beside
-  them. Shrunk further, in a 40 pt disc, they would look small in the row.
-- **One haptic per tap, from the circle:** `tap` on, `selection` off, as its edge passes the glyph's.
-  At full size, 0.26 s in, it would feel late. Dictate and Browse for Me gave up the ones they played
-  on the tap. Not `close` for off: that one says a tab or a pane is gone. Nothing for the pointer,
-  for keys, or when the state changes by itself.
-
-## The start screen, pressed into the paper (owner, 2026-12-23, start-relief)
-
-Owner: "I like C", "build it", "also show it when a new tab is added or created", and "the imprint paper
-effect needs to work the same in private tabs too".
-
-- **What it is.** When search opens, the start screen's mark, Search button and shortcuts lose their color
-  and sink into the paper as blank imprints. When it closes the imprints stand first, then the color
-  breaks through from the top, and the words come last. The sheet's own motion is untouched.
-- **A new tab is made the same way,** in the same times: paper, then the start screen, then the sheet 0.5 s
-  later (`FixedChoices.newTabSheetDelay`). The field has the keyboard from the first moment, so a key
-  typed in that time lands in it. A key, a paste, dictation or a tap brings the sheet at once.
-  - **The sheet's wait goes by its own glass** (2026-12-25). UIKit starts the glass's animation, and says when
-    only once it is committed, so the sheet takes its start from there: a start decided beforehand left the
-    border off the glass by some points. It was read under the name `bounds.size`. From a page the glass
-    still moves for the bar's new shape, UIKit names the second animation `bounds.size-2`, and the sheet went
-    by the first: it came at once, over a mark with no color yet. `AddressPill` now keeps the name UIKit gave
-    its own animation (`morphKey`). Nothing else in the app takes a start time from an animation it did not
-    name itself.
-  - **No slowdown** (2026-12-25). It was 1.6 times slower at first. Its shapes then stood blank for 0.15 to
-    0.18 s, which reads as a screen that has not loaded; now for about 0.1 s, as after a tap that closes search
-    ("No shape waits long for its color"). All of it is there 0.44 s in, before the sheet comes.
-- **Never twice in a row.** Tabs opened within 10 s of the last one made come the plain way
-  (`FixedChoices.startMakingRest`; the rule is `StartMaking`). So do the swipe past the last tab, whose
-  card already showed the start screen, and the wide layouts, whose search card covers the mark.
-- **One motion at a time.** A new tab of the other mode comes with the fold ("Private folds, profiles
-  turn"), which plays alone with its own taps. Since 2026-12-26 that is private's ink, and the keyboard and the
-  sheet come at once under it.
-- **Private is no variant.** Same motion, times, depth, light, haptics and moments, on Pine, with the
-  closed-eye P. Only the strength of light and shadow is Pine's own, because the paper is dark.
-- **Two pictures, no filters.** `StartReliefArt` draws a part's shade and its light once, off the main
-  thread, from the resting copy the tab card already uses. `StartRelief` moves only opacity, on the render
-  server. The pictures go on a memory warning, and are made again at idle.
-- **After a start the keyboard comes first.** Idle work that holds the main thread waits until the splash
-  has asked for the keyboard (`onceSplashIsGone`). The relief's pictures, the empty tab's card and the
-  kept gallery wait until it is up, or a second after the splash where none comes
-  (`FixedChoices.launchReliefDelay`). They are made at low
-  priority, each start anew.
-- **They wait outside Plain's memory** (2026-12-24): 2.6 MB a mode at 3x, both modes always at hand. Their
-  bytes lie in a file without a name that is read through memory (`StartReliefArt.onDisk`), so iOS can let
-  the pages go and read them back. Same pixels, nothing decoded at the tap, no file left behind; on a full
-  disk they stay in memory. Keeping only the mode on screen, or packing the other one, would have made
-  the first tab of the other mode wait. The file stays readable on a locked phone
-  (protection only until the first unlock, set on it) and is wholly on the disk before it is read. The
-  background keeps the pictures, so a return writes nothing; a memory warning lets them go, as before.
-- A new tab right after a start, before they are made, opens with the plain motion.
-- **Where it does not play** (Reduce Motion, VoiceOver for a new tab's wait, Low Power Mode, a hot phone,
-  Increase Contrast, Reduce Transparency, accessibility text sizes, the default-browser card, a spun mark,
-  pictures not ready) today's motion plays, whole and with no delay. It never changes halfway.
-  Whether the paper can have the column is known only as it takes it: refused then, or lost while the
-  sheet waits (a memory warning), the sheet comes at once. Build b164 waited its half second over bare
-  paper there. Films: `PrivateStatusBarTests/testCaptureNewTabsWithAndWithoutPictures`.
-- **Under a finger there is no imprint** (owner, 2026-12-25, pull-start: "makes the app seem broken", "it
-  just seems like it's not loading properly"). A finger can hold the sheet anywhere, and blank outlines
-  that stand still read as a screen that has not loaded. So the start screen is whole and at rest from the
-  moment a finger takes the sheet (`EmptyTabView.stand`), and nothing of it changes as the sheet moves.
-  Let go down, nothing more plays and nothing is felt. Let go up, it goes under again only when the sheet
-  is back over it (`cover`). The imprint is for motions nobody can hold: a tap, and a new tab.
-  - The open sheet does not hide all of it: on the Duo's outer screen the top of the mark shows above the
-    sheet. Both changes are therefore a crossfade of 0.12 s (`Motion.startStandsFade`), wherever they happen.
-  - The start screens that play the plain motion (large text, Reduce Motion, no pictures yet) were empty
-    under a held sheet. They stand whole too.
-  - While it stands it takes no touches, and it keeps its resting place until the keyboard is gone: above a
-    keyboard the plain column would sit higher and slide down as the keyboard leaves.
-- **No shape waits long for its color** (2026-12-25). The measure is whether somebody would think the screen
-  has not finished loading: about 0.1 s of outline is a motion, more is a wait. The shortcuts' symbols stood
-  blank for 0.2 s after a tap closed search, because the captions' fade was put on every view of the button but
-  its image view, and one of those holds the symbol too. The captions' fade is now on the words alone, so the
-  symbols get their color on their own clock, as the mark and the button do.
-- **No blank outline is left standing.** Every layer already holds the value of its end, and a motion is only
-  played over it, so whatever stops one leaves the start screen whole or covered: a finger that takes the
-  sheet midway (whole), a second tap (it turns around from where it is), a turn, a fold or another screen on
-  top (it ends where it was going), the background or a memory warning (whole). The sheet and the start
-  screen share one start time, so a slow keyboard puts off both. A keyboard swiped away leaves the sheet up.
-
-## Launch splash: out of the paper (owner, 2026-12-23, launch-relief)
-
-Owner: "It opens as it does now, and it doesn't need to look like plain paper. It just needs to look
-like a paper the color of the chosen icon ... It should just start like that, look like paper, and then
-the logo imprinted, then the logo bursts through and then we keep going with the rest". And: "the
-background is now that paper texture the whole time. It just never changes." Code: `SplashImprint.swift`
-in `FeatureUI/Splash`; the relief is the start screen's (`StartReliefArt`, `StartReliefMotion`, now in
-`DesignSystem`).
-
-- **The launch screen has the imprint too** (owner: "it should load in from the splash screen, I don't
-  want a white screen before"). iOS's launch screen is plain paper, and what its fade led to had become
-  a faint relief, so the paper read as an empty screen. Now the same mark is pressed into it, as large
-  and in the same place (`SplashLaunchImage`, `LaunchMark`; day and dark), and the fade only brings the
-  icon's color in under it. It is one picture for every screen: the mark is 152 pt wide everywhere and
-  both are centered; where a screen's pixels are odd they are half a pixel apart at most (a test holds
-  every screen we have to that). A start by a link or a widget has no splash, and by its URL scheme gets
-  the launch screen without the mark (`UILaunchScreens`). iOS offers no such choice for a Home Screen
-  quick action, a notification or Handoff: there the pressed mark shows until the page does.
-- **What is new is one piece in front of today's splash.** The first frame is the icon's own field with
-  paper grain and the mark pressed up from under it: light only, no color, no line. The mark strains at the paper,
-  then bursts up off it (`SplashPress`, `SplashRise`: the paper gives in 13 small uneven steps over 0.3 s,
-  holds for 0.05 s, and in the last 0.25 s the mark stands 8% nearer at its highest, over a wider and softer
-  shadow, then lies down, once), its colors coming with the first part of the way up, and it ends where the
-  splash's first frame had it. As a fade in place, which it was first, it did not read as an object (design
-  review). The fold and the dive are the same code and the same times.
-- **The field never changes.** Its grain stays through the fold and is carried by the dive, tied to the
-  mark's corner, so it neither jumps nor swims; it thins out as the camera comes close (1.2 to 3.5
-  times), where a grain that big would be a pattern. Only the mark moves.
-- **The grain is light, not gray.** `SplashGrain` turns `PaperTexture` into one 256-pixel tile that adds
-  the field's own light tone or takes some of the field away. Where fibres cross, the strongest flecks
-  are held down, and the tile's broad light and dark patches are taken out: the eye finds both again one
-  tile over. Night takes the night paper's quiet
-  grain.
-- **The relief is as deep on every icon.** The light from the top left is the start screen's. The shade
-  takes the field's weakest channel first, so a shadow keeps the field's hue; the lit edge is the
-  field's light tone; its strength is worked out so that the step from shade to light is as large to the
-  eye (CIE L*) as on the start screen's cream (`SplashImprintLook`). A test holds the four together.
-  On the paler three the window lies deeper and its sun and horizon stand higher than on the start
-  screen, where they were nearly lost; the ring stays the strongest line.
-- **The relief ships in the app.** Making it takes longer than a first start leaves. So what the light
-  does to the mark is made ahead without any color (`SplashImprintMap`, one file for each grain and
-  screen scale, about 1 MB in all, `scripts/make-splash-imprint.sh`), and a start only colors it, off the
-  main thread. One set serves all icons and only the chosen one's is read. A test fails when the files
-  and the code drift apart. The renderer's shaders cannot ship the same way: a binary archive fits one
-  GPU and one iOS version.
-- **Kept between starts.** The colored relief and the grain are kept beside the splash's other pictures
-  (`SplashDiskCache`) for the icon and the screen, and made anew when the icon is changed
-  (`LaunchSplash.prepare`), or when the app leaves the screen with a window of another size than its
-  splash had: folded, turned, resized (`prepareNextStart`). So a start only reads them. The splash's own pictures never wait for either:
-  the grain once sat on their way, and in a debug build a normal start then had no splash at all.
-- **The dive comes 0.8 s later** (owner: "the added wait is fine, as long as it's at its most
-  performant"): 0.6 s of press and burst, and then the still mark rests for 0.2 s, as it always has, before
-  its corner turns. From the moment the mark lies flat every time is what it was (owner: "make sure that
-  the rest of the sequence stays how the old one was"); `SplashPlan.starts` is that rule and a test holds
-  it. iOS's launch screen and its fade already show the imprint, which stands whole for 0.15 s after them
-  (`splashRiseHandoff`). The keyboard of a
-  search-first start is seen that much later, on a start nobody touches. The field has focus, and takes
-  typing, when it did before, and a touch or a key ends the opening at once, in the rise too.
-- **Nothing waits for it.** Not drawn by the first frame: the splash opens as it did before, to the
-  millisecond (`SplashPlan.stillHold(rises: false)`). Low Power Mode and a hot phone get no imprint;
-  Reduce Motion keeps its still splash and crossfade; Increase Contrast and Reduce Transparency get no
-  grain. When a splash shows is unchanged (`SplashGate`).
-- **Felt: paper crumpling, then the burst, then today's** (owner, 2026-12-23: "the haptics should make it
-  feel like crumbling paper and then the burst and then the old haptics"). `SplashPress.grains` is one
-  table for hand and eye: each grain is a short sharp tap, uneven in gap, strength and sharpness, and one
-  step the paper gives, a stronger grain a higher one. Set by hand and the same every time, because a
-  random one can come out badly. The burst is fuller and duller than the grains;
-  the settle is soft (strengths since 2026-12-24: "The opening is felt whatever is heard").
-  The crackle plays whole or not at all (`HapticCue.whole`): a late engine starts with
-  the burst. No rumble under it: it blurs the grains.
-- **Core Animation plays the rise.** It is opacity, size and a shadow on pictures that are already there, so it
-  needs no renderer; the GPU renderer takes over at the landing or before the fold, as it did.
-- **Not done:** the field opening out of cream paper (the lead's first plan; the owner: nothing fills
-  in), any other part of the start screen in the opening (owner: "Don't add any components").
-
 ## Sending a photo or a video, smooth from Send to Delivered (2026-12-22, media-send-feel, part A)
 
 Owner, on a 62 MB video from the photo library: "that whole UX needs to be reviewed. Sending it was
@@ -13060,280 +10118,6 @@ The owner: "that whole UX needs to be reviewed", receiving included.
   viewer closes. A video in picture in picture, or on a TV, has no frame here: its still flies, as before.
 - **On its side with a tray and the keyboard, the history still has no room.** The rows go under the
   header with the keyboard's rise, as a picture: the list itself has no height to draw them in.
-
-## The opening is felt whatever is heard, and stronger (2026-12-24, splash-haptics)
-
-The owner lost the opening's haptics during a call: "can the haptics work on that intro even when audio
-isn't available? Only for this intro." And: "haptics feel weak on that intro".
-
-- **Other audio no longer silences the opening's taps** (press, burst, fold, dive). `HapticCuePlayer` had
-  asked `isOtherAudioPlaying` once per opening and stayed silent for all of it. The splash is its only
-  user. Every other place keeps its rule, the intro's haptic music included. The music glyph, Low Power
-  Mode, a hot phone and Reduce Motion still mean no taps.
-- **It can't touch that audio.** The engine plays haptics only, and no audio session is set or activated.
-- **A lost engine is replaced once.** Apple's documentation: a call can interrupt or reset a haptic engine,
-  which must then be started again. What is still to come goes to the new engine; a tap whose moment has
-  passed is dropped, and the crackle is whole or not at all. One log line (category `hapticCue`) says why
-  an opening was silent.
-- **What Plain can't promise.** iOS keeps haptics off while the microphone records, unless the app that
-  records allows them (`allowHapticsAndSystemSoundsDuringRecording`, off by default). In a call that is
-  the call's session, not Plain's. Apple does not say whether the Phone app allows them. If it does not,
-  iOS mutes the opening whatever Plain does, and Plain is not told.
-- **Stronger, at the same times.** The crackle 0.55 to 0.8 (was 0.15 to 0.45); the burst 1.0 with a 60 ms
-  tail that dies away, a thump (was a 0.9 tap); the settle 0.65 (0.4); the fold 0.95 (0.8); the dive from
-  0.5 to 1.0 in even steps (from 0.3, by the square). The crackle's strength was also the picture's
-  curve, so the hand has its own scale now (`SplashPress.felt`) and nothing on screen changed.
-
-## First run: one logo (owner, 2026-12-24, intro-one-logo)
-
-Owner: "the new intro doesn't flow with the onboarding the way it used to: the logo goes away and then a
-new one comes, before it used to be a continuous thing."
-
-- **What 1.0 did.** Filmed beside dev on the iPhone 17 and the open Duo, on a fresh install and on later
-  first runs. 1.0 drew the logo twice as well: the splash folded it, the dive carried it off the screen, the
-  paper was empty for 0.1 to 0.2 s, and the intro wrote it again, fold included. But its launch screen was
-  empty paper and the first logo was up for 1.2 s, most of that folding or leaving. Since "Launch splash:
-  out of the paper" the logo stands from the tap on, is pressed, bursts out and folds, about 4 s in the
-  simulator, and the second one replaced a logo the person had just watched being made. So there was
-  nothing in 1.0 to go back to.
-- **No dive on a first run.** At the still moment after the fold (where the dive starts on every other
-  start) the intro shows the same picture under the splash, and the splash's window goes two frames later
-  (`LaunchSplash.leads(into:)`, `IntroViewController.takeMark`). From then on the mark is the intro's own
-  `StemMarkView`. It wears the splash's two pictures as one, which fade off it as it moves: its own shadow is
-  softer.
-- **The icon's paper opens** (`IntroSheetView`, `IntroSheetOpening`): a round hole grows from behind the
-  mark until it has left the screen, 0.62 s, faster and faster. That is the dive's hole seen from outside, and
-  the paper itself never changes color. It is a circle with the intro's paper in it, not a mask, so the render
-  server moves it alone. How it comes out and its shadow: "First run: what opens behind the logo".
-- **One movement.** 0.16 s after the paper starts to open, the dawn opens out of the mark and the mark goes
-  straight to its place on the first page. The other version let the mark stop in the middle, as it did when
-  it was written there: it grew, waited and shrank, and on the open Duo it ran out of the hole on its way to
-  the left column. The first words come about 1.4 s sooner than before.
-- **Whoever drew the fold.** On a truly fresh install the renderer is late, and Core Animation turns the
-  corner. The mark goes on there too: that is the first run most people have.
-- **Felt.** Crackle, burst, settle and fold as on every start. Then six taps, closer and
-  stronger, the last as the hole passes the screen's farthest edge. No landing tap:
-  nothing lands. The music starts as the paper opens.
-- **When the mark is written as before**, on empty paper: no splash, a splash that was missed, a
-  touch before the intro has the mark, and a window that changed its size before the paper opened. A window that changes while the paper opens loses the icon's paper at once
-  and keeps the mark. The what's-new screen comes after an ordinary dive and has no mark.
-- **A touch in the last two frames before the opening.** The intro takes the mark 33 ms before the paper
-  opens. A touch in that time ends the splash, and the paper opens at once, up to two frames early: the
-  same mark stays, nothing is written, and the opening is felt as always.
-- **Every other start is as it was.** The dive's code only learned that it may be left out.
-
-## Launch splash: the still splash stays under the renderer (2026-12-25, splash-no-gap)
-
-The browser (on a first run, empty paper) could show through the splash for a few frames, as the mark
-landed or the corner began to fold.
-
-- **Why.** The still splash went in the moment the renderer's layer came in, and that layer can be empty
-  then. Films show it in two cases: a main thread blocked right after the hand-over, whose transaction
-  still waited for the turn's end while the renderer's own thread already drew; and, on a loaded machine,
-  with no block at all, until that thread's first own frame. The layer presented its first frame with the
-  main thread's transaction and changed to presenting on its own right after.
-- **Now** the still splash stays under the renderer's layer until the dive starts, when the hole must show
-  the browser. The render server takes it away on its own clock, so the main thread has no part in it. On a
-  first run nothing opens in the splash, and it stays until the splash's window goes.
-- **The renderer has a picture before it may be chosen.** Its first frame is finished on the GPU by then
-  (it was only on its way), and the layer never changes how it presents. A GPU too slow for that leaves
-  the splash to Core Animation, as any late renderer does. The renderer's thread draws the still frame
-  once more as it starts, if nothing moves yet. Should that thread then be late for the dive, the mark rests on that picture.
-- **The hand-over is sent at once** (`CATransaction.flush` in `LaunchSplashView.show`), not with the turn's
-  end, and what else the turn changed goes out before it. That can lay the app out, and a window that
-  changed size ends the splash there: then nothing of the renderer is shown, and it is let go unstarted.
-- **A hand-over that itself comes late** can still skip part of the fold, as before. The still splash then
-  stays 40 ms more, the least a hand-over in time has. Those 40 ms run from before the renderer's first
-  picture is presented, so a main thread blocked exactly between the two could still show the browser. The status bar and the keyboard keep to the dive's
-  clock, as far as the main thread is free, and a first run draws the corner landed, however late, because
-  that is the picture the intro takes over.
-- **Held by** `SplashSwapTests`. To see it on film: `-PlainSplashStall 1500` (docs/development.md) and
-  `IntroFilmTests/testStalledStarts`.
-
-## Noticing that another browser was picked (2026-12-25, default-again)
-
-The owner had Plain as the default, picked Safari to test the reminder, and Plain never reminded them.
-"Is the default" ended the asks for good and Plain stopped asking the system, so it never learned of
-the switch, and Settings' row stayed hidden too. This replaces "retires the card for good" in "No
-default-browser offer when Plain is the default". What the asks do since: "The default-browser reminder
-really shows", below.
-
-- **A proof has a date.** Every web link from another app renews it, for free. After 5 days with no
-  proof, the next launch or return asks the system (`FixedChoices.defaultBrowserProofLasts`): longer
-  than a quiet weekend, soon enough to notice within the week.
-- **It backs off.** The system said "still the default": few links are normal for this person, and
-  the next check waits for 30 days of silence. A link renews the date but does not undo the back-off,
-  or one link a week would spend the year's four answers in a month.
-- **The answers.** The first check may use the last of the four; later ones leave one for the return
-  from Settings. Rejected: always leaving one. The intro alone can use three.
-- **Never a fifth question.** Settings' own row used to ask the system on the return whatever was
-  left; now no path does past four. Its row stays until a link or a later answer proves Plain.
-- **A link leaves the system's retry date alone,** and does not count as one of its answers. Both
-  were harmless while Plain never asked again.
-
-## The default-browser reminder really shows (2026-12-26, default-shown)
-
-The owner kept Safari as the default for days to see the reminder and never saw it. Every condition
-between "Safari is the default" and a visible ask, and whether a person could be stuck behind it:
-
-| Condition | Stuck before | Now |
-|---|---|---|
-| The build can be the default (not Plain Dev) | For good, on purpose | The same |
-| The start screen names no profile | For good, with a second profile | The row shows in every regular profile; the card gives way to the name |
-| Asks that ended | For good, after two closes or 3 days in sight each | 14 days after the first, then every 30 |
-| Plain believes it is the default, and the system refuses or its four answers are spent | Up to a year | 5 days after the last proof (30 once the system said "still the default") |
-| The system never answered, and refuses | Up to a year | 5 days after the intro |
-| A trip to Settings whose answer the system refused | Up to a year | 5 days |
-| The last ask, only beside a copied link | Nearly for good | Gone |
-| The setup update intro still owed | As long as every launch is offline or from a link | Gone |
-| Not in a launch that showed an update intro | As long as iOS keeps the process, days | Gone |
-| Not on the day an intro made the same offer | One day | The same |
-| Not on the day the switch was noticed | One day | Gone: 5 days of silence came before it |
-| The field is empty, over an empty regular tab | Someone who only taps the address of a page | Also the empty field Plain opens by itself after hours away |
-| The launch's field opens before its tab is in | That opening, when the splash goes first or there is none | Gone: decided for the launch's own search before anyone can touch it |
-| The answer comes in after the field opened | Until the next opening | The same: nothing arrives under a finger |
-| A link from another app came within 5 days | 5 days after a switch | The same: it proves Plain is the default |
-
-- **A reminder, not a two-time offer.** This replaces the counts, dates and copied-link rule of "Two later
-  asks for the default browser", and the "at most two rounds" of "Noticing that another browser was picked".
-  While Plain is not the default an ask comes back: from the day after the intro, 14 days after the first
-  ended, then every 30 (`FixedChoices.defaultBrowserSecondAskDays`, `defaultBrowserAskEveryDays`). Closing it
-  ends it for that wait. All asks are alike now, so each has the row and the start screen's card. Still
-  never: an alert, sheet, badge or notification, a private tab, or while Plain is the default.
-- **Silence is not proof.** The system answers four times a year and may refuse for months. When a check
-  is owed and can't be had, Plain stops claiming to know (`DefaultBrowserStatus.standing`): the ask shows,
-  once per wait, and Settings has its row. The words offer to open the setting and claim nothing, so they
-  are true for someone who already chose Plain. A link from another app ends it. A refusal stands until a
-  real answer or a link, past its retry date too, or the ask would leave just as Plain opens. With no
-  refusal and an answer left, the system's answer decides.
-- **The fresh search counts as an empty field** (lead). After hours away Plain opens the field by itself
-  over the last page; the sheet is what the person looks at, and nobody was reading the page. "Never over
-  a page" holds for the field a person opens from a page, and for anything laid on the page itself.
-- **Being the default starts the waits over,** so another browser picked later is asked about as soon as
-  it is noticed. A person whose links are rare, and whom the system no longer answers about, keeps the
-  waits of an ask they closed: a link does not bring it back sooner.
-- **Phones already stuck start afresh, once.** The first run of this build drops what older builds kept
-  about their asks, a refused trip, and the 30-day back-off. A phone that is proved the default shows nothing.
-- **It says why.** The system log has one line at launch and whenever it changes (category
-  `default-browser`): the one reason the ask shows or not, the place, and the kept states as counts and whole days.
-  A sysdiagnose from a TestFlight build has it. No address and no name.
-- **Which of these held the owner's phone back is not known:** the log line did not exist yet.
-
-## An intro's sound, feel and button come from one answer (2026-12-25, intro-silent)
-
-A first install had no intro music, no haptics and no music button, on a phone where nothing seemed to
-play. Lead's decisions on the design; the logic is in `docs/research/intro-sound.md`, "One answer".
-
-- **Reproduced.** Another app that keeps a stream of silence running makes iOS report other audio for as
-  long as it does. Plain 1.0 then started silent and hid the button, so nothing said why and nothing
-  could be done. Whether that was the cause on that phone is not proved: it kept no log.
-- **One pure function decides** (`IntroSound.decide`) what is heard, felt and shown, for the first run,
-  update intros and Passport. Before, the soundtrack, the haptic music, the opening's taps and the
-  button each kept conditions of their own.
-- **Under other audio the button shows Off, and a tap plays over it.** The user's own On holds for the
-  session. Rejected: a hidden button (no way out), and playing over every report (it would play over
-  music the user hears). Plain mixes; it never stops or ducks the other app.
-- **No reading outlives its cause.** A page's sound, a chat's video or a failed engine used to silence a
-  run to its end, and a video the next run too. Now one look every 2 s asks again.
-- **Headphones pulled count as Off.** A tap plays on the speaker.
-- **No guess at silence in another app's stream.** No public API tells it from sound.
-- **Every build logs why an intro is silent** (category `soundtrack`), with nothing about the user.
-- **Replaces** the music glyph hidden under other audio, the second in which Plain's own audio changes
-  were ignored (measured: iOS does not report them as other audio), the clock that ran with no sound,
-  and the haptic music's own conditions (entries of 2026-12-05 and 2026-12-17).
-
-## Launch splash: one sheet of paper (owner, 2026-12-26, logo-fold)
-
-Owner: "The fold on the logo in the intro and maybe other places is terrible, needs to be fixed. In the
-app Pteron, that has a similar intro animation, the sticker folds perfectly. Look at these images: the
-circle does weird shape shifts, the shadows don't make sense, the fold looks weird."
-
-- **Why the old fold failed.** Three separate causes:
-  1. *The renderer's corner was a piece of its own*, a square grid of 1.6 pt cells bent on a 45° diagonal
-     round a roll that tightened from 5 pt to nothing. Once the roll was smaller than a cell, the crease
-     became a saw's edge with broken pixels and a dark line. Its shadow was a second mesh, cut off by the
-     window's edge and the ring's, which left two pale wedges at the ends of the crease.
-  2. *Core Animation's corner turned the wrong way*, away from the viewer, as one stiff plate: behind the
-     ring, so coral showed only through the window and a gray shape lay over the ring until the finished
-     mark took its place in one frame. That is the fold of a fresh install, whose shaders are not
-     compiled in time. The intro's own mark had the same fault.
-  3. *The dive rolled the window's whole edge back* in coral, and cut that roll off beside the fold: a red
-     rim, uneven, with notches, and an opening that changed shape.
-- **One shape for every fold** (`SplashFoldShape`). The corner is one sheet that bends along the crease's
-  normal. Its slope is a smooth step, so there is no line where the bend starts. The bend is as wide as the
-  corner (92 canvas units) at first, starts near the tip, travels to the crease and tightens there. The
-  ring's paper may bend from 2.5 units outside the window on, so the window is a still circle and the
-  paper beside the crease follows the corner a little.
-- **Drawn three times from it, to look the same.** The renderer draws one strip of about 50 rows whose outline is
-  the ring's circle itself, not a picture's soft edge. Core Animation (`SplashFoldStrips`) draws 29 narrow
-  strips, 26 of them with an underside, each with keyframes and made only when they are needed, played whole on the render server; it stays because a fresh install's
-  first splash cannot wait for shaders. The intro's mark (`StemMarkView.assemble`) plays the same
-  strips. `bothPathsDrawTheSameFold` compares the two.
-- **One light, one shadow.** Both sides take the light of `PaperLight`. Paper lets some light through, so
-  its side stays warm in the shade; the underside goes toward its own darker color, never gray. Only the
-  paper that hangs over the ring casts a shadow: wide and faint while it is up, tight as it lands, half as
-  strong over the window, where the dawn is far behind. The icon's resting shadow then takes over. The
-  shadow is drawn between the paper that faces the viewer and the paper that hangs over it.
-- **The dive rolls nothing.** The opening is the window less the fold, and only grows. The paper's thin cut
-  edge takes the light along the window, 0.9 pt at first and never a rim. The sheet's shadow in the opening
-  is a third lighter than it was (0.28, was 0.42): with no rim over it, it read as a dark ring on a light page.
-  Core Animation's dive loses its white rim (it outlined the flap) and its 3 % veil, so it looks as the renderer's.
-- **From Pteron:** one continuous sheet, light per pixel, a shadow from the height, the picture's own pixels
-  while flat. Not taken: its roll grows and its corner never lies down, so it never needs a crease.
-- **Unchanged:** the fold's 0.36 s, its curve and tap, the 0.1 s after it, the dive's 0.66 s, the camera,
-  the sound, Reduce Motion and Low Power Mode. The splash no longer needs a mesh, an index buffer or a
-  depth buffer.
-- Rejected: a finer grid (the crease is a line, and any grid is coarser than a line); a longer fold (the
-  splash may not get longer); waiting for the shaders on a fresh install (the first frame would be late).
-- Tests: `SplashFoldTests`, `SplashFoldFrameTests` (drawn off screen on a Mac), and frame strips from
-  `PLAIN_FOLD_FILM=<folder> swift test --filter SplashFilm`.
-
-## First run: what opens behind the logo (owner, 2026-12-26, logo-fold-2)
-
-Owner, after the fold was one sheet: "there might be more details I missed so look at it for yourself and
-fix please." Filmed on the iPhone 17 in light and dark, the closed Duo and an iPad, the steps after the fold
-had these faults:
-
-- **The opening is a perfect circle from its first frame to its last.** It used to start at the ring's edge,
-  so it showed first in the folded corner, and it stood on the stem for several frames as if it cut it. Now it
-  starts hidden whole behind the mark: a circle between the ring's edge and the crease, its centre 39 canvas
-  units toward the stem. The centre glides to the ring's while the circle grows, at most a tenth as fast as
-  the edge, so nobody sees it move. The edge is past the stem's foot in 0.08 s
-  (`FixedChoices.introSheetClearsMark`). Rejected: an opening in the mark's own shape that turns into a
-  circle, which is the shape shift the owner complained about.
-- **Its shadow follows the one light** at the top left: it falls down and right, changes evenly round the
-  circle, and is never wider than 0.8 of the new paper that shows round the ring. A shadow of 14 pt in a band
-  of 5 pt had filled it as a patchy gray rim. The white line on the edge is gone.
-- **The dawn comes out of the mark's own window** (`DawnOpening`): a band all round the ring, centred on
-  the window and going with it, and only then on to its place on the page. It grew from the ring's circle
-  toward the page's rectangle in a straight line, so blue slivers stood out at one side of the mark.
-- **One sun while the picture is small.** The window in the mark has a sun. The page's own comes up only once
-  the picture is about one and a half times the ring, both ways.
-- **One mark under Reduce Motion.** The intro takes the still mark there too, and the paper under it fades.
-  Then the mark fades out where it was and in at its place on the page, one after the other in one crossfade's
-  time. Both crossfades had shown two marks at once.
-- **The grain stays on the paper through Core Animation's dive,** with the field's hole cut out of it. It used
-  to fade as the dive began, and the paper went flat.
-- **The start screen's mark has the icon's fold.** `MarkView` (start screen, blank tab card, gallery, the
-  private mark) had a crease and a shadow of its own: the flap was too narrow and its shadow fell to the wrong
-  side. The crease, the flap, its color stops and its shadows are now in `MarkGeometry`, which the splash, the
-  intro and the start screen all read.
-- **Unchanged:** the times (0.62 s, 0.16 s, 0.85 s), the order, the sound and the taps' rule. Nothing new runs
-  before the first frame.
-
-## A post over a chat ends at the closed Duo's column (owner's screen, 2026-12-27, viewer-beside-column)
-
-The viewer took the whole window, so on the closed Duo "Show Website" lay half under the clock and the
-ends of a post's lines under the side buttons. Post View in a tab ended at the column.
-
-- **Chosen: the page's own sides.** The viewer's frame over a chat takes its sides from the page area
-  (`postViewerFrame`, the same frame `DuoLayout` gives a tab's page), so there is one rule for both, on
-  either side and turned. Everywhere else that is the full width, as before.
-- **The chat's paper stays under the bar.** The column looks the same with and without a post. The zoom
-  grows the chat with the post, and a bubble ran into the column until the landing: while it runs, the
-  column shows a picture of the chat at rest.
-- **Rejected:** insets inside a viewer as wide as the window. Its picture would carry an empty strip into
-  the card on the way back.
 
 ## Plain Team's answers can be reported (App Review 1.2, 2026-12-29, team-report)
 

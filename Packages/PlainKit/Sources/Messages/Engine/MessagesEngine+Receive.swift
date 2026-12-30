@@ -1164,8 +1164,12 @@ extension MessagesEngine {
         let now = nowMs
         let actor = commit.commit.actorAccount, device = commit.commit.actorDevice
         _ = await pin(of: actor)
-        var actorKey = trust[actor]?.commitActorKey(device, queue: q, nowMs: now)
-        var outcome = chain.applyCommitRow(commit, seq: seq, actorKey: actorKey, admitted: admitted)
+        // The key of the moment, each time: an identity change can arrive during any fetch below.
+        func apply() -> CommitRowOutcome {
+            let actorKey = trust[actor]?.commitActorKey(device, queue: q, nowMs: now)
+            return chain.applyCommitRow(commit, seq: seq, actorKey: actorKey, admitted: admitted)
+        }
+        var outcome = apply()
         if case .gap(let after, let through) = outcome {
             let missing = try await fetchCommits(chain.conversationID, after: after, through: through)
             // Commits fetched outside the queue: their actors by the current lists only. One whose
@@ -1173,7 +1177,7 @@ extension MessagesEngine {
             let version = chain.receiveState.version
             guard try await prepareOutOfBandActors(missing.map(\.commit).filter { $0.commit.newVersion > version }) else { return nil }
             if chain.fillGap(missing, before: seq, actorKey: { [trust] a, d in trust[a]?.currentDeviceKey(d) }) {
-                outcome = chain.applyCommitRow(commit, seq: seq, actorKey: actorKey, admitted: admitted)
+                outcome = apply()
             } else {
                 outcome = .invalid
             }
@@ -1181,8 +1185,7 @@ extension MessagesEngine {
         // After the gap: only a row that follows the chain says that its actor's key is missing.
         if case .needActorList(let account) = outcome {
             do { try await refreshDevices(account) } catch { guard error.isFinalRefusal else { throw error } }
-            actorKey = trust[account]?.commitActorKey(device, queue: q, nowMs: now)
-            outcome = chain.applyCommitRow(commit, seq: seq, actorKey: actorKey, admitted: admitted)
+            outcome = apply()
         }
         if case .needActorList = outcome {
             let t = trust[actor]

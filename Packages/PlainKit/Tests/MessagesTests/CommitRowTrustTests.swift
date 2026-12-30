@@ -5,7 +5,7 @@ import PlainSQLite
 import Testing
 
 /// Whose key signs a commit row (messages-protocol.md §10 rules 1, 2 and 4): the actor's list is
-/// asked for when it is missing.
+/// asked for when it is missing, and the pin of the moment counts.
 @Suite(.serialized, .timeLimit(.minutes(3))) struct CommitRowTrustTests {
     /// A group Ben made with Ana. Ben is closed, his queue empty.
     private struct Group {
@@ -118,6 +118,34 @@ import Testing
         await g.pair.server.refuse(g.lists, times: 0, status: status, code: code)
         #expect(await g.engine.drainQueue())
         #expect(await g.version() == 3)
+        await g.pair.stop()
+    }
+
+    /// The actor's identity change arrives while the commits before the row are fetched: the row
+    /// waits for the Accept, then applies at its place.
+    @Test func anIdentityChangeDuringTheGapHoldsTheRow() async throws {
+        let g = try await group()
+        try await addGap(g, signer: g.ana)
+        // Checked, so her next key waits for Ben.
+        await g.engine.matchCode(of: g.ana.account, key: try #require(await g.engine.pin(of: g.ana.account)).pinnedKey)
+        await g.pair.ana.engine.setActive(false)
+        let ana2 = try await Pair.replaceKey(of: "ana", on: g.pair.server)
+        #expect(await g.engine.pin(of: g.ana.account)?.state == .verified)
+        let asked = await g.pair.server.count(g.commits)
+        await g.pair.server.hold(g.commits)
+        let drain = Task { await g.engine.drainQueue() }
+        try await eventually("the commits are asked for") { await g.pair.server.count(g.commits) > asked }
+        _ = try await g.engine.refreshDevices(g.ana.account)
+        #expect(await g.engine.pin(of: g.ana.account)?.state == .changed)
+        await g.pair.server.release(g.commits)
+        #expect(await drain.value)
+        #expect(await g.version() == 1)
+        #expect(await g.held() == 1)
+        await g.engine.acceptCandidate(g.ana.account, verified: false)
+        #expect(await g.held() == 0)
+        #expect(await g.version() == 3)
+        await ana2.engine.setActive(false)
+        await ana2.probe.stop()
         await g.pair.stop()
     }
 }

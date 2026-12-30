@@ -3,7 +3,7 @@ import Foundation
 
 /// A silent voice for UI tests and captures (`-PlainTestListen`, and every isolated test run):
 /// each sentence "speaks" for a fixed time, so the chrome, the state and the timing are the real
-/// ones and nothing is heard. Also the audio session and lock screen that do nothing.
+/// ones. Also the audio session and lock screen that do nothing.
 @MainActor final class ScriptedSpeech: ListenSpeaking {
     var onEvent: ((ListenSpeechEvent) -> Void)?
     private var task: Task<Void, Never>?

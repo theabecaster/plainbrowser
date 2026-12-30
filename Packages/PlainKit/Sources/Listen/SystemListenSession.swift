@@ -5,10 +5,9 @@ import os
 import PerfSignposts
 
 /// Plain's audio session while it reads aloud: playback (heard with the ringer off and the screen
-/// locked, `UIBackgroundModes` audio), spoken audio (the system treats it as a podcast: other
-/// spoken audio stops, navigation prompts duck it), not mixed (the user's music pauses, as for
-/// any podcast, and is told it may play again at the end). Made on the first Listen. Every call
-/// to the session runs here, off the main thread, one at a time.
+/// locked, `UIBackgroundModes` audio), spoken audio (other spoken audio stops, navigation prompts
+/// duck it), not mixed (the user's music pauses and is told it may play again at the end). Made on
+/// the first Listen. Every call to the session runs here, off the main thread, one at a time.
 final class SystemListenSession: ListenAudioSession, @unchecked Sendable {
     private let queue = DispatchQueue(label: "Plain.Listen.session", qos: .userInitiated)
     private let handler = OSAllocatedUnfairLock<(@MainActor @Sendable (ListenAudioEvent) -> Void)?>(initialState: nil)

@@ -4,9 +4,8 @@ import os
 import PerfSignposts
 
 /// Listen to Page (docs/decisions.md, "Listen to Page"): one voice for the whole app, reading one
-/// page at a time. The shell starts it with the page's text and shows its state; the voice, the
-/// audio session and the lock screen are made on the first Listen and never before, so a launch
-/// and every page that is never listened to pay nothing.
+/// page at a time. The voice, the audio session and the lock screen are made on the first Listen
+/// and never before, so a launch pays nothing.
 ///
 /// `ListenRules` decides; this type runs its commands and turns the voice's, the session's and
 /// the lock screen's reports into its events. Every change posts `didChange` (each window's
@@ -14,7 +13,7 @@ import PerfSignposts
 @MainActor public final class ListenPlayer {
     public static let didChange = Notification.Name("PlainListenDidChange")
 
-    /// The app's one player, made on first use (the first Listen). Making it makes nothing else.
+    /// The app's one player, made on first use.
     public static var shared: ListenPlayer {
         if let made { return made }
         let player = ListenPlayer()

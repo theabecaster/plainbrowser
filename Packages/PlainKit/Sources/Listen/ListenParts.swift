@@ -3,8 +3,7 @@ import Foundation
 
 // The player's three seams (docs/decisions.md, "Listen to Page"): the voice, the audio session
 // and the lock screen. The app uses the system's (`SystemSpeech`, `SystemListenSession`,
-// `SystemNowPlaying`); tests and UI captures use fakes, so no test ever makes a sound or touches
-// the lock screen.
+// `SystemNowPlaying`); tests use fakes, so none makes a sound or touches the lock screen.
 
 /// What the voice reports: only for sentences it was given in its last `speak`.
 public enum ListenSpeechEvent: Sendable, Equatable {

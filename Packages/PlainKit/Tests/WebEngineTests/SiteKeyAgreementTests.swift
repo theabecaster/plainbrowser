@@ -3,11 +3,10 @@ import Foundation
 import Testing
 @testable import WebEngine
 
-/// Three functions name a page's site for what Plain remembers per site: `NavigationRules.siteKey`
-/// (desktop or mobile, zoom, page appearance, hidden items), `FaviconRules.siteKey` (icons) and
-/// `SiteKey.site(forHost:)` (blocking and cookie banners off). For any web page they must agree, so
-/// one site is one site everywhere: the host, lowercased, without a leading `www.`, any port and
-/// path aside, subdomains kept.
+/// `NavigationRules.siteKey` (desktop or mobile, zoom, page appearance, hidden items),
+/// `FaviconRules.siteKey` (icons) and `SiteKey.site(forHost:)` (blocking and cookie banners off)
+/// must agree for any web page: the host, lowercased, without a leading `www.`, any port and path
+/// aside, subdomains kept.
 @Suite struct SiteKeyAgreementTests {
     @Test(arguments: [
         ("https://www.Example.com/a?b=c#d", "example.com"),

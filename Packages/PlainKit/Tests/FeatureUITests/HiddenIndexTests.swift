@@ -2,21 +2,17 @@ import Foundation
 import Testing
 @testable import FeatureUI
 
-/// `HiddenIndex` judges only what changed (hidden-visit-index). Its every answer must equal the
-/// visit's passes over the whole history, as the conversation made them before the index: random
-/// sequences of what happens in a chat (messages coming in, edits, marks from another device, a
-/// deletion, an older page, Hide, Unhide, a tap, Show All, Hide Again, Hide Media on and off, the
-/// gallery's reports), checked after every step on histories of 200 to 3,000 messages.
+/// Its every answer must equal the passes over the whole history (`Expected`): random sequences of
+/// what happens in a chat, checked after every step on histories of 200 to 3,000 messages.
 @Suite struct HiddenIndexTests {
-    /// `ConversationViewController.hiddenModelChanged` before the index (dev 4a06400dc): every
-    /// step a pass over the whole history.
+    /// The reference: every step a pass over the whole history.
     struct Expected {
         var shown: [ChatMessage]
         var untouched: Bool
         var header: HiddenVisit.HeaderAction
         var covered: Set<UUID>
         var newlyCovered: Set<UUID>
-        /// The messages the shown rows quote as "Hidden message", and those not quoted so before.
+        /// Those not quoted so before.
         var quoted: Set<UUID> = []
         var newlyQuoted: Set<UUID> = []
     }
@@ -61,8 +57,7 @@ import Testing
     static let me = ChatPerson(id: UUID(), name: "Abe", handle: "abe")
     static let ana = ChatPerson(id: UUID(), name: "Ana", handle: "ana")
 
-    /// One chat: its whole history, the window the model has loaded, and the screen's two sides,
-    /// the old passes and the index, each with its own visit.
+    /// The history, the window the model has loaded, and both sides, each with its own visit.
     struct World {
         var random: Generator
         var all: [ChatMessage] = []
@@ -72,19 +67,18 @@ import Testing
         var referenceVisit = HiddenVisit()
         var indexVisit = HiddenVisit()
         var index = HiddenIndex()
-        /// The screen's covered messages: kept whole from the old passes, by change from the index.
+        /// Kept whole from the reference, by change from the index.
         var lastCovered: Set<UUID> = []
         var indexCovered: Set<UUID> = []
-        /// The same for the quotes that read "Hidden message".
         var lastCoveredQuotes: Set<UUID> = []
         var indexCoveredQuotes: Set<UUID> = []
-        /// The screen changed its covered sets itself since the last update (a person's action):
-        /// the conversation then has the index judge whole (`hiddenIndexStale`).
+        /// By a person's action: the conversation then has the index judge whole
+        /// (`hiddenIndexStale`).
         var stale = true
         var clock = Date(timeIntervalSinceReferenceDate: 0)
         var steps = 0
-        /// The model's answer to "what changed since": the ids of messages new or different from
-        /// the last update's (`MessagesUIModel.messageChanges`), when the world tells it.
+        /// The ids of messages new or different since the last update
+        /// (`MessagesUIModel.messageChanges`), when the world tells them.
         var tells = false
         private var lastRaw: [UUID: ChatMessage] = [:]
 
@@ -118,7 +112,6 @@ import Testing
 
         var storeHidden: Set<UUID> { Set(all.lazy.filter(\.isHidden).map(\.id)) }
 
-        /// Both sides take the history as it is now; their answers and visits must match.
         mutating func update() {
             steps += 1
             let raw = self.raw, store = storeHidden
@@ -143,7 +136,6 @@ import Testing
             #expect(got.newlyCovered == expected.newlyCovered, "step \(steps): the same new covers")
             #expect(got.newlyCoveredQuotes == expected.newlyQuoted, "step \(steps): the same new covered quotes")
             #expect(indexVisit == referenceVisit, "step \(steps): the visits match")
-            // The screen keeps what covers, as the conversation does: whole, or by the index's changes.
             if !expected.untouched {
                 lastCovered = expected.covered
                 indexCovered.subtract(got.uncovered)
@@ -163,7 +155,6 @@ import Testing
             indexCoveredQuotes = lastCoveredQuotes
         }
 
-        /// Both visits take the same action of the person.
         mutating func act(_ action: (inout HiddenVisit) -> Void) {
             action(&referenceVisit)
             action(&indexVisit)
@@ -176,7 +167,6 @@ import Testing
             hi > lo ? Int.random(in: lo..<hi, using: &random) : nil
         }
 
-        /// One thing happening in the chat, then the screen's update.
         mutating func stepOnce() {
             let roll = Int.random(in: 0..<100, using: &random)
             switch roll {
@@ -315,10 +305,9 @@ import Testing
         #expect(world.steps > 50)
     }
 
-    /// The same walk with the model telling the index which messages changed since its last
-    /// update (send-changed-rows): the same answers as the whole passes, every told set covers
-    /// what the full comparison finds (checked in each step), and the index takes the told rows
-    /// instead of comparing for most steps.
+    /// The model tells the index which messages changed: every told set must cover what the full
+    /// comparison finds (checked in each step), and the index takes the told rows instead of
+    /// comparing for most steps.
     @Test(arguments: [(UInt64(1), 200), (2, 200), (3, 600), (5, 3000)])
     func everyToldStepEqualsTheWholePasses(seed: UInt64, count: Int) {
         var world = World(seed: seed, count: count)
@@ -330,15 +319,12 @@ import Testing
         #expect(world.index.stepsToldForTest > world.index.stepsComparedForTest, "told \(world.index.stepsToldForTest), compared \(world.index.stepsComparedForTest)")
     }
 
-    /// The common case, a message coming in, in a chat with something hidden (every tenth message,
-    /// Hide Media on, three shown): what the index does per message at 60 and at 3,000 loaded
-    /// messages, each arrival's time printed, beside the whole passes it replaces at 3,000 (timed
-    /// in the same run, so a loaded Mac moves both). The goal is flat (within twice the cost at 60,
-    /// lead 2026-12-11); not reached yet: the index still compares each loaded row on what hiding
-    /// reads (Debug: 6.5-7.9 ms at 3,000 against 0.08 ms at 60 on test Mac 2, docs/perf-log.md).
-    /// Held to what it reached: never more than the whole passes cost.
+    /// A message coming in, in a chat with every tenth message hidden, Hide Media on and three
+    /// shown: the index's time per message at 60 and at 3,000 loaded messages, beside the whole
+    /// passes at 3,000, timed in the same run so a loaded Mac moves both. The index still compares
+    /// each loaded row on what hiding reads, so it is not flat (docs/perf-log.md): held to never
+    /// more than the whole passes cost.
     @Test func aMessageComingInCostsTheSameAt60And3000() {
-        /// The whole passes (`reference`) per arrival at 3,000, on the same arrivals.
         func whole(_ count: Int) -> [Double] {
             var world = World(seed: 9, count: count + 80)
             for i in world.all.indices {

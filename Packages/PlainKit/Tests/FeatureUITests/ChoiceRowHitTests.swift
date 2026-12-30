@@ -4,8 +4,7 @@ import SwiftUI
 import Testing
 import UIKit
 
-/// Who gets a touch on a row that opens a menu (`ChoiceRow`): one menu button, from the card's one
-/// edge to the other, its symbol, words and empty middle alike.
+/// One menu button from the card's one edge to the other: its symbol, words and empty middle alike.
 @MainActor @Suite struct ChoiceRowHitTests {
     private struct Choice: Hashable { let title: String }
 
@@ -52,7 +51,7 @@ import UIKit
         #expect(buttons.count == 1)
     }
 
-    /// What a finger down on a row shows: the menu's row against one that opens a screen.
+    /// The menu's row against one that opens a screen.
     @Test func aPressLooksAsOnTheOtherRows() async throws {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 700))
         window.rootViewController = UIHostingController(rootView: NavigationStack { Screen() })
@@ -82,13 +81,13 @@ import UIKit
         print("PRESSED menu \(menuChange) link \(linkChange) of 255; cells \(cells.map(\.frame))")
     }
 
-    /// The main thread is left free between looks, so SwiftUI's updates and UIKit's fades run.
+    /// So SwiftUI's updates and UIKit's fades run.
     private static func settle(_ window: UIWindow, for looks: Int = 100, until done: () -> Bool) async {
         for _ in 0..<looks {
             window.layoutIfNeeded()
             if done() { return }
             // The poll's interval inside a bounded wait (scripts/lib/test-sleeps.txt): nothing
-            // reports the list's cells or a press's fade to wait on.
+            // reports the list's cells or a press's fade.
             try? await Task.sleep(for: .milliseconds(20))
         }
     }

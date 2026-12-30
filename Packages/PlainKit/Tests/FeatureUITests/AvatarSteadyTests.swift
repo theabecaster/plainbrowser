@@ -6,12 +6,9 @@ import Testing
 import UIKit
 @testable import FeatureUI
 
-/// An avatar already on screen never redraws when nothing about its photo changed (owner,
-/// TestFlight 2026-12-18: the chat's photo stuttered going to and from Info's Media tab, and a
-/// pinned chat's photo redrew when it was dropped in a new place). "Redraws" is any change of the
-/// picture: the initial or glyph showing again, the photo set again, or a crossfade.
+/// An avatar already on screen never redraws when nothing about its photo changed. "Redraws" is any
+/// change of the picture: the initial or glyph showing again, the photo set again, or a crossfade.
 @MainActor @Suite(.serialized) struct AvatarSteadyTests: ChatGalleryTestSupport {
-    /// Info's header: Links and back to Media keep the very view and bitmap, with no draw between.
     @Test func infoTabsKeepTheHeadersPhoto() async throws {
         let model = MessagesFixtureModel(.standard)
         let ana = MessagesFixtureModel.id(1)
@@ -43,9 +40,8 @@ import UIKit
                 #expect(moving.animationsForTest.isEmpty, "nothing animates on the photo at \(tab)'s switch: \(moving.animationsForTest)")
                 await Self.settle()
                 layout()
-                // The layout's change rebuilds the visible cells (UIKit's), so the header's view
-                // may be a new one: what shows must not change. The same bitmap, set once with no
-                // fade, and nothing animating on it.
+                // UIKit rebuilds the visible cells for the layout's change, so the header's view
+                // may be a new one: what shows must not change.
                 let now = try #require(Self.header(of: controller), "the header after \(tab)")
                 #expect(now.imageForTest === image, "the same bitmap after \(tab)")
                 let shown = now === avatar ? Array(now.drawsForTest.dropFirst(draws.count)) : now.drawsForTest
@@ -55,8 +51,8 @@ import UIKit
         }
     }
 
-    /// A pinned chat moved (the drop's commit; here VoiceOver's Move After, the same commit): every
-    /// tile keeps its view and bitmap, with no draw, through the model's answer and the hold's end.
+    /// By VoiceOver's Move After, the same commit as a drop's. Through the model's answer and the
+    /// hold's end.
     @Test func aPinnedMoveKeepsEveryPhoto() async throws {
         let model = MessagesFixtureModel(.standard)
         let people = (0..<3).map { ChatPerson(id: MessagesFixtureModel.id(950 + $0), name: "P\($0) Person", handle: "p\($0)") }
@@ -84,8 +80,7 @@ import UIKit
 
             let action = try #require(controller.pinnedTilesForTest[0].accessibilityCustomActions?.first)
             #expect(action.actionHandler?(action) == true)
-            // The model's answer, then the drop's hold lapsing (`messagesPinMoveHold`, the
-            // product's own window: nothing reports its end, and the check is that nothing redraws).
+            // The drop's hold lapses by time (`messagesPinMoveHold`): nothing reports its end.
             await Self.settle()
             try await Task.sleep(for: .seconds(FixedChoices.messagesPinMoveHold + 0.5))
             await Self.settle()
@@ -101,9 +96,8 @@ import UIKit
         }
     }
 
-    /// A held pinned chat: the press dims it, and the hold that lifts its face (the menu's
-    /// preview, which a drag then carries) undims it first, so the face lifted is the face that
-    /// rests, and the drop lands the same picture. Letting go shows it whole again.
+    /// The press dims the tile, and the hold undims it before it lifts the face (the menu's
+    /// preview, which a drag then carries).
     @Test func theLiftedFaceIsTheRestingFace() async throws {
         let model = MessagesFixtureModel(.standard)
         let person = ChatPerson(id: MessagesFixtureModel.id(980), name: "Kai Mora", handle: "kai")
@@ -128,8 +122,8 @@ import UIKit
             let configuration = try #require(delegate.contextMenuInteraction(menu, configurationForMenuAtLocation: .zero))
             let preview = delegate.contextMenuInteraction?(menu, configuration: configuration,
                                                            highlightPreviewForItemWithIdentifier: configuration.identifier)
-            // A still copy of the face, on the face: UIKit hides the view a menu lifts, and a carry
-            // takes the face out from under the menu as it closes.
+            // A still copy: UIKit hides the view a menu lifts, and a carry takes the face out from
+            // under the menu as it closes.
             #expect(preview?.view !== tile.avatarView)
             #expect(preview?.target.container === tile.avatarView)
             #expect(tile.alpha == 1, "the lifted face is not the pressed, dimmed one: \(tile.alpha)")
@@ -138,9 +132,8 @@ import UIKit
         }
     }
 
-    /// A carried pinned chat is the tile itself from hold to place (fix-pinned-drop-fade): it never
-    /// fades, its face stays its photo, and after the let-go it rests in its new place at full
-    /// size, with its name back (owner, TestFlight 2026-12-18: the dropped photo blinked pale).
+    /// It never fades, its face stays its photo, and it rests in its new place at full size with
+    /// its name back.
     @Test func aCarriedTileLandsWithoutAFade() async throws {
         let model = MessagesFixtureModel(.standard)
         let person = ChatPerson(id: MessagesFixtureModel.id(990), name: "Ivo Sand", handle: "ivo")
@@ -179,16 +172,13 @@ import UIKit
         }
     }
 
-    /// A new avatar view for a photo already shown elsewhere, at another size or before its first
-    /// layout, shows it in its first frame: no initial, no fade. A view that wants the photo's own
-    /// size may then take the sharper decode of the same photo in place, never through the
-    /// initial or a fade.
+    /// Shown elsewhere at another size, or before its first layout. A view that wants the photo's
+    /// own size may then take the sharper decode in place, never through the initial or a fade.
     @Test(arguments: [CGFloat(0), 30, 40, 64, 72])
     func aPhotoAlreadyShownShowsAtOnce(_ side: CGFloat) async throws {
         let person = ChatPerson(id: MessagesFixtureModel.id(970), name: "Rae Lin", handle: "rae")
         let photo = try Self.photo(for: person.id)
         defer { ProfilePhotos.shared.put(nil, for: person.id.uuidString); try? FileManager.default.removeItem(at: photo.url) }
-        // Shown first in a row, laid out at 40 points.
         let row = ChatAvatarView(frame: CGRect(x: 0, y: 0, width: 40, height: 40))
         row.show(person)
         try await untilEachTurn("the row's photo") { row.imageForTest != nil }
@@ -210,8 +200,7 @@ import UIKit
         }
     }
 
-    /// A face laid out before it joins a window (the seen faces' gliding copies) still moves with
-    /// the animation that moves it: only a first layout in place is kept still.
+    /// The seen faces' gliding copies: only a first layout in place is kept still.
     @Test func aFaceLaidOutBeforeItsWindowStillGlides() async throws {
         let person = ChatPerson(id: MessagesFixtureModel.id(990), name: "Ola Berg", handle: "ola")
         let face = ChatAvatarView(frame: CGRect(x: 0, y: 0, width: 24, height: 24))
@@ -228,7 +217,7 @@ import UIKit
 
     // MARK: Helpers
 
-    /// A made-up photo for `account`, where every avatar looks.
+    /// Where every avatar looks for it.
     private static func photo(for account: UUID) throws -> ProfilePhotoFile {
         let data = try #require(FixturePhotos.portrait(hue: 0.3))
         let url = FileManager.default.temporaryDirectory.appending(path: "avatar-steady-\(account.uuidString).jpg")
@@ -238,7 +227,6 @@ import UIKit
         return file
     }
 
-    /// The avatar in Info's header row.
     private static func header(of controller: ChatInfoViewController) -> ChatAvatarView? {
         guard let cell = controller.collectionView.cellForItem(at: IndexPath(item: 0, section: 0)) else { return nil }
         return avatars(in: cell).first
@@ -249,8 +237,8 @@ import UIKit
         return view.subviews.flatMap(avatars(in:))
     }
 
-    /// A few main turns and a little time: decodes, crossfades and the model's answers land. Only
-    /// before checks that nothing redrew: a slow Mac makes them pass, never fail.
+    /// Decodes, crossfades and the model's answers land meanwhile. Only before checks that nothing
+    /// redrew: a slow Mac makes them pass, never fail.
     private static func settle() async {
         for _ in 0..<4 {
             try? await Task.sleep(for: .milliseconds(150))

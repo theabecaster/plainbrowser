@@ -4,8 +4,7 @@ import Testing
 import UIKit
 @testable import DesignSystem
 
-/// Paper's dynamic color resolved off the main thread gives the flat color, and never traps on
-/// Swift's isolation check (a provider written in main-actor code did: b91's tilt crash shape).
+/// Never traps on Swift's isolation check, as a provider written in main-actor code does.
 @Suite struct PaperAnyThreadTests {
     @MainActor @Test func paperResolvesOffTheMainThread() async {
         let paper = Paper.makeDynamicColor()

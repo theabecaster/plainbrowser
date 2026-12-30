@@ -2,8 +2,7 @@
 import Foundation
 import Testing
 
-/// Splits as pairs the store keeps (docs/research/split-tab-entry.md): two tabs on screen are a
-/// split, the split stays while another tab shows, and one function keeps panes and splits in step.
+/// Two tabs on screen are a split, and it stays while another tab shows.
 @MainActor
 @Suite struct TabSplitTests {
     let clock = TestClock()
@@ -360,8 +359,7 @@ import Testing
         #expect(store.windows[0].splits.contains { $0.id == id }, "a parked split comes back too")
     }
 
-    /// A parked split comes back from a closed batch with the half that was its own focus, not
-    /// the left one (it had no pane focus to record).
+    /// The half that was its own focus, not the left one.
     @Test func aParkedSplitReopensWithItsOwnFocusedHalf() {
         let (store, window, t) = splitStore()
         store.select(t[2])
@@ -372,7 +370,6 @@ import Testing
         #expect(store.windows[0].panes == [t[2]], "the tab on screen shows again, the split stays parked")
     }
 
-    /// A parked split closed alone (Close Split on its entry) shows again with its focused half.
     @Test func aParkedSplitClosedAloneShowsAgainOnItsFocusedHalf() {
         let (store, window, t) = splitStore()
         store.focusPane(0, in: window)
@@ -389,8 +386,7 @@ import Testing
         #expect(store.windows[0].focusedPane == 1, "b was its focus")
     }
 
-    /// Private tabs opened before the saved session was read come back into the loaded store with
-    /// their splits: the one on screen shows with its focused half, a parked one stays an entry.
+    /// The split on screen shows with its focused half; a parked one stays an entry.
     @Test func privateTabsOpenedBeforeTheSessionLoadsKeepTheirSplits() {
         let early = makeStore()
         let source = early.windows[0].id

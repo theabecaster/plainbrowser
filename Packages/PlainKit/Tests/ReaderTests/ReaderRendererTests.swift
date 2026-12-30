@@ -1,5 +1,6 @@
-// The reader page in WebKit: loading from the plain-reader scheme (the template and escaping
-// run on macOS too, in ReaderPageTests). Screenshots are written when READER_SHOTS_DIR is set (pass it to xcodebuild as TEST_RUNNER_READER_SHOTS_DIR).
+// Loading from the plain-reader scheme (the template and escaping are in ReaderPageTests).
+// Screenshots are written when READER_SHOTS_DIR is set (pass it to xcodebuild as
+// TEST_RUNNER_READER_SHOTS_DIR).
 #if os(iOS)
 import Foundation
 @testable import Reader
@@ -11,7 +12,6 @@ import WebKit
     let server = FixtureServer()
     let waiter = LoadWaiter()
 
-    /// The page and its stylesheet load from the scheme handler, with page JavaScript off.
     @Test func loadsFromTheSchemeWithoutTheNetwork() async throws {
         let article = try #require(try await extract("v8-blog"))
         let (webView, handler) = readerWebView(width: 402, height: 874)
@@ -38,7 +38,6 @@ import WebKit
         #expect(checks[3] as? Int == 1)
         #expect(!webView.configuration.defaultWebpagePreferences.allowsContentJavaScript)
 
-        // The paper tile comes from the scheme too, at 256 px, and sits under the page.
         let paper = try await webView.callAsyncJavaScript("""
             const image = new Image();
             image.src = 'plain-reader://reader/paper-day.png';
@@ -49,7 +48,6 @@ import WebKit
         #expect((paper.last as? String)?.contains("paper-") == true, "paper under the page: \(paper)")
     }
 
-    /// A cancelled show loads nothing; the next one loads.
     @Test func cancelledShowLoadsNothing() async throws {
         let (webView, handler) = readerWebView(width: 402, height: 874)
         let older = ReaderArticle(title: "Older", contentHTML: "<p>old</p>", textLength: 3)
@@ -63,7 +61,6 @@ import WebKit
         #expect(try await webView.evaluateJavaScript("document.title") as? String == "Newer")
     }
 
-    /// An older show that finishes after a newer one loads nothing: the newer page stays.
     @Test func anOlderShowThatFinishesLateLoadsNothing() async throws {
         let (webView, handler) = readerWebView(width: 402, height: 874)
         let older = ReaderArticle(title: "Older", contentHTML: "<p>old</p>", textLength: 3)
@@ -79,8 +76,7 @@ import WebKit
         #expect(try await webView.evaluateJavaScript("document.title") as? String == "Newer", "the late show loaded nothing")
     }
 
-    /// Reduce Transparency flattens the paper: from the first render, and at once on a change
-    /// while the reader shows (WebKit has no prefers-reduced-transparency).
+    /// WebKit has no prefers-reduced-transparency.
     @Test func reduceTransparencyFlattensThePaper() async throws {
         let flat = try await ReaderRenderer().page(
             for: ReaderArticle(title: "T", contentHTML: "<p>x</p>", textLength: 1), reduceTransparency: true)
@@ -106,12 +102,12 @@ import WebKit
         #expect(ReaderSchemeHandler.settingClass(in: ReaderSchemeHandler.settingClass(in: page, flat: true), flat: false) == page)
     }
 
-    /// The measure: about 70 characters a line on a wide screen; a phone's column is unchanged;
-    /// the side pane's narrow style keeps the header small and fits a two-column table.
+    /// About 70 characters a line on a wide screen; the side pane's narrow style keeps the header
+    /// small and fits a two-column table.
     @Test func measureAndNarrowWidth() async throws {
         let wiki = try #require(try await extract("wikipedia"))
-        // Characters per line: a long paragraph's text alone (no links or superscripts, whose
-        // boxes sit off the line) in a probe paragraph, its height over its line height.
+        // A long paragraph's text alone (no links or superscripts, whose boxes sit off the line) in
+        // a probe paragraph, its height over its line height.
         let perLine = """
             const source = Array.from(document.querySelectorAll('.content p')).find(p => p.textContent.length > 600);
             const p = document.createElement('p');
@@ -148,9 +144,8 @@ import WebKit
         }
     }
 
-    /// Writes rendered reader pages and the stylesheet to READER_SHOTS_DIR, for screenshots in
-    /// a simulator browser: a test bundle has no window server, so it cannot snapshot a web view.
-    /// A tool, not a test: it runs (and shows as run) only when READER_SHOTS_DIR is set.
+    /// A tool, not a test: a test bundle has no window server, so it cannot snapshot a web view. It
+    /// runs only when READER_SHOTS_DIR is set, and writes the pages there for a simulator browser.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["READER_SHOTS_DIR"] != nil, "writes screenshots; set READER_SHOTS_DIR"))
     func writesPagesForScreenshots() async throws {
         let folder = try #require(ProcessInfo.processInfo.environment["READER_SHOTS_DIR"])
@@ -168,7 +163,7 @@ import WebKit
         }
     }
 
-    /// Polls a string-valued script (every 20 ms, up to 2 s) until `done` holds.
+    /// Polls every 20 ms, up to 2 s.
     private func settles(_ webView: WKWebView, _ script: String, _ done: (String?) -> Bool) async throws -> Bool {
         for _ in 0..<100 {
             if done(try await webView.evaluateJavaScript(script) as? String) { return true }
@@ -183,9 +178,9 @@ import WebKit
         return try await ReaderExtractor().article(in: webView)
     }
 
-    /// The reader's configuration is a copy of the pages' one (`WebViewPool.auxiliaryWebView(in:)`),
-    /// and a copy shares `defaultWebpagePreferences`: turning JavaScript off for the reader must
-    /// leave it on for every page.
+    /// The reader's configuration is a copy of the pages' one
+    /// (`WebViewPool.auxiliaryWebView(in:)`), and a copy shares `defaultWebpagePreferences`:
+    /// turning JavaScript off for the reader must leave it on for every page.
     @Test func installLeavesTheCopiedConfigurationsJavaScriptOn() {
         let pages = WKWebViewConfiguration()
         let reader = pages.copy() as! WKWebViewConfiguration

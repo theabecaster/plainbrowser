@@ -2,13 +2,11 @@
 import UIKit
 import XCTest
 
-/// Chrome near the screen's corners (docs/ui-reference.md, "Corners"): UIKit's
-/// `.containerConcentric` resolves against the container's own corners, and the Duo's side bar
-/// ground runs edge to edge, so the screen rounds it.
+/// UIKit's `.containerConcentric` resolves against the container's own corners, and the Duo's side
+/// bar ground runs edge to edge, so the screen rounds it (docs/ui-reference.md, "Corners").
 @MainActor
 final class CornerTests: XCTestCase {
-    /// The side bar's ground fills its column edge to edge, with square corners of its own (the
-    /// display rounds them), a veil of the theme at partial alpha, and no panel inside it.
+    /// The display rounds its corners.
     func testSideBarGroundFillsItsColumn() throws {
         let window = try XCTUnwrap(UIApplication.shared.connectedScenes
             .compactMap { ($0 as? UIWindowScene)?.keyWindow }.first)

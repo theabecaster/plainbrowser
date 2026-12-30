@@ -8,15 +8,13 @@ import Testing
 import UIKit
 @testable import WebEngine
 
-/// Under a top bar (Duo inner screen / regular-regular window), the root view must not create
-/// or stay constrained to `view.keyboardLayoutGuide` at rest when no toast is showing.
-/// Keeping an active constraint to the root view's keyboard layout guide at launch ties the root
-/// view's layout to keyboard animations and misaligns the address field's text on the Duo inner
-/// screen.
+/// Under a top bar the root view must not stay constrained to `view.keyboardLayoutGuide` while no
+/// toast shows: it ties the root view's layout to keyboard animations and misaligns the address
+/// field's text on the Duo's inner screen.
 @MainActor
 @Suite(.serialized)
 struct ToastKeyboardTieTests {
-    /// Duo inner screen landscape geometry (matches `DuoLayoutTests.innerLandscape`).
+    /// The Duo's inner screen in landscape.
     private static let innerScreenSize = CGSize(width: 951, height: 669)
 
     // MARK: 1a — Root view creates no keyboard layout guide at rest (RED today)
@@ -76,7 +74,7 @@ struct ToastKeyboardTieTests {
             "while showing without AutoFill, the toast must be constrained to the root keyboard guide"
         )
 
-        // Drive hide completion synchronously via the non-animated path, then run a layout pass.
+        // The non-animated path completes at once.
         browser.tabsUI.toast.hide(animated: false)
         browser.view.setNeedsLayout()
         browser.view.layoutIfNeeded()
@@ -105,7 +103,7 @@ struct ToastKeyboardTieTests {
             action: .address(UUID()), glyph: .address, title: "Home", detail: nil, accessibilityLabel: "Home"
         )
 
-        // Show through the production path and bring the bar visible so the hide goes through `didHide`.
+        // So the hide goes through `didHide`.
         browser.showAutoFillBar([suggestion], offer: AutoFillOffer(id: 1, group: .address, frameSite: nil), tab: tab)
         let bar = browser.autoFillUI.bar
         bar.show()
@@ -136,7 +134,7 @@ struct ToastKeyboardTieTests {
             "while showing, the AutoFill bar must have both exact keyboard guide ties: \(whileShowing)"
         )
 
-        // An animated hide keeps the ties active while fading, and a re-show before completion keeps them.
+        // The ties stay while it fades, and a re-show before completion keeps them.
         browser.hideAutoFillBar()
         if !bar.isHidden {
             let whileFading = Self.activeAppConstraints(referencing: guide, in: window)
@@ -155,7 +153,6 @@ struct ToastKeyboardTieTests {
             "re-showing the AutoFill bar before hide completion must keep both exact keyboard guide ties active: \(afterReshow)"
         )
 
-        // Hide to completion through the production non-animated path, then lay out.
         browser.hideAutoFillBar(animated: false)
         browser.view.setNeedsLayout()
         browser.view.layoutIfNeeded()
@@ -169,7 +166,7 @@ struct ToastKeyboardTieTests {
             "after the AutoFill bar hides, no active app constraint may reference the root keyboard guide: \(afterHide)"
         )
 
-        // While hidden and untied, the rest constraint keeps vertical layout unambiguous.
+        // The rest constraint keeps the vertical layout unambiguous.
         let restConstraints = Self.activeBottomConstraints(for: bar, in: window)
         #expect(
             restConstraints.contains {
@@ -178,7 +175,7 @@ struct ToastKeyboardTieTests {
             "while hidden, the AutoFill bar must keep its safe-area rest constraint: \(restConstraints)"
         )
 
-        // Hiding before `bar.show()` ever runs (cancelled while awaiting keyboard settle) also unties.
+        // Cancelled while awaiting the keyboard's settle.
         browser.showAutoFillBar([suggestion], offer: AutoFillOffer(id: 3, group: .address, frameSite: nil), tab: tab)
         browser.view.setNeedsLayout()
         browser.view.layoutIfNeeded()
@@ -233,7 +230,7 @@ struct ToastKeyboardTieTests {
             "while showing, the Hide Items bar must have its exact keyboard guide tie: \(whileShowing)"
         )
 
-        // An animated hide keeps the tie active while fading, and a re-show before completion keeps it.
+        // The tie stays while it fades, and a re-show before completion keeps it.
         browser.leaveHidingItems()
         if !bar.isHidden {
             let whileFading = Self.activeAppConstraints(referencing: guide, in: window)
@@ -253,7 +250,6 @@ struct ToastKeyboardTieTests {
             "re-showing the Hide Items bar before hide completion must keep its exact keyboard guide tie active: \(afterReshow)"
         )
 
-        // Hide to completion through the production non-animated path, then lay out.
         browser.leaveHidingItems(animated: false)
         browser.view.setNeedsLayout()
         browser.view.layoutIfNeeded()
@@ -267,7 +263,7 @@ struct ToastKeyboardTieTests {
             "after the Hide Items bar hides, no active app constraint may reference the root keyboard guide: \(afterHide)"
         )
 
-        // While hidden and untied, the rest constraint keeps vertical layout unambiguous.
+        // The rest constraint keeps the vertical layout unambiguous.
         let restConstraints = Self.activeBottomConstraints(for: bar, in: window)
         #expect(
             restConstraints.contains {
@@ -279,10 +275,8 @@ struct ToastKeyboardTieTests {
 
     // MARK: 1d — Measurement: UIKit's own constraints on view.keyboardLayoutGuide with no app constraints
 
-    /// Reports whether UIKit keeps active internal constraints on `view.keyboardLayoutGuide` when
-    /// no app constraint references it (both immediately after creation and after a temporary app
-    /// constraint is deactivated). Read the `KBGUIDE:` lines from the test log and record the
-    /// observed behavior here once run on the simulator.
+    /// Whether UIKit keeps active internal constraints on `view.keyboardLayoutGuide` when no app
+    /// constraint references it. Prints `KBGUIDE:` lines to the test log.
     @Test func keyboardLayoutGuideInternalConstraintsWithoutAppConstraints() throws {
         let controller = UIViewController()
         let window = UIWindow(frame: CGRect(origin: .zero, size: Self.innerScreenSize))
@@ -321,7 +315,6 @@ struct ToastKeyboardTieTests {
         #expect(root.layoutGuides.contains { $0 === guide }, "reading view.keyboardLayoutGuide installs it on view")
         #expect(direct.allSatisfy { $0.firstItem === guide || $0.secondItem === guide })
 
-        // Activate a temporary app constraint to the guide, lay out, then deactivate and remove it.
         let probe = UIView()
         probe.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(probe)
@@ -361,7 +354,7 @@ struct ToastKeyboardTieTests {
             action: .address(UUID()), glyph: .address, title: "Home", detail: nil, accessibilityLabel: "Home"
         )
 
-        // 1. AutoFill bar already showing when a toast appears: toast pins to safeAreaLayoutGuide.bottom.
+        // 1. AutoFill bar already showing when a toast appears: the toast pins to the safe area.
         browser.showAutoFillBar([suggestion], offer: AutoFillOffer(id: 1, group: .address, frameSite: nil), tab: tab)
         toast.show("Saved to AutoFill")
         browser.view.setNeedsLayout()
@@ -390,7 +383,8 @@ struct ToastKeyboardTieTests {
             )
         }
 
-        // 2. AutoFill bar leaves while the toast is still showing: toast moves back over keyboard.
+        // 2. AutoFill bar leaves while the toast is showing: the toast moves back over the
+        //   keyboard.
         browser.hideAutoFillBar()
         browser.view.setNeedsLayout()
         browser.view.layoutIfNeeded()
@@ -515,7 +509,7 @@ struct ToastKeyboardTieTests {
         window.rootViewController = nil
     }
 
-    /// Reads the root view's existing `UIKeyboardLayoutGuide` without triggering lazy creation.
+    /// Without triggering its lazy creation.
     private static func rootKeyboardGuide(in view: UIView) -> UIKeyboardLayoutGuide? {
         view.layoutGuides.first { $0 is UIKeyboardLayoutGuide } as? UIKeyboardLayoutGuide
     }
@@ -524,7 +518,6 @@ struct ToastKeyboardTieTests {
         list.filter { $0.firstItem === guide || $0.secondItem === guide }
     }
 
-    /// Walks `root`'s view hierarchy and collects every active constraint referencing `guide`.
     private static func activeConstraints(referencing guide: UILayoutGuide, in root: UIView) -> [NSLayoutConstraint] {
         var found: [NSLayoutConstraint] = []
         var seen = Set<ObjectIdentifier>()
@@ -543,14 +536,12 @@ struct ToastKeyboardTieTests {
         return found
     }
 
-    /// Active constraints in `root` referencing `guide`, excluding UIKit's own internal constraints
-    /// that size or position `guide` within its owning view.
+    /// UIKit's own internal constraints that size or position `guide` are left out.
     private static func activeAppConstraints(referencing guide: UILayoutGuide, in root: UIView) -> [NSLayoutConstraint] {
         activeConstraints(referencing: guide, in: root).filter { !isInternalKeyboardGuideConstraint($0, for: guide) }
     }
 
-    /// Whether `constraints` contains one active `item.bottom <relation> guide.top + constant`
-    /// tie with `priority`.
+    /// `item.bottom <relation> guide.top + constant`.
     private static func hasKeyboardTie(
         from item: UIView,
         to guide: UILayoutGuide,
@@ -588,12 +579,10 @@ struct ToastKeyboardTieTests {
         return false
     }
 
-    /// Active constraints in `root` with `firstItem === toast` and `firstAttribute == .bottom`.
     private static func activeToastBottomConstraints(toast: UIView, in root: UIView) -> [NSLayoutConstraint] {
         activeBottomConstraints(for: toast, in: root)
     }
 
-    /// Active constraints in `root` with `firstItem === target` and `firstAttribute == .bottom`.
     private static func activeBottomConstraints(for target: UIView, in root: UIView) -> [NSLayoutConstraint] {
         var found: [NSLayoutConstraint] = []
         var seen = Set<ObjectIdentifier>()
@@ -612,7 +601,7 @@ struct ToastKeyboardTieTests {
         return found
     }
 
-    /// Walks `root`'s visible subviews breadth-first for the field editor's `_UITextLayoutFragmentView`.
+    /// The field editor's `_UITextLayoutFragmentView`, breadth-first over visible subviews.
     private static func findLayoutFragmentView(in root: UIView) -> UIView? {
         var queue = root.subviews.filter { !$0.isHidden }
         var index = 0

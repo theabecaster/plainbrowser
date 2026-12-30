@@ -5,8 +5,7 @@ import UIKit
 import WebKit
 @testable import WebEngine
 
-/// Sign-in in web pages (docs/research/sign-in.md): login fields reach iOS AutoFill as the site
-/// wrote them, and without the web-browser entitlement pages are steered to password sign-in.
+/// Without the web-browser entitlement pages are steered to password sign-in.
 @Suite(.serialized) @MainActor
 struct SignInTests {
     nonisolated static let login = Pages.page(title: "Login", body: """
@@ -27,7 +26,7 @@ struct SignInTests {
         }
     }
 
-    /// A passkey sign-in attempt, as a site's button runs it. Returns the error name.
+    /// As a site's button runs it. Returns the error name.
     static let passkeyRequest = """
         try {
           await navigator.credentials.get({ publicKey: { challenge: new Uint8Array(32), timeout: 1000 } });
@@ -57,7 +56,7 @@ struct SignInTests {
             return [...document.querySelectorAll('input')].map(i => i.type + ' ' + i.autocomplete).join('|');
             """, in: harness, tab: tab) as? String
         #expect(fields == "email username|password current-password|password new-password|text one-time-code")
-        // Nothing of Plain's stops the page from focusing a field (AutoFill shows on focus).
+        // AutoFill shows on focus.
         let focused = try await page("""
             document.getElementById('pass').focus(); return document.activeElement.id;
             """, in: harness, tab: tab) as? String
@@ -100,7 +99,6 @@ struct SignInTests {
         // Refused at once, with the error WebKit would give.
         #expect(try await page(Self.passkeyRequest, in: harness, tab: tab) as? String == "NotAllowedError")
         try await waitUntil("passkey notice") { harness.host.passkeyNotices == ["127.0.0.1"] }
-        // A second try on a new page of the same site says nothing more.
         try await harness.load("/login", in: tab)
         #expect(try await page(Self.passkeyRequest, in: harness, tab: tab) as? String == "NotAllowedError")
         try await Task.sleep(for: .milliseconds(200))
@@ -110,7 +108,7 @@ struct SignInTests {
     @Test func theNoticeWaitsUntilTheShellCouldShowIt() async throws {
         let harness = try await Harness(route: Self.route)
         defer { harness.cleanUp() }
-        // A tab that is not on screen: the shell says nothing, so the site is not marked told.
+        // The shell says nothing, so the site is not marked told.
         harness.host.showsPasskeyNotice = false
         let tab = try await openLogin(harness)
         _ = try await page(Self.passkeyRequest, in: harness, tab: tab)
@@ -186,7 +184,6 @@ struct SignInTests {
             setTimeout(() => abort.abort(), 300);
             return await request;
             """, in: harness, tab: tab)
-        // Password-less sign-in failing for a reason other than passkeys says nothing either.
         _ = try await page("""
             try { await navigator.credentials.get({ password: true }); } catch (e) {}
             return 0;

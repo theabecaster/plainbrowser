@@ -5,8 +5,7 @@ import SwiftUI
 import Testing
 import UIKit
 
-/// A spring played by the render server (`RenderedMotion`): the curve it is given is the driver's
-/// own, the views stand at its end meanwhile, and taking it over goes on from now.
+/// The views stand at the spring's end meanwhile, and taking it over goes on from now.
 @MainActor @Suite struct RenderedMotionTests {
     private func inWindow(_ body: (UIView) throws -> Void) rethrows {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 100, height: 100))

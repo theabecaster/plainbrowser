@@ -2,9 +2,8 @@ import BrowserCore
 import Foundation
 import Testing
 
-/// A carrier's tracking page with the code in its address (packages-from-page): every shape per
-/// carrier, Plain's own templates read back, and the pages that are not one (home pages, the
-/// tracking page with no code, other pages of the site, lookalike hosts, values that are no code).
+/// Every shape per carrier, and the pages that are not one: home pages, the tracking page with no
+/// code, lookalike hosts, values that are no code.
 @Suite struct PackagePagesTests {
     private func found(_ address: String) -> PackageCode? {
         PackagePages.code(in: URL(string: address))
@@ -45,8 +44,7 @@ import Testing
         }
     }
 
-    /// Plain's own template for every carrier that has one reads back to the same code: a page a
-    /// saved package's Track opened shows its glyph filled.
+    /// So a page a saved package's Track opened shows its glyph filled.
     @Test func plainsOwnTemplatesReadBack() {
         let codes: [(PackageCarrier, String)] = [
             (.ups, "1Z999AA10123456784"), (.usps, "9400111201080805483016"), (.fedex, "449044304137821"), (.dhl, "1234567891"),
@@ -62,8 +60,7 @@ import Testing
         }
     }
 
-    /// The page is the carrier's, so the carrier is the page's: a USPS page tracking another
-    /// post's code saves it as USPS's, whose page tracks it.
+    /// A USPS page tracking another post's code saves it as USPS's, whose page tracks it.
     @Test func theCarrierIsThePages() {
         #expect(found("https://tools.usps.com/go/TrackConfirmAction?tLabels=LX123456785CN")?.carrier == .usps)
         #expect(found("https://www.fedex.com/fedextrack/?trknbr=123456789012")?.carrier == .fedex)
@@ -101,7 +98,6 @@ import Testing
         }
     }
 
-    /// Whole segments only, and an encoded "/", "&" or "#" inside a value stays inside it.
     @Test func routesAndValuesKeepTheirShape() {
         for address in [
             "https://www.ups.com/trackanything?tracknum=1Z999AA10123456784",
@@ -144,7 +140,7 @@ import Testing
     }
 }
 
-/// The glyph's predicate (docs/state-rules.md §3, "Package glyph in the pill").
+/// docs/state-rules.md §3, "Package glyph in the pill".
 @Suite struct PillPackageRuleTests {
     private func rules(_ change: (inout ChromeState) -> Void) -> ControlRules {
         var state = ChromeState()

@@ -26,16 +26,14 @@ import Testing
         #expect(!SiteKey.host("example.com", isIn: sites))
     }
 
-    /// Forgetting a site takes it and the entries covering it, nothing else: a subdomain entry
-    /// and an unrelated site stay.
     @Test func removingCoveringEntriesKeepsTheRest() {
         var sites: Set = ["example.com", "m.example.com", "a.m.example.com", "other.com", "com"]
         SiteKey.removeEntries(covering: "m.example.com", from: &sites)
         #expect(sites == ["a.m.example.com", "other.com"])
     }
 
-    /// The private session's overlay gives what replaying every choice in order over the regular
-    /// set gives (the old way, run on each check), with the regular set changing in between.
+    /// Compared with replaying every choice in order over the regular set, which changes in
+    /// between.
     @Test func overlayMatchesReplayingEveryChoice() {
         func replay(_ base: Set<String>, _ choices: [(String, Bool)]) -> Set<String> {
             var sites = base
@@ -54,7 +52,6 @@ import Testing
                 let site = pool[Int(generator.next() % UInt64(pool.count))]
                 switch generator.next() % 4 {
                 case 0:
-                    // The regular set changes (a regular tab's choice, or the stored set loading).
                     base = Set(pool.filter { _ in generator.next() % 3 == 0 })
                     overlay.rebase(base)
                 case 1:
@@ -71,7 +68,7 @@ import Testing
     }
 }
 
-/// A small seeded generator, so a failure repeats.
+/// Seeded, so a failure repeats.
 private struct SplitMix {
     var state: UInt64
     init(seed: UInt64) { state = seed }

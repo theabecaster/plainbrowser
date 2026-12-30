@@ -2,8 +2,8 @@
 import Foundation
 import Testing
 
-/// Switched-off features: which line shows for which state, once per site, and how Site Settings
-/// reads a remembered answer under what iOS allows (docs/research/permissions-states.md).
+/// Which line shows for which state, once per site, and how Site Settings reads a remembered answer
+/// under what iOS allows.
 @Suite struct SystemAccessTests {
     private func states(_ map: [SystemFeature: SystemAccess]) -> (SystemFeature) -> SystemAccess {
         { map[$0] ?? .allowed }
@@ -13,7 +13,7 @@ import Testing
 
     @Test func nothingToSayWhileIOSAllowsOrWillAsk() {
         #expect(SystemAccessRules.notice(for: [.camera], access: states([.camera: .allowed])) == nil)
-        // Not determined: the system's own prompt appears, never a line of Plain's before it.
+        // The system's own prompt appears, never a line of Plain's before it.
         #expect(SystemAccessRules.notice(for: [.camera, .microphone], access: states([.camera: .notDetermined])) == nil)
         #expect(SystemAccessRules.notice(for: [], access: states([:])) == nil)
     }
@@ -97,9 +97,7 @@ import Testing
         do { let shown = memory.shouldShow([.location], site: "https://maps.example", access: denied); #expect(shown) }
         do { let shown = memory.shouldShow([.location], site: "https://maps.example", access: denied); #expect(!shown, "no nag on the next page") }
         do { let shown = memory.shouldShow([.location], site: "https://weather.example", access: denied); #expect(shown, "another site is told once too") }
-        // Location Services turned off for the phone: a new state, told again.
         do { let shown = memory.shouldShow([.location], site: "https://maps.example", access: states([.location: .servicesOff])); #expect(shown) }
-        // Allowed, then off again: forgotten on the change, so it shows once more.
         memory.forget([.location])
         do { let shown = memory.shouldShow([.location], site: "https://maps.example", access: denied); #expect(shown) }
     }
@@ -113,7 +111,6 @@ import Testing
         memory.forget([.camera])
         do { let shown = memory.shouldShow([.camera], site: "https://a.example", access: off); #expect(shown) }
         do { let shown = memory.shouldShow([.location], site: "https://a.example", access: off); #expect(!shown) }
-        // A request for camera and microphone after the camera was told: the microphone is new.
         let both = states([.camera: .denied, .microphone: .denied, .location: .denied])
         do { let shown = memory.shouldShow([.camera, .microphone], site: "https://a.example", access: both); #expect(shown) }
         do { let shown = memory.shouldShow([.camera, .microphone], site: "https://a.example", access: both); #expect(!shown) }
@@ -129,7 +126,6 @@ import Testing
         #expect(SystemAccessRules.siteValue(remembered: true, system: .denied) == .offInSettings)
         #expect(SystemAccessRules.siteValue(remembered: false, system: .servicesOff) == .offInSettings)
         #expect(SystemAccessRules.siteValue(remembered: true, system: .restricted) == .notAllowedOnPhone)
-        // Asked while off for Plain: no answer, still a row with the way to change it.
         #expect(SystemAccessRules.siteValue(remembered: nil, askedWhileOff: true, system: .denied) == .offInSettings)
         #expect(SystemAccessRules.siteValue(remembered: nil, askedWhileOff: true, system: .servicesOff) == .offInSettings)
         #expect(SystemAccessRules.siteValue(remembered: nil, askedWhileOff: true, system: .restricted) == .notAllowedOnPhone)

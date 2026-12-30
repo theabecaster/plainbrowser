@@ -4,9 +4,6 @@ import Messages
 import Testing
 @testable import FeatureUI
 
-/// The Passport's side of the account lifecycle fixes (docs/research/messages-review-2026-12-05.md
-/// B3, M10, M14): the setup choice with its fresh sign-in, why a session ended, and "Sign in
-/// again" that asks before erasing.
 @MainActor
 struct PassportLifecycleTests {
     let authorizer = ScriptedAuthorizer()
@@ -15,7 +12,7 @@ struct PassportLifecycleTests {
         PassportFlow(service: service, authorizer: authorizer, environment: .dev, isOnline: { true }, defaults: .passportTest())
     }
 
-    /// Start Fresh behind a stale sign-in: Apple's sheet, then the same call again.
+    /// Apple's sheet, then the same call again.
     @Test func setUpAgainReauthenticatesThenRetries() async throws {
         let service = PassportFixtureService.signedIn()
         let account = try #require(service.account.account)
@@ -31,7 +28,6 @@ struct PassportLifecycleTests {
         #expect(home.setupStep == nil)
     }
 
-    /// Try Again asks the engine to set up again.
     @Test func keepWaitingWaitsAgain() throws {
         let service = PassportFixtureService.signedIn()
         let account = try #require(service.account.account)
@@ -42,8 +38,7 @@ struct PassportLifecycleTests {
         #expect(home.setupStep == .waitingForKey)
     }
 
-    /// Replaced elsewhere, an email account: the email step opens with the reason; Back reaches
-    /// Apple and stays there.
+    /// Back reaches Apple and stays there.
     @Test func signInAgainSaysWhyAndOffersTheOriginalMethod() {
         let service = PassportFixtureService()
         service.show(.signInAgain, end: .replaced, method: .email)
@@ -54,8 +49,8 @@ struct PassportLifecycleTests {
         #expect(flow.stage == .offer)
     }
 
-    /// Which lines speak comes from the session's state, not from comparing the words: a plain
-    /// sign-in again has a note and no end line; a fresh offer has neither.
+    /// Not from comparing the words: a plain sign-in again has a note and no end line; a fresh
+    /// offer has neither.
     @Test func linesFollowTheSessionNotTheWords() {
         let again = PassportFixtureService()
         again.show(.signInAgain, method: .email)
@@ -70,7 +65,7 @@ struct PassportLifecycleTests {
         #expect(flow(deleted).endLine == "Your account was deleted from another device.")
     }
 
-    /// Deleted from another device: the signed-out offer says so once; closing clears it.
+    /// Closing clears it.
     @Test func deletedElsewhereIsSaidOnce() {
         let service = PassportFixtureService()
         service.show(.signedOut, end: .accountDeleted)
@@ -80,7 +75,7 @@ struct PassportLifecycleTests {
         #expect(service.calls.contains("clearSessionEnd"))
     }
 
-    /// A sign-in that reached another account asks; Cancel keeps the device as it was.
+    /// Cancel keeps the device as it was.
     @Test func anotherAccountAsksBeforeErasing() async {
         let service = PassportFixtureService()
         service.show(.signInAgain, method: .email)

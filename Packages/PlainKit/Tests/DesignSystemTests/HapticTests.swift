@@ -5,10 +5,7 @@ import UIKit
 #endif
 import XCTest
 
-/// The haptic gates (docs/research/haptics.md §3.1, §6.1): the throttle keeps the first of two
-/// plays for one moment, refusals are rate-limited, suppression nests, prepare goes through once
-/// per fire, and the threshold latch plays both ways with hysteresis. Platform-free, so these run
-/// under `swift test` on macOS as well as on a simulator.
+/// Platform-free, so these run under `swift test` on macOS too.
 @MainActor
 final class HapticTests: XCTestCase {
     private var clock: CFTimeInterval = 100
@@ -40,8 +37,7 @@ final class HapticTests: XCTestCase {
         XCTAssertEqual(played, [.threshold, .selection])
     }
 
-    /// The intro's haptic music listens beside the recorder, for plays that passed the gates;
-    /// a stale owner's token never removes a newer owner's observer.
+    /// A stale owner's token never removes a newer owner's observer.
     func testObserverSeesAdmittedPlaysAndIsRemovedByItsOwnToken() {
         var first: [Haptic] = [], second: [Haptic] = []
         let old = Haptic.observe { first.append($0) }
@@ -134,7 +130,6 @@ final class HapticTests: XCTestCase {
         XCTAssertFalse(figure([0], intensity: 1.1).keepsLimits())
     }
 
-    /// A figure's taps pass the gates of every haptic, both ways.
     func testAFiguresTapSharesTheGapWithTheOtherKinds() {
         play(.close)
         play(.figure, after: 0.03)
@@ -145,7 +140,6 @@ final class HapticTests: XCTestCase {
     }
 
     #if canImport(UIKit) && DEBUG
-    /// Late is dropped, not felt late; what was still ahead of a cancel never comes.
     func testALateTapAndACancelledOneAreNotPlayed() async throws {
         let view = UIView()
         var asked = 0

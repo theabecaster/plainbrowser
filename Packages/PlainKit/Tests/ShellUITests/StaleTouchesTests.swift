@@ -4,14 +4,14 @@ import Testing
 import UIKit
 import UIKit.UIGestureRecognizerSubclass
 
-/// Touches whose end never comes, and the watchers' own part: each lets go of every touch.
+/// Each watcher lets go of every touch.
 @MainActor @Suite struct StaleTouchesTests {
     private static func watcher(onBar: @escaping (UITouch) -> Bool = { _ in true }, ended: @escaping (Bool) -> Void = { _ in }) -> BarTouchWatcher {
         BarTouchWatcher(onBar: onBar, began: {}, ended: ended)
     }
 
-    /// What the app needs of a watcher once its touches are over: it holds none, and it is ready
-    /// for the next press. (`.failed` itself passes: UIKit takes the watcher back to possible.)
+    /// Its touches are over: it holds none and is ready for the next press. `.failed` passes too:
+    /// UIKit takes the watcher back to possible.
     private static func isReady(_ watcher: BarTouchWatcher) -> Bool {
         watcher.received.isEmpty && watcher.isEnabled && watcher.state == .possible
     }
@@ -22,7 +22,6 @@ import UIKit.UIGestureRecognizerSubclass
         return window
     }
 
-    /// Two presses one after the other: each one holds the bar once and lets go of it once.
     @Test(arguments: [true, false]) func eachPressIsHeardAndLetGo(cancelled: Bool) {
         var begins = 0, ends: [Bool] = []
         let watcher = BarTouchWatcher(onBar: { _ in true }, began: { begins += 1 }, ended: { ends.append($0) })
@@ -38,7 +37,7 @@ import UIKit.UIGestureRecognizerSubclass
         withExtendedLifetime(window) {}
     }
 
-    /// A touch on the page never holds the bar, and the watcher keeps nothing of it.
+    /// The watcher keeps nothing of it.
     @Test func aTouchOnThePageIsLetGoToo() {
         var ends = 0
         let watcher = Self.watcher(onBar: { _ in false }, ended: { _ in ends += 1 })
@@ -51,8 +50,7 @@ import UIKit.UIGestureRecognizerSubclass
         withExtendedLifetime(window) {}
     }
 
-    /// A finger on the bar and one on the page: the bar's hold ends with its own finger, and the
-    /// page's is waited for.
+    /// The bar's hold ends with its own finger, and the page's is waited for.
     @Test func eachFingerIsLetGoOnItsOwn() {
         let bar = UITouch(), page = UITouch()
         var ends = 0
@@ -68,8 +66,7 @@ import UIKit.UIGestureRecognizerSubclass
         withExtendedLifetime(window) {}
     }
 
-    /// Left without its end, then the app leaves the front: the watcher holds nothing, and the next
-    /// press holds the bar and ends once.
+    /// The app leaves the front with the touch unended.
     @Test func aLostTouchLeavesTheWatcherReady() {
         var ends = 0
         let watcher = Self.watcher(ended: { _ in ends += 1 })
@@ -86,8 +83,7 @@ import UIKit.UIGestureRecognizerSubclass
         withExtendedLifetime(window) {}
     }
 
-    /// The gate's hold limit forgets a finger still down: other presses are heard all the same, and
-    /// the resting finger is waited for.
+    /// Other presses are heard all the same, and the resting finger is waited for.
     @Test func aFingerStillDownKeepsTheWatcherAfterTheHoldLimit() {
         let resting = UITouch()
         var begins = 0, ends = 0
@@ -104,8 +100,7 @@ import UIKit.UIGestureRecognizerSubclass
         #expect(watcher.received.isEmpty && ends == 2)
     }
 
-    // A finger still down when a watcher lets go (`letGo`), lifting later under a new one: the old
-    // lift changes nothing, whether UIKit still delivers it or not, and each end is heard once.
+    // The old lift changes nothing, whether UIKit still delivers it or not.
 
     @Test func theBarWatcherDoesNotMistakeAnOldLiftForANewOne() {
         let old = UITouch(), new = UITouch()
@@ -114,7 +109,6 @@ import UIKit.UIGestureRecognizerSubclass
         let window = Self.window(with: watcher)
         watcher.touchesBegan([old], with: UIEvent())
         watcher.letGo()
-        // UIKit's own reset, whenever it comes, says nothing more.
         watcher.reset()
         #expect(Self.isReady(watcher))
         #expect(begins == 1 && ends == [true])
@@ -140,7 +134,6 @@ import UIKit.UIGestureRecognizerSubclass
         tracker.letGo()
         tracker.reset()
         #expect(downs == 1 && lifts == 1 && !tracker.isDown)
-        // Its lift with no finger known, then under a new one.
         tracker.touchesEnded([old], with: UIEvent())
         #expect(lifts == 1)
         tracker.touchesBegan([new], with: UIEvent())
@@ -180,7 +173,7 @@ import UIKit.UIGestureRecognizerSubclass
         #expect(actions == 1)
     }
 
-    /// A watcher is reset without being called stuck, and a pointer's hover is left alone.
+    /// A pointer's hover is left alone.
     @Test func watchersAndHoverAreNotStuck() {
         let window = BrowserWindow(frame: .zero)
         var hover: [Bool] = []
@@ -194,7 +187,6 @@ import UIKit.UIGestureRecognizerSubclass
         #expect(!window.fingersDown)
     }
 
-    /// Only what is stuck is reset, wherever it is in the window; the rest is left as it is.
     @Test func onlyStuckGesturesAreReset() {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 300, height: 300))
         let root = UIView(), leaf = UIView()
@@ -212,8 +204,7 @@ import UIKit.UIGestureRecognizerSubclass
         #expect(!off.isEnabled, "one turned off stays off")
     }
 
-    /// The line a freeze leaves: what is held over the finger, active ones first, by name; nothing
-    /// from beside it, nothing at rest, and no line when nothing is held.
+    /// What is held over the finger, active ones first, by name; no line when nothing is held.
     @Test func theLineNamesWhatIsHeldOverTheFinger() {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 300, height: 300))
         let root = UIView(), leaf = UIView(), beside = UIView()
@@ -243,8 +234,8 @@ import UIKit.UIGestureRecognizerSubclass
             == "touch down over a held touch: an older finger silent for over 10 s; no gesture held")
     }
 
-    /// What a finger that comes down finds held: nothing while an older finger is live, at rest or
-    /// lifting in the same event, or when the finger is another window's.
+    /// Nothing while an older finger is live, at rest or lifting in the same event, or when the
+    /// finger is another window's.
     @Test func aLiveFingersGestureIsNotCalledHeld() throws {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 300, height: 300))
         let page = UIView()
@@ -267,7 +258,7 @@ import UIKit.UIGestureRecognizerSubclass
         #expect(alone.gestures == [swipe] && alone.silence == nil)
     }
 
-    /// A swipe on the window with one touch, still active, and the page under the finger.
+    /// Still active with one touch, and the page under the finger.
     private static func stuckSwipe() -> (UIWindow, UIView, PanProbe) {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 300, height: 300))
         let page = UIView(), swipe = PanProbe()
@@ -286,8 +277,7 @@ import UIKit.UIGestureRecognizerSubclass
         return told
     }
 
-    /// The window's touches after a finger came down on `page` and iOS lost it: no end, and the next
-    /// event tells of others only.
+    /// iOS lost the finger: no end, and the next event tells of others only.
     private static func touchesWithALostFinger(on page: UIView, in window: UIWindow) -> WindowTouches {
         var known = WindowTouches()
         _ = known.follow(Fingers([Finger(.began, on: page)], at: 1), in: window)
@@ -298,8 +288,7 @@ import UIKit.UIGestureRecognizerSubclass
         return known
     }
 
-    /// Only a finger that comes down alone frees a gesture, and only a swipe, scroll or pinch that is
-    /// active with a touch.
+    /// And only a swipe, scroll or pinch that is active with a touch.
     @Test func theNextFingerFreesOnlyWhatNoneIsBehind() {
         let (window, page, swipe) = Self.stuckSwipe()
         let lost = Self.touchesWithALostFinger(on: page, in: window)
@@ -322,14 +311,14 @@ import UIKit.UIGestureRecognizerSubclass
         Self.send([Finger(.began, on: page)], to: window, &known)
         #expect(swipe.switches == [false, true])
         #expect(other.switches.isEmpty, "another kind")
-        // UIKit may keep it cancelled, with its touch, until the next one ends: not reset again.
+        // UIKit may keep it cancelled, with its touch, until the next one ends.
         swipe.fake = .cancelled
         Self.send([Finger(.began, on: page)], to: window, &known)
         #expect(swipe.switches == [false, true])
     }
 
-    /// Quick scrolls one after the other: each lift was heard, so a scroll UIKit has not ended yet as
-    /// the next finger comes down keeps its glide, with the same touch object or a new one.
+    /// Each lift was heard, so a scroll UIKit has not ended yet keeps its glide, with the same
+    /// touch object or a new one.
     @Test(arguments: [true, false]) func aScrollWhoseLiftWasHeardIsNeverReset(sameTouch: Bool) {
         let (window, page, scroll) = Self.stuckSwipe()
         var known = WindowTouches()
@@ -348,15 +337,14 @@ import UIKit.UIGestureRecognizerSubclass
         }
         #expect(!known.hasLostFinger)
         #expect(scroll.switches.isEmpty, "still active, with its touch, at every new finger")
-        // The next one's end never comes: the finger after it frees the scroll.
         Self.send([Finger(.began, on: page)], to: window, &known)
         #expect(scroll.switches.isEmpty)
         Self.send([Finger(.began, on: page)], to: window, &known)
         #expect(scroll.switches == [false, true])
     }
 
-    /// A pointer or a Pencil may come in events of its own, so a finger that seems alone may not be:
-    /// nothing is freed while one is down, nor by one, nor while a trackpad scrolls.
+    /// A pointer or a Pencil may come in events of its own, so a finger that seems alone may not
+    /// be.
     @Test(arguments: [UITouch.TouchType.pencil, .indirectPointer])
     func nothingIsFreedWithAPointerOrAPencilAbout(kind: UITouch.TouchType) {
         let (window, page, swipe) = Self.stuckSwipe()
@@ -381,7 +369,6 @@ import UIKit.UIGestureRecognizerSubclass
         #expect(swipe.switches == [false, true], "nothing else about")
     }
 
-    /// A finger still down is not lost to an event that has only a Pencil's touches.
     @Test func aPencilsOwnEventLosesNoFinger() {
         let (window, page, _) = Self.stuckSwipe()
         var known = WindowTouches()
@@ -394,8 +381,7 @@ import UIKit.UIGestureRecognizerSubclass
         #expect(known.hasOthers)
     }
 
-    /// A Pencil whose end never came holds the reset back, also when UIKit hands its touch object to a
-    /// later one that does end, until Plain is left.
+    /// Also when UIKit hands its touch object to a later one that does end, until Plain is left.
     @Test func aLostPencilHoldsTheResetBackUntilPlainIsLeft() {
         let window = BrowserWindow(frame: CGRect(x: 0, y: 0, width: 300, height: 300))
         let page = UIView(), swipe = PanProbe()

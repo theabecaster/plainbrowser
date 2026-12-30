@@ -43,7 +43,6 @@ private final class FakeField: InlineCompletionField {
 
     static let github = URL(string: "https://github.com/")!
 
-    /// What the address bar's rows give for `text`.
     private func rows(for text: String, pages: [URL] = [github]) {
         controller.offer(InlineCompletion.make(typed: text, pages: pages), for: text)
     }
@@ -58,7 +57,6 @@ private final class FakeField: InlineCompletionField {
         controller.textDidChange()
     }
 
-    /// Typed at the caret (or over the selection), with the rows arriving after.
     private func type(_ characters: String, rowsAfterEach: Bool = true, pages: [URL] = [github]) {
         for character in characters {
             change(field.selection, to: String(character))
@@ -66,7 +64,7 @@ private final class FakeField: InlineCompletionField {
         }
     }
 
-    /// Backspace as the field sees it: the completion first, else the character before the caret.
+    /// The completion goes first, else the character before the caret.
     private func backspace() {
         guard !controller.deleteBackward() else { return }
         let range = field.selection.length > 0 ? field.selection : NSRange(location: max(0, field.selection.location - 1), length: min(1, field.selection.location))
@@ -153,12 +151,12 @@ private final class FakeField: InlineCompletionField {
     @Test func theSameTextIsNotCompletedAgainUntilTheUserTypes() {
         type("git")
         backspace()
-        // Rows for the same text again (an open tab's words landing, the engine's answer).
+        // As an open tab's words landing, or the engine's answer.
         rows(for: "git")
         controller.textDidChange()
         rows(for: "git")
         #expect(field.drawn == nil)
-        // The second Backspace deletes a letter, and deleting never completes.
+        // Deleting never completes.
         backspace()
         #expect(field.text == "gi")
         #expect(field.drawn == nil)
@@ -193,7 +191,7 @@ private final class FakeField: InlineCompletionField {
     }
 
     @Test func manyCharactersAtOnceNeverComplete() {
-        // A drop, a QuickType word or anything else that is not one keystroke.
+        // Such as a drop or a QuickType word.
         change(NSRange(location: 0, length: 0), to: "git")
         rows(for: "git")
         #expect(field.drawn == nil)
@@ -253,14 +251,13 @@ private final class FakeField: InlineCompletionField {
         #expect(field.text == "github.com")
         #expect(field.selection == NSRange(location: 10, length: 0))
         #expect(field.drawn == nil)
-        // The rows that follow the accepted text complete nothing more.
         controller.textDidChange()
         rows(for: "github.com")
         #expect(field.drawn == nil)
     }
 
     @Test func returnAfterAcceptingOpensTheSamePage() {
-        // The text "example.com" alone would open https://example.com; the page is http://www.
+        // The text "example.com" alone would open https://example.com.
         let page = URL(string: "http://www.example.com/")!
         type("exa", pages: [page])
         #expect(controller.returnTarget?.url == page)
@@ -268,7 +265,6 @@ private final class FakeField: InlineCompletionField {
         controller.textDidChange()
         rows(for: "example.com", pages: [page])
         #expect(controller.returnTarget?.url == page)
-        // Changed after that: the text is the user's again.
         type("/")
         #expect(controller.returnTarget == nil)
     }
@@ -400,7 +396,7 @@ private final class FakeField: InlineCompletionField {
     }
 }
 
-/// The pill's own field: the completion is drawn after the text and never typed into it.
+/// The completion is drawn after the text and never typed into it.
 @MainActor
 @Suite struct AddressFieldCompletionTests {
     private func editingPill(text: String) -> (AddressPill, UIWindow) {
@@ -425,7 +421,7 @@ private final class FakeField: InlineCompletionField {
         pill.textField.layoutIfNeeded()
         #expect(pill.textField.text == "git")
         #expect(pill.textField.tintColor == .clear)
-        // On the pill, over the glass, not inside the glass's content (one-tone colors there).
+        // Not inside the glass's content, whose colors are one tone.
         let label = try #require(pill.subviews.compactMap { $0 as? UILabel }.first { $0.text == "hub.com" })
         #expect(!label.isHidden)
         let frame = pill.convert(label.frame, to: pill.textField)
@@ -437,8 +433,8 @@ private final class FakeField: InlineCompletionField {
         #expect(pill.textField.tintColor != .clear)
     }
 
-    /// Over the glass, the label is outside the morph's counter-scale: it steps out while the sheet
-    /// morphs the pill and comes back at rest, still the completion.
+    /// The label is outside the morph's counter-scale: it steps out while the sheet morphs the pill
+    /// and comes back at rest.
     @Test func stepsOutWhileThePillMorphs() throws {
         let (pill, window) = editingPill(text: "git")
         defer { window.isHidden = true }

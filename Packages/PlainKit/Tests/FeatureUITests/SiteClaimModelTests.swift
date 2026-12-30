@@ -6,12 +6,9 @@ import Foundation
 import Messages
 import Testing
 
-/// The claim screen's rules (docs/research/site-claim-design.md §4.3): what each state says and
-/// when Plain looks; and the owner's tools on the thread (§4.5), on the scripted client.
 @MainActor @Suite struct SiteClaimModelTests {
     private static let host = "nytimes.com"
 
-    /// Keeps the waits a watch asks for, and stops it after `limit` of them.
     private actor Sleeper {
         private(set) var waits: [Duration] = []
         private let limit: Int
@@ -41,7 +38,6 @@ import Testing
         for state in SiteClaimFixtures.State.allCases { #expect(status(state).isLooking == ![.active, .expired, .ended].contains(state)) }
     }
 
-    /// A new claim waits before its first look, then looks often, then less.
     @Test func aNewClaimWaitsThenLooks() async {
         let sleeper = Sleeper(limit: 13)
         await model(.pending, sleeper: sleeper).watch()
@@ -54,7 +50,7 @@ import Testing
         #expect(quick + hour / Double(FixedChoices.siteClaimSlowLookGap.components.seconds) <= 20)
     }
 
-    /// Back from the DNS page after Copy, or a claim made earlier: Plain looks at once.
+    /// From the DNS page after Copy, or for a claim made earlier.
     @Test func aRecordThatMayBeThereIsLookedForAtOnce() async {
         let copied = Sleeper(limit: 1), model = await model(.pending, found: true, sleeper: copied)
         model.didHandOver = true
@@ -85,7 +81,6 @@ import Testing
         #expect(kept.claim == nil)
     }
 
-    /// What Send to Someone shares names no account.
     @Test func theMessageHoldsTheRecordAlone() {
         let claim = SiteClaimFixtures.claim(.pending, host: Self.host)
         let text = SiteClaimWording.message(host: Self.host, record: claim.record!, by: nil, language: "en")
@@ -93,7 +88,7 @@ import Testing
         #expect(text.hasSuffix("https://plainbrowser.com/site"))
     }
 
-    /// Its last line opens the page in the app's language, where the page has it.
+    /// Where the page has it.
     @Test(arguments: [("es", "/site?lang=es"), ("es-MX", "/site?lang=es"), ("en", "/site"), ("fr", "/site"), (nil, "/site")])
     func theMessagesLinkFollowsTheAppsLanguage(language: String?, page: String) {
         let claim = SiteClaimFixtures.claim(.pending, host: Self.host)
@@ -103,8 +98,8 @@ import Testing
         }
     }
 
-    /// A row of Sites says the name once: its second line never repeats it, while the claim's own
-    /// screen keeps the whole sentence.
+    /// Its second line never repeats the name, while the claim's own screen keeps the whole
+    /// sentence.
     @Test func aRowOfSitesSaysTheNameOnce() {
         let until = Date(timeIntervalSince1970: 1_796_385_600)
         let all: [SiteClaimStatus] = [
@@ -126,14 +121,13 @@ import Testing
         return model
     }
 
-    /// Waits for `until`; the 30 s only stop a hang, and the check after it says what was missing.
+    /// The 30 s only stop a hang, and the check after it says what was missing.
     private func settle(_ until: () -> Bool) async {
         let deadline = ContinuousClock.now + .seconds(30)
         while !until(), ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(10)) }
     }
 
-    /// A server from before site claims: the thread is as it was, and nothing offers a claim,
-    /// signed in or out. Its list of claims fails, as an unknown route does.
+    /// Its list of claims fails, as an unknown route does.
     @Test func aServerWithoutClaimsShowsNoneOfIt() async {
         final class Account: SiteClaimsAccount { let sessionAccountID: String? = "a" }
         struct NoRoute: SiteClaimsCalls {
@@ -206,7 +200,7 @@ import Testing
         #expect(model.threads.contains { $0.id == comment.id })
     }
 
-    /// A read that began before Hide never brings the comment back, not even for a moment.
+    /// Not even for a moment.
     @Test func aReadUnderWayNeverUndoesAHide() async throws {
         let model = await thread(.owner)
         let comment = try #require(model.threads.last?.root)
@@ -219,7 +213,7 @@ import Testing
         #expect(!model.threads.contains { $0.id == comment.id } && model.hiddenCount == 4)
     }
 
-    /// The comment a link opened the thread at, hidden: no read of it by itself brings it back.
+    /// No read of it by itself brings it back.
     @Test func aHiddenCardTargetStaysOut() async throws {
         let id = UUID()
         let model = SiteCommentsFixtures.model(for: .owner, openAt: id)
@@ -233,7 +227,6 @@ import Testing
         #expect(!model.threads.contains { $0.id == id } && model.hiddenList == nil && !model.showsGoneNotice)
     }
 
-    /// A link to a comment its site's owner hid opens the list it is in.
     @Test func aLinkToAHiddenCommentOpensTheHiddenList() async throws {
         let id = UUID()
         let model = SiteCommentsFixtures.model(for: .claimed, openAt: id) { script, data in
@@ -250,7 +243,6 @@ import Testing
         #expect(list.openedAt == id && list.threads.contains { $0.id == id })
     }
 
-    /// The list stays until the server has the last comment back, and the thread is read after.
     @Test func theLastUnhideReachesTheThread() async throws {
         let model = SiteCommentsFixtures.model(for: .owner) { script, _ in script.hidden.removeAll { $0.parent != nil || $0.comment.handle == "nadia" } }
         model.onFirstShown = nil
@@ -269,7 +261,6 @@ import Testing
         #expect(model.threads.contains { $0.id == entry.id } && model.hiddenCount == 0)
     }
 
-    /// A refused hide puts the comment back with its open replies.
     @Test func aRefusedHideChangesNothing() async throws {
         let model = SiteCommentsFixtures.model(for: .owner) { script, _ in script.ownerActFails = true }
         model.onFirstShown = nil
@@ -287,7 +278,6 @@ import Testing
         #expect(model.toast == Toast.line(SiteCommentsWording.couldNotHide))
     }
 
-    /// Two pins at once: the server hears them in order.
     @Test func theLastPinWins() async throws {
         let model = await thread(.owner)
         let (one, two) = (model.threads[1].root, try #require(model.threads.last?.root))
@@ -299,7 +289,7 @@ import Testing
         #expect(model.threads.filter(\.root.isPinned).map(\.id) == [two.id])
     }
 
-    /// A row of Sites opens its own claim, also an ended one beside a newer.
+    /// Also an ended one beside a newer.
     @Test func aRowOpensItsOwnClaim() async {
         let ended = SiteClaimFixtures.claim(.ended, host: Self.host), active = SiteClaimFixtures.claim(.active, host: Self.host)
         let claims = SiteClaimFixtures.claims([ended, active])
@@ -308,7 +298,6 @@ import Testing
         #expect(SiteClaimModel(host: Self.host, claims: claims, startsNew: false, row: active.id).status == .yours)
     }
 
-    /// A hidden reply shows under the comment it answers, which is not hidden itself.
     @Test func hiddenRepliesShowUnderTheirComment() async throws {
         let model = await thread(.claimed)
         model.openHidden()

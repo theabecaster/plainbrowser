@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import BrowserCore
 
-/// The lesson of the push: how often, when, and the way the address goes (docs/state-rules.md, "Frameless").
+/// docs/state-rules.md, "Frameless".
 @Suite struct FramelessTipTests {
     @Test func threeTimesInAllAndNeverOnceItWasPushed() throws {
         let suite = "FramelessTipTests"
@@ -22,7 +22,6 @@ import Testing
         pushed.pushed()
         pushed.save(to: defaults)
         #expect(FramelessTipRecord.load(from: defaults).isRetired)
-        // One that is still up in another window counts no more.
         pushed.didShow()
         #expect(pushed.shows == 0)
     }
@@ -80,7 +79,6 @@ import Testing
         }
     }
 
-    /// A tap between two looks leaves both of them still: it says so itself.
     @Test func aTapBetweenTwoLooksStartsTheRestOver() {
         var wait = FramelessTipWait<Int>()
         let start = ContinuousClock.now
@@ -94,7 +92,6 @@ import Testing
         #expect(came)
     }
 
-    /// From rest to rest, twice as far as it goes, and never a jump on the way.
     @Test func theDipBeginsAndEndsAtRest() {
         let steps = Int(FramelessDip.duration * 120)
         let way = (0...steps).map { FramelessDip.share(at: FramelessDip.duration * Double($0) / Double(steps)) }

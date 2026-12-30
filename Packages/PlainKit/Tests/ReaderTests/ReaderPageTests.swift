@@ -1,5 +1,5 @@
-// The reader page's template, escaping and content security policy: Foundation only, so these run
-// in `swift test` on macOS as well as on the simulator. Loading the page is ReaderRendererTests.
+// Foundation only, so these run in `swift test` on macOS too. Loading the page is
+// ReaderRendererTests.
 import Foundation
 @testable import Reader
 import Testing
@@ -32,7 +32,6 @@ import Testing
         #expect(page.contains(#"<p class="meta"><span class="site" translate="no">example.com</span></p>"#))
     }
 
-    /// The eyebrow sits over the title and the dek under it, escaped like every text value.
     @Test func rendersTheEyebrowAndDekInTheHeader() async throws {
         let article = ReaderArticle(
             title: "T", contentHTML: "<p>x</p>", textLength: 1, eyebrow: "Biz & IT", dek: "A <short> summary.")

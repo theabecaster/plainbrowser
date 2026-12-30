@@ -1,7 +1,7 @@
 @testable import BrowserCore
 import Testing
 
-/// Hide Distracting Items' stored lists stay small: per site, per selector and in all.
+/// Per site, per selector and in all.
 @Suite struct HiddenItemsChoicesTests {
     @Test func keepsTheOrderAndDropsDuplicatesAndEmptyLists() {
         var choices = HiddenItemsChoices()

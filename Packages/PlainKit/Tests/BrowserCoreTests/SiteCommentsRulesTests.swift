@@ -2,8 +2,7 @@
 import Foundation
 import Testing
 
-/// Site Comments' pure rules (docs/research/site-comments.md, sections 4, 5, 7 and 9), against the
-/// fixtures the server's Go tests read too (docs/messages-fixtures/comment-*.json).
+/// Against the fixtures the server's Go tests read too (docs/messages-fixtures/comment-*.json).
 @Suite struct SiteCommentsRulesTests {
     private static let repo = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
@@ -35,8 +34,8 @@ import Testing
         let key: String?
     }
 
-    /// The pinned host mapping (docs/messages-api.md §16a): the same vectors the server's
-    /// `TestHostIDNAFixture` reads, so a host typed in Unicode lands in one thread on both sides.
+    /// The same vectors the server's `TestHostIDNAFixture` reads, so a host typed in Unicode lands
+    /// in one thread on both sides (docs/messages-api.md §16a).
     @Test func unicodeHostsMapAsTheServerDoes() throws {
         let vectors: [IDNAVector] = try Self.fixture("comment-host-idna.json")
         #expect(vectors.count >= 60)
@@ -50,8 +49,7 @@ import Testing
         }
     }
 
-    /// The legacy rule's round trip: encoding a label's Unicode form gives the label back
-    /// (RFC 3492's own sample among them).
+    /// Encoding a label's Unicode form gives the label back (RFC 3492's own sample among them).
     @Test(arguments: ["bcher-kva", "fa-hia", "nxasmm1c", "kz9a", "a-wbb", "58d", "80ak6aa92e", "ls8h", "ihqwcrb4cv8a8dqg056pqjye"])
     func punycodeRoundTrips(label: String) throws {
         let unicode = try #require(Punycode.decode(label[...]))
@@ -59,7 +57,7 @@ import Testing
     }
 
     /// Old-style `xn--` labels have a key, as on the server, but no browser mapping; invalid
-    /// Punycode has neither, in any label of a name. Keys are always the ASCII form.
+    /// Punycode has neither.
     @Test(arguments: [
         ("xn--kz9a.com", "xn--kz9a.com"),
         ("xn--oce.com", "xn--oce.com"),
@@ -89,8 +87,7 @@ import Testing
         #expect(CommentHost.key(forHost: label + ".example.com") == label + ".example.com")
     }
 
-    /// A `%` anywhere in a host: no key, never decoded (audit, 2026-12-08), as the server's
-    /// `TestPercentHostRefused`.
+    /// Never decoded, as the server's `TestPercentHostRefused`.
     @Test(arguments: [
         "exa%2emple.com", "exa%2Emple.com", "%65xample.com", "example.com%00.evil.com", "example.com%00", "%",
         "exa%mple.com", "example.com%", "b%C3%BCcher.de", "[fe80::1%25en0]", "fe80::1%en0", "exa\u{FF05}mple.com",
@@ -104,7 +101,7 @@ import Testing
         }
     }
 
-    /// The Swift list is generated from the file the server reads: they never drift apart.
+    /// The Swift list is generated from the file the server reads.
     @Test func theTopLevelDomainListIsTheServers() throws {
         let file = Self.repo.appendingPathComponent("server/internal/handles/tlds-alpha-by-domain.txt")
         let names = try String(contentsOf: file, encoding: .utf8).split(separator: "\n")

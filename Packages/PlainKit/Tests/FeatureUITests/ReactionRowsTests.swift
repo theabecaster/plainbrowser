@@ -4,8 +4,8 @@ import BrowserCore
 import Foundation
 import Testing
 
-/// A message menu's quick reactions are one row, never two: as many as fit the menu's width, then
-/// the emoji button (`FixedChoices.messagesMenuReactionCount`; lead, any-emoji-reactions).
+/// Never two rows: as many as fit the menu's width, then the emoji button
+/// (`FixedChoices.messagesMenuReactionCount`).
 @MainActor @Suite struct ReactionRowsTests {
     @Test func asManyAsFitInOneRow() {
         func count(_ width: Double) -> Int { FixedChoices.messagesMenuReactionCount(width: width) }

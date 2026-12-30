@@ -2,8 +2,7 @@ import Foundation
 @testable import BrowserCore
 import Testing
 
-/// The keyboard shortcuts (docs/research/gestures.md, "Keyboard"): Safari's keys, each acting only
-/// where its control would (docs/state-rules.md, principle 3).
+/// Each shortcut acts only where its control would (docs/state-rules.md, principle 3).
 @Suite struct KeyShortcutsTests {
     static func page(canGoBack: Bool = false, canGoForward: Bool = false, hasNext: Bool = false, listCount: Int = 1) -> ChromeState {
         var state = ChromeState()
@@ -24,7 +23,7 @@ import Testing
         for shortcut in KeyShortcut.all {
             #expect(!shortcut.title.isEmpty)
             #expect(KeyShortcut(identifier: shortcut.identifier) == shortcut)
-            // The written-out names keep the ones key commands carried before (the case's name).
+            // The written-out names keep the case's name.
             if case .selectTab = shortcut {} else { #expect(shortcut.identifier == "\(shortcut)") }
             for key in shortcut.keys {
                 let id = "\(key.input)|\(key.modifiers.rawValue)"
@@ -34,7 +33,6 @@ import Testing
         }
     }
 
-    /// ⌘F is named for what it does: Find on Page on a page, Search Tabs over the switcher.
     @Test func commandFIsNamedForWhereItActs() {
         #expect(KeyShortcut.find.title(overSwitcher: false) == "Find on Page")
         #expect(KeyShortcut.find.title(overSwitcher: true) == "Search Tabs")
@@ -65,7 +63,6 @@ import Testing
         #expect(has(.showAllTabs, "\\", [.command, .shift]))
         #expect(has(.selectTab(1), "1", .command))
         #expect(has(.selectTab(9), "9", .command))
-        // Only the first key of each line shows in the ⌘ overlay; Escape never.
         #expect(!KeyShortcut.dismiss.isListed)
         // The system's own keys for undo and redo; its Edit menu names the redo.
         #expect(has(.undoCloseTab, "z", .command))
@@ -75,7 +72,6 @@ import Testing
 
     @Test func keysFollowTheirControls() {
         let start = ControlRules(ChromeState())
-        // Nothing to close, reload or go back to on the start screen; a new tab always.
         #expect(start.allows(.newTab))
         #expect(!start.allows(.closeTab))
         #expect(!start.allows(.reload))
@@ -155,8 +151,7 @@ import Testing
         #expect(!ControlRules(atStart).allows(.previousTab))
         #expect(ControlRules(atStart).allows(.nextTab))
 
-        // During a running or queued tab switch, both Next and Previous reach the queue and
-        // resolve against the tab on screen when their turn comes; other shortcuts are unchanged.
+        // Both reach the queue and resolve against the tab on screen when their turn comes.
         atStart.isSwitchingTabs = true
         let switchingAtStart = ControlRules(atStart)
         #expect(switchingAtStart.allows(.previousTab))

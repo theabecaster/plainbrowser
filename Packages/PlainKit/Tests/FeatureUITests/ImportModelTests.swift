@@ -5,8 +5,6 @@ import Foundation
 import Storage
 import Testing
 
-/// The import screen's steps: read, summary, import, result; failures in one sentence; Cancel;
-/// the destination said when it matters.
 @MainActor
 @Suite struct ImportModelTests {
     nonisolated static let page = ImportedPage(url: URL(string: "https://a.example/")!, title: "A", date: Date(), count: 2)
@@ -89,8 +87,8 @@ import Testing
         #expect(model.phase == .idle)
     }
 
-    /// The privacy warning's wording is the contract here: from a private window, the import goes
-    /// into the regular data, and the summary says so.
+    /// The wording is the contract here: from a private window, the import goes into the regular
+    /// data.
     @Test func privateWindowsSayWhereTheImportGoes() {
         let model = model(fromPrivate: true)
         model.receive(Self.contents)

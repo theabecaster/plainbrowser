@@ -7,9 +7,7 @@ import Testing
 import WebEngine
 import WebKit
 
-/// Browse for Me's hidden views against saved pages from a local server: the results page's
-/// organic links (a saved DuckDuckGo lite page), the challenge page, an article read with its
-/// JavaScript off, and that nothing is left behind: no view, no cookie in the tabs' store.
+/// Saved pages from a local server.
 @MainActor @Suite(.serialized) struct HiddenBrowsingTests {
     nonisolated static func fixture(_ name: String) -> Data {
         let url = Bundle.module.url(forResource: name, withExtension: "html", subdirectory: "Fixtures")!
@@ -25,7 +23,7 @@ import WebKit
         case "/file.pdf": .data(Data("%PDF-1.4".utf8), type: "application/pdf")
         case "/slow":
             {
-                // Answers when the test lets it (20 s at most, so a failed test frees the server).
+                // 20 s at most, so a failed test frees the server.
                 slowPage.waitForRelease()
                 return .html("<p>late</p>")
             }()
@@ -33,11 +31,10 @@ import WebKit
         }
     }
 
-    /// `/slow`'s answer, released by the test.
     nonisolated static let slowPage = SlowPage()
 
-    /// The slow page's answer: the test releases it, or it comes by itself after 20 s (so a read
-    /// that waits for the page can't hang the test), and `answers` counts the answers given.
+    /// The test releases it, or it comes by itself after 20 s, so a read that waits for the page
+    /// can't hang the test. `answers` counts the answers given.
     nonisolated final class SlowPage: @unchecked Sendable {
         private let semaphore = DispatchSemaphore(value: 0)
         private let lock = NSLock()
@@ -56,8 +53,8 @@ import WebKit
 
     init() async throws {
         server = try await TestServer(route: Self.route)
-        // A local, not the property: the pool takes its store as an escaping autoclosure (made on
-        // first use), which can't capture this struct's `self` from its initializer.
+        // A local, not the property: the pool takes its store as an escaping autoclosure, which
+        // can't capture this struct's `self` from its initializer.
         let store = WKWebsiteDataStore.nonPersistent()
         tabsStore = store
         pool = WebViewPool(dataStore: store)
@@ -115,15 +112,14 @@ import WebKit
         #expect(pool.hiddenWebViewCount == 0)
     }
 
-    /// The page answers only when the test lets it, after the read: a read that returns while the
-    /// page still hasn't answered returned on the cancel, not on the page (no wall clock; a read
-    /// that waited for the page hits the time limit).
+    /// The page answers only when the test lets it, after the read: a read that returned did so on
+    /// the cancel. No wall clock; a read that waited for the page hits the time limit.
     @Test(.timeLimit(.minutes(1))) func cancellingAReadReturnsAtOnceAndReleasesTheView() async throws {
         let browsing = HiddenBrowsing(pool: pool)
         let url = server.url("/slow")
         let answersBefore = Self.slowPage.answers
         let read = Task { try await browsing.text(of: url) }
-        // Wait for the read to make its hidden view (polled, up to 5 s), not a fixed time.
+        // Polled, up to 5 s: the read makes its hidden view first.
         for _ in 0..<500 where pool.hiddenWebViewCount == 0 { try await Task.sleep(for: .milliseconds(10)) }
         #expect(pool.hiddenWebViewCount == 1)
         read.cancel()

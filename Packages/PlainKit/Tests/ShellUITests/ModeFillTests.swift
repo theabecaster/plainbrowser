@@ -10,9 +10,9 @@ import Testing
 import UIKit
 @testable import WebEngine
 
-/// Into private and out of it ink pours over the window or drains from it (`InkFillView`), and never where
-/// a private page could be seen: not under the private shield, not on the way out of it, not once the app
-/// leaves the front. The shield is put up by hand: the test host has no window scene to make one in.
+/// The surface is `InkFillView`. It never pours where a private page could be seen: not under the
+/// private shield, not on the way out of it, not once the app leaves the front. The shield is put
+/// up by hand: the test host has no window scene to make one in.
 @MainActor @Suite(.serialized, .ownMotion, .timeLimit(.minutes(2)))
 struct ModeFillTests {
     @Test(arguments: [true, false], [TabLayout.above, .left])
@@ -30,12 +30,13 @@ struct ModeFillTests {
         }
     }
 
-    /// Over a page the window fills with ink first: ink lies on the page itself, under the bars, and is gone
-    /// with the change. Private's own start screen comes up through the ink.
+    /// The ink lies on the page itself, under the bars. Private's own start screen comes up through
+    /// it.
     @Test func thePageWaitsUnderInkUntilTheWindowIsFull() async throws {
         try await Self.withHost { browser, regular, _ in
             let empty = browser.session.tabs.newTab(isPrivate: true)
-            // As every way into private opens a page: asked to load before it shows. Without, the tab is empty.
+            // As every way into private opens a page: asked to load before it shows. Without, the
+            // tab is empty.
             let hidden = browser.session.tabs.newTab(isPrivate: true)
             hidden.load(URL(string: "https://hidden-page.invalid/other")!)
             browser.show(regular)
@@ -48,7 +49,6 @@ struct ModeFillTests {
             browser.show(hidden)
             let ink = try #require(browser.modeFillUI.ink), ground = try #require(ink.ground, "\(Self.page(browser))")
             #expect(ground.superview === browser.panes.view && ground.frame == browser.panes.view.bounds && !ground.isUserInteractionEnabled)
-            // Turned back: the regular page is above the surface at once.
             browser.show(regular)
             #expect(ground.superview == nil && browser.modeFillUI.ink?.ground == nil)
             browser.endModeFill()
@@ -59,7 +59,7 @@ struct ModeFillTests {
         }
     }
 
-    /// From the regular start screen, which is still on its way out as the ink asks what it comes to.
+    /// The start screen is still on its way out as the ink asks what it comes to.
     @Test func aPageWaitsUnderInkFromTheStartScreenToo() async throws {
         try await Self.withHost { browser, _, hidden in
             browser.show(browser.session.tabs.newTab(isPrivate: false))
@@ -71,7 +71,7 @@ struct ModeFillTests {
         }
     }
 
-    /// Search opens with the change: of the start screen only the ground shows, until the ink is gone.
+    /// Search opens with the change: only the start screen's ground shows until the ink is gone.
     @Test(arguments: [true, false]) func noMarkGhostsThroughTheInk(toPrivate: Bool) async throws {
         try await Self.withHost { browser, regular, hidden in
             browser.show(toPrivate ? regular : hidden)
@@ -84,7 +84,6 @@ struct ModeFillTests {
         }
     }
 
-    /// The menu the change was chosen from closes over the ink by itself, and is in no picture.
     @Test func anOpenMenuStaysOverTheInk() async throws {
         final class ContextMenuStandIn: UIView {}
         try await Self.withHost { browser, regular, hidden in
@@ -102,8 +101,7 @@ struct ModeFillTests {
         }
     }
 
-    /// Under the ink the bars, the row and the address are the new mode's from the first frame, whole:
-    /// nothing fades and nothing changes in a step of its own.
+    /// Nothing fades and nothing changes in a step of its own.
     @Test(arguments: [true, false]) func theBarsAreTheNewModesAtOnce(toPrivate: Bool) async throws {
         try await Self.withHost { browser, regular, hidden in
             browser.show(toPrivate ? regular : hidden)
@@ -118,8 +116,7 @@ struct ModeFillTests {
         }
     }
 
-    /// With the lock on, the page left is gone with the tap, pouring or crossfading: bare ink or private
-    /// ground stands for it. With the lock off it is the page's own picture.
+    /// Bare ink or private ground stands for it. With the lock off it is the page's own picture.
     @Test(arguments: [true, false], [true, false])
     func leavingWithTheLockOnPicturesNoPage(locks: Bool, pours: Bool) async throws {
         try await Self.withHost(locks: locks) { browser, regular, hidden in
@@ -127,7 +124,7 @@ struct ModeFillTests {
             browser.show(hidden)
             await Self.rest(browser)
             browser.setClock(nil) // as private entered under the lock leaves it
-            // The test's page never loads: its address is put in the bar here.
+            // The test's page never loads.
             browser.pill.display(url: URL(string: "https://hidden-page.invalid/private")!)
             try #require(browser.pill.restingHostText?.string.contains("hidden") == true)
             browser.show(regular)
@@ -152,7 +149,7 @@ struct ModeFillTests {
         }
     }
 
-    /// A lock closing during the change ends it at once, pouring or crossfading.
+    /// Pouring or crossfading.
     @Test(arguments: [true, false]) func aLockClosingMidwayEndsTheChange(pours: Bool) async throws {
         try await Self.withHost { browser, regular, hidden in
             Motion.debugPlaysPaper = pours
@@ -174,8 +171,7 @@ struct ModeFillTests {
         }
     }
 
-    /// With no picture to fade, the lists still change by the lock's rule, and a lock closing later
-    /// ends what they still play.
+    /// A lock closing later ends what they still play.
     @Test(arguments: [true, false]) func theListsFollowTheLockWithNoPicture(locks: Bool) async throws {
         try await Self.withHost(locks: locks) { browser, regular, hidden in
             Motion.debugPlaysPaper = false
@@ -196,7 +192,6 @@ struct ModeFillTests {
         }
     }
 
-    /// Left alone, it goes by itself and nothing of it stays.
     @Test(arguments: [true, false]) func theInkEndsByItself(toPrivate: Bool) async throws {
         try await Self.withHost { browser, regular, hidden in
             browser.show(toPrivate ? regular : hidden)
@@ -206,7 +201,7 @@ struct ModeFillTests {
             try await Self.wait { browser.modeFillUI.ink == nil }
             #expect(!browser.isChangingMode && !browser.modeFillUI.picturesPrivate && Self.inks(in: browser) == 0)
             #expect(browser.pill.isPrivateTint == toPrivate)
-            // Light as long as the band is private, whichever way it ends.
+            // Whichever way it ends.
             #expect(browser.modeFillUI.clockStyle == (toPrivate ? .lightContent : nil))
             if toPrivate { #expect(browser.preferredStatusBarStyle == .lightContent) }
             await Self.settle(browser)
@@ -214,7 +209,7 @@ struct ModeFillTests {
         }
     }
 
-    /// The clock is said once to change, as the surface passes it, and not before.
+    /// As the surface passes it, and not before.
     @Test(arguments: [true, false]) func theClockTurnsOnceAtTheSurface(toPrivate: Bool) async throws {
         try await Self.withHost { browser, regular, hidden in
             browser.show(toPrivate ? regular : hidden)
@@ -222,7 +217,6 @@ struct ModeFillTests {
             browser.show(toPrivate ? hidden : regular)
             let ink = try #require(browser.modeFillUI.ink)
             browser.view.window?.layoutIfNeeded() // a drain's surface starts with the commit
-            // A drain's surface stands until its picture is ink.
             try await Self.wait { ink.time(passing: 20).map { $0 < CACurrentMediaTime() + 10 } ?? false }
             let passes = try #require(ink.time(passing: browser.clockMiddle(in: ink)))
             let left = browser.modeFillUI.clockStyle
@@ -241,8 +235,7 @@ struct ModeFillTests {
         }
     }
 
-    /// The field opening with the change rises from a pill already in the new mode, and what it
-    /// searches is never the other mode's.
+    /// What it searches is never the other mode's.
     @Test func aFieldNeverOpensInTheModeLeft() async throws {
         try await Self.withHost { browser, regular, hidden in
             browser.show(regular)
@@ -259,8 +252,7 @@ struct ModeFillTests {
         }
     }
 
-    /// The second tap takes over from where the surface is: the same ink, turned round, with the picture of
-    /// the screen left now. The first one's picture is gone.
+    /// The same ink, turned round, with the picture of the screen left now.
     @Test(arguments: [true, false]) func thereAndBackIsOneSurface(startsPrivate: Bool) async throws {
         try await Self.withHost { browser, regular, hidden in
             let (first, second) = startsPrivate ? (hidden, regular) : (regular, hidden)
@@ -283,7 +275,6 @@ struct ModeFillTests {
         }
     }
 
-    /// Turned back in the same turn: the ink that rose since the tap goes back, and nothing of either stays.
     @Test func backInTheSameTurnLeavesNothing() async throws {
         try await Self.withHost { browser, regular, hidden in
             browser.show(regular)
@@ -298,7 +289,6 @@ struct ModeFillTests {
         }
     }
 
-    /// Twenty changes as fast as they can be asked for: one surface, and nothing left of any.
     @Test func twentyQuickChangesLeaveNothing() async throws {
         try await Self.withHost { browser, regular, hidden in
             browser.show(regular)
@@ -313,7 +303,6 @@ struct ModeFillTests {
         }
     }
 
-    /// The switcher's Private | Tabs side: the ink over the window, the other list under it at once.
     @Test func theSwitchersSidesPour() async throws {
         try await Self.withHost { browser, regular, hidden in
             browser.show(regular)
@@ -331,7 +320,6 @@ struct ModeFillTests {
                 #expect(ink.toPrivate == toPrivate && tabs.isShowingPrivateTabs == toPrivate)
                 #expect(tabs.tabs.map(\.id) == [toPrivate ? hidden.id : regular.id])
                 #expect(Self.transitions(in: gallery.view.layer) == [])
-                // A drain is felt as its surface starts, over whole ink.
                 try await Self.wait { felt.figures.last?.name == (toPrivate ? "privateIn" : "privateOut") }
                 try await Self.wait { browser.modeFillUI.ink == nil }
                 #expect(Self.inks(in: browser) == 0)
@@ -342,10 +330,10 @@ struct ModeFillTests {
         }
     }
 
-    /// Where nothing pours and leaving locks private, the lists change at once: no card in a fade.
+    /// No card is in a fade.
     @Test func theSwitcherFadesNoLockedCards() async throws {
         try await Self.withHost(locks: true) { browser, regular, _ in
-            // Over a private page the switcher's regular list leaves nothing: private stays open under it.
+            // Private stays open under the switcher's regular list.
             browser.show(regular)
             await Self.rest(browser)
             browser.presentGallery(source: "test")
@@ -354,7 +342,7 @@ struct ModeFillTests {
             Motion.debugPlaysPaper = false
             gallery.showPrivate(true)
             try await Self.wait { tabs.isShowingPrivateTabs }
-            // The way in may fade; it is not this change's.
+            // The switcher's way in may fade; it is not this change's.
             await Self.rest(browser)
             gallery.view.layer.removeTransitions()
             gallery.showPrivate(false)
@@ -363,7 +351,6 @@ struct ModeFillTests {
         }
     }
 
-    /// The switcher left while its sides still change: the ink and its picture go with it.
     @Test func theSwitchersInkEndsWithIt() async throws {
         try await Self.withHost { browser, regular, _ in
             browser.show(regular)
@@ -377,9 +364,9 @@ struct ModeFillTests {
         }
     }
 
-    /// Every press or menu that leads into private makes the ink ready, so the first change of a cold app pours
-    /// too. A key and a shortcut have no press before them: they find it made at rest, or made again after a
-    /// memory warning (`InkFillReleaseTests`).
+    /// So the first change of a cold app pours too. A key and a shortcut have no press before them:
+    /// they find the ink made at rest, or made again after a memory warning
+    /// (`InkFillReleaseTests`).
     @Test func everyWayInPreparesTheInk() async throws {
         try await Self.withHost { browser, regular, _ in
             browser.show(regular)
@@ -400,7 +387,6 @@ struct ModeFillTests {
 
     enum Ending: CaseIterable { case leavesTheFront, switcher, resize, locked, sheet }
 
-    /// It goes at once with its picture, and the bars are the new mode's.
     @Test(arguments: [(Ending.leavesTheFront, true), (.leavesTheFront, false), (.switcher, true), (.switcher, false),
                       (.resize, true), (.resize, false), (.locked, true),
                       (.sheet, true), (.sheet, false)])
@@ -409,7 +395,8 @@ struct ModeFillTests {
             browser.show(toPrivate ? regular : hidden)
             await Self.rest(browser)
             let window = try #require(browser.view.window)
-            // The search sheet of the launch asks for 120 Hz too, while it closes: what is counted below is the ink's.
+            // The launch's search sheet asks for 120 Hz too while it closes, and would be counted
+            // below.
             try await Self.wait { Self.fastRequests(in: window.layer) == 0 }
             browser.show(toPrivate ? hidden : regular)
             let ink = try #require(browser.modeFillUI.ink)
@@ -422,7 +409,7 @@ struct ModeFillTests {
             case .resize: browser.viewWillTransition(to: CGSize(width: 800, height: 1100), with: StillCoordinator())
             case .sheet: browser.present(UIViewController(), animated: false)
             case .locked:
-                // Only over a private page; leaving pictures none (`leavingWithTheLockOnPicturesNoPage`).
+                // Leaving pictures no private page (`leavingWithTheLockOnPicturesNoPage`).
                 browser.privateLockUI.isInactive = true
                 browser.updatePrivateShield(animated: true)
                 #expect(browser.view.window?.alpha == 0)
@@ -437,8 +424,7 @@ struct ModeFillTests {
         }
     }
 
-    /// The browser's own window draws nothing while the shield is up: the ink is a view of that window, so
-    /// even one still there could not show.
+    /// The ink is a view of that window, so even one still there could not show.
     @Test func theInkGoesWithTheBrowsersWindow() async throws {
         try await Self.withHost { browser, regular, hidden in
             browser.show(regular)
@@ -458,7 +444,6 @@ struct ModeFillTests {
         }
     }
 
-    /// Under the shield, and on every way out of it, nothing pours and nothing crossfades.
     @Test func nothingPoursUnderTheShieldOrAsItLeaves() async throws {
         try await Self.withHost { browser, regular, hidden in
             browser.show(hidden)
@@ -467,7 +452,7 @@ struct ModeFillTests {
             browser.show(regular)
             #expect(browser.isUnderPrivateShield && browser.privateLockUI.shield == nil)
             #expect(browser.modeFillUI.ink == nil && Self.covers(in: browser) == 0 && !browser.pill.isPrivateTint)
-            // The shield still counts as leaving: back into private and out again.
+            // The shield still counts as leaving.
             browser.show(hidden)
             #expect(browser.modeFillUI.ink == nil && Self.covers(in: browser) == 0 && browser.pill.isPrivateTint)
             browser.show(regular)
@@ -475,7 +460,6 @@ struct ModeFillTests {
         }
     }
 
-    /// Reduce Motion, Low Power Mode and heat keep the crossfade.
     @Test func withoutPaperTheModeCrossfades() async throws {
         try await Self.withHost { browser, regular, hidden in
             Motion.debugPlaysPaper = false
@@ -492,7 +476,7 @@ struct ModeFillTests {
 
     // MARK: Felt
 
-    /// One figure per change, on the ink's own moments, inside the limits every figure keeps.
+    /// On the ink's own moments.
     @Test(arguments: [true, false]) func theInkIsFeltOnceOnItsOwnMoments(toPrivate: Bool) async throws {
         try await Self.withHost { browser, regular, hidden in
             browser.show(toPrivate ? regular : hidden)
@@ -510,12 +494,13 @@ struct ModeFillTests {
             #expect(cue.taps.count == 2 && zip(cue.taps, [min(foot, top), max(foot, top)]).allSatisfy { abs($0.time - $1) < 0.001 })
             // Soft at the foot, lighter at the top.
             #expect(cue.taps.map(\.style) == (toPrivate ? [.soft, .light] : [.light, .soft]))
-            // A tap too late for its frame is dropped, so a busy Mac may play fewer: never another kind.
+            // A tap too late for its frame is dropped, so a busy Mac may play fewer, never another
+            // kind.
             #expect(felt.ticks.count <= 2 && felt.ticks.allSatisfy { $0 == .figure }, "no second haptic beside the figure")
         }
     }
 
-    /// Turned back midway: what was still ahead is not felt, and the way back has only its end.
+    /// What was still ahead is not felt.
     @Test func inkTurnedBackCancelsItsTaps() async throws {
         try await Self.withHost { browser, regular, hidden in
             browser.show(regular)
@@ -550,14 +535,13 @@ struct ModeFillTests {
                 Motion.debugPlaysPaper = false
                 browser.show(hidden)
             }
-            // Past the first frame, where a figure is sent.
+            // A figure is sent on the first frame.
             await Self.settle(browser)
             try await Self.wait { browser.modeFillUI.ink == nil && Self.covers(in: browser) == 0 }
             #expect(felt.figures.isEmpty && felt.ticks.isEmpty)
         }
     }
 
-    /// The lock closing midway takes the taps still ahead with the picture.
     @Test func droppedInkIsFeltNoFurther() async throws {
         try await Self.withHost { browser, regular, hidden in
             browser.show(hidden)
@@ -574,7 +558,6 @@ struct ModeFillTests {
         }
     }
 
-    /// Reduce Motion: no figure, one tick with the crossfade.
     @Test func reduceMotionKeepsTheOneTick() async throws {
         try await Self.withHost { browser, regular, hidden in
             browser.show(regular)
@@ -591,7 +574,7 @@ struct ModeFillTests {
 
     // MARK: Another profile's cards
 
-    /// One tick, as the turn passes its middle; none on the tap.
+    /// As the turn passes its middle; none on the tap.
     @Test func aProfilesTurnTicksOnceAtItsMiddle() async throws {
         try await Self.withHost { browser, regular, _ in
             browser.show(regular)
@@ -621,7 +604,7 @@ struct ModeFillTests {
         }
     }
 
-    /// The press on the menu takes the cards' picture, the turn uses it, and it never stays.
+    /// The turn uses the picture, and it never stays.
     @Test func theCardsPictureComesFromThePressAndGoes() async throws {
         try await Self.withHost { browser, regular, _ in
             browser.show(regular)
@@ -638,7 +621,7 @@ struct ModeFillTests {
             gallery.pictureCards()
             gallery.reloadTabs(animated: false)
             #expect(gallery.cardsPicture == nil, "other cards than the ones pictured")
-            // A press that opens no menu (a scroll, a cancel, a finger dragged off) leaves nothing.
+            // A scroll, a cancel, or a finger dragged off.
             let button = gallery.profileButton.button
             for end in [UIControl.Event.touchCancel, .touchUpOutside] {
                 button.sendActions(for: .touchDown)
@@ -647,7 +630,6 @@ struct ModeFillTests {
                 try await Self.wait { gallery.cardsPicture == nil }
                 #expect(gallery.cardsPicture == nil)
             }
-            // Pressed again within that moment: the new press keeps its own picture.
             button.sendActions(for: .touchDown)
             button.sendActions(for: .touchCancel)
             button.sendActions(for: .touchDown)
@@ -676,7 +658,6 @@ struct ModeFillTests {
             browser.showProfile(work, tick: false)
             let there = try #require(gallery.cardsTurn)
             #expect(!there.isUserInteractionEnabled && tabs.tabs.map(\.id) == [other.id])
-            // The bar has its new row at once: no control comes or goes after the others.
             let done = gallery.bottomBar.doneButton
             #expect(done.isHidden)
             try await Self.wait { there.superview == nil || there.shareOnScreen > 0.1 }
@@ -686,7 +667,6 @@ struct ModeFillTests {
             #expect(back !== there && there.superview == nil && tabs.tabs.contains { $0.id == regular.id })
             #expect(back.duration < Motion.paperDuration, "it turns back from where it is")
             #expect(!done.isHidden && done.alpha == 1)
-            // A third profile is a turn of its own, not the way back of the one it ends.
             let third = try #require(browser.session.tabs.addProfile(named: "Third"))
             browser.showProfile(third, tick: false)
             let away = try #require(gallery.cardsTurn)
@@ -696,10 +676,9 @@ struct ModeFillTests {
             browser.privateSceneWillResignActive()
             #expect(gallery.cardsTurn == nil && own.superview == nil)
             #expect(gallery.view.subviews.allSatisfy { $0.layer.zPosition == 0 }, "what is under the cards is back in place")
-            // No direction (the private list, a profile deleted): the crossfade.
+            // The private list, or a profile deleted.
             gallery.showList(tick: false)
             #expect(gallery.cardsTurn == nil)
-            // Without paper the cards fade in place, and the bar still takes its row whole.
             Motion.debugPlaysPaper = false
             await Self.rest(browser)
             browser.showProfile(home, tick: false)
@@ -711,7 +690,6 @@ struct ModeFillTests {
 
     // MARK: Host
 
-    /// What a browser's changes play, from here on.
     @MainActor final class Felt {
         private(set) var figures: [HapticFigure] = []
         private(set) var cancelled = 0
@@ -733,20 +711,18 @@ struct ModeFillTests {
         browser.view.window?.subviews.count { $0 is InkFillView } ?? 0
     }
 
-    /// Animations that hold the display at 120 Hz.
     private static func fastRequests(in layer: CALayer) -> Int {
         (layer.animationKeys() ?? []).count { (layer.animation(forKey: $0)?.preferredFrameRateRange.minimum ?? 0) >= 120 }
             + (layer.sublayers ?? []).reduce(0) { $0 + fastRequests(in: $1) }
     }
 
-    /// The pictures of a screen the ink holds.
     private static func pictures(in ink: InkFillView) -> Int { ink.subviews.reduce(0) { $0 + $1.subviews.count } }
 
     private static func covers(in browser: BrowserViewController) -> Int {
         browser.view.subviews.count { $0.tag == BrowserViewController.modeCoverTag }
     }
 
-    /// What the shell knows of the page on screen, for a failure's message.
+    /// For a failure's message.
     private static func page(_ browser: BrowserViewController) -> String {
         guard let tab = browser.currentTab else { return "no tab" }
         return "empty \(browser.session.tabs.isEmpty(tab.id)), url \(tab.url?.absoluteString ?? "nil"), asked \(tab.askedURL?.absoluteString ?? "nil"), "
@@ -755,7 +731,7 @@ struct ModeFillTests {
 
     private static func hasTransition(_ layer: CALayer) -> Bool { !transitions(in: layer).isEmpty }
 
-    /// The views that fade in place, by class, name and the animation's key.
+    /// By class, name and the animation's key.
     private static func transitions(in layer: CALayer) -> [String] {
         let view = layer.delegate as? UIView
         let name = "\(view.map { String(describing: type(of: $0)) } ?? "layer") \(view?.accessibilityIdentifier ?? "")"
@@ -772,14 +748,14 @@ struct ModeFillTests {
 
     static func wait(until condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async throws {
         for _ in 0..<500 where !condition() {
-            // The interval of a bounded poll: the render server reports neither where it is nor
-            // the end of a motion taken off.
+            // The interval of a bounded poll: the render server reports neither where it is nor the
+            // end of a motion taken off.
             try await Task.sleep(for: .milliseconds(10))
         }
         #expect(condition(), "the wait ran out", sourceLocation: sourceLocation)
     }
 
-    /// Lets the tabs-changed pass (the next main-actor turn) and the layout after it run.
+    /// The tabs-changed pass comes on the next main-actor turn.
     static func settle(_ browser: BrowserViewController) async {
         for _ in 0..<3 {
             await Task.yield()
@@ -790,15 +766,13 @@ struct ModeFillTests {
         browser.view.layoutIfNeeded()
     }
 
-    /// Settled, with nothing left of the change before.
     static func rest(_ browser: BrowserViewController) async {
         await settle(browser)
         browser.dropModeCrossfades()
         browser.view.layer.removeTransitions()
     }
 
-    /// Frameless's way back holds a picture of the page over it for a moment: a private page's is gone
-    /// before another tab shows, whatever that way is up to, and the shell lets go of it.
+    /// Frameless's way back holds a picture of the page over it for a moment.
     @Test(arguments: [true, false])
     func aPictureOfAPageGoesBeforeAnotherTabShows(toPrivate: Bool) async throws {
         try await Self.withHost { browser, regular, _ in
@@ -822,7 +796,6 @@ struct ModeFillTests {
         }
     }
 
-    /// The motion's own end lets go of the pictures too.
     @Test func thePicturesAreReleasedWhenTheyHaveFaded() async throws {
         try await Self.withHost { browser, _, _ in
             browser.framelessUI.hold(FramelessCovers(
@@ -842,12 +815,12 @@ struct ModeFillTests {
         }
     }
 
-    /// A window of the Duo's inner size past its launch, with one page of each mode.
+    /// Past its launch, with one page of each mode.
     static func withHost(
         layout: TabLayout = .above, locks: Bool = false, _ body: (BrowserViewController, _ regular: Tab, _ hidden: Tab) async throws -> Void
     ) async throws {
         Motion.debugPlaysPaper = true
-        // The GPU's part, as the quiet moment after a launch makes it.
+        // As the quiet moment after a launch makes it.
         InkFillView.warm(now: true)
         try await wait { InkFillView.isReady }
         defer {
@@ -886,7 +859,7 @@ struct ModeFillTests {
         browser.duo.tabLayout = layout
         browser.updateDuoLayout()
         browser.view.layoutIfNeeded()
-        // The launch leaves the field open, and a change with the field open is another one.
+        // A change with the field open is another one.
         browser.endAddressEditing()
         let regular = session.tabs.newTab(url: URL(string: "https://example.invalid/regular")!)
         browser.show(regular)
@@ -897,7 +870,6 @@ struct ModeFillTests {
     }
 }
 
-/// A resize that moves nothing: the test calls only what comes before it.
 private final class StillCoordinator: NSObject, UIViewControllerTransitionCoordinator {
     var isAnimated: Bool { false }
     var presentationStyle: UIModalPresentationStyle { .none }

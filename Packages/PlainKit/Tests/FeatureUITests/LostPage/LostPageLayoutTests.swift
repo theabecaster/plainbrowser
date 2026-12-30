@@ -2,7 +2,6 @@ import CoreGraphics
 @testable import FeatureUI
 import Testing
 
-/// The lost page's world on every screen Plain runs on: as high for the plane, and never over the sentence.
 @Suite struct LostPageLayoutTests {
     /// The sentence with Reload and Play Instead, where the error page puts them.
     private func words(in size: CGSize, top: CGFloat, bottom: CGFloat, width: CGFloat = 240, height: CGFloat = 132) -> CGRect {
@@ -31,8 +30,8 @@ import Testing
         #expect(place.height >= LostPageFlight.Rule.leastHeight - 0.001)
     }
 
-    /// At take-off no strip stands under the words, wherever they end, and there is time to find the
-    /// tap before the first gap. The phone's own start stays as it was.
+    /// There is time to find the tap before the first gap, and the phone's own start stays as it
+    /// is.
     @Test(arguments: [320.0, 375, 402, 440, 466, 744, 820, 874, 951, 1032, 1210, 1376], [114.0, 240, 330, 600])
     func theFirstStripIsClearOfTheWords(width: Double, words: Double) throws {
         guard words < width else { return }
@@ -66,8 +65,7 @@ import Testing
         #expect(layout(874, 300, top: 60, bottom: 84) == nil, "too low to fly in")
     }
 
-    /// The hills cover the page wherever they have drifted, and only just go on from one frame to
-    /// the next: no seam, no jump.
+    /// Wherever they have drifted, with no seam and no jump from one frame to the next.
     @Test(arguments: [402.0, 951, 1366]) func hillsNeverEnd(width: Double) {
         let hills = LostPageArt.Hills(size: CGSize(width: width, height: 874), floor: 750)
         var last = hills.first(moved: 0)
@@ -80,8 +78,8 @@ import Testing
         }
     }
 
-    /// A turn or a fold at any moment of a run: the plane is at the new page's own place, touches
-    /// nothing, and the tap that goes on is never the one that loses.
+    /// The plane is at the new page's own place, touches nothing, and the tap that goes on is never
+    /// the one that loses.
     @Test func aTurnKeepsTheRound() {
         let fields = [(350.0, 598.0, 110.0), (1090, 375, 262), (582, 595, 158), (1160, 598, 256)]
         var turns = 0, inGaps = 0
@@ -108,8 +106,8 @@ import Testing
         #expect(turns > 1000 && inGaps > 100)
     }
 
-    /// The plane is touched where its paper is, at every tilt (picture and outline turn together): a
-    /// little inside it, in the player's favour, and never far from its nose.
+    /// At every tilt (picture and outline turn together): a little inside it, in the player's
+    /// favour, and never far from its nose.
     @Test(arguments: [LostPageArt.Pose.climb, .level, .glide]) func theTouchIsThePaper(pose: LostPageArt.Pose) {
         let half = Double(LostPageLayout.planeHalf)
         let plane = LostPageArt.PlanePainter(pose: pose, tones: .of(.day), half: half, scale: 1, grain: 1, tiles: .init())
@@ -122,7 +120,6 @@ import Testing
         #expect((xs.min() ?? 0) - Double(drawn.minX) * half < 13)
     }
 
-    /// The pictures come out for every paper, and stay within their memory.
     @Test(arguments: LostPageArt.Look.allCases) func picturesOfAPhone(look: LostPageArt.Look) throws {
         let place = try #require(layout(402, 874, top: 62, bottom: 84))
         let key = LostPagePictures.Key(layout: place, look: look, scale: 3)

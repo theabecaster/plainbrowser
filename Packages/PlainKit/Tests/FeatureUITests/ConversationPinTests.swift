@@ -6,16 +6,11 @@ import Testing
 import UIKit
 @testable import FeatureUI
 
-/// A message just sent shows above the composer, however the conversation's rows change and
-/// whatever the keyboard or the composer does meanwhile (owner, 2026-12-10, a group chat on the
-/// TestFlight build: "the message I just sent would go under the text field", several sends in a
-/// row, until a scroll down to the newest message). The rule: the view follows the newest message
-/// while it is at the end, or after a send; it keeps the rows under the eye while the person reads
-/// further up. These tests host the real screen in a window and change its rows the ways the
-/// service does: one message at a time, or the store's answer in one change (the 60-message window
-/// slides as a message comes in, a send and an arrival land together). The keyboard is played by
-/// the window's height: the composer rides the keyboard's guide, so the history's room changes the
-/// same way.
+/// The view follows the newest message while it is at the end, or after a send; it keeps the rows
+/// under the eye while the person reads further up. The real screen is in a window, and its rows
+/// change the ways the service does: one message at a time, or the store's answer in one change
+/// (the 60-message window slides as a message comes in). The keyboard is played by the window's
+/// height: the composer rides the keyboard's guide, so the history's room changes the same way.
 @MainActor
 @Suite(.serialized) struct ConversationPinTests {
     private let conversation = MessagesFixtureModel.Conversation.runClub
@@ -23,7 +18,7 @@ import UIKit
     private let ivy = ChatPerson(id: MessagesFixtureModel.id(6), name: "Ivy Tran", handle: "ivy")
     private let me = ChatPerson(id: MessagesFixtureModel.id(0), name: "Abe", handle: "abe")
     private static let phoneHeight: CGFloat = 844
-    /// The room a phone's keyboard takes, with its suggestions bar.
+    /// With its suggestions bar.
     private static let keyboard: CGFloat = 336
 
     private struct Screen {
@@ -34,7 +29,7 @@ import UIKit
         var distanceFromEnd: CGFloat { controller.layout.contentHeight - list.contentOffset.y - list.bounds.height }
     }
 
-    /// A group's history: three voices, short lines and long ones, a minute and a half apart.
+    /// Three voices, short lines and long ones, a minute and a half apart.
     private func history(_ count: Int, startingAt first: Int = 0) -> [ChatMessage] {
         let lines = [
             "On my way", "Did you see the route?", "Yes", "Not yet, tonight",
@@ -58,8 +53,8 @@ import UIKit
         )
     }
 
-    /// A tap on a video that loads by itself asks for it: it is the person's own from then on, and
-    /// goes on when they leave the chat (`MessagesEngine.loadAttachment`).
+    /// It is the person's own from then on, and goes on when they leave the chat
+    /// (`MessagesEngine.loadAttachment`).
     @Test func aTapOnALoadingVideoAsksForIt() async throws {
         var video = incoming(1, text: "")
         video.media = [ChatMedia(id: "v/0", index: 0, kind: .video, aspect: 0.5625, durationSeconds: 60, state: .loading)]
@@ -68,8 +63,8 @@ import UIKit
         #expect(screen.model.loadsForTests == [video.id])
     }
 
-    /// The group open on a phone, its newest message at the bottom, the keyboard up.
-    /// `chat`: another conversation of the fixture's `scenario` (the group by default).
+    /// Its newest message at the bottom, the keyboard up. `chat`: another conversation of the
+    /// fixture's `scenario` (the group by default).
     private func open(
         _ messages: [ChatMessage], keyboardUp: Bool = true, in chat: UUID? = nil, scenario: MessagesFixtureModel.Scenario = .standard
     ) async throws -> Screen {
@@ -89,11 +84,9 @@ import UIKit
         return screen
     }
 
-    /// Waits for the model's change to reach the rows (the next turn; a long history is measured
-    /// off the main thread), then for the layout that follows.
+    /// The next turn; a long history is measured off the main thread. Then the layout that follows.
     private func settle(_ screen: Screen, until done: (Screen) -> Bool) async throws {
-        // A poll inside a bounded wait: it returns as soon as the rows are there; the deadline
-        // only guards against a hang (docs/testing.md, 30 s for Plain's own pipelines).
+        // The deadline only guards against a hang (docs/testing.md).
         let deadline = ContinuousClock.now + .seconds(30)
         while !done(screen), ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(10))
@@ -113,7 +106,6 @@ import UIKit
         { $0.controller.rows.last?.id.message == id }
     }
 
-    /// The finger moves the history so the newest message is `distance` below the view's bottom.
     private func scroll(_ screen: Screen, toDistanceFromEnd distance: CGFloat) {
         let list = screen.list
         screen.controller.scrollViewWillBeginDragging(list)
@@ -122,34 +114,32 @@ import UIKit
         screen.controller.scrollViewDidEndDragging(list, willDecelerate: false)
     }
 
-    /// The keyboard goes up or down: the history's room changes with it.
+    /// The history's room changes with it.
     private func setKeyboard(_ screen: Screen, up: Bool) {
         screen.window.frame.size.height = Self.phoneHeight - (up ? Self.keyboard : 0)
         screen.controller.view.frame = screen.window.bounds
         screen.controller.view.layoutIfNeeded()
     }
 
-    /// Whether the row of `message` is whole between the header and the composer.
     private func shows(_ screen: Screen, _ message: UUID) -> Bool {
         guard let index = screen.controller.indexByMessage[message], let frame = screen.controller.layout.frame(at: index) else { return false }
         let top = screen.list.contentOffset.y, bottom = top + screen.list.bounds.height
         return frame.maxY <= bottom + 0.5 && frame.minY >= top - 0.5
     }
 
-    /// Lands this screen's own animated move where it was sent: a package test has no display, so
-    /// UIKit's animation never ends by itself.
+    /// A package test has no display, so UIKit's animation never ends by itself.
     private func landGlide(_ screen: Screen) {
         screen.controller.landGlideForTests()
     }
 
-    /// The first row on screen, and how far its top is under the view's top.
+    /// And how far its top is under the view's top.
     private func rowUnderTheEye(_ screen: Screen) throws -> (id: ChatTimeline.RowID, onScreen: CGFloat) {
         let top = screen.list.contentOffset.y
         let index = try #require(screen.controller.rows.indices.first { (screen.controller.layout.frame(at: $0)?.maxY ?? 0) > top })
         return (screen.controller.rows[index].id, try #require(screen.controller.layout.frame(at: index)).minY - top)
     }
 
-    /// How far `row` moved on screen since `before`.
+    /// Since `before`.
     private func moved(_ screen: Screen, _ before: (id: ChatTimeline.RowID, onScreen: CGFloat)) throws -> CGFloat {
         let index = try #require(screen.controller.rows.firstIndex { $0.id == before.id })
         return try #require(screen.controller.layout.frame(at: index)).minY - screen.list.contentOffset.y - before.onScreen
@@ -159,7 +149,6 @@ import UIKit
         "\(screen.distanceFromEnd) pt of history under the composer, offset \(screen.list.contentOffset.y), view \(screen.list.bounds.height), content \(screen.controller.layout.contentHeight)"
     }
 
-    /// Types and taps Send, as a person does.
     private func send(_ screen: Screen, _ text: String) -> UUID? {
         screen.controller.composer.text = text
         screen.controller.composer.send()
@@ -168,9 +157,8 @@ import UIKit
 
     // MARK: Sends
 
-    /// A send while an earlier one still waits to be stored: the store's answer puts the new
-    /// message before the waiting one (stored first, then the unstored, as the service merges
-    /// them), not at the end. The view still goes to it (Codex review, round 1).
+    /// The store's answer puts the new message before the waiting one (stored first, then the
+    /// unstored), not at the end.
     @Test func aSendBeforeAMessageStillWaitingShowsTheMessage() async throws {
         var messages = history(60)
         let waiting = ChatMessage(id: MessagesFixtureModel.id(71_000), sender: me, isOwn: true, text: "Earlier, not stored yet", date: Date(), delivery: .failed)
@@ -178,17 +166,15 @@ import UIKit
         let screen = try await open(messages)
         scroll(screen, toDistanceFromEnd: 200)
         let id = try #require(send(screen, "And this one"))
-        // In the same turn, the store's answer: the window slid, the new message stored before the
-        // one still waiting.
+        // In the same turn: the window slid, the new message stored before the one still waiting.
         let sent = try #require(screen.model.messages(in: conversation).first { $0.id == id })
         screen.model.replaceHistory(messages.dropFirst(2).filter { $0.id != waiting.id } + [sent, waiting], in: conversation)
         try await settle(screen) { $0.controller.indexByMessage[id] != nil }
         #expect(shows(screen, id), "\(describe(screen))")
     }
 
-    /// The owner's report: reading a little above the newest message with the keyboard up, Send.
-    /// The store's answer comes as one change: the window of 60 slid (its oldest message left as the
-    /// sent one came in). The sent message stays under the composer unless the view follows it.
+    /// The store's answer comes as one change: the window of 60 slid, its oldest message left as
+    /// the sent one came in.
     @Test func aSendWhileReadingAboveShowsTheMessageWhenTheStoreAnswersInOneChange() async throws {
         let screen = try await open(history(60))
         scroll(screen, toDistanceFromEnd: 200)
@@ -196,7 +182,6 @@ import UIKit
             let window = screen.model.messages(in: conversation)
             screen.controller.composer.text = text
             screen.controller.composer.send()
-            // The send and the store's window, in the same moment: the oldest leaves.
             let sent = try #require(screen.model.messages(in: conversation).last)
             screen.model.replaceHistory(Array(window.dropFirst()) + [sent], in: conversation)
             try await settle(screen, until: lastRowIs(sent.id))
@@ -205,27 +190,25 @@ import UIKit
         }
     }
 
-    /// Earlier pages loaded (more than one measuring window): the rows are measured off the main
-    /// thread, and the store's answer can come before the send's own rows are ready. Only the
-    /// answer's rows then show: a window that slid, never a plain append.
+    /// Earlier pages are loaded, so the rows are measured off the main thread and the store's
+    /// answer can come before the send's own rows are ready. Only the answer's rows then show: a
+    /// window that slid, never a plain append.
     @Test func aSendInALongLoadedHistoryShowsTheMessageWhenTheStoreAnswersFirst() async throws {
         let screen = try await open(history(260))
         scroll(screen, toDistanceFromEnd: 160)
         let window = screen.model.messages(in: conversation)
         let id = try #require(send(screen, "Running late"))
-        // The store's answer in the same turn: the screen only ever sees the slid window.
+        // In the same turn: the screen only ever sees the slid window.
         let sent = try #require(screen.model.messages(in: conversation).last)
         let gone = try #require(window.first?.id)
         screen.model.replaceHistory(Array(window.dropFirst()) + [sent], in: conversation)
         try await settle(screen) { $0.controller.indexByMessage[gone] == nil && $0.controller.rows.last?.id.message == id }
         #expect(shows(screen, id), "the sent message is under the composer: \(describe(screen))")
-        // `messages.send` ends when the row shows, though it came as a window that slid (Codex
-        // review, round 7: it ended only for a plain append).
+        // It ends when the row shows, though it came as a window that slid.
         #expect(!screen.controller.sendSignpostOpen, "messages.send is still open")
     }
 
-    /// The other order in a long history: the send's own rows show first (the view goes to them),
-    /// then the store's answer slides the window. The view stays on the newest message.
+    /// The send's own rows show first, then the store's answer slides the window.
     @Test func aSendInALongLoadedHistoryStaysInViewWhenTheStoreAnswersAfter() async throws {
         let screen = try await open(history(260))
         scroll(screen, toDistanceFromEnd: 160)
@@ -240,7 +223,7 @@ import UIKit
         #expect(shows(screen, id), "the store's answer: \(describe(screen))")
     }
 
-    /// A send and someone's message land together (a busy group): the view follows to the newest.
+    /// As in a busy group.
     @Test func aSendAndAnArrivalTogetherShowTheNewest() async throws {
         let screen = try await open(history(60))
         scroll(screen, toDistanceFromEnd: 120)
@@ -254,8 +237,7 @@ import UIKit
         #expect(shows(screen, theirs.id), "the newest message is under the composer: \(describe(screen))")
     }
 
-    /// The usual order at the end: the bubble at once, then the store's window. Both steps keep the
-    /// newest message over the composer.
+    /// The bubble at once, then the store's window.
     @Test func aSendAtTheEndStaysInViewThroughBothSteps() async throws {
         let screen = try await open(history(60))
         let window = screen.model.messages(in: conversation)
@@ -269,8 +251,7 @@ import UIKit
         #expect(abs(screen.distanceFromEnd) < 0.5, "\(describe(screen))")
     }
 
-    /// A video just sent is taller than what is left on screen: the rows it pushes away leave with
-    /// the move, never in one frame with the chat blank until the video arrives (owner, 2026-12-22).
+    /// They leave with the move, never in one frame with the chat blank until the video arrives.
     @Test func whatATallSendPushesAwayLeavesWithTheMove() async throws {
         let screen = try await open(history(60))
         let controller = screen.controller
@@ -278,13 +259,13 @@ import UIKit
         let last = try #require(controller.rows.last?.id)
         var video = ChatMessage(id: MessagesFixtureModel.id(71_120), sender: me, isOwn: true, text: "", date: Date(), delivery: .sending)
         video.media = [ChatMedia(id: "\(video.id.uuidString)/0", index: 0, kind: .video, aspect: 0.5625, durationSeconds: 22)]
-        // Read as the rows show: the move lasts a moment only.
+        // The move lasts a moment only.
         var leaving: [ChatTimeline.RowID: CGFloat] = [:]
         var attached = true
         controller.onRowsShownForTests = { shown in
             guard leaving.isEmpty else { return }
             leaving = shown.leavingRowsForTests.mapValues(\.center.y)
-            // In the history, and on their way: they start where the eye saw them.
+            // They start where the eye saw them.
             attached = shown.leavingRowsForTests.values.allSatisfy { $0.superview === screen.list && ConversationViewController.transformMoves($0) }
         }
         defer { controller.onRowsShownForTests = nil }
@@ -292,7 +273,6 @@ import UIKit
         try await settle(screen, until: lastRowIs(video.id))
         let shift = screen.list.contentOffset.y - before
         let top = screen.list.contentOffset.y
-        // Each row seen before and out of sight now has its picture, in its own place.
         let gone = controller.rows.indices.filter {
             guard controller.rows[$0].id.message != video.id, let frame = controller.layout.frame(at: $0) else { return false }
             return frame.maxY > before && frame.maxY <= top && frame.minY < before + screen.list.bounds.height
@@ -304,12 +284,10 @@ import UIKit
             #expect(place == controller.rows.firstIndex { $0.id == id }.flatMap { controller.layout.frame(at: $0)?.midY })
         }
         #expect(attached)
-        // They go by themselves once the move is over.
         try await settle(screen) { $0.controller.leavingRowsForTests.isEmpty }
     }
 
-    /// A row unsent or edited while its picture slides away under a finger: the picture goes with
-    /// the old words, at once (review of the leaving rows, 4).
+    /// Its picture is sliding away under a finger.
     @Test func aChangedMessagesPictureNeverStays() async throws {
         let screen = try await open(history(60))
         let controller = screen.controller
@@ -318,7 +296,7 @@ import UIKit
         var held: Set<ChatTimeline.RowID> = []
         controller.onRowsShownForTests = { shown in
             guard held.isEmpty, !shown.leavingRowsForTests.isEmpty else { return }
-            // The finger comes down in the same frame: nothing moves on, nothing goes by itself.
+            // The finger comes down in the same frame: nothing goes by itself.
             shown.fingerDown()
             held = Set(shown.leavingRowsForTests.keys)
         }
@@ -334,9 +312,7 @@ import UIKit
         try await settle(screen) { $0.controller.leavingRowsForTests.isEmpty }
     }
 
-    /// A second Send while the first one's pictures still slide, the keyboard down in between: rows
-    /// that came back leave a second time, and no picture stays once the motion ends. A new width
-    /// takes them away at once (review of the leaving rows, 2 and 3).
+    /// The keyboard goes down in between. A new width takes the pictures away at once.
     @Test func aSecondSendLeavesNoPictureBehind() async throws {
         guard !Motion.prefersCrossfade else { return }
         let screen = try await open(history(60))
@@ -348,7 +324,7 @@ import UIKit
             screen.model.replaceHistory(screen.model.messages(in: conversation) + [video], in: conversation)
             try await settle(screen, until: lastRowIs(video.id))
         }
-        // Every picture there ever was. The slide is slowed a hundredfold, so it still runs at the next step.
+        // The slide is slowed a hundredfold, so it still runs at the next step.
         var pictures: [UIView] = []
         controller.onRowsShownForTests = { pictures += $0.leavingRowsForTests.values }
         defer { controller.onRowsShownForTests = nil }
@@ -378,8 +354,7 @@ import UIKit
     }
 
     /// Send empties the composer a frame or two before the message's row is measured: what is on
-    /// screen stays where it is for them and rises once, with the message (the films of 2026-12-23:
-    /// it dropped by the tray's height, then came back up).
+    /// screen stays and rises once, with the message.
     @Test(arguments: ["video", "long text"]) func theHistoryNeverDropsAsSendEmptiesTheComposer(_ what: String) async throws {
         guard !Motion.prefersCrossfade else { return }
         let screen = try await open(history(60))
@@ -392,7 +367,7 @@ import UIKit
             controller.composer.text = Array(repeating: "line", count: 5).joined(separator: "\n")
         }
         controller.view.layoutIfNeeded()
-        /// Where the eye sees the foot of the row that was the newest: its cell, or its picture once it left.
+        /// Its cell, or its picture once it left.
         func foot() throws -> CGFloat {
             let index = try #require(controller.rows.firstIndex { $0.id == newest })
             let view = try #require(controller.leavingRowsForTests[newest] ?? list.cellForItem(at: IndexPath(item: index, section: 0)))
@@ -419,9 +394,8 @@ import UIKit
         #expect(abs(screen.distanceFromEnd) < 0.5, "\(describe(screen))")
     }
 
-    /// The closed Duo with its keyboard up: a sent video is taller than what is left of the chat, and
-    /// its × stays in sight and one tap away, never on the play sign. Whole on screen it is in the
-    /// picture's corner, and it goes with the upload (owner's lead, 2026-12-23).
+    /// The closed Duo with its keyboard up: a sent video is taller than what is left of the chat.
+    /// The × is one tap away, never on the play sign.
     @Test(arguments: [UIContentSizeCategory.large, .accessibilityExtraExtraExtraLarge], [0.5625, 0.3])
     func theCancelOfASendStaysInSight(size: UIContentSizeCategory, aspect: Double) async throws {
         var video = ChatMessage(
@@ -438,7 +412,7 @@ import UIKit
             let cell = list.cellForItem(at: IndexPath(item: controller.rows.count - 1, section: 0)) as? ChatMessageCell
             return try #require(cell?.mediaViewIfLoaded)
         }
-        /// The ×, from the top of what shows of the chat.
+        /// From the top of what shows of the chat.
         func fromTop() throws -> CGFloat {
             let view = try media()
             return view.convert(view.cancelForTest, to: list).minY - list.bounds.minY
@@ -447,7 +421,6 @@ import UIKit
         try #require(picture.convert(picture.bounds, to: list).minY < list.bounds.minY - 8, "its top is out of sight: \(describe(screen))")
         #expect(abs(try fromTop() - 8) < 0.5)
         #expect(picture.part(at: CGPoint(x: picture.cancelForTest.midX, y: picture.cancelForTest.midY)) == .cancel)
-        // Every place on the way down to the picture's top.
         let end = list.contentOffset.y
         let top = picture.convert(picture.bounds, to: list).minY
         for offset in stride(from: end, through: top - 40, by: -7) {
@@ -463,8 +436,7 @@ import UIKit
         try await settle(screen) { _ in (try? media().cancelForTest.isNull) == true }
     }
 
-    /// Send tapped while a video is still read, then the chat is left: nothing goes later by itself,
-    /// and the video and the words are there on the way back (owner's lead, 2026-12-23).
+    /// Nothing goes later by itself, and the video and the words are there on the way back.
     @Test(arguments: ["another surface", "back"]) func leavingTheChatEndsASendThatWaits(_ way: String) async throws {
         let screen = try await open(history(10))
         let composer = screen.controller.composer
@@ -474,7 +446,7 @@ import UIKit
         composer.addAttachments([place])
         composer.send()
         #expect(composer.sendsWhenRead)
-        // Back: as it begins to slide away, not once it is gone.
+        // As it begins to slide away, not once it is gone.
         if way == "back" { screen.controller.viewWillDisappear(false) } else { screen.controller.isSurfaceShown = false }
         #expect(!composer.sendsWhenRead)
         composer.fillAttachment(
@@ -487,7 +459,7 @@ import UIKit
 
     // MARK: The composer and the keyboard
 
-    /// The field grows line by line, then empties on Send: the newest message stays over it.
+    /// Line by line, then empty on Send.
     @Test func theComposerGrowingAndEmptyingKeepsTheNewestInView() async throws {
         let screen = try await open(history(60))
         let newest = try #require(screen.model.messages(in: conversation).last?.id)
@@ -505,8 +477,7 @@ import UIKit
         #expect(abs(screen.distanceFromEnd) < 0.5, "\(describe(screen))")
     }
 
-    /// The keyboard goes down and comes back up: at the end, the newest message stays over the
-    /// composer both ways.
+    /// Both ways, at the end.
     @Test func theKeyboardMovingAtTheEndKeepsTheNewestInView() async throws {
         let screen = try await open(history(60), keyboardUp: false)
         let newest = try #require(screen.model.messages(in: conversation).last?.id)
@@ -517,8 +488,7 @@ import UIKit
         }
     }
 
-    /// Reading further up, the keyboard coming up does not throw the view to the end, and the
-    /// messages under the eye stay where they were.
+    /// The messages under the eye stay where they were.
     @Test func theKeyboardMovingWhileReadingAboveKeepsThePlace() async throws {
         let screen = try await open(history(60), keyboardUp: false)
         scroll(screen, toDistanceFromEnd: 400)
@@ -529,8 +499,7 @@ import UIKit
         #expect(screen.distanceFromEnd > 60, "still reading above: \(describe(screen))")
     }
 
-    /// The finger drags the keyboard down and lets go: it springs back up. At the end the whole
-    /// time, the next message that arrives still shows.
+    /// At the end the whole time.
     @Test func aKeyboardDragThatSpringsBackKeepsFollowing() async throws {
         let screen = try await open(history(60))
         let list = screen.list
@@ -541,8 +510,7 @@ import UIKit
             screen.controller.view.frame = screen.window.bounds
             screen.controller.view.layoutIfNeeded()
             screen.controller.scrollViewDidScroll(list)
-            // The newest message rides the composer down (UIKit may have pulled the offset in
-            // already as the room grew: never moved twice).
+            // UIKit may have pulled the offset in already as the room grew: never moved twice.
             #expect(abs(screen.distanceFromEnd) < 0.5, "keys \(step) pt down: \(describe(screen))")
         }
         setKeyboard(screen, up: true)
@@ -558,8 +526,7 @@ import UIKit
 
     // MARK: Arrivals while reading
 
-    /// Someone's message arrives while the person reads further up: nothing under the eye moves,
-    /// and Jump to Latest counts it (the store's answer slid the window, as in a long group).
+    /// Jump to Latest counts it. The store's answer slid the window, as in a long group.
     @Test func anArrivalWhileReadingAboveStaysBelowAndIsCounted() async throws {
         let screen = try await open(history(60))
         scroll(screen, toDistanceFromEnd: 200)
@@ -584,9 +551,7 @@ import UIKit
         #expect(shows(screen, next.id), "\(describe(screen))")
     }
 
-    /// Messages still waiting to be stored, taller together than the view, stay after a new send
-    /// (stored first, then the unstored): the send itself shows, not only the end (Codex review,
-    /// round 2).
+    /// Stored first, then the unstored: the send itself shows, not only the end.
     @Test func aSendBeforeTallWaitingMessagesShowsTheSend() async throws {
         var messages = history(60)
         let long = String(repeating: "This one did not go out, the signal dropped on the bridge. ", count: 5)
@@ -603,9 +568,8 @@ import UIKit
         #expect(shows(screen, id), "\(describe(screen))")
     }
 
-    /// The other order: the send's own bubble first, last of all (after the tall waiting ones),
-    /// then the store's answer puts it before them. The send stays in view, the view still follows,
-    /// and someone's message after it shows (Codex review, round 3).
+    /// The send's own bubble first, last of all, then the store's answer puts it before the waiting
+    /// ones. The view still follows, and someone's message after it shows.
     @Test func aSendBeforeTallWaitingMessagesStaysInViewWhenTheStoreReorders() async throws {
         var messages = history(60)
         let long = String(repeating: "This one did not go out, the signal dropped on the bridge. ", count: 5)
@@ -632,9 +596,8 @@ import UIKit
 
     // MARK: Under the finger
 
-    /// The keyboard dragged down by a finger that holds the history a little above the newest
-    /// message: the history rides the composer as far under it as it was, no jump to the end
-    /// (Codex review, round 3).
+    /// The history is held a little above the newest message and rides the composer as far under it
+    /// as it was.
     @Test func aKeyboardDragNearTheEndKeepsTheDistance() async throws {
         let screen = try await open(history(60))
         let list = screen.list
@@ -651,10 +614,8 @@ import UIKit
         #expect(abs(screen.distanceFromEnd - 30) < 0.5, "keys back up: \(describe(screen))")
     }
 
-    /// Following a message that came in, the finger goes down near the end and holds while a
-    /// burst taller than the view comes in: its rows come in below and nothing under the finger
-    /// moves; let go there, the view goes to the newest of them, not to the one it kept in sight
-    /// before (Codex review, round 4).
+    /// Following a message that came in, the finger goes down near the end while a burst taller
+    /// than the view comes in. Let go there, the view goes to the newest of them.
     @Test func aBurstUnderTheFingerShowsItsNewestOnRelease() async throws {
         let messages = history(60)
         let screen = try await open(messages)
@@ -678,9 +639,7 @@ import UIKit
         #expect(shows(screen, newest), "\(describe(screen))")
     }
 
-    /// Under the finger a tall message comes in and is taken back (Undo Send) while the finger
-    /// carries the history well up: let go there, the view stays where the person put it
-    /// (Codex review, round 3: what came and went still counted).
+    /// By Undo Send, while the finger carries the history well up.
     @Test func aMessageThatComesAndGoesUnderTheFingerDoesNotPullTheViewBack() async throws {
         let messages = history(60)
         let screen = try await open(messages)
@@ -700,9 +659,8 @@ import UIKit
         #expect(!screen.controller.scrollAnimates && abs(list.contentOffset.y - resting) < 0.5, "the view stays: \(describe(screen))")
     }
 
-    /// Sent while the finger holds the history far up: the bubble comes in below and nothing under
-    /// the finger moves; let go, the view goes to the send (Codex review, round 3: the send was
-    /// never shown after).
+    /// The finger holds the history far up: the bubble comes in below, and the view goes to it on
+    /// the release.
     @Test func aSendUnderTheFingerShowsOnRelease() async throws {
         let screen = try await open(history(60))
         let list = screen.list
@@ -714,7 +672,7 @@ import UIKit
         try await settle(screen, until: lastRowIs(id))
         let shift = try moved(screen, eye)
         #expect(abs(shift) < 0.5 && !shows(screen, id), "nothing moves under the finger: \(describe(screen))")
-        // `messages.send` runs until the message is in sight (Codex review, round 8).
+        // It runs until the message is in sight.
         #expect(screen.controller.sendSignpostOpen, "messages.send ended with the message out of sight")
         screen.controller.scrollViewDidEndDragging(list, willDecelerate: false)
         #expect(screen.controller.followsNewest, "\(describe(screen))")
@@ -725,9 +683,8 @@ import UIKit
         #expect(screen.controller.followsNewest)
     }
 
-    /// A message comes in while the finger drags near the end, and the window slides (its oldest
-    /// message leaves above): the rows under the finger stay put; let go 30 pt up, the view stays
-    /// where it was let go, and Jump to Latest shows the message that came in below.
+    /// The window slides too (its oldest message leaves above). Let go 30 pt up, the view stays
+    /// there, and Jump to Latest shows the message that came in below.
     @Test func anArrivalUnderTheFingerMovesNothingUntilTheRelease() async throws {
         let screen = try await open(history(60))
         let list = screen.list
@@ -753,9 +710,7 @@ import UIKit
         )
     }
 
-    /// Reading further up with the finger down, the keyboard comes back up (an interactive
-    /// dismiss let go): what is under the finger stays where it was, and the newest message stays
-    /// as far below (Codex review, round 3: a resize under the finger snapped the view).
+    /// An interactive dismiss let go: the newest message stays as far below.
     @Test func theKeyboardUnderTheFingerFarUpMovesNothing() async throws {
         let screen = try await open(history(60), keyboardUp: false)
         let list = screen.list
@@ -770,9 +725,7 @@ import UIKit
         #expect(!screen.controller.followsNewest && !screen.controller.scrollAnimates, "\(describe(screen))")
     }
 
-    /// At the bottom of a chat, a slow drag up by 26 pt (less than
-    /// `FixedChoices.messagesFollowDistance`) stays where it is let go and stops following,
-    /// rather than gliding back to the newest message.
+    /// 26 pt is less than `FixedChoices.messagesFollowDistance`.
     @Test func aSlowDragUpFromTheBottomStaysWhereItIsLetGo() async throws {
         let screen = try await open(history(60))
         let list = screen.list
@@ -790,8 +743,6 @@ import UIKit
         #expect(!screen.controller.followsNewest, "slow drag up 26 pt should stop following: \(describe(screen))")
     }
 
-    /// Repeated slow 26 pt drags up from the bottom add up instead of each one gliding back to the
-    /// end: five such drags leave the history 130 pt above where it started, not following.
     @Test func repeatedSlowDragsUpFromTheBottomAddUp() async throws {
         let screen = try await open(history(60))
         let list = screen.list
@@ -811,8 +762,7 @@ import UIKit
         #expect(!screen.controller.followsNewest, "after five slow drags up, the view should not follow: \(describe(screen))")
     }
 
-    /// Reading well above the end (300 pt up), a drag down toward the newest message that stops a
-    /// hair short (10 pt) still follows and settles at `followOffset`.
+    /// A drag from 300 pt up that stops 10 pt short.
     @Test func aDragDownThatStopsAHairShortOfTheEndStillFollows() async throws {
         let screen = try await open(history(60))
         let list = screen.list
@@ -835,8 +785,6 @@ import UIKit
         )
     }
 
-    /// At the bottom, beginning and ending a drag with no offset change keeps following at the
-    /// bottom.
     @Test func aStillPressAtTheBottomKeepsFollowing() async throws {
         let screen = try await open(history(60))
         let list = screen.list
@@ -853,8 +801,7 @@ import UIKit
         )
     }
 
-    /// A resting thumb's small upward jitter (4 pt, under the touch slop) counts as a still press.
-    /// The view keeps following, so new messages still show over the composer.
+    /// 4 pt, under the touch slop: a still press.
     @Test func aRestingThumbsJitterAtTheBottomKeepsFollowing() async throws {
         let screen = try await open(history(60))
         let list = screen.list
@@ -874,8 +821,7 @@ import UIKit
 
     // MARK: A long chat
 
-    /// Reading far up a long chat reads earlier pages; back at the newest message they are let
-    /// go (`dropEarlier`), so each change costs one page again, and the view stays on the newest.
+    /// `dropEarlier`: each change costs one page again.
     @Test func backAtTheNewestTheEarlierPagesGo() async throws {
         let conversation = MessagesFixtureModel.Conversation.longGroup
         let model = MessagesFixtureModel(.scroll, sendDelay: .seconds(600))
@@ -888,10 +834,9 @@ import UIKit
         let screen = Screen(controller: controller, model: model, window: window)
         let page = MessagesFixtureModel.windowPage
         try await settle(screen) { $0.model.messages(in: conversation).count >= page && $0.controller.rowCount >= page }
-        // The fixture's long group: message n of 3,000 is id 200,000 + n; the first page holds the
-        // last 60. Up to the top twice: two earlier pages come in, and show. The oldest page is
-        // checked half a page in: each message that comes in (one every 1.5 s) slides the window
-        // by one, so its very first message leaves whatever the screen does.
+        // In the long group message n of 3,000 is id 200,000 + n; the first page holds the last 60.
+        // The oldest page is checked half a page in: each message that comes in (one every 1.5 s)
+        // slides the window by one, so its very first message leaves whatever the screen does.
         let oldest = MessagesFixtureModel.id(200_000 + 3000 - page * 3 + page / 2)
         for pages in 2...3 {
             let first = MessagesFixtureModel.id(200_000 + 3000 - page * pages + page / 2)
@@ -903,7 +848,6 @@ import UIKit
         }
         let shownOldest = screen.controller.indexByMessage[oldest] != nil
         #expect(shownOldest, "three pages show")
-        // Back down to the newest message by hand: the earlier pages go, at once.
         scroll(screen, toDistanceFromEnd: 0)
         try await settle(screen) { $0.controller.indexByMessage[oldest] == nil }
         #expect(screen.model.messages(in: conversation).count <= page + 1)
@@ -911,11 +855,9 @@ import UIKit
         model.setVisible(false, conversation: conversation)
     }
 
-    /// The long group open, three pages read on the way up, the view `distance` above the newest
-    /// message. `oldest`: a message half a page into the oldest page. Its very first message is no
-    /// sign of the pages: the store's answer to a send (30 ms on) and each message that comes in
-    /// (one every 1.5 s) slide the window by one, so it leaves at the top whatever the screen does
-    /// (a package run on a loaded Mac: a send's rows came after the answer).
+    /// Three pages read on the way up, the view `distance` above the newest message. `oldest`: a
+    /// message half a page into the oldest page, because each message that comes in slides the
+    /// window by one and the very first leaves whatever the screen does.
     private func openLongGroupReadFarUp(atDistance distance: CGFloat) async throws -> (Screen, oldest: UUID) {
         let conversation = MessagesFixtureModel.Conversation.longGroup
         let model = MessagesFixtureModel(.scroll, sendDelay: .seconds(600))
@@ -940,9 +882,8 @@ import UIKit
         return (screen, oldest)
     }
 
-    /// A finger resting on the history at the newest message, not yet a drag (UIKit's drag begins
-    /// some way into the move): a message coming in leaves what is under the finger where it is;
-    /// lifting it, the view settles on the newest message (Codex review on 32adceb57).
+    /// Not yet a drag: UIKit's begins some way into the move. On the lift the view settles on the
+    /// newest message.
     @Test func aStillFingerKeepsTheHistoryUnderIt() async throws {
         let screen = try await open(history(60))
         #expect(screen.controller.followsNewest)
@@ -966,9 +907,8 @@ import UIKit
         #expect(screen.controller.followsNewest, "after the lift, the view no longer follows")
     }
 
-    /// A chat left by a tap with the keyboard up (a link opens its tab): the keyboard goes while the
-    /// finger is still on the history, or its release still glides. Opened again, the chat stands at
-    /// the newest message, with no empty room under it.
+    /// A link opens its tab: the keyboard goes while the finger is still on the history, or its
+    /// release still glides. Opened again, there is no empty room under the newest message.
     @Test(arguments: [false, true]) func aChatLeftUnderAFingerStandsAtItsNewestMessage(lifted: Bool) async throws {
         let screen = try await open(history(60))
         screen.controller.fingerDown()
@@ -983,10 +923,7 @@ import UIKit
         #expect(screen.controller.followsNewest)
     }
 
-    /// A finger resting on the history at the newest message while the content below it shrinks
-    /// (a message there taken away): what is under the finger stays where it is; lifting it, the
-    /// view settles on the newest message (Codex review on 565049aa6: the hold clamped to the
-    /// shorter content, moving the history under the finger).
+    /// The hold must not clamp to the shorter content.
     @Test func aStillFingerKeepsItsRowWhenTheContentShrinks() async throws {
         let screen = try await open(history(60))
         let window = screen.model.messages(in: conversation)
@@ -1008,9 +945,7 @@ import UIKit
         #expect(screen.controller.followsNewest, "after the lift, the view no longer follows")
     }
 
-    /// A video that ends its way up above a message still waiting: its bar's row stays while a finger
-    /// is on the history, and closes once it lifts. What the person looks at never moves
-    /// (owner, 2026-12-22).
+    /// Above a message still waiting. What the person looks at never moves.
     @Test(arguments: [0, 300] as [CGFloat])
     func aSentVideosRowClosesOnlyOnceTheFingerLifts(distance: CGFloat) async throws {
         var video = ChatMessage(id: MessagesFixtureModel.id(71_100), sender: me, isOwn: true, text: "", date: Date(), delivery: .sending)
@@ -1041,14 +976,13 @@ import UIKit
         let end = try bottom()
         try await settle(screen) { _ in ((try? row(video.id).height) ?? height) < height }
         #expect(controller.rows.last?.id == last)
-        // At the end the newest message stays; above it, the row under the eye.
         if distance > 0 { #expect(abs(try moved(screen, eye)) < 0.5) } else { #expect(abs(try bottom() - end) < 0.5) }
 
         screen.model.change(text.id, in: conversation) { $0.delivery = .sent }
         try await settle(screen) { _ in (try? row(text.id).footerText) == MessagesWording.sent }
     }
 
-    /// The new message knows of an upload further up than the few rows measured for its first frame.
+    /// The upload is further up than the few rows measured for the new message's first frame.
     @Test func aSendBehindAnUploadSaysItWaitsFromItsFirstFrame() async throws {
         var video = ChatMessage(
             id: MessagesFixtureModel.id(71_110), sender: me, isOwn: true, text: "", date: Date().addingTimeInterval(-40), delivery: .sending
@@ -1067,23 +1001,21 @@ import UIKit
         #expect(first == MessagesWording.waitingToSend)
     }
 
-    /// Holding a still finger while reading above the end, content above shrinks so the kept
-    /// offset lies outside the content bounds, and the finger lifts: the corrective bounce back
-    /// into bounds must claim scroll ownership (`glide` non-nil, `mayMove` false) and record the
-    /// clamped target in `lastScrollTarget` (Codex r1 on 41623e1c7: `release` called
-    /// `setContentOffset(..., animated: true)` directly without setting `glide`).
+    /// Content above shrinks under a still finger, so the kept offset lies outside the bounds. The
+    /// corrective bounce must claim scroll ownership (`glide` non-nil, `mayMove` false) and record
+    /// the clamped target in `lastScrollTarget`.
     @Test func aCorrectiveReleaseAnimationClaimsScrollOwnership() async throws {
         try #require(!UIAccessibility.isReduceMotionEnabled, "the corrective release animates")
         let screen = try await open(history(60))
         let controller = screen.controller
         let list = screen.list
-        // Reading near the top (well above the follow distance from the end).
+        // Well above the follow distance from the end.
         let topDistance = max(0, controller.layout.contentHeight - list.bounds.height - 20)
         scroll(screen, toDistanceFromEnd: topDistance)
         #expect(!controller.followsNewest, "reading above the end")
         #expect(abs(list.contentOffset.y - 20) < 0.5)
 
-        // Still finger down, then shrink content above so the anchored offset sits past the top bound.
+        // The anchored offset then sits past the top bound.
         controller.fingerDown()
         let window = screen.model.messages(in: conversation)
         let shorter = Array(window.dropFirst(2))
@@ -1092,7 +1024,6 @@ import UIKit
         try #require(list.contentOffset.y < -0.5, "offset stayed past the top bound under the still finger: \(list.contentOffset.y)")
         #expect(!controller.followsNewest, "still reading far from the end")
 
-        // Lift the finger: the corrective animation back to 0 must run through scroll ownership.
         controller.fingerUp()
         #expect(controller.scrollAnimates, "the corrective release animation left glide nil")
         #expect(!controller.mayMoveForTests, "mayMove stayed true during the corrective release animation")
@@ -1103,11 +1034,8 @@ import UIKit
         #expect(abs(list.contentOffset.y) < 0.5, "the corrective glide did not land at the clamped bound: \(list.contentOffset.y)")
     }
 
-    /// Jump to Latest, and a finger comes down on the history while the glide is on its way: the
-    /// glide stops where it is, as a throw the finger catches (the screen never moves the history
-    /// under a finger); a message coming in leaves what is under the finger where it is, and the
-    /// lift leaves the view where it rests (Codex reviews on 6f6f4909e, a73b766ea: a glide that
-    /// ended or was cut short under a still finger left the history free).
+    /// As a throw the finger catches. A message coming in leaves what is under the finger where it
+    /// is, and the lift leaves the view where it rests.
     @Test func aFingerCatchesAJumpAndHoldsTheHistory() async throws {
         let screen = try await open(history(60))
         scroll(screen, toDistanceFromEnd: 900)
@@ -1127,12 +1055,12 @@ import UIKit
         #expect(!screen.controller.followsNewest, "caught far from the end, it follows the newest message")
     }
 
-    /// The same, the glide caught near its end: the lift settles on the newest message.
+    /// The lift settles on the newest message.
     @Test func aFingerCatchingAJumpNearTheEndFollowsOnTheLift() async throws {
         let screen = try await open(history(60))
         scroll(screen, toDistanceFromEnd: 900)
         screen.controller.jumpButton.sendActions(for: .touchUpInside)
-        // Most of the way (a package test has no display to run the animation).
+        // Most of the way: a package test has no display to run the animation.
         screen.list.contentOffset.y = screen.controller.layout.contentHeight - screen.list.bounds.height - 20
         screen.controller.fingerDown()
         let window = screen.model.messages(in: conversation)
@@ -1145,49 +1073,41 @@ import UIKit
         #expect(shows(screen, theirs.id), "after the lift, the newest message is not in sight: \(describe(screen))")
     }
 
-    /// How the person holds the history.
     enum PersonHold: String, CaseIterable, CustomTestStringConvertible {
-        /// A finger resting, before UIKit calls it a drag.
+        /// Before UIKit calls it a drag.
         case stillFinger
-        /// UIKit's drag, the finger moving.
         case drag
-        /// The throw after the finger left.
         case coastingThrow
-        /// A finger that came down during Jump to Latest's glide.
         case fingerOnAGlide
-        /// A finger that stopped the status bar's glide to the top (Codex review on 120de01ff:
-        /// held as a drag, its lift never ended the hold).
+        /// The glide to the top.
         case fingerOnAStatusBarScroll
         var testDescription: String { rawValue }
     }
 
-    /// What used to move the history by itself.
     enum ScreenMove: String, CaseIterable, CustomTestStringConvertible {
-        /// Someone's message comes in (the window slides).
+        /// The window slides.
         case arrival
-        /// The user's own message comes in from their other device.
         case ownArrival
-        /// A jump to a message further up (a quote's original found, the gallery's Show in Chat).
+        /// A quote's original found, the gallery's Show in Chat.
         case jump
-        /// The composer grows (a second line typed with another finger), at the newest message.
+        /// A second line typed with another finger, at the newest message.
         case composerGrows
-        /// Someone's typing bubble leaves, at the newest message.
+        /// At the newest message.
         case typingEnds
-        /// A pile of photos opens as a grid whose top is above the view.
+        /// The grid's top is above the view.
         case gridReveal
         var testDescription: String { rawValue }
     }
 
-    /// The class rule for who moves the history (lead, 2026-12-11, after six Codex rounds on
-    /// finger and glide cases): while the person holds it (a still finger, a drag, a throw, a finger
-    /// on a glide), nothing of this screen's own moves what is under the eye; a move asked for
-    /// meanwhile under a finger waits and runs on the release; one asked for during a throw (no
-    /// finger) takes the history over at once, as the person's newest wish.
+    /// While the person holds the history (a still finger, a drag, a throw, a finger on a glide)
+    /// nothing of this screen's own moves what is under the eye. A move asked for under a finger
+    /// runs on the release; one asked for during a throw takes the history over at once, as the
+    /// person's newest wish.
     @Test(arguments: PersonHold.allCases, ScreenMove.allCases)
     func whileThePersonHoldsTheHistoryNothingMovesIt(_ held: PersonHold, _ move: ScreenMove) async throws {
-        // A drag at the newest message as the room changes is the keyboard dragged with the
-        // finger: the newest message rides the composer, on purpose (UIKit's drag, which a package
-        // test cannot make; `ChatSendScrollTests` covers it on a real finger).
+        // That is the keyboard dragged with the finger: the newest message rides the composer, on
+        // purpose (UIKit's drag, which a package test cannot make; `ChatSendScrollTests` covers
+        // it).
         if held == .drag, move == .composerGrows { return }
         var messages = history(60)
         var pile: ChatMessage?
@@ -1210,7 +1130,6 @@ import UIKit
         case .composerGrows, .typingEnds, .gridReveal: break
         }
         if let pile {
-            // The pile's top just above the view, its bottom in it.
             let index = try #require(controller.indexByMessage[pile.id])
             let frame = try #require(controller.layout.frame(at: index))
             scroll(screen, toDistanceFromEnd: controller.layout.contentHeight - frame.minY - 40 - list.bounds.height)
@@ -1262,8 +1181,8 @@ import UIKit
             #expect(controller.scrollAnimates, "a jump asked for during a throw did not take it over")
         } else {
             #expect(!controller.scrollAnimates, "a move of the screen's own runs while the person holds the history")
-            // An animation of the offset outside the glide (a model value already at its end, the
-            // view still on its way) moves the history all the same.
+            // An animation of the offset outside the glide (a model value already at its end) moves
+            // the history all the same.
             #expect((list.layer.animationKeys() ?? []).isEmpty, "the offset animates under the hold: \(list.layer.animationKeys() ?? [])")
             #expect(abs(try moved(screen, eye)) < 0.5, "the history moved under the person's hold: \(describe(screen))")
         }
@@ -1278,23 +1197,20 @@ import UIKit
         }
         #expect(!controller.userScrolls, "the hold never ended")
         if move == .jump {
-            // The jump waited for the release (or took the throw over): it runs.
             landGlide(screen)
             #expect(shows(screen, target), "the jump asked for under the hold never ran: \(describe(screen))")
         }
         if move == .ownArrival {
-            // The user's own message, from another device: the release follows it, as it would
-            // with nothing held (Codex review on 120de01ff).
+            // The release follows the user's own message, as it would with nothing held.
             landGlide(screen)
             #expect(shows(screen, mineID), "the user's own message stayed out of sight after the release: \(describe(screen))")
         }
     }
 
-    /// A message comes in at the newest message and rises into its place; a finger comes down on
-    /// the history before it is there: the rows stop where the eye sees them, and glide on after
-    /// the lift (Codex review on 120de01ff: they went on under the still finger).
+    /// The message rises into its place; the rows stop where the eye sees them, and glide on after
+    /// the lift.
     @Test func aStillFingerStopsTheRowsRise() async throws {
-        // Short of a window's page: the arrival only adds a row (`.appended`, which rises).
+        // Short of a window's page the arrival only adds a row (`.appended`, which rises).
         let screen = try await open(history(40))
         let controller = screen.controller
         let list = controller.collectionView
@@ -1313,7 +1229,7 @@ import UIKit
         controller.fingerDown()
         let still = !list.visibleCells.contains(where: ConversationViewController.transformMoves)
         #expect(still, "rows went on moving under the still finger")
-        /// Where each row shows on screen, the glide it stopped in included.
+        /// The glide it stopped in included.
         func seen() -> [ChatTimeline.RowID: CGFloat] {
             var places: [ChatTimeline.RowID: CGFloat] = [:]
             for cell in list.visibleCells {
@@ -1323,8 +1239,7 @@ import UIKit
             return places
         }
         let before = seen()
-        // Another message under the still finger: the rows reload into other cells, and stay
-        // where the eye sees them (Codex review on 72a3e659d).
+        // The rows reload into other cells.
         let next = incoming(35)
         window.append(next)
         screen.model.replaceHistory(window, in: conversation)
@@ -1336,9 +1251,8 @@ import UIKit
         #expect(list.visibleCells.allSatisfy { $0.transform.isIdentity }, "the rows never went on to their places")
     }
 
-    /// "Sent" comes under the user's message and the chat glides up by its line, or a request is
-    /// accepted and the rows whose clocks leave close up; a finger comes down before they are
-    /// there: every row stops where the eye sees it, and the chat goes on to its end after the lift.
+    /// "Sent" glides the chat up by its line; an accepted request closes up the rows whose clocks
+    /// leave. The chat goes on to its end after the lift.
     @Test(arguments: [false, true])
     func aStillFingerStopsTheRowsAsSentGlidesIn(accepted: Bool) async throws {
         try #require(UIView.areAnimationsEnabled && !UIAccessibility.isReduceMotionEnabled, "the line glides")
@@ -1353,7 +1267,6 @@ import UIKit
         let controller = screen.controller, list = screen.list
         screen.window.layer.speed = 0.1
         defer { screen.window.layer.speed = 1 }
-        /// Where each row on screen is drawn, and where it is going.
         func tops(drawn: Bool) -> [ChatTimeline.RowID: CGFloat] {
             let offset = drawn ? list.layer.presentation()?.bounds.minY ?? .nan : list.contentOffset.y
             var places: [ChatTimeline.RowID: CGFloat] = [:]
@@ -1391,14 +1304,10 @@ import UIKit
         #expect(controller.frozenRowsForTests.isEmpty)
     }
 
-    /// An arrival's rows are rising into place, a finger comes down to freeze them, and then
-    /// starts dragging: the frozen cells must stay frozen with no new transform animation while
-    /// the finger is down, and only settle once the finger lifts (Codex r1 on 41623e1c7:
-    /// `scrollViewWillBeginDragging` called `thawRowMotion()`, springing frozen cells to
-    /// `.identity` under the finger).
+    /// No new transform animation while the finger is down; the cells settle once it lifts.
     @Test func aDragDoesNotRestartFrozenRowMotionUnderTheFinger() async throws {
         try #require(UIView.areAnimationsEnabled && !UIAccessibility.isReduceMotionEnabled, "the arrival rise runs")
-        // Short of a window's page: the arrival only adds a row (`.appended`, which rises).
+        // Short of a window's page the arrival only adds a row (`.appended`, which rises).
         let screen = try await open(history(40))
         let controller = screen.controller
         let list = controller.collectionView
@@ -1422,7 +1331,6 @@ import UIKit
         }
         try #require(!frozenCells.isEmpty, "no frozen visible cells to observe")
 
-        // The finger begins dragging while still down: no new animation may start on frozen cells.
         controller.scrollViewWillBeginDragging(list)
         #expect(!controller.frozenRowsForTests.isEmpty, "starting a drag cleared frozenRows while the finger is still down")
         #expect(
@@ -1434,7 +1342,6 @@ import UIKit
             "starting a drag changed frozen cells' transforms while the finger is still down"
         )
 
-        // Once the drag ends and the finger lifts, the frozen rows thaw and settle to `.identity`.
         screen.window.layer.speed = 1
         controller.scrollViewDidEndDragging(list, willDecelerate: false)
         controller.fingerUp()
@@ -1442,10 +1349,7 @@ import UIKit
         #expect(list.visibleCells.allSatisfy { $0.transform.isIdentity }, "the rows did not settle after the finger lifted")
     }
 
-    /// A screen holds the conversation's window by its first row, whatever that row is: a run of
-    /// notices at the top of the history is shown too, so the window keeps it (Codex review on
-    /// 72a3e659d: the lease was the first bubble in eight rows, so a run of notices left the
-    /// screen with no hold at all).
+    /// Also a run of notices at the top of the history.
     @Test func theScreensLeaseIsItsFirstRowWhateverItIs() async throws {
         var messages = history(60)
         for index in 0..<10 {
@@ -1458,10 +1362,8 @@ import UIKit
         #expect(screen.model.leasesForTests[screen.controller.leaseID] == [messages[0].id], "the screen does not hold the window by its first row")
     }
 
-    /// Reading a little above, a reconnect brings a whole window's worth of newer messages at once,
-    /// none of the old rows staying, the user's own (from their other phone) last: the view comes
-    /// back to it, as for any own message that comes in (Codex review on 7e097947e: a window with
-    /// no row in common counted nothing).
+    /// A reconnect brings a whole window's worth of newer messages, none of the old rows staying,
+    /// the user's own (from their other phone) last.
     @Test func aWholeNewerWindowAtOnceStillCountsWhatCameIn() async throws {
         let screen = try await open(history(60))
         scroll(screen, toDistanceFromEnd: 300)
@@ -1484,18 +1386,15 @@ import UIKit
         #expect(shows(screen, own.id), "the user's own message is not in sight: \(describe(screen))")
     }
 
-    /// Off screen (under a tab, behind another window), a screen at the newest message never
-    /// lets the earlier pages go: another screen on the same chat may be reading them (Codex
-    /// review on 7e097947e).
+    /// Under a tab, or behind another window: another screen on the same chat may be reading them.
     @Test func offScreenTheEarlierPagesStay() async throws {
         let (screen, _) = try await openLongGroupReadFarUp(atDistance: 2000)
         let conversation = MessagesFixtureModel.Conversation.longGroup
         defer { screen.model.setVisible(false, conversation: conversation) }
         screen.controller.viewDidDisappear(false)
         scroll(screen, toDistanceFromEnd: 0)
-        // A message comes in at the newest. The test brings it: off screen, the fixture's own
-        // arrivals stop (`setVisible(false)` cancels them), so waiting for one never ended (a test
-        // fault, found at a73b766ea).
+        // The test brings the message: off screen the fixture's own arrivals stop
+        // (`setVisible(false)` cancels them).
         let theirs = incoming(51)
         screen.model.replaceHistory(screen.model.messages(in: conversation) + [theirs], in: conversation)
         try await settle(screen, until: lastRowIs(theirs.id))
@@ -1505,9 +1404,7 @@ import UIKit
         )
     }
 
-    /// Back at the newest message by a send: the earlier pages go, as for a scroll back down
-    /// (Codex review, round 2: a send never let them go, and every change after cost the whole
-    /// way up).
+    /// As for a scroll back down.
     @Test func aSendFarUpALongChatLetsTheEarlierPagesGo() async throws {
         let (screen, oldest) = try await openLongGroupReadFarUp(atDistance: 2000)
         let conversation = MessagesFixtureModel.Conversation.longGroup
@@ -1521,9 +1418,7 @@ import UIKit
         #expect(shows(screen, id), "\(describe(screen))")
     }
 
-    /// Far up a long chat, a send, and the finger takes the history before the send's rows show:
-    /// the earlier pages stay while the finger holds them, and what is under it stays put (Codex
-    /// review, round 12: the pages went at the send, from under the finger).
+    /// The finger takes the history before the send's rows show.
     @Test func aSendThenADragFarUpKeepsTheEarlierPages() async throws {
         let (screen, oldest) = try await openLongGroupReadFarUp(atDistance: 2000)
         let conversation = MessagesFixtureModel.Conversation.longGroup
@@ -1548,9 +1443,8 @@ import UIKit
         #expect(shows(screen, id), "\(describe(screen))")
     }
 
-    /// Far up a long chat, a send, and the store's answer brings it with more messages after it
-    /// than a page: the view keeps the send in sight above them, and the earlier pages are not let
-    /// go while it does (Codex review on 2255f3521: the cut back to one page took the send).
+    /// The store's answer brings more than a page after the send: the view keeps the send in sight,
+    /// and the earlier pages are not let go while it does.
     @Test func aSendWithMoreThanAPageAfterItKeepsTheSendAndThePages() async throws {
         let (screen, oldest) = try await openLongGroupReadFarUp(atDistance: 2000)
         let conversation = MessagesFixtureModel.Conversation.longGroup
@@ -1570,9 +1464,7 @@ import UIKit
         _ = oldest
     }
 
-    /// Sent during a drag let go into a throw, and the finger catches the throw and drags far up:
-    /// let go there, the view stays where the person put it (Codex review on 2255f3521: the
-    /// second drag kept the first one's send and followed it).
+    /// The finger catches the throw and drags far up: the view stays where the person put it.
     @Test func aDragThatCatchesAThrowStartsAfresh() async throws {
         let screen = try await open(history(60))
         let list = screen.list
@@ -1580,8 +1472,7 @@ import UIKit
         screen.controller.scrollViewDidScroll(list)
         _ = try #require(send(screen, "With the other thumb"))
         screen.controller.scrollViewDidEndDragging(list, willDecelerate: true)
-        // The throw is caught (the first drag's send follows: the view goes to it when it rests),
-        // then dragged far up.
+        // The first drag's send follows only until the throw is caught.
         screen.controller.scrollViewWillBeginDragging(list)
         list.contentOffset.y = max(0, screen.controller.layout.contentHeight - list.bounds.height - 1500)
         screen.controller.scrollViewDidScroll(list)
@@ -1591,9 +1482,8 @@ import UIKit
         #expect(abs(list.contentOffset.y - resting) < 0.5)
     }
 
-    /// A long history whose messages come faster than a measure (a busy chat on a slow phone):
-    /// the rows still move on while they come, not only once they stop (a package run on a loaded
-    /// Mac: each change threw away the measure under way, and a page never showed in 30 s).
+    /// A busy chat on a slow phone: the rows must move on while the messages come, not only once
+    /// they stop.
     @Test func messagesFasterThanAMeasureStillShow() async throws {
         let all = history(900)
         var shown = Array(all.prefix(600))
@@ -1603,7 +1493,7 @@ import UIKit
         for step in 0..<300 {
             shown = Array(shown.dropFirst()) + [all[600 + step]]
             screen.model.replaceHistory(shown, in: conversation)
-            // The next comes as soon as the screen took this one (no wait for its rows).
+            // With no wait for its rows.
             let newest = all[600 + step].id
             while screen.controller.measuredMessages.last?.id != newest { await Task.yield() }
             if screen.controller.rows.last?.id != first { movedWhileComing = true }
@@ -1612,17 +1502,13 @@ import UIKit
         try await settle(screen, until: lastRowIs(all[899].id))
     }
 
-    /// A long history (measured off the main thread) with a hidden message shown, a message comes
-    /// in, and Hide Again before its measure is back: that measure, made with the message shown,
-    /// never shows; the message stays covered at every set of rows from Hide Again on (Codex
-    /// review on 659954e1b: the older measure showed it again until the next one came). Also with
-    /// the gallery (the viewer) open on the hidden photo: it closes, and the rows stay covered
-    /// (lead, 2026-12-11).
+    /// Hide Again comes before the arrival's measure is back: that measure, made with the message
+    /// shown, never shows. Also with the gallery (the viewer) open on the hidden photo: it closes.
     @Test(.timeLimit(.minutes(1)), arguments: [false, true])
     func hideAgainDuringAMeasureNeverShowsTheMessageAgain(withTheGalleryOpen gallery: Bool) async throws {
         var messages = history(260)
         messages[250].isHidden = true
-        // A line with a bubble: emoji-only rows' covers are HideCoverInPlaceTests'.
+        // A line with a bubble: emoji-only rows' covers are `HideCoverInPlaceTests`'.
         messages[250].text = "Running late, start without me"
         if gallery {
             messages[250].text = ""
@@ -1649,8 +1535,7 @@ import UIKit
         var hidden = false
         controller.onRowsShownForTests = { _ in if hidden, !covered() { exposedAfterHide = true } }
         try await settle(screen) { !$0.controller.measureInFlight }
-        // The arrival's measure is held under way (a barrier: the overlap is certain on every
-        // run), then Hide Again.
+        // A barrier, so the overlap is certain on every run.
         let gate = MeasureGate()
         controller.measureBarrierForTests = { await gate.hold() }
         defer { controller.measureBarrierForTests = nil }
@@ -1661,11 +1546,8 @@ import UIKit
         controller.endHiddenVisit("again")
         #expect(covered(), "Hide Again covers at once")
         if gallery {
-            // It closes at once: nothing of the photo shows, and nothing hidden is open any more.
-            // Whether UIKit then lets the presenter go is not this test's: in a package test UIKit
-            // never finishes a presentation (it stays "being presented", even a bare view
-            // controller's, and a dismissal meanwhile is refused; probe 8b33532b3), so the viewer
-            // stays the presented one here.
+            // In a package test UIKit never finishes a presentation and refuses a dismissal
+            // meanwhile, so the viewer stays the presented one here.
             let viewer = try #require(controller.presentedViewController as? MediaViewerController)
             #expect(viewer.view.alpha == 0, "the gallery still shows the photo after Hide Again")
             #expect(!controller.openedHidden.contains(hiddenID), "the gallery is still counted open on the hidden photo")
@@ -1676,18 +1558,16 @@ import UIKit
         controller.onRowsShownForTests = nil
     }
 
-    /// Reveals an older hidden message, starts a reply to it (or edits it), jumps to the latest
-    /// message so the earlier pages are cut (`dropEarlier`), then ends the visit: the composer
-    /// must no longer hold that hidden message's reply preview or edit text (Codex r1 on
-    /// 41623e1c7: `endHiddenVisit` built `hidden` from loaded messages only, so an unloaded
-    /// revealed message reached `revoke` only in `quoting`, which did not call `cancelContext`).
+    /// Reveal an older hidden message, start a reply to it (or edit it), and jump to the latest
+    /// message so its page is cut (`dropEarlier`).
     @Test(.timeLimit(.minutes(1)), arguments: [false, true])
     func endingAHiddenVisitClearsComposerContextForAnUnloadedHiddenMessage(editing: Bool) async throws {
         let chat = MessagesFixtureModel.Conversation.longGroup
         let model = MessagesFixtureModel(.scroll, sendDelay: .seconds(600))
         let page = MessagesFixtureModel.windowPage
         var all = model.allMessagesForTests(in: chat)
-        // Well inside the second page from the end: loaded after scrolling up, cut on Jump to Latest.
+        // Well inside the second page from the end: loaded after scrolling up, cut on Jump to
+        // Latest.
         let targetIndex = all.count - page * 2 + 15
         let targetID = all[targetIndex].id
         let secret = "Secret note 4812"
@@ -1714,7 +1594,6 @@ import UIKit
         defer { model.setVisible(false, conversation: chat) }
         try await settle(screen) { $0.model.messages(in: chat).count >= page && $0.controller.rowCount >= page }
 
-        // Scroll up to load two earlier pages so the hidden message is in the window.
         for pages in 2...3 {
             let probe = MessagesFixtureModel.id(200_000 + 3000 - page * pages + page / 2)
             scroll(screen, toDistanceFromEnd: screen.controller.layout.contentHeight)
@@ -1723,7 +1602,6 @@ import UIKit
         try await settle(screen) { !$0.controller.measureInFlight }
         #expect(controller.indexByMessage[targetID].map { controller.rows[$0].cover != nil } == true, "hidden message opens covered")
 
-        // Scroll to the hidden message, reveal it, and start replying or editing.
         let beforeRow = try #require(controller.indexByMessage[targetID])
         let beforeFrame = try #require(controller.layout.frame(at: beforeRow))
         scroll(screen, toDistanceFromEnd: max(0, controller.layout.contentHeight - beforeFrame.midY - screen.list.bounds.height / 2))
@@ -1755,7 +1633,6 @@ import UIKit
         }
         #expect(!contextRow.isHidden, "the composer shows the \(actionTitle) preview before leaving")
 
-        // Jump to Latest so the earlier pages (and the hidden message) are cut (`dropEarlier`).
         controller.jumpButton.sendActions(for: .touchUpInside)
         landGlide(screen)
         try await settle(screen) { screen in
@@ -1764,7 +1641,7 @@ import UIKit
                 && !screen.controller.measureInFlight
         }
 
-        // End the hidden visit (as backgrounding or leaving the screen does).
+        // As backgrounding or leaving the screen does.
         controller.endHiddenVisit("background")
         controller.view.layoutIfNeeded()
         #expect(controller.replyingTo == nil, "the composer still holds a reply to a hidden message after the visit ended")
@@ -1774,16 +1651,11 @@ import UIKit
         #expect(!controller.composer.text.contains(secret), "the hidden message's words stayed in the composer after the visit ended")
     }
 
-    /// Reveals a hidden photo, opens it in the media viewer, slides its message out of the loaded
-    /// window, then ends the hidden visit: the media viewer must close and stop showing the photo
-    /// (Codex r1 on 41623e1c7: `endHiddenVisit` passed only loaded hidden messages as `ids`, and
-    /// `revoke` intersected `openedHidden` with `ids` only, leaving the viewer open).
+    /// The photo's message has slid out of the loaded window.
     @Test(.timeLimit(.minutes(1)))
     func endingAHiddenVisitClosesTheMediaViewerForAnUnloadedHiddenPhoto() async throws {
         var messages = history(60)
-        // The hidden photo at the oldest edge of the window, plus another hidden text that stays
-        // loaded (no media, so not in `viewerItems` / `openedHidden`) so the chat keeps its visit
-        // after the photo slides out, as a longer store history does.
+        // Another hidden text stays loaded, so the chat keeps its visit after the photo slides out.
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("pin-unloaded-gallery-\(UUID()).jpg")
         messages[0].text = ""
         messages[0].media = [ChatMedia(id: "pin-unloaded-gallery/0", index: 0, kind: .photo, aspect: 1, file: file)]
@@ -1797,7 +1669,6 @@ import UIKit
         try await settle(screen) { !$0.controller.measureInFlight }
         #expect(controller.indexByMessage[photoID].map { controller.rows[$0].cover != nil } == true, "hidden photo opens covered")
 
-        // Reveal only the hidden photo and open it in the media viewer.
         controller.hiddenVisit.confirm()
         controller.showHidden(photoID)
         try await settle(screen) { screen in
@@ -1811,7 +1682,6 @@ import UIKit
         #expect(viewer.view.alpha == 1)
         #expect(controller.openedHidden == [photoID], "only the hidden photo is in the viewer")
 
-        // A new message slides the window so the hidden photo leaves the loaded messages.
         let theirs = incoming(91)
         screen.model.replaceHistory(Array(messages.dropFirst()) + [theirs], in: conversation)
         try await settle(screen) { screen in
@@ -1820,19 +1690,13 @@ import UIKit
                 && !screen.controller.measureInFlight
         }
 
-        // End the hidden visit: the viewer must cover/close at once and clear `openedHidden`.
         controller.endHiddenVisit("background")
         #expect(viewer.view.alpha == 0, "the media viewer still shows an unloaded hidden photo after the visit ended")
         #expect(!controller.openedHidden.contains(photoID), "the unloaded hidden photo is still counted open after the visit ended")
     }
 
-    /// In a chat with hidden messages, the person confirms a hidden visit, sends an ordinary text
-    /// message during that visit, starts editing their sent message and types unsaved changes, then
-    /// backgrounds the app (ending the visit): the edit must stay open with its unsaved text
-    /// intact instead of wiping their draft and kicking them out of edit mode (Codex r2 on
-    /// 510b4bb73: `endHiddenVisit` passes `hiddenVisit.shown` as `quoting` to `revoke`,
-    /// `HiddenVisit.sent` adds ordinary sends to `shown`, and `revoke` cancels composer reply/edit
-    /// context for `ids.union(quoting)`).
+    /// The edit stays open with its unsaved text: `HiddenVisit.sent` adds ordinary sends to
+    /// `shown`, which `endHiddenVisit` passes to `revoke`.
     @Test(.timeLimit(.minutes(1)))
     func endingAHiddenVisitKeepsTheEditOfAnOrdinaryMessageSentDuringIt() async throws {
         var messages = history(60)
@@ -1844,7 +1708,6 @@ import UIKit
         try await settle(screen) { !$0.controller.measureInFlight }
         #expect(controller.indexByMessage[hiddenID].map { controller.rows[$0].cover != nil } == true, "hidden message opens covered")
 
-        // Confirm the hidden visit and reveal the hidden message.
         controller.hiddenVisit.confirm()
         controller.showHidden(hiddenID)
         try await settle(screen) { screen in
@@ -1853,7 +1716,6 @@ import UIKit
                 && screen.controller.coverMovesRunning == 0
         }
 
-        // Send an ordinary (non-hidden) text message during the visit.
         let original = "Meet at the bridge at six"
         let sentID = try #require(send(screen, original))
         try await settle(screen) { screen in
@@ -1861,7 +1723,6 @@ import UIKit
         }
         try #require(shows(screen, sentID), "sent message is visible above the composer: \(describe(screen))")
 
-        // Start editing the ordinary sent message and type unsaved text.
         let sentRow = try #require(controller.indexByMessage[sentID])
         screen.list.layoutIfNeeded()
         let cell = try #require(screen.list.cellForItem(at: IndexPath(item: sentRow, section: 0)) as? ChatMessageCell)
@@ -1883,8 +1744,6 @@ import UIKit
         controller.view.layoutIfNeeded()
         try #require(controller.composer.text == unsaved)
 
-        // End the visit (e.g. backgrounding the app): the hidden message covers, while the edit of
-        // the ordinary message sent during the visit must stay open with its unsaved text.
         controller.endHiddenVisit("background")
         controller.view.layoutIfNeeded()
         #expect(controller.indexByMessage[hiddenID].map { controller.rows[$0].cover != nil } == true, "the hidden message should cover when the visit ends")
@@ -1894,9 +1753,8 @@ import UIKit
         #expect(!contextRow.isHidden, "ending the hidden visit hid the edit preview for an ordinary message")
     }
 
-    /// Sending a text in a chat with nothing hidden and no hidden visit open leaves `hiddenVisit`
-    /// untouched (`HiddenVisit()`), so `hiddenModelChanged()` keeps taking its fast exit instead of
-    /// walking the whole history on every model change.
+    /// So `hiddenModelChanged()` keeps its fast exit instead of walking the whole history on every
+    /// model change.
     @Test(.timeLimit(.minutes(1)))
     func aSendWithNoVisitOpenLeavesTheHiddenVisitUntouched() async throws {
         let screen = try await open(history(60))
@@ -1912,23 +1770,18 @@ import UIKit
         #expect(controller.hiddenVisit == HiddenVisit(), "hiddenVisit should stay untouched after the sent message settles")
     }
 
-    /// In a windowed long chat, a revealed hidden message near the oldest edge slides out of the
-    /// loaded window as arrivals come in while its rows are still displayed on screen (or held in
-    /// `rowsAfterMenu` under an open message menu) waiting for the off-main replacement measure.
-    /// When the visit ends, every displayed row, visible cell, and held row of that message must
-    /// cover right away instead of staying readable until the replacement rows arrive (Codex r2 on
-    /// 510b4bb73: `revoke` covered `rows` and `rowsAfterMenu` only for `ids`, the loaded hidden
-    /// messages, leaving a slid-out revealed message in `quoting` alone uncovered).
+    /// A revealed message slides out of the loaded window while its rows still show (or are held in
+    /// `rowsAfterMenu` under an open menu), waiting for the off-main measure. Every displayed row,
+    /// visible cell and held row of it must cover at once.
     @Test(.timeLimit(.minutes(1)), arguments: [false, true])
     func aRevealedMessageThatSlidOutCoversAtOnceWhenTheVisitEnds(menuOpen: Bool) async throws {
         var messages = history(260)
-        // Near the oldest edge of the window (index 1 so an arrival under a menu can hold it in
-        // `rowsAfterMenu` before later arrivals slide it out of the loaded window).
+        // Index 1, so an arrival under a menu can hold it in `rowsAfterMenu` before later arrivals
+        // slide it out.
         messages[1].isHidden = true
         messages[1].text = "Hidden note near the oldest edge"
         let targetID = messages[1].id
-        // Another hidden message well inside the window so the visit stays active after `targetID`
-        // slides out, matching a longer store history.
+        // The visit stays active after `targetID` slides out.
         messages[259].isHidden = true
         messages[259].text = "Another hidden note still loaded"
         let stayingHiddenID = messages[259].id
@@ -1950,7 +1803,6 @@ import UIKit
                 && screen.controller.coverMovesRunning == 0
         }
 
-        // Scroll to the revealed hidden message near the oldest edge so its cell is visible.
         let targetIndex = try #require(controller.indexByMessage[targetID])
         let targetFrame = try #require(controller.layout.frame(at: targetIndex))
         scroll(screen, toDistanceFromEnd: max(0, controller.layout.contentHeight - targetFrame.midY - screen.list.bounds.height / 2))
@@ -1966,8 +1818,6 @@ import UIKit
 
         var window = messages
         if menuOpen {
-            // Open a message menu so an arrival populates `rowsAfterMenu` with `targetID` still
-            // uncovered in the held rows.
             controller.holdRowsForTests()
             let underMenu = incoming(95, text: "Arrival while menu is open")
             window.append(underMenu)
@@ -1981,8 +1831,7 @@ import UIKit
             try #require(heldBefore.allSatisfy { $0.cover == nil }, "held row should start uncovered before the visit ends")
         }
 
-        // Hold the replacement off-main measure so the slid-out message's rows stay displayed (and
-        // held in `rowsAfterMenu` when a menu is open) until the visit ends.
+        // So the slid-out message's rows stay displayed until the visit ends.
         let gate = MeasureGate()
         controller.measureBarrierForTests = { await gate.hold() }
         defer {
@@ -1997,8 +1846,6 @@ import UIKit
         try #require(!screen.model.messages(in: conversation).contains { $0.id == targetID }, "target message slid out of the loaded window")
         try #require(controller.measureInFlight, "replacement measure is held at the barrier")
 
-        // End the hidden visit while the replacement rows have not arrived: every displayed row,
-        // visible cell, and held row of the slid-out message must cover at once.
         controller.endHiddenVisit("background")
         screen.list.layoutIfNeeded()
 
@@ -2031,12 +1878,8 @@ import UIKit
         try await settle(screen) { !$0.controller.measureInFlight }
     }
 
-    /// Reading far above the end of a long chat, the person reveals a hidden message and sends
-    /// before that measure finishes; the replacement measure brings both the send and a window
-    /// slide: the screen must follow the newest message and show the sent bubble above the
-    /// composer, not snap back to the hidden message and return to reading (Codex r1 on
-    /// 41623e1c7: `followSend` did not clear `hiddenAnchor`, so `settle` restored it and set
-    /// `place = .reading`).
+    /// The replacement measure brings both the send and a window slide: the screen follows the
+    /// newest message, and does not snap back to the hidden one.
     @Test(.timeLimit(.minutes(1)))
     func aSendWhileAHiddenRevealMeasureIsInFlightFollowsTheSend() async throws {
         var messages = history(260)
@@ -2047,7 +1890,6 @@ import UIKit
         let controller = screen.controller
         try await settle(screen) { !$0.controller.measureInFlight }
 
-        // Scroll far above the end so the hidden message is on screen.
         let hiddenIndex = try #require(controller.indexByMessage[hiddenID])
         let hiddenFrame = try #require(controller.layout.frame(at: hiddenIndex))
         let distance = controller.layout.contentHeight - hiddenFrame.midY - screen.list.bounds.height / 2
@@ -2056,7 +1898,7 @@ import UIKit
         #expect(shows(screen, hiddenID), "the hidden message is on screen")
         #expect(!controller.followsNewest, "reading far above the end")
 
-        // Hold the reveal's measure before it applies (`hiddenAnchor` stays set on `hiddenID`).
+        // `hiddenAnchor` stays set on `hiddenID`.
         let gate = MeasureGate()
         controller.measureBarrierForTests = { await gate.hold() }
         defer { controller.measureBarrierForTests = nil }
@@ -2065,9 +1907,8 @@ import UIKit
         await gate.untilReached()
         try #require(controller.hiddenAnchor == hiddenID, "the reveal anchored on the hidden message")
 
-        // Send before that measure finishes, and slide the window as the store's answer does:
-        // the reveal's measure is voided (`inputsVersion` bumped by `hiddenVisit.sent`), and the
-        // replacement measure applies the slid window with the send.
+        // The reveal's measure is voided (`inputsVersion`, bumped by `hiddenVisit.sent`), and the
+        // replacement applies the slid window with the send.
         let sentID = try #require(send(screen, "Heading over now"))
         let sent = try #require(screen.model.messages(in: conversation).last { $0.id == sentID })
         screen.model.replaceHistory(Array(messages.dropFirst()) + [sent], in: conversation)
@@ -2081,33 +1922,25 @@ import UIKit
         #expect(shows(screen, sentID), "the sent message is not visible above the composer: \(describe(screen))")
     }
 
-    /// Each change to what a measure was told may show, or how: the hidden visit, a cover, a
-    /// Retry's state (`ConversationViewController.inputsVersion`).
+    /// `ConversationViewController.inputsVersion`.
     enum MeasureInputChange: String, CaseIterable, CustomTestStringConvertible {
-        /// Hide Again: the visit ends, every hidden message covers.
         case hideAgain
-        /// The only hidden message slides out of the loaded window as a message comes in: nothing
-        /// is left hidden here, so the visit ends (Codex review on a73b766ea).
+        /// As a message comes in: nothing is left hidden here, so the visit ends.
         case visitEndsAsItsMessageLeaves
-        /// Hide here on a message on screen.
         case hideHere
-        /// A Hide from another device on a message on screen.
         case hideElsewhere
-        /// Hide Media turned on: a photo on screen covers.
         case hideMediaOn
-        /// A quote's message, not loaded, hidden on another device: only the quote covers.
+        /// The quoted message is not loaded: only the quote covers.
         case quoteHiddenElsewhere
-        /// A Retry's send failed again: "Couldn't send" stays.
+        /// "Couldn't send" stays.
         case retryFailsAgain
-        /// "Hide Edits" tapped: a message's earlier versions close (Codex review on 9819fc7a6).
         case editsClosed
-        /// A DM's other person renamed: a held message's "Sends when ... accepts" names them by
-        /// their new name only (Codex review on 120de01ff: the name was not an input).
+        /// A held message's "Sends when ... accepts" names them by their new name only.
         case dmRenamed
         var testDescription: String { rawValue }
     }
 
-    /// Holds one measure's answer until the test lets it go (`measureBarrierForTests`).
+    /// `measureBarrierForTests`.
     @MainActor private final class MeasureGate {
         private(set) var reached = false
         private var open = false
@@ -2120,7 +1953,7 @@ import UIKit
             arrivals = []
             await withCheckedContinuation { waiting = $0 }
         }
-        /// Returns once a measure is held (the suite's time limit bounds the wait).
+        /// The suite's time limit bounds the wait.
         func untilReached() async {
             guard !reached else { return }
             await withCheckedContinuation { arrivals.append($0) }
@@ -2132,18 +1965,15 @@ import UIKit
         }
     }
 
-    /// The class rule for every input of a measure (the privacy class, lead 2026-12-11): a measure
-    /// under way when what may show changes never shows its rows, whatever the change and wherever
-    /// it is made; from the change on, no set of rows shows what it covers, and the rows that
-    /// follow are those of the history as it shows now. The measure is held at a barrier while the
-    /// change lands, so the overlap is certain on every run.
+    /// From the change on, no set of rows shows what it covers, and the rows that follow are those
+    /// of the history as it shows now. The measure is held at a barrier while the change lands, so
+    /// the overlap is certain on every run.
     @Test(.timeLimit(.minutes(1)), arguments: MeasureInputChange.allCases)
     func aChangeToWhatMayShowVoidsEveryMeasureUnderWay(_ change: MeasureInputChange) async throws {
         var messages = history(260)
-        // A rename is a DM's (a group's held message names no one): Gabriela's, asked and not
-        // accepted yet.
+        // A group's held message names no one: this is Gabriela's DM, asked and not accepted yet.
         let chat = change == .dmRenamed ? MessagesFixtureModel.Conversation.gabriela : conversation
-        // The message the change is about: hidden and shown in this visit, or plain on screen.
+        // Hidden and shown in this visit, or plain on screen.
         var target = 250
         switch change {
         case .hideAgain:
@@ -2167,7 +1997,6 @@ import UIKit
             messages[target].isEdited = true
             messages[target].editHistory = ["Running late"]
         case .dmRenamed:
-            // Message 101 is the user's own: held until Gabriela accepts.
             target = 101
             messages[target].delivery = .waitingForAccept
         }
@@ -2178,7 +2007,6 @@ import UIKit
         let screen = try await open(messages, in: chat, scenario: change == .dmRenamed ? .pending : .standard)
         let controller = screen.controller
         func row() -> ChatRowLayout? { controller.indexByMessage[id].map { controller.rows[$0] } }
-        /// What the change takes away shows in the rows now.
         func exposed() -> Bool {
             switch change {
             case .hideAgain, .visitEndsAsItsMessageLeaves, .hideHere, .hideElsewhere, .hideMediaOn:
@@ -2192,7 +2020,7 @@ import UIKit
             case .editsClosed:
                 return !(row()?.edits.isEmpty ?? true)
             case .dmRenamed:
-                // Read aloud too (VoiceOver's words for a footer that shows no line).
+                // VoiceOver's words for a footer that shows no line.
                 let old = MessagesWording.sendsWhenAccepted(by: "Gabriela")
                 return controller.rows.contains { $0.id.message == id && [$0.footerText, $0.footerSpoken].contains { $0?.contains(old) == true } }
             }
@@ -2223,7 +2051,6 @@ import UIKit
             controller.hiddenVisit.show([id], in: messages)
             controller.measure(controller.shownMessages(), width: controller.columnWidth)
         default:
-            // The measure under way is a message's that comes in.
             controller.measureBarrierForTests = { await gate.hold() }
             window = Array(window.dropFirst()) + [incoming(50)]
             screen.model.replaceHistory(window, in: chat)
@@ -2258,7 +2085,7 @@ import UIKit
             screen.model.rename(chat, to: "Gaby Hernández")
         }
         // The screen learns of a change made in the model on its next turn: until then the rows it
-        // shows are those it had. From the change on, no rows it shows may show what was taken.
+        // shows are those it had.
         var exposedAfter = false
         controller.onRowsShownForTests = { _ in if exposed() { exposedAfter = true } }
         gate.release()
@@ -2269,16 +2096,13 @@ import UIKit
         controller.measureBarrierForTests = nil
     }
 
-    /// Under Hide Media, a photo that comes in covers as it arrives (`revoke`). A measure under
-    /// way never showed it, uncovered or at all: its rows still show (Codex review on 9819fc7a6:
-    /// voiding every measure for each covered arrival kept a busy chat's rows from showing).
+    /// The photo covers as it arrives (`revoke`), so the measure under way never showed it: its
+    /// rows still show, or a busy chat's never would.
     @Test(.timeLimit(.minutes(1))) func aPhotoComingInCoveredLetsTheMeasureUnderWayShow() async throws {
         let screen = try await open(history(260))
         let controller = screen.controller
-        // Hide Media's own measure shows first (a measure the barrier below must not take for the
-        // arrival's: the suites at 17d85fdce held it and saw neither message). A history with no
-        // media shows the same with Hide Media on, and is not measured again (`HiddenPatch`): then
-        // there is none to wait for, once the screen has taken the change.
+        // The barrier below must not take Hide Media's own measure for the arrival's. A history
+        // with no media is not measured again (`HiddenPatch`): then there is none to wait for.
         var hideMediaShown = false
         controller.onRowsShownForTests = { _ in hideMediaShown = true }
         screen.model.setHidesMedia(true, for: conversation)
@@ -2314,7 +2138,6 @@ import UIKit
 
     // MARK: What the screen watches
 
-    /// The footers of `id`'s rows.
     private func footers(_ screen: Screen, _ id: UUID) -> [String] {
         screen.controller.rows.filter { $0.id.message == id }.compactMap(\.footerText)
     }
@@ -2324,10 +2147,8 @@ import UIKit
         return bubble.message.delivery
     }
 
-    /// A send taken back out of the history (cancelled, deleted after it failed): the screen stops
-    /// watching it, in a short history (measured here) and in a long one (off the main thread), so
-    /// no message that comes in later looks for it through the history (Codex review on
-    /// 3ed2fb811: it was looked for at every arrival, all the way up).
+    /// Cancelled, or deleted after it failed: no message that comes in later looks for it through
+    /// the history.
     @Test(arguments: [60, 260])
     func aSendThatLeavesTheHistoryIsNoLongerWatched(count: Int) async throws {
         let screen = try await open(history(count))
@@ -2342,10 +2163,8 @@ import UIKit
         #expect(screen.controller.sendsInFlight.isEmpty)
     }
 
-    /// Retry on a failed message far up a long history (measured off the main thread), while
-    /// messages come in: "Sending…" at once, "Couldn't send · Try Again" when it failed again,
-    /// and its delivery once it went. The screen finds the message with each measure (Codex review
-    /// on 3ed2fb811: it walked the history for it at every arrival while it stayed failed).
+    /// "Sending…" at once, "Couldn't send · Try Again" when it failed again, and its delivery once
+    /// it went. The screen finds the message with each measure, never by a walk at every arrival.
     @Test func aRetryFarUpALongHistorySettlesAsMessagesComeIn() async throws {
         var messages = history(260)
         // Message 101 is the user's own.
@@ -2353,7 +2172,6 @@ import UIKit
         let failed = messages[101]
         let screen = try await open(messages)
         screen.controller.retry(failed)
-        // "Sending…" with the next rows (a long history's are measured off the main thread).
         try await settle(screen) { self.footers($0, failed.id).contains { $0.hasPrefix(MessagesWording.sending) } }
         // The engine took it up.
         try await settle(screen) { self.delivery($0, failed.id) == .sending }
@@ -2377,10 +2195,9 @@ import UIKit
         try await settle(screen) { !self.footers($0, failed.id).contains { $0.contains(MessagesWording.couldNotSend) } }
     }
 
-    /// A Retry's settle wait says "Couldn't send" while a measure begun when it was still
-    /// "Sending" is under way: that older measure never takes "Couldn't send" away (Codex review
-    /// on aa347c39c). The wait's end is called in the rows' own moment, before the older
-    /// measure's settle, so the order is the same on every run.
+    /// A measure begun while it was still "Sending" never takes "Couldn't send" away. The wait's
+    /// end is called in the rows' own moment, before the older measure's settle, so the order is
+    /// the same on every run.
     @Test func aMeasureFromBeforeAFailedRetryKeepsCouldNotSend() async throws {
         var messages = history(260)
         messages[101].delivery = .failed
@@ -2390,14 +2207,14 @@ import UIKit
         try await settle(screen) { self.delivery($0, failed.id) == .sending }
         try await settle(screen) { self.footers($0, failed.id).contains { $0.hasPrefix(MessagesWording.sending) } }
         var window = screen.model.messages(in: conversation)
-        // A message comes in while it is still "Sending": its measure sees it so.
+        // Its measure sees the send as "Sending".
         window = Array(window.dropFirst()) + [incoming(47)]
         let before = window
         var ended = false
         screen.controller.onRowsShownForTests = { controller in
             guard !ended, controller.rows.last?.id.message == MessagesFixtureModel.id(70_047) else { return }
             ended = true
-            // Before that measure settles its Retries: the send failed again, and the wait is over.
+            // Before that measure settles its Retries.
             var failedNow = before
             guard let index = failedNow.firstIndex(where: { $0.id == failed.id }) else { return }
             failedNow[index].delivery = .failed
@@ -2408,7 +2225,6 @@ import UIKit
         try await settle(screen) { _ in ended }
         screen.controller.onRowsShownForTests = nil
         try await settle(screen) { self.delivery($0, failed.id) == .failed }
-        // Every measure under way back, and the rows of the last shown.
         try await settle(screen) { !$0.controller.measureInFlight }
         #expect(
             footers(screen, failed.id).contains { $0.contains(MessagesWording.couldNotSend) },
@@ -2416,14 +2232,13 @@ import UIKit
         )
     }
 
-    /// A tap on the status bar takes the history to its top: a message that comes in on the way,
-    /// or after, never takes the view back to the end (Codex review on aa347c39c).
+    /// A message that comes in on the way, or after, never takes the view back to the end.
     @Test func theStatusBarsScrollToTheTopStaysThere() async throws {
         let screen = try await open(history(60))
         let list = screen.list
         let delegate: any UIScrollViewDelegate = screen.controller
         #expect(delegate.scrollViewShouldScrollToTop?(list) ?? true, "the status bar's tap scrolls")
-        // UIKit's move, part of the way: a package test has no display to run its animation.
+        // Part of the way: a package test has no display to run UIKit's animation.
         list.contentOffset.y = (screen.controller.layout.contentHeight - list.bounds.height) / 2
         screen.controller.scrollViewDidScroll(list)
         var window = screen.model.messages(in: conversation)
@@ -2441,14 +2256,12 @@ import UIKit
         #expect(!screen.controller.followsNewest && screen.distanceFromEnd > 200, "a message took the view back to the end: \(describe(screen))")
     }
 
-    /// A message comes in under a message's menu in a long history, and the menu closes: the rows
-    /// held meanwhile show from a measure off the main thread, never from a plan for the whole
-    /// history made on it (Codex review on d01f5bc30: the close made one, and the measure under way
-    /// then made its own again there).
+    /// The rows held meanwhile show from a measure off the main thread, never from a plan for the
+    /// whole history made on it.
     @Test func rowsHeldUnderAMenuShowWithoutAPlanMadeOnTheMainThread() async throws {
         let screen = try await open(history(260))
         let list = screen.list
-        // A press on a message's bubble lifts it (UIKit calls this on the long press).
+        // UIKit calls this on the long press.
         var configuration: UIContextMenuConfiguration?
         search: for cell in list.visibleCells.compactMap({ $0 as? ChatMessageCell }) {
             guard let indexPath = list.indexPath(for: cell) else { continue }
@@ -2474,22 +2287,20 @@ import UIKit
         )
     }
 
-    /// In a long group, someone reads on so their face glides to the newest message, and a new
-    /// message arrives while that move is still running: the main thread must not walk the whole
-    /// history to rebuild a plan for that arrival, and the arrival's row still shows once the move
-    /// ends (Codex r1 on 41623e1c7: `plan.seenMoved` incremented `coverMovesRunning` even though
-    /// no hidden cover moved, sending the arrival through the synchronous whole-history `apply`).
+    /// The face glides to the newest message while a new one arrives: no walk of the whole history
+    /// on the main thread, and the arrival's row shows once the move ends.
     @Test(.timeLimit(.minutes(1)))
     func anArrivalDuringAReadReceiptMoveBuildsNoWholeHistoryPlanOnTheMainThread() async throws {
         try #require(UIView.areAnimationsEnabled && !UIAccessibility.isReduceMotionEnabled, "the read-receipt spring runs")
         var messages = history(3000)
-        // Message 2998 is Ivy's and 2999 is the user's: Sam's face stands on 2998, then moves to 2999.
+        // Message 2998 is Ivy's and 2999 is the user's: Sam's face stands on 2998, then moves to
+        // 2999.
         messages[2998].seenBy = [sam]
         let lastID = messages[2999].id
         let screen = try await open(messages)
         try await settle(screen) { !$0.controller.measureInFlight }
-        // Slow the window's animations so the read-receipt spring stays running while the
-        // 3,000-message arrival measures off the main thread.
+        // So the read-receipt spring still runs while the 3,000-message arrival measures off the
+        // main thread.
         screen.window.layer.speed = 0.05
         defer { screen.window.layer.speed = 1 }
         messages[2998].seenBy = []
@@ -2508,7 +2319,6 @@ import UIKit
             !screen.controller.measureInFlight
                 && (screen.controller.rows.last?.id.message == theirs.id || screen.controller.rowsAfterMenu != nil)
         }
-        // Let the read-receipt move finish so any rows held by it can show.
         screen.window.layer.speed = 1
         try await settle(screen) { screen in
             screen.controller.coverMovesRunning == 0
@@ -2523,9 +2333,7 @@ import UIKit
         #expect(shows(screen, theirs.id), "the arrival did not show once the read-receipt move ended: \(describe(screen))")
     }
 
-    /// Photos still coming down far up a long history are not watched; one on screen is: a
-    /// message that comes in costs the rows in view, not every photo on its way (Codex review on
-    /// 4e1ca7328).
+    /// A message that comes in costs the rows in view, not every photo on its way.
     @Test func onlyMessagesOnScreenThatMoveAreWatched() async throws {
         var messages = history(260)
         func loading(_ index: Int) {
@@ -2536,7 +2344,6 @@ import UIKit
         let onScreen = messages[259].id
         let screen = try await open(messages)
         try await settle(screen) { $0.controller.transferWatch.ids == [onScreen] }
-        // A message comes in: still only the one on screen.
         var window = screen.model.messages(in: conversation)
         window.append(incoming(51))
         screen.model.replaceHistory(window, in: conversation)
@@ -2544,9 +2351,8 @@ import UIKit
         #expect(screen.controller.transferWatch.ids.isSubset(of: [onScreen]), "watched off screen: \(screen.controller.transferWatch.ids.count)")
     }
 
-    /// Jump to Latest from far up, and someone's message comes in before the glide ends: the
-    /// message places the view at the newest, and the earlier pages still go (Codex review,
-    /// round 2: the cut-short glide never reported its end).
+    /// The message places the view at the newest, and the cut-short glide must still let the pages
+    /// go.
     @Test func aJumpCutShortByAnArrivalLetsTheEarlierPagesGo() async throws {
         let (screen, oldest) = try await openLongGroupReadFarUp(atDistance: 2000)
         let conversation = MessagesFixtureModel.Conversation.longGroup
@@ -2554,15 +2360,14 @@ import UIKit
         let last = screen.controller.rows.last?.id
         screen.controller.jumpButton.sendActions(for: .touchUpInside)
         #expect(screen.controller.followsNewest, "Jump to Latest follows")
-        // The scenario's next arrival (one every 1.5 s) lands while the glide is still under way: a
-        // package test has no display, so UIKit's animation never ends by itself.
+        // The scenario's next arrival (one every 1.5 s): a package test has no display, so UIKit's
+        // animation never ends by itself.
         try await settle(screen) { $0.controller.rows.last?.id != last && $0.controller.indexByMessage[oldest] == nil }
         #expect(screen.model.messages(in: conversation).count <= MessagesFixtureModel.windowPage + 2, "one page again")
         #expect(abs(screen.distanceFromEnd) < 0.5, "on the newest message: \(describe(screen))")
     }
 
-    /// Jump to Latest from far up, and the keyboard goes down before the glide ends: the view is at
-    /// the newest message, and the earlier pages go (Codex review, round 3).
+    /// Before the glide ends.
     @Test func aJumpCutShortByTheKeyboardLetsTheEarlierPagesGo() async throws {
         let (screen, oldest) = try await openLongGroupReadFarUp(atDistance: 2000)
         let conversation = MessagesFixtureModel.Conversation.longGroup
@@ -2575,9 +2380,8 @@ import UIKit
         #expect(abs(screen.distanceFromEnd) < 0.5, "on the newest message: \(describe(screen))")
     }
 
-    /// Up to the top of what is loaded with the finger still down: the earlier page shows while
-    /// the finger moves (only later changes wait for the release), also when the time line at the
-    /// top moves to the new first message (Codex review, round 5).
+    /// Only later changes wait for the release, also when the time line at the top moves to the new
+    /// first message.
     @Test func anEarlierPageShowsUnderTheFinger() async throws {
         let conversation = MessagesFixtureModel.Conversation.longGroup
         let model = MessagesFixtureModel(.scroll, sendDelay: .seconds(600))
@@ -2600,8 +2404,7 @@ import UIKit
         screen.controller.scrollViewDidEndDragging(screen.list, willDecelerate: false)
     }
 
-    /// A throw still coasting, then Jump to Latest: the throw is over, and what comes in next
-    /// shows (Codex review, round 5: the rows stayed held, the conversation looked frozen).
+    /// The throw is over, and what comes in next shows.
     @Test func aJumpDuringAThrowEndsTheThrow() async throws {
         let messages = history(60)
         let screen = try await open(messages)
@@ -2623,9 +2426,7 @@ import UIKit
         #expect(shows(screen, theirs.id), "\(describe(screen))")
     }
 
-    /// A jump to a quoted message under way, and an earlier page comes in above: the jump goes on
-    /// to where that message is now (Codex review, round 5: it kept its old offset and landed on
-    /// another message).
+    /// An earlier page comes in above: the jump goes on to where that message is now.
     @Test func aQuoteJumpGoesOnToItsMessageWhenRowsComeAbove() async throws {
         let messages = history(60, startingAt: 40)
         let screen = try await open(messages)
@@ -2641,9 +2442,7 @@ import UIKit
         #expect(abs((screen.controller.lastScrollTarget ?? -1) - centered) < 0.5, "the jump ends on its message: \(describe(screen))")
     }
 
-    /// Following at the end, a pile of photos opens as a grid taller than the view: the view goes
-    /// to the grid's top and stays there when someone writes (Codex review, round 5: it still
-    /// followed, and the next message pulled the grid away).
+    /// The grid is taller than the view, which stays at its top when someone writes.
     @Test func aGridOpenedAtTheEndStaysWhenAMessageComes() async throws {
         var messages = history(60)
         var pile = ChatMessage(id: MessagesFixtureModel.id(71_300), sender: sam, isOwn: false, text: "", date: Date())
@@ -2651,11 +2450,10 @@ import UIKit
         messages.append(pile)
         let screen = try await open(messages)
         let pileHeight = try #require(screen.controller.rows.last?.height)
-        // The grid's rows are measured off the main thread, then the reveal glides to its top.
+        // Measured off the main thread, then the reveal glides to its top.
         screen.controller.openStackForTests(pile.id)
         try await settle(screen) { $0.controller.lastScrollTarget != nil && !$0.controller.measureInFlight }
         let opened = "glide \(screen.controller.scrollAnimates) target \(screen.controller.lastScrollTarget ?? .nan) follows \(screen.controller.followsNewest) \(describe(screen))"
-        // The glide to the grid's top lands; where the view stands is decided there.
         let target = try #require(screen.controller.lastScrollTarget)
         landGlide(screen)
         #expect(abs(screen.list.contentOffset.y - target) < 0.5, "the glide landed on the grid's top: \(describe(screen)); opened: \(opened)")
@@ -2671,9 +2469,7 @@ import UIKit
         #expect(abs(after - top) < 0.5, "the grid moved \(after - top) pt")
     }
 
-    /// In a long chat (measured off the main thread) a pile of photos opens, and the finger takes
-    /// the history before the grid's rows show: the grid's reveal does not pull the history from
-    /// under the finger (Codex review, round 7).
+    /// The finger takes the history before the grid's rows show.
     @Test func aGridRevealWaitingGivesWayToTheFinger() async throws {
         var messages = history(260)
         var pile = ChatMessage(id: MessagesFixtureModel.id(71_400), sender: sam, isOwn: false, text: "", date: Date())
@@ -2682,7 +2478,7 @@ import UIKit
         let screen = try await open(messages)
         let pileIndex = try #require(screen.controller.indexByMessage[pile.id])
         let pileHeight = screen.controller.rows[pileIndex].height
-        // The pile's top under the header: a reveal would move the history to it.
+        // The pile's top is under the header: a reveal would move the history to it.
         let pileTop = try #require(screen.controller.layout.frame(at: pileIndex)).minY
         let list = screen.list
         list.contentOffset.y = pileTop + 40
@@ -2699,9 +2495,7 @@ import UIKit
         screen.controller.scrollViewDidEndDragging(list, willDecelerate: false)
     }
 
-    /// In a long chat a pile of photos near the end opens, and the user sends before the grid's
-    /// rows show: the send is the newer wish, so the grid's reveal does not take the view from it
-    /// (Codex review, round 9).
+    /// The send is the newer wish.
     @Test func aSendAfterAGridOpensKeepsTheSendInView() async throws {
         var messages = history(260)
         var pile = ChatMessage(id: MessagesFixtureModel.id(71_500), sender: sam, isOwn: false, text: "", date: Date())
@@ -2720,9 +2514,7 @@ import UIKit
         #expect(screen.controller.followsNewest)
     }
 
-    /// Jump to Latest from far up, caught by the finger on its way and let go a little further:
-    /// the view stays where the person stopped it, reading (Codex review, round 9: the release
-    /// counted the jump as following and glided to the end again).
+    /// The view stays where the person stopped it, reading.
     @Test func aJumpToLatestCaughtByTheFingerStaysWhereItStopped() async throws {
         let screen = try await open(history(60))
         scroll(screen, toDistanceFromEnd: 1200)
@@ -2739,11 +2531,8 @@ import UIKit
         #expect(abs(list.contentOffset.y - resting) < 0.5)
     }
 
-    /// The finger holds the history a little above the newest message while someone types, and
-    /// their bubble leaves with no message: the rows under the finger stay put (Codex review,
-    /// round 9: the bubble's room closing moved them). Held right at the end, a real drag keeps the
-    /// offset past the shorter end until the release; a package test's drag is not UIKit's, which
-    /// pulls the offset back itself, so the test holds it where nothing must move.
+    /// Held a little above the end: there a real drag keeps the offset until the release, but a
+    /// package test's drag is not UIKit's, which pulls the offset back itself.
     @Test func theTypingBubbleLeavingUnderTheFingerMovesNothing() async throws {
         let screen = try await open(history(60))
         screen.controller.animationsOffForTests = true
@@ -2762,9 +2551,7 @@ import UIKit
         screen.controller.scrollViewDidEndDragging(list, willDecelerate: false)
     }
 
-    /// A still finger holds the history at its very end (the bottom limit) while someone types, and
-    /// their bubble leaves with no message: UIKit's animated clamp for the shorter content is
-    /// cancelled, so neither the offset nor the row at the eye drifts over the following 0.6 s.
+    /// At the bottom limit: UIKit's animated clamp for the shorter content is cancelled.
     @Test func theTypingBubbleLeavingUnderAStillFingerAtTheEndMovesNothing() async throws {
         let screen = try await open(history(60))
         screen.controller.animationsOffForTests = true
@@ -2780,7 +2567,6 @@ import UIKit
         try await settle(screen) { $0.controller.layout.footer == 0 }
         let afterHide = list.contentOffset.y
         #expect(abs(afterHide - resting) <= 0.5, "the offset moved at the hide: \(describe(screen))")
-        // Watch the history for 0.6 s after the hide for any drift.
         let pumpDeadline = ContinuousClock.now + .milliseconds(600)
         try await settle(screen) { _ in ContinuousClock.now >= pumpDeadline }
         let shift = try moved(screen, eye)
@@ -2793,8 +2579,7 @@ import UIKit
         landGlide(screen)
     }
 
-    /// The finger pulls the history past its top (a rubber band) and a message comes in: the
-    /// offset stays where the finger holds it (Codex review, round 9: it was clamped to the top).
+    /// A rubber band: the offset is not clamped to the top.
     @Test func anArrivalDuringARubberBandMovesNothing() async throws {
         let messages = history(60)
         let screen = try await open(messages)
@@ -2809,9 +2594,7 @@ import UIKit
         screen.controller.scrollViewDidEndDragging(list, willDecelerate: false)
     }
 
-    /// A jump to a quoted message on its way, then a pile of photos opens in view: the grid is the
-    /// newer wish, the jump is over, and a later change does not start it again (Codex review,
-    /// round 10).
+    /// The grid is the newer wish, and a later change does not start the jump again.
     @Test func aGridOpenedDuringAQuoteJumpEndsTheJump() async throws {
         var messages = history(60)
         var pile = ChatMessage(id: MessagesFixtureModel.id(71_600), sender: sam, isOwn: false, text: "", date: Date())
@@ -2829,9 +2612,7 @@ import UIKit
         #expect(!screen.controller.scrollAnimates && screen.controller.lastScrollTarget == target, "the old jump started again: \(describe(screen))")
     }
 
-    /// Sent while reading above, and the store's answer brings the send with a burst of messages
-    /// taller than the view: the send is what shows, at the top, not pushed away by what came
-    /// with it (Codex review, round 11).
+    /// The burst is taller than the view: the send shows, at the top.
     @Test func aSendWithATallBurstInOneChangeShowsTheSend() async throws {
         let messages = history(60)
         let screen = try await open(messages)
@@ -2845,11 +2626,9 @@ import UIKit
         #expect(screen.controller.followsNewest)
     }
 
-    /// The finger holds the history at the newest message, someone starts typing (the bubble's
-    /// room comes below), then the finger drags the keyboard down. The bubble's room counts as
-    /// history under the composer: near the end the history rides the composer as far under it as
-    /// it is with the bubble; further, what is under the finger stays put (Codex review, round
-    /// 11: the distance from before the bubble was used).
+    /// The typing bubble's room counts as history under the composer: near the end the history
+    /// rides the composer as far under it as it is with the bubble; further, what is under the
+    /// finger stays put.
     @Test func aKeyboardDragAfterTheTypingBubbleCameKeepsThePlace() async throws {
         let screen = try await open(history(60))
         screen.controller.animationsOffForTests = true
@@ -2874,10 +2653,7 @@ import UIKit
         screen.controller.scrollViewDidEndDragging(list, willDecelerate: false)
     }
 
-    /// The perf test's worst case holds what it claims: the screen opened on `scrollDeep` shows
-    /// all 3,000 messages, and still does after a scroll comes to rest at the newest (Codex
-    /// review, round 9 and the round on 2f6b19b98: the open let the pages go before the first
-    /// swipe).
+    /// Still after a scroll comes to rest at the newest.
     @Test func theDeepScrollScenarioHoldsTheWholeHistory() async throws {
         let conversation = MessagesFixtureModel.Conversation.longGroup
         let model = MessagesFixtureModel(.scrollDeep, sendDelay: .seconds(600))
@@ -2891,8 +2667,8 @@ import UIKit
         controller.view.layoutIfNeeded()
         let screen = Screen(controller: controller, model: model, window: window)
         defer { model.setVisible(false, conversation: conversation) }
-        // Half a page in: each message that comes in (one every 1.5 s) slides the window of 3,000
-        // by one, so the very first leaves whatever the screen does.
+        // Half a page in: each message that comes in (one every 1.5 s) slides the window by one, so
+        // the very first leaves whatever the screen does.
         let oldest = MessagesFixtureModel.id(200_000 + MessagesFixtureModel.windowPage / 2)
         try await settle(screen) { $0.controller.indexByMessage[oldest] != nil }
         scroll(screen, toDistanceFromEnd: 0)
@@ -2901,7 +2677,7 @@ import UIKit
         #expect(screen.model.messages(in: conversation).count >= 3000)
     }
 
-    /// The newest message grows after it showed (reactions, "Edited"): it stays whole.
+    /// By reactions or "Edited".
     @Test func theNewestGrowingInPlaceStaysWhole() async throws {
         let screen = try await open(history(60))
         var messages = screen.model.messages(in: conversation)
@@ -2917,13 +2693,8 @@ import UIKit
         #expect(shows(screen, last.id), "\(describe(screen))")
     }
 
-    /// Past `FixedChoices.messagesMeasureOnMainLimit` (just over the limit, a typical 60-message
-    /// chat, and `FixedChoices.messagesMeasureWindow`), an arrival at the newest measures off the
-    /// main thread, shows above the composer, keeps the place on `.newest`, and does not jump the
-    /// first visible message row (lead ruling, 2026-12-13). Proves the actual thread inside the
-    /// detached measure work (`lastMeasureRanOnMainForTests`), not only dispatch counters, so a
-    /// regression that ran arrival measuring on the main thread and hitched scrolling cannot pass
-    /// falsely (Codex r2 on 510b4bb73).
+    /// The actual thread of the detached measure is read (`lastMeasureRanOnMainForTests`), not only
+    /// dispatch counters.
     @Test(arguments: [FixedChoices.messagesMeasureOnMainLimit + 1, 60, FixedChoices.messagesMeasureWindow])
     func anArrivalInAChatJustOverTheOnMainLimitMeasuresOffTheMainThread(count: Int) async throws {
         let messages = history(count)
@@ -2971,9 +2742,8 @@ import UIKit
         #expect(abs(shift - expectedShift) < 0.5, "the first visible message row jumped by \(shift - expectedShift) pt: \(describe(screen))")
     }
 
-    /// Opening a chat measures its first rows (up to `FixedChoices.messagesMeasureWindow`) on the
-    /// main thread so the first frame is never blank; longer histories measure the rest off it.
-    /// Confirms the actual thread via `lastMeasureRanOnMainForTests` (Codex r2 on 510b4bb73).
+    /// Up to `FixedChoices.messagesMeasureWindow`, so the first frame is never blank; longer
+    /// histories measure the rest off it.
     @Test func theFirstRowsOnOpenMeasureOnTheMainThread() throws {
         for count in [60, FixedChoices.messagesMeasureWindow + 60] {
             let messages = history(count)
@@ -3002,9 +2772,6 @@ import UIKit
         }
     }
 
-    /// Sending in a 60-message chat while reading a little above the end measures off the main
-    /// thread (`FixedChoices.messagesMeasureOnMainLimit`), brings the sent bubble above the
-    /// composer, and follows the newest message.
     @Test func aSendInASixtyMessageChatWhileReadingAboveShowsAndFollows() async throws {
         let screen = try await open(history(60))
         let controller = screen.controller
@@ -3025,12 +2792,8 @@ import UIKit
         #expect(!controller.sendSignpostOpen, "messages.send is still open")
     }
 
-    /// Tapping Send in a chat (short or 3,000 messages long) leaves the person's own bubble
-    /// missing until the whole loaded window finishes measuring off the main thread instead of
-    /// showing at once above the composer (lead, 2026-12-13). If the sent row is missing from
-    /// `indexByMessage`, maps to another message, or lays out outside the visible viewport under
-    /// the composer, the person still cannot see their bubble right after tapping Send (Codex r3
-    /// on 95c03ee67).
+    /// The sent row must be in `indexByMessage`, be this message's, and lie in the visible viewport
+    /// above the composer.
     @Test(.timeLimit(.minutes(1)), arguments: [60, 3000])
     func aSentMessageShowsBeforeTheWindowsMeasureEnds(count: Int) async throws {
         let messages = history(count)
@@ -3042,7 +2805,6 @@ import UIKit
         try #require(controller.followsNewest, "n=\(count): did not open following the newest message: \(describe(screen))")
         let earlierRowIDs = controller.rows.map(\.id)
 
-        // Hold every off-main measure until the end of the test.
         let gate = MeasureGate()
         controller.measureBarrierForTests = { await gate.hold() }
         defer {
@@ -3145,13 +2907,9 @@ import UIKit
         )
     }
 
-    /// The send-tail fast path produces the exact same row ids, kinds and heights as the
-    /// whole-window off-main measure that follows it, with zero offset shift when the window's
-    /// measure lands — both for a send continuing the last run and for a send starting a new
-    /// day/time group past `FixedChoices.messagesTimeBreakSeconds`. If the fast tail disagrees
-    /// with the full window on bubble status, run boundaries, or footer text, the previous
-    /// bubble's "Delivered" footer or run tail flickers and flips when the off-main measure lands
-    /// (Codex r3 on 95c03ee67).
+    /// The fast rows have the same ids, kinds and heights as the window's measure, or the bubble
+    /// before would flicker as it lands. For a send that continues the last run, and one that
+    /// starts a new time group (`FixedChoices.messagesTimeBreakSeconds`).
     @Test(.timeLimit(.minutes(1)))
     func theSentMessagesFastRowsMatchTheWindowsMeasure() async throws {
         struct BubbleSnapshot {
@@ -3206,21 +2964,20 @@ import UIKit
         for startsNewGroup in [false, true] {
             let label = startsNewGroup ? "newGroup" : "sameRun"
             var messages = history(60)
-            // Message 59 is the user's own: give it a `.delivered` footer so the send must clear
-            // its footer and update its run-end state identically in both paths.
+            // The user's own, with a `.delivered` footer that the send must clear the same way in
+            // both paths.
             messages[59].delivery = .delivered
             if startsNewGroup {
-                // Strictly older than `FixedChoices.messagesTimeBreakSeconds` before any `Date()`
-                // a send creates, so `ChatTimeline` inserts a time/day separator for the send.
+                // Older than `FixedChoices.messagesTimeBreakSeconds` before the send, so
+                // `ChatTimeline` inserts a time line.
                 let base = min(Date(), MessagesFixtureModel.referenceNow)
                 let lastDate = base.addingTimeInterval(-(FixedChoices.messagesTimeBreakSeconds + 600))
                 for index in messages.indices {
                     messages[index].date = lastDate.addingTimeInterval(-90 * Double(messages.count - 1 - index))
                 }
             } else {
-                // Past `Date()` and the fixture clock, and away from midnight, so
-                // `MessagesFixtureModel.send`'s `max(Date(), newest + 1)` lands 1 s after
-                // `messages[59]` on the same day.
+                // Past `Date()` and the fixture clock, and away from midnight, so the send lands 1
+                // s after `messages[59]` on the same day (`max(Date(), newest + 1)`).
                 var anchor = max(Date(), MessagesFixtureModel.referenceNow).addingTimeInterval(300)
                 if !Calendar.current.isDate(anchor, inSameDayAs: anchor.addingTimeInterval(60)) {
                     anchor = anchor.addingTimeInterval(120)
@@ -3238,7 +2995,6 @@ import UIKit
             }
             let tailMeasuresBefore = controller.sendTailMeasuresForTests
 
-            // Hold the off-main whole-window measure until after the fast rows are recorded.
             let gate = MeasureGate()
             controller.measureBarrierForTests = { await gate.hold() }
             defer {
@@ -3330,9 +3086,7 @@ import UIKit
         }
     }
 
-    /// Sending a message while an earlier edit's off-main measure is still in flight shows the
-    /// new bubble beside the edited message's stale pre-edit text until the replacement measure
-    /// lands (Codex r3 on 95c03ee67).
+    /// The edited message's pre-edit text must not stay beside the new bubble.
     @Test(.timeLimit(.minutes(1)))
     func aSendDuringAnEarlierChangesMeasureNeverShowsTheOldRow() async throws {
         let messages = history(60)
@@ -3355,7 +3109,6 @@ import UIKit
         }
         try #require(bubbleTexts(for: editedID) == [oldText], "message 55 did not open with its original text")
 
-        // Hold every off-main measure until after the send is checked under the gate.
         let gate = MeasureGate()
         controller.measureBarrierForTests = { await gate.hold() }
         defer {
@@ -3437,9 +3190,7 @@ import UIKit
         )
     }
 
-    /// `reveal(fromGallery:)` for a message only in an earlier page loads pages until it arrives,
-    /// stops at the first match (never spinning `0..<.max` after `found != nil`), runs `then` and
-    /// `finally` once each, and lands with the message on screen.
+    /// It stops at the first match, and runs `then` and `finally` once each.
     @Test(.timeLimit(.minutes(1)))
     func revealFromGalleryLoadsEarlierPageAndStopsAtMatch() async throws {
         let chat = MessagesFixtureModel.Conversation.longGroup
@@ -3479,9 +3230,8 @@ import UIKit
         #expect(screen.model.hasEarlier(in: chat), "findEarlier kept loading pages past the first match")
     }
 
-    /// A quote search waiting on an earlier page gives way when `reveal(fromGallery:)` is called
-    /// for a loaded message (even while its rows are still being measured): the view ends on the
-    /// gallery's message (the newest intent), and `finally` runs once.
+    /// Even while its rows are still being measured: the view ends on the gallery's message, the
+    /// newest intent.
     @Test(.timeLimit(.minutes(1)))
     func revealFromGalleryForLoadedMessageSupersedesWaitingQuoteSearch() async throws {
         let chat = MessagesFixtureModel.Conversation.longGroup

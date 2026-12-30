@@ -2,13 +2,11 @@ import Foundation
 import Testing
 @testable import BrowserCore
 
-/// Frameless mode's rules (docs/research/frameless-plan.md, section 2).
 @Suite struct FramelessRulesTests {
     private func url(_ text: String) -> URL? { URL(string: text) }
 
     private var reading: FramelessState { FramelessState(url: url("https://site.example/a")) }
 
-    /// Any web page, whatever it did to its fields and however far its load is.
     @Test func aWebPageMayHideItsControls() {
         #expect(FramelessRules.mayHide(reading))
         for change: (inout FramelessState) -> Void in [
@@ -24,7 +22,8 @@ import Testing
         }
     }
 
-    /// Only an assistive technology ends it. Whatever else needs the bars has them for a while.
+    /// Only an assistive technology ends it; anything else that needs the bars has them for a
+    /// while.
     @Test func whatNeedsTheBarsIsAPause() {
         typealias Change = (inout FramelessState) -> Void
         let pauses: [(FramelessPause, Change)] = [
@@ -40,19 +39,16 @@ import Testing
             #expect(FramelessRules.mayHide(state) == state.isInPageField, "a push says more than a focus nobody types in")
             #expect(FramelessRules.outcome(with { change(&$0); $0.usesAssistiveTech = true }) == .end(.accessibility))
         }
-        // Find has its own bar: it stays, but nothing begins under it.
         #expect(FramelessRules.outcome(with { $0.isFindOpen = true }) == .stay)
         #expect(!FramelessRules.mayHide(with { $0.isFindOpen = true }))
     }
 
-    /// Another site, a load, and a link's new tab before it has an address.
     @Test func itStaysThroughEveryLoad() {
         for address in ["https://site.example/b", "https://other.example/", nil] {
             #expect(FramelessRules.outcome(with { $0.condition = .loading; $0.url = address.flatMap(url) }) == .stay)
         }
     }
 
-    /// By itself it goes on only where there is something to see.
     @Test func itComesBackToAPageThatShowsSomething() {
         #expect(FramelessRules.mayReturn(reading))
         #expect(FramelessRules.mayReturn(with { $0.condition = .loading }))
@@ -81,7 +77,8 @@ import Testing
         #expect(!FramelessRules.mayAsk(from: (tab, page), over: nil, barsAreAway: true, isUnderSheet: false))
     }
 
-    /// The certificate warning names its host itself, but its answer is for the tab whose address is seen.
+    /// The certificate warning names its host itself, but its answer is for the tab whose address
+    /// is seen.
     @Test func whereACertificateIsWarnedOf() {
         let tab = TabID()
         #expect(FramelessRules.mayWarn(of: tab, over: tab, barsAreAway: true, isUnderSheet: false))
@@ -91,7 +88,6 @@ import Testing
         #expect(FramelessRules.mayWarn(of: TabID(), over: tab, barsAreAway: false, isUnderSheet: true), "with the bars here, as ever")
     }
 
-    /// Only the input that closes the reader is no use of the bars.
     @Test func usingTheBarsInTheReaderCounts() {
         var use = FramelessControlUse()
         use.touched(at: 1)
@@ -155,7 +151,6 @@ import Testing
         #expect(!whole.enters(travel: -5, speed: flick), "never past where it began")
     }
 
-    /// The small pill goes on from where it stands, and back to there.
     @Test func pushMovesTheBarFromWhereItIs() {
         let pill = FramelessPush(from: 1, to: 2, length: 66, room: 40)
         #expect(pill.place(at: 0) == 1 && pill.place(at: 33) == 1.5)
@@ -164,7 +159,7 @@ import Testing
         #expect(FramelessPush(from: 0, to: 1, length: 0).place(at: 1) == 1, "a bar of no height")
     }
 
-    /// Near the edge less is enough, and never as little as a slipping tap.
+    /// Never as little as a slipping tap.
     @Test(arguments: [(80.0, 24.0), (30, 21), (20, 14), (6, 12)])
     func pushNearTheEdgeIsShorter(room: Double, distance: Double) {
         #expect(abs(FramelessPush(from: 1, to: 2, length: 66, room: room).distance - distance) < 0.001)
@@ -182,11 +177,10 @@ import Testing
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         #expect(FramelessHintRecord.mayShow(in: defaults))
-        // A tap on the edge before the hint could be read, and every other way back, teach nothing.
         FramelessHintRecord.cameBack(.edge, wasRead: false, in: defaults)
         for end in FramelessEnd.allCases where end != .edge { FramelessHintRecord.cameBack(end, wasRead: true, in: defaults) }
         #expect(FramelessHintRecord.mayShow(in: defaults))
-        // What the first builds noted for any tap no longer counts, and is gone.
+        // The retired key counted any tap; it is ignored and removed.
         defaults.set(true, forKey: FramelessHintRecord.retiredKey)
         #expect(FramelessHintRecord.mayShow(in: defaults))
         #expect(defaults.object(forKey: FramelessHintRecord.retiredKey) == nil)

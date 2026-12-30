@@ -30,7 +30,7 @@ import Testing
     }
 
     @Test func youTubeOpensInTheFrameAndOtherPagesAsPages() throws {
-        // YouTube joined Post View on 2026-12-08: its privacy-enhanced embed.
+        // YouTube's privacy-enhanced embed.
         let video = try #require(FramedPost(card("https://youtu.be/dQw4w9WgXcQ?si=x")))
         #expect(video.url.absoluteString == "https://www.youtube.com/watch?v=dQw4w9WgXcQ")
         #expect(FramedPost(card("https://www.youtube.com/shorts/tPEE9ZwTmy0"))?.isVideo == true)
@@ -82,7 +82,6 @@ import Testing
 
     @Test func aPostThePlatformWillNotShowFallsBack() {
         var watch = watch("https://www.instagram.com/p/CU5Ok8WhUNm/")
-        // Before its frame loaded, the measure wait decides nothing.
         watch.noteMeasureWaitEnded()
         #expect(watch.phase == .loading)
         watch.note(.frameLoad(ms: 300))
@@ -116,7 +115,6 @@ import Testing
         stopped.note(.frameLoad(ms: 500))
         stopped.noteStopped()
         #expect(stopped.phase == .stopped)
-        // The fallback stays the fallback when its web view goes.
         walled.noteStopped()
         #expect(walled.phase == .unavailable)
         stopped.rest()
@@ -130,7 +128,6 @@ import Testing
         state.condition = .loaded
         state.isPostFrame = true
         let rules = ControlRules(state)
-        // What needs a real page is gone until the user goes on to the full site.
         #expect(!rules.findOnPage)
         #expect(!rules.zoom)
         #expect(!rules.hideItems)
@@ -139,7 +136,6 @@ import Testing
         #expect(rules.translate == .hidden)
         #expect(rules.reader == .hidden)
         #expect(rules.cookieBanners == .hidden)
-        // The post's real address shares and copies, and Reload reloads the embed.
         #expect(rules.shareAndCopy)
         #expect(rules.reload == .reload)
     }

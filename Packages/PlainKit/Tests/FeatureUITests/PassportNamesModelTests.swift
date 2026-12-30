@@ -5,22 +5,19 @@ import MessagesCore
 import Testing
 @testable import FeatureUI
 
-/// Passport > Your Name in Comments (docs/research/comment-mentions-design.md §1.4a): the model's
-/// states, paging and removals against a scripted source.
+/// Passport > Your Name in Comments.
 @MainActor
 @Suite struct PassportNamesModelTests {
-    /// Messages, scripted: each read and removal answers from a queue, and can be held.
+    /// Each read and removal answers from a queue, and can be held.
     @MainActor @Observable final class Source: CommentNamesSource {
         var sessionAccountID: String? = "account-a"
         var canListNames = true
-        /// Holds a removal of that comment until opened.
         @ObservationIgnored var removalGates: [UUID: Gate] = [:]
         var pages: [Result<CommentNamesPage, CommentsError>] = []
         var removals: [Result<Void, CommentsError>] = []
-        /// What each call was given: the cursor, and the account it was bound to.
+        /// The cursor, and the account it was bound to.
         private(set) var reads: [(cursor: String?, account: String?)] = []
         private(set) var removed: [(id: UUID, account: String?)] = []
-        /// Holds the next read until opened.
         var readGate: Gate?
 
         func namesInComments(cursor: String?, as account: String?) async throws(CommentsError) -> CommentNamesPage {
@@ -96,7 +93,7 @@ import Testing
         #expect(model.rows == [Self.row(1)])
     }
 
-    /// A server without the list (an older one answers 404): no row in the Passport.
+    /// A server without the list answers 404.
     @Test func aServerWithoutTheListHidesTheRow() async {
         let source = Source()
         source.pages = [.failure(.notFound)]
@@ -182,9 +179,8 @@ import Testing
         #expect(model.removalFailed)
     }
 
-    /// Lead, 2026-12-11: a removal of a name whose comment was deleted or hidden between the
-    /// list's load and the swipe ends with the row gone and no error. The server answers a
-    /// removal the same for every comment; a "not found" from anywhere on the way counts too.
+    /// The server answers a removal the same for every comment; a "not found" from anywhere on the
+    /// way counts too.
     @Test func aRemovalOfACommentGoneSinceTheLoadEndsWithTheRowGoneAndNoError() async {
         let source = Source()
         source.pages = [.success(CommentNamesPage(rows: [Self.row(1), Self.row(2)], count: 2))]
@@ -198,8 +194,8 @@ import Testing
         #expect(model.value == "None")
     }
 
-    /// Independent round 38, item 2: a removal answered "not found" (a server without the
-    /// route) removed nothing: the row comes back and the failure shows.
+    /// A server without the route answers "not found": nothing was removed, so the row comes back
+    /// and the failure shows.
     @Test func aRemovalAnsweredNotFoundBringsTheRowBack() async {
         let source = Source()
         source.pages = [.success(CommentNamesPage(rows: [Self.row(1)], count: 1))]
@@ -212,8 +208,7 @@ import Testing
         #expect(model.value == "1")
     }
 
-    /// Codex code round 33, item 3: two refused removals out at once came back in the wrong
-    /// order. Each comes back in the list's own order, whatever order the refusals arrive in.
+    /// Each comes back in the list's own order, whatever order the refusals arrive in.
     @Test func refusedRemovalsComeBackInTheListsOrder() async {
         let source = Source()
         source.pages = [.success(CommentNamesPage(rows: [Self.row(1), Self.row(2), Self.row(3)], count: 3))]
@@ -234,8 +229,7 @@ import Testing
         #expect(model.value == "3")
     }
 
-    /// Codex code round 33, item 2: every loaded row removed while more pages wait is not an
-    /// empty list; after a failed page it offers Try Again, not the empty state.
+    /// After a failed page it offers Try Again, not the empty state.
     @Test func removingEveryLoadedRowWithMoreToComeIsNotEmpty() async {
         let source = Source()
         source.pages = [
@@ -260,7 +254,7 @@ import Testing
         #expect(model.value == "None")
     }
 
-    /// Codex code round 33, item 4: the row waits for a ready phone (or a ban), then reads once.
+    /// Or for a ban, then reads once.
     @Test func theListWaitsForAReadyPhoneThenLoads() async {
         let source = Source()
         source.canListNames = false
@@ -277,9 +271,8 @@ import Testing
         #expect(source.reads.count == 1)
     }
 
-    /// Independent round 30, item 1: the account changes while the list is open (a Sign Out, an
-    /// account deleted on another phone, another account). The old rows go at once; a removal
-    /// refused afterwards puts nothing back; the new account's list is read.
+    /// A Sign Out, an account deleted on another phone, another account: the old rows go at once, a
+    /// removal refused afterwards puts nothing back, and the new account's list is read.
     @Test func anAccountChangeClearsTheListAndReadsTheNewOnes() async {
         let source = Source()
         source.pages = [
@@ -294,7 +287,6 @@ import Testing
         model.startFollowing()
         let removal = Task { await model.remove(Self.row(1)) }
         while source.removed.isEmpty { await Task.yield() }
-        // Signed out: nothing of account A stays on screen.
         source.sessionAccountID = nil
         await until { model.phase == .loading }
         #expect(model.rows.isEmpty)
@@ -310,8 +302,7 @@ import Testing
         #expect(source.reads.last?.account == "account-b")
     }
 
-    /// Codex round 34, item 3: account C signs in while B's first read is still out. B's answer
-    /// is dropped and C's list is read.
+    /// B's answer is dropped and C's list is read.
     @Test func aSecondAccountChangeDuringARead() async {
         let source = Source()
         source.pages = [
@@ -334,10 +325,9 @@ import Testing
         #expect(source.reads.map(\.account) == ["account-a", "account-b", "account-c"])
     }
 
-    /// Codex round 34, item 1, and independent round 31, item 1: a reopen while a page request
-    /// is out. Paging starts over with the new read; the old page's answer is dropped. Codex
-    /// round 43, item 1: the list pages on by itself, with no second loadMore (the last row may
-    /// be the same one, already on screen, so its onAppear never comes again).
+    /// Paging starts over with the new read; the old page's answer is dropped. The list pages on by
+    /// itself, with no second loadMore: the last row may be the same one, already on screen, so its
+    /// onAppear never comes again.
     @Test func aReopenWhilePagingKeepsPagingAlive() async {
         let source = Source()
         source.pages = [
@@ -361,9 +351,7 @@ import Testing
         #expect(!model.isPaging)
     }
 
-    /// Independent round 31, item 2, and Codex round 34, item 2: a reread while a removal is
-    /// out, both orders. A reread never brings the row back; the removal's outcome stands
-    /// either way, and the count follows it once.
+    /// In both orders. The removal's outcome stands either way, and the count follows it once.
     @Test func aRereadDuringARemovalBothOrders() async {
         for refusalFirst in [false, true] {
             let source = Source()
@@ -386,8 +374,6 @@ import Testing
             if refusalFirst {
                 removal.release(); await removing.value
                 reread.release(); await reading.value
-                // Wait for the overlap's follow-up reread to settle in both orders (Codex round
-                // 46, item 6).
                 await until { source.reads.count == 3 && model.phase == .loaded && model.value == "2" }
             } else {
                 reread.release(); await reading.value
@@ -408,8 +394,8 @@ import Testing
         }
     }
 
-    /// Codex round 35, item 1: paging asked while a refresh's first page is out waits for its
-    /// cursor; it never pages on the old one.
+    /// Paging asked while a refresh's first page is out waits for its cursor; it never pages on the
+    /// old one.
     @Test func noPagingWhileARefreshIsOut() async {
         let source = Source()
         source.pages = [
@@ -427,15 +413,14 @@ import Testing
         #expect(source.reads.count == 2, "no page on the old cursor")
         gate.release()
         await refreshing.value
-        // Codex round 38, item 1: the page asked meanwhile goes on the new cursor by itself.
+        // By itself, on the new cursor.
         await until { model.rows.count == 3 }
         #expect(source.reads.map(\.cursor) == [nil, nil, "new"])
         #expect(model.rows == [Self.row(1), Self.row(2), Self.row(3)])
     }
 
-    /// Independent round 40, item 3 (design §1.4a, "Failed or offline"): a reread that fails says
-    /// so over a list kept from before, an empty one ("None") included, and paging asked
-    /// meanwhile waits for Try Again. Try Again reads the list anew.
+    /// Over a list kept from before, an empty one ("None") included; paging asked meanwhile waits
+    /// for Try Again, which reads the list anew.
     @Test func aFailedRereadSaysSoOverAKeptList() async {
         for empty in [false, true] {
             let source = Source()
@@ -470,8 +455,8 @@ import Testing
         }
     }
 
-    /// Codex round 35, item 2: the account changes and a refresh runs before the observer has.
-    /// The read is the new account's, and the old rows are gone even when it fails.
+    /// A refresh runs before the observer has seen the account change: the read is the new
+    /// account's, and the old rows are gone even when it fails.
     @Test func aRefreshAfterAnAccountChangeForgetsTheOldList() async {
         let source = Source()
         source.pages = [
@@ -488,8 +473,8 @@ import Testing
         #expect(source.reads.last?.account == "account-b")
     }
 
-    /// Codex round 35, item 3, and independent round 32: a removal from a later page while a
-    /// reread is out. Once it settles the list is read again, so the count is the server's.
+    /// A removal from a later page while a reread is out: once it settles the list is read again,
+    /// so the count is the server's.
     @Test func aRemovalPastTheFirstPageDuringARereadKeepsTheCountTrue() async {
         for refused in [false, true] {
             let source = Source()
@@ -518,8 +503,7 @@ import Testing
         }
     }
 
-    /// Codex round 36, item 1: a refused removal of the last loaded row while more pages wait
-    /// comes back here (the next page starts past it), and the list pages on.
+    /// The next page starts past the row, so it comes back here, and the list pages on.
     @Test func aRefusedLastLoadedRowComesBack() async {
         let source = Source()
         source.pages = [
@@ -536,8 +520,8 @@ import Testing
         #expect(model.rows == [Self.row(1), Self.row(2), Self.row(3)])
     }
 
-    /// Codex round 36, item 2: a removal that settles while a reread is out, both outcomes. The
-    /// list is read again once the reread comes back, so the count is the server's.
+    /// For both outcomes the list is read again once the reread comes back, so the count is the
+    /// server's.
     @Test func aRemovalSettlingDuringARereadKeepsTheCountTrue() async {
         for refused in [false, true] {
             let source = Source()
@@ -564,7 +548,7 @@ import Testing
         }
     }
 
-    /// Codex round 34, item 4: a model nobody holds goes, following or not; nothing waits on it.
+    /// Following or not; nothing waits on it.
     @Test func aFollowingModelIsFreedWhenLetGo() async {
         let source = Source()
         source.pages = [.success(CommentNamesPage(rows: [], count: 0))]
@@ -579,7 +563,7 @@ import Testing
         #expect(gone == nil)
     }
 
-    /// Waits for `condition`, turn by turn (each turn lets the model's work go on).
+    /// Each turn lets the model's work go on.
     private func until(_ condition: () -> Bool) async {
         for _ in 0..<2_000 where !condition() { await Task.yield() }
     }
@@ -595,7 +579,6 @@ import Testing
         #expect(opened == [CommentMentionTarget(host: "example.com", comment: Self.row(1).commentID, page: nil)])
     }
 
-    /// A Try Again while an earlier read is out: the earlier answer is stale and not shown.
     @Test func aStaleFirstReadIsNotShown() async {
         let source = Source()
         source.pages = [
@@ -613,8 +596,8 @@ import Testing
         #expect(model.rows == [Self.row(1)])
     }
 
-    /// Codex round 44, item 2: a comment deleted and posted again under the same id shows in a
-    /// fresh read started after the earlier removal settled (never hidden for the account's life).
+    /// A read started after the removal settled shows it: the id is never hidden for the account's
+    /// life.
     @Test func aCommentPostedAgainUnderARemovedIdShowsInAFreshRead() async {
         let source = Source()
         source.pages = [
@@ -631,8 +614,7 @@ import Testing
         #expect(model.value == "1")
     }
 
-    /// Codex round 44, item 2: a read that started before a removal settled still hides that row
-    /// when its answer arrives after the removal succeeded.
+    /// The read's answer arrives after the removal succeeded.
     @Test func aReadOutBeforeTheRemovalSettledStillHidesIt() async {
         let source = Source()
         source.pages = [
@@ -647,7 +629,8 @@ import Testing
         let reading = Task { await model.refresh() }
         await until { source.reads.count == 2 }
         await model.remove(Self.row(1))
-        // Hold the follow-up reread that the overlap schedules, so we check the gated read's own rows.
+        // Holds the follow-up reread that the overlap schedules, to check the gated read's own
+        // rows.
         source.readGate = followup
         reread.release()
         await reading.value
@@ -657,8 +640,8 @@ import Testing
         #expect(model.rows.isEmpty)
     }
 
-    /// Codex round 44, item 3: a refresh after a failed page clears `pagingFailed` but preserves
-    /// the paging demand, so the refreshed first page pages on by itself without a manual loadMore.
+    /// A refresh after a failed page clears `pagingFailed` but keeps the paging demand, so the
+    /// refreshed first page pages on by itself.
     @Test func aRefreshAfterAFailedPagePagesOn() async {
         let source = Source()
         source.pages = [
@@ -679,9 +662,8 @@ import Testing
         #expect(!model.isPaging)
     }
 
-    /// Codex round 45, item 4: while a removal is still out when a first page lands, the count
-    /// stays hidden (nil) instead of showing "None" beside a row; once the removal settles, the
-    /// reread sets the real count.
+    /// The count stays hidden (nil) rather than say "None" beside a row; once the removal settles,
+    /// the reread sets it.
     @Test func aFirstPageWithARemovalOutShowsNoCountUntilItSettles() async {
         let source = Source()
         source.pages = [
@@ -708,8 +690,7 @@ import Testing
         #expect(model.rows == [Self.row(2)])
     }
 
-    /// Codex round 46, item 4: a banned account with a session account id can still list and
-    /// remove its name even when the ban's rule lookup failed (`bannedRule == nil`).
+    /// Even when the ban's rule lookup failed (`bannedRule == nil`).
     @Test func aBannedSessionWithNoRuleCanListNames() async {
         let service = MessagesService.preview(signedIn: false)
         while service.account != .signedOut {
@@ -730,9 +711,8 @@ import Testing
         #expect(service.canListNames)
     }
 
-    /// Codex round 51, item 7: the displayed count is suppressed from the moment a removal starts,
-    /// including before any refresh, so swiping Remove My Name on the last row never exposes
-    /// "None" while a removal is still in flight.
+    /// From the moment a removal starts, before any refresh, so removing the last row never shows
+    /// "None" while the removal is in flight.
     @Test func row_c51_7_displayedCountSuppressedImmediatelyWhenRemovalStarts() async {
         let source = Source()
         source.pages = [.success(CommentNamesPage(rows: [Self.row(1)], count: 1))]
@@ -744,20 +724,17 @@ import Testing
         await model.load()
         #expect(model.value == "1")
 
-        // Start a held removal on the last row without triggering any refresh.
         let refused = Task { await model.remove(Self.row(1)) }
         await until { source.removed.count == 1 }
         #expect(model.rows.isEmpty)
         #expect(model.value == nil, "count suppressed immediately while removal is outstanding")
 
-        // When refused, the row and count return without ever showing "None".
         refusedGate.release()
         await refused.value
         #expect(model.rows == [Self.row(1)])
         #expect(model.value == "1")
         #expect(model.removalFailed)
 
-        // When accepted, the count stays suppressed while held and becomes "None" only once settled.
         let acceptedGate = Gate()
         source.removalGates = [Self.row(1).commentID: acceptedGate]
         let accepted = Task { await model.remove(Self.row(1)) }
@@ -770,8 +747,8 @@ import Testing
     }
 
     #if os(iOS)
-    /// Independent round 45, item 3: opening Passport for the first time runs one first-page read
-    /// (started by `startFollowing()`), and opening it again after it has loaded or failed refreshes.
+    /// The first open runs one first-page read (started by `startFollowing()`); each later one
+    /// refreshes.
     @Test func firstPassportOpenReadsOnceAndSecondOpenRefreshes() async {
         let source = Source()
         source.pages = [
@@ -806,9 +783,8 @@ import Testing
         #expect(failing.reads.count == 2, "reopening after a failure refreshes")
     }
 
-    /// Codex round 49, item 5: opening Passport against an older server that returns 404 leaves
-    /// the row hidden (`.unavailable`), and reopening Passport after the server gains the endpoint
-    /// refreshes and shows the row.
+    /// An older server answers 404 and the row stays hidden (`.unavailable`); once the server has
+    /// the endpoint, reopening refreshes and shows it.
     @Test func row_c49_5_reopeningAfterUnavailableShowsTheRowWhenEndpointAppears() async {
         let source = Source()
         source.pages = [
@@ -821,8 +797,6 @@ import Testing
         #expect(first.isShown?() == false, "404 hides the row while the endpoint is unavailable")
         #expect(first.value?() == nil)
 
-        // The server now serves the endpoint: reopening Passport refreshes from `.unavailable` and
-        // shows the row.
         let reopened = MessagesSafety.namesEntry(messages: source, openComment: { _ in })
         await until { source.reads.count == 2 && model.phase == .loaded }
         #expect(source.reads.count == 2)

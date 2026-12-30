@@ -1,7 +1,6 @@
 import BrowserCore
 import Testing
 
-/// Toasts behind a sheet: none lost, failures first, old news not replayed.
 struct WaitingToastsTests {
     @Test func failuresFirstThenInOrder() {
         var waiting = WaitingToasts<String>()

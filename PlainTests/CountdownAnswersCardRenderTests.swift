@@ -4,10 +4,8 @@ import SwiftUI
 import UIKit
 import XCTest
 
-/// The countdown card's answers (countdown-answers-clear): the paper (day) card, which the
-/// simulator's Lock Screen never shows, with "👍 I'm in", "⏳ Late", "👎 Can't", first time and
-/// answered, drawn twice five seconds apart; and the expanded island with a long name and two
-/// lines of words, whose answers must never be cut.
+/// The paper (day) card, which the simulator's Lock Screen never shows, and the expanded island,
+/// whose answers must never be cut.
 @MainActor
 final class CountdownAnswersCardRenderTests: XCTestCase {
     private func record(tag: String, answer: String?, sender: String = "Ana", label: String = "Rocket League at 9") -> CountdownActivityRecord {
@@ -23,9 +21,7 @@ final class CountdownAnswersCardRenderTests: XCTestCase {
         CountdownActivityAttributes.ContentState(e: Date().timeIntervalSince1970 + 18 * 60 + 42, z: 0)
     }
 
-    /// The expanded island's row fits the system's expanded height (160 pt with the camera's
-    /// 37 pt band above it), first time, with a long name and two lines of words, at the default
-    /// and the largest text the island takes: the answers are always whole.
+    /// The system's expanded height is 160 pt, with the camera's 37 pt band above the row.
     func testTheExpandedIslandNeverCutsTheAnswers() throws {
         let long = record(
             tag: "render-long-\(UUID().uuidString)", answer: nil, sender: "Maximiliano Fernández-Okafor",
@@ -41,8 +37,7 @@ final class CountdownAnswersCardRenderTests: XCTestCase {
         }
     }
 
-    /// The day card and the island, first time and answered, each drawn twice 5 s apart, as
-    /// pictures for the lead (`PLAIN_CAPTURE=1`).
+    /// Each drawn twice, 5 s apart, as pictures (`PLAIN_CAPTURE=1`).
     func testCaptureDayCardAndIsland() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let first = record(tag: "render-first-\(UUID().uuidString)", answer: nil)
@@ -79,7 +74,7 @@ final class CountdownAnswersCardRenderTests: XCTestCase {
                 try attach(island, "island-expanded-\(name)-\(moment)")
             }
             if moment == "0s" {
-                // The second picture five seconds later: the moment itself is the event.
+                // The moment itself is the event.
                 let later = expectation(description: "five seconds on")
                 DispatchQueue.main.asyncAfter(deadline: .now() + 5) { later.fulfill() }
                 wait(for: [later], timeout: 10)

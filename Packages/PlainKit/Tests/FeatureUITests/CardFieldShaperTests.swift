@@ -3,8 +3,8 @@ import Foundation
 import Testing
 @testable import FeatureUI
 
-/// The card number and expiry as UIKit edits them: the shaped text, the range an edit replaces and
-/// what it puts there give the new shaped text and the caret.
+/// As UIKit edits them: the shaped text, the range an edit replaces and what it puts there give the
+/// new shaped text and the caret.
 @MainActor
 struct CardFieldShaperTests {
     private typealias Edit = CardFieldShaper.Edit
@@ -15,7 +15,7 @@ struct CardFieldShaperTests {
                              selection: selection)
     }
 
-    /// Keys typed one after another at the caret, as the keyboard sends them.
+    /// At the caret, as the keyboard sends them.
     private func type(_ keys: String, into kind: CardFieldShaper.Kind, from start: Edit = Edit(text: "", caret: 0)) -> Edit {
         keys.reduce(start) { now, key in
             edit(now.text, now.caret, 0, String(key), kind) ?? now
@@ -68,7 +68,7 @@ struct CardFieldShaperTests {
         #expect(edit("", 0, 0, "2029-03", .expiry) == Edit(text: "03/29", caret: 5))
         #expect(edit("", 0, 0, " 03/29 ", .expiry) == Edit(text: "03/29", caret: 5))
         #expect(edit("", 0, 0, "0329", .expiry) == Edit(text: "03/29", caret: 5))
-        // Bug audit W11: six digits are MMYYYY, not 03/20.
+        // Six digits are MMYYYY, not 03/20.
         #expect(edit("", 0, 0, "032029", .expiry) == Edit(text: "03/29", caret: 5))
         #expect(edit("03/20", 0, 5, "122031", .expiry) == Edit(text: "12/31", caret: 5))
     }
@@ -78,7 +78,6 @@ struct CardFieldShaperTests {
         #expect(edit("03/29", 0, 2, "12", .expiry) == Edit(text: "12/29", caret: 2))
         // "3/2" selected and deleted.
         #expect(edit("03/29", 1, 3, "", .expiry) == Edit(text: "09/", caret: 1))
-        // The month's "1" selected and "3" typed over it: the 3 stays, the month reads wrong.
         #expect(edit("12/30", 0, 1, "3", .expiry) == Edit(text: "32/30", caret: 1))
     }
 
@@ -131,9 +130,9 @@ struct CardFieldShaperTests {
         #expect(edit(amex, (amex as NSString).length, 0, "1", .number) == nil)
         // A paste that makes it an American Express number keeps the paste; the end falls off.
         #expect(edit("4242 4242 4242 4242 424", 0, 2, "37", .number) == Edit(text: "3742 424242 42424", caret: 2))
-        // A key typed into a full number goes in; the last digit falls off.
+        // The last digit falls off.
         #expect(edit(full, 0, 0, "1", .number) == Edit(text: "1444 4444 4444 4444 444", caret: 1))
-        // The same digit as the one that falls off: the text reads the same, the caret moves on.
+        // The digit that falls off is the same, so the text reads the same and the caret moves on.
         #expect(edit(full, 0, 0, "4", .number) == Edit(text: full, caret: 1))
         // A paste keeps what fits.
         let sixteen = "4242 4242 4242 4242"

@@ -6,10 +6,8 @@ import Testing
 import UIKit
 @testable import FeatureUI
 
-/// The hidden moves as drawn, frame by frame at a tenth of the speed. A photo's caption under an
-/// opening cover: its words show only once the outline holds them, never as letters cut by the
-/// outline's moving edge (Codex design rounds 1 and 2; the 17 row's reveal strip at the final
-/// code still showed them cut, 2026-12-10). Hide Again: no message is drawn twice.
+/// As drawn, frame by frame at a tenth of the speed: words show only once the outline holds them,
+/// never cut by its moving edge, and Hide Again draws no message twice.
 @MainActor
 @Suite(.serialized)
 struct HiddenRevealCaptionTests {
@@ -31,8 +29,8 @@ struct HiddenRevealCaptionTests {
         window.layer.speed = 0.1
         // The main thread stays busy for half a second after each caption hold, before the
         // transaction commits, as a loaded phone or test Mac may: the words still wait for the
-        // outline, whose spring starts at the commit (FLAKY in tier 1 of ci-green-2, 2026-12-15).
-        // Each hold: a row is held again in the passes that follow, and the last one counts.
+        // outline, whose spring starts at the commit. A row is held again in the passes that
+        // follow, and the last hold counts.
         ChatMessageCell.afterCaptionHoldForTests = {
             let clock = ContinuousClock(), end = clock.now.advanced(by: .milliseconds(500))
             while clock.now < end {}
@@ -69,9 +67,8 @@ struct HiddenRevealCaptionTests {
         print("caption holds:", holds)
     }
 
-    /// Hide Again at the end of a short pane: every row that moves is drawn once. The Duo inner
-    /// screen's strip showed a message twice on its way (2026-12-10): the history was laid out at
-    /// its old place, where that row was off screen, so its cell left and a second one slid in.
+    /// A history laid out at its old place, where a row was off screen, would lose that row's cell
+    /// and slide a second one in.
     @Test(.timeLimit(.minutes(10)), arguments: [CGSize(width: 323, height: 620), CGSize(width: 402, height: 874)])
     func hideAgainDrawsEachMovingRowOnce(_ size: CGSize) async throws {
         // Reduce Motion covers in one frame: the 17-motion matrix row captures that path.
@@ -103,7 +100,7 @@ struct HiddenRevealCaptionTests {
         controller.hiddenVisit.confirm()
         controller.showAllHidden()
         let showAllReady = try await until("Show All settled", prefix: "rep \(rep): ") { controller.coverMovesRunning == 0 && !cells(controller).contains { $0.message?.isCovered == true } && !moving(history) }
-        // At the end, as in the strip: Hide Again shortens the history above where it is read.
+        // Hide Again shortens the history above where it is read.
         history.contentOffset.y = max(0, history.contentSize.height - history.bounds.height)
         history.layoutIfNeeded()
         // A tenth of the speed: many drawn frames of the 0.32 s move.
@@ -222,9 +219,7 @@ struct HiddenRevealCaptionTests {
         #expect(twice.isEmpty, "rep \(rep): a message drawn twice:\n\(twice.prefix(6).joined(separator: "\n"))")
     }
 
-    /// Hide Again, then the same message shown again while its cover is still closing: the
-    /// outline opens from where the cover is drawn, never snapping to its closed size first
-    /// (independent Codex review, round 29).
+    /// The outline opens from where the cover is drawn, never snapping to its closed size first.
     @Test func aShowDuringHideAgainOpensFromWhereTheCoverIs() async throws {
         try #require(UIView.areAnimationsEnabled && !Motion.prefersCrossfade, "the moves run as in the app, Reduce Motion off")
         let (controller, model, window) = try await open()
@@ -246,9 +241,8 @@ struct HiddenRevealCaptionTests {
             guard let drawn = cell(photo.id, controller)?.debugRevealOutline().cover else { return false }
             return drawn.height < open.height - (open.height - closed.height) / 3
         }
-        // The drawn moves held still from the sample to the show: on a loaded Mac the close went
-        // on for more frames than the room below allows before the show was applied (FLAKY in the
-        // merge gate of 2026-12-15). The show still lands mid-close, where the cover is drawn.
+        // The drawn moves are held still from the sample to the show, or on a loaded Mac the close
+        // goes on for more frames than the room below allows. The show still lands mid-close.
         let held = holdTime(window)
         let closing = try #require(cell(photo.id, controller)?.debugRevealOutline().cover, "the cover is closing")
         try #require(closing.height > closed.height + 20, "sampled mid-close: drawn \(closing), closed \(closed)")
@@ -274,16 +268,15 @@ struct HiddenRevealCaptionTests {
         }
         #expect(started, "the reveal was seen running")
         #expect(outlinesSeen > 0, "the reveal's outline was drawn and sampled after the show")
-        // The move ended, as a move: none running, the outline gone (Codex round 40).
+        // The move ended, as a move: none running, the outline gone.
         #expect(controller.coverMovesRunning == 0, "the reveal never ended")
         #expect(cell(photo.id, controller)?.debugRevealOutline().outline == nil, "the outline is gone once it ends")
         // Two points of room: the frames between the last sample and the show.
         #expect(smallest >= closing.height - 2, "the outline snapped toward the closed cover: drawn \(closing) at the show, smallest \(smallest)\n\(samples.joined(separator: "\n"))")
     }
 
-    /// A reveal still opening when its message changes size (an edit makes the caption longer):
-    /// the opening outline goes on to the new size in the same motion, so the message is never
-    /// left cut at the old size and then shown whole at once (independent Codex review, round 24).
+    /// An edit makes the caption longer: the outline goes on to the new size in the same motion, so
+    /// the message is never left cut at the old size and then shown whole at once.
     @Test func anEditDuringARevealOpensTheOutlineToTheNewSize() async throws {
         try #require(UIView.areAnimationsEnabled && !Motion.prefersCrossfade, "the moves run as in the app, Reduce Motion off")
         let (controller, model, window) = try await open()
@@ -301,12 +294,10 @@ struct HiddenRevealCaptionTests {
             return drawn.height > before.height / 3
         }
         try #require(controller.coverMovesRunning > 0, "sampled mid-reveal")
-        // The drawn reveal held still until the edit is laid out: on a loaded Mac the edit took
-        // longer than the rest of the opening, which then ended at the old size first (FLAKY in
-        // the merge gate of 2026-12-15). The edit still lands mid-reveal.
+        // The drawn reveal is held still until the edit is laid out, or on a loaded Mac the opening
+        // ends at the old size first. The edit still lands mid-reveal.
         let held = holdTime(window)
-        // The outline as drawn just before the edit: the first sample after it must follow on
-        // from here, not snap (Codex round 54).
+        // The first sample after the edit must follow on from here, not snap.
         let beforeEdit = cell(photo.id, controller)?.debugRevealOutline().outline
         _ = await model.edit(photo.id, text: "The view from the top, and the long way down the ridge to the lake after", mentions: [], in: conversation)
         try await until("the edit is laid out") { (cell(photo.id, controller)?.debugRevealOutline().content?.height ?? 0) > before.height + 10 }
@@ -325,19 +316,18 @@ struct HiddenRevealCaptionTests {
             last = outline
             try await tick()
         }
-        // The carried move ended, as a move: the outline went, nothing runs (Codex round 40).
+        // The carried move ended, as a move: the outline went, nothing runs.
         #expect(ended, "the outline never went")
         try await until("the move ends") { controller.coverMovesRunning == 0 }
         #expect(controller.coverMovesRunning == 0, "the move never ended")
         let reached = try #require(last, "the outline was seen after the edit")
-        // The outline's last drawn shape before it went: the new size, not the old one.
         #expect(abs(reached.height - target.height) < 4, "the outline ended at \(reached), the message is \(target) (it was \(before))")
         #expect(jumps.isEmpty, "the outline jumped:\n\(jumps.joined(separator: "\n"))")
         #expect(cell(photo.id, controller)?.message?.isCovered == false, "the photo shows")
     }
 
-    /// A new message and an edit during a reveal: the new row waits for the move, and the edited
-    /// row's outline still goes on to its new size in the same motion (Codex round 55).
+    /// The new row waits for the move, and the edited row's outline goes on to its new size in the
+    /// same motion.
     @Test func aNewMessageAndAnEditDuringARevealStillOpenTheOutline() async throws {
         try #require(UIView.areAnimationsEnabled && !Motion.prefersCrossfade, "the moves run as in the app, Reduce Motion off")
         let (controller, model, window) = try await open()
@@ -354,7 +344,7 @@ struct HiddenRevealCaptionTests {
             return drawn.height > before.height / 3
         }
         let rowsBefore = controller.collectionView.numberOfItems(inSection: 0)
-        // The outline as drawn just before: what follows must go on from here (Codex round 57).
+        // The outline as drawn just before: what follows must go on from here.
         let beforeChange = cell(photo.id, controller)?.debugRevealOutline().outline
         _ = model.send(text: "on my way", mentions: [], card: nil, replyingTo: nil, in: conversation)
         _ = await model.edit(photo.id, text: "The view from the top, and the long way down the ridge to the lake after", mentions: [], in: conversation)
@@ -375,8 +365,7 @@ struct HiddenRevealCaptionTests {
         try await until("the new row comes once the move has ended") { controller.collectionView.numberOfItems(inSection: 0) > rowsBefore }
     }
 
-    /// Hide Again while a reveal still opens: the cover closes from the outline as drawn, never
-    /// snapping out to the whole message first (Codex round 50).
+    /// From the outline as drawn, never snapping out to the whole message first.
     @Test func hideAgainDuringARevealClosesFromWhereTheOutlineIs() async throws {
         try #require(UIView.areAnimationsEnabled && !Motion.prefersCrossfade, "the moves run as in the app, Reduce Motion off")
         let (controller, model, window) = try await open()
@@ -428,7 +417,6 @@ struct HiddenRevealCaptionTests {
         controller.collectionView.visibleCells.compactMap { $0 as? ChatMessageCell }
     }
 
-    /// Any row of the history still on its way.
     private func moving(_ history: UICollectionView) -> Bool {
         history.subviews.contains { !($0.layer.animationKeys() ?? []).isEmpty } || !(history.layer.animationKeys() ?? []).isEmpty
     }
@@ -448,7 +436,6 @@ struct HiddenRevealCaptionTests {
         return held
     }
 
-    /// Lets the window's drawn time go on from `held`, at `speed`.
     private func resumeTime(_ window: UIWindow, from held: CFTimeInterval, speed: Float) {
         let layer = window.layer
         layer.speed = speed
@@ -460,8 +447,7 @@ struct HiddenRevealCaptionTests {
         try await Task.sleep(for: .milliseconds(5))
     }
 
-    /// Returns as soon as `condition` holds; the deadline only guards against a hang (our own
-    /// pipeline: 30 s, docs/testing.md).
+    /// The deadline only guards against a hang (docs/testing.md).
     @discardableResult
     private func until(_ what: String, prefix: String = "", _ condition: () -> Bool) async throws -> Bool {
         let clock = ContinuousClock(), end = clock.now.advanced(by: .seconds(30))

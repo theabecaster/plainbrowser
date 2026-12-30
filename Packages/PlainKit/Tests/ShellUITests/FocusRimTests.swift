@@ -4,8 +4,7 @@ import DesignSystem
 import Testing
 import UIKit
 
-/// The search field's border comes out of the place the finger touched, in its own time, and
-/// leaves before the field lands.
+/// It leaves before the field lands.
 @MainActor struct FocusRimTests {
     private func rim(origin: CGFloat) -> FocusRim {
         let rim = FocusRim(frame: CGRect(x: 0, y: 0, width: 360, height: 48))
@@ -48,7 +47,6 @@ import UIKit
         #expect(rim.alpha == 1)
         rim.setProgress(0.7, moving: true)
         #expect(rim.alpha > 0 && rim.alpha < 1)
-        // Turned around while it is still seen: no second growth.
         rim.comes()
         rim.grow(at: CACurrentMediaTime())
         #expect(rim.veil.animation(forKey: FocusRim.growthKey) == nil)
@@ -58,15 +56,13 @@ import UIKit
             rim.setProgress(CGFloat(step) / 20, moving: true)
             #expect(rim.alpha == 0, "never on the pill as it lands")
         }
-        // Turned around once it is gone: it runs again.
         rim.comes()
         rim.setProgress(0.6, moving: true)
         rim.grow(at: CACurrentMediaTime())
         #expect(rim.alpha == 1 && rim.veil.animation(forKey: FocusRim.growthKey) != nil)
     }
 
-    /// A finger takes the field all the way down and up again: the border is the way it was at every
-    /// place, never whole on a pill that is almost closed.
+    /// The border is the way it was at every place, never whole on a pill that is almost closed.
     @Test func aFingerTakesItToAnEndAndBack() {
         let rim = rim(origin: 0.3)
         rim.setProgress(1, moving: false)
@@ -76,7 +72,6 @@ import UIKit
             rim.setProgress(progress, moving: false)
             #expect(abs(rim.alpha - FocusRim.leaving(progress, from: 1)) < 0.001, "at \(progress)")
         }
-        // Let go open: it stands whole, and the next time runs as ever.
         rim.comes()
         rim.setProgress(1, moving: false)
         #expect(rim.alpha == 1)

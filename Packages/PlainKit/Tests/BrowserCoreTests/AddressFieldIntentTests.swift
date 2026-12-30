@@ -2,7 +2,7 @@
 import Foundation
 import Testing
 
-/// docs/decisions.md, "The page's address in the field": replace or edit, decided at the first change.
+/// docs/decisions.md, "The page's address in the field".
 @Suite struct AddressFieldIntentTests {
     private let page = "https://example.com/news/today"
     private var length: Int { page.utf16.count }
@@ -21,7 +21,6 @@ import Testing
 
     @Test func clearingIsANewQuery() {
         #expect(AddressFieldIntent.pageAddress.after(replacing: 0..<length, of: length, result: "", pageAddress: page) == .newQuery)
-        // Cleared after an edit too: what comes next is new.
         #expect(AddressFieldIntent.editAddress.after(replacing: 0..<5, of: 5, result: "", pageAddress: page) == .newQuery)
     }
 
@@ -53,7 +52,6 @@ import Testing
 
     @Test func theFirstChangeDecidesForTheRest() {
         var intent = AddressFieldIntent.pageAddress.after(replacing: 0..<length, of: length, result: "e", pageAddress: page)
-        // Typing on after a replace stays a new query, even at a caret.
         intent = intent.after(replacing: 1..<1, of: 1, result: "ex", pageAddress: page)
         #expect(intent == .newQuery)
         var edit = AddressFieldIntent.pageAddress.after(

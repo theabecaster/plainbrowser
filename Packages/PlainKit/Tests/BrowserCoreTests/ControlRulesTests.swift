@@ -2,11 +2,9 @@ import Foundation
 @testable import BrowserCore
 import Testing
 
-/// docs/state-rules.md §8, row by row: each test builds one state of the matrix and checks every
-/// control the row names.
+/// docs/state-rules.md §8, row by row: each test builds one state of the matrix.
 @Suite struct IntroRulesTests {
     @Test func unfoldRowOnlyWhereTheWindowCanBeAFoldables() {
-        // A regular iPhone, portrait and landscape (a Pro Max is regular width in landscape).
         #expect(!IntroRules.showsUnfoldRow(isPhone: true, hasVerticalBarEdge: false, widthRegular: false, heightRegular: true))
         #expect(!IntroRules.showsUnfoldRow(isPhone: true, hasVerticalBarEdge: false, widthRegular: true, heightRegular: false))
         #expect(!IntroRules.showsUnfoldRow(isPhone: true, hasVerticalBarEdge: false, widthRegular: false, heightRegular: false))
@@ -15,7 +13,6 @@ import Testing
         #expect(IntroRules.showsUnfoldRow(isPhone: true, hasVerticalBarEdge: false, widthRegular: true, heightRegular: true))
         // A hinge says it whatever the window's shape (a Duo folded in landscape, say).
         #expect(IntroRules.showsUnfoldRow(isPhone: true, hasHinge: true, hasVerticalBarEdge: false, widthRegular: false, heightRegular: false))
-        // An iPad never, full screen (regular both ways) or in a window.
         #expect(!IntroRules.showsUnfoldRow(isPhone: false, hasVerticalBarEdge: false, widthRegular: true, heightRegular: true))
         #expect(!IntroRules.showsUnfoldRow(isPhone: false, hasVerticalBarEdge: false, widthRegular: false, heightRegular: true))
     }
@@ -36,7 +33,7 @@ import Testing
         #expect(IntroRules.columns(safe: 0...1133, widthRegular: true, heightRegular: true, safeHeight: 700) != nil)
         // An accessibility text size keeps one column.
         #expect(IntroRules.columns(safe: 0...1133, widthRegular: true, heightRegular: true, accessibilityText: true) == nil)
-        // An iPad mini in landscape: 1000 pt in the middle, halves with the gutter between.
+        // An iPad mini in landscape: halves with the gutter between.
         let pad = IntroRules.columns(safe: 0...1133, widthRegular: true, heightRegular: true)
         #expect(pad?.words == 66.5...542.5)
         #expect(pad?.picture == 590.5...1066.5)
@@ -47,11 +44,11 @@ import Testing
         let duo = IntroRules.columns(safe: 0...951, widthRegular: true, heightRegular: true, fold: 455.5...495.5)
         #expect(duo?.words == 0...443.5)
         #expect(duo?.picture == 507.5...951)
-        // A crease that would leave a column under a phone's width: the middle instead.
+        // The crease would leave a column under a phone's width.
         let off = IntroRules.columns(safe: 0...951, widthRegular: true, heightRegular: true, fold: 300...340)
         #expect(off?.words == 0...451.5)
         #expect(off?.picture == 499.5...951)
-        // Folded partway, the crease splits whatever the sides: never a gutter across it.
+        // Folded partway, the crease splits whatever the sides are.
         let book = IntroRules.columns(safe: 0...951, widthRegular: true, heightRegular: true, fold: 300...340, foldActive: true)
         #expect(book?.words == 0...288)
         #expect(book?.picture == 352...951)
@@ -61,10 +58,8 @@ import Testing
 @Suite struct ControlRulesTests {
     // MARK: States
 
-    /// First run: no tab at all.
     static var firstRun: ChromeState { ChromeState() }
 
-    /// An empty tab on screen.
     static func emptyTab(others: Int = 0, isPrivate: Bool = false) -> ChromeState {
         var state = ChromeState()
         state.hasTab = true
@@ -75,7 +70,6 @@ import Testing
         return state
     }
 
-    /// A loaded page.
     static func page(
         others: Int = 0, condition: PageCondition = .loaded, isPrivate: Bool = false,
         canGoBack: Bool = false, canGoForward: Bool = false, hasNext: Bool = false
@@ -112,8 +106,7 @@ import Testing
         #expect(rules.reload == .hidden)
     }
 
-    /// With nothing open the Tabs slot hides, and the start screen's shortcuts are the visible
-    /// way to the closed and archived tabs (the page sheet no longer carries them).
+    /// The start screen's shortcuts are then the visible way to the closed and archived tabs.
     @Test func noTabsButClosedOrArchivedOffersThemOnTheStartScreen() {
         var state = Self.firstRun
         state.hasClosed = true
@@ -127,8 +120,6 @@ import Testing
         #expect(bare.startShortcuts == [.privateTab])
     }
 
-    /// Import from Another Browser on the start screen while the profile keeps nothing yet, last
-    /// of the shortcuts; never on a private start screen.
     @Test func aNewProfilesStartScreenOffersImport() {
         var state = Self.firstRun
         state.offersImport = true
@@ -139,8 +130,6 @@ import Testing
         #expect(ControlRules(state).startShortcuts == [.regularTab, .archivedTabs])
     }
 
-    /// An empty split pane beside a private page is in the window's private mode: its start
-    /// screen and More offer Leave Private, as an empty private tab's do.
     @Test func anEmptyPaneInAPrivateWindowOffersLeavePrivate() {
         var state = Self.firstRun
         state.isPrivate = true
@@ -149,8 +138,6 @@ import Testing
         #expect(rules.startShortcuts == [.regularTab])
     }
 
-    /// On a page the tabs items are the tabs menu's (and the switcher's), never the start
-    /// screen's shortcuts.
     @Test func aPageKeepsTheTabItemsInTheTabsMenu() {
         var state = Self.page(others: 3)
         state.hasClosed = true
@@ -161,8 +148,7 @@ import Testing
         #expect(rules.startShortcuts.isEmpty, "shortcuts are for the start screen only")
     }
 
-    /// An empty tab is a tab (owner, 2026-11-29): New Tab adds another from it, it closes like any
-    /// tab, and the card past the last tab is there.
+    /// An empty tab is a tab like any other.
     @Test func emptyTabWithOthersIsATabLikeAnyOther() {
         let rules = ControlRules(Self.emptyTab(others: 2))
         #expect(rules.tabsSlot == .tabs)
@@ -180,8 +166,6 @@ import Testing
         #expect(rules.menuNextTab == .dimmed)
     }
 
-    /// One empty tab alone is one tab: the switcher shows its New Tab card, as one page tab's card
-    /// (owner, 2026-11-27 and 2026-11-29).
     @Test func emptyTabAloneHasItsCard() {
         let rules = ControlRules(Self.emptyTab())
         #expect(rules.tabsSlot == .tabs)
@@ -243,15 +227,13 @@ import Testing
         let rules = ControlRules(state)
         #expect(rules.back == .dimmed)
         #expect(rules.forward == .dimmed)
-        // Between modes it still changes shape: Start hides them.
         var start = Self.emptyTab()
         start.usesVerticalBar = true
         #expect(ControlRules(start).forward == .hidden)
         #expect(ControlRules(start).back == .hidden)
     }
 
-    /// The wide top bar (the Duo's inner screen, iPad): Back and Forward are always in the row,
-    /// dimmed when they have nothing to do, on the start screen and in the reader too.
+    /// Always in the row, dimmed when they have nothing to do.
     @Test func theTopBarAlwaysShowsBackAndForward() {
         var state = Self.page()
         state.usesTopBar = true
@@ -313,17 +295,14 @@ import Testing
     }
 
     @Test func thePillReloadFollowsPullToRefresh() {
-        // A loaded page: Reload, and its long press Reload Without Cache; private the same.
         for isPrivate in [false, true] {
             let rules = ControlRules(Self.page(isPrivate: isPrivate))
             #expect(rules.pillReload == .reload)
             #expect(rules.reloadFromOrigin)
         }
-        // Loading: Stop in the same place, and no hard reload behind it.
         let loading = ControlRules(Self.page(condition: .loading))
         #expect(loading.pillReload == .stop)
         #expect(!loading.reloadFromOrigin)
-        // Start, error pages (their own button), the reader, the field: nothing.
         #expect(ControlRules(Self.emptyTab()).pillReload == .hidden)
         #expect(ControlRules(Self.firstRun).pillReload == .hidden)
         for condition in [PageCondition.failed, .crashed, .awaitingResubmit] {
@@ -337,7 +316,7 @@ import Testing
         var editing = Self.page()
         editing.isEditing = true
         #expect(ControlRules(editing).pillReload == .hidden)
-        // One predicate with the gesture (principle 3), in every condition.
+        // One predicate with the gesture (docs/state-rules.md, principle 3).
         for condition in [PageCondition.loaded, .loading, .failed, .crashed, .awaitingResubmit] {
             for readerOpen in [false, true] {
                 var state = Self.page(condition: condition)
@@ -346,7 +325,6 @@ import Testing
                 #expect((rules.pillReload != .hidden) == rules.pullToRefresh, "\(condition) reader \(readerOpen)")
             }
         }
-        // The vertical bar and the top bar change nothing: the glyph is in the pill.
         var duo = Self.page()
         duo.usesVerticalBar = true
         #expect(ControlRules(duo).pillReload == .reload)
@@ -720,8 +698,7 @@ import Testing
         #expect(!ControlRules(state).swipeUpOpensGallery)
     }
 
-    /// The skinny bar (owner, 2026-12-01): beside the sidebar the top bar keeps Back, Forward, the
-    /// pill and the sidebar's toggle (the tabs slot); New Tab and More move to the sidebar.
+    /// New Tab and More move to the sidebar.
     @Test func theSkinnyBarKeepsNavigationOnly() {
         for start in [false, true] {
             var state = start ? Self.emptyTab(others: 2) : Self.page(others: 2)
@@ -755,8 +732,7 @@ import Testing
         #expect(ControlRules(state).menuArchivedTabs)
     }
 
-    /// Tab undo is off in private (docs/state-rules.md, "Closing a tab"): it would leave private
-    /// to bring back a regular tab.
+    /// It would leave private to bring back a regular tab (docs/state-rules.md, "Closing a tab").
     @Test func tabUndoIsOffInPrivate() {
         var state = Self.page(others: 1)
         state.hasClosed = true
@@ -778,7 +754,6 @@ import Testing
         #expect(ControlRules(state).allows(.reopenClosedTab))
     }
 
-    /// Leave Private is in the page sheet on every private tab, a page too (owner D2 = B).
     @Test func leavePrivateOnEveryPrivateTab() {
         var state = Self.page(others: 1)
         state.isPrivate = true
@@ -787,7 +762,6 @@ import Testing
         #expect(ControlRules(state).moreNewTabOpensPrivate)
     }
 
-    /// Close All asks with the same words in both modes, everywhere (owner D8 = A).
     @Test func closeAllWordsAreTheSameEverywhere() {
         #expect(CloseAllWording.title(count: 5, isPrivate: false) == "Close All 5 Tabs")
         #expect(CloseAllWording.title(count: 3, isPrivate: true) == "Close All 3 Private Tabs")
@@ -795,8 +769,8 @@ import Testing
         #expect(CloseAllWording.title(count: 1, isPrivate: true) == "Close 1 Private Tab")
     }
 
-    /// A lone fallback tab is the start screen with nothing open (principle 1 of the tab model):
-    /// no Tabs slot, no New Tab card, no Close Tab. New Tab stays (owner, 2026-12-22).
+    /// A lone fallback tab is the start screen with nothing open (docs/state-rules.md, principle
+    /// 1).
     @Test func aLoneFallbackStandsForNoTab() {
         var state = Self.firstRun
         state.hasTab = true
@@ -811,8 +785,6 @@ import Testing
         #expect(!rules.menuCloseTab)
     }
 
-    /// With nothing open, regular or private, Tabs keeps its place in the wide top bar and opens the
-    /// empty switcher; the phone bar and the Duo's outer bar hide it (2026-12-22).
     @Test func tabsStaysInTheTopBarWithNothingOpen() {
         for isPrivate in [false, true] {
             var state = Self.firstRun
@@ -827,11 +799,6 @@ import Testing
         }
     }
 
-    /// Closing the last tab of a list leaves that list with no tabs, regular or private, whatever
-    /// the other list holds (owner, 2026-12-07): the fallback alone in its list still stands for
-    /// "no tab" (no New Tab card, no Close Tab); only the Tabs slot stays, as the way to
-    /// the other list's tabs. Until then a tab in the other list made it a tab like any other,
-    /// so closing the last private tab looked like a New Private Tab.
     @Test func aFallbackAloneInItsListStandsForNoTabBesideTheOtherList() {
         var state = Self.firstRun
         state.hasTab = true
@@ -849,7 +816,6 @@ import Testing
         #expect(!rules.barSwipeSwitchesTabs)
         #expect(rules.tabsSlot == .tabs, "the other list's tabs are one tap away")
         #expect(rules.galleryHasCards)
-        // Another tab in its own list: the fallback is a tab like any other.
         state.listCount = 2
         let withTabs = ControlRules(state)
         #expect(!withTabs.standsForNoTab)
@@ -896,8 +862,7 @@ import Testing
         #expect(GalleryRules(state).archivedTabs)
     }
 
-    /// Search Tabs once there is something to look through: a second card, or an archived tab
-    /// of the regular list; never where the data source can't search.
+    /// Never where the data source can't search.
     @Test func gallerySearchTabsNeedsSomethingToFind() {
         var state = Self.gallery(count: 1)
         state.canSearch = true
@@ -927,12 +892,9 @@ import Testing
         #expect(!rules.archivedTabs)
         #expect(!rules.reopenToastAfterClose(cardHasPage: true), "private tabs never come back")
         #expect(GalleryRules(Self.gallery(count: 3)).reopenToastAfterClose(cardHasPage: true))
-        // An empty tab's card has nothing to bring back.
         #expect(!GalleryRules(Self.gallery(count: 3)).reopenToastAfterClose(cardHasPage: false))
     }
 
-    /// Close All Private Tabs is where people expect to end private browsing, even with one card;
-    /// the regular list keeps its two-card rule.
     @Test func galleryPrivateListOffersCloseAllWithOneCard() {
         let rules = GalleryRules(Self.gallery(count: 1, isPrivate: true))
         #expect(rules.closeAllTabs)
@@ -941,7 +903,6 @@ import Testing
         #expect(!GalleryRules(Self.gallery(count: 0, isPrivate: true)).closeAllTabs)
     }
 
-    /// The tabs menu ends private browsing in one step once two private pages are open.
     @Test func tabsMenuClosesAllPrivateTabsWithTwo() {
         var state = Self.page()
         state.isPrivate = true
@@ -956,8 +917,8 @@ import Testing
     @Test func galleryOpensOnTheListOfTheModeOnScreen() {
         #expect(GalleryRules.listToOpen(screenTabIsPrivate: false, regularCount: 2, privateCount: 1) == false)
         #expect(GalleryRules.listToOpen(screenTabIsPrivate: true, regularCount: 2, privateCount: 1) == true)
-        // Opening the switcher never changes the mode (owner, 2026-11-29): an empty private tab
-        // with regular pages open opens the empty private list, and the reverse.
+        // An empty private tab with regular pages open opens the empty private list, and the
+        // reverse.
         #expect(GalleryRules.listToOpen(screenTabIsPrivate: true, regularCount: 2, privateCount: 0) == true)
         #expect(GalleryRules.listToOpen(screenTabIsPrivate: false, regularCount: 0, privateCount: 1) == false)
         // No tab on screen: regular first.
@@ -974,9 +935,7 @@ import Testing
     }
 
     // MARK: New Tab: "+" in the Duo's bars, the sheet's chip on a phone (docs/research/new-tab.md,
-    // docs/research/phone-bar.md)
 
-    /// The three places the buttons can sit.
     static func bars(_ state: ChromeState) -> (phone: ChromeState, vertical: ChromeState, top: ChromeState) {
         var vertical = state
         vertical.usesVerticalBar = true
@@ -993,7 +952,6 @@ import Testing
     }
 
     @Test func newTabButtonShowsInEveryStateInTheDuosBarsOnStartToo() {
-        // Every page condition, regular or private, first tab or last, side tabs or not.
         for condition: PageCondition in [.loading, .loaded, .failed, .crashed, .awaitingResubmit] {
             for isPrivate in [false, true] {
                 for hasNext in [false, true] {
@@ -1012,8 +970,6 @@ import Testing
         var reader = Self.page()
         reader.isReaderOpen = true
         #expect(ControlRules(Self.bars(reader).vertical).newTab == .shown)
-        // Start: New Tab adds a tab there too (owner, 2026-11-29), where it shows on a page: the
-        // Duo's bars' "+", the phone's sheet chip. Still one New Tab on screen (principle 8).
         for start in [Self.emptyTab(), Self.emptyTab(others: 3), Self.emptyTab(isPrivate: true)] {
             let bars = Self.bars(start)
             for state in [bars.vertical, bars.top] {
@@ -1023,7 +979,6 @@ import Testing
             #expect(ControlRules(bars.phone).newTab == .hidden)
             #expect(ControlRules(bars.phone).moreNewTab)
         }
-        // With no tabs too, in both modes: there is always one to add (owner, 2026-12-22).
         for isPrivate in [false, true] {
             var fallback = Self.firstRun
             fallback.hasTab = true
@@ -1056,7 +1011,6 @@ import Testing
         var reader = Self.page()
         reader.isReaderOpen = true
         #expect(ControlRules(reader).newTab == .hidden && ControlRules(reader).moreNewTab)
-        // The phone bar keeps the rest: Back, the tabs slot (as the grabber) and More on every page.
         let rules = ControlRules(Self.page())
         #expect(rules.back == .dimmed && rules.tabsSlot == .tabs && rules.more == .shown)
         #expect(rules.tabsSlotIsGrabber && rules.barGrabber == .shown && rules.tabsButton == .hidden)
@@ -1074,7 +1028,7 @@ import Testing
                     #expect(rules.tabsSlotIsGrabber, "\(label)")
                     #expect(rules.tabsButton == .hidden, "no Tabs button in the row: \(label)")
                     #expect(rules.barGrabber == .shown, "\(label)")
-                    // The swipe up and the grabber share the slot's predicate (principle 3).
+                    // One predicate for the swipe up and the grabber (principle 3).
                     #expect(rules.swipeUpOpensGallery == (rules.barGrabber == .shown), "\(label)")
                     page.isReaderOpen = true
                     #expect(ControlRules(page).barGrabber == .shown, "the reader: \(label)")
@@ -1096,7 +1050,7 @@ import Testing
     }
 
     @Test func startOnThePhoneHasTheGrabberWhereItHadTabs() {
-        // Start, the phone: the slot's predicate as before (a card to show), drawn as the grabber.
+        // The slot's predicate (a card to show), drawn as the grabber.
         for start in [Self.emptyTab(), Self.emptyTab(others: 3), Self.emptyTab(isPrivate: true)] {
             let rules = ControlRules(start)
             #expect(rules.usesPhoneBar && rules.barBesidePill)
@@ -1107,7 +1061,6 @@ import Testing
     }
 
     @Test func theDuosBarsAndTheTopBarKeepTheTabsButton() {
-        // The Duo's vertical bar, the top bar and the skinny bar, on a page and on Start.
         for state in [Self.page(others: 2), Self.emptyTab(others: 2)] {
             let bars = Self.bars(state)
             for var other in [bars.vertical, bars.top] {
@@ -1127,19 +1080,17 @@ import Testing
     }
 
     @Test func thePageSheetShowsAllTabsWhereTheGrabberStandsForTabs() {
-        // The phone: on every page and on Start with a card, the swipe up's predicate.
         for state in [Self.page(), Self.page(others: 3), Self.emptyTab(), Self.emptyTab(others: 2)] {
             let rules = ControlRules(state)
             #expect(rules.moreShowAllTabs == rules.swipeUpOpensGallery)
             #expect(rules.moreShowAllTabs)
         }
-        // The Duo's bars and the top bar keep Tabs in the bar: no sheet item.
+        // The Duo's bars and the top bar keep Tabs in the bar.
         let bars = Self.bars(Self.page(others: 2))
         #expect(!ControlRules(bars.vertical).moreShowAllTabs && !ControlRules(bars.top).moreShowAllTabs)
     }
 
     @Test func newTabButtonAndTheSwipePastTheLastTabAgreeOnPages() {
-        // The card is the same action as the button, offered only where the swipe can reach it.
         for hasNext in [false, true] {
             let page = Self.page(others: 2, hasNext: hasNext)
             let bars = Self.bars(page)
@@ -1164,7 +1115,7 @@ import Testing
         #expect(ControlRules(state).forward == .shown)
         state.isReaderOpen = true
         #expect(ControlRules(state).forward == .dimmed, "does nothing in the reader, but keeps its place")
-        // The wide top bar always has it, dimmed with nowhere forward (owner, 2026-11-29).
+        // The wide top bar always has it, dimmed with nowhere forward.
         var top = Self.bars(Self.page()).top
         #expect(ControlRules(top).forward == .dimmed)
         top.canGoForward = true

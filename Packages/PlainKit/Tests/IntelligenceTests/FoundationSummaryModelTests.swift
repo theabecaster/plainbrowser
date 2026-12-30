@@ -4,10 +4,8 @@ import FoundationModels
 @testable import Intelligence
 import Testing
 
-/// How the on-device model's errors become Plain's failures (`FoundationSummaryModel.map`): each
-/// picks the line the summary screen shows and whether Try Again is worth it. A refusal offered
-/// as "try again" would fail the same way; a busy model shown as "can't summarize" never gets
-/// its second try.
+/// A refusal offered as "try again" would fail the same way; a busy model shown as "can't
+/// summarize" never gets its second try.
 @Suite struct FoundationSummaryModelTests {
     @available(iOS 27, macOS 27, *)
     @Test func theModelsErrorsMapToTheirFailures() {
@@ -20,7 +18,7 @@ import Testing
             (LanguageModelError.timeout(.init(debugDescription: "")), .timedOut),
             // A prewarmed session asked again too soon.
             (LanguageModelSession.Error.concurrentRequests, .busy),
-            // The model itself is missing (assets not on the device yet).
+            // Assets not on the device yet.
             (SystemLanguageModel.Error.assetsUnavailable(.init(debugDescription: "")), .unavailable),
             // Plain's own mistakes: the generic line.
             (LanguageModelSession.Error.transcriptMutationWhileResponding, .failed),
@@ -33,7 +31,7 @@ import Testing
         }
     }
 
-    /// The log names a failure by its codes, with those under it, and never by its text.
+    /// With the codes under it, and never its text.
     @available(iOS 27, macOS 27, *)
     @Test func theLogHasTheCodesAndNoText() {
         let cause = NSError(domain: "Model", code: 1026, userInfo: [NSLocalizedDescriptionKey: "a private question"])

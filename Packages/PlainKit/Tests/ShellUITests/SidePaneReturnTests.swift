@@ -5,7 +5,7 @@ import Testing
 import UIKit
 import WebKit
 
-/// The side pane comes back on the page that shows, whichever way it went (a close, a fold).
+/// Whichever way it went (a close, a fold).
 @MainActor
 @Suite(.serialized, .ownMessages) struct SidePaneReturnTests {
     typealias World = SwitcherNoPaneTests.World
@@ -68,8 +68,7 @@ import WebKit
         #expect(browser.isSidePaneShown)
     }
 
-    /// An article of its own in the tab's page, with no network: "First" names the needle once,
-    /// "Second" twice.
+    /// With no network: "First" names the needle once, "Second" twice.
     private static func load(_ title: String, in id: TabID, of world: World) async throws {
         let session = world.browser.session
         let tab = try #require(session.tabs.tab(id)), page = try #require(session.pool.webView(for: tab))
@@ -93,7 +92,6 @@ import WebKit
         return (try? await page.evaluateJavaScript("document.title + ' ' + (document.body ? document.body.innerText : '')") as? String) ?? ""
     }
 
-    /// A bounded poll.
     private static func until(_ seconds: Double = 10, _ condition: () async -> Bool) async {
         let limit = ContinuousClock.now + .seconds(seconds)
         while !(await condition()), ContinuousClock.now < limit {

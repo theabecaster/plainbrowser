@@ -6,8 +6,7 @@ import Testing
 import UIKit
 #endif
 
-/// A sideways swipe in a conversation: a reply only from the message itself; off it, Back
-/// (owner 2026-12-07: "it should only happen if I swipe the bubble of that message").
+/// A reply only from the message itself; off it, Back.
 @MainActor
 @Suite struct ChatSwipeStartTests {
     private static let onMessage = ChatSwipeStart.Touch(onMessage: true, onPile: false, at: IndexPath(item: 0, section: 0))
@@ -17,7 +16,6 @@ import UIKit
 
     @Test func towardTheTrailingEdgeIsAReplyOnlyOnTheMessage() {
         #expect(ChatSwipeStart.decide(towardTrailing: 400, vertical: 20, at: Self.onMessage) == .reply)
-        // Beside the bubble, between rows: the pan never begins, Back takes it.
         #expect(ChatSwipeStart.decide(towardTrailing: 400, vertical: 20, at: Self.offMessage) == nil)
         #expect(ChatSwipeStart.decide(towardTrailing: 400, vertical: 20, at: Self.between) == nil)
     }
@@ -40,7 +38,7 @@ import UIKit
         }
     }
 
-    /// Only a touch on a message (or a pile) is kept from Back; off one Back gets it at once.
+    /// On a message or a pile; off one Back gets the touch at once.
     @Test func onlyAMessageKeepsTheTouchFromBack() {
         #expect(ChatSwipeStart.keepsFromBack(Self.onMessage))
         #expect(ChatSwipeStart.keepsFromBack(Self.pile))
@@ -49,8 +47,7 @@ import UIKit
     }
 
     #if canImport(UIKit)
-    /// The message's own frame (with its small slop) counts, the empty side of its row does not,
-    /// for theirs on the leading side and mine on the trailing side.
+    /// With its small slop. The empty side of its row does not count.
     @Test func onlyTheBubbleCountsAsTheMessage() throws {
         let ana = ChatPerson(id: MessagesFixtureModel.id(1), name: "Ana", handle: "ana")
         let me = ChatPerson(id: MessagesFixtureModel.id(0), name: "Abe", handle: "abe")
@@ -71,10 +68,10 @@ import UIKit
             let bubble = try #require(layout.bubble)
             #expect(cell.isOnMessage(at: CGPoint(x: bubble.midX, y: bubble.midY)))
             #expect(cell.isOnMessage(at: CGPoint(x: own ? bubble.minX - slop + 1 : bubble.maxX + slop - 1, y: bubble.midY)))
-            // The empty side of the row: past the slop, and the far side of the screen.
+            // Past the slop, and the far side of the screen.
             #expect(!cell.isOnMessage(at: CGPoint(x: own ? bubble.minX - slop - 2 : bubble.maxX + slop + 2, y: bubble.midY)))
             #expect(!cell.isOnMessage(at: CGPoint(x: own ? 40 : 350, y: bubble.midY)))
-            // Under the bubble (its footer line, the gap to the next).
+            // Its footer line, the gap to the next.
             #expect(!cell.isOnMessage(at: CGPoint(x: bubble.midX, y: bubble.maxY + slop + 2)))
         }
     }

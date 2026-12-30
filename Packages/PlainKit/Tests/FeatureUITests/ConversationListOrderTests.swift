@@ -4,8 +4,7 @@ import Testing
 import UIKit
 @testable import FeatureUI
 
-/// The Messages list's order (docs/state-rules.md, "Messages: list order") and its search
-/// field's shape (owner, 2026-12-09).
+/// docs/state-rules.md, "Messages: list order".
 @MainActor
 @Suite struct ConversationListOrderTests {
     private static let noon = Date(timeIntervalSince1970: 1_796_472_000)
@@ -26,14 +25,13 @@ import UIKit
         #expect(Self.ids(ConversationListViewController.ordered(rows, engineOrder: rows.map(\.id))) == [2, 3, 1])
     }
 
-    /// A pinned person past the grid's room leads the rows, whatever its time; a draft changes
-    /// nothing (it is not a message).
+    /// A draft changes nothing: it is not a message.
     @Test func pinnedOverflowLeadsAndADraftDoesNotMove() {
         let rows = [Self.row(1, at: 0, pinned: true), Self.row(2, at: 30), Self.row(3, at: 10, draft: "later")]
         #expect(Self.ids(ConversationListViewController.ordered(rows, engineOrder: rows.map(\.id))) == [1, 2, 3])
     }
 
-    /// Equal times keep the engine's order (its own tie-break), never a shuffle from draw to draw.
+    /// The engine's own tie-break, never a shuffle from draw to draw.
     @Test func equalTimesKeepTheEnginesOrder() {
         let rows = [Self.row(1, at: 5), Self.row(2, at: 5), Self.row(3, at: 5)]
         let engine = [rows[2].id, rows[0].id, rows[1].id]
@@ -50,7 +48,7 @@ import UIKit
         #expect(!ConversationListViewController.moves([a, c], from: [a, b, c]))
     }
 
-    /// While the person scrolls or swipes, the rows keep their places; a new one leads.
+    /// A new row leads.
     @Test func handsOnTheListHoldTheOrder() {
         let rows = [Self.row(3, at: 30), Self.row(4, at: 40), Self.row(1, at: 0), Self.row(2, at: 10)]
         let ordered = ConversationListViewController.ordered(rows, engineOrder: [])
@@ -58,16 +56,15 @@ import UIKit
         #expect(Self.ids(ConversationListViewController.held(ordered, places: shown)) == [4, 1, 2, 3])
     }
 
-    /// The search field is a capsule from its first layout pass: its shape needs no height read
-    /// at the wrong moment (it drew square once, until the app came back; owner, 2026-12-09).
-    /// One pass, then a taller text size, then reuse.
+    /// Its shape needs no height read at the wrong moment. One pass, then a taller text size, then
+    /// reuse.
     @Test func theSearchFieldIsACapsuleFromItsFirstLayout() throws {
         let cell = ListSearchCell(frame: CGRect(x: 0, y: 0, width: 390, height: 52))
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
         window.addSubview(cell)
         cell.layoutIfNeeded()
         func isCapsule() -> Bool {
-            // Either way of rounding draws it: the view's corner configuration, or its layer's.
+            // The view's corner configuration, or its layer's.
             let height = cell.field.bounds.height
             let drawn = max(cell.field.effectiveRadius(corner: .topLeft), cell.field.layer.cornerRadius)
             return height > 0 && abs(drawn - height / 2) < 0.5
@@ -108,9 +105,8 @@ import UIKit
         CATransaction.flush()
     }
 
-    /// Owner, 2026-12-14 ("show the countdowns in the thread list"): a chat with a running
-    /// countdown shows its ring and time left in place of the time; the list ticks only while one
-    /// on screen runs, and the row gives the time back once it ends.
+    /// The list ticks only while a running countdown is on screen, and the row gives the time back
+    /// once it ends.
     @Test func runningCountdownShowsInItsRowAndTheTickerStopsAtItsEnd() async {
         let model = Self.makeModel()
         let now = Date()
@@ -142,7 +138,6 @@ import UIKit
         #expect(controller.countdownTicker == nil)
     }
 
-    /// No running countdown on screen: the list never starts its ticker.
     @Test func listWithoutCountdownsNeverTicks() async {
         let model = Self.makeModel()
         let controller = ConversationListViewController(model: model, host: StubListHost())
@@ -157,8 +152,7 @@ import UIKit
         #expect(controller.rowCellForTest(model.conversations[0].id)?.showsTimeForTest == true)
     }
 
-    /// Out of a window, model changes mark the list stale without running `refresh` while keeping
-    /// observation armed; joining a window refreshes once to match a newly made list.
+    /// Observation stays armed; joining a window refreshes once.
     @Test func offScreenListSkipsModelRefreshesAndCatchesUpOnceOnWindowJoin() async {
         let model = Self.makeModel()
         let host = StubListHost()
@@ -170,7 +164,6 @@ import UIKit
         #expect(controller.fullRefreshesForTest == 0)
         #expect(controller.incrementalRefreshesForTest == 0)
 
-        // Two model changes while out of a window must not trigger any refresh.
         model.conversations[1].preview = "first offscreen update"
         await Self.flushMain()
         #expect(controller.fullRefreshesForTest == 0)
@@ -184,7 +177,7 @@ import UIKit
         #expect(controller.incrementalRefreshesForTest == 0)
         #expect(controller.isStaleForTest)
 
-        // Adding to a window refreshes once and matches a freshly built list for the same model.
+        // It must match a freshly built list for the same model.
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
         defer { Self.tearDownWindow(window) }
         window.rootViewController = controller
@@ -211,7 +204,6 @@ import UIKit
         #expect(controller.conversationIDsForTest == fresh.conversationIDsForTest)
         #expect(controller.conversationIDsForTest == [model.conversations[2].id, model.conversations[0].id, model.conversations[1].id])
 
-        // Observation stayed armed across the off-screen changes: a live change now refreshes.
         let refreshesBefore = controller.fullRefreshesForTest + controller.incrementalRefreshesForTest
         let trackedID = model.conversations[0].id
         model.conversations[0].preview = "live after join"
@@ -237,7 +229,6 @@ import UIKit
         #expect(controller.fullRefreshesForTest == 1)
         #expect(controller.conversationIDsForTest == [model.conversations[2].id, model.conversations[0].id, model.conversations[1].id])
 
-        // Calling viewWillAppear again when not stale is a no-op.
         controller.viewWillAppear(false)
         #expect(controller.fullRefreshesForTest == 1)
     }
@@ -303,7 +294,6 @@ import UIKit
         let controller = ConversationListViewController(model: model, host: host)
         controller.loadViewIfNeeded()
 
-        // Out of a window, foreground notification must not refresh.
         NotificationCenter.default.post(name: UIScene.willEnterForegroundNotification, object: nil)
         #expect(controller.isStaleForTest)
         #expect(controller.fullRefreshesForTest == 0)
@@ -350,7 +340,6 @@ import UIKit
         #expect(!controller.isStaleForTest)
         #expect(controller.fullRefreshesForTest + controller.incrementalRefreshesForTest == before + 1)
 
-        // When not stale, changing horizontal size class again does not refresh.
         controller.traitOverrides.horizontalSizeClass = nextSizeClass == .regular ? .compact : .regular
         controller.updateTraitsIfNeeded()
         #expect(controller.fullRefreshesForTest + controller.incrementalRefreshesForTest == before + 1)
@@ -383,7 +372,7 @@ import UIKit
         let incrementalBefore = controller.incrementalRefreshesForTest
         let changedID = model.conversations[3].id
 
-        // Content change without order change takes the incremental path and reconfigures only that row.
+        // Only that row is configured again.
         model.conversations[3].preview = "incremental summary update"
         await Self.flushMain()
         controller.view.layoutIfNeeded()
@@ -396,7 +385,6 @@ import UIKit
         #expect(!controller.lastReconfiguredItemsForTest.contains(.requests))
         #expect(controller.shownRowAccessibilityLabelForTest(changedID)?.contains("incremental summary update") == true)
 
-        // A change that moves a row still takes the full path.
         let movedID = model.conversations[4].id
         model.conversations[4].date = Self.noon.addingTimeInterval(60 * 60)
         model.conversations[4].preview = "moved to top"
@@ -445,8 +433,7 @@ import UIKit
         #expect(!controller.lastReconfiguredItemsForTest.contains(.requests))
     }
 
-    /// A pinned chat's draft or date is not drawn on its tile: the pinned row is left alone, so a
-    /// finger resting on a tile keeps its target.
+    /// The pinned row is left alone, so a finger resting on a tile keeps its target.
     @Test func aPinnedChatsDraftLeavesThePinnedRowAlone() async {
         let (model, controller, window) = await Self.showPinnedList()
         defer { Self.tearDownWindow(window) }
@@ -464,8 +451,7 @@ import UIKit
         #expect(zip(controller.pinnedTilesForTest, tiles).allSatisfy { $0 === $1 }, "the same tile views")
     }
 
-    /// A change a tile draws (unread) updates the tiles in place: the same tile views stay, so
-    /// a finger resting on one keeps its target, and the new look shows.
+    /// The same tile views stay, so a finger resting on one keeps its target.
     @Test func aPinnedChatsUnreadKeepsTheSameTiles() async {
         let (model, controller, window) = await Self.showPinnedList()
         defer { Self.tearDownWindow(window) }

@@ -3,9 +3,8 @@ import CoreGraphics
 @testable import FeatureUI
 import Testing
 
-/// Move and Scale (profile photo): as iOS crops a contact's photo, the photo always covers the
-/// circle, at the smallest zoom and wherever it is dragged, and Choose keeps a square inside the
-/// photo. Never a crop with empty space in it.
+/// The photo always covers the circle, at the smallest zoom and wherever it is dragged: never a
+/// crop with empty space in it.
 @MainActor
 @Suite struct PhotoCropTests {
     private static func image(_ width: Int, _ height: Int) -> CGImage {
@@ -33,7 +32,6 @@ import Testing
             let size = PhotoCropView.shownSize(image, diameter: diameter, scale: PhotoCropView.clamp(scale))
             for drag in [CGSize(width: 5000, height: 5000), CGSize(width: -5000, height: -5000), CGSize(width: 40, height: -900)] {
                 let offset = PhotoCropView.clamp(drag, size: size, diameter: diameter)
-                // The image's edges stay outside the circle's square on every side.
                 #expect(abs(offset.width) <= (size.width - diameter) / 2 + 0.001)
                 #expect(abs(offset.height) <= (size.height - diameter) / 2 + 0.001)
                 let crop = PhotoCropView.crop(image, size: size, offset: offset, diameter: diameter)

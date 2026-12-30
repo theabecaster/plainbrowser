@@ -2,7 +2,7 @@
 import Foundation
 import Testing
 
-/// Calendar files for the Add to Calendar sheet (docs/decisions.md, "Calendar, contact and AR files").
+/// docs/decisions.md, "Calendar, contact and AR files".
 @Suite struct CalendarFileTests {
     private func file(_ event: String, header: String = "") -> Data {
         Data("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Plain//Test//EN\r\n\(header)BEGIN:VEVENT\r\n\(event)END:VEVENT\r\nEND:VCALENDAR\r\n".utf8)
@@ -54,7 +54,7 @@ import Testing
         #expect(event.start == date("2026-12-10T15:00:00Z"))
         #expect(event.end == date("2026-12-10T15:45:00Z"))
         #expect(event.timeZone == nil)
-        // A repeating one keeps UTC: every repeat is the moment the file means.
+        // Every repeat is the moment the file means, so it keeps UTC.
         let daily = try #require(CalendarFile.event(from: file("DTSTART:20261210T150000Z\r\nRRULE:FREQ=DAILY\r\nSUMMARY:Call\r\n")))
         #expect(daily.timeZone?.secondsFromGMT() == 0)
     }
@@ -66,7 +66,6 @@ import Testing
         #expect(event.end.timeIntervalSince(event.start) == 23 * 3_600)
     }
 
-    /// "1 day before" a single event is the same clock time the day before, across daylight saving.
     @Test func aDayBeforeAlertKeepsTheClockTime() throws {
         let data = file("DTSTART;TZID=America/New_York:20270314T120000\r\nDURATION:PT1H\r\nBEGIN:VALARM\r\nTRIGGER:-P1D\r\nEND:VALARM\r\n")
         let event = try #require(CalendarFile.event(from: data))
@@ -74,7 +73,6 @@ import Testing
         #expect(event.alarmOffsets == [-23 * 3_600])
     }
 
-    /// An alert that repeats is each of its alerts; one that repeats without end is not shown.
     @Test func aRepeatedAlertIsEachOfItsAlerts() throws {
         let alarm = "BEGIN:VALARM\r\nTRIGGER:-PT15M\r\nREPEAT:2\r\nDURATION:PT5M\r\nEND:VALARM\r\n"
         let event = try #require(CalendarFile.event(from: file("DTSTART:20261210T150000Z\r\n" + alarm)))
@@ -85,7 +83,6 @@ import Testing
         #expect(CalendarFile.event(from: file("DTSTART:20261210T150000Z\r\n" + noStep)) == nil)
     }
 
-    /// An alert at a set moment stays one alert at that moment, also on a repeating event.
     @Test func anAlertAtAMomentStaysAtThatMoment() throws {
         let data = file("DTSTART:20261210T150000Z\r\nRRULE:FREQ=DAILY\r\nBEGIN:VALARM\r\nTRIGGER;VALUE=DATE-TIME:20261210T140000Z\r\nEND:VALARM\r\n")
         let event = try #require(CalendarFile.event(from: data))
@@ -93,15 +90,13 @@ import Testing
         #expect(event.alarmDates == [date("2026-12-10T14:00:00Z")])
     }
 
-    /// Every second week on two days: the week's first day decides the dates, and EventKit's
-    /// rule can't be given one, so the file is not shown.
+    /// The week's first day decides the dates, and EventKit's rule can't be given one.
     @Test func aFortnightlyRuleOnTwoDaysIsNotGuessed() {
         #expect(rule("FREQ=WEEKLY;INTERVAL=2;BYDAY=TU,SU;WKST=SU") == nil)
         #expect(rule("FREQ=WEEKLY;INTERVAL=2;BYDAY=TU") != nil)
         // Every second Monday from a Tuesday: which Monday first depends on the week's start.
         #expect(rule("FREQ=WEEKLY;INTERVAL=2;BYDAY=MO;WKST=MO") == nil)
         #expect(rule("FREQ=WEEKLY;BYDAY=TU,SU;WKST=SU") != nil)
-        // A day named again and again is one day: the sheet never builds more than seven.
         let repeated = "FREQ=WEEKLY;BYDAY=" + Array(repeating: "TU", count: 100_000).joined(separator: ",")
         #expect(rule(repeated)?.weekdays == [3])
     }
@@ -155,13 +150,11 @@ import Testing
         #expect(CalendarFile.duration("P1DT2H") == 93_600)
         #expect(CalendarFile.duration("PT") == nil)
         #expect(CalendarFile.duration("1H") == nil)
-        // A number no duration has is refused, never overflowed.
         #expect(CalendarFile.duration("P9223372036854775807W") == nil)
         #expect(CalendarFile.duration("P36600D") != nil)
         #expect(CalendarFile.duration("P1H") == nil)
     }
 
-    /// Anything the sheet could not show faithfully goes to Downloads whole instead.
     @Test func filesTheSheetCannotShowWholeAreRefused() {
         let event = "DTSTART:20261210T150000Z\r\n"
         // No event, two events.
@@ -195,17 +188,14 @@ import Testing
 
     // MARK: Files that are not shown (they go to Downloads)
 
-    /// Too many alerts, even within the size limit: never built on the main thread.
     @Test func tooManyAlertsAreNotShown() {
         #expect(CalendarFile.event(from: file(start + alarms(FixedChoices.calendarAlarmsMax))) != nil)
         #expect(CalendarFile.event(from: file(start + alarms(FixedChoices.calendarAlarmsMax + 1))) == nil)
-        // Repeats count too: 10 alerts that repeat twice each are 30.
         #expect(CalendarFile.event(from: file(start + alarms(10, "TRIGGER:-PT15M\r\nREPEAT:2\r\nDURATION:PT1M\r\n"))) == nil)
-        // The case a reviewer built: thousands of repeating alerts in one file.
+        // Thousands of repeating alerts in one file.
         #expect(CalendarFile.event(from: file(start + alarms(10_000, "TRIGGER:-PT1M\r\nREPEAT:10\r\nDURATION:PT1S\r\n"))) == nil)
     }
 
-    /// A date that doesn't exist never rolls over into one that does.
     @Test func invalidDatesAreNotShown() {
         #expect(CalendarFile.event(from: file("DTSTART;VALUE=DATE:20260230\r\n")) == nil)
         #expect(CalendarFile.event(from: file("DTSTART:20261210T250000Z\r\n")) == nil)
@@ -216,7 +206,6 @@ import Testing
         #expect(CalendarFile.event(from: file("DTSTART;VALUE=DATE:20280229\r\n")) != nil)
     }
 
-    /// An end before the start is a broken file, not a shorter event.
     @Test func anEndBeforeTheStartIsNotShown() {
         #expect(CalendarFile.event(from: file(start + "DTEND:20261209T120000Z\r\n")) == nil)
         #expect(CalendarFile.event(from: file(start + "DURATION:-PT1H\r\n")) == nil)
@@ -247,11 +236,10 @@ import Testing
         // Brazil's daylight time ended in 2019: a past DAYLIGHT part doesn't make it one now.
         let saoPaulo = "BEGIN:VTIMEZONE\r\nTZID:America/Sao_Paulo\r\nBEGIN:DAYLIGHT\r\nDTSTART:20181104T000000\r\nTZOFFSETFROM:-0300\r\nTZOFFSETTO:-0200\r\nEND:DAYLIGHT\r\nBEGIN:STANDARD\r\nDTSTART:20190217T000000\r\nTZOFFSETFROM:-0200\r\nTZOFFSETTO:-0300\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\n"
         #expect(CalendarFile.event(from: file("DTSTART;TZID=America/Sao_Paulo:20261210T100000\r\n", header: saoPaulo)) != nil)
-        // No definition in the file: the known name is trusted, as before.
+        // No definition in the file: the known name is trusted.
         #expect(CalendarFile.event(from: file(event)) != nil)
     }
 
-    /// A quoted parameter value can't smuggle in a second TZID.
     @Test func aQuotedParameterStaysOneParameter() throws {
         let event = try #require(CalendarFile.event(from: file("DTSTART;TZID=America/New_York;X-NOTE=\"a;TZID=UTC\":20261210T090000\r\n")))
         #expect(event.timeZone?.identifier == "America/New_York")
@@ -261,7 +249,6 @@ import Testing
     @Test func repliesCountersAndBrokenFilesAreNotShown() {
         #expect(CalendarFile.event(from: file(start, header: "METHOD:REPLY\r\n")) == nil)
         #expect(CalendarFile.event(from: file(start, header: "METHOD:REQUEST\r\n")) != nil)
-        // Two repeat rules, or a component closed out of order.
         #expect(CalendarFile.event(from: file(start + "RRULE:FREQ=DAILY\r\nRRULE:FREQ=WEEKLY\r\n")) == nil)
         #expect(CalendarFile.event(from: file(start + "BEGIN:VALARM\r\nTRIGGER:-PT1M\r\nEND:VEVENT\r\n")) == nil)
         // An alert whose trigger can't be read.
@@ -294,7 +281,7 @@ import Testing
         #expect(CalendarFile.duration("P999999999W") == nil)
     }
 
-    /// An all-day event's "an hour before the end" is 23:00 on its day, not a second earlier.
+    /// 23:00 on its day, not a second earlier.
     @Test func anAllDayEndAlertCountsFromTheFilesEnd() throws {
         let event = try #require(CalendarFile.event(from: file(
             "DTSTART;VALUE=DATE:20261210\r\nDTEND;VALUE=DATE:20261211\r\n" + alarms(1, "TRIGGER;RELATED=END:-PT1H\r\n")

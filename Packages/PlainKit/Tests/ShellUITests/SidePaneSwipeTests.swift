@@ -3,9 +3,8 @@
 import Testing
 import UIKit
 
-/// The pane's swipe toward the edge leaves a list's rows alone: their swipe toward the edge shows
-/// the row's leading actions (Messages' Pin and Read). It closed the whole pane instead (final
-/// batch, 2026-12-06, the Duo's inner screen).
+/// A row's swipe toward the edge shows its leading actions (Messages' Pin and Read), and must not
+/// close the pane.
 @MainActor
 struct SidePaneSwipeTests {
     @Test func aRowsContentIsTheRows() {
@@ -23,7 +22,7 @@ struct SidePaneSwipeTests {
         pane.addSubview(header)
         #expect(!SidePaneGestures.isOnListRow(header))
         #expect(!SidePaneGestures.isOnListRow(nil))
-        // A collection view's own cells that are not list rows (a chat's bubbles) keep the swipe.
+        // A chat's bubbles keep the swipe.
         #expect(!SidePaneGestures.isOnListRow(UICollectionViewCell()))
     }
 }

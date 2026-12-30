@@ -6,10 +6,8 @@ import Foundation
 import Testing
 import UIKit
 
-/// A bar button that gives up its slot (beside the pill, hidden) takes its alpha at once: an
-/// animation on a hidden layer never runs, never ends, and kept UIKit's animation state open, so
-/// XCUITest waited 60 s before each step (-PlainIdleProbe, 2026-12-16: `ButtonBar.setVisibility`
-/// on Back and Forward, iPad with the launch search beside the side pane).
+/// An animation on a hidden layer never runs and never ends: it keeps UIKit's animation state open,
+/// and XCUITest then waits 60 s before each step.
 @MainActor
 @Suite(.serialized) struct ButtonBarIdleTests {
     @Test func aButtonHiddenFromItsSlotIsNotAnimated() throws {
@@ -32,7 +30,7 @@ import UIKit
         #expect(back.layer.animationKeys()?.isEmpty ?? true, "no animation on a hidden layer: it would never end")
     }
 
-    /// The same for a bar whose own row is hidden (the chrome row under the open search sheet).
+    /// The chrome row under the open search sheet.
     @Test func aButtonInAHiddenBarIsNotAnimated() throws {
         try #require(UIView.areAnimationsEnabled)
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 600, height: 100))
@@ -51,8 +49,7 @@ import UIKit
         #expect(back.layer.animationKeys()?.isEmpty ?? true, "no animation under a hidden row")
     }
 
-    /// Hidden inside a caller's animation block: still no animation (an inherited one would be
-    /// the same never-ending state).
+    /// An inherited animation would never end either.
     @Test func aButtonHiddenInsideAnAnimationIsNotAnimated() throws {
         try #require(UIView.areAnimationsEnabled)
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 600, height: 100))
@@ -66,12 +63,10 @@ import UIKit
         let back = bar.button(.back)
         UIView.animate(withDuration: 0.3) { bar.setVisibility(.hidden, for: .back, animatesAlpha: false) }
         #expect(back.isHidden && back.alpha == 0)
-        // The caller's block may still move frames; the fade is what must not ride along.
         let keys = back.layer.animationKeys() ?? []
         #expect(!keys.contains("opacity") && !keys.contains(ButtonBar.fadeKey), "no inherited fade on a hidden layer: \(keys)")
     }
 
-    /// A fade cut by a hide ends with it: nothing of ours stays on the layer.
     @Test func aFadeCutByAHideEnds() throws {
         try #require(UIView.areAnimationsEnabled && !Motion.prefersCrossfade)
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 600, height: 100))

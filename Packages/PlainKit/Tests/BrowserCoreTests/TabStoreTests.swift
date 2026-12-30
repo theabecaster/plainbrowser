@@ -116,16 +116,13 @@ import Testing
         #expect(store.recentlyClosed.isEmpty)
         #expect(store.selectedTabID(in: window) == a)
         #expect(persistence.lastSession?.tabs.map(\.id) == [a])
-        // Left on the start page: nothing takes the pane.
         let other = store.open()
         store.discard(other, refillingPane: false)
         #expect(store.selectedTabID(in: window) == nil)
         #expect(store.windows[0].tabIDs == [a])
     }
 
-    /// An empty tab is a tab (docs/state-rules.md, principle 7): it closes like any, but has
-    /// nothing to reopen, so a close of empty tabs alone makes no batch, and one with pages
-    /// brings back the pages only.
+    /// It has nothing to reopen, so a close of empty tabs alone makes no batch.
     @Test func closingAnEmptyTabMakesNoBatch() {
         let store = makeStore()
         let a = store.open(url("a"))
@@ -149,8 +146,6 @@ import Testing
         #expect(store.recentlyClosed.isEmpty)
     }
 
-    /// A split of a page and an empty tab closed whole brings back the page alone, as a tab of its
-    /// own: the empty half has nothing to reopen.
     @Test func aClosedSplitWithAnEmptyHalfReopensThePageAlone() {
         let store = makeStore()
         let window = store.windows[0].id
@@ -166,7 +161,6 @@ import Testing
         #expect(store.windows[0].panes == [a])
     }
 
-    /// Empty tabs persist like any regular tab (relaunch brings them back); private ones never.
     @Test func emptyTabsAreSavedAndRestored() {
         let store = makeStore()
         let a = store.open(url("a"))
@@ -304,12 +298,10 @@ import Testing
         #expect(store.windows[0].tabIDs == [c, a, b])
     }
 
-    /// The strip, sidebar and gallery leave empty tabs out: a place there is a place among the
-    /// tabs shown (TestFlight 2611280102: the strip then showed an order the store didn't keep).
+    /// A place there is a place among the tabs shown.
     @Test func moveAmongShownTabsSkipsTheHiddenOnes() {
         let store = makeStore()
         let a = store.open(url("a")), hidden = store.open(), b = store.open(url("b")), c = store.open(url("c"))
-        // What the strip shows: the store's order without the hidden tab.
         func order() -> [TabID] { store.windows[0].tabIDs.filter { $0 != hidden } }
         store.move(a, to: 2, among: order())
         #expect(order() == [b, c, a], "last of the shown tabs")
@@ -423,7 +415,7 @@ import Testing
         #expect(date == clock.now)
     }
 
-    /// An idle empty tab stays open: archived, it would bring nothing back.
+    /// Archived, it would bring nothing back.
     @Test func archiveLeavesEmptyTabsOpen() async {
         let store = makeStore()
         let empty = store.open(inBackground: true)
@@ -434,8 +426,7 @@ import Testing
         #expect(store.tabs[empty] != nil)
     }
 
-    /// The switcher's "N tabs archived" (D5): each pass adds its tabs to their profile's count,
-    /// and taking the count clears it, so the notice shows once per pass.
+    /// Taking the count clears it, so the notice shows once per pass.
     @Test func archivePassesCountTabsForTheSwitchersNoticeOnce() async {
         let store = makeStore()
         let work = store.addProfile(named: "Work")!
@@ -447,7 +438,6 @@ import Testing
         let later = store.open(url("later"), inBackground: true)
         #expect(Set(await store.archiveIdleTabs(after: .oneDay)) == [a, b, w])
         #expect(store.unannouncedArchived == [Profile.defaultID: 2, work: 1])
-        // A second pass before the switcher opens adds to the count.
         clock.advance(ArchiveAfter.oneDay.interval! + 1)
         #expect(await store.archiveIdleTabs(after: .oneDay) == [later])
         #expect(store.takeArchiveNotice(for: Profile.defaultID) == 3)
@@ -458,8 +448,6 @@ import Testing
         #expect(store.takeArchiveNotice(for: Profile.defaultID) == 0)
     }
 
-    /// A big pass: many tabs at once, all counted for the
-    /// switcher's "N tabs archived · Show" notice, which says so once.
     @Test func aBigFirstPassIsCountedForTheNotice() async {
         let store = makeStore()
         for n in 0..<40 { store.open(url("old\(n)"), inBackground: true) }
@@ -470,8 +458,8 @@ import Testing
         #expect(store.takeArchiveNotice(for: Profile.defaultID) == 0)
     }
 
-    /// The archive keeps 1,000 tabs and drops its oldest past that: a pass with room for only
-    /// some archives the longest idle first and leaves the rest open for a later pass.
+    /// A pass with room for only some archives the longest idle first and leaves the rest open for
+    /// a later pass.
     @Test func aPassMovesOnlyWhatFitsTheArchiveOldestFirst() async {
         let store = makeStore()
         let oldest = store.open(url("oldest"), inBackground: true)
@@ -488,7 +476,6 @@ import Testing
         #expect(await store.archiveIdleTabs(after: .oneDay, room: 5) == [newest])
     }
 
-    /// A tab that plays media does not use a slot: the next idle one moves instead.
     @Test func aBusyTabDoesNotUseUpTheRoom() async {
         let store = makeStore()
         let busy = store.open(url("busy"), inBackground: true)
@@ -523,9 +510,8 @@ import Testing
         #expect(store.tabs[entry.id]?.title == "Old")
     }
 
-    /// W14d of the bug audit: two windows' archive lists read before either restored the tab.
-    /// The second restore makes nothing: the tab stays in the first window, whose selection the
-    /// second never moves, and one unarchive is written.
+    /// Two windows read the archive before either restored the tab; the second restore makes
+    /// nothing.
     @Test func aTabRestoredTwiceComesBackOnce() throws {
         let store = makeStore()
         let first = store.windows[0].id
@@ -550,8 +536,7 @@ import Testing
         #expect(store.selectedTabID(in: first) == restored)
     }
 
-    /// A row read before its tab left the archive (deleted, or restored and closed since)
-    /// brings nothing back; archived again, the tab restores as before.
+    /// Archived again, the tab restores.
     @Test func aTabThatLeftTheArchiveIsNotRestoredFromAStaleRow() throws {
         let store = makeStore()
         let deleted = TabEntry(url: url("gone"), createdAt: clock.now)
@@ -567,8 +552,7 @@ import Testing
         #expect(persistence.recorded.filter { $0 == .unarchive([closed.id]) }.count == 1)
     }
 
-    /// Rows a prune or a clear took (by when they were archived) bring nothing back; rows
-    /// younger than the cutoff, or archived after the clear, still do.
+    /// By when they were archived.
     @Test func rowsAPruneOrAClearTookAreNotRestored() {
         let store = makeStore()
         let old = TabEntry(url: url("old"), createdAt: clock.now)
@@ -590,8 +574,8 @@ import Testing
         #expect(store.restoreArchived(later, archivedAt: clock.now) == later.id, "archived after the clear")
     }
 
-    /// A deleted profile's archive went with it: a stale row of it brings nothing back, in no
-    /// other profile, and the archive's change reaches every window.
+    /// A stale row of it brings nothing back, in no other profile, and the archive's change reaches
+    /// every window.
     @Test func aDeletedProfilesArchivedTabIsNotRestored() throws {
         let store = makeStore()
         let work = try #require(store.addProfile(named: "Work"))
@@ -769,10 +753,7 @@ import Testing
         return (makeStore(session), makeStore(session))
     }
 
-    /// Closing a batch through `close(_ ids:)` matches sequential single-tab closes across opener
-    /// chains, parked splits promoted mid-batch (including right-side focus and unseated splits),
-    /// two-pane collapse, start-page pane orientations, interleaved profiles, private and empty
-    /// tabs, duplicate IDs, fallback/empty-half sets, and multiple windows.
+    /// `close(_ ids:)` must match closing the same tabs one at a time.
     @Test func batchCloseMatchesSequentialCloseAcrossComplexTopologies() throws {
         // 1. Opener chain inside the batch: C -> B -> E; closing [C, B] lands on E, not D.
         do {
@@ -797,7 +778,7 @@ import Testing
             #expect(batchStore.recentlyClosed.last?.tabs.count == 2)
         }
 
-        // 2. Active split closed whole + parked split promoted mid-batch with surviving right-side focus.
+        // 2. Active split closed whole, a parked split promoted mid-batch with right-side focus.
         do {
             let w = WindowID()
             let ids = (0..<7).map { _ in TabID() }
@@ -822,8 +803,8 @@ import Testing
                 ],
                 tabs: entries
             )
-            // Close active split (t0, t1), then t2, then t5, landing on split2 (t3, t4) via t3;
-            // also check a second store where landing hits right half t4 directly via opener.
+            // Lands on split2 (t3, t4) via t3; the second store lands on the right half t4
+            // directly, via opener.
             batchStore.close([ids[0], ids[1], ids[2], ids[5]])
             for id in [ids[0], ids[1], ids[2], ids[5]] { seqStore.close(id) }
             #expect(batchStore.windows == seqStore.windows)
@@ -850,7 +831,7 @@ import Testing
             #expect(batchStore.windows[0].splits.contains { $0.tabs == [ids[0], ids[1]] })
         }
 
-        // 3. Surviving promoted split landed on its right half keeps split ID and focused == 1.
+        // 3. A promoted split landed on its right half keeps its ID and focused == 1.
         do {
             let w = WindowID()
             let ids = (0..<4).map { _ in TabID() }
@@ -880,9 +861,9 @@ import Testing
             #expect(batchStore.windows[0].splits.first?.focused == 1)
         }
 
-        // 4. Unseated parked split [A, C, B] (from background child open): close a prior tab first
-        // so `flushBatchWindow` performs a real mid-batch flush before promoting (A, B) -> [A, B, C, D],
-        // and interleave a second window to verify fallback stays isolated per window.
+        // 4. Unseated parked split [A, C, B]: closing a prior tab first makes `flushBatchWindow` do
+        //   a real mid-batch flush before promoting (A, B). The second window's fallback stays
+        //   isolated.
         do {
             let w1 = WindowID(), w2 = WindowID()
             let ids = (0..<6).map { _ in TabID() } // x, a, c, b, d, e
@@ -903,9 +884,8 @@ import Testing
                 ],
                 tabs: entries
             )
-            // Closing e first puts e in `state.closed`; then closing x promotes unseated (a, b)
-            // (flushing e first and reseating to [a, b, c, d]); closing a collapses to [b]; closing b
-            // must pick c (NOT d!), while w2 stays on the batch path and lands on w2IDs[2].
+            // Closing x promotes unseated (a, b) and reseats to [a, b, c, d]; closing a collapses
+            // to [b]; closing b must pick c, not d, while w2 stays on the batch path.
             let order = [ids[5], w2IDs[0], ids[0], w2IDs[1], ids[1], ids[3]]
             batchStore.close(order)
             for id in order { seqStore.close(id) }
@@ -915,8 +895,8 @@ import Testing
             #expect(batchStore.tabs == seqStore.tabs)
         }
 
-        // 5. Interleaved profiles, active private tab with regular opener, cross-window opener,
-        // fallbackTabIDs removal, and multiple windows.
+        // 5. Interleaved profiles, a private tab with a regular opener, a cross-window opener,
+        //   fallback removal.
         do {
             let first = WindowID()
             let second = WindowID()
@@ -949,7 +929,7 @@ import Testing
                 _ = store.open(url("win2b"), in: second, opener: pIDs[3], inBackground: true, id: w2IDs[1])
                 _ = store.open(url("win2c"), in: second, inBackground: true, id: w2IDs[2])
                 store.select(pIDs[0])
-                // Mark fallback after `select` so it stays set right up to `close`.
+                // After `select`, so it stays set right up to `close`.
                 store.markFallback(emptyID)
             }
             #expect(batchStore.fallbackTabIDs.contains(emptyID))
@@ -964,11 +944,9 @@ import Testing
             #expect(!batchStore.fallbackTabIDs.contains(emptyID))
             #expect(batchStore.selectedTabID(in: first) == pIDs[2])
             #expect(batchStore.selectedTabID(in: second) == w2IDs[2])
-            // Regular non-empty closed tabs appear in (window, index) order.
             let recorded = batchStore.recentlyClosed.last?.tabs.map(\.entry.id) ?? []
             #expect(recorded == [pIDs[0], pIDs[1], wIDs[1], w2IDs[0], w2IDs[1]])
 
-            // Also exercise closing an active private tab whose opener is a regular tab.
             let pw = WindowID()
             let reg = TabID(), pr0 = TabID(), pr1 = TabID(), pr2 = TabID()
             let (pBatch, pSeq) = makeSeededPair(windows: [
@@ -987,8 +965,8 @@ import Testing
             #expect(pBatch.selectedTabID(in: pw) == pr2)
         }
 
-        // 6. Both empty-half split orientations [empty, X] and [X, empty] clear `emptyHalfTabIDs`
-        // and collapse to `[nil]` when every tab in the window closes.
+        // 6. Both empty-half split orientations collapse to `[nil]` when every tab in the window
+        //   closes.
         for emptyFirst in [true, false] {
             let w = WindowID()
             let empty = TabID(), x = TabID(), y = TabID()
@@ -1021,8 +999,7 @@ import Testing
             #expect(batchStore.windows[0].focusedPane == 0)
         }
 
-        // 7. Malformed duplicate IDs (within one window and across two windows) fall back cleanly
-        // to sequential replacement semantics.
+        // 7. Malformed duplicate IDs fall back to sequential replacement.
         do {
             let a = TabID(), b = TabID(), c = TabID(), d = TabID()
             let entries = [

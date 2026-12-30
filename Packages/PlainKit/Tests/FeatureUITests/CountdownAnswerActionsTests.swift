@@ -6,10 +6,9 @@ import MessagesCore
 import Testing
 import UIKit
 
-/// VoiceOver's countdown actions on someone else's running countdown (countdown-answers-clear,
-/// answers-followup-2): unanswered, the three buttons are its own elements and the message has no
-/// answer actions; answered, the actions change it, and the chosen one's, "Remove I'm in", takes it
-/// back.
+/// On someone else's running countdown. Unanswered, the three buttons are its own elements and the
+/// message has no answer actions; answered, the actions change it, and the chosen one's, "Remove
+/// I'm in", takes it back.
 @MainActor
 struct CountdownAnswerActionsTests {
     @Test func theChosenAnswersActionTakesItBack() throws {

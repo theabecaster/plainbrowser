@@ -1,11 +1,11 @@
-// The Privacy Report's matching (`TrackerIndex`): plain data, no WebKit, so it runs on macOS too.
+// Plain data, no WebKit, so it runs on macOS too.
 import BrowserCore
 @testable import ContentBlocking
 import Foundation
 import Testing
 
 @Suite struct TrackerIndexTests {
-    /// A small index in the generated format: hosts sorted by bytes.
+    /// In the generated format: hosts sorted by bytes.
     static let trackers = """
         # plain-tracker-index 2
         # blocklist-01 0000
@@ -38,7 +38,7 @@ import Testing
         #expect(try tracker("https://x.y.ads.example/a?b=c") == "ads.example")
         #expect(try tracker("https://notads.example/banner.png") == nil)
         #expect(try tracker("https://example/banner.png") == nil)
-        // The same host, the page's own: an outright rule blocks it there too.
+        // An outright rule blocks the page's own host too.
         #expect(try tracker("https://ads.example/a", page: "ads.example") == "ads.example")
     }
 
@@ -68,13 +68,11 @@ import Testing
 
     @Test func aPossibleExceptionMeansNoCount() throws {
         #expect(try tracker("https://ads.example/allowed/x.png") == nil)
-        // An exception for one page domain applies there only.
         #expect(try tracker("https://ads.example/a.png", page: "www.partner.test") == nil)
         #expect(try tracker("https://ads.example/a.png", page: "other.test") == "ads.example")
         // A whole-page exception: nothing counted on that site.
         #expect(try tracker("https://ads.example/a.png", page: "trusted.test") == nil)
         #expect(try tracker("https://ads.example/a.png", page: "Trusted.Test.") == nil, "the same site")
-        // A generic exception, except where `unless-domain` rules it out.
         #expect(try tracker("https://ads.example/broad-exception.js") == nil)
         #expect(try tracker("https://ads.example/broad-exception.js", page: "strict.test") == "ads.example")
     }
@@ -95,7 +93,6 @@ import Testing
         // Exact ifDomain matches only itself, never a subdomain.
         #expect(match("https://ads.example/a.png", page: "exact.test") == nil)
         #expect(match("https://ads.example/a.png", page: "sub.exact.test") == "ads.example")
-        // Multi-entry ifDomain with both wildcard and exact + unlessDomain.
         #expect(match("https://ads.example/special.js", page: "www.alpha.test") == nil)
         #expect(match("https://ads.example/special.js", page: "alpha.test") == nil)
         #expect(match("https://ads.example/special.js", page: "blocked.alpha.test") == "ads.example")
@@ -169,8 +166,7 @@ import Testing
 
     // MARK: The bundled index
 
-    /// The index describes exactly the lists the app compiles: a list update without
-    /// `plain-tracker-index` fails here.
+    /// A list update without `plain-tracker-index` fails here.
     @Test func bundledIndexMatchesTheManifest() async throws {
         let index = try TrackerIndex.bundled()
         let manifest = try await RuleListManifest.load(from: RuleListManifest.bundledDirectory!)

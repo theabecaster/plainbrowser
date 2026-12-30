@@ -9,17 +9,16 @@ import Testing
 import UIKit
 @testable import WebEngine
 
-/// Private is locked and someone on a regular screen asks for it (docs/state-rules.md, "Private lock"): the
-/// system asks first and nothing changes under it, then the ink pours and what was asked for happens, once.
-/// The answers are `DeviceOwner`'s own for tests, 150 ms after the ask.
+/// The system asks first and nothing changes under it, then the ink pours and what was asked for
+/// happens, once (docs/state-rules.md, "Private lock"). The answers are `DeviceOwner`'s own for
+/// tests, 150 ms after the ask.
 extension ModeFillTests {
-    /// The ways into private from inside the app.
     enum Door: CaseIterable {
         case newTab, link, key, sidebar, switcher, keyInSwitcher
 
         var opensATab: Bool { self != .sidebar && self != .switcher }
         var isInSwitcher: Bool { self == .switcher || self == .keyInSwitcher }
-        /// Out of the switcher into a new tab: the switcher's own fade, locked or not.
+        /// Out of the switcher into a new tab it is the switcher's own fade.
         var pours: Bool { self != .keyInSwitcher }
         /// Keys are felt nowhere.
         var isFelt: Bool { self != .key && self != .keyInSwitcher }
@@ -36,20 +35,19 @@ extension ModeFillTests {
         }
     }
 
-    /// What ends the ask with nothing.
     enum Refusal: CaseIterable { case cancel, failure, background, backgroundAfterTheAnswer, lockOpens }
 
     @Test(arguments: Door.allCases) func theAskComesBeforeTheInk(door: Door) async throws {
         try await Self.withLockedPrivate(answers: "unlock", door: door) { browser, regular, hidden in
             let lock = browser.privateLock, before = Self.privateTabs(browser), felt = Felt(browser)
             door.ask(browser, from: regular)
-            // The prompt takes the window's focus, as the system's does.
+            // As the system's prompt does.
             browser.privateSceneWillResignActive()
             #expect(lock.isUnlocking)
             Self.expectNothingChanged(browser, regular, before)
-            // A second wish while it asks: no second ask, and no second tab.
+            // No second ask, and no second tab.
             door.ask(browser, from: regular)
-            // Answered, and the prompt still leaves the screen: locked, and nothing moves yet.
+            // Answered, but the prompt still leaves the screen: nothing moves yet.
             try await Self.wait { browser.privateLockUI.returning != nil }
             #expect(lock.isUnlocking && lock.isLocked && felt.figures.isEmpty)
             Self.expectNothingChanged(browser, regular, before)
@@ -87,7 +85,6 @@ extension ModeFillTests {
                 browser.privateSceneDidLeave()
             case .lockOpens: lock.hasPrivatePages = { false }
             }
-            // The answer comes first, then the window is active again.
             try await Self.wait { !lock.isUnlocking || browser.privateLockUI.returning != nil }
             browser.privateSceneDidBecomeActive()
             try await Self.wait { !lock.isUnlocking }
@@ -105,7 +102,6 @@ extension ModeFillTests {
         }
     }
 
-    /// The screen that asked gave way to another meanwhile: private never opens, in any window.
     @Test func anotherScreenDropsTheWish() async throws {
         try await Self.withLockedPrivate(answers: "unlock", door: .switcher) { browser, regular, _ in
             let lock = browser.privateLock
@@ -117,7 +113,6 @@ extension ModeFillTests {
             Door.switcher.ask(browser, from: regular)
             browser.privateSceneWillResignActive()
             try await Self.wait { browser.privateLockUI.returning != nil }
-            // Still fading out as the answer comes to count.
             browser.dismissGalleryFading()
             try #require(browser.isShowingGallery)
             browser.privateSceneDidBecomeActive()
@@ -127,7 +122,7 @@ extension ModeFillTests {
         }
     }
 
-    /// Sound held the lock open as private was left, and has stopped since: the way back in asks.
+    /// The sound that held the lock open has stopped since.
     @Test func aLockHeldBySoundAsksOnceItIsQuiet() async throws {
         try await Self.withLockedPrivate(answers: "unlock", door: .newTab) { browser, regular, hidden in
             let lock = browser.privateLock
@@ -144,7 +139,7 @@ extension ModeFillTests {
         }
     }
 
-    /// A locked screen that came up while another window asked has its button back when that ask ends.
+    /// Its locked screen came up while another window asked.
     @Test func aCancelGivesTheOtherButtonsBack() async throws {
         try await Self.withLockedPrivate(answers: "cancel", door: .newTab) { browser, _, _ in
             let lock = browser.privateLock
@@ -158,7 +153,6 @@ extension ModeFillTests {
         }
     }
 
-    /// Reduce Motion, Low Power Mode or a hot phone: the crossfade, after the ask too.
     @Test func whereNothingPoursItCrossfadesAfterTheAsk() async throws {
         try await Self.withLockedPrivate(answers: "unlock", door: .newTab) { browser, regular, _ in
             Motion.debugPlaysPaper = false
@@ -169,7 +163,7 @@ extension ModeFillTests {
         }
     }
 
-    /// From outside the app (the shortcut), private comes up behind its locked screen, as on a launch.
+    /// As on a launch.
     @Test func fromOutsideTheLockedScreenComes() async throws {
         try await Self.withLockedPrivate(answers: "cancel", door: .newTab) { browser, _, _ in
             browser.openNewTab(private: true, cause: .late(browser.sidePaneTicket(), door: "test"))
@@ -188,7 +182,7 @@ extension ModeFillTests {
         #expect(browser.privateLockUI.shield == nil, sourceLocation: sourceLocation)
     }
 
-    /// A regular page on screen (under the switcher for its doors), and private locked behind it.
+    /// Under the switcher for its doors.
     private static func withLockedPrivate(
         answers: String, door: Door, _ body: (BrowserViewController, _ regular: Tab, _ hidden: Tab) async throws -> Void
     ) async throws {

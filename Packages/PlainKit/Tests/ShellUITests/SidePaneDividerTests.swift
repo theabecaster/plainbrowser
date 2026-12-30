@@ -5,9 +5,7 @@ import DesignSystem
 import TabGalleryUI
 import Testing
 
-/// The side pane's divider on the model: which rests fit which screen, the lines that close the
-/// pane or hand it the whole width, what a release does at each speed, the haptics on the way, and
-/// the layout with a width and with the whole width (docs/research/resizable-pane.md).
+/// On the model.
 @MainActor
 struct SidePaneDividerTests {
     static let statusBar: CGFloat = 24
@@ -40,7 +38,7 @@ struct SidePaneDividerTests {
         let geometry = SidePaneDividerGeometry(span: 0...669)
         #expect(geometry.rests.map(\.width) == [.narrow], "half would leave the page 334 pt")
         #expect(geometry.rests[0].paneWidth == 250)
-        // Half asked for shows Narrow here, and the request stays for the rotation back.
+        // The request stays for the rotation back.
         #expect(geometry.rest(for: .half).width == .narrow)
         #expect(SidePaneDividerGeometry(span: 0...951).rest(for: .half).width == .half)
     }
@@ -176,7 +174,7 @@ struct SidePaneDividerTests {
     @Test func aFingerRestingOnARestNeverChatters() {
         var drag = SidePaneDividerDrag(geometry: SidePaneDividerGeometry(span: 0...951), startWidth: 285)
         var played: [Haptic] = []
-        // Hover around Half (476): 191 pt of travel, 2 pt either way.
+        // Hovering around Half (476): 191 pt of travel, 2 pt either way.
         for travel in [-189, -191, -193, -190, -192, -189, -193] {
             if let haptic = drag.move(travel: CGFloat(travel)) { played.append(haptic) }
         }
@@ -221,6 +219,5 @@ struct SidePaneDividerTests {
 }
 
 extension DuoLayout {
-    /// A divider that can hand the pane the whole width.
     fileprivate var sidePaneDividerTakesOverPossible: Bool { sidePaneDivider != nil }
 }

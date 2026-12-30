@@ -2,8 +2,6 @@ import Foundation
 import Testing
 @testable import BrowserCore
 
-/// The post viewer's rules (docs/research/post-viewing.md): what a card opens, the viewer's
-/// phases, "Open as Tab", the page kept warm after a close, and the swipe down.
 @Suite struct PostViewerTests {
     private static let now = Date(timeIntervalSince1970: 1_800_000_000)
     private static let reel = PostViewerKey(message: UUID(), url: URL(string: "https://www.instagram.com/reel/DDmBy_zRria/")!)
@@ -50,7 +48,6 @@ import Testing
         let result1 = state.open(Self.reel, now: Self.now)
         #expect(result1 == .load(dropsWarm: false))
         #expect(state.phase == .opening)
-        // Nothing else opens, closes or becomes a tab while the zoom runs.
         let result2 = state.open(Self.article, now: Self.now)
         #expect(result2 == .refused)
         let result3 = state.beginClose()
@@ -98,8 +95,7 @@ import Testing
         #expect(expired.warm == nil)
         let result10 = expired.expire(now: Self.now.addingTimeInterval(61))
         #expect(!result10)
-        // Past its time, the same card loads again, and the page that waited is released (its
-        // expiry may not have run yet).
+        // The page that waited is released: its expiry may not have run yet.
         var late = state
         let result11 = late.open(Self.reel, now: Self.now.addingTimeInterval(61))
         #expect(result11 == .load(dropsWarm: true))
@@ -139,7 +135,6 @@ import Testing
         #expect(result16)
         #expect(state.phase == .closed)
         #expect(state.shown == nil)
-        // The page is a tab's now: it is not the viewer's to reuse.
         #expect(state.warm == nil)
         let result17 = state.open(Self.reel, now: Self.now)
         #expect(result17 == .load(dropsWarm: false))
@@ -194,7 +189,6 @@ import Testing
         #expect(!PostViewerSwipe.closes(progress: 0.2, velocity: 0))
         #expect(PostViewerSwipe.closes(progress: 0.4, velocity: 0))
         #expect(PostViewerSwipe.closes(progress: 0.05, velocity: FixedChoices.postViewerSwipeFlickSpeed + 1))
-        // A flick back up keeps it open, however far it had come.
         #expect(!PostViewerSwipe.closes(progress: 0.9, velocity: -FixedChoices.postViewerSwipeFlickSpeed - 1))
     }
 

@@ -6,11 +6,9 @@ import PlainSQLite
 import Testing
 import WebEngine
 
-/// Per-site choices are remembered automatically (AGENTS.md): each store answers from memory, keeps
-/// its choices in Storage across a relaunch, and Clear History and Data takes every site's choices
-/// with it (docs/privacy.md): the rows in Storage and what the in-memory stores answer from.
+/// Each store answers from memory and keeps its choices in Storage across a relaunch; Clear History
+/// and Data takes the rows and what the in-memory stores answer from (docs/privacy.md).
 @MainActor @Suite(.serialized) struct SiteSettingsClearTests {
-    /// One launch's stores over `database`.
     @MainActor private struct Stores {
         let contentModes: StorageSiteContentModeStore
         let zooms: StorageSitePageZoomStore
@@ -19,8 +17,8 @@ import WebEngine
         let hiddenItems: StorageHiddenItemsStore
         let popups: StorageSitePopupStore
 
-        /// `notices`: the test's own center, shared with its clearer, so a clear in another test
-        /// never empties these stores (and this test's clear never empties another's).
+        /// The test's own center, shared with its clearer, so a clear in one test never empties
+        /// another's stores.
         init(_ database: AppDatabase, defaults: UserDefaults, notices: NotificationCenter) {
             let provider: DatabaseProvider = { database }
             contentModes = StorageSiteContentModeStore(database: provider, notices: notices)
@@ -50,7 +48,7 @@ import WebEngine
         }
     }
 
-    /// A defaults suite of the test's own (the stores' launch copies), removed after.
+    /// The test's own suite (the stores' launch copies), removed after.
     private func withDefaults(_ body: @MainActor (UserDefaults) async throws -> Void) async throws {
         let suite = "plain-site-clear-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -75,7 +73,7 @@ import WebEngine
             first.popups.setPopupsAllowed(false, forSite: "c.example")
             await first.writesFinished()
 
-            // The launch copies go: the next launch reads Storage only.
+            // The next launch reads Storage only.
             defaults.removeObject(forKey: StoragePageAppearanceStore.launchKey)
             defaults.removeObject(forKey: StorageHiddenItemsStore.launchKey)
             let next = Stores(database, defaults: defaults, notices: notices)
@@ -122,7 +120,7 @@ import WebEngine
             #expect(stores.hiddenItems.choices.sites.isEmpty)
             #expect(!stores.popups.popupsAllowed(forSite: "a.example"))
 
-            // The stores' queued writes landed before their own clear: nothing comes back.
+            // The stores' queued writes landed before their own clear.
             await stores.writesFinished()
             #expect(try await database.siteContentModes().isEmpty)
             #expect(try await database.sitePageZooms().isEmpty)
@@ -133,7 +131,6 @@ import WebEngine
             #expect(try await database.sitePermissions(forSite: "https://a.example").isEmpty)
             #expect(try await database.blockingAllowList().isEmpty)
 
-            // Nor on the next launch, from Storage or the launch copies.
             let next = Stores(database, defaults: defaults, notices: notices)
             await next.load()
             #expect(next.zooms.pageZoom(forSite: "a.example") == nil)
@@ -141,14 +138,12 @@ import WebEngine
             #expect(next.hiddenItems.choices.sites.isEmpty)
             #expect(next.popups.allowedSites.isEmpty)
 
-            // A choice after the clear is remembered as usual.
             stores.cookies.setCookieBannersOff(true, forSite: "b.example")
             #expect(stores.cookies.offSites == ["b.example"])
         }
     }
 
-    /// A pop-up choice whose write fails stays in memory and is written once Storage takes writes
-    /// again (`ChoiceWrites`): never only in memory while the database can take it.
+    /// The choice stays in memory and is written once Storage takes writes again (`ChoiceWrites`).
     @Test func aPopupChoiceThatFailsToWriteGoesAgain() async throws {
         let database = try AppDatabase.inMemory()
         let store = StorageSitePopupStore(database: { database }, notices: NotificationCenter())

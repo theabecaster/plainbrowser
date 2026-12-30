@@ -5,8 +5,8 @@ import MessagesCore
 import Testing
 @testable import FeatureUI
 
-/// Messages' safety rules (docs/messages-moderation.md §3, §5.1, §7.4) and the report sheet's
-/// model against the preview engine.
+/// docs/messages-moderation.md §3, §5.1, §7.4, and the report sheet's model against the preview
+/// engine.
 @MainActor
 @Suite struct MessagesSafetyTests {
     private static func candidates(_ senders: [String]) -> [ReportCandidate] {
@@ -109,7 +109,7 @@ import Testing
     }
 
     @Test func ruleTitles() {
-        // 1 to 9 for everyone; 10 and 11 are Site Comments' own (named on Notices, 2026-12-09).
+        // 1 to 9 for everyone; 10 and 11 are Site Comments' own.
         #expect((1...11).allSatisfy { MessagesRule.title($0) != nil })
         #expect(MessagesRule.title(0) == nil && MessagesRule.title(12) == nil)
         #expect(ReportCategory.allCases.map(\.rawValue) == [1, 2, 3, 4, 5])
@@ -185,8 +185,7 @@ import Testing
         #expect(engine.blockedIDs == [dario.id])
     }
 
-    /// A reaction this device keeps no envelope for, or changed since the card showed it: nothing
-    /// to send, Block is the way.
+    /// No envelope kept for it, or changed since the card showed it: Block is the way.
     @Test func aReactionWithoutItsEnvelopeOffersBlock() async throws {
         let engine = FakeEngine()
         let (group, message, dario) = try await hike(engine)
@@ -201,7 +200,6 @@ import Testing
         }
     }
 
-    /// A group member's row: their latest message in the group starts chosen.
     @Test func aGroupMemberIsReportedFromTheGroup() async throws {
         let engine = FakeEngine()
         let (_, _, dario) = try await hike(engine)
@@ -254,7 +252,7 @@ import Testing
         #expect(engine.blockedIDs.count == 1)
     }
 
-    /// Over the limit with "Also block" on: the report did not go, the block still does.
+    /// The report did not go, the block still does.
     @Test func overTheLimitStillBlocksWhenAsked() async throws {
         let engine = FakeEngine()
         engine.failure = MessagesError.rateLimited(retryAfter: 3600)
@@ -269,7 +267,7 @@ import Testing
         #expect(engine.blockedIDs.count == 1 && model.blocked)
     }
 
-    /// Over the limit, and the block asked with it fails: both are kept, and Block tries again.
+    /// Both are kept, and Block tries again.
     @Test func overTheLimitWithAFailedBlockKeepsBoth() async throws {
         let engine = FakeEngine()
         engine.failure = MessagesError.rateLimited(retryAfter: 3600)
@@ -289,7 +287,7 @@ import Testing
     #if os(iOS)
     // MARK: Notifications (review M30)
 
-    /// Before iOS has asked, the row says "Not set up", never "On", and Turn On asks.
+    /// Never "On"; Turn On asks.
     @Test func notificationsNotAskedSayNotSetUpAndAsk() async throws {
         var state = MessagesPrivacyModel.Notifications.notAsked
         var asked = 0
@@ -308,8 +306,6 @@ import Testing
         #expect(PassportNotifications.rowValue(.on) == nil)
     }
 
-    /// Read Receipts and Notifications show their values while the blocked list is still on its
-    /// way (their rows were blank on the Duo while it was out, 2026-12-06).
     @Test func privacyValuesNeverWaitForTheBlockedList() async throws {
         let engine = FakeEngine()
         engine.holdsBlocked = true
@@ -369,8 +365,8 @@ import Testing
         #expect(noticed == 6)
     }
 
-    /// The message menu's Report… shows only on a message the sheet can send (docs/state-rules.md,
-    /// "Report… (message menu)"): never one that would open on "No messages to report."
+    /// docs/state-rules.md, "Report… (message menu)": never one that would open on "No messages to
+    /// report."
     @Test func messageMenuOffersReportOnlyForAReportableMessage() {
         let engine = FakeEngine()
         let now = Date(timeIntervalSince1970: 100 * 24 * 3600)
@@ -390,8 +386,7 @@ import Testing
         #expect(!offers(ana, .unsupported))
     }
 
-    /// A hidden message offers no Report…, even while its cover is lifted for a look: the sheet
-    /// leaves it out (unhide it first to report it).
+    /// Even while its cover is lifted for a look: the sheet leaves it out.
     @Test func aHiddenMessageOffersNoReport() async throws {
         let engine = FakeEngine()
         let dm = try await ana(engine)
@@ -403,8 +398,7 @@ import Testing
         #expect(!engine.canReport(item), "a Hide set on this device counts at once")
     }
 
-    /// report-gaps: a stranger from People Nearby, with no conversation, is reported by what their
-    /// row showed (username and name), with no message; the report names them alone.
+    /// By what their row showed (username and name), with no message; the report names them alone.
     @Test func aStrangerNearbyIsReportedByTheirProfile() async throws {
         let engine = FakeEngine()
         _ = try await ana(engine)
@@ -426,8 +420,6 @@ import Testing
         #expect(engine.blockedIDs == [zed.id])
     }
 
-    /// A person nearby with a conversation: their profile goes, and their latest message there
-    /// starts chosen with it.
     @Test func aPersonNearbyWithAConversationSendsBoth() async throws {
         let engine = FakeEngine()
         let dm = try await ana(engine)
@@ -454,8 +446,7 @@ import Testing
         #expect(sent.profile?.handle == anaFriend.handle.lowercased() && sent.chosen == [last.id] && sent.reported == [anaFriend.id])
     }
 
-    /// report-gaps: a group's new name or photo by someone else is a report's choice, as its line
-    /// reads, but only when this device keeps its envelope; one's own line never is.
+    /// Only when this device keeps its envelope; one's own line never is.
     @Test func aGroupLineIsReportableOnlyWithItsEnvelope() {
         let dario = MessageItem.Sender(accountID: "d", handle: "dario", name: "Dario", isMe: false)
         let me = MessageItem.Sender(accountID: "m", handle: "me", name: "Me", isMe: true)
@@ -489,8 +480,7 @@ import Testing
         return id
     }
 
-    /// team-report: a Plain Team chat with no hello said "No messages to report." with its answers
-    /// on screen. The sheet lists them, the newest chosen, and sends what it lists and no more.
+    /// The sheet lists the answers, the newest chosen, and sends what it lists and no more.
     @Test func plainTeamsAnswersAreReportedWithNoMessageInTheChat() async throws {
         let engine = FakeEngine()
         let chat = await plainTeam(engine, hello: false)
@@ -503,7 +493,6 @@ import Testing
         #expect(model.phase == .ready)
         #expect(model.candidates.map(\.id) == ["first", "last"] && model.candidates.map(\.reportFullText) == ["Open More.", "Open Favorites."])
         #expect(model.selection.chosen == ["last"] && model.person?.handle == "plain.team")
-        // What the preview lists is what goes.
         #expect(model.sent.map(\.id) == ["first", "last"])
         model.category = .harassment
         await model.send()
@@ -512,7 +501,7 @@ import Testing
         #expect(sent.reported == ["04690d1f-e400-47e4-a59d-0fbe29efcd14"])
     }
 
-    /// With the hello: it and the answers are one list, by time; Report… on an answer chooses it.
+    /// One list, by time; Report… on an answer chooses it.
     @Test func plainTeamsHelloAndAnswersAreOneList() async throws {
         let engine = FakeEngine()
         let chat = await plainTeam(engine, hello: true)
@@ -527,7 +516,7 @@ import Testing
         #expect(model.selection.chosen == ["answer"])
     }
 
-    /// Any other chat has none, whatever its messages.
+    /// Whatever its messages.
     @Test func answersAreOnlyPlainTeams() async throws {
         let engine = FakeEngine()
         let dm = try await ana(engine)
@@ -596,7 +585,7 @@ private final class FakeEngine: MessagesSafetyEngine {
         blockedIDs.removeAll { $0 == accountID }
         extraBlocked.removeAll { $0.id == accountID }
     }
-    /// The blocked list is slow to come (the server): it waits until the caller is cancelled.
+    /// As when the server is slow: it waits until the caller is cancelled.
     var holdsBlocked = false
     func blockedPeople() async throws -> [Friend] {
         if holdsBlocked { try await Task.sleep(for: .seconds(60)) }

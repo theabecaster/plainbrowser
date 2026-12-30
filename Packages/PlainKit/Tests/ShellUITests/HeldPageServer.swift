@@ -14,7 +14,6 @@ final class HeldPageServer: @unchecked Sendable {
     private var _paths: [String] = []
     private var port: UInt16 = 0
 
-    /// Every page asked for so far.
     var paths: [String] { lock.withLock { _paths } }
 
     private static let start = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
@@ -38,7 +37,6 @@ final class HeldPageServer: @unchecked Sendable {
 
     func url(_ path: String) -> URL { URL(string: "http://127.0.0.1:\(port)\(path)")! }
 
-    /// Every page held back comes now, and every later one at once.
     func release() {
         let held = lock.withLock {
             isReleased = true

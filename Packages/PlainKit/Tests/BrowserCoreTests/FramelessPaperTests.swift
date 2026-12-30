@@ -1,7 +1,6 @@
 import Testing
 @testable import BrowserCore
 
-/// The quiet moment the paper of frameless is made at.
 @Suite struct FramelessPaperTests {
     @Test func onlyWhereNothingElseGoesOn() {
         let quiet = FramelessPaperMoment()

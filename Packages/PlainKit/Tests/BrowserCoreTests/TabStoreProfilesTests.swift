@@ -2,8 +2,7 @@
 import Foundation
 import Testing
 
-/// Profiles in `TabStore`: each profile's own tab list inside a window, the window's profile
-/// following the tab on screen, and deletion (docs/decisions.md, "Profiles, no tab groups").
+/// docs/decisions.md, "Profiles, no tab groups".
 @MainActor
 @Suite struct TabStoreProfilesTests {
     let clock = TestClock()
@@ -33,7 +32,6 @@ import Testing
         // The larger id gets the number, so every device names the two the same way.
         let numbered = mine.uuidString > theirs.id.uuidString ? mine : theirs.id
         #expect(store.profiles.first { $0.id == numbered }?.name == "Work 2")
-        // A rename from there lands; the same list again changes nothing.
         #expect(store.applyRemoteProfiles([Profile(id: theirs.id, name: "Job")]))
         #expect(store.profiles.first { $0.id == theirs.id }?.name == "Job")
         #expect(!store.applyRemoteProfiles([Profile(id: theirs.id, name: "Job")]))
@@ -84,8 +82,7 @@ import Testing
         #expect(store.tabs(in: window, private: true).map(\.id) == [secret])
     }
 
-    /// A split pairs one profile's tabs (D9): another profile's tab never opens a split, and never
-    /// moves the window to its profile (F14).
+    /// Another profile's tab never opens a split, and never moves the window to its profile.
     @Test func aTabOfAnotherProfileNeverOpensASplit() throws {
         let store = makeStore()
         let window = store.windows[0].id
@@ -100,7 +97,6 @@ import Testing
         #expect(store.profileID(of: window) == work)
     }
 
-    /// F14 of the tab model: the window's profile changes only by an explicit pick.
     @Test func theWindowsProfileChangesOnlyByAnExplicitPick() throws {
         let store = makeStore()
         let window = store.windows[0].id
@@ -112,17 +108,15 @@ import Testing
         #expect(store.profileID(of: window) == Profile.defaultID)
         store.select(w, pane: 0)
         #expect(store.windows[0].panes == [a])
-        // A late popup of the Work page opens in the background, in Work.
         let popup = store.open(url("popup"), opener: w)
         #expect(store.tabs[popup]?.profileID == work)
         #expect(store.windows[0].panes == [a] && store.profileID(of: window) == Profile.defaultID)
-        // New Tab in Work's list (the switcher names the profile): the pick.
         let n = store.open(profile: work)
         #expect(store.windows[0].panes == [n] && store.profileID(of: window) == work)
     }
 
-    /// An undo brings back only a close of the profile asked for; another profile's stays on the
-    /// stack, and a batch's tabs show only in a window of their profile.
+    /// Another profile's close stays on the stack, and a batch's tabs show only in a window of
+    /// their profile.
     @Test func reopenNeverMovesAWindowToAnotherProfile() throws {
         let store = makeStore()
         let window = store.windows[0].id
@@ -134,13 +128,12 @@ import Testing
         #expect(store.closedBatch(batch, holds: work) && !store.closedBatch(batch, holds: Profile.defaultID))
         #expect(store.reopenClosed(batch, fallbackWindow: window, profile: Profile.defaultID).isEmpty)
         #expect(store.recentlyClosed.last?.id == batch, "it stays for Work's Reopen Closed Tab")
-        // From Work's list in the switcher: the card is back in that list, unseen; the window keeps
-        // Personal until the card is opened (owner, 2026-12-01).
+        // The card is back in Work's list, unseen; the window keeps Personal until the card is
+        // opened.
         #expect(store.reopenClosed(batch, fallbackWindow: window, profile: work, inBackground: true) == [w])
         #expect(store.windows[0].panes == [a] && store.profileID(of: window) == Profile.defaultID)
         #expect(store.tabs(in: window, profile: work).map(\.id) == [w])
-        // A Work close reopened from another window comes back to its own window, which is
-        // Personal: it is back in Work's list there, not shown.
+        // Its own window is Personal: it is back in Work's list there, not shown.
         store.close(w)
         let again = try #require(store.recentlyClosed.last?.id)
         let other = store.addWindow()
@@ -149,8 +142,6 @@ import Testing
         #expect(store.tabs(in: window, profile: work).map(\.id).contains(w))
     }
 
-    /// A closed window's batch holds both profiles' tabs: Reopen from a Personal window brings it
-    /// back and shows a Personal tab, never the Work one that was focused.
     @Test func aMixedBatchShowsATabOfTheWindowsProfile() throws {
         let store = makeStore()
         let first = store.windows[0].id
@@ -165,8 +156,8 @@ import Testing
         let back = store.reopenClosed(batch, fallbackWindow: first, profile: Profile.defaultID)
         #expect(Set(back) == [p, w])
         #expect(store.windows[0].panes == [p] && store.profileID(of: first) == Profile.defaultID)
-        // The reverse: asked from Work's list, Work's tab still never takes a Personal window; the
-        // batch's Personal tab shows (it was focused).
+        // Asked from Work's list, Work's tab still never takes a Personal window; the batch's
+        // Personal tab shows.
         let third = store.addWindow()
         store.select(p, pickingProfile: true)
         store.mergeWindow(first, into: third)
@@ -181,8 +172,7 @@ import Testing
         #expect(store.window(third)?.selectedTabID == p2 && store.profileID(of: third) == Profile.defaultID)
     }
 
-    /// W14a (bug audit): a closed window's batch counts for every profile it holds, not only its
-    /// first tab's: Reopen Closed Tab in a Work list finds it and shows Work's tab.
+    /// It counts for every profile it holds, not only its first tab's.
     @Test func aClosedWindowsBatchReopensForEachOfItsProfiles() throws {
         let store = makeStore()
         let first = store.windows[0].id
@@ -203,8 +193,8 @@ import Testing
         #expect(store.tabs[mine] != nil && store.profileID(of: first) == Profile.defaultID)
     }
 
-    /// A window whose page is another profile's than the saved one (a link's tab made before the
-    /// saved tabs were read) takes the page's profile: New Tab never disagrees with the page.
+    /// A link's tab can be made before the saved tabs are read. New Tab must not disagree with the
+    /// page.
     @Test func aLoadedWindowTakesItsPagesProfile() throws {
         let work = Profile(name: "Work")
         let page = TabEntry(url: url("a"), profileID: Profile.defaultID, createdAt: clock.now)
@@ -246,8 +236,7 @@ import Testing
         #expect(store.windows[0].tabIDs == [a, w2, b, w1])
     }
 
-    /// A place among the shown tabs (an empty one left out) with another profile's tabs between
-    /// them, and a pinned tab dragged to the end: it stays in its profile and its pinned group.
+    /// It stays in its profile and its pinned group.
     @Test func moveAmongShownTabsKeepsProfilesAndPins() throws {
         let store = makeStore()
         let work = try #require(store.addProfile(named: "Work"))
@@ -288,7 +277,6 @@ import Testing
         let w = store.open(url("w"), profile: work)
         store.close(a)
         store.close(w)
-        // Reopen in Personal brings back Personal's close, not the newer Work one.
         #expect(store.reopenLastClosed(in: Profile.defaultID) == [a])
         #expect(store.reopenLastClosed(in: Profile.defaultID).isEmpty)
         #expect(store.reopenLastClosed(in: work) == [w])
@@ -360,8 +348,7 @@ import Testing
         #expect(!GalleryRules(state).newProfile)
     }
 
-    /// Two profiles, one card, nothing closed or archived: More's only item is On Other Devices,
-    /// and More shows for it (docs/state-rules.md: "Shown when its menu has at least one item").
+    /// More shows when its menu has at least one item (docs/state-rules.md).
     @Test func galleryMoreShowsForOnOtherDevicesAlone() {
         var state = GalleryState()
         state.listCount = 1

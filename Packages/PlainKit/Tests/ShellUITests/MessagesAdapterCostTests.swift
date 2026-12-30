@@ -5,10 +5,9 @@ import Messages
 @testable import ShellUI
 import Testing
 
-/// What the adapter's conversion costs on the main thread as a conversation's window grows
-/// (chat-send-scroll lane): `messages(in:)` turns every loaded item into a bubble's message each
-/// time the screen asks. At 60, 600 and 3,000 items, the median of five in milliseconds, printed as
-/// `COST` lines. Debug builds: the numbers compare runs.
+/// `messages(in:)` turns every loaded item into a bubble's message each time the screen asks. At
+/// 60, 600 and 3,000 items, the median of five in milliseconds, printed as `COST` lines. Debug
+/// builds: the numbers compare runs.
 @MainActor
 struct MessagesAdapterCostTests {
     /// The tray's picture stands in for the bubble's under the id the engine gives the item.
@@ -21,7 +20,6 @@ struct MessagesAdapterCostTests {
         ) }
         let message = try #require(MessagesServiceModel.message(item([.ready, .uploading])))
         #expect(message.media.map(\.id) == (0..<2).map { ChatMedia.id(of: id, index: $0) })
-        // Its bar stands near the end only once every item is up.
         #expect(!message.itemsAreUp)
         #expect(MessagesServiceModel.message(item([.ready, .ready]))?.itemsAreUp == true)
     }
@@ -48,8 +46,8 @@ struct MessagesAdapterCostTests {
                 #expect(messages.count == count)
             }
             print("COST adapter.convert n=\(count) ms=\(String(format: "%.2f", times.sorted()[2]))")
-            // A message comes in: the window slid by one. Only the new item is converted; the rest
-            // are matched by place with the last window's.
+            // The window slid by one: only the new item is converted, the rest are matched by place
+            // with the last window's.
             let last = (items, items.map(MessagesServiceModel.message))
             let newcomer = MessageItem(
                 id: UUID().uuidString, conversationID: "c0000000-0000-0000-0000-000000000001", sender: ana,
@@ -65,9 +63,8 @@ struct MessagesAdapterCostTests {
                 #expect(each.count == count && each.last??.id.uuidString == newcomer.id)
             }
             print("COST adapter.slide n=\(count) ms=\(String(format: "%.2f", slides.sorted()[2]))")
-            // The newest join or leave line, even far up, comes with the read's conversion (off the
-            // main actor), so `members(of:)` never walks the window for it on each message
-            // (Codex review on d01f5bc30).
+            // The newest join or leave line comes with the read's conversion (off the main actor),
+            // so `members(of:)` never walks the window for it.
             var withJoin = items
             withJoin[5] = MessageItem(
                 id: "join", conversationID: "c0000000-0000-0000-0000-000000000001", sender: ana,

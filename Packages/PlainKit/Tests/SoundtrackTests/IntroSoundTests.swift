@@ -4,11 +4,9 @@ import os
 @testable import Soundtrack
 import Testing
 
-/// The intro's one answer, every row of its table (docs/research/intro-sound.md, "One answer").
 @Suite(.timeLimit(.minutes(1))) struct IntroSoundTests {
     private typealias Readings = IntroSound.Readings
 
-    /// An intro is up with nothing in its way, then `change`.
     private func decide(_ change: (inout Readings) -> Void = { _ in }) -> IntroSound {
         var now = Readings()
         now.isUp = true
@@ -31,14 +29,12 @@ import Testing
         #expect(decide { $0.choice = .on } == answer(.playing, felt: true, .on, nil))
     }
 
-    /// Headphones pulled count as Off.
     @Test func offIsNeither() {
         for off: (inout Readings) -> Void in [{ $0.choice = .off }, { $0.unplugged = true }, { $0.choice = .on; $0.unplugged = true }] {
             #expect(decide(off) == answer(.faded, .off, taps: false, .muted))
         }
     }
 
-    /// The button waits one look before it says Off; the sound does not.
     @Test func anotherAppReportedIsSilentWithTheButtonOff() {
         #expect(decide { $0.otherAudio = .reported } == answer(.none, .on, .otherAudio))
         #expect(decide { $0.otherAudio = .confirmed } == answer(.none, .off, .otherAudio))
@@ -50,8 +46,7 @@ import Testing
         #expect(decide { $0.otherAudio = .confirmed; $0.choice = .off } == answer(.faded, .off, taps: false, .muted))
     }
 
-    /// A call, Siri, a page's sound, a failed engine: silent, still and no button, also over the
-    /// user's own On. The opening's taps play.
+    /// Also over the user's own On. The opening's taps play.
     @Test func blockedHidesTheButtonAndNoChoiceWins() {
         let blocks: [((inout Readings) -> Void, IntroSound.Reason)] = [
             ({ $0.pageSound = true }, .pageAudio), ({ $0.interrupted = true }, .interrupted), ({ $0.call = true }, .interrupted), ({ $0.failed = true }, .failed),
@@ -74,7 +69,7 @@ import Testing
 
     @Test func volumeAtZeroIsNotFeltAndShowsOff() {
         #expect(decide { $0.volumeSilent = true } == answer(.playing, .volumeOff, .volume))
-        // Not read yet: nothing felt, and the button does not flash Off.
+        // Not read yet: the button does not flash Off.
         #expect(decide { $0.volumeSilent = nil } == answer(.playing, .on, .volume))
     }
 
@@ -84,7 +79,6 @@ import Testing
 
     // MARK: From the readings to the button: every intro, over what was measured on a phone
 
-    /// Each intro's first cue: the first run, an update intro, Passport.
     private static let intros: [SoundtrackCue] = [.splash, .update(slide: 0, of: 3), .messages]
 
     @MainActor @Test(arguments: intros) func anIntroStartsWithSound(_ cue: SoundtrackCue) async {
@@ -92,8 +86,7 @@ import Testing
         await intro.until { $0.isRunning && $0.button == .on }
     }
 
-    /// Another app keeps a silent stream open for good: iOS reports it as playing. The button is
-    /// there, Off, and one tap plays; a second intro does not ask again.
+    /// Another app keeps a silent stream open for good, and iOS reports it as playing.
     @MainActor @Test(arguments: intros) func aSilentStreamLeavesTheButtonAndATapPlays(_ cue: SoundtrackCue) async {
         let intro = Intro(cue, otherAudio: true)
         await intro.until { $0.button == .off }
@@ -108,7 +101,7 @@ import Testing
         #expect(!intro.seen.contains { $0.reason == .otherAudio })
     }
 
-    /// The report ends by itself: the music comes in, and a short one never shows on the button.
+    /// A short report never shows on the button.
     @MainActor @Test(arguments: intros) func aReportThatEndsBringsTheMusicIn(_ cue: SoundtrackCue) async {
         let intro = Intro(cue, otherAudio: true)
         await intro.until { $0.reason == .otherAudio }
@@ -117,7 +110,6 @@ import Testing
         #expect(!intro.seen.contains { $0.button == .off }, "\(intro.seen)")
     }
 
-    /// A chat's video or a page takes the session and gives it back, twice.
     @MainActor @Test(arguments: intros) func aSessionTakenComesBack(_ cue: SoundtrackCue) async {
         let intro = Intro(cue)
         for _ in 0..<2 {
@@ -142,11 +134,10 @@ import Testing
 }
 
 private extension IntroSound {
-    /// The music runs (at no level where the tests' process is not the active app).
+    /// At no level where the tests' process is not the active app.
     var isRunning: Bool { sound != .none }
 }
 
-/// A soundtrack with no engine, a run on it, and who else is heard, as a test says.
 @MainActor private final class Intro {
     let soundtrack: Soundtrack
     var run: SoundtrackRun
@@ -169,7 +160,7 @@ private extension IntroSound {
         }
     }
 
-    /// Waits for the change that brings it (the suite's time limit is the timeout).
+    /// The suite's time limit is the timeout.
     func until(_ done: (IntroSound) -> Bool) async {
         while !done(sound) { await withCheckedContinuation { changed = $0 } }
     }

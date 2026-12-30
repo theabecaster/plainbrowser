@@ -11,8 +11,8 @@ import Testing
 import simd
 
 /// The splash's renderer is shared with the Passport card (docs/decisions.md, "Passport: the card
-/// turns as paper"): the splash's shader sources are pinned, so its archive, look and cost move only
-/// on purpose. Last moved 2026-12-23, when the dive took the paper's grain; the card has its own source.
+/// turns as paper"): the splash's shader sources are pinned, so its archive, look and cost move
+/// only on purpose. The card has its own source.
 @Suite struct PaperMetalTests {
     private static func sha(_ s: String) -> String {
         SHA256.hash(data: Data(s.utf8)).map { String(format: "%02x", $0) }.joined()
@@ -36,7 +36,6 @@ import simd
     }
 }
 
-/// The turn's numbers: a drag 1:1, caught in the middle and turned around, the release, the spring.
 @Suite @MainActor struct PaperCardMotionTests {
     private let width = 354.0
 
@@ -117,10 +116,10 @@ import simd
     }
 }
 
-/// What the card's renderer draws and when: a phone lying still draws nothing; a moving one draws
-/// at the display's rate from interpolated samples; the turn lands on the face.
+/// A phone lying still draws nothing; a moving one draws at the display's rate from interpolated
+/// samples; the turn lands on the face.
 @Suite(.serialized) @MainActor struct PaperCardRendererTests {
-    /// Small made-up pictures: enough for the renderer, no person in them.
+    /// Small made-up pictures: enough for the renderer.
     static func pictures(key: Int = 1, sheen: Bool = true) -> PaperCardPictures {
         func bitmap(_ w: Int, _ h: Int, _ format: MTLPixelFormat, fill: UInt8) -> PaperBitmap {
             let bpp = format == .r8Unorm ? 1 : 4
@@ -185,7 +184,7 @@ import simd
         #expect(r.read { $0.drive } == .rest(180))
     }
 
-    /// A turn toward the back with its code on the way waits just short of edge-on, either way.
+    /// Just short of edge-on, either way.
     @Test func aTurnWaitingForTheCodeHoldsShortOfTheBack() async throws {
         #expect(PaperCardRenderer.held(95, from: 80) == 88)
         #expect(PaperCardRenderer.held(-95, from: -80) == -88)
@@ -223,8 +222,8 @@ import simd
         #expect(mid.shadowBack.w > 0.2 && mid.shadowBack.w < 0.8 && rest.shadowBack.w == 0)
     }
 
-    /// The cost of a turn on the main thread: a drag's change is a lock and a store, no view body;
-    /// the frame is the render thread's. Instructions, not time, so a loaded Mac does not move it.
+    /// A drag's change is a lock and a store, no view body; the frame is the render thread's.
+    /// Instructions, not time, so a loaded Mac does not move it.
     @Test func theTurnCostsTheMainThreadNextToNothing() async throws {
         let r = try await renderer()
         let samples = (0..<120).map { i -> Double in
@@ -253,9 +252,7 @@ import simd
     }
 }
 
-/// The card's pictures, made as a Passport makes them: every part is there (faces, ink, the mark
-/// with its folded corner on both faces, the shadows, the sheen) and the code's texture. Fast: no
-/// UI run needs to find out that a part is missing.
+/// Made as a Passport makes them, so no UI run has to find out that a part is missing.
 @Suite(.serialized) @MainActor struct PassportCardPicturesTests {
     static func key(width: CGFloat = 354, scale: CGFloat = 3, scheme: ColorScheme = .light) -> PassportCardArtKey {
         PassportCardArtKey(
@@ -294,9 +291,8 @@ import simd
         #expect(pixel(p.front, front.x, front.y) != pixel(p.front, front.x, Int(Double(p.front.height) * 0.6)), "no mark on the front")
         let back = (x: Int((Spacing.m + 12 * MarkGeometry.aspect) * 3), y: Int((Spacing.m + 12) * 3))
         #expect(pixel(p.back, back.x, back.y) != pixel(p.back, back.x, Int(Double(p.back.height) * 0.6)), "no mark on the back")
-        // The mark's folded corner: some pixel of its top right is the fold's color, not paper or sky.
-        // (Checked by eye in the strips; here: the mark is more than a disc.)
-        // The ink: the handle and the stamp are there.
+        // The mark's folded corner: some pixel of its top right is the fold's color, not paper or
+        // sky. The ink: the handle and the stamp are there.
         let inked = p.ink.bytes.reduce(0) { $0 + ($1 > 128 ? 1 : 0) }
         #expect(inked > p.ink.width * p.ink.height / 200, "no ink")
         // The shadows: soft below the card, none far out.
@@ -327,7 +323,7 @@ import simd
     }
 }
 
-/// The renderer draws the card only with this card's pictures, and never switches in a live turn.
+/// And never switches in a live turn.
 @Suite @MainActor struct PassportCardArtKeyTests {
     private func key(_ change: @MainActor (inout PassportCardArtKey) -> Void = { _ in }) -> PassportCardArtKey {
         var k = PassportCardArtKey(

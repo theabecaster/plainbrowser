@@ -5,12 +5,10 @@ import Synchronization
 import Testing
 @testable import FeatureUI
 
-/// CoreMotion calls the tilt's handler on the motion queue, never the main thread. b91 (2026-12-16)
-/// wrote it inside the main-actor tilt, so it was the main actor's, and Swift's check ended the app
-/// on the first sample on every real phone; a simulator has no motion, so no test met it. Here the
-/// handler runs on a queue of its own, as CoreMotion runs it, without a sensor.
+/// CoreMotion calls the tilt's handler on the motion queue, never the main thread: a handler
+/// isolated to the main actor ends the app on the first sample on a real phone. A simulator has no
+/// motion, so here the handler runs on a queue of its own, as CoreMotion runs it.
 @Suite struct PassportTiltMotionTests {
-    /// Taken where the tilt makes it (the main actor), called where CoreMotion calls it.
     @MainActor @Test func theMotionHandlerRunsOffTheMainThread() async {
         let feed = PassportTiltFeed()
         feed.publishes = false
@@ -19,7 +17,7 @@ import Testing
         queue.maxConcurrentOperationCount = 1
         let offMain = await withCheckedContinuation { (done: CheckedContinuation<Bool, Never>) in
             queue.addOperation {
-                // No sample: the call itself is what trapped (the isolation check on entry).
+                // No sample: the call itself is what would trap (the isolation check on entry).
                 handler(nil, nil)
                 done.resume(returning: !Thread.isMainThread)
             }

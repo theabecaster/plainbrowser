@@ -7,9 +7,6 @@ import UIKit
 import WebKit
 @testable import WebEngine
 
-/// Hide Distracting Items on real pages: the selectors it keeps, what it refuses, the start
-/// script that hides before the first paint, the guard, picking, private tabs. And Full Page's
-/// PDF and where the visible part sits in it.
 @Suite(.serialized, .timeLimit(.minutes(1))) @MainActor
 struct HiddenItemsTests {
     @Sendable nonisolated static func route(_ request: TestServer.Request) -> TestServer.Response {
@@ -26,7 +23,7 @@ struct HiddenItemsTests {
                 <div id=chip style="position:fixed;bottom:0;left:0;width:120px;height:40px;z-index:5"><span id=chiptext>chip</span></div>
                 """))
         case "/clutter-big":
-            // The same site, where the saved selector now finds a full-screen view.
+            // The saved selector finds a full-screen view here.
             return .html(Pages.page(title: "Big", body: "<div id=promo-box style='height:100vh'>Now the page</div>"))
         case "/stubborn":
             // An item whose own inline style insists on showing.
@@ -79,7 +76,7 @@ struct HiddenItemsTests {
         #expect(try await selector("#promo-box") == "#promo-box", "a stable id")
         #expect(try await selector("aside") == "aside.sidebar-ad", "a stable class")
         #expect(try await selector("#news > div") == "#news div", "a hashed class is skipped; anchored to an id")
-        // Two of a kind: an id like "c2x" is fine, the first card needs its position.
+        // An id like "c2x" is fine; the first card needs its position.
         #expect(try await selector(".card") == "body > div.card:nth-of-type(2)")
         await harness.pool.endHidingItems(session, keep: false)
     }
@@ -111,7 +108,6 @@ struct HiddenItemsTests {
         async let pick = harness.pool.nextHiddenItem(in: session)
         _ = try await webView.evaluateJavaScript("document.getElementById('promo-box').click()")
         #expect(await pick == .hidden(selector: "#promo-box", unlocksScroll: false))
-        // A link tapped while picking hides instead of following.
         async let second = harness.pool.nextHiddenItem(in: session)
         _ = try await webView.evaluateJavaScript("document.querySelector('aside').click()")
         #expect(await second == .hidden(selector: "aside.sidebar-ad", unlocksScroll: false))
@@ -129,10 +125,10 @@ struct HiddenItemsTests {
         #expect(harness.pool.hiddenItemCount(for: tab) == 3)
         #expect(webView.allowsLinkPreview, "link previews come back")
 
-        // The next visit: hidden before the first paint, by the start script.
+        // By the start script.
         try await harness.load("/b", in: tab)
         try await harness.load("/clutter", in: tab)
-        // The title comes from the page's process in its own message, which can trail the load's.
+        // The title comes in its own message, which can trail the load's.
         try await waitUntil("the page's title") { webView.title?.hasPrefix("first:") == true }
         #expect(webView.title == "first:none", "never shown, not even for a frame")
         #expect(try await display("promo-box", webView) == "none")
@@ -144,14 +140,14 @@ struct HiddenItemsTests {
         #expect(try await display("promo-box", webView) == "block")
     }
 
-    /// A finger's tap: taken on the lift (WebKit holds back the click of a tap that changed what
-    /// shows); a press that moved (a scroll) takes nothing.
+    /// Taken on the lift: WebKit holds back the click of a tap that changed what shows. A press
+    /// that moved is a scroll.
     @Test func aTapIsTakenOnTheLift() async throws {
         let store = InMemoryHiddenItemsStore()
         let harness = try await Harness(hiddenItems: store, route: Self.route)
         defer { harness.cleanUp() }
         let (_, webView, session) = try await picking(harness, store: store)
-        // The page's full-screen cover would take every press (it is refused, as it should be).
+        // The page's full-screen cover would take every press.
         _ = try await webView.evaluateJavaScript("document.getElementById('cover').remove(); 0")
         // In a function: two runs in one page can't both declare the same top-level constants.
         let press = { (query: String, dx: Int) in """
@@ -207,7 +203,7 @@ struct HiddenItemsTests {
         #expect(try await display("late", webView) == "none")
     }
 
-    /// After a relaunch (the store already holds the site), Show Hidden Items reaches the open page.
+    /// The store already holds the site.
     @Test func showHiddenItemsAfterARelaunchReachesTheOpenPage() async throws {
         let store = InMemoryHiddenItemsStore()
         store.setItems(["#promo-box"], forSite: "127.0.0.1")
@@ -227,7 +223,6 @@ struct HiddenItemsTests {
         #expect(shown, "the open page shows it again without a reload")
     }
 
-    /// The page leaves before Done reaches it: what was picked is still kept.
     @Test func picksSurviveThePageLeaving() async throws {
         let store = InMemoryHiddenItemsStore()
         let harness = try await Harness(hiddenItems: store, route: Self.route)
@@ -268,7 +263,7 @@ struct HiddenItemsTests {
         try await harness.load("/clutter-big", in: tab)
         let webView = try #require(harness.pool.existingWebView(for: tab))
         #expect(try await display("promo-box", webView) == "block", "a page-size view is never hidden")
-        // A page that swaps its body later is still guarded: a rule that now finds its main column goes.
+        // A rule that now finds the page's main column goes.
         _ = try await webView.evaluateJavaScript("""
             const body = document.createElement('body');
             body.innerHTML = '<main id=late><p>New page</p></main>';
@@ -306,7 +301,7 @@ struct HiddenItemsTests {
         #expect(inline == "flex important", "the page's own (latest) inline value is back: \(inline ?? "nil")")
     }
 
-    /// Done while a pick's reply is still on its way: it is kept, with the scroll lock it lifts.
+    /// It is kept, with the scroll lock it lifts.
     @Test func donePicksUpAPickStillQueued() async throws {
         let store = InMemoryHiddenItemsStore()
         let harness = try await Harness(hiddenItems: store, route: Self.route)
@@ -316,7 +311,6 @@ struct HiddenItemsTests {
         try await harness.load("/locked", in: tab)
         let webView = try #require(harness.pool.existingWebView(for: tab))
         let session = try #require(await harness.pool.beginHidingItems(on: tab, look: Self.look))
-        // Nobody asked for the next pick: it waits in the page's queue.
         _ = try await webView.evaluateJavaScript("document.getElementById('overlay-box').click(); 0")
         #expect(await harness.pool.endHidingItems(session, keep: true) == 1)
         #expect(store.choices.sites["127.0.0.1"] == ["#overlay-box", HiddenItemsChoices.unlockScroll])
@@ -353,7 +347,7 @@ struct HiddenItemsTests {
         #expect(FullPagePDF.locate(CGRect(x: 0, y: 0, width: 390, height: 700), in: one)
             == .init(page: 0, rect: CGRect(x: 0, y: 2300, width: 390, height: 700)))
         #expect(FullPagePDF.locate(CGRect(x: 0, y: 2300, width: 390, height: 700), in: one).rect.minY == 0)
-        // Two slices: the top of the view is in the second.
+        // The top of the view is in the second slice.
         let two = [CGRect(x: 0, y: 0, width: 390, height: 14400), CGRect(x: 0, y: 0, width: 390, height: 1000)]
         #expect(FullPagePDF.locate(CGRect(x: 0, y: 14500, width: 390, height: 700), in: two)
             == .init(page: 1, rect: CGRect(x: 0, y: 200, width: 390, height: 700)))
@@ -364,13 +358,13 @@ struct HiddenItemsTests {
 
     @Test func theViewportMapsOntoThePDFWhateverItsUnits() {
         let viewport = FullPagePDF.Viewport(visible: CGRect(x: 0, y: 3000, width: 390, height: 700), content: CGSize(width: 390, height: 9000))
-        // A PDF painted at two thirds of the points (a page zoom of 150%): the same part of it.
+        // A page zoom of 150%.
         let rect = FullPagePDF.documentRect(viewport, pages: [CGRect(x: 0, y: 0, width: 260, height: 6000)])
         #expect(abs(rect.minY - 2000) < 0.01 && abs(rect.width - 260) < 0.01 && abs(rect.height - 2000.0 / 3 * 0.7) < 0.01)
     }
 
-    /// Returns once the web view's scroll view shows CSS pixel `y` at its top: it hears of a scroll
-    /// the page made after the page itself does. Its own change notices (KVO), not a poll.
+    /// The scroll view hears of a scroll the page made after the page itself does. Its own change
+    /// notices (KVO), not a poll.
     private func scrollViewReaches(_ y: Double, in webView: WKWebView) async throws {
         let height = try await webView.evaluateJavaScript("document.documentElement.scrollHeight") as? Double ?? 0
         try #require(height > 0)
@@ -397,7 +391,7 @@ struct HiddenItemsTests {
         try Task.checkCancellation()
     }
 
-    /// At 100%, and at a page zoom either side of it (Zoom − % +), the editor opens on what was on screen.
+    /// At 100%, and at a page zoom either side of it.
     @Test(arguments: [1.0, 0.85, 1.5])
     func fullPageIsTheWholePageWithTheVisiblePartLocated(zoom: Double) async throws {
         let harness = try await Harness(route: Self.route)
@@ -407,10 +401,9 @@ struct HiddenItemsTests {
         try await harness.load("/numbers", in: tab)
         let webView = try #require(harness.pool.existingWebView(for: tab))
         harness.pool.setPageZoom(zoom, for: tab)
-        // Events, not guessed times (a loaded host laid the zoom out after the scroll, which then
-        // moved, batch b57): the page's CSS width says the zoom is laid out, the scroll's own
-        // frames say it landed, and the scroll view (where `FullPagePDF.viewport` reads the place)
-        // says it heard of it.
+        // Events, not guessed times: a loaded host can lay the zoom out after the scroll. The
+        // page's CSS width says the zoom is laid out, the scroll's own frames say it landed, and
+        // the scroll view (where `FullPagePDF.viewport` reads the place) says it heard of it.
         let cssWidth = webView.bounds.width / zoom
         let scrollY = try await webView.callAsyncJavaScript("""
             await new Promise((done, fail) => {

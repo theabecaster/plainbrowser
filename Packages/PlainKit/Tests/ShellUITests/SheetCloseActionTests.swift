@@ -3,9 +3,8 @@
 import Testing
 import UIKit
 
-/// A sheet's close action runs only for its own sheet (ci-green-3, Codex review of the favorites
-/// fix): Favorites dismissed for a notification's sheet must not reopen the search when that
-/// other sheet closes.
+/// Favorites dismissed for a notification's sheet must not reopen the search when that other sheet
+/// closes.
 @MainActor
 struct SheetCloseActionTests {
     @Test func theActionRunsForItsOwnSheetOnce() {
@@ -26,7 +25,6 @@ struct SheetCloseActionTests {
         // Favorites went another way; the comments sheet closes.
         close.take(for: comments)?()
         #expect(!ran, "the Favorites close ran for another sheet")
-        // Nothing of it is left for a later close.
         close.take(for: favorites)?()
         #expect(!ran)
         close.take(for: nil)?()

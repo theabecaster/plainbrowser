@@ -7,14 +7,13 @@ import Testing
 import UIKit
 import UIKit.UIGestureRecognizerSubclass
 
-/// The space around the switcher's cards never changes the mode (docs/state-rules.md §6; owner,
-/// 2026-12-23): a list with no tabs keeps the switcher up, another mode's list goes to its own tab.
+/// docs/state-rules.md §6.
 @MainActor @Suite(.serialized, .timeLimit(.minutes(2)))
 struct SwitcherEmptySpaceTests {
     typealias Walk = PrivateFlowWalkTests
     enum Way: CaseIterable { case tap, swipe }
 
-    /// A finished swipe up, as the empty space's recognizer reports it.
+    /// As the empty space's recognizer reports it.
     private final class SwipeUp: UIPanGestureRecognizer {
         override var state: UIGestureRecognizer.State {
             get { .ended }
@@ -24,7 +23,6 @@ struct SwitcherEmptySpaceTests {
         override func velocity(in view: UIView?) -> CGPoint { CGPoint(x: 0, y: -1500) }
     }
 
-    /// The other side of the switch with no tabs, over a page: nothing moves.
     @Test(arguments: [false, true], Way.allCases)
     func anEmptyListOfTheOtherModeStays(listIsPrivate: Bool, way: Way) async throws {
         for width in Walk.Width.allCases {
@@ -42,8 +40,8 @@ struct SwitcherEmptySpaceTests {
         }
     }
 
-    /// No tabs in the mode on screen, and one in the other (with nothing open at all the phone has no
-    /// switcher): the empty space does nothing, and Done goes back to its start screen, in its mode.
+    /// With nothing open at all the phone has no switcher. Done goes back to the start screen, in
+    /// its mode.
     @Test(arguments: [false, true], Way.allCases)
     func noTabsInTheModeOnScreenStays(isPrivate: Bool, way: Way) async throws {
         for width in Walk.Width.allCases {
@@ -68,7 +66,7 @@ struct SwitcherEmptySpaceTests {
         }
     }
 
-    /// Cards of the other mode: the empty space goes to that list's own tab, the one seen last.
+    /// The one seen last.
     @Test(arguments: [false, true], Way.allCases)
     func cardsOfTheOtherModeLeadToTheirOwnTab(listIsPrivate: Bool, way: Way) async throws {
         let (browser, window) = try await Walk.makeHost(width: .phone, layout: .above)
@@ -77,7 +75,7 @@ struct SwitcherEmptySpaceTests {
         await rest(browser)
         browser.openNewTab(private: listIsPrivate)
         await rest(browser)
-        // Neither the first card nor the last: the one seen last.
+        // Neither the first card nor the last.
         let middle = try #require(browser.currentTab)
         browser.openNewTab(private: listIsPrivate)
         await rest(browser)
@@ -92,7 +90,6 @@ struct SwitcherEmptySpaceTests {
         #expect(!browser.isShowingGallery && browser.currentTab === middle && browser.showsPrivateMode == listIsPrivate)
     }
 
-    /// The list of the tab on screen: the empty space goes back to it, as before.
     @Test(arguments: [false, true], Way.allCases)
     func theListOnScreenLeadsBackToItsTab(isPrivate: Bool, way: Way) async throws {
         let (browser, window) = try await Walk.makeHost(width: .phone, layout: .above)
@@ -105,8 +102,7 @@ struct SwitcherEmptySpaceTests {
         #expect(!browser.isShowingGallery && browser.currentTab === tab)
     }
 
-    /// Another profile's list over a regular page: with tabs, back to the page, in the window's
-    /// profile; with none, nothing.
+    /// With tabs, back to the page, in the window's profile; with none, nothing.
     @Test(arguments: [false, true])
     func anotherProfilesListKeepsTheWindowsProfile(hasTabs: Bool) async throws {
         let (browser, window) = try await Walk.makeHost(width: .phone, layout: .above)
@@ -133,8 +129,7 @@ struct SwitcherEmptySpaceTests {
         #expect(browser.currentTab === tab && browser.session.tabs.activeProfile == own)
     }
 
-    /// Opened over Messages filling the window: back to what it covered from the other mode's cards,
-    /// and still nothing from a list with none.
+    /// From the other mode's cards; still nothing from a list with none.
     @Test(arguments: [false, true])
     func overWhatCoversThePageItGoesBackToThat(hasPrivateTabs: Bool) async throws {
         let (browser, window) = try await Walk.makeHost(width: .phone, layout: .above)
@@ -154,16 +149,15 @@ struct SwitcherEmptySpaceTests {
         #expect(browser.currentTab === tab)
     }
 
-    /// Under the private shield (the cover here, the locked screen in the same window) the switcher's
-    /// empty space gets no touch: every point is the shield's, in a window over the browser's.
+    /// Every point is the shield's, in a window over the browser's (the cover here, the locked
+    /// screen in the same window).
     @Test(.ownMotion) func underTheShieldTheEmptySpaceGetsNoTouch() async throws {
         let (browser, window) = try await Walk.makeHost(width: .phone, layout: .above)
         defer { Walk.tearDown(browser, in: window) }
         if window.windowScene == nil {
             window.windowScene = UIApplication.shared.connectedScenes.lazy.compactMap { $0 as? UIWindowScene }.first
         }
-        // As big as the scene, as the app's window is: the cover is made in the scene, whatever
-        // simulator this runs on.
+        // The cover is made in the scene, whatever simulator this runs on.
         window.frame = try #require(window.windowScene).coordinateSpace.bounds
         window.layoutIfNeeded()
         browser.openNewTab(private: true)

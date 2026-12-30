@@ -3,8 +3,7 @@ import Testing
 @testable import BrowserCore
 @testable import Soundtrack
 
-/// A haptic cue with an animation (the first-run launch's fold and dive). Where it may play is
-/// `IntroSound.openingTaps` (IntroSoundTests).
+/// Where a cue may play is `IntroSound.openingTaps` (IntroSoundTests).
 @Suite struct HapticCueTests {
     @Test func limitsAreTheMusics() {
         let close = HapticCue("close", taps: [.init(time: 0, intensity: 1, sharpness: 0.5), .init(time: 0.05, intensity: 1, sharpness: 0.5)])
@@ -14,12 +13,10 @@ import Testing
         #expect(!apart.keepsLimits(after: -0.03))
         let tooStrong = HapticCue("strong", taps: [.init(time: 0, intensity: 1.2, sharpness: 0.5)])
         #expect(!tooStrong.keepsLimits())
-        // The pattern Core Haptics gets is the cue's taps, as transients.
         #expect(apart.pattern.touches.map(\.time) == [0, 0.06])
         #expect(apart.pattern.touches.allSatisfy { $0.duration == 0 })
     }
 
-    /// An engine that is late.
     @Test func aWholeFigureIsNeverCutShort() {
         let taps: [HapticCue.Tap] = [.init(time: 0, intensity: 0.3, sharpness: 1), .init(time: 0.02, intensity: 0.4, sharpness: 1)]
         let whole = HapticCue("crackle", taps: taps, whole: true), loose = HapticCue("taps", taps: taps)
@@ -27,7 +24,6 @@ import Testing
         #expect(loose.left(late: 0.01).touches.count == 1)
     }
 
-    /// A tap with a body is a struck touch: the tap, and a tail that dies within its own length.
     @Test func aBodyIsATailUnderTheTapAndCounts() throws {
         let thump = HapticCue("thump", taps: [.init(time: 0, intensity: 1, sharpness: 0.4, body: 0.06), .init(time: 0.1, intensity: 0.6, sharpness: 0.3)])
         #expect(thump.keepsLimits())
@@ -38,7 +34,6 @@ import Testing
         #if canImport(CoreHaptics)
         _ = try thump.pattern.coreHapticsPattern()
         #endif
-        // Never under the next tap, never held, and in the motor's share of the time.
         func cue(_ body: Double, count: Int = 2, gap: Double) -> HapticCue {
             HapticCue("t", taps: (0..<count).map { .init(time: Double($0) * gap, intensity: 1, sharpness: 0.4, body: body) })
         }
@@ -46,7 +41,7 @@ import Testing
         #expect(cue(0, count: 30, gap: 0.2).keepsLimits() && !cue(0.15, count: 30, gap: 0.2).keepsLimits())
     }
 
-    /// A lost engine (a call can refuse or reset it) is replaced once, while there is something to play.
+    /// A call can refuse or reset the engine.
     @Test func aLostEngineIsReplacedOnce() {
         #expect(HapticCuePlayer.recovery(restarts: 0, suspended: false, left: true) == .restart)
         #expect(HapticCuePlayer.recovery(restarts: 1, suspended: false, left: true) == .giveUp)

@@ -2,8 +2,6 @@ import Foundation
 @testable import TabGalleryUI
 import Testing
 
-/// The strip's and the sidebar's entries: a split's two tabs are one entry
-/// (docs/research/split-tab-entry.md).
 @MainActor
 @Suite struct TabListEntriesTests {
     func item(_ name: String) -> TabGalleryItem {
@@ -37,7 +35,6 @@ import Testing
     }
 
     @Test func aSplitWithAHalfThatIsNotListedStaysTwoTabs() {
-        // An empty tab is never listed: the page beside it is a normal tab.
         let tabs = ["a", "b"].map(item)
         let split = TabListSplit(id: UUID(), left: tabs[0].id, right: UUID(), focused: 0, isOnScreen: true)
         #expect(TabListEntries.make(tabs: tabs, splits: [split]).map(\.id) == tabs.map(\.id))
@@ -61,7 +58,6 @@ import Testing
         let tabs = ["a", "b", "c", "d"].map(item)
         let split = TabListSplit(id: UUID(), left: tabs[1].id, right: tabs[2].id, focused: 0, isOnScreen: false)
         let entries = TabListEntries.make(tabs: tabs, splits: [split])
-        // d dragged before the split, then to the end; the split dragged to the end.
         let ids = tabs.map(\.id)
         #expect(TabListEntries.tabIndex(forEntry: tabs[3].id, movedTo: 1, in: entries, tabs: ids) == 1)
         #expect(TabListEntries.tabIndex(forEntry: tabs[3].id, movedTo: 2, in: entries, tabs: ids) == 3)

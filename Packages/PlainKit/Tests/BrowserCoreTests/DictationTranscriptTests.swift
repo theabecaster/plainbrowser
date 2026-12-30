@@ -1,7 +1,7 @@
 import BrowserCore
 import Testing
 
-/// Words said before a pause stay (docs/state-rules.md, "The field's options").
+/// docs/state-rules.md, "The field's options".
 @Suite("Dictation across pauses")
 struct DictationTranscriptTests {
     private func text(_ results: [(String, Bool, Bool)]) -> String {
@@ -65,7 +65,7 @@ struct DictationTranscriptTests {
         #expect(text([("best ramen", true, false), ("best rahmen near me", false, true)]) == "best rahmen near me")
     }
 
-    /// The recogniser hears in the phone's own language, and these have no spaces.
+    /// These languages have no spaces.
     @Test(arguments: [
         ("今天", "今天天气", "上海", "今天天气上海"), // Chinese
         ("東京の", "東京の天気", "ラーメン", "東京の天気ラーメン"), // Japanese

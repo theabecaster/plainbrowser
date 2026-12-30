@@ -4,8 +4,6 @@ import Foundation
 import Testing
 @testable import FeatureUI
 
-/// Send in Plain's grid without its views: who it lists, in which order, what a search finds,
-/// and how many faces fit a row (owner feedback, 2026-12-07).
 @MainActor
 @Suite struct SendPickerTests {
     private static func person(_ n: Int, _ name: String, _ handle: String) -> ChatPerson {

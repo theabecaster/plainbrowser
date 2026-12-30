@@ -5,9 +5,7 @@ import UIKit
 import XCTest
 @testable import TabGalleryUI
 
-/// The wide tab strip's close motion (`StripFlowLayout`, docs/ui-motion.md §3): a deleted tab
-/// keeps its size and center while shrinking to `Motion.closeScale` and fading behind its
-/// neighbours (`zIndex = -1`), leaving non-deleted and replaced items untouched.
+/// docs/ui-motion.md §3.
 @MainActor
 final class StripCloseMotionTests: XCTestCase {
     private var window: UIWindow!
@@ -21,9 +19,7 @@ final class StripCloseMotionTests: XCTestCase {
         window = nil
     }
 
-    /// A deleted item's final attributes keep its size and center, scale to `Motion.closeScale`,
-    /// fade to zero and sit behind its neighbours; a non-deleted item and one replaced in place
-    /// (combine or separate) stay untouched.
+    /// An item replaced in place is one that combines or separates.
     func testFinalAttributesForDeletedAndNonDeletedItems() throws {
         let layout = StripFlowLayout()
         let path = IndexPath(item: 1, section: 0)
@@ -56,7 +52,6 @@ final class StripCloseMotionTests: XCTestCase {
         XCTAssertEqual(replaced.zIndex, 0)
     }
 
-    /// Under Reduce Motion a deleted item keeps identity transform and fades only.
     func testFinalAttributesUnderReduceMotionKeepIdentityTransform() throws {
         let layout = StripFlowLayout()
         let path = IndexPath(item: 0, section: 0)
@@ -72,10 +67,8 @@ final class StripCloseMotionTests: XCTestCase {
         XCTAssertEqual(deleted.zIndex, 0)
     }
 
-    /// Closing a tab through the strip's real animated diffable path completes cleanly without
-    /// leaving the collection view stuck: resizing the strip immediately afterwards shares the new
-    /// width across every visible cell, and releasing an active width hold (`releaseHold(animated:)`)
-    /// lays every visible cell out at the new shared width too.
+    /// The strip's real animated diffable path must not leave the collection view stuck in its
+    /// update.
     func testAnimatedDiffableCloseLeavesStripResponsiveToResizeAndHoldRelease() async throws {
         XCTAssertTrue(UIView.areAnimationsEnabled, "the test exercises the animated diffable close path")
         let data = FakeSideTabs(count: 4, cached: true)
@@ -96,15 +89,13 @@ final class StripCloseMotionTests: XCTestCase {
         XCTAssertEqual(layout.itemSize.width, initialWidth, accuracy: 0.5)
         XCTAssertEqual(strip.collectionView.visibleCells.count, 4)
 
-        // Close tab 1 through the controller's close path with animations ON.
         let closed = expectation(description: "animated diffable close reload completed")
         strip.closeForTests(data.regularTabs[1].id) {
             closed.fulfill()
         }
         await fulfillment(of: [closed], timeout: 5)
 
-        // Resize the strip to 700 pt wide: if the animated diffable apply left the collection view
-        // stuck in its update, the cells would keep their stale width instead of sharing the row.
+        // Cells stuck in the update would keep their stale width.
         strip.view.frame.size.width = 700
         strip.view.layoutIfNeeded()
         strip.collectionView.layoutIfNeeded()
@@ -120,8 +111,7 @@ final class StripCloseMotionTests: XCTestCase {
             )
         }
 
-        // Now close the focused tab (tab 0) by its × button so the strip holds the tabs' width,
-        // wait for that animated close reload to finish, then release the hold with animation.
+        // The × holds the tabs' width.
         let holdClosed = expectation(description: "held close reload completed")
         strip.onReloadCompletedForTests = { [weak strip] in
             strip?.onReloadCompletedForTests = nil
@@ -159,8 +149,8 @@ final class StripCloseMotionTests: XCTestCase {
         }
     }
 
-    /// A row whose width moves (the side pane opening) keeps its mask with it: a mask already at
-    /// the end width cut the tabs there in the first frame and left a hole before the pane.
+    /// A mask already at the end width cuts the tabs there in the first frame and leaves a hole
+    /// before the pane.
     func testTheMaskMovesWithTheRow() throws {
         let data = FakeSideTabs(count: 2, cached: true)
         let strip = TabStripViewController(dataSource: data)
@@ -192,10 +182,7 @@ final class StripCloseMotionTests: XCTestCase {
     }
 
     #if DEBUG
-    /// Closing a tab in the strip fades the leaving cell's content (its title, icon, × and plate)
-    /// ahead of `Motion.contentSpring` (`closingContentFade` < half the spring's duration) so the
-    /// closing tab is gone before its neighbour's frame reaches it, while surviving cells keep
-    /// full alpha and `prepareForReuse` restores a faded cell's content alpha to 1.
+    /// The closing tab must be gone before its neighbour's frame reaches it.
     func testClosingTabContentFadesAheadOfCloseSpring() async throws {
         try XCTSkipIf(Motion.prefersCrossfade, "the content fade runs on the spring path only; Reduce Motion crossfades")
         XCTAssertTrue(UIView.areAnimationsEnabled, "the test exercises the animated diffable close path")
@@ -225,8 +212,7 @@ final class StripCloseMotionTests: XCTestCase {
         let closingCell = try XCTUnwrap(strip.collectionView.cellForItem(at: closingIndexPath) as? TabStripCell)
         XCTAssertEqual(closingCell.contentView.alpha, 1, accuracy: 0.001)
 
-        // Close the selected trailing tab through the strip's real close path and check the
-        // closing cell's model values right after apply, before the reload completes.
+        // The closing cell's model values right after apply, before the reload completes.
         let closed = expectation(description: "animated diffable close reload completed")
         strip.closeForTests(closingID) {
             closed.fulfill()
@@ -247,7 +233,6 @@ final class StripCloseMotionTests: XCTestCase {
 
         await fulfillment(of: [closed], timeout: 5)
 
-        // Reusing a previously faded cell restores its content alpha to 1 so it never shows blank.
         faded.prepareForReuse()
         XCTAssertEqual(faded.contentView.alpha, 1, accuracy: 0.001, "prepareForReuse restores contentView alpha")
     }

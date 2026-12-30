@@ -2,9 +2,8 @@
 import Foundation
 import Network
 
-/// A tiny HTTP/1.1 server on 127.0.0.1 for engine tests: one response per connection, no bodies
-/// read. Real HTTP (not a `WKURLSchemeHandler`) so auth challenges, downloads and
-/// `Content-Disposition` go through the same WebKit paths as on the web.
+/// One response per connection, no bodies read. Real HTTP (not a `WKURLSchemeHandler`), so auth
+/// challenges, downloads and `Content-Disposition` go through the same WebKit paths as on the web.
 final class TestServer: @unchecked Sendable {
     struct Request: Sendable {
         let method: String

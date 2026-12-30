@@ -9,7 +9,7 @@ import UIKit
 import WebKit
 @testable import WebEngine
 
-/// Tab tiers, discard and restore, crash recovery and thumbnails, with timings.
+/// With timings.
 @Suite(.serialized) @MainActor
 struct TierTests {
     @Test func leastRecentlyUsedTabsAreSuspendedThenDiscarded() async throws {
@@ -35,13 +35,12 @@ struct TierTests {
             #expect(tab.title == "A")
         }
 
-        // The Duo split: two visible tabs count toward the web view limit.
+        // Two visible tabs count toward the web view limit.
         let left = tabs[0], right = tabs[1]
         harness.pool.attach(left, to: harness.container)
         harness.pool.attach(right, to: harness.makePane(size: CGSize(width: 390, height: 780)))
         #expect(left.tier == .live && right.tier == .live)
         try await waitUntil("limit kept") { harness.pool.liveWebViewCount == EngineChoices.maxWebViews }
-        // A memory warning discards every hidden tab, never either pane of the split.
         harness.pool.handleMemoryWarning()
         try await waitUntil("hidden tabs discarded") { harness.pool.liveWebViewCount == 2 }
         #expect(left.tier == .live && right.tier == .live)
@@ -67,8 +66,7 @@ struct TierTests {
         _ = try await webView.evaluateJavaScript("window.scrollTo(0, 600); sessionStorage.setItem('k', 'kept'); 0")
         try await waitUntil("scrolled") { webView.scrollView.contentOffset.y > 500 }
         // WebKit copies the scroll position into the history item a few hundred ms after scrolling
-        // (measured: not at 200 ms, always by 350 ms). A tab is discarded long after it was
-        // scrolled, so wait like a real one.
+        // (not at 200 ms, always by 350 ms).
         try await Task.sleep(for: .milliseconds(500))
 
         pool.detach(tab)
@@ -83,8 +81,7 @@ struct TierTests {
         let saved = try #require(tab.restoration)
         report("discard: \(String(format: "%.2f", ms(discardTime))) ms; interactionState \(saved.interactionState?.count ?? 0) B, sessionStorage \(saved.sessionStorage?.count ?? 0) B")
         #expect(saved.interactionState != nil)
-        // The resign-active save above already wrote a file, so wait for the discard's own write,
-        // not just for a file.
+        // The resign-active save already wrote a file, so wait for the discard's own write.
         try await waitUntil("state file holds the discard's state") {
             (try? Data(contentsOf: states.fileURL(for: tab.id))).flatMap { try? TabRestorationState(encoded: $0) } == saved
         }
@@ -154,8 +151,7 @@ struct TierTests {
         #expect(tab.restoration == state)
     }
 
-    /// Attaching and detaching live tabs over and over keeps both alive (suspended when off
-    /// screen, never discarded); the attach time is printed, not bounded (the A/B owns budgets).
+    /// Suspended when off screen, never discarded. The attach time is printed, not bounded.
     @Test func attachingLiveTabsAgainAndAgainKeepsThemAlive() async throws {
         let harness = try await Harness()
         defer { harness.cleanUp() }
@@ -183,8 +179,8 @@ struct TierTests {
         defer { harness.cleanUp() }
         var timings: [(snapshot: Duration, write: Duration)] = []
         harness.pool.thumbnails.onStored = { _, snapshot, write in timings.append((snapshot, write)) }
-        // The test window is never drawn on screen, so its snapshots are one flat color, which
-        // the service drops as no picture (`ThumbnailService.isFlat`); this measures the cost.
+        // The test window is never drawn on screen, so its snapshots are one flat color, which the
+        // service drops as no picture; this measures the cost.
         harness.pool.thumbnails.keepsFlatSnapshots = true
         let tab = harness.pool.makeTab()
         for round in 0..<10 {
@@ -248,7 +244,7 @@ struct TierTests {
         harness.pool.detach(tab)
         let webView = try #require(harness.pool.existingWebView(for: tab))
         try kill(webView)
-        // A kill of a suspended process is memory pressure, not a crash: the tab is discarded.
+        // A kill of a suspended process is memory pressure, not a crash.
         try await waitUntil("discarded") { tab.tier == .discarded }
         #expect(harness.server.requests.filter { $0.path == "/b" }.count == 1)
         #expect(harness.host.keepsCrashing.isEmpty)
@@ -309,16 +305,14 @@ struct TierTests {
         let again = harness.pool.makeTab(restoring: state)
         harness.pool.attach(again, to: harness.container)
         let againView = try #require(harness.pool.existingWebView(for: again))
-        // What the tabs and the server were doing, for a failure message.
+        // For a failure message.
         let served = { "posts \(posts()), asks \(harness.host.resubmitAsks), served \(harness.server.requests.map { "\($0.method) \($0.path)" })" }
         try await waitUntil("sent again (\(served()))") {
             posts() >= 2 && againView.url == harness.server.url("/b") && !againView.isLoading && again.title == "B"
         }
-        // The declined tab's page process starts later than its answer: once it runs and has
-        // decided its history item's load, the form must still be unsent there (measured
-        // 2026-12-10: WebKit sent it as the process came up, 40 times in 40).
-        // A script brings the process up if nothing has yet; its load is then either held back or
-        // sent.
+        // The declined tab's page process starts later than its answer, and WebKit can send the
+        // form as the process comes up. A script brings the process up if nothing has yet; its load
+        // is then either held back or sent.
         let restoredView = try #require(harness.pool.existingWebView(for: restored))
         _ = try await harness.evaluate("0", in: restored)
         try await waitUntil("declined tab's load decided (\(served()))") { restored.heldFormResends > 0 || posts() > 2 }
@@ -326,8 +320,7 @@ struct TierTests {
         #expect(posts() == 2, "\(served())")
         #expect(restored.isAwaitingResubmit)
 
-        // Discarded while it waits, then shown again: this time Send sends it. A tab just hidden
-        // counts as playing until WebKit answers, and is kept until then.
+        // A tab just hidden counts as playing until WebKit answers, and is kept until then.
         harness.pool.detach(restored)
         try await waitUntil("declined tab discarded") {
             if restored.tier != .discarded { harness.pool.handleMemoryWarning() }
@@ -343,11 +336,9 @@ struct TierTests {
         harness.server.requests.filter { $0.method == "POST" && (path == nil || $0.path == path) }.count
     }
 
-    /// Posts a form to each of `paths` in turn, each waited for until its result has committed.
-    /// The server's count and the title can both read done first: every result is titled B, and
-    /// the network process sends the post before the app hears that the load started, so on a
-    /// loaded Mac the wait ended on the page before, and the history read next lacked the last
-    /// result (b101: Back from the restored tab went to /form, not /b?first).
+    /// Each is waited for until its result has committed. The server's count and the title can both
+    /// read done first: every result is titled B, and the network process sends the post before the
+    /// app hears that the load started.
     private func postForms(_ paths: [String], in tab: Tab, _ harness: Harness) async throws {
         let webView = try #require(harness.pool.existingWebView(for: tab))
         for (sent, path) in paths.enumerated() {
@@ -362,11 +353,11 @@ struct TierTests {
         }
     }
 
-    /// The state of a tab showing the result of one form post to /b, or of posts to each of
-    /// `paths` in turn (each a page titled B), and the tab closed.
+    /// One form post to /b, or posts to each of `paths` in turn (each a page titled B); the tab is
+    /// closed.
     private func formResultState(_ harness: Harness, paths: [String] = []) async throws -> TabRestorationState {
-        // The page's own load is always waited for here: a loaded machine can be slow to start a
-        // page's process, and past the deadline the user's commands send nothing.
+        // A loaded machine can be slow to start a page's process, and past the deadline the user's
+        // commands send nothing.
         harness.pool.heldPageSettleTimeout = .seconds(60)
         let tab = harness.pool.makeTab()
         harness.pool.attach(tab, to: harness.container)
@@ -391,7 +382,7 @@ struct TierTests {
         try await waitUntil("awaiting resubmit") { restored.isAwaitingResubmit }
         let webView = try #require(harness.pool.existingWebView(for: restored))
 
-        // Reload as soon as the answer is in: the page's own load is held, the user's goes.
+        // The page's own load is held, the user's goes.
         restored.reload()
         try await waitUntil("sent on reload (posts \(posts(harness)))") {
             posts(harness) > 1 && !webView.isLoading && webView.url == harness.server.url("/b") && !restored.isAwaitingResubmit
@@ -407,7 +398,7 @@ struct TierTests {
         defer { harness.cleanUp() }
         let state = try await formResultState(harness)
 
-        // The user's Reload, given while the tab comes back, is their answer: one send, no question.
+        // The user's Reload while the tab comes back is their answer.
         let restored = harness.pool.makeTab(restoring: state)
         harness.pool.attach(restored, to: harness.container)
         let webView = try #require(harness.pool.existingWebView(for: restored))
@@ -430,7 +421,7 @@ struct TierTests {
         try await waitUntil("awaiting resubmit") { restored.isAwaitingResubmit }
         let webView = try #require(harness.pool.existingWebView(for: restored))
 
-        // Back is the user's: the page before is sent again, the held one never.
+        // The page before is sent again, the held one never.
         restored.goBack()
         try await waitUntil("back (\(harness.server.requests.map { "\($0.method) \($0.path)" }))") {
             webView.url == harness.server.url("/b?first") && !webView.isLoading && !restored.isAwaitingResubmit
@@ -444,8 +435,7 @@ struct TierTests {
         let harness = try await Harness()
         defer { harness.cleanUp() }
         let state = try await formResultState(harness, paths: ["/b?first", "/b?second"])
-        // Back while the question is up, then Don't Send: Back waits behind the restore and the
-        // page's own load, so that load can't take its place.
+        // Back waits behind the restore and the page's own load, so that load can't take its place.
         harness.host.whileResubmitAsks = { $0.goBack() }
         let restored = harness.pool.makeTab(restoring: state)
         harness.pool.attach(restored, to: harness.container)
@@ -475,7 +465,7 @@ struct TierTests {
             return restored.tier == .discarded
         }
 
-        // Reload of the discarded tab is the user's answer: no question, one send.
+        // The user's answer: no question, one send.
         restored.reload()
         try await waitUntil("sent (posts \(posts(harness)))") {
             posts(harness) == 2 && harness.pool.existingWebView(for: restored)?.isLoading == false && !restored.isAwaitingResubmit
@@ -495,7 +485,7 @@ struct TierTests {
         harness.pool.attach(restored, to: harness.container)
         try await waitUntil("awaiting resubmit") { restored.isAwaitingResubmit }
         let slot = try #require(harness.pool.slot(for: restored))
-        // No history came back, so no load of it is waited for: the user's commands run.
+        // No history came back, so no load of it is waited for.
         #expect(!slot.settlesHeldPage)
         #expect(slot.isReady)
         restored.load(harness.server.url("/a"))
@@ -513,8 +503,7 @@ struct TierTests {
         harness.pool.attach(tab, to: harness.container)
         try await harness.load("/form", in: tab)
         try await postForms(["/b?first", "/b?second"], in: tab, harness)
-        // Back to the first result (WebKit may send it again, or show it from its cache), so the
-        // second is Forward.
+        // WebKit may send the first result again or show it from its cache.
         tab.goBack()
         try await waitUntil("back") { tab.url == harness.server.url("/b?first") && !tab.isLoading && tab.canGoForward }
         let first = posts(harness, to: "/b?first")
@@ -548,8 +537,7 @@ struct TierTests {
         harness.pool.close(tab, keepingSavedState: true)
         try await waitUntil("state written on close") { FileManager.default.fileExists(atPath: states.fileURL(for: id).path) }
 
-        // A saved tab knows only its address until its file is read: Reload before that is still
-        // the user's answer.
+        // A saved tab knows only its address until its file is read.
         let saved = harness.pool.makeSavedTab(id: id, url: harness.server.url("/b"), title: "B")
         saved.reload()
         // A memory warning meanwhile keeps the tab for its Reload.
@@ -579,7 +567,6 @@ struct TierTests {
         harness.pool.close(tab, keepingSavedState: true)
         try await waitUntil("state written on close") { FileManager.default.fileExists(atPath: states.fileURL(for: id).path) }
 
-        // Shown first, then pulled to refresh while its file is still being read.
         let saved = harness.pool.makeSavedTab(id: id, url: harness.server.url("/b"), title: "B")
         harness.pool.attach(saved, to: harness.container)
         saved.reloadAtTop()
@@ -603,13 +590,12 @@ struct TierTests {
         try await waitUntil("held page settled") { !slot.settlesHeldPage }
         let webView = try #require(harness.pool.existingWebView(for: restored))
 
-        // A pick whose entry is no longer in the list opens nothing and leaves no OK behind.
+        // The pick's entry is no longer in the list.
         let gone = HistoryStep(title: "", url: harness.server.url("/b?first"), offset: -1, entry: ObjectIdentifier(NSObject()))
         restored.go(to: gone)
         #expect(slot.userFormLoads == 0)
         #expect(restored.isAwaitingResubmit)
 
-        // A pick of the page before sends that page, and only it.
         let step = try #require(restored.historySteps(forward: false).first)
         #expect(step.url == harness.server.url("/b?first"))
         restored.go(to: step)
@@ -631,14 +617,13 @@ struct TierTests {
         try await waitUntil("form result") { tab.title == "B" && !tab.isLoading }
         #expect(posts(harness) == 1)
 
-        // The crash's reload would send the form again: the page waits for the user's reload.
+        // The crash's reload would send the form again.
         let webView = try #require(harness.pool.existingWebView(for: tab))
         try kill(webView)
         try await waitUntil("waits after the crash (posts \(posts(harness)))") { tab.isAwaitingResubmit || posts(harness) > 1 }
         #expect(posts(harness) == 1)
         #expect(tab.isAwaitingResubmit)
 
-        // The user's reload, the first thing after the crash, sends it once.
         tab.reload()
         try await waitUntil("sent on reload (posts \(posts(harness)))") {
             posts(harness) == 2 && !webView.isLoading && webView.url == harness.server.url("/b") && !tab.isAwaitingResubmit
@@ -666,7 +651,6 @@ struct TierTests {
         try await waitUntil("settled") { !webView.isLoading }
         _ = try await harness.evaluate("0", in: tab)
         #expect(posts(harness) == 1)
-        // Only that one: the crash brought no reload of its own.
         #expect(tab.heldFormResends == 1)
         #expect(tab.isAwaitingResubmit)
     }
@@ -701,8 +685,7 @@ struct TierTests {
         try await waitUntil("discarded once idle") { tab.tier == .discarded }
     }
 
-    /// A server whose `/slow` never answers the requests in `unanswered` (counted from 1), and is
-    /// page B for the others.
+    /// Requests are counted from 1; the others get page B.
     private func slowHarness(unanswered: ClosedRange<Int> = 1...1) async throws -> Harness {
         let asked = OSAllocatedUnfairLock(initialState: 0)
         return try await Harness { request in
@@ -717,8 +700,7 @@ struct TierTests {
         harness.server.requests.filter { $0.path == "/slow" }.map(\.method)
     }
 
-    /// The process dies before the tab's first page begins (nothing committed, so WebKit's reload
-    /// does nothing): the tab keeps the address that was asked for, and Plain asks for it again.
+    /// Nothing committed, so WebKit's reload does nothing and Plain asks for the address again.
     @Test(arguments: [false, true])
     func aPageWhoseProcessDiesBeforeItBeginsIsAskedForAgain(isWarm: Bool) async throws {
         let harness = try await slowHarness()
@@ -742,8 +724,7 @@ struct TierTests {
         #expect(tab.loadError == nil)
     }
 
-    /// A restored tab has its history and nothing begun in this process: it comes back too, and
-    /// keeps the way back.
+    /// It keeps the way back.
     @Test func aRestoredTabWhoseProcessDiesBeforeItsPageBeginsComesBack() async throws {
         let harness = try await slowHarness(unanswered: 2...2)
         defer { harness.cleanUp() }
@@ -768,9 +749,7 @@ struct TierTests {
         #expect(tab.canGoBack)
     }
 
-    /// A page whose process dies every time before it begins is asked for again only as often as
-    /// the crash limit allows; then the shell is told that it keeps crashing, once, and the
-    /// person's Reload still loads it.
+    /// The shell is told once that it keeps crashing, and the person's Reload still loads it.
     @Test func aPageThatDiesEachTimeBeforeItBeginsStopsAtTheLimit() async throws {
         let harness = try await slowHarness(unanswered: 1...(EngineChoices.crashReloadLimit + 1))
         defer { harness.cleanUp() }
@@ -784,7 +763,7 @@ struct TierTests {
             try kill(webView)
         }
         try await waitUntil("told that it keeps crashing") { !harness.host.keepsCrashing.isEmpty }
-        // Nothing is on its way any more: the next request is the person's own Reload, and it loads.
+        // The next request is the person's own Reload.
         #expect(!webView.isLoading)
         #expect(slowRequests(harness).count == EngineChoices.crashReloadLimit + 1)
         tab.reload()
@@ -794,8 +773,7 @@ struct TierTests {
         #expect(harness.host.keepsCrashing.count == 1)
     }
 
-    /// A form sent into a new tab whose process dies before the answer begins is not sent again,
-    /// nor its address asked for without it: the tab waits for the user's reload.
+    /// Nor is its address asked for without it: the tab waits for the user's reload.
     @Test func aFormWhoseProcessDiesBeforeItsAnswerWaitsForTheUser() async throws {
         let harness = try await slowHarness()
         defer { harness.cleanUp() }
@@ -825,8 +803,7 @@ struct TierTests {
         #expect(!tab.isFormResult)
     }
 
-    /// The person's own Stop before a page begins: a tab with no page has no address again, a tab
-    /// with a page is back on it, and nothing is asked for again.
+    /// A tab with no page has no address again, a tab with a page is back on it.
     @Test(arguments: [false, true])
     func aStopBeforeThePageBeginsIsKept(hasPage: Bool) async throws {
         let harness = try await slowHarness()
@@ -856,7 +833,7 @@ struct TierTests {
         #expect(harness.host.keepsCrashing.count == 1)
     }
 
-    /// Kills the web view's WebContent process. Test only: reads WebKit's private process id.
+    /// Test only: reads WebKit's private process id.
     private func kill(_ webView: WKWebView) throws {
         let pid = try #require(webView.value(forKey: "_webProcessIdentifier") as? Int32)
         // Never 0: that is this process's own group.

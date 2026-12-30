@@ -4,7 +4,7 @@ import FeatureUI
 import Testing
 import UIKit
 
-/// A hardware key's event as UIKit hands it to a window: one key, going down or coming up.
+/// One key, going down or coming up.
 final class KeyEvent: UIPressesEvent {
     final class Key: UIPress {
         private let keyPhase: UIPress.Phase
@@ -24,16 +24,15 @@ final class KeyEvent: UIPressesEvent {
     override var type: UIEvent.EventType { .presses }
 }
 
-/// The browser's window on screen, its watcher wired as the browser wires it
-/// (`BrowserViewController.watchPersonActivity`), and the address field already focused in it.
+/// Wired as the browser wires it (`BrowserViewController.watchPersonActivity`), the address field
+/// already focused.
 @MainActor final class LiveActivityWindow {
     let window = BrowserWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
     let watcher = PersonActivityWatcher()
     let pill = AddressPill()
     var field: UITextField { pill.textField }
-    /// What the watcher counted (the browser's `notePersonAction`).
+    /// The browser's `notePersonAction`.
     private(set) var count = 0
-    /// Each count, as it comes.
     var onAction: (() -> Void)?
 
     init() {
@@ -50,7 +49,7 @@ final class KeyEvent: UIPressesEvent {
         _ = pill.textField.becomeFirstResponder()
     }
 
-    /// A hardware key reaching the window, as UIKit sends it, before anything in the window has it.
+    /// As UIKit sends it, before anything in the window has it.
     func press(_ phase: UIPress.Phase) {
         window.sendEvent(KeyEvent(phase))
     }
@@ -61,9 +60,7 @@ final class KeyEvent: UIPressesEvent {
     }
 }
 
-/// What the person starts in a window counts, whatever has the keys (docs/research/
-/// comment-mentions-design.md §3): Codex code round 7, item 3, and independent round 4, item 1.
-/// The watcher counted touches only, so typing in a field already focused counted as nothing.
+/// Typing in a field already focused counts too, not only touches.
 @MainActor @Suite(.serialized) struct PersonActivityWatcherTests {
     @Test func aKeyInTheFocusedAddressFieldCounts() throws {
         let live = LiveActivityWindow()
@@ -71,7 +68,7 @@ final class KeyEvent: UIPressesEvent {
         try #require(live.field.isFirstResponder, "the address field has the keys")
         live.press(.began)
         #expect(live.count == 1)
-        // Its release is the same key: the key that made a tap lifts after it.
+        // The key that made a tap lifts after it.
         live.press(.ended)
         #expect(live.count == 1)
     }
@@ -80,7 +77,7 @@ final class KeyEvent: UIPressesEvent {
         let live = LiveActivityWindow()
         defer { live.close() }
         try #require(live.field.isFirstResponder, "the address field has the keys")
-        // The text system's path for a keystroke on either keyboard.
+        // On either keyboard.
         live.field.insertText("n")
         live.field.insertText("y")
         #expect(live.count == 2)
@@ -92,10 +89,10 @@ final class KeyEvent: UIPressesEvent {
         let live = LiveActivityWindow()
         defer { live.close() }
         try #require(live.field.isFirstResponder, "the address field has the keys")
-        // The field's text set in code (a page's address, a completion taken back).
+        // A page's address, or a completion taken back.
         live.field.text = "nytimes.com"
         #expect(live.count == 0)
-        // A text view's change made by Plain itself (a name that could not stay becoming `@handle`).
+        // A name that could not stay becoming `@handle`.
         let view = UITextView(frame: CGRect(x: 16, y: 200, width: 358, height: 80))
         live.window.addSubview(view)
         _ = view.becomeFirstResponder()

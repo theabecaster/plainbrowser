@@ -3,8 +3,7 @@
 import Testing
 import UIKit
 
-/// A transfer's bar (a video on its way): the track from the start, only forward, and never a
-/// step nobody reported.
+/// Shown from the start, only forward, and never a step nobody reported.
 @MainActor
 @Suite(.serialized) struct ProgressBarTests {
     private func shown(_ bar: ProgressBar) -> UIWindow {
@@ -60,7 +59,6 @@ import UIKit
         #expect(try fill(bar).animationKeys()?.isEmpty ?? true, "put there, not run there")
     }
 
-    /// With the page's creep, but fast: the same wait moves a bar that has one and leaves the other.
     @Test func onlyABarWithACreepMovesByItself() {
         let still = ProgressBar(track: .gray)
         let creeping = ProgressBar(creep: .init(interval: 60, quiet: 0, ceiling: 0.35, step: 0.12))

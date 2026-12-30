@@ -4,8 +4,7 @@ import Testing
 import UIKit
 @testable import ShellUI
 
-/// The height of a content-sized sheet (`fitContent`): its content's, up to the room less what
-/// stays clear above it.
+/// Its content's height, up to the room less what stays clear above it (`fitContent`).
 struct FittedSheetTests {
     private let room: CGFloat = 647  // an iPhone SE upright
     private var gap: CGFloat { FixedChoices.fittedSheetTopGap }
@@ -29,9 +28,9 @@ struct FittedSheetTests {
         #expect(height(nil) == room - gap)
     }
 
-    /// The bug: too small a gap leaves the handle where iOS starts its own pull-down (above y 40
-    /// on the SE). This is the sheet's top drawn full width, on the window's bottom edge; floating,
-    /// UIKit puts it lower.
+    /// Too small a gap leaves the handle where iOS starts its own pull-down (above y 40 on the SE).
+    /// This is the sheet's top drawn full width, on the window's bottom edge; floating, UIKit puts
+    /// it lower.
     @Test func theGapPutsTheHandleBelowTheSystemsPullDown() {
         #expect(667 - height(2000) >= 45)
     }
@@ -41,7 +40,7 @@ struct FittedSheetTests {
     }
 
     /// The Duo's outer screen (466 x 678): the system's column reports the camera and the clock and
-    /// battery ring, down to y 174. A taller sheet put its Reload button under the ring.
+    /// battery ring, down to y 174. A taller sheet would put its Reload button under the ring.
     @Test func aTallSheetStartsBelowTheSystemsSideItems() throws {
         let regions = [CGRect(x: 399.7, y: 29.3, width: 37, height: 37), CGRect(x: 382, y: 0, width: 84, height: 174)]
         let below = try #require(UISheetPresentationController.roomBelowSystemItems(windowHeight: 678, safeBottom: 34, regions: regions))
@@ -69,8 +68,7 @@ struct FittedSheetTests {
     }
 }
 
-/// The space between the page sheet's rows (`PageSheetSpacing`), the popover's and the bottom
-/// sheet's: regular where it fits, closed up as far as needed, never under its minimum.
+/// Regular where it fits, closed up as far as needed, never under its minimum (`PageSheetSpacing`).
 @MainActor struct PageSheetSpacingTests {
     private let rows: CGFloat = 422  // seven rows: a foreign article's menu on the Duo's outer screen
     private let gaps = 6
@@ -111,7 +109,7 @@ struct FittedSheetTests {
         }
     }
 
-    /// A phone on its side: the last row is cut either way.
+    /// The last row is cut either way.
     @Test func aSheetThatScrollsAnywayKeepsTheRegularSpacing() {
         #expect(sheet(477) == .regular, "a point short")
         #expect(sheet(300) == .regular)

@@ -2,8 +2,6 @@
 import Foundation
 import Testing
 
-/// Pull to refresh's color loop: OKLab round trips, the loop's table, and a phase that speeds up
-/// as the pull nears its threshold.
 @Suite struct ColorCycleTests {
     @Test func okLabRoundTripsTheBrandColors() {
         for hex: UInt32 in [0x33DBC7, 0x2973FF, 0x6B4BFF, 0xFF6E5E, 0xFFFFFF, 0x000000] {
@@ -28,8 +26,8 @@ import Testing
     }
 
     @Test func aBlendKeepsItsLightnessUnlikeSRGB() {
-        // Lagoon to coral: the sRGB midpoint is a dull grey-violet, the OKLab one keeps the pair's
-        // lightness between theirs.
+        // The sRGB midpoint of lagoon and coral is a dull grey-violet; the OKLab one keeps their
+        // lightness.
         let lagoon = OKLab(SRGB(hex: 0x2973FF)), coral = OKLab(SRGB(hex: 0xFF6E5E))
         let middle = lagoon.mixed(with: coral, 0.5)
         #expect(abs(middle.lightness - (lagoon.lightness + coral.lightness) / 2) < 0.0001)

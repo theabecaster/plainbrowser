@@ -2,8 +2,8 @@ import BrowserCore
 import DesignSystem
 import XCTest
 
-/// DesignSystem can't see FixedChoices, so `Haptic.Timing` repeats its values as defaults; the
-/// scene configures them from FixedChoices. This keeps the two from drifting.
+/// DesignSystem can't see `FixedChoices`, so `Haptic.Timing` repeats its values as defaults; the
+/// scene configures them from `FixedChoices`.
 @MainActor
 final class HapticTimingTests: XCTestCase {
     func testTimingDefaultsEqualTheFixedChoices() {

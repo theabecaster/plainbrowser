@@ -12,11 +12,9 @@ struct Timeout: Error, CustomStringConvertible {
     var description: String { "timed out waiting for \(what)" }
 }
 
-/// How long a wait on WebKit may take before the test calls it stuck. Every wait here is on
-/// WebKit's own processes (web content, networking), which a test can't hurry: at load averages
-/// of 50 to 400 a page on 127.0.0.1 took more than 15 s before its request even reached the test
-/// server ("served []" in the timeout; lane flaky-load, 2026-12-09). A wait returns as soon as its
-/// condition holds, so the deadline costs nothing on a pass; it only bounds a real hang.
+/// Every wait here is on WebKit's own processes, which a test can't hurry: on a loaded Mac a local
+/// page can take more than 15 s before its request even reaches the test server. A wait returns as
+/// soon as its condition holds, so this only bounds a real hang.
 let webKitWait = Duration.seconds(60)
 
 @MainActor
@@ -31,8 +29,7 @@ func waitUntil(
     }
 }
 
-/// `waitUntil` for a check that asks the page (a script's answer): waits for what the page shows
-/// instead of sleeping and then checking, which a loaded test Mac outruns.
+/// For a check that asks the page (a script's answer).
 @MainActor
 func waitUntilAsync(
     _ what: @autoclosure () -> String, timeout: Duration = webKitWait, _ condition: () async throws -> Bool
@@ -56,16 +53,16 @@ func describe(_ samples: [Duration]) -> String {
     return String(format: "median %.2f ms, min %.2f, max %.2f (n=%d)", median, values[0], values.last!, values.count)
 }
 
-/// Prints a measured number in a form that is easy to grep from the test log.
+/// In a form that is easy to grep from the test log.
 func report(_ line: String) {
     print("[plain-measure] \(line)")
 }
 
-/// The shell, faked: records every call and answers with preset values.
+/// Records every call and answers with preset values.
 @MainActor
 final class FakeHost: EngineHost {
     weak var pool: WebViewPool?
-    /// When set, opened child tabs are attached here at once, as the shell would.
+    /// As the shell would.
     var childContainer: UIView?
 
     var opened: [(child: Tab, opener: Tab)] = []
@@ -89,8 +86,8 @@ final class FakeHost: EngineHost {
     var whilePermissionAsks: (() async -> Void)?
     var startedDownloads: [Download] = []
     var endedDownloads: [Download] = []
-    /// Wallet sheets asked for: the download and how many passes. `walletShows` false answers
-    /// that the sheet can't be shown; the sheet "closes" at once (`done` runs) otherwise.
+    /// `walletShows` false answers that the sheet can't be shown; otherwise the sheet "closes" at
+    /// once (`done` runs).
     var walletOffers: [(download: Download, count: Int)] = []
     var walletShows = true
 
@@ -143,11 +140,10 @@ final class FakeHost: EngineHost {
     /// Redirect hops offered to apps, and the paths an app "takes".
     var appOffers: [URL] = []
     var appTakesPaths: Set<String> = []
-    /// While true, an offer waits here for its answer (a check that has not answered yet).
+    /// A check that has not answered yet.
     var holdsAppAnswers = false
-    /// While true, an offer waits before iOS would be asked (a scene that is not active yet).
+    /// A scene that is not active yet.
     var holdsBeforeAsking = false
-    /// Offers that were no longer wanted when iOS could be asked.
     var unwantedOffers = 0
     func tab(_ tab: Tab, appTakes url: URL, isWanted: @escaping () -> Bool) async -> Bool {
         appOffers.append(url)
@@ -191,9 +187,7 @@ final class FakeHost: EngineHost {
         return permissionAnswer
     }
 
-    /// Sites the shell told that passkeys can't work yet.
     var passkeyNotices: [String] = []
-    /// Whether the fake shell says it showed the notice (a page on screen).
     var showsPasskeyNotice = true
     func tab(_ tab: Tab, couldNotUsePasskeysOn site: String) -> Bool {
         guard showsPasskeyNotice else { return false }
@@ -201,8 +195,7 @@ final class FakeHost: EngineHost {
         return true
     }
 
-    /// Pop-up notices the shell was told of (the count held back each time), and whether the fake
-    /// shell says it showed them.
+    /// The count held back each time, and whether the fake shell says it showed them.
     var popupNotices: [Int] = []
     var showsPopupNotice = true
     func tab(_ tab: Tab, heldBackPopups count: Int) -> Bool {
@@ -211,7 +204,7 @@ final class FakeHost: EngineHost {
         return true
     }
 
-    /// AutoFill: every offer the shell was told of (nil: put it away), and what sent forms held.
+    /// Nil: put it away.
     var autoFillOffers: [AutoFillOffer?] = []
     var sentCaptures: [AutoFillCapture] = []
     func tab(_ tab: Tab, offersAutoFill offer: AutoFillOffer?) {
@@ -222,7 +215,6 @@ final class FakeHost: EngineHost {
         sentCaptures += captures
     }
 
-    /// Requests for features iOS has off for Plain, as the shell is told of them.
     var deniedRequests: [(features: [SystemFeature], site: String)] = []
     func tab(_ tab: Tab, wasDenied features: [SystemFeature], forSite site: String) {
         deniedRequests.append((features, site))
@@ -243,9 +235,8 @@ final class FakeHost: EngineHost {
         return true
     }
 
-    /// Calendar files, cards and models shown in their system sheet, and whether that sheet shows
-    /// (false: as if the window were going). The sheet closes at once unless `holdsSystemSheets`;
-    /// then `closeSystemSheet()` closes it.
+    /// `systemSheetShows` false: as if the window were going. The sheet closes at once unless
+    /// `holdsSystemSheets`; then `closeSystemSheet()` closes it.
     var systemSheets: [(download: Download, content: SystemFileContent)] = []
     var systemSheetShows = true
     var holdsSystemSheets = false
@@ -285,7 +276,7 @@ final class FakeHost: EngineHost {
     }
 }
 
-/// Records every `apply` per controller, like `ContentBlocker` would act on them.
+/// Per controller, as `ContentBlocker` would act on them.
 @MainActor
 final class RecordingRules: UserContentRules {
     var applied: [(controller: ObjectIdentifier, url: URL?, isPrivate: Bool)] = []
@@ -300,7 +291,6 @@ final class RecordingRules: UserContentRules {
     }
 }
 
-/// A window, a pool with a fake shell, and a local server.
 @MainActor
 final class Harness {
     let server: TestServer
@@ -327,7 +317,7 @@ final class Harness {
         downloadStore: (any DownloadListStore)? = nil,
         directory: URL? = nil,
         // The iPad's rule by default, so the desktop/mobile switch (a resize of the pane) runs on
-        // the iPhone simulator; the iPhone's own (mobile everywhere) is tested with false.
+        // the iPhone simulator; the iPhone's own is tested with false.
         widePanesGetDesktop: Bool = true,
         route: @escaping @Sendable (TestServer.Request) -> TestServer.Response = Pages.route
     ) async throws {
@@ -377,7 +367,6 @@ final class Harness {
         try? FileManager.default.removeItem(at: directory)
     }
 
-    /// Loads `path` in `tab` and waits until the page has finished loading.
     func load(_ path: String, in tab: Tab) async throws {
         let url = server.url(path)
         tab.load(url)
@@ -391,7 +380,7 @@ final class Harness {
                 webView.url == url && !webView.isLoading && tab.url == url && !tab.isLoading
             }
         } catch is Timeout {
-            // What a stalled load was doing, for the failure message.
+            // For the failure message.
             throw Timeout(what: "load of \(url.path()) (web view at \(webView.url?.path() ?? "nil"), loading \(webView.isLoading), "
                 + "progress \(webView.estimatedProgress); tab at \(tab.url?.path() ?? "nil"), loading \(tab.isLoading); "
                 + "served \(server.requests.map(\.path)))")
@@ -477,8 +466,8 @@ enum Pages {
         case "/ua":
             return .html(page(title: "UA", body: "<p>ua</p>"))
         case "/long", "/long-sticky":
-            // Paragraphs without ids (the anchor goes by path), a field, and a wide block: a page
-            // that reads differently at desktop and phone widths.
+            // The anchor goes by path, so no ids. The wide block makes the page read differently at
+            // desktop and phone widths.
             let paragraphs = (1...120).map {
                 "<p>Para \($0). The quick brown fox jumps over the lazy dog, again and again, so the line wraps.</p>"
             }.joined()
@@ -500,7 +489,6 @@ enum Pages {
     /// Large enough that a cancel lands before it finishes.
     static let bigFile = Data(repeating: 3, count: 256 * 1024 * 1024)
 
-    /// A one-page PDF.
     static let minimalPDF: Data = {
         let renderer = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 200, height: 200))
         return renderer.pdfData { context in

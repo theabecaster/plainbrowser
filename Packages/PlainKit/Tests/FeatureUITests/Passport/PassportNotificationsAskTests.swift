@@ -5,7 +5,6 @@ import Messages
 import Testing
 @testable import FeatureUI
 
-/// A scripted Turn On card: whether it offers, and the answers it got.
 @MainActor
 final class ScriptedNotificationsAsk: PassportNotificationsAsking {
     var offers = true
@@ -29,13 +28,11 @@ final class ScriptedNotificationsAsk: PassportNotificationsAsking {
     }
 }
 
-/// iOS's side, scripted: its answer and how often it asked.
 @MainActor
 final class ScriptedIOS {
     var status = PassportNotifications.State.notAsked
     var asked = 0
 
-    /// A live asking on this script and `defaults`; iOS's answer to its question is `answer`.
     func ask(defaults: UserDefaults, answer: PassportNotifications.State = .off) -> PassportNotificationsAsk {
         PassportNotificationsAsk(defaults: defaults, read: { [self] in status }, ask: { [self] in
             asked += 1
@@ -44,7 +41,6 @@ final class ScriptedIOS {
     }
 }
 
-/// When Messages asks for notifications (docs/research/notification-permission.md).
 @MainActor
 @Suite struct PassportNotificationsAskTests {
     let service = PassportFixtureService()
@@ -59,7 +55,6 @@ final class ScriptedIOS {
         for _ in 0..<400 where !condition() { try? await Task.sleep(for: .milliseconds(5)) }
     }
 
-    /// Through the profile to the print, with the card's decision still to come.
     private func signUp(_ flow: PassportFlow) async {
         await flow.continueWithApple()
         await settle { flow.handleStatus == .available }
@@ -172,7 +167,7 @@ final class ScriptedIOS {
         #expect(flow.stage == .home && signedUp)
     }
 
-    /// A sign-in makes Messages real on this device too: the card comes before the host takes over.
+    /// The card comes before the host takes over.
     @Test func cardFollowsAnExistingAccountsSignIn() async {
         service.script.existingHandle = "abe"
         let flow = flow()
@@ -187,7 +182,7 @@ final class ScriptedIOS {
         #expect(signedIn == 1)
     }
 
-    /// The sheet closed on the card: nothing is counted, and the flow does not stay on it.
+    /// Nothing is counted, and the flow does not stay on it.
     @Test func closingOnTheCardCountsNothing() async {
         let flow = flow()
         var signedUp = false
@@ -201,7 +196,7 @@ final class ScriptedIOS {
         #expect(!signedUp)
     }
 
-    /// iOS's answer still out when the print ends (review): read first, then the card.
+    /// Read first, then the card.
     @Test func unreadStatusIsReadBeforeDeciding() async {
         let flow = flow()
         var signedUp = false
@@ -229,8 +224,7 @@ final class ScriptedIOS {
         #expect(PassportNotifications.rowValue(.notAsked) == "Not set up")
     }
 
-    /// The system is read only in an app or its extension. This runner is neither: reading it
-    /// here threw, and the rest of FeatureUITests on iOS never ran.
+    /// This runner is neither, and reading it here throws, which ends the run.
     @Test func onlyAnAppReadsTheSystem() {
         #expect(PassportNotifications.isAppBundle(URL(fileURLWithPath: "/x/Plain.app")))
         #expect(PassportNotifications.isAppBundle(URL(fileURLWithPath: "/x/Plain.app/PlugIns/PlainShare.appex")))

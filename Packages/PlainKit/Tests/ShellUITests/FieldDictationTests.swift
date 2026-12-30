@@ -4,7 +4,7 @@ import Foundation
 @testable import ShellUI
 import Testing
 
-/// Dictate's tap is always answered (docs/state-rules.md, "Toasts"): with words, or with why not.
+/// With words, or with why not (docs/state-rules.md, "Toasts").
 @MainActor
 @Suite("Dictation answers its tap", .timeLimit(.minutes(1)))
 struct FieldDictationTests {
@@ -67,7 +67,7 @@ struct FieldDictationTests {
         #expect(run.allowed == 0)
     }
 
-    /// The system's question closes the field, and a field that closes stops dictation.
+    /// A field that closes stops dictation.
     @Test func theFirstAllowListensThoughTheFieldClosedUnderTheQuestion() async {
         let run = Run([.speech: .notDetermined, .microphone: .notDetermined], onAsk: { $0.dictation.stop() })
         await run.tap()
@@ -77,7 +77,7 @@ struct FieldDictationTests {
         #expect(run.notices.isEmpty)
     }
 
-    /// What Browse for Me waits for: the recogniser's own end after a stop, not a fixed time.
+    /// The recogniser's own end after a stop, not a fixed time.
     @Test func aStopIsReleasedWhenTheRecogniserSaysSo() async throws {
         let run = Run([:])
         run.dictation.script?.keepsListening = true
@@ -100,7 +100,6 @@ struct FieldDictationTests {
         #expect(run.texts == ["plain browser"], "nothing is heard after the stop")
     }
 
-    /// The system never says the recogniser ended: the wait has a limit.
     @Test func theWaitForTheRecogniserIsBounded() async throws {
         let run = Run([:])
         run.dictation.script?.release = nil
@@ -123,7 +122,7 @@ struct FieldDictationTests {
         #expect(other.notices == ["Dictation isn't available right now"])
     }
 
-    /// A run with short clocks that ends by itself: what it did, in order.
+    /// With short clocks.
     private func quiet(_ steps: [FieldDictation.Script.Step], end: Duration = .milliseconds(1500), shortRun: Duration = FixedChoices.dictationShortRun) async -> (run: Run, events: [String]) {
         let run = Run([:])
         run.dictation.shortRun = shortRun
@@ -154,7 +153,6 @@ struct FieldDictationTests {
         #expect(await quiet([.heard("trail shoes")]).events == ["trail shoes", "ended"])
     }
 
-    /// The recogniser ends by itself in a pause: the next one goes on, and the words stay.
     @Test func wordsBeforeAPauseSurviveTheRecogniserEnding() async {
         let silence = NSError(domain: "kAFAssistantErrorDomain", code: 1110)
         let events = await quiet([.heard("best ramen"), .ended(), .heard("near the station"), .ended(silence), .heard("open late")]).events
@@ -165,15 +163,12 @@ struct FieldDictationTests {
         #expect(await quiet([.heard("best ramen"), .lost]).events == ["best ramen", "ended"])
     }
 
-    /// It stops for the two short recognisers and not for the silence, which would nudge first.
-    /// Any run counts as short here. With the shipped second, a loaded Mac that stretched one past
-    /// it would fail this test: the likely cause of a failure on 2026-12-22, read from the code and
-    /// not seen, as its message was lost.
+    /// It stops for the two short recognisers and not for the silence, which would nudge first. Any
+    /// run counts as short here: a loaded Mac can stretch one past the shipped second.
     @Test func aRecogniserThatKeepsEndingStops() async {
         #expect(await quiet([.ended(), .ended()], end: .seconds(20), shortRun: .seconds(60)).events == ["ended"])
     }
 
-    /// The person's own end is not announced as Plain's.
     @Test func aStopByHandIsNotAnEndByItself() async throws {
         let run = Run([:])
         var ended = false

@@ -6,8 +6,8 @@ import UIKit
 import WebKit
 @testable import WebEngine
 
-/// The line the reader is on stays at its distance from the page's top edge while a fold, a turn or
-/// a window's resize lays the page out for another width (`ContentModeScripts.holdLine`).
+/// While a fold, a turn or a window's resize lays the page out for another width
+/// (`ContentModeScripts.holdLine`).
 @Suite(.serialized) @MainActor
 struct LineHoldTests {
     private static let inner = CGSize(width: 951, height: 669)
@@ -47,7 +47,7 @@ struct LineHoldTests {
         return (harness, tab, webView)
     }
 
-    /// Marks the first whole line below `edge`, by the letter it starts with (`lineTop`).
+    /// By the letter it starts with (`lineTop`).
     private func markLine(_ harness: Harness, _ tab: Tab, below edge: Int = 0) async throws -> Double {
         _ = try await harness.evaluate("""
             window.letterTop = (node, i) => { const r = document.createRange(); r.setStart(node, i); r.setEnd(node, i + 1);
@@ -69,8 +69,8 @@ struct LineHoldTests {
         try #require(try await harness.evaluate("letterTop(...marked)", in: tab) as? Double)
     }
 
-    /// A fold as the shell reports it; ends once the page has the new width and has then stood still
-    /// for longer than the hold lasts (0.25 s), by the page's own frames.
+    /// Ends once the page has the new width and has then stood still for longer than the hold lasts
+    /// (0.25 s), by the page's own frames.
     private func fold(_ harness: Harness, _ tab: Tab, to size: CGSize) async throws {
         _ = try await harness.evaluate("""
             window.atRest = false;
@@ -124,7 +124,6 @@ struct LineHoldTests {
         #expect(try await !isHeld(webView))
     }
 
-    /// The reader's touch ends the hold: the page goes where it is then sent.
     @Test func aTouchEndsTheHold() async throws {
         let (harness, tab, _) = try await open("/text", scrolledTo: 3210)
         defer { harness.cleanUp() }
@@ -137,7 +136,6 @@ struct LineHoldTests {
         #expect(try await harness.evaluate("scrollY", in: tab) as? Double == 700)
     }
 
-    /// A page that scrolls itself for its new size (to its chosen item, say) is left there.
     @Test func aPagesOwnScrollForItsNewSizeStands() async throws {
         let (harness, tab, _) = try await open("/text", scrolledTo: 3210)
         defer { harness.cleanUp() }
@@ -146,12 +144,10 @@ struct LineHoldTests {
         #expect(try await harness.evaluate("scrollY", in: tab) as? Double == 700)
     }
 
-    /// A page that keeps growing (a feed, an answer being written) and follows its own end does not
-    /// renew the hold: it is over within its limit, and the page's own scroll stands from then on.
-    ///
-    /// Judged by Plain's own moves, of the page and of its scroll view, not by where the page finds itself: on a busy Mac WebKit now and then
-    /// has the page elsewhere for a moment, mostly at the scroll view's last position, a few steps behind the page's own
-    /// scroll (docs/testing.md, "A page's own scroll can jump for a moment under load").
+    /// A feed, or an answer being written.
+    /// Judged by Plain's own moves, not by where the page finds itself: on a busy Mac WebKit now
+    /// and then has the page elsewhere for a moment (docs/testing.md, "A page's own scroll can jump
+    /// for a moment under load").
     @Test func aPageThatKeepsGrowingEndsTheHold() async throws {
         let (harness, tab, webView) = try await open("/text", scrolledTo: 3210)
         defer { harness.cleanUp() }
@@ -167,7 +163,8 @@ struct LineHoldTests {
               }, 50);
             }, { once: true }); 1
             """, in: tab)
-        // Plain's scripts have a world of their own: only their moves pass here, by the time since the new size.
+        // Plain's scripts have a world of their own: only their moves pass here, by the time since
+        // the new size.
         _ = try await webView.callAsyncJavaScript("""
             const move = globalThis.scrollTo.bind(globalThis);
             let began = null;
@@ -207,7 +204,6 @@ struct LineHoldTests {
         #expect(try #require(late) > 2000)
     }
 
-    /// A page that replaces its text in one change is held again in the next.
     @Test func aLineThatIsGoneIsNotLookedForAgain() async throws {
         let (harness, tab, _) = try await open("/text", scrolledTo: 3210)
         defer { harness.cleanUp() }
@@ -220,8 +216,8 @@ struct LineHoldTests {
         #expect(abs(try await lineTop(harness, tab) - before) <= 3)
     }
 
-    /// A bar can leave a moment before the window has its new size, and its inset moves the page's top edge: the line is
-    /// the one read before that, also where the new size comes only after the first change was over.
+    /// A bar can leave a moment before the window has its new size, also after the first change was
+    /// over, and its inset moves the page's top edge.
     @Test(arguments: [false, true])
     func theLineIsReadBeforeTheBarsInsetMoves(_ isLate: Bool) async throws {
         let (harness, tab, webView) = try await open("/text", scrolledTo: 3210)
@@ -238,8 +234,7 @@ struct LineHoldTests {
         #expect(abs(after - before) <= 3)
     }
 
-    /// Frameless puts the page back after its own change of width: the line it read is back at its height on the
-    /// screen, wherever in its paragraph it stands. The shell can tell the pool of that change first.
+    /// The shell can tell the pool of that change first.
     @Test(arguments: [false, true])
     func framelessKeepsTheLineToo(_ isNoticedFirst: Bool) async throws {
         let (harness, tab, webView) = try await open("/text", scrolledTo: 3210)
@@ -262,8 +257,7 @@ struct LineHoldTests {
         }
     }
 
-    /// Frameless puts the page back after its own change of width: the hold leaves it that one, and takes over
-    /// when the window itself changes meanwhile.
+    /// The hold takes over when the window itself changes meanwhile.
     @Test func framelessAndTheHoldNeverBothMoveThePage() async throws {
         let (harness, tab, webView) = try await open("/text", scrolledTo: 3210)
         defer { harness.cleanUp() }
@@ -288,8 +282,7 @@ struct LineHoldTests {
         #expect(isBack)
     }
 
-    /// A change of the window's size that is under way keeps its hold: frameless's own change in the middle of it
-    /// starts nothing. Noticed and not announced yet, it takes the place over from frameless.
+    /// Noticed and not announced yet, the window's change takes the place over from frameless.
     @Test(arguments: [true, false])
     func aWindowsChangeKeepsItsHoldFromFrameless(_ isAnnounced: Bool) async throws {
         let (harness, tab, webView) = try await open("/text", scrolledTo: 3210)
@@ -306,14 +299,13 @@ struct LineHoldTests {
         #expect(isBack)
     }
 
-    /// A picture at the page's top, or text whose letter is gone, keeps its height on the screen too, also where
-    /// an inset comes that was not there.
+    /// Also where an inset comes that was not there.
     @Test(arguments: ["/pictures", "/text"])
     func framelessKeepsWhatHasNoLetter(_ path: String) async throws {
         let (harness, tab, webView) = try await open(path, scrolledTo: 3210)
         defer { harness.cleanUp() }
-        // The share of the element at the page's top edge, and where that is now. No links: the
-        // paragraph itself is at the edge, not a part of it.
+        // The share of the element at the page's top edge. No links: the paragraph itself is at the
+        // edge, not a part of it.
         let y = try #require(try await harness.evaluate("""
             for (const link of [...document.querySelectorAll('main a')]) link.replaceWith(link.textContent);
             window.all = () => [...document.querySelectorAll('main > *')];
@@ -326,7 +318,6 @@ struct LineHoldTests {
         }
         var isBack = false
         harness.pool.keepReadingPlace(of: tab, within: 5) { isBack = true }
-        // Once the place is read: the same text in new nodes.
         if path == "/text" { _ = try await harness.evaluate("(() => { const main = document.querySelector('main'); main.innerHTML = main.innerHTML; })(); 1", in: tab) }
         let insets = UIEdgeInsets(top: 82, left: 0, bottom: 0, right: 0)
         harness.pool.setInsets(for: tab, obscured: insets, minimumViewport: insets, maximumViewport: UIEdgeInsets(top: 83, left: 0, bottom: 0, right: 0))
@@ -338,7 +329,6 @@ struct LineHoldTests {
         #expect(abs(after + 82) <= 3)
     }
 
-    /// A page that does not answer, or that goes away, does not keep the next change from its hold.
     @Test func framelessLetsGoOfAPageThatDoesNotAnswer() async throws {
         let (harness, tab, webView) = try await open("/text", scrolledTo: 3210)
         defer { harness.cleanUp() }
@@ -364,7 +354,7 @@ struct LineHoldTests {
         #expect(!slot.contentMode.framelessKeepsPlace, "another document")
     }
 
-    /// A reload in the other mode looks after its place for some frames. A newer keeper ends that.
+    /// A reload in the other mode looks after its place for some frames.
     @Test(arguments: ["nobody", "frameless", "window"])
     func aNewerKeeperEndsTheReloadsWayBack(_ keeper: String) async throws {
         let (harness, tab, webView) = try await open("/text", scrolledTo: 3210)
@@ -377,7 +367,6 @@ struct LineHoldTests {
         case "window": harness.pool.panesWillChange()
         default: break
         }
-        // The page is sent elsewhere, and looked at once the reload's checks are over.
         _ = try await harness.evaluate("""
             window.over = false; scrollTo(0, 700);
             (() => { let left = 60; const look = () => { if (--left) requestAnimationFrame(look); else window.over = true; }; requestAnimationFrame(look); })(); 1

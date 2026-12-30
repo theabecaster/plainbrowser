@@ -5,10 +5,8 @@ import BrowserCore
 import Testing
 import UIKit
 
-/// The phone bar's narrow pill in a private tab (state rules §3, "A host too long for the pill";
-/// design review 2026-12-01): the mark and the whole word "Private" lead, the host is cut at its
-/// head, and the word gives way only when fewer than `privatePillKeepsHostCharacters` host
-/// characters would be left. Never "Private…" or "Priva…". Reload is `Palette.privateGlyph`.
+/// The word gives way only when fewer than `privatePillKeepsHostCharacters` host characters would
+/// be left, and is never cut (docs/state-rules.md §3, "A host too long for the pill").
 @MainActor
 struct AddressPillPrivateFitTests {
     private func pill(width: CGFloat, url: URL, notSecure: Bool = false) -> AddressPill {
@@ -25,8 +23,7 @@ struct AddressPillPrivateFitTests {
         return pill
     }
 
-    /// The lift and the edge line cover the whole capsule, also when private came before the pill had its
-    /// width: they stood short of its trailing end (2026-12-26).
+    /// Also when private came before the pill had its width.
     @Test func thePrivateEdgeEndsWithTheCapsule() throws {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 900, height: 200))
         let pill = AddressPill(frame: CGRect(x: 20, y: 80, width: 180, height: ChromeGeometry.pillHeight))
@@ -44,7 +41,7 @@ struct AddressPillPrivateFitTests {
         }
     }
 
-    /// What follows the word (or the mark), without the ellipsis: the host's kept end.
+    /// Without the ellipsis.
     private func keptHost(_ text: String, host: String) -> Int {
         guard let cut = text.range(of: "…") else { return host.count }
         return text[cut.upperBound...].count
@@ -57,8 +54,7 @@ struct AddressPillPrivateFitTests {
         "https://example.com",
     ]
 
-    /// Every width from the SE's pill to the Pro Max's: the text the pill shows always fits whole
-    /// (the label never cuts it), Private is whole or gone, and gone only below the floor.
+    /// From the SE's pill to the Pro Max's. Gone only below the floor.
     @Test(arguments: hosts)
     func privateIsWholeOrGivesWay(address: String) throws {
         let url = try #require(URL(string: address))
@@ -75,10 +71,8 @@ struct AddressPillPrivateFitTests {
         }
     }
 
-    /// A page that is not secure: the warning becomes its symbol, the word stays, and the host is
-    /// cut at its head behind the symbol, never in the middle of the word ("Priva….1.nip.io").
-    /// A private search for words with a line break in them (a link's "%0A") reads on one line:
-    /// the pill draws them side by side, never a second line below its own, cut.
+    /// The host is cut behind the symbol, never in the middle of the word. A private search with a
+    /// line break in its words (a link's "%0A") reads on one line.
     @Test func aSearchWithALineBreakReadsOnOneLine() throws {
         for width: CGFloat in [226, 360] {
             let window = UIWindow(frame: CGRect(x: 0, y: 0, width: width + 40, height: 200))
@@ -96,15 +90,13 @@ struct AddressPillPrivateFitTests {
             #expect(text.contains("cats dogs birds fish"), "\(text)")
             let lineBreaks = text.filter { $0.isNewline }.count
             #expect(lineBreaks == 0, "\(text)")
-            // One line high: no taller than the same label's text with its words on one line.
             if let drawing = label.drawing, let font = label.font {
                 #expect(drawing.height <= font.lineHeight * 1.5, "drawn \(drawing.height) high, a line is \(font.lineHeight)")
             }
         }
     }
 
-    /// A very long search (here in Hebrew, whose words may set the line right to left) costs a
-    /// few comparisons of the two lines as the small pill takes over, not one per character.
+    /// Not one comparison per character. The words may set the line right to left.
     @Test func aLongSearchIsComparedAFewTimes() throws {
         let words = String(repeating: "שלום עולם ", count: 300)
         for isPrivate in [true, false] {
@@ -123,12 +115,11 @@ struct AddressPillPrivateFitTests {
             for e: CGFloat in [0.2, 0.5, 1] {
                 pill.setCollapseOutset(240 * e, widening: e, wideWidth: 706)
             }
-            // Search words never share (they return before halving and cross over whole).
+            // Search words never share: they return before halving and cross over whole.
             #expect(pill.hostShareComparisonsForTest == 0, "\(pill.hostShareComparisonsForTest) comparisons for search words (private: \(isPrivate))")
             #expect(!pill.hostSharedForTest, "search words must not share (private: \(isPrivate))")
         }
-        // A share-eligible fixture: a very long (~3,000-character) LTR host with a lead exercises
-        // the halving algorithm (> 0 comparisons) and stays within the logarithmic bound.
+        // A share-eligible fixture, so the halving runs and stays within the logarithmic bound.
         let longHost = String(repeating: "subdomain-label-segment-0123456789.", count: 86) + "example.com"
         try #require(longHost.count >= 3000)
         let longURL = try #require(URL(string: "http://\(longHost)/"))
@@ -147,7 +138,6 @@ struct AddressPillPrivateFitTests {
             for e: CGFloat in [0.2, 0.5, 1] {
                 pill.setCollapseOutset(240 * e, widening: e, wideWidth: 706)
             }
-            // Halving over 3,000 characters: at most a dozen comparisons per widening's width.
             #expect(pill.hostSharedForTest, "the long LTR host did not share (private: \(isPrivate))")
             #expect(pill.hostShareComparisonsForTest > 0, "the long LTR host ran zero share comparisons (private: \(isPrivate))")
             #expect(pill.hostShareComparisonsForTest <= 3 * 13, "\(pill.hostShareComparisonsForTest) comparisons (private: \(isPrivate))")
@@ -162,14 +152,13 @@ struct AddressPillPrivateFitTests {
             #expect(pill.restingHostFits, "cut by the label at \(width): \(text)")
             #expect(text.contains("Private") || !text.contains("Priv"), "a cut word at \(width): \(text)")
             #expect(text.hasSuffix("p.io"), "the host's end at \(width): \(text)")
-            // The private mark and the warning's symbol are both attachments, until the pill is so
-            // narrow that the host would keep fewer than ten characters behind the symbol: then the
-            // symbol gives its room to the host (the SE's phone bar; Not Secure stays in the page
-            // sheet), and the mark stays.
+            // When the host would keep fewer than ten characters behind the warning's symbol, the
+            // symbol gives its room to the host (Not Secure stays in the page sheet), and the mark
+            // stays.
             let attachments = text.filter { $0 == "\u{FFFC}" }.count
             #expect(attachments >= 1, "the private mark at \(width): \(text)")
-            // (One attachment with the words too: the site alone, "nip.io", leaves room for "Not
-            // Secure —" where the whole host did not.)
+            // One attachment with the words too: the site alone, "nip.io", leaves room for "Not
+            // Secure —".
             if attachments == 1, !text.contains("Not Secure") {
                 #expect(!text.contains("Private"), "the word went before the symbol at \(width): \(text)")
             }
@@ -179,10 +168,8 @@ struct AddressPillPrivateFitTests {
         #expect(try #require(wide.restingHostText).string.contains("Not Secure"))
     }
 
-    /// On the SE's narrow pill a private page that is not secure keeps more of its host by
-    /// dropping the warning's symbol (it was "✋ ⚠ …lhost"); a pill that is not private never drops it.
-    /// 116 pt: the host's room the SE's 150 pt pill had beside Reload, which gives its room there
-    /// since 2026-12-08 (the name does not fit beside it).
+    /// A pill that is not private never drops the symbol. At 116 pt the name does not fit beside
+    /// Reload, which gives its room.
     @Test func onlyAPrivatePillDropsTheWarningSymbolToKeepTheHost() throws {
         let url = try #require(URL(string: "http://localhost:8080/a"))
         let narrow = pill(width: 116, url: url, notSecure: true)
@@ -201,7 +188,6 @@ struct AddressPillPrivateFitTests {
         #expect(shown.contains("\u{FFFC}") || shown.contains("Not Secure"), "never without Not Secure: \(shown)")
     }
 
-    /// The short local host the design review saw as "Pr…lhost".
     @Test func aShortNotSecureHostKeepsTheWord() throws {
         let url = try #require(URL(string: "http://localhost:8080/a"))
         let pill = pill(width: 250, url: url, notSecure: true)
@@ -211,8 +197,7 @@ struct AddressPillPrivateFitTests {
         #expect(pill.restingHostFits)
     }
 
-    /// A host too short to cut (four characters or fewer) that does not fit beside the word: the
-    /// word gives way, never cut by the label.
+    /// Four characters or fewer: the word gives way.
     @Test func aTinyHostThatCannotFitDropsTheWord() throws {
         let url = try #require(URL(string: "https://a.co"))
         for width in stride(from: CGFloat(120), through: 220, by: 5) {
@@ -223,9 +208,7 @@ struct AddressPillPrivateFitTests {
         }
     }
 
-    /// One pill resized narrower and wider, with the Page Appearance glyph at its leading end (the
-    /// moon, the narrowest case): the fit follows every width, the word once there is room stays
-    /// there for every wider width, and a wide pill shows the whole host beside the word.
+    /// With the Page Appearance glyph at its leading end (the moon, the narrowest case).
     @Test func oneResizedPillBesidePageAppearance() throws {
         let url = try #require(URL(string: "https://developer.apple.com/design"))
         let pill = pill(width: 360, url: url)
@@ -252,7 +235,6 @@ struct AddressPillPrivateFitTests {
         #expect(try #require(pill.restingHostText).string.hasSuffix("Private  developer.apple.com"))
     }
 
-    /// Reload on Coal is the bar's live glyph colour in every state the button can be in.
     @Test func reloadIsThePrivateGlyph() throws {
         let url = try #require(URL(string: "https://example.com"))
         let pill = pill(width: 300, url: url)
@@ -261,10 +243,9 @@ struct AddressPillPrivateFitTests {
         let transformer = try #require(button.configuration?.imageColorTransformer)
         #expect(transformer(.red) == Palette.privateGlyph)
         #expect(button.configuration?.baseForegroundColor == Palette.privateGlyph)
-        // Back to a regular tab: ink, the system's own states.
         pill.isPrivateTint = false
         pill.setPrivate(false)
-        // The configuration updates in the next layout pass, as the next frame does in the app.
+        // As the next frame does in the app.
         button.layoutIfNeeded()
         pill.layoutIfNeeded()
         let light = UITraitCollection(userInterfaceStyle: .light)
@@ -273,9 +254,7 @@ struct AddressPillPrivateFitTests {
         #expect(button.configuration?.imageColorTransformer?(.red) != Palette.privateGlyph, "no private transformer left")
     }
 
-    /// The skinny bar's compact pill (subheadline host): the word Private and the mark are drawn
-    /// at the host's size, not the body's, so the word takes no more room than the host's own
-    /// letters there; back on the full pill they are the body's again.
+    /// The word Private and the mark are drawn at the host's size, not the body's.
     @Test func compactPillDrawsTheWordAtTheHostSize() throws {
         let url = try #require(URL(string: "https://developer.apple.com/design"))
         let pill = pill(width: 400, url: url)

@@ -12,8 +12,7 @@ import UIKit
         view.backgroundColor?.resolvedColor(with: view.traitCollection)
     }
 
-    /// The page state is one view for every tab: a private tab's stands on Coal with private's
-    /// button, and the next regular tab's is as before.
+    /// One view serves every tab.
     @Test func aPrivateTabsErrorPageIsBlackPaper() {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
         let state = PageStateView(frame: window.bounds)
@@ -25,7 +24,7 @@ import UIKit
         state.updateTraitsIfNeeded()
         #expect(state.traitCollection[PrivateLook.self])
         #expect(state.traitCollection.userInterfaceStyle == .dark)
-        // The paper itself, not its colour now: its texture arrives when it is ready.
+        // Its texture arrives when it is ready.
         #expect(state.backgroundColor == Paper.privateBackground)
         #expect(Palette.onAccent.resolvedColor(with: state.traitCollection) != Palette.accent.resolvedColor(with: state.traitCollection))
         let coal = colour(state)
@@ -54,7 +53,6 @@ import UIKit
         state.layoutIfNeeded()
     }
 
-    /// The words on screen.
     private func lines(_ view: UIView) -> [UILabel] {
         view.isHidden ? [] : view.subviews.flatMap { ($0 as? UILabel).map { [$0] } ?? lines($0) }.filter { !$0.isHidden }
     }
@@ -66,7 +64,7 @@ import UIKit
         return try #require(find(state) as? UIButton)
     }
 
-    /// Plays until the round is lost: nobody taps.
+    /// Nobody taps.
     private func lose(_ world: LostPageView) {
         world.pilotGaps = nil
         for _ in 0 ..< 1200 where world.phase == .flying { world.advance(by: 1 / 60) }
@@ -121,8 +119,7 @@ import UIKit
         #expect(!world.isRunning, "it lies still")
     }
 
-    /// Play Instead starts, a touch on the page beside it does not; after a lost round Play Again
-    /// does, once the last tap has passed.
+    /// After a lost round, Play Again starts it once the last tap has passed.
     @Test func onlyTheButtonStarts() throws {
         let (_, state) = page()
         var clock: TimeInterval = 100, reloads = 0
@@ -165,7 +162,6 @@ import UIKit
     @Test func backOnlineWaitsForTheRoundToEnd() throws {
         let (_, state) = page()
         var ended = 0
-        // As the browser does: what the page says now is shown again.
         state.runEnded = { [unowned state] in
             ended += 1
             show(state, message: "You're back online.", isReady: true)
@@ -185,7 +181,6 @@ import UIKit
         #expect(try !button(state, "play").isHidden)
     }
 
-    /// A fold that leaves no room ends the run, and the page says what is true by now.
     @Test func noRoomLeftInARunShowsWhatIsTrueNow() async throws {
         let (window, state) = page()
         state.runEnded = { [unowned state] in show(state, message: "You're back online.", isReady: true) }
@@ -198,7 +193,7 @@ import UIKit
         let button = try self.button(state)
         await eventually { button.configuration?.title == "Open Page" }
         #expect(button.configuration?.title == "Open Page")
-        // Other words are measured with the button back, in one more layout pass: it goes again, and stays away.
+        // Other words are measured with the button back, in one more layout pass.
         let play = try self.button(state, "play")
         await eventually { state.layoutIfNeeded(); return play.isHidden }
         for _ in 0 ..< 3 { state.setNeedsLayout(); state.layoutIfNeeded() }
@@ -206,14 +201,14 @@ import UIKit
         #expect(!state.isPlaying)
     }
 
-    /// Pressed before a run's strips are drawn: the plane leaves the ground all the same, by its own frames.
+    /// The plane leaves the ground by its own frames.
     @Test func thePlaneLeavesWhileItsStripsAreDrawn() async throws {
         let (_, state) = page()
         show(state)
         let world = try #require(state.lostPage)
         let clock = ContinuousClock(), end = clock.now + .seconds(20)
         while !world.hasPictures.still, clock.now < end { await Task.yield() }
-        // Only a start this early says anything; a very quick Mac may have drawn all by now.
+        // A very quick Mac may have drawn all by now.
         guard world.hasPictures.still, !world.hasPictures.run else { return }
         let lies = world.shownPlane.y
         world.start(seed: 1)
@@ -222,7 +217,6 @@ import UIKit
         #expect(!world.hasPictures.run, "the plane waited for its strips")
     }
 
-    /// The buttons start; the plane is there only while it flies.
     @Test func voiceOverHasThePlaneOnlyInARun() throws {
         let (_, state) = page()
         show(state)
@@ -236,7 +230,6 @@ import UIKit
         #expect(state.accessibilityElements == nil)
     }
 
-    /// A hundred error pages, each with a round: nothing of one is left.
     @Test func nothingStaysBehind() async throws {
         let (_, state) = page()
         var worlds: [Weak] = []

@@ -2,17 +2,14 @@
 import Foundation
 import Synchronization
 
-// Fixtures shared by the TabStore suites (TabStoreTests, TabStoreProfilesTests, TabSplitTests,
-// SplitEntryModelTests, CloseOtherTabsTests, TabFallbackTests, PrivateLockRulesTests).
+// Fixtures shared by the TabStore suites.
 
-/// A clock the test moves by hand.
 final class TestClock: Sendable {
     private let date = Mutex(Date(timeIntervalSinceReferenceDate: 800_000_000))
     var now: Date { date.withLock { $0 } }
     func advance(_ seconds: TimeInterval) { date.withLock { $0 += seconds } }
 }
 
-/// Records what `TabStore` hands to persistence.
 final class RecordingPersistence: TabPersistence {
     private let changes = Mutex<[TabChange]>([])
     var recorded: [TabChange] { changes.withLock { $0 } }

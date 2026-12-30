@@ -8,10 +8,9 @@ import UIKit
 import WebEngine
 import XCTest
 
-/// Messages' surface settles when its own window's scene leaves the screen, not on the app's
-/// background: on an iPad with two windows one window goes to the background while the app stays
-/// active, and its surface must not come back half way (fix-pane-pop follow-up, 2026-12-16).
-/// Hosted in the app because the browser needs a window scene.
+/// On an iPad with two windows one window goes to the background while the app stays active, and
+/// its surface must not come back half way. Hosted in the app because the browser needs a window
+/// scene.
 @MainActor
 final class MessagesSurfaceSceneTests: XCTestCase {
     func testTheSurfaceSettlesWithItsOwnSceneOnly() throws {
@@ -35,9 +34,9 @@ final class MessagesSurfaceSceneTests: XCTestCase {
         XCTAssertEqual(browser.messagesUI.settlesForTest, start + 1, "the window's own scene left: the surface settles")
 
         // (Another window's scene cannot be made in the test host, which has one scene; the
-        // observer takes only its own window's scene, `sidePaneSceneDidEnterBackground`.)
+        // observer takes only its own window's.)
 
-        // The app's background is not the window's: it no longer drives the settle.
+        // The app's background is not the window's.
         NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: UIApplication.shared)
         XCTAssertEqual(browser.messagesUI.settlesForTest, start + 1, "the app's background alone settles nothing")
     }

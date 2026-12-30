@@ -3,8 +3,7 @@ import Testing
 import UIKit
 @testable import WebEngine
 
-/// A snapshot of a page WebKit had not drawn yet is one flat color; it is no picture of the page
-/// (`ThumbnailService.isFlat`, docs/research/tab-model-2026-11-30.md, F10).
+/// A snapshot of a page WebKit had not drawn yet is one flat color; it is no picture of the page.
 @MainActor
 struct BlankThumbnailTests {
     private func image(_ draw: (CGContext, CGRect) -> Void) -> UIImage {
@@ -32,7 +31,6 @@ struct BlankThumbnailTests {
         #expect(await !ThumbnailService.isFlat(page))
     }
 
-    /// A sparse page (one short line of body text on white) is still a picture.
     @Test func aSparsePageIsNotBlank() async {
         let page = image { context, rect in
             UIColor.white.setFill()
@@ -43,9 +41,7 @@ struct BlankThumbnailTests {
         #expect(await !ThumbnailService.isFlat(page))
     }
 
-    /// M4: a closed tab, kept for Reopen or not, leaves nothing in the service's bookkeeping, and
-    /// a read of a tab with no picture leaves nothing either: no entry per closed tab for the
-    /// whole session.
+    /// Neither a closed tab nor a read of a tab with no picture leaves an entry behind.
     @Test func closedTabsLeaveNoBookkeeping() async throws {
         let harness = try await Harness(tabStates: true)
         defer { harness.cleanUp() }

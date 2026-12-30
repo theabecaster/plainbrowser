@@ -7,8 +7,7 @@ import UIKit
 import WebKit
 @testable import WebEngine
 
-/// What the pool tells the content rules about private web views, and what it forgets when
-/// Clear History and Data has deleted the stored site choices (`siteSettingsWereCleared()`).
+/// After Clear History and Data has deleted the stored site choices (`siteSettingsWereCleared()`).
 @Suite(.serialized) @MainActor
 struct PrivacySeamTests {
     // MARK: The content-rules seam carries the web view's kind
@@ -68,8 +67,8 @@ struct PrivacySeamTests {
             #expect(applies.count == 1)
             #expect(applies.first?.url == link && applies.first?.isPrivate == isPrivate)
             preview = nil
-            // The preview's deinit releases the rules; UIKit may hold the controller until its
-            // autorelease pool drains, so wait for the release rather than expect it at once.
+            // UIKit may hold the controller until its autorelease pool drains, so wait for the
+            // release.
             try await waitUntil("rules released") { rules.released.contains(controller) }
         }
     }
@@ -93,7 +92,7 @@ struct PrivacySeamTests {
         harness.pool.siteSettingsWereCleared()
         #expect(harness.pool.rememberedPermissions(for: regular).isEmpty)
         #expect(harness.pool.rememberedPermissions(for: secret).isEmpty)
-        // The private session's own answer is gone too, not only the copy Site Settings shows.
+        // Not only the copy Site Settings shows.
         try await harness.load("/b", in: secret)
         try await Task.sleep(for: .milliseconds(200))
         #expect(harness.pool.rememberedPermissions(for: secret).isEmpty)
@@ -118,16 +117,14 @@ struct PrivacySeamTests {
         try await Task.sleep(for: .milliseconds(200))
         #expect(harness.pool.rememberedPermissions(for: tab).isEmpty)
 
-        // The next page's read is kept, and the stale one never lands over it.
         try await harness.load("/b", in: tab)
         try await waitUntil("next read") { harness.pool.rememberedPermissions(for: tab) == [.microphone: false] }
         try await Task.sleep(for: .milliseconds(200))
         #expect(harness.pool.rememberedPermissions(for: tab) == [.microphone: false])
     }
 
-    /// The race: the user answers a prompt, Clear History and Data deletes the stored answers,
-    /// then the answer's write reaches the database, all before the pool hears of the clear. The
-    /// answer must not be remembered past the clear (on `dev` before the fix it was).
+    /// The answer's write reaches the database after the delete, all before the pool hears of the
+    /// clear.
     @Test func anAnswerGivenJustBeforeTheClearIsNotRemembered() async throws {
         let database = try AppDatabase.inMemory()
         let store = ClearFirstPermissionStore(database: database)
@@ -138,13 +135,12 @@ struct PrivacySeamTests {
         try await harness.load("/a", in: tab)
         let site = "https://a.example"
 
-        // Motion: no iOS switch of its own, so the simulator never has it off for Plain.
+        // Motion has no iOS switch of its own, so the simulator never has it off for Plain.
         #expect(await harness.pool.decide([.motion], site: site, for: tab))
         #expect(harness.host.permissionAsks.count == 1)
         #expect(store.clears == 1, "the clear's delete ran between the answer and its write")
         #expect(try await database.sitePermissions(forSite: site).isEmpty, "the answer went with the clear")
 
-        // The pool hears of the clear; an answer given after it is remembered as usual.
         harness.pool.siteSettingsWereCleared()
         store.stopClearing()
         #expect(await harness.pool.decide([.motion], site: site, for: tab))
@@ -152,8 +148,7 @@ struct PrivacySeamTests {
         #expect(try await database.sitePermissions(forSite: site) == ["motion": true])
     }
 
-    /// The other order: the delete commits while the prompt is up (the user answered just before
-    /// it, and the answer's task resumes after it), the pool not yet told. Not remembered.
+    /// The user answered just before the delete, and the answer's task resumes after it.
     @Test func anAnswerWhoseClearCommitsWhileThePromptIsUpIsNotRemembered() async throws {
         let database = try AppDatabase.inMemory()
         let store = ClearFirstPermissionStore(database: database)
@@ -177,7 +172,7 @@ struct PrivacySeamTests {
         let tab = harness.pool.makeTab(isPrivate: true)
         harness.pool.attach(tab, to: harness.container)
         try await harness.load("/a", in: tab)
-        // Motion: no iOS switch of its own, so the simulator never has it off for Plain.
+        // Motion has no iOS switch of its own, so the simulator never has it off for Plain.
         #expect(await harness.pool.decide([.motion], site: "example.com", for: tab))
         #expect(await harness.pool.decide([.motion], site: "example.com", for: tab))
         #expect(harness.host.permissionAsks.count == 1, "remembered for the private session")
@@ -186,7 +181,6 @@ struct PrivacySeamTests {
         harness.host.permissionAnswer = false
         #expect(await !harness.pool.decide([.motion], site: "example.com", for: tab))
         #expect(harness.host.permissionAsks.count == 2, "the private answer went with the clear")
-        // The new answer is kept for the rest of the session.
         #expect(await !harness.pool.decide([.motion], site: "example.com", for: tab))
         #expect(harness.host.permissionAsks.count == 2)
     }
@@ -225,9 +219,9 @@ struct PrivacySeamTests {
     }
 }
 
-/// A permission store in a real database whose every write first lets Clear History and Data's
-/// delete run (`clearSiteSettings`), as when the delete lands between the user's answer and its
-/// write. Writes the way the app's store does: the mark read as the prompt went up, checked in the write.
+/// Every write first lets Clear History and Data's delete run (`clearSiteSettings`), as when the
+/// delete lands between the user's answer and its write. Writes the way the app's store does: the
+/// mark read as the prompt went up, checked in the write.
 nonisolated private final class ClearFirstPermissionStore: SitePermissionStore {
     let database: AppDatabase
     private let state = Mutex((clears: 0, clearing: true))
@@ -258,8 +252,7 @@ nonisolated private final class ClearFirstPermissionStore: SitePermissionStore {
     }
 }
 
-/// A permission store whose site reads wait until the test opens it. The reads that waited
-/// answer `first`; every read after the opening answers `then`.
+/// The site reads that waited for the opening answer `first`; every later read answers `then`.
 private actor GatedPermissionStore: SitePermissionStore {
     private var gate: [CheckedContinuation<[SitePermission: Bool], Never>] = []
     private var later: [SitePermission: Bool]?

@@ -55,7 +55,7 @@ import Testing
         #expect(await client.preconnect(engine: .google, isPrivate: true) == nil)
         #expect(http.requestCount == 0)
 
-        // A normal tab's answer is cached, and a private tab still sees none of it.
+        // A private tab sees none of a normal tab's cache.
         _ = try await client.suggestions(for: "swift ui", engine: .google)
         #expect(await client.cachedSuggestions(for: "swift ui", engine: .google, isPrivate: true).isEmpty)
     }
@@ -80,7 +80,6 @@ import Testing
         #expect(await client.cachedSuggestions(for: "swift ui c", engine: .google).isEmpty)
         _ = try await client.suggestions(for: "swift ui", engine: .google)
 
-        // "swift ui" is cached; "swift ui c" keeps the suggestions that still start with it.
         #expect(await client.cachedSuggestions(for: "swift ui c", engine: .google)
             == ["swift ui components"])
         #expect(await client.cachedSuggestions(for: "swift ui", engine: .google).first == "swift ui")
@@ -128,7 +127,6 @@ import Testing
         }
         let client = SuggestionClient(http: http)
         await client.preconnect(engine: .google)?.value
-        // Focusing again soon after does nothing: the connection is still warm.
         #expect(await client.preconnect(engine: .google) == nil)
         let urls = http.requests.withLock(\.self)
         #expect(urls.map(\.host) == ["suggestqueries.google.com"])

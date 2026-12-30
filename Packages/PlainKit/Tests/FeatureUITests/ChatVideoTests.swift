@@ -8,9 +8,8 @@ import UIKit
 import UniformTypeIdentifiers
 @testable import FeatureUI
 
-/// Videos in a chat (owner, 2026-12-22: "I just shared a video in plain and it doesn't play"): a
-/// pick from Files is what its content says, the user's own plays while it goes, and a video whose
-/// file moved or went never leaves a black page.
+/// A pick from Files is what its content says, the user's own plays while it goes, and a video
+/// whose file moved or went never leaves a black page.
 @MainActor
 @Suite(.serialized) struct ChatVideoTests: ChatGalleryTestSupport {
     final class Folder {
@@ -41,7 +40,6 @@ import UniformTypeIdentifiers
             return file
         }
 
-        /// A movie file with sound and no picture.
         func soundOnly(_ name: String) throws -> URL {
             let file = url.appending(path: name)
             let writer = try AVAssetWriter(outputURL: file, fileType: .mov)
@@ -60,7 +58,7 @@ import UniformTypeIdentifiers
             return file
         }
 
-        /// A file of `bytes`, none of them written.
+        /// None of them written.
         func hollow(_ name: String, bytes: UInt64) throws -> URL {
             let file = try write(name, Data())
             let handle = try FileHandle(forWritingTo: file)
@@ -81,7 +79,7 @@ import UniformTypeIdentifiers
         return (drafts, refused)
     }
 
-    /// A video no size could make fit is refused at the pick; hours in a small file go.
+    /// At the pick; hours in a small file go.
     @Test func aVideoThatCanNotFitIsRefusedWhereItIsPicked() throws {
         func video(_ seconds: Double, bytes: Int64) -> ChatAttachmentDraft {
             ChatAttachmentDraft(kind: .video, file: URL(filePath: "/nowhere/film.mp4"), name: "film.mp4", durationSeconds: seconds, byteSize: bytes)
@@ -109,13 +107,13 @@ import UniformTypeIdentifiers
         #expect(first.thumb != nil && (first.durationSeconds ?? 0) > 5 && abs((first.aspect ?? 0) - 16.0 / 9) < 0.01)
     }
 
-    /// The server's size holds for what goes as it is; a video is made smaller first.
+    /// A video is made smaller first.
     @Test func onlyAFileThatGoesAsItIsMeetsTheSizeLimit() async throws {
         let folder = try Folder()
         let big = UInt64(FixedChoices.messagesVideoMaxBytes) + 1
         let video = try folder.copy(await FixtureMedia.video(), as: "big.mp4")
         let handle = try FileHandle(forWritingTo: video)
-        // Free space at its end (a `free` atom's reader stops at the last whole atom).
+        // A `free` atom's reader stops at the last whole atom.
         let end = try handle.seekToEnd()
         var atom = UInt32(big).bigEndian
         try handle.write(contentsOf: withUnsafeBytes(of: &atom) { Data($0) } + Data("free".utf8))
@@ -128,7 +126,7 @@ import UniformTypeIdentifiers
         #expect(made.refused == MessagesWording.fileTooLarge)
     }
 
-    /// A video that went as a file is found again on the other side; a document is not.
+    /// A document is not.
     @Test func aVideoSentAsAFileShowsInTheViewer() async throws {
         let id = UUID()
         let video = await ChatFile(name: "film.mp4", mimeType: "video/mp4", byteSize: 1, file: FixtureMedia.video()).shown(in: id)
@@ -165,7 +163,7 @@ import UniformTypeIdentifiers
         }
     }
 
-    /// Three photos opened from their pile while they go up: the × stays over the cards (review A7).
+    /// The × stays over the cards.
     @Test func theCancelStaysOverThePileAndTheGrid() {
         var message = ChatMessage(
             id: UUID(), sender: ChatPerson(id: UUID(), name: "You", handle: "me"), isOwn: true, text: "", date: Date(), delivery: .sending
@@ -191,7 +189,7 @@ import UniformTypeIdentifiers
         #expect(!ChatMediaView.cancelDisc(in: CGRect(x: 0, y: 0, width: 240, height: 135)).isNull)
     }
 
-    /// The picked copy goes once the prepared one is there: the bubble's picture is the same one.
+    /// The bubble's picture is the same one.
     @Test func thePictureStaysWhenItsFileMoves() async throws {
         let folder = try Folder()
         let pictures = ChatMediaPictures()
@@ -203,7 +201,7 @@ import UniformTypeIdentifiers
         #expect(pictures.decodesStarted == 1)
     }
 
-    /// It goes while the picture is still being made: the other file is read.
+    /// The other file is read.
     @Test func aPictureWhoseFileWentIsReadFromTheOther() async throws {
         let folder = try Folder()
         let pictures = ChatMediaPictures()
@@ -222,7 +220,6 @@ import UniformTypeIdentifiers
         var now: URL?
         func viewerTile(for item: MediaViewerItem) -> ChatMediaTile? { nil }
         func viewerHide(_ item: MediaViewerItem?) {}
-        /// The pages that looked for their file.
         var asked: Set<String> = []
         func viewerFile(for item: MediaViewerItem) -> URL? {
             asked.insert(item.media.id)
@@ -251,8 +248,7 @@ import UniformTypeIdentifiers
         try await untilEachTurn("\(what): \((try? page(viewer).playerStateForTest) ?? "no page")", seconds: 30, done)
     }
 
-    /// The picked file goes once the smaller one is made: a viewer opened before that plays the
-    /// new one.
+    /// A viewer opened before that plays the new one.
     @Test func aVideoWhoseFileMovedPlaysFromItsNewPlace() async throws {
         let folder = try Folder()
         let picked = try folder.copy(await FixtureMedia.video(), as: "picked.mp4"), source = Source()
@@ -268,7 +264,6 @@ import UniformTypeIdentifiers
         try page(viewer).stop()
     }
 
-    /// Its file replaced while it plays: the player goes on.
     @Test func aPlayingVideoGoesOnWhenItsFileIsReplaced() async throws {
         let folder = try Folder()
         let picked = try folder.copy(await FixtureMedia.video(), as: "picked.mp4"), source = Source()
@@ -283,8 +278,8 @@ import UniformTypeIdentifiers
         try page(viewer).stop()
     }
 
-    /// The viewer closing: the video ends, and the frame it stopped on is still there to fly back.
-    /// A page whose video never started has none.
+    /// The frame it stopped on is still there to fly back. A page whose video never started has
+    /// none.
     @Test func aClosingVideoKeepsTheFrameOnScreen() async throws {
         let folder = try Folder()
         let film = try folder.copy(await FixtureMedia.video(), as: "film.mp4"), source = Source()
@@ -294,13 +289,13 @@ import UniformTypeIdentifiers
         try page(viewer).stop()
         #expect(try page(viewer).freeze() == nil, "nothing plays yet")
         try page(viewer).playForTest()
-        // Its state before its picture: the first frame may come after the clock starts.
+        // The first frame may come after the clock starts.
         try await wait("it shows a frame", viewer) { (try? page(viewer).showsFrameForTest) == true && ((try? page(viewer).playedForTest) ?? 0) > 0.2 }
         let page = try page(viewer), surface = try #require(page.freeze())
         #expect(!page.isPlaying && surface.isDescendant(of: page) && surface.playerLayer.player?.rate == 0)
         let start = page.shownFrame(in: viewer.view), flight = VideoFlight(surface, from: start)
         viewer.view.addSubview(flight)
-        // As a tile cuts its picture: it fills the square, its middle in the middle.
+        // As a tile cuts its picture: it fills the square, centred.
         flight.go(to: CGRect(x: 20, y: 40, width: 100, height: 100))
         let shown = surface.convert(surface.playerLayer.videoRect, to: flight)
         #expect(abs(shown.height - 100) < 1 && shown.width > 150 && abs(shown.midX - 50) < 1 && abs(shown.midY - 50) < 1, "\(shown)")
@@ -308,8 +303,7 @@ import UniformTypeIdentifiers
         #expect(page.freeze() == nil, "only once")
     }
 
-    /// Presented over a keyboard, and covered before it appears: UIKit would drop a dismissal now,
-    /// so the viewer goes as it appears and never opens.
+    /// UIKit would drop a dismissal now, so the viewer goes as it appears.
     @Test func aViewerCoveredWhileItIsPresentedGoesAsItAppears() async throws {
         let media = ChatMedia(id: "v/0", index: 0, kind: .video, aspect: 16.0 / 9, file: nil, durationSeconds: 10), source = Source()
         let viewer = MediaViewerController(
@@ -327,7 +321,7 @@ import UniformTypeIdentifiers
         #expect(!viewer.isOpeningForTest && viewer.view.alpha == 0)
     }
 
-    /// It plays by itself once open, and not when it was covered on the way there.
+    /// Not when it was covered on the way there.
     @Test func anOpenedVideoPlaysByItselfUnlessItClosedMeanwhile() async throws {
         let folder = try Folder()
         let film = try folder.copy(await FixtureMedia.video(), as: "film.mp4"), source = Source()
@@ -342,8 +336,7 @@ import UniformTypeIdentifiers
         #expect(try page(covered).isPlaying == false)
     }
 
-    /// The controls leave 3 s after the last touch while it plays, a tap brings them back, and at
-    /// a pause they stay.
+    /// 3 s after the last touch while it plays; at a pause they stay.
     @Test func theControlsLeaveWhileItPlaysAndStayWhenPaused() async throws {
         let folder = try Folder()
         let film = try folder.copy(await FixtureMedia.video(), as: "film.mp4")
@@ -372,8 +365,8 @@ import UniformTypeIdentifiers
         #expect(!viewer.chromeShownForTest && viewer.view.subviews.contains { $0 is VideoRow && $0.isHidden })
     }
 
-    /// The Duo's clock corner takes from one side: the row keeps to the window's middle, and so does
-    /// the title where it is clear of the buttons there; else it stays between them.
+    /// The clock corner takes from one side: the row keeps to the window's middle, and so does the
+    /// title where it is clear of the buttons.
     @Test func theRowAndTheTitleAreInTheWindowsMiddle() async throws {
         let folder = try Folder(), source = Source()
         let film = try folder.copy(await FixtureMedia.video(), as: "film.mp4")
@@ -400,9 +393,8 @@ import UniformTypeIdentifiers
         #expect(MediaViewerController.titleShift(window: 402, safe: .zero, title: 100, isRightToLeft: false) == 0)
     }
 
-    /// The last of several pages: a turn keeps its page, and the video in it goes on. No page from
-    /// further back is made on the way: it could take the playing one's cell, which UIKit does only
-    /// some of the time, so the pages asked for are what is checked.
+    /// The last of several pages. A page made from further back could take the playing one's cell,
+    /// which UIKit does only some of the time, so the pages asked for are what is checked.
     @Test func aPlayingVideoGoesOnWhenTheScreenTurns() async throws {
         let folder = try Folder()
         let film = try folder.copy(await FixtureMedia.video(), as: "film.mp4"), source = Source()

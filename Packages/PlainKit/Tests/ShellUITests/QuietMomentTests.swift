@@ -3,8 +3,8 @@ import Foundation
 @testable import ShellUI
 import Testing
 
-/// Idle work (the spare switcher's build, 50 to 57 ms on an iPhone 14 Pro) waits for a quiet
-/// moment: never under a finger, and not while the person touches, types or scrolls.
+/// Never under a finger, and not while the person touches, types or scrolls. Building the spare
+/// switcher takes about 50 ms.
 @MainActor @Suite struct QuietMomentTests {
     @Test func underAFingerTheWorkWaitsForTheLift() {
         var down = true

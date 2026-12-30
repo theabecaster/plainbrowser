@@ -8,9 +8,8 @@ import Testing
 import UIKit
 @testable import WebEngine
 
-/// While the address field is open, the bar's Messages button is one more bar button (owner,
-/// 2026-12-22): at every point of the open and close it has its neighbours' alpha, place in the
-/// row and layer, and nothing else in the window offers Messages.
+/// While the address field is open: at every point of the open and close it has its neighbours'
+/// alpha, place in the row and layer.
 @MainActor
 @Suite(.serialized, .ownMessages)
 struct MessagesBarNeighbourTests {
@@ -68,7 +67,6 @@ struct MessagesBarNeighbourTests {
 
     private static func frame(_ view: UIView) -> CGRect { view.convert(view.bounds, to: nil) }
 
-    /// Shown views anywhere else in the window that VoiceOver would call Messages.
     private static func otherMessages(in root: UIView, besides bar: UIView) -> [UIView] {
         guard root !== bar, !root.isHidden, root.alpha > 0.01 else { return [] }
         let own = (root is UIControl && root.accessibilityLabel == PageButton.messages.title) ? [root] : []

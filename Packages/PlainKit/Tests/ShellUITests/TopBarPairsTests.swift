@@ -8,15 +8,14 @@ import Testing
 import UIKit
 import WebEngine
 
-/// The top bar beside a status corner (the Duo's inner screen): Back and Forward, then Messages and
-/// Tabs by the pill, the pill in the middle of the page, then New Tab and More
-/// (docs/research/duo-bar-composition.md). Without a corner (iPad) and on a phone the row is as it was.
+/// Beside a status corner (the Duo's inner screen): Back and Forward, then Messages and Tabs by the
+/// pill, the pill in the middle of the page, then New Tab and More.
 @MainActor
 @Suite(.serialized)
 struct TopBarPairsTests {
     nonisolated static let landscape = CGSize(width: 951, height: 669)
     nonisolated static let portrait = CGSize(width: 669, height: 951)
-    /// The status items' corner as the device reports it, at the right in every layout direction.
+    /// At the right in every layout direction.
     static func corner(_ size: CGSize) -> CGRect { CGRect(x: size.width - 124, y: 26, width: 124, height: 44) }
 
     @Test(arguments: [landscape, portrait])
@@ -36,7 +35,6 @@ struct TopBarPairsTests {
         #expect(abs(x[.newTab]!.minX - pill.maxX - 6) <= 0.5)
         #expect(abs(x[.more]!.maxX - (size.width - 132)) <= 0.5, "More where it was, before the clock")
         for frame in x.values { #expect(abs(frame.width - 44) <= 0.5 && abs(frame.height - 44) <= 0.5) }
-        // Their ends pass touches on, and VoiceOver reads the row as the eye does.
         let point = CGPoint(x: x[.tabs]!.midX, y: x[.tabs]!.midY)
         let bar = browser.buttonBar
         #expect(!browser.isEditingAddress && bar.alpha == 1, "at rest: the bar's alpha is \(bar.alpha)")
@@ -51,7 +49,6 @@ struct TopBarPairsTests {
         #expect(read.suffix(2) == ["newTab", "more"])
     }
 
-    /// Nothing in the row moves as buttons come and go, the tab turns private or the field opens.
     @Test(arguments: [landscape, portrait])
     func onePlace(_ size: CGSize) throws {
         let (browser, window) = try Self.host(size, corner: Self.corner(size))
@@ -87,14 +84,13 @@ struct TopBarPairsTests {
         check("the field closed")
     }
 
-    /// The tab row goes with the last tab and comes back with the next one, so the bar's height
-    /// changes: the pill and the buttons stay where they are across it.
+    /// The bar's height changes with it.
     @Test(arguments: [landscape, portrait])
     func theTabRowMovesNothingSideways(_ size: CGSize) async throws {
         let (browser, window) = try Self.host(size, corner: Self.corner(size))
         defer { Self.tearDown(browser, in: window) }
         _ = await browser.session.tabs.restoreSession()
-        // Another suite's test may have run during the wait and put its own corner away or in place.
+        // Another suite's test may have changed the corner during the wait.
         BrowserViewController.debugStatusCorner = Self.corner(size)
         browser.tabsUI.isLaunchDone = true
         func places() -> [CGRect] {
@@ -121,10 +117,9 @@ struct TopBarPairsTests {
         }
     }
 
-    /// Beside the side pane the pill takes the room between its neighbours, with the same 6 pt on both
-    /// sides, at every width the pane rests at and in a private tab (owner: never a hole where a button
-    /// would be; 2026-12-23: 94 pt stood empty on the pill's right). Where the page is wide enough the
-    /// buttons before the pill stay where they are without the pane.
+    /// With the same 6 pt on both sides, at every width the pane rests at and in a private tab.
+    /// Where the page is wide enough the buttons before the pill stay where they are without the
+    /// pane.
     @Test(arguments: [landscape, portrait], [UISemanticContentAttribute.unspecified, .forceRightToLeft])
     func besideTheSidePane(_ size: CGSize, _ direction: UISemanticContentAttribute) throws {
         let (browser, window) = try Self.host(size, corner: Self.corner(size), direction: direction)
@@ -151,9 +146,9 @@ struct TopBarPairsTests {
                     print("PANE|\(Int(size.width))|\(isRTL ? "rtl" : "ltr")|\(name)|gaps \(pill.minX - left) \(right - pill.maxX)")
                     guard browser.buttonBar.pairSide != nil else { continue }
                     #expect(abs(pill.minX - left - 6) <= 0.5 && abs(right - pill.maxX - 6) <= 0.5, "\(name): \(left) \(right)")
-                    // Mirrored, the pane is on the left and the status corner stays on the page's side: the
-                    // buttons are the same, so the pill has the corner's 124 pt less (28 pt at the least).
-                    // Plain ships no right-to-left language; what is held there is that nothing overlaps.
+                    // Mirrored, the status corner stays on the page's side, so the pill has its 124
+                    // pt less. Plain ships no right-to-left language; what is held there is that
+                    // nothing overlaps.
                     #expect(pill.width >= (isRTL ? 1 : 100), "\(name)")
                     let sorted = x.values.sorted { $0.minX < $1.minX }
                     for (a, b) in zip(sorted, sorted.dropFirst()) { #expect(a.maxX <= b.minX + 0.5, "\(name): \(a) \(b)") }
@@ -171,8 +166,7 @@ struct TopBarPairsTests {
         }
     }
 
-    /// As the pane slides the row follows the page's width in small steps: no button or edge of the
-    /// pill jumps on the way, and the gaps beside the pill stay equal.
+    /// No button or edge of the pill jumps on the way, and the gaps beside the pill stay equal.
     @Test(arguments: [landscape, portrait])
     func theRowFollowsThePageWidth(_ size: CGSize) throws {
         let (browser, window) = try Self.host(size, corner: Self.corner(size))
@@ -198,8 +192,8 @@ struct TopBarPairsTests {
         }
     }
 
-    /// Beside the tabs' sidebar (Tab Layout Left or Right) the pill stands in the middle of the page
-    /// that is left wherever 200 pt fit there, else in the room between the buttons.
+    /// The pill is in the middle of the page that is left wherever 200 pt fit there, else in the
+    /// room between the buttons.
     @Test(arguments: [landscape, portrait], [TabLayout.left, .right])
     func besideTheSidebar(_ size: CGSize, _ tabs: TabLayout) throws {
         let (browser, window) = try Self.host(size, corner: Self.corner(size))
@@ -227,8 +221,8 @@ struct TopBarPairsTests {
         }
     }
 
-    /// The status items stay at the right in a right-to-left layout, beside Back and Forward; the
-    /// pair is then on the pill's other side, and the pill still in the middle.
+    /// The status items stay at the right, beside Back and Forward; the pair is then on the pill's
+    /// other side.
     @Test(arguments: [landscape, portrait])
     func rightToLeft(_ size: CGSize) throws {
         let (browser, window) = try Self.host(size, corner: Self.corner(size), direction: .forceRightToLeft)
@@ -242,7 +236,7 @@ struct TopBarPairsTests {
         #expect(abs(x[.back]!.maxX - (size.width - 132)) <= 0.5)
     }
 
-    /// iPad: no corner, so the trailing group holds Messages and Tabs and the pill fills the room.
+    /// No corner, so the trailing group holds Messages and Tabs and the pill fills the room.
     @Test(arguments: [CGSize(width: 744, height: 1133), CGSize(width: 1376, height: 1032)])
     func iPadIsAsItWas(_ size: CGSize) throws {
         let (browser, window) = try Self.host(size, corner: nil)
@@ -257,9 +251,8 @@ struct TopBarPairsTests {
         #expect(abs(pill.width - min(560, size.width - 300)) <= 0.5, "\(pill)")
     }
 
-    /// The window loads with its screen's bar already due, where the other tests widen a window that
-    /// has loaded: the first button update comes before the bar's constraints exist (2026-12-22: a
-    /// crash at launch on every screen).
+    /// The window loads with its screen's bar already due: the first button update comes before the
+    /// bar's constraints exist.
     @Test(arguments: LoadCase.all)
     func theWindowLoads(_ screen: LoadCase) throws {
         let (browser, window) = try Self.unloaded(corner: screen.hasCorner ? Self.corner(screen.size) : nil)
@@ -285,8 +278,8 @@ struct TopBarPairsTests {
         #expect(pill.width >= 100 && browser.view.bounds.contains(pill), "pill \(pill)")
     }
 
-    /// The open field and Cancel stand in the middle as one, so the sheet around them is in the
-    /// middle of the screen, clear of the clock. Closed, the pill is back where it rested.
+    /// The open field and Cancel are centred as one, clear of the clock. Closed, the pill is back
+    /// where it rested.
     @Test(arguments: LoadCase.all.filter { $0.isWide && $0.tabs == .above })
     func theOpenSheetStandsInTheMiddle(_ screen: LoadCase) throws {
         let corner = screen.hasCorner ? Self.corner(screen.size) : nil
@@ -316,10 +309,9 @@ struct TopBarPairsTests {
         #expect(Self.same(Self.frame(browser.pill), rest), "\(Self.frame(browser.pill)) was \(rest)")
     }
 
-    /// At the accessibility text sizes the open field takes its full width before the middle: upright
-    /// from the page's edge to the clock, as wide as it was before the sheet stood in the middle
-    /// ("Browse for…", lead, 2026-12-23). Where the full width fits in the middle it stays there. What is
-    /// typed is as large as the field's height holds, never cut.
+    /// At the accessibility text sizes the open field takes its full width before the middle, and
+    /// stays in the middle where the full width fits. What is typed is as large as the field's
+    /// height holds, never cut.
     @Test(arguments: [landscape, portrait], [UIContentSizeCategory.extraExtraExtraLarge, .accessibilityMedium, .accessibilityExtraExtraExtraLarge])
     func largeTextTakesTheRoom(_ size: CGSize, _ text: UIContentSizeCategory) throws {
         let (browser, window) = try Self.host(size, corner: Self.corner(size))
@@ -368,7 +360,7 @@ struct TopBarPairsTests {
         ]
     }
 
-    /// Folded, opened and folded again: each bar's own order and places, with nothing left over.
+    /// Folded, opened and folded again.
     @Test func foldingAndBack() throws {
         let phone = CGSize(width: 402, height: 874)
         let (browser, window) = try Self.host(phone, corner: nil, wide: false)
@@ -386,9 +378,9 @@ struct TopBarPairsTests {
         }
     }
 
-    /// Opened with Plain running: the closed Duo has the system's bar, so the glass bar joins the window
-    /// again and its hidden buttons come back in the same pass. Each stands in its own slot. (The stack
-    /// view that lost Tabs' slot there, 2026-12-23, did so only in a real fold: `ButtonBar.pairGroup`.)
+    /// The closed Duo has the system's bar, so the glass bar joins the window again and its hidden
+    /// buttons come back in the same pass. Only a real fold shows a stack view losing a slot there
+    /// (`ButtonBar.pairGroup`).
     @Test(arguments: [landscape, portrait], [false, true])
     func openingTheFoldPutsEachButtonInItsSlot(_ size: CGSize, _ animated: Bool) throws {
         let (fresh, other) = try Self.host(size, corner: Self.corner(size))
@@ -415,8 +407,8 @@ struct TopBarPairsTests {
         }
     }
 
-    /// Nothing in the pill touches anything else at the upright width, whatever the page has to show:
-    /// no glyph to three, short names and long, Not Secure, private, the largest text.
+    /// At the upright width: no glyph to three, short names and long, Not Secure, private, the
+    /// largest text.
     @Test(arguments: [UIContentSizeCategory.large, .accessibilityExtraExtraExtraLarge])
     func nothingInThePillTouches(_ text: UIContentSizeCategory) throws {
         for host in ["x.com", "apple.com", "stackoverflow.com", "developer.apple.com", "nationalgeographic.com", "localhost"] {
@@ -460,7 +452,6 @@ struct TopBarPairsTests {
                         }
                     }
                     #expect(label.width > 20, "\(name): the name shows")
-                    // In the middle while it fits there between what shows.
                     let left = shown.dropFirst().filter { $0.1.midX < 108.5 }.map(\.1.maxX).max() ?? 16
                     let right = shown.dropFirst().filter { $0.1.midX > 108.5 }.map(\.1.minX).min() ?? 201
                     if 108.5 - label.width / 2 > left + 5, 108.5 + label.width / 2 < right - 5 {
@@ -471,8 +462,7 @@ struct TopBarPairsTests {
         }
     }
 
-    /// The empty tab's words are never cut in the upright pill, also after the private mark ("Search or
-    /// enter add…", 2026-12-23): there they draw a little smaller.
+    /// In the upright pill, also after the private mark: they draw a little smaller there.
     @Test(arguments: [false, true])
     func thePlaceholderIsWhole(_ isPrivate: Bool) throws {
         let (browser, window) = try Self.host(Self.portrait, corner: Self.corner(Self.portrait))
@@ -526,7 +516,6 @@ struct TopBarPairsTests {
         browser.view.layoutIfNeeded()
     }
 
-    /// A browser whose view has not loaded, and a window for it.
     private static func unloaded(corner: CGRect?) throws -> (BrowserViewController, UIWindow) {
         let database = try AppDatabase.inMemory()
         let stores = AppStores(database: { database }, profileData: ProfileDataLocation(directory: nil))
@@ -536,13 +525,13 @@ struct TopBarPairsTests {
             session: session, data: data, sheets: FeatureSheets(addressBar: data), launch: .search, onLaunchReady: {}
         )
         BrowserViewController.debugStatusCorner = corner
-        // Another test's side pane, remembered for the scene, is not this one's.
+        // Another test's side pane may be remembered for the scene.
         browser.sidePaneUI.didRestore = true
         browser.pill.textField.isEnabled = false
         return (browser, UIWindow(frame: .zero))
     }
 
-    /// A browser at rest (no field open) with every button of the row showing.
+    /// No field open.
     static func host(
         _ size: CGSize, corner: CGRect?, wide: Bool = true, direction: UISemanticContentAttribute = .unspecified
     ) throws -> (BrowserViewController, UIWindow) {
@@ -556,8 +545,8 @@ struct TopBarPairsTests {
             browser.view.semanticContentAttribute = direction
         }
         resize(browser, window, to: size, wide: wide)
-        // The way the app closes the field: the mode ends too, and only then does the bar come back
-        // from the alpha it had beside the open field.
+        // As the app closes the field: the mode ends too, and only then does the bar come back from
+        // the alpha it had beside the open field.
         browser.applyEditingLayout(false, animated: false)
         browser.sheetUI.driver.stop()
         if browser.sheetUI.isLaidOutOpen {

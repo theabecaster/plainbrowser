@@ -7,7 +7,7 @@ import Testing
         PageCandidate(url: URL(string: url)!, title: nil, frecency: frecency, isFavorite: favorite, adaptiveUse: adaptive)
     }
 
-    /// The completion as the shell makes it: from the rows `merge` gives for `typed`.
+    /// As the shell makes it: from the rows `merge` gives for `typed`.
     func complete(_ typed: String, _ history: [PageCandidate], favorites: [PageCandidate] = [], tabs: [String] = [])
         -> InlineCompletion?
     {
@@ -51,8 +51,7 @@ import Testing
     }
 
     @Test func aTypedSchemeOrWwwMustBeThePages() {
-        // What Return opens is what the field reads: never http for a typed https, never a host
-        // without www. for a typed www.
+        // Never http for a typed https, never a host without www. for a typed www.
         let plain = [page("http://example.com/", frecency: 3)]
         #expect(suffix("https://exa", plain) == nil)
         #expect(suffix("http://exa", plain) == "mple.com")
@@ -100,7 +99,7 @@ import Testing
     }
 
     @Test func aDeepPagePickedForThisTextCompletesNothingWhileTheTextIsAHost() {
-        // The top row is the adaptive pick (a deep page): the field would disagree with it.
+        // The top row is a deep page: the field would disagree with it.
         let history = [page("https://github.com/", frecency: 50), page("https://github.com/apple/swift", frecency: 1, adaptive: 2)]
         #expect(suffix("git", history) == nil)
     }
@@ -132,13 +131,11 @@ import Testing
     }
 
     @Test func neverFromASearch() {
-        // A search engine's results page, even one with its query in the path's place.
         let searches = [page("https://www.google.com/search?q=private+thing", frecency: 99)]
         #expect(suffix("google.com/s", searches) == nil)
         #expect(suffix("goo", searches) == "gle.com")
-        // The engines' suggestions are never a source: only page rows are.
+        // The engines' suggestions are never a source.
         #expect(suffix("how", []) == nil)
-        // Text with a space is a search, never an address to complete.
         #expect(suffix("git hub", github) == nil)
         #expect(suffix("git ", github) == nil)
         #expect(suffix(" git", github) == nil)
@@ -149,7 +146,6 @@ import Testing
         for engine in SearchEngine.catalog + [custom] {
             let results = try #require(engine.resultsURL(for: "secret words"))
             let key = AddressBarSuggestions.addressKey(results)
-            // The host and a slash: past the host, so the page itself would be the completion.
             let typed = AddressBarSuggestions.siteKey(key) + "/"
             #expect(InlineCompletion.make(typed: typed, pages: [results], engines: [engine]) == nil, "\(engine.name)")
         }

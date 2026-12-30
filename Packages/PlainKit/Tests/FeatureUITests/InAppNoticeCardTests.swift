@@ -5,7 +5,6 @@ import Testing
 import UIKit
 import simd
 
-/// The in-app notice's card (docs/research/in-app-notices.md).
 @MainActor
 @Suite struct InAppNoticeCardTests {
     private func shown() -> (window: UIWindow, under: UIView, card: InAppNoticeCard) {
@@ -20,8 +19,7 @@ import simd
         return (window, under, card)
     }
 
-    /// Held, at the largest text size as at the usual one: every message is whole inside the chat,
-    /// and Mute and Open are on the screen.
+    /// Mute and Open are on the screen too.
     @Test(arguments: [UIContentSizeCategory.large, .accessibilityExtraExtraExtraLarge])
     func theHeldChatIsWhole(_ size: UIContentSizeCategory) async throws {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874)), browser = UIViewController()
@@ -37,7 +35,6 @@ import simd
         #expect(held.show(over: browser))
         let controller = try #require(messages.openConversationControllerForTests)
         let list = controller.collectionView
-        // Its way in is over and its rows are there, however long that takes here.
         try await until {
             window.layoutIfNeeded()
             return !list.visibleCells.isEmpty && messages.view.superview?.layer.animationKeys()?.isEmpty != false
@@ -58,8 +55,7 @@ import simd
         }
     }
 
-    /// Its own from the first moment it is seen, so a finger can catch it on its way in; before
-    /// that, after it and beside it, the page's.
+    /// Its own from the first moment it is seen, so a finger can catch it on its way in.
     @Test func itsTouchesAreItsOwnOnlyWhileItIsThere() {
         let (window, under, card) = shown()
         let point = CGPoint(x: 200, y: 100)
@@ -72,9 +68,8 @@ import simd
         #expect(window.hitTest(point, with: nil) === under)
     }
 
-    /// It dries only once it lies flat, and says so once when its glue fails; a finger before that
-    /// makes it fresh, and it can dry anew; then it falls and its stay is over. Its frames are read
-    /// by a clock of the test's.
+    /// A finger before the glue fails makes it fresh, and it can dry anew. Its frames are read by a
+    /// clock of the test's.
     @Test func itAgesAndAFingerMakesItFresh() async throws {
         let kit = try await readyKit()
         let sheet = SIMD2<Float>(386, 72), pixels = SIMD2<Float>(1206, 984)
@@ -120,14 +115,13 @@ import simd
         #expect(last.last?.isLast == true && last.count { $0.isLast } == 1)
     }
 
-    /// Its frames may stop as it leaves (no window of this test's is on a screen, so they do): it
-    /// lets go of the page and is gone by the clock.
+    /// No window of this test's is on a screen, so its frames stop: it is gone by the clock.
     @Test func itsStayEndsWithoutFrames() async throws {
         _ = try await readyKit()
         // A card ages only in a window, and nothing else keeps this one.
         let (window, _, card) = shown()
         defer { window.isHidden = true }
-        // A card whose picture is late shows still, and never ages: here it waits for it.
+        // A card whose picture is late shows still and never ages.
         await card.prepareToArrive(within: 30)
         card.arrive()
         #expect(card.age() && card.isAging)

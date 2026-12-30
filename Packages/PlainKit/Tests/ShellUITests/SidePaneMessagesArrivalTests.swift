@@ -3,13 +3,11 @@
 import Testing
 import UIKit
 
-/// Messages in the side pane's picker however the launch goes (TestFlight 2612070846, owner
-/// 2026-12-07: "I don't see messages tab at all in the side lane in the iPhone Duo"). The pane open
-/// at a cold launch is built before the app's Messages service exists (it comes after the first
-/// frame); the picker read that once and never offered Messages.
+/// The pane open at a cold launch is built before the app's Messages service exists, which comes
+/// after the first frame.
 @MainActor
 @Suite(.ownMessages) struct SidePaneMessagesArrivalTests {
-    /// A pane in a window, on screen, as a cold launch restores it.
+    /// As a cold launch restores it.
     private func pane(_ offered: @escaping @MainActor () -> [SidePaneSection]) -> (SidePaneController, UIWindow) {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 420, height: 800))
         let pane = SidePaneController(sections: offered)
@@ -20,8 +18,7 @@ import UIKit
         return (pane, window)
     }
 
-    /// Built before the service, the pane gains the Messages segment when it arrives, keeping the
-    /// section on screen selected.
+    /// The section on screen stays selected.
     @Test func thePaneBuiltBeforeTheServiceGainsMessagesWhenItArrives() {
         var hasService = false
         let (pane, window) = pane { SidePaneSection.shown(messages: hasService) }
@@ -40,7 +37,7 @@ import UIKit
         withExtendedLifetime(window) {}
     }
 
-    /// Restored on Messages before the service: the segment is selected once it arrives, not Reader.
+    /// Not Reader.
     @Test func aPaneRestoredOnMessagesSelectsItWhenTheServiceArrives() {
         var hasService = false
         let (pane, window) = pane { SidePaneSection.shown(messages: hasService) }
@@ -51,8 +48,7 @@ import UIKit
         withExtendedLifetime(window) {}
     }
 
-    /// The app offers Messages from the first frame (`MessagesEntry.isOffered`): the segment is
-    /// there before the service, so nothing arrives under the person's eyes.
+    /// `MessagesEntry.isOffered`: nothing arrives under the person's eyes.
     @Test func anOfferedAppHasTheSegmentFromTheStart() {
         let wasOffered = MessagesEntry.isOffered
         defer { MessagesEntry.isOffered = wasOffered }

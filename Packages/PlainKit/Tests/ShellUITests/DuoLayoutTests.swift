@@ -4,24 +4,21 @@ import CoreGraphics
 import TabGalleryUI
 import Testing
 
-/// Every Duo state from docs/plan.md, section 6, on the layout model. Geometry is the real Duo's:
-/// outer 466x678 portrait with the system's vertical bar (about 84 pt) on the trailing edge, inner
-/// 951x669 landscape with the crease at the center. On the inner screen Plain turns the vertical
-/// bar off and shows a top bar, as Safari does, so the page area is the full width under the
-/// status bar.
+/// On the real Duo's geometry: outer 466x678 portrait with the system's vertical bar (about 84 pt)
+/// on the trailing edge, inner 951x669 landscape with the crease at the center. On the inner screen
+/// Plain turns the vertical bar off and shows a top bar, so the page area is the full width under
+/// the status bar.
 @MainActor
 struct DuoLayoutTests {
     static let bar: CGFloat = 84
     static let statusBar: CGFloat = 24
     static let rail = SidebarState.rail.width
-    /// Inner landscape: the full width under the status bar.
     static let innerLandscape = CGRect(x: 0, y: statusBar, width: 951, height: 669 - statusBar)
-    /// Inner portrait.
     static let innerPortrait = CGRect(x: 0, y: statusBar, width: 669, height: 951 - statusBar)
-    /// Inner landscape with the vertical bar left on (as before the top bar): 867 pt of page.
+    /// Inner landscape with the vertical bar left on: 867 pt of page.
     static let besideBar = CGRect(x: 0, y: 0, width: 951 - bar, height: 669)
-    /// The crease of the inner screen as the simulator reports it (`.includeInactive`), the same
-    /// rect flat (inactive) and partly folded (active).
+    /// As the simulator reports it (`.includeInactive`): the same rect flat (inactive) and partly
+    /// folded (active).
     static let flatFold = CGRect(x: 455.5, y: 0, width: 40, height: 669)
     static let bookFold = flatFold
 
@@ -55,15 +52,13 @@ struct DuoLayoutTests {
     @Test func innerScreenHasATopBarInBothOrientations() {
         #expect(inner().chromeOnTop)
         #expect(inner(area: Self.innerPortrait).chromeOnTop)
-        // The page keeps the full width and height: the bar and the strip float over it.
+        // The bar and the strip float over the page.
         let above = inner(layout: .above)
         #expect(above.paneFrames == [Self.innerLandscape])
     }
 
     @Test func innerPortraitKeepsTheSidebarAsARail() {
-        // 669 pt wide: the rail leaves a 617 pt page, so Left and Right stay what they are in
-        // landscape (the owner: "in portrait the sidebar disappears"). Two panes would be 334 pt
-        // each, so no split.
+        // 669 pt wide: the rail leaves a 617 pt page. Two panes would be 334 pt each, so no split.
         for (setting, onRight) in [(TabLayout.left, false), (.right, true)] {
             let portrait = inner(layout: setting, panes: 2, area: Self.innerPortrait)
             #expect(portrait.tabLayoutAvailable)
@@ -85,8 +80,8 @@ struct DuoLayoutTests {
     }
 
     @Test func portraitExpandedOpensOverThePageAndTheBar() {
-        // 669 - 260 = 409 pt: no page fits beside Expanded and no bar either, so it floats over
-        // both; the page keeps the rail's width and the bar its lane.
+        // 669 - 260 = 409 pt: neither a page nor a bar fits beside Expanded, so it floats over
+        // both.
         for (setting, onRight) in [(TabLayout.left, false), (.right, true)] {
             let rail = inner(layout: setting, sidebar: .rail, area: Self.innerPortrait)
             #expect(rail.widestSidebar == .expanded)
@@ -114,8 +109,7 @@ struct DuoLayoutTests {
         #expect(narrow.showsStrip && !narrow.showsSidebar)
     }
 
-    /// D7 A (owner, 2026-11-30): the tab row is part of the bar, so it shows with one tab too,
-    /// and nothing under the bar moves when the second tab opens.
+    /// The tab row is part of the bar, so nothing under the bar moves when the second tab opens.
     @Test func theTabRowShowsWithOneTab() {
         let one = inner(layout: .above, tabs: 1)
         #expect(one.tabLayout == .above)
@@ -129,15 +123,13 @@ struct DuoLayoutTests {
         }
     }
 
-    /// With no tabs the row has nothing to list and leaves no empty band (owner, 2026-12-22).
     @Test func theTabRowGoesWithTheLastTab() {
         let none = inner(layout: .above, tabs: 0)
         #expect(none.chromeOnTop && !none.showsStrip)
         #expect(none.stripHeight == 0)
     }
 
-    /// The sidebar holds New Tab and the tab controls the skinny bar gave up (owner, 2026-12-01),
-    /// so it shows from the first tab and nothing moves when the second opens
+    /// It holds New Tab and the tab controls, so nothing moves when the second tab opens
     /// (`FixedChoices.sidebarShowsWithOneTab`).
     @Test func theSidebarShowsFromTheFirstTab() {
         for side in [TabLayout.left, .right] {
@@ -152,7 +144,6 @@ struct DuoLayoutTests {
                     #expect(one.chromeLane == two.chromeLane)
                 }
                 #expect(two.paneFrames[0].width == area.width - SidebarState.rail.width)
-                // Hidden by its toggle: the page has the whole width.
                 let hidden = inner(layout: side, sidebar: .hidden, tabs: 1, area: area)
                 #expect(hidden.showsSidebar == FixedChoices.sidebarShowsWithOneTab)
                 #expect(hidden.sidebar == .hidden && hidden.sidebarDockWidth == 0)
@@ -162,8 +153,8 @@ struct DuoLayoutTests {
     }
 
     @Test func aSplitCountsTheRailTheSecondTabBrings() {
-        // Wide enough for two panes alone, not beside the rail: with one tab the rail is not on
-        // screen, but the split's second page would bring it, so the split is not offered.
+        // Wide enough for two panes alone, not beside the rail, which the split's second page would
+        // bring.
         let width = 2 * CGFloat(FixedChoices.splitMinimumPaneWidth) + Self.rail - 10
         let area = CGRect(x: 0, y: 24, width: width, height: 900)
         let one = inner(layout: .left, tabs: 1, area: area)
@@ -199,8 +190,8 @@ struct DuoLayoutTests {
         let book = inner(panes: 2, focused: 0, fold: Self.bookFold, active: true)
         #expect(book.paneFrames[0].maxX == Self.bookFold.minX)
         #expect(book.paneFrames[1].minX == Self.bookFold.maxX)
-        // Partly folded, the bar keeps to the focused pane, off the fold, with the crease's extra
-        // room on the side that faces it.
+        // The bar keeps to the focused pane, off the fold, with the crease's extra room on the side
+        // that faces it.
         let clearance = CGFloat(FixedChoices.chromeCreaseClearance)
         #expect(book.chromeLane == 0...(Self.bookFold.minX - clearance))
         let other = inner(panes: 2, focused: 1, fold: Self.bookFold, active: true)
@@ -222,7 +213,6 @@ struct DuoLayoutTests {
         #expect(rail.sidebarDockWidth == Self.rail)
         #expect(rail.paneFrames[0].minX == Self.rail)
         #expect(rail.paneFrames[0].width >= 640)
-        // The top bar sits over the pages, beside the sidebar.
         #expect(rail.chromeLane == Self.rail...Self.innerLandscape.maxX)
 
         // 951 - 260 = 691 pt of page: Expanded docks.
@@ -280,7 +270,7 @@ struct DuoLayoutTests {
     @Test func bookPoseMovesTheBarOffTheFold() {
         let book = inner(fold: Self.bookFold, active: true)
         #expect(book.chromeLane.upperBound <= Self.bookFold.minX || book.chromeLane.lowerBound >= Self.bookFold.maxX)
-        // Flat, the crease is only a position and the bar spans the page.
+        // The crease is only a position.
         let flat = inner()
         #expect(flat.chromeLane == Self.innerLandscape.minX...Self.innerLandscape.maxX)
     }
@@ -305,9 +295,8 @@ struct DuoLayoutTests {
         #expect(DuoLayout(input).chromeLane == Self.innerLandscape.minX...Self.innerLandscape.maxX)
     }
 
-    /// Shifted off the crease, the pill's end facing it keeps a wider margin than a phone-width
-    /// lane's: the lane ends `chromeCreaseClearance` short of the fold on that side only, and its
-    /// outer end stays at the screen's edge.
+    /// The lane ends `chromeCreaseClearance` short of the fold on that side only; its outer end
+    /// stays at the screen's edge.
     @Test func bookPoseGivesTheCreaseSideAWiderMargin() {
         let clearance = CGFloat(FixedChoices.chromeCreaseClearance)
         #expect(clearance > 0)
@@ -320,7 +309,6 @@ struct DuoLayoutTests {
             #expect(lane.lowerBound == Self.bookFold.maxX + clearance)
             #expect(lane.upperBound == Self.innerLandscape.maxX)
         }
-        // A lane the fold doesn't cut keeps its ends.
         #expect(DuoLayout.lane(0...300, clearing: Self.bookFold) == 0...300)
         #expect(DuoLayout.lane(0...951, clearing: Self.bookFold) == 0...(Self.bookFold.minX - clearance))
         #expect(DuoLayout.lane(500...951, clearing: Self.bookFold) == 500...951)
@@ -336,19 +324,17 @@ struct DuoLayoutTests {
     }
 }
 
-/// The top bar's geometry from the root view's width, safe area and status corner. The device's
-/// numbers come from the owner's screenshot of the Duo's inner screen (landscape, 951x669 pt): an
-/// 81 pt top safe area with the clock and battery only in the top-trailing corner (x 828–928,
-/// y 24–69). The simulator's status bar spans the width (24 pt). Decision: docs/decisions.md,
-/// "Duo inner screen: the bar in the status row".
+/// The Duo's inner screen in landscape (951x669 pt): on the device an 81 pt top safe area with the
+/// clock and battery only in the top-trailing corner (x 828–928, y 24–69); on the simulator the
+/// status bar spans the width (24 pt). docs/decisions.md, "Duo inner screen: the bar in the status
+/// row".
 @MainActor
 struct TopChromeGeometryTests {
     static let landscape = CGSize(width: 951, height: 669)
     static let portrait = CGSize(width: 669, height: 951)
     static let strip = CGFloat(FixedChoices.tabStripHeight)
-    /// The collapsed band with the status items hidden (Safari's 45 pt).
+    /// With the status items hidden (Safari's 45 pt).
     static let slim = CGFloat(FixedChoices.topBandCollapsedWithoutStatus)
-    /// The device's status items, as measured.
     static let deviceCluster = CGRect(x: 828, y: 24, width: 100, height: 45)
 
     static func device(strip: CGFloat = 0) -> TopChromeGeometry {
@@ -390,8 +376,7 @@ struct TopChromeGeometryTests {
         #expect(corner.maxX == 951)
         #expect(abs(corner.minX - (camera.minX - CGFloat(FixedChoices.statusItemsReach))) < 0.001)
         let bar = TopChromeGeometry(width: 951, safeTop: 81, corner: corner, stripHeight: 0)
-        // Row 25.8–69.8 around the camera's 47.8; it ends 8 pt before the clock's reach (819.7),
-        // 12 pt left of the device's clock (831.7). Page at 73.8 pt.
+        // Row 25.8–69.8 around the camera's 47.8; it ends 8 pt before the clock's reach (819.7).
         #expect(abs(bar.rowTop - 25.83) < 0.01)
         #expect(abs(bar.expandedInset - 73.83) < 0.01)
         #expect(951 - bar.rowClearance.trailing < 828)
@@ -446,8 +431,6 @@ struct TopChromeGeometryTests {
 
     @Test func devicePageStartsUnderTheBand() {
         let bar = Self.device()
-        // Was 132 pt (81 pt band + 51 pt row), then 72.5 with the page under the controls.
-        // Safari: 132 pt at rest with its strip, 45 pt collapsed (its status bar hidden).
         #expect(bar.expandedInset == 73)
         #expect(bar.expandedInset <= 84)
         // The strip starts under the status items (69), not beside them.
@@ -457,25 +440,20 @@ struct TopChromeGeometryTests {
         for bar in [bar, strip] {
             #expect(bar.obscuredInset < bar.maximumViewportInset, "WebKit wants the largest viewport inset strictly larger")
         }
-        // 10.9% of the screen at rest, 17.5% with the strip, 10.9% while reading.
         #expect(bar.chromeShare(of: Self.landscape, collapsed: false) < 0.11)
         #expect(strip.chromeShare(of: Self.landscape, collapsed: false) < 0.18)
         #expect(strip.chromeShare(of: Self.landscape, collapsed: true) < 0.11)
     }
 
     @Test func pageTopBoundaryIsTheCollapsedBandInEveryState() {
-        // Owner, on the device: "now the top of pages goes under the text field … I like that
-        // Safari leaves the URL text field there in a smaller version, with just the shrunken
-        // base URL, and that sets a boundary there." The page's obscured top is the collapsed
-        // glass band's bottom (the status row's, + 4), in every state, with or without the strip:
-        // a fixed header rests under the band, a collapse or a reveal changes nothing in the page
-        // (no jump), and whatever WebKit paints above such a header is behind the band's glass.
+        // The page's obscured top is the collapsed glass band's bottom in every state, with or
+        // without the strip: a fixed header rests under the band, and a collapse or a reveal
+        // changes nothing in the page.
         let portrait = TopChromeGeometry(
             width: 669, safeTop: 81, corner: CGRect(x: 546, y: 24, width: 100, height: 45), stripHeight: 0
         )
         for bar in [Self.device(), Self.device(strip: Self.strip), portrait] {
-            // The status items fade out with the collapse (owner, 2026-12-01), so the slim band
-            // is Safari's 45 pt; with them showing it was the status row's, 69 + 4.
+            // The status items fade out with the collapse, so the slim band is 45 pt.
             #expect(bar.obscuredInset == Self.slim)
             #expect(bar.statusRowBandBottom == 73, "the status items' bottom (69) + 4")
             #expect(bar.obscuredInset == bar.collapsedBandBottom)
@@ -484,19 +462,16 @@ struct TopChromeGeometryTests {
             #expect(bar.bandTranslation(progress: 1) == bar.collapsedBandBottom - bar.expandedBandBottom)
             #expect(bar.bandTranslation(progress: 2) == bar.bandTranslation(progress: 1), "the band never goes")
         }
-        // Without the strip the band's bottom rises from the status row's (73) to the slim
-        // band's on the collapse's own progress, one motion.
+        // From the status row's bottom (73) on the collapse's own progress, one motion.
         #expect(Self.device().bandTranslation(progress: 1) == Self.slim - 73)
         #expect(Self.device().bandTranslation(progress: 0.5) == (Self.slim - 73) / 2)
-        // With the strip it rises 44 pt more: from under the strip (10 pt under the status items,
-        // then the strip, then 4).
+        // 44 pt more: from under the strip (10 pt under the status items, then the strip, then 4).
         #expect(Self.device(strip: Self.strip).bandTranslation(progress: 1) == -(Self.strip + 10) + Self.slim - 73)
-        // Under a full-width status bar the band is the host's row under it.
         let simulator = Self.simulator()
         #expect(simulator.obscuredInset == simulator.safeTop + CGFloat(FixedChoices.topBandHostRow))
         #expect(simulator.obscuredInset < simulator.expandedInset)
-        // There the row reaches below the collapsed band: the strip going mid-page (the bar
-        // expanded) takes away only the strip's part, so the row stays on glass.
+        // There the row reaches below the collapsed band: the strip going mid-page takes away only
+        // its own part, so the row stays on glass.
         let simulatorStrip = Self.simulator(strip: Self.strip)
         let midPage = simulatorStrip.expandedBandBottom + simulatorStrip.bandTranslation(reading: 0, strip: 1)
         #expect(midPage >= simulatorStrip.rowBottom)
@@ -515,8 +490,8 @@ struct TopChromeGeometryTests {
         // Past the pill nothing changes: under a top bar the chrome never hides.
         #expect(bar.pillTransform(progress: 2) == collapsed)
         #expect(bar.stripTranslation(progress: 1) < 0)
-        // The buttons ride with the pill: the pill's center moves exactly as the pill does, a
-        // button beside it keeps its gap to the pill's shrinking edge, and all are gone with it.
+        // The pill's center moves exactly as the pill does, and a button beside it keeps its gap to
+        // the pill's shrinking edge.
         let offset = CGPoint(x: -120, y: 4)
         for p in [CGFloat(0.1), 0.25, 0.4] {
             let move = bar.pillTransform(progress: p)
@@ -527,32 +502,32 @@ struct TopChromeGeometryTests {
             #expect(abs(edge.x - (offset.x + 200 * move.scale)) < 0.0001)
         }
         #expect(TopChromeGeometry.buttonsAlpha(progress: 0) == 1 && TopChromeGeometry.buttonsAlpha(progress: TopChromeGeometry.handoffEnd) == 0)
-        // The pill fades off a host already whole under it, gone by 40% as before.
+        // The pill fades off a host already whole under it, gone by 40%.
         #expect(TopChromeGeometry.pillAlpha(progress: 0) == 1 && TopChromeGeometry.pillAlpha(progress: 0.4) == 0)
         #expect(TopChromeGeometry.hostAlpha(progress: 0) == 0 && TopChromeGeometry.hostAlpha(progress: 0.2) == 1)
-        // A short fade at the end: the fading glass hides the host under it.
+        // The fading glass hides the host under it.
         #expect(TopChromeGeometry.pillAlpha(progress: 0.39) == 1)
         #expect(abs(TopChromeGeometry.pillAlpha(progress: 0.395) - 0.5) < 0.01)
-        // One pill shrinking: the host's capsule starts at the pill's size and ends at its own,
-        // the text at the pill's text size, and the two crossfade at the same place.
+        // The host's capsule starts at the pill's size and ends at its own, the text at the pill's
+        // text size, and the two crossfade at the same place.
         let pill = CGSize(width: 560, height: 44)
         let host = CGSize(width: 150, height: 29)
         #expect(TopChromeGeometry.hostShellSize(progress: 0, pill: pill, host: host) == pill)
         #expect(TopChromeGeometry.hostShellSize(progress: 1, pill: pill, host: host) == host)
-        // Until the pill is gone the capsule is exactly the pill's shell: the swap changes no shape.
+        // The capsule is exactly the pill's shell until the pill is gone: the swap changes no
+        // shape.
         for step in 0...40 {
             let p = CGFloat(step) / 100
             let shell = TopChromeGeometry.hostShellSize(progress: p, pill: pill, host: host)
             let s = bar.pillTransform(progress: p).scale
             #expect(abs(shell.width - pill.width * s) < 0.0001 && abs(shell.height - pill.height * s) < 0.0001)
         }
-        // The band draws the pill's own text, at the pill's scale all the way.
+        // The band draws the pill's own text.
         for step in 0...10 {
             let p = CGFloat(step) / 10
             #expect(abs(TopChromeGeometry.hostScale(progress: p) - bar.pillTransform(progress: p).scale) < 0.0001)
         }
-        // The pill starts to fade only once the host under it is whole: the address is all there
-        // at every step of the collapse and of the way back.
+        // The pill starts to fade only once the host under it is whole.
         for step in 0...40 {
             let p = CGFloat(step) / 100
             if TopChromeGeometry.pillAlpha(progress: p) < 1 { #expect(TopChromeGeometry.hostAlpha(progress: p) == 1, "at \(p)") }
@@ -560,8 +535,8 @@ struct TopChromeGeometryTests {
     }
 
     @Test func stripShowsOnlyWhileThePageTopIsInView() {
-        // Mid-page a fixed header rests at the slim band's bottom (73): the strip (79–113) would
-        // cover it, so it follows the page's top in and out (design review, round 1).
+        // Mid-page a fixed header rests at the slim band's bottom (73), where the strip (79–113)
+        // would cover it, so the strip follows the page's top in and out.
         let bar = Self.device(strip: Self.strip)
         #expect(bar.stripReveal(offset: -bar.expandedInset) == 1, "at the page's top")
         #expect(bar.stripReveal(offset: -bar.stripRevealFloor) == 0, "scrolled the strip's height")
@@ -571,8 +546,7 @@ struct TopChromeGeometryTests {
         // fold, the strip coming) at its rest allows all of it.
         #expect(bar.stripReveal(offset: -bar.stripRevealFloor, rest: -bar.stripRevealFloor) == 1, "at its own rest")
         #expect(bar.stripReveal(offset: 0, rest: -bar.stripRevealFloor) == 0, "the strip's height past it")
-        // Latched (the field collapsed mid-page), the band's bottom follows the page's top 1:1
-        // over that travel as the bar comes back.
+        // Latched (the field collapsed mid-page): 1:1 over that travel as the bar comes back.
         var tuck = StripTuck()
         _ = tuck.update(collapse: 1, reveal: 0)
         #expect(tuck.isLatched)
@@ -590,7 +564,7 @@ struct TopChromeGeometryTests {
         #expect(TopBandHost.baseDomain("www.apple.com") == "apple.com")
         #expect(TopBandHost.baseDomain("WWW.Apple.com.") == "apple.com")
         #expect(TopBandHost.baseDomain("apple.com") == "apple.com")
-        // The site, never the hosting service or a guessed registrable domain.
+        // Never the hosting service or a guessed registrable domain.
         #expect(TopBandHost.baseDomain("alice.github.io") == "alice.github.io")
         #expect(TopBandHost.baseDomain("developer.apple.com") == "developer.apple.com")
         #expect(TopBandHost.baseDomain("news.bbc.co.uk") == "news.bbc.co.uk")
@@ -607,8 +581,7 @@ struct TopChromeGeometryTests {
             let progress = CGFloat(step) / 10
             #expect(bar.stripVisibleTop(reading: progress, strip: progress) >= Self.deviceCluster.maxY)
         }
-        // A guide corner down to the safe area (0–81): the strip starts under it (85), keeps the
-        // row's gap from it and so does not rise.
+        // The strip starts under the corner (85), keeps the row's gap from it and so does not rise.
         let corner = CGRect(x: 816, y: 0, width: 135, height: 81)
         let beside = TopChromeGeometry(width: 951, safeTop: 81, corner: corner, stripHeight: Self.strip)
         #expect(beside.stripTop == 85)
@@ -617,8 +590,8 @@ struct TopChromeGeometryTests {
     }
 
     @Test func cornerFromTheScreensTopStillBeatsSafari() throws {
-        // If the guide's corner runs from the top edge to the safe area (0–81), the row centers on
-        // that band (18.5–62.5), and the page never starts above the corner's bottom at rest: 81 pt.
+        // The guide's corner runs from the top edge to the safe area (0–81): the row centers on
+        // that band (18.5–62.5), and the page never starts above the corner's bottom at rest.
         let corner = try #require(StatusCorner.rect(
             width: 951, safeTop: 81, safeLeft: 0, safeRight: 0, adaptedTop: 0, adaptedLeft: 0, adaptedRight: 135
         ))
@@ -628,8 +601,7 @@ struct TopChromeGeometryTests {
         #expect(bar.obscuredInset == Self.slim, "collapsed, the status items are gone")
         #expect(bar.expandedInset == 85)
         #expect(951 - bar.rowClearance.trailing == 816 - TopChromeGeometry.cornerGap)
-        // The strip starts under that corner (85), never beside it, and so spans the lane: a strip
-        // cut short where the status items begin read as broken on the device.
+        // Under the corner (85), never beside it, so it spans the lane.
         let strip = TopChromeGeometry(width: 951, safeTop: 81, corner: corner, stripHeight: Self.strip)
         #expect(strip.stripTop == 85)
         #expect(strip.stripFrame(lane: 0...951).maxX == 951 - TopChromeGeometry.edgeMargin)
@@ -649,7 +621,7 @@ struct TopChromeGeometryTests {
         let bar = Self.simulator()
         #expect(!bar.isInStatusZone)
         #expect(bar.rowTop == 26)
-        // 2 above the row, 44 row, 4 under, from the top edge (the page runs under the status bar).
+        // 2 above the row, 44 row, 4 under, from the top edge: the page runs under the status bar.
         #expect(bar.expandedInset == 74)
         #expect(bar.rowClearance.leading == 0 && bar.rowClearance.trailing == 0)
         let strip = Self.simulator(strip: Self.strip)
@@ -670,7 +642,6 @@ struct TopChromeGeometryTests {
     }
 
     @Test func portraitUsesTheSameRules() {
-        // A tall status bar across the width (the simulator's portrait window, ~80 pt).
         let band = TopChromeGeometry(width: 669, safeTop: 80, corner: nil, stripHeight: 0)
         #expect(band.expandedInset == 130)
         // A corner there: on its row, clear of it.
@@ -680,12 +651,9 @@ struct TopChromeGeometryTests {
         #expect(corner.chromeShare(of: Self.portrait, collapsed: false) < 0.08)
     }
 
-    /// Owner, 2026-12-02 (Duo inner upright): "the address bar is too tall make it way shorter
-    /// elegant to fit its content only". Before the status region arrives (the first layout pass
-    /// at launch, a rotation's passes while the regions are still the last orientation's, read in
-    /// its axes), the bar dropped its row under the 82 pt safe area: a 132 pt top area against
-    /// Safari's 84. The region is now assumed where the safe area is that tall, and it gives the
-    /// same row as the reported one, in both orientations; under a status bar across the width
+    /// At the launch's first layout pass, or in a rotation's passes while the regions are still the
+    /// last orientation's, the status region has not arrived. It is assumed where the safe area is
+    /// that tall, and gives the same row as the reported one; under a status bar across the width
     /// (iPad) nothing is assumed.
     @Test func aTallSafeAreaWithoutARegionKeepsTheRowBesideTheStatusItems() throws {
         for (width, reported) in [(CGFloat(669), CGRect(x: 525, y: 0, width: 144, height: 82)), (951, CGRect(x: 807, y: 0, width: 144, height: 82))] {
@@ -697,7 +665,7 @@ struct TopChromeGeometryTests {
             }
             let real = try #require(read([reported]))
             #expect(real.source == .statusRegion)
-            // Nothing yet, or the last orientation's region in these axes (Device Hub: 0,0 82x144).
+            // Nothing yet, or the last orientation's region in these axes.
             for early in [[CGRect](), [CGRect(x: 0, y: 0, width: 82, height: 144)]] {
                 let assumed = try #require(read(early))
                 #expect(assumed.source == .assumed)
@@ -705,7 +673,7 @@ struct TopChromeGeometryTests {
             }
             let bar = TopChromeGeometry(width: width, safeTop: 82, corner: real.rect, stripHeight: 0)
             #expect(bar.rowTop == 26 && bar.rowBottom == 70)
-            // The whole top area, the screen's edge to the page: under Safari's 84 pt there.
+            // From the screen's edge to the page.
             #expect(bar.expandedInset == 74)
             #expect(bar.expandedInset < 84)
         }
@@ -716,27 +684,22 @@ struct TopChromeGeometryTests {
     }
 }
 
-/// The Duo's inner screen as the system reports it, both orientations. Device Hub's iPhone Duo
-/// simulator, unfolded, landscape (951x669, safe area top 82): one active occlusion region for
-/// the status items, x 807–951, y 0–82; the items themselves drawn at x 831–924, y 27–69 (time,
-/// indicators, battery ring), as on the owner's device screenshot (time at 831.7, ring 883–924).
-/// The region's margins were not read (UI scripting was unavailable on the test Macs), so both
-/// readings are checked: margins of zero (the frame is the rect) and margins that hug the items.
-/// Portrait (669x951) is taken as the same region at the same distance from the trailing edge.
-/// Owner: "the tabs are getting cut. The tabs should go all the way to under the status bar
-/// icons. The tabs, share and options buttons can go all the way to the right as much as they
-/// can, spaced properly next to the status bar Wi-Fi and all the other indicators."
+/// The Duo's inner screen as the system reports it. Unfolded, landscape (951x669, safe area top
+/// 82): one active occlusion region for the status items, x 807–951, y 0–82; the items themselves
+/// at x 831–924, y 27–69. The region's margins are not known, so both readings are checked: zero,
+/// and margins that hug the items. Portrait (669x951) is taken as the same region at the same
+/// distance from the trailing edge.
 @MainActor
 struct DuoInnerStatusRowTests {
     struct Screen: Sendable, CustomTestStringConvertible {
         var name: String
         var size: CGSize
         var safeTop: CGFloat
-        /// The status items' occlusion region (frame, with its margins).
+        /// With its margins.
         var region: CGRect
-        /// The status items' extent: time, indicators and battery ring.
+        /// Time, indicators and battery ring.
         var items: CGRect
-        /// The region's margins hug the items (its reserved rect is `items`), else they are zero.
+        /// Its reserved rect is `items`; else the margins are zero.
         var hugging: Bool
         var testDescription: String { "\(name)\(hugging ? ", margins hug the items" : ", no margins")" }
 
@@ -765,8 +728,8 @@ struct DuoInnerStatusRowTests {
     /// by the pill).
     static let capsules = (leading: CGFloat(176), trailing: CGFloat(88))
 
-    /// The corner as `readStatusCorner` finds it: the guide equal to the safe area (no corner of
-    /// its own, as the simulator reports), the status items' region in the occlusions.
+    /// As `readStatusCorner` finds it: the guide equal to the safe area (no corner of its own), the
+    /// status items' region in the occlusions.
     static func geometry(_ screen: Screen, strip: CGFloat = strip) throws -> TopChromeGeometry {
         let region = StatusCorner.Region(frame: screen.region, reserved: screen.hugging ? screen.items : nil)
         let found = try #require(StatusCorner.read(
@@ -777,7 +740,7 @@ struct DuoInnerStatusRowTests {
         return TopChromeGeometry(width: screen.size.width, safeTop: screen.safeTop, corner: found.rect, stripHeight: strip)
     }
 
-    /// The layout with the region active, as the shell passes it (`layoutInput`).
+    /// As the shell passes it (`layoutInput`), the region active.
     static func layout(_ screen: Screen, geometry: TopChromeGeometry) -> DuoLayout {
         DuoLayout(DuoLayoutInput(
             pageArea: CGRect(x: 0, y: screen.safeTop, width: screen.size.width, height: screen.size.height - screen.safeTop),
@@ -793,14 +756,13 @@ struct DuoInnerStatusRowTests {
         let bar = try Self.geometry(screen)
         let layout = Self.layout(screen, geometry: bar)
         #expect(layout.showsStrip)
-        // The status region cuts neither lane: the bar keeps clear of the corner itself.
+        // The bar keeps clear of the corner itself.
         #expect(layout.chromeLane == 0...screen.size.width)
         #expect(layout.stripLane == 0...screen.size.width)
         let strip = bar.stripFrame(lane: layout.stripLane)
         #expect(strip.maxX == screen.size.width - TopChromeGeometry.edgeMargin, "to the screen's trailing margin")
         #expect(strip.minX == TopChromeGeometry.edgeMargin)
         #expect(strip.minY > screen.items.maxY, "under the status icons, never beside them")
-        // On its way out it never rises over them either.
         for step in 0...20 {
             let p = CGFloat(step) / 10
             #expect(bar.stripVisibleFraction(reading: p, strip: p) == 0
@@ -814,7 +776,6 @@ struct DuoInnerStatusRowTests {
         let layout = Self.layout(screen, geometry: bar)
         let row = bar.rowFrames(lane: layout.chromeLane, leadingCapsule: Self.capsules.leading, trailingCapsule: Self.capsules.trailing)
         let corner = try #require(bar.corner)
-        // Its end: the status items' left edge less the gap.
         #expect(row.trailingCapsule.maxX == corner.minX - TopChromeGeometry.cornerGap)
         let spacing = screen.items.minX - row.trailingCapsule.maxX
         #expect(spacing >= 8 && spacing <= 12, "spaced like the bar's own gaps: \(spacing)")
@@ -830,8 +791,8 @@ struct DuoInnerStatusRowTests {
     }
 
     @Test func landscapeNumbers() throws {
-        // No margins: the items' edge 20 pt inside the region (827); the capsule ends at 819,
-        // 12 pt before the time (was 731: the region read as a camera, 64 + 12 pt past it).
+        // No margins: the items' edge is 20 pt inside the region (827); the capsule ends at 819, 12
+        // pt before the time.
         let bar = try Self.geometry(Self.landscape)
         let row = bar.rowFrames(lane: 0...951, leadingCapsule: Self.capsules.leading, trailingCapsule: Self.capsules.trailing)
         #expect(row.trailingCapsule.maxX == 819)
@@ -839,10 +800,9 @@ struct DuoInnerStatusRowTests {
         #expect(abs(row.trailingCapsule.midY - Self.landscape.items.midY) <= 0.5)
         // The address in the middle (226–725), its end 6 pt before the capsule.
         #expect(row.pill.width == 499 && row.pill.minX == 226)
-        // The strip from 12 at 80, 10 pt under the items' row; the page's first line at 118.
+        // 10 pt under the items' row; the page's first line at 118.
         #expect(bar.stripTop == 80)
         #expect(bar.expandedInset == 118)
-        // Margins that hug the items: the capsule at 823 (8 pt), the row on the items' row.
         let hugging = try Self.geometry(Self.landscape.with(hugging: true))
         let tight = hugging.rowFrames(lane: 0...951, leadingCapsule: Self.capsules.leading, trailingCapsule: Self.capsules.trailing)
         #expect(tight.trailingCapsule.maxX == 823)
@@ -852,21 +812,17 @@ struct DuoInnerStatusRowTests {
     @Test func portraitNumbers() throws {
         let bar = try Self.geometry(Self.portrait)
         let row = bar.rowFrames(lane: 0...669, leadingCapsule: Self.capsules.leading, trailingCapsule: Self.capsules.trailing)
-        // The capsule 449–537; the address in the middle (226–443).
         #expect(row.trailingCapsule.maxX == 537)
         #expect(row.pill.minX == 226 && row.pill.maxX == 443)
         #expect(bar.stripFrame(lane: 0...669).maxX == 657)
     }
 
-    /// Owner, on the device: "The tabs bar should be below the status indicators; right now
-    /// it's slightly under them."
     @Test(arguments: screens) func theStripStartsBelowTheStatusItemsWithAGap(_ screen: Screen) throws {
         let bar = try Self.geometry(screen)
         let gap = CGFloat(FixedChoices.tabStripStatusGap)
         #expect(bar.stripTop >= screen.items.maxY + gap, "the clock, the indicators and the battery ring end at 69")
         #expect(bar.stripTop >= bar.rowBottom + TopChromeGeometry.gap, "and under the row")
         #expect(bar.stripTop + Self.strip <= screen.safeTop + Self.strip, "no lower than a strip under the whole status zone")
-        // Leaving with the bar, it keeps the row's gap from them.
         for step in 0...20 {
             let p = CGFloat(step) / 10
             let top = bar.stripVisibleTop(reading: p, strip: p)
@@ -874,8 +830,7 @@ struct DuoInnerStatusRowTests {
         }
     }
 
-    /// The tab row spans its lane less the band's side insets, whatever the number of tabs: the
-    /// tabs share it (docs/research/tab-model-2026-11-30.md, 1.3.3).
+    /// Whatever the number of tabs: they share it.
     @Test(arguments: screens) func theTabRowSpansItsLane(_ screen: Screen) throws {
         let bar = try Self.geometry(screen)
         let margin = TopChromeGeometry.edgeMargin
@@ -886,10 +841,8 @@ struct DuoInnerStatusRowTests {
         #expect(cut.minX == 100 + margin && cut.maxX == 700 - margin, "a side pane or a fold cuts it")
     }
 
-    /// Tabs on the band moved no geometry (lane `strip-on-band`, 1.6 step 4): the band's expanded
-    /// bottom, the clip line the row tucks under and the row's top are the values the strip had on
-    /// its own glass (docs/state-rules.md: the band reaches 117 pt under the strip on the device),
-    /// on the Duo's inner screen (device and simulator) and on iPad.
+    /// The band's expanded bottom, the clip line the row tucks under and the row's top, on the
+    /// Duo's inner screen (device and simulator) and on iPad.
     @Test func tabsOnTheBandKeepTheBandAndClipLines() {
         let cases: [(bar: TopChromeGeometry, band: CGFloat, clip: CGFloat, row: CGFloat)] = [
             (TopChromeGeometryTests.device(strip: Self.strip), 117, 73, 79),
@@ -904,8 +857,8 @@ struct DuoInnerStatusRowTests {
     }
 
     @Test func aCameraStillGivesTheCornerWhereNoStatusRegionIs() throws {
-        // The simulator's resizable window reports only the camera (37 pt, clear of the edge):
-        // the items reach `statusItemsReach` past it, the row centers on it.
+        // The simulator's resizable window reports only the camera: the items reach
+        // `statusItemsReach` past it, the row centers on it.
         let camera = CGRect(x: 884.67, y: 29.33, width: 37, height: 37)
         let found = try #require(StatusCorner.read(
             width: 951, safeTop: 81, safeLeft: 0, safeRight: 0, adaptedTop: 81, adaptedLeft: 0, adaptedRight: 0,
@@ -924,8 +877,7 @@ struct DuoInnerStatusRowTests {
     }
 
     @Test func guideAndCameraTogether() throws {
-        // A guide that reaches in from the trailing edge, down from the top edge (0–81), and the
-        // camera: across from the guide, up and down from the camera.
+        // Across from the guide, up and down from the camera.
         let camera = CGRect(x: 884.67, y: 29.33, width: 37, height: 37)
         let found = try #require(StatusCorner.read(
             width: 951, safeTop: 81, safeLeft: 0, safeRight: 0, adaptedTop: 0, adaptedLeft: 0, adaptedRight: 120,
@@ -948,8 +900,7 @@ struct DuoInnerStatusRowTests {
     }
 
     @Test func aSafeAreaAPointShortOfTheRegionStillFindsIt() throws {
-        // The device's safe area may read 81 against the region's 82: still the status region,
-        // and still not in the lanes' way.
+        // The device's safe area may read 81 against the region's 82.
         let found = try #require(StatusCorner.read(
             width: 951, safeTop: 81, safeLeft: 0, safeRight: 0, adaptedTop: 81, adaptedLeft: 0, adaptedRight: 0,
             occlusions: [Self.landscape.region]
@@ -965,17 +916,16 @@ struct DuoInnerStatusRowTests {
 
     @Test func otherOcclusionsStillCutTheLane() {
         // Only regions inside the status corner are the top bar's to clear; anything else in the
-        // row's band still moves the lane, as before.
+        // row's band moves the lane.
         let layout = DuoLayout(DuoLayoutInput(
             pageArea: CGRect(x: 0, y: 82, width: 951, height: 587), isRegularWidth: true, isRegularHeight: true,
             tabLayout: .above, tabCount: 3, occlusions: [CGRect(x: 0, y: 0, width: 60, height: 82)],
             chromeBand: 19...63, stripBand: 86...120, statusCorner: CGRect(x: 827, y: 0, width: 124, height: 82)
         ))
         #expect(layout.chromeLane == 60...951)
-        // The strip, under that region (86 > 82), is not in its way.
         #expect(layout.stripLane == 0...951)
-        // A region that meets the corner but reaches below the status zone into the strip's
-        // band still cuts the strip's lane (Codex review, round 1).
+        // A region that meets the corner but reaches below the status zone into the strip's band
+        // still cuts the strip's lane.
         let below = DuoLayout(DuoLayoutInput(
             pageArea: CGRect(x: 0, y: 82, width: 951, height: 587), isRegularWidth: true, isRegularHeight: true,
             tabLayout: .above, tabCount: 3, occlusions: [CGRect(x: 800, y: 60, width: 151, height: 64)],
@@ -985,8 +935,8 @@ struct DuoInnerStatusRowTests {
         #expect(below.chromeLane == 0...800)
     }
 
-    /// An iPad window that does not fill its screen (iPad mini, 756 x 705 pt, from the log): the
-    /// status bar reported across the whole width over the bar's row, the window controls at a side.
+    /// An iPad mini's window (756 x 705 pt): the status bar reported across the whole width over
+    /// the bar's row, the window controls at a side.
     private func floatingWindow(width: CGFloat = 756, _ occlusions: [CGRect]) -> DuoLayout {
         DuoLayout(DuoLayoutInput(
             pageArea: CGRect(x: 0, y: 10, width: width, height: 695), isRegularWidth: true, isRegularHeight: true,
@@ -1000,7 +950,6 @@ struct DuoInnerStatusRowTests {
         #expect(floatingWindow([across]).chromeLane == 0...756)
         #expect(floatingWindow([leading]).chromeLane == 62...756)
         #expect(floatingWindow([trailing]).chromeLane == 0...694)
-        // Both, as reported: clear of the window controls, to the far edge.
         #expect(floatingWindow([across, leading]).chromeLane == 62...756)
         #expect(floatingWindow([across, trailing]).chromeLane == 0...694)
         #expect(floatingWindow([across, leading, trailing]).chromeLane == 62...694)
@@ -1009,8 +958,8 @@ struct DuoInnerStatusRowTests {
         #expect(floatingWindow(width: 700, [across, leading]).chromeLane == 62...700)
     }
 
-    /// Down, the row clears a status bar by the safe area: 32 pt in a window at the screen's top
-    /// (the bar is over it), 10 pt in one lower down (reported all the same, but not over it).
+    /// 32 pt in a window at the screen's top (the bar is over it), 10 pt in one lower down
+    /// (reported all the same, but not over it).
     @Test func theRowClearsAStatusBarOverTheWindowByItsSafeArea() {
         #expect(TopChromeGeometry(width: 690, safeTop: 32, corner: nil, stripHeight: 34).rowTop >= 32)
         #expect(TopChromeGeometry(width: 756, safeTop: 10, corner: nil, stripHeight: 34).rowTop == 12)
@@ -1021,7 +970,7 @@ struct DuoInnerStatusRowTests {
         let restingRegion = CGRect(x: 525, y: 0, width: 144, height: 82)
         let widenedRegion = CGRect(x: 470, y: 0, width: 199, height: 82)
 
-        // 1. Portrait resting region: unchanged from the quarter rule.
+        // 1. The portrait resting region, by the quarter rule.
         let resting = try #require(StatusCorner.read(
             width: 669, safeTop: 82, safeLeft: 0, safeRight: 0, adaptedTop: 82, adaptedLeft: 0, adaptedRight: 0,
             occlusions: [restingRegion]
@@ -1037,7 +986,7 @@ struct DuoInnerStatusRowTests {
         #expect(widened.source == .statusRegion)
         #expect(widened.rect.minX == 470 + padding)
 
-        // 3. The call ends: back to the resting region (the reading follows both ways).
+        // 3. The call ends: back to the resting region.
         let back = try #require(StatusCorner.read(
             width: 669, safeTop: 82, safeLeft: 0, safeRight: 0, adaptedTop: 82, adaptedLeft: 0, adaptedRight: 0,
             occlusions: [restingRegion]
@@ -1059,9 +1008,8 @@ struct DuoInnerStatusRowTests {
     }
 }
 
-/// Phones and the Duo's outer screen keep the bottom pill: nothing of the inner screen's status
-/// row reaches them (owner: "ensure the experience is just as good on all other screens and
-/// devices we support"). Their numbers are pinned as they were before the status row change.
+/// Phones and the Duo's outer screen keep the bottom pill: nothing of the inner screen's status row
+/// reaches them.
 @MainActor
 struct PhonesAndOuterScreenUnchangedTests {
     @Test func phonesAndTheOuterScreenHaveNoTopBarCornerOrStripLane() {
@@ -1080,8 +1028,7 @@ struct PhonesAndOuterScreenUnchangedTests {
             #expect(layout.chromeLane == area.minX...area.maxX)
             #expect(layout.stripLane == layout.chromeLane)
         }
-        // The Dynamic Island (a band across the middle) and the outer screen's sensor region are
-        // never a status corner; with no occlusion and a full-width status bar there is none.
+        // The Dynamic Island (a band across the middle) and the outer screen's sensor region.
         #expect(StatusCorner.read(
             width: 440, safeTop: 62, safeLeft: 0, safeRight: 0, adaptedTop: 62, adaptedLeft: 0, adaptedRight: 0,
             occlusions: [CGRect(x: 157, y: 11, width: 126, height: 37)]

@@ -7,11 +7,9 @@ import PlainSQLite
 import Testing
 import WebEngine
 
-/// A launch read that fails never stands for "nothing chosen" (`LaunchRead`): each store that
-/// reads what the person keeps at launch stays unloaded, and what they chose applies once the
-/// read goes again. The read fails here because its table is away for the first try.
+/// A launch read that fails never stands for "nothing chosen" (`LaunchRead`): the store stays
+/// unloaded, and what the person chose applies once the read goes again.
 @MainActor @Suite struct LaunchReadTests {
-    /// Moves `table` away, so every read of it fails, until `bringBack` runs.
     private func moveAway(_ table: String, in database: AppDatabase) async throws {
         try await database.writer.write { db in try db.execute(sql: "ALTER TABLE \"\(table)\" RENAME TO \"\(table)_away\"") }
     }
@@ -27,7 +25,6 @@ import WebEngine
         let store = StorageSiteContentModeStore(database: { database }, notices: NotificationCenter())
         await store.load()
         #expect(store.contentMode(forSite: "a.example") == nil, "not read yet")
-        // A choice made while the store is unread wins over the stored one.
         store.setContentMode(.mobile, forSite: "b.example")
         try await bringBack(Schema.siteContentMode, in: database)
         await store.readsFinished()
@@ -36,9 +33,7 @@ import WebEngine
         await store.writesFinished()
     }
 
-    /// A reset made while the store is unread (back to the default, nil) is an edit too: the
-    /// stored choice the read brings back does not return over it. (A nil `ContentMode?` set into
-    /// the edits map is kept as `.some(nil)`, so this already held; the test keeps it so.)
+    /// A reset (nil) is an edit too. A nil `ContentMode?` in the edits map is kept as `.some(nil)`.
     @Test func aResetWhileUnreadWinsOverTheStoredChoice() async throws {
         let database = try AppDatabase.inMemory()
         try await database.setSiteContentMode(ContentMode.desktop.rawValue, forSite: "a.example")
@@ -52,8 +47,7 @@ import WebEngine
         #expect(store.contentMode(forSite: "a.example") == nil, "the reset stands over the stored desktop choice")
     }
 
-    /// Private tabs read through the regular list: a read that went again later reaches them too,
-    /// not only the regular store (the app wires `whenLoaded` to `CookieBanners.storedSitesDidLoad`).
+    /// The app wires `whenLoaded` to `CookieBanners.storedSitesDidLoad`.
     @Test func aRetriedCookieBannersReadReachesPrivateTabs() async throws {
         let database = try AppDatabase.inMemory()
         try await database.setCookieBannersOff(true, forSite: "a.example")
@@ -153,7 +147,7 @@ import WebEngine
         #expect(data.archiveAfter == ArchiveAfter.never, "the saved setting applies after the retry")
     }
 
-    /// A database as 1.0 leaves it, archiving after a day. Off the main thread, as every open is.
+    /// Archiving after a day. Off the main thread, as every open is.
     @concurrent private nonisolated static func leaveDatabaseOf10(at url: URL) async throws {
         let flags = SyncFlags()
         let old = try DatabasePool(path: url.path, label: "1.0") { db in flags.register(in: db) }
@@ -163,9 +157,8 @@ import WebEngine
         }
     }
 
-    /// The first start after the update from 1.0: the shell has no archive interval, so runs no
-    /// pass, until it read the updated database, and that already says a week. A tab idle for
-    /// three days stays open; by 1.0's saved day it would have gone.
+    /// The shell has no archive interval, so runs no pass, until it has read the updated database,
+    /// which says a week: a tab idle for three days stays open.
     @Test func theFirstPassAfterTheUpdateGoesByTheWeek() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "plain-first-pass-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -184,7 +177,7 @@ import WebEngine
         #expect(setting.isDue(lastActive: now.addingTimeInterval(-8 * 86_400), now: now))
     }
 
-    /// The retry comes on its own after a rest, with no later load.
+    /// With no later load.
     @Test(.timeLimit(.minutes(1))) func aFailedReadGoesAgainOnItsOwn() async throws {
         let database = try AppDatabase.inMemory()
         try await database.setSitePageZoom(1.25, forSite: "a.example")

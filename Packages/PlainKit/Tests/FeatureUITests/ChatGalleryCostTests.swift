@@ -7,23 +7,18 @@ import Testing
 import UIKit
 #endif
 
-/// Main-thread CPU cost tests for a chat's gallery in Info, isolated in a `CostTests` suite so
-/// other suites' load cannot skew CPU measurements.
+/// In a `CostTests` suite of their own, so other suites' load cannot skew the measurements.
 @MainActor @Suite(.serialized) struct ChatGalleryCostTests: ChatGalleryTestSupport {
-    /// The ceiling of the two holds parked for the end-of-work perf pass (docs/perf-log.md,
-    /// 2026-12-16): over it they fail, so a regression cannot hide in a parked number.
+    /// For the two holds parked for the perf pass (docs/perf-log.md): over it they fail, so a
+    /// regression cannot hide in a parked number.
     static let parkedHoldCeiling = Duration.microseconds(25_000)
 
     #if os(iOS)
-    /// A tap during a read again never feels slow, and no landing or pin move holds a scroll frame
-    /// (lead): with 2,400+ of Trail Crew's photos and videos loaded, pins and unpins go through
-    /// `pinForTest` (the menu's path, driving `pinMotion` and `movePinned` through animation
-    /// application and layout), covering a page that brings an older month, a last unpin, a first
-    /// pin (pinned section empty before), a held media tap that opens the viewer during a landing,
-    /// a new month landing after midnight across a clock change, an unsend that empties a month,
-    /// and random pin, unpin and download rounds. Through every round no pass over the whole list
-    /// runs on the main thread, and the worst hold and worst landing main-thread CPU (pin moves
-    /// included) stay under 8.3 ms.
+    /// With 2,400+ photos and videos loaded, no pass over the whole list runs on the main thread,
+    /// and the worst hold and landing (pin moves included) stay under 8.3 ms. Pins go through
+    /// `pinForTest`, the menu's path. The rounds: a page with an older month, a last unpin, a first
+    /// pin, a held media tap during a landing, a new month across midnight, an unsend that empties
+    /// a month, then random pins, unpins and downloads.
     @MainActor @Test(arguments: [7, 8] as [UInt64])
     func aHeldTapAndAReadAgainStayUnderAFrameOnTheLargeGallery(_ seed: UInt64) async throws {
         let restoreClock = try GalleryWorkClock.install()
@@ -34,9 +29,8 @@ import UIKit
         let host = StubHost()
         host.hidesMedia = false
         await model.picturesWritten()
-        // One own photo in its own month (January 2027, newer than Trail Crew's 18 months):
-        // already loaded before the rounds so unsending it empties an existing month section, and
-        // advancing the clock into February 2027 inserts a brand-new month before January 2027.
+        // In its own month, newer than Trail Crew's 18: unsending it empties a month section, and
+        // moving the clock into February 2027 inserts a new month before it.
         let soloFile = try #require(model.galleryPhotoFiles.first)
         let soloDate = try #require(Calendar.current.date(from: DateComponents(year: 2027, month: 1, day: 15, hour: 12)))
         var clockNow = try #require(Calendar.current.date(from: DateComponents(year: 2027, month: 1, day: 31, hour: 23, minute: 59)))
@@ -53,8 +47,8 @@ import UIKit
         try await withEmbeddedInfo(model, chat, host: host, now: { clockNow }) { controller, _ in
             controller.measuresLayoutForTest = true
 
-            // Load most pages (~2,040+ items), leaving the tail pages so the first measured round
-            // brings a brand-new older month onto an already-large gallery.
+            // The tail pages are left, so the first measured round brings an older month onto an
+            // already large gallery.
             var pages = 0
             while controller.listedForTest.count < 2_040 && !controller.tabAtEndForTest {
                 let before = controller.listedForTest.count
@@ -89,7 +83,7 @@ import UIKit
             let holdsStart = controller.holdsForTest.count
             let listAppliesStart = controller.listAppliesForTest.count
 
-            // Structural round 1: a page that brings an older month onto the large gallery.
+            // Round 1: a page that brings an older month.
             let monthsBefore = Set(controller.listedForTest.map { ChatGalleryRules.month(of: $0.date) })
             while !controller.tabAtEndForTest {
                 let before = controller.listedForTest.count
@@ -118,8 +112,8 @@ import UIKit
             #expect(monthsAfter.count > monthsBefore.count, "page brought at least one older month")
             #expect(controller.wholeListPassesForTest == passesStart, "older-month page: no whole-list pass on main")
 
-            // Scroll back to the top so pinned items and top tiles are on screen during pin moves,
-            // exercising `stepFadeOut` and `Motion.contentSpring` as well as off-screen moves.
+            // So the pinned items and top tiles are on screen during pin moves (`stepFadeOut`,
+            // `Motion.contentSpring`).
             controller.collectionView.contentOffset.y = 0
             controller.view.layoutIfNeeded()
             controller.collectionView.layoutIfNeeded()
@@ -132,7 +126,6 @@ import UIKit
 
             let listed = controller.listedForTest
             try #require(listed.count >= 2_400, "the whole gallery listed")
-            // Save's targets: photos and videos here to save (review code-12).
             let saveable = listed.filter {
                 $0.message != soloMessageID && $0.media?.state == .ready && $0.media?.file != nil
             }.sorted { $0.id < $1.id }
@@ -144,7 +137,7 @@ import UIKit
             }.sorted { $0.id < $1.id }
             try #require(saveable.count >= 12 && pinnable.count >= 12)
 
-            // Structural round 2: unpin every pinned item through `pinForTest`, ending with the last unpin.
+            // Round 2: unpin every pinned item.
             let initialPins = listed.filter(\.isPinned).sorted { $0.id < $1.id }
             try #require(!initialPins.isEmpty)
             for item in initialPins {
@@ -163,7 +156,7 @@ import UIKit
             let hasNoPinned = !controller.listedForTest.contains(where: \.isPinned)
             #expect(hasNoPinned, "pinned section is empty after last unpin")
 
-            // Structural round 3: first pin (pinned section empty before) through `pinForTest`, with a held Save.
+            // Round 3: the first pin, with a held Save.
             let firstPin = pinnable.first { controller.cellForTest($0.id) != nil } ?? pinnable[0]
             var pinnedHere = [ChatGalleryItem]()
             do {
@@ -189,7 +182,7 @@ import UIKit
                 pinnedHere.append(firstPin)
             }
 
-            // Structural round 4: held media tap that issues the viewer open during a landing.
+            // Round 4: a held media tap opens the viewer during a landing.
             do {
                 let pinCandidate = pinnable.first { candidate in
                     !pinnedHere.contains { $0.id == candidate.id } && controller.cellForTest(candidate.id) != nil
@@ -224,9 +217,7 @@ import UIKit
             }
 
             let round5HoldsFrom = controller.holdsCPUForTest.count
-            // Structural round 5: clock advances across midnight from January 2027 to February 2027
-            // and a new February photo arrives on the 2,400-item gallery, inserting the new month
-            // before January 2027 via steps under 8.3 ms with `wholeListPassesForTest` flat.
+            // Round 5: midnight from January to February 2027, and a February photo arrives.
             let jan2027 = ChatGalleryRules.Month(year: 2027, month: 1)
             let feb2027 = ChatGalleryRules.Month(year: 2027, month: 2)
             try #require(!controller.sectionIdentifiersForTest.contains(.month(.media, feb2027)), "February 2027 not yet present")
@@ -272,7 +263,7 @@ import UIKit
             }
 
             let round5HoldsTo = controller.holdsCPUForTest.count
-            // Structural round 6: an unsend that empties a month section, with a held Save.
+            // Round 6: an unsend that empties a month section, with a held Save.
             do {
                 let hasSolo = controller.listedForTest.contains { $0.message == soloMessageID }
                 try #require(hasSolo)
@@ -297,7 +288,7 @@ import UIKit
                 #expect(controller.wholeListPassesForTest == passes, "unsend emptying month: no whole-list pass on main")
             }
 
-            // Random rounds: pins and unpins through `pinForTest`, plus downloads landing.
+            // Random rounds.
             let rounds = 10
             var downloads = 0
             for round in 0..<rounds {
@@ -314,7 +305,7 @@ import UIKit
                     let item = remote.removeLast()
                     downloadID = item.id
                     model.loadGalleryItem(item, in: chat)
-                    // The download starts and later lands on its own; wait for the read to begin.
+                    // The download lands on its own later.
                     try await until(controller, "round \(round): the download starts") { controller.readingForTest }
                 default:
                     expectsPinMove = true
@@ -374,11 +365,11 @@ import UIKit
             }
             printViewerPhases(controller)
             printLandingPhases(controller, from: listAppliesStart)
-            // Under one frame at 120 Hz (< 8.3 ms), in the main thread's own CPU time, its layout pass included.
+            // Under one frame at 120 Hz, its layout pass included.
             let topHolds = holdsCPU.sorted(by: >).prefix(3).map { "\($0)" }.joined(separator: ", ")
-            // Round 5's held Save is parked for the end-of-work perf pass (docs/perf-log.md,
-            // 2026-12-16): the midnight crossing's model change and new month can run inside its
-            // hold. It keeps a 25 ms ceiling and is printed every run; every other hold keeps 8.3 ms.
+            // Round 5's held Save is parked for the perf pass (docs/perf-log.md): the midnight
+            // crossing's model change and new month can run inside its hold, so it has a 25 ms
+            // ceiling.
             let round5 = Array(controller.holdsCPUForTest[round5HoldsFrom..<round5HoldsTo])
             let round5Worst = round5.max() ?? .zero
             var others = controller.holdsCPUForTest.enumerated()
@@ -389,10 +380,9 @@ import UIKit
             #expect(othersWorst < frame, "worst hold CPU outside round 5 \(othersWorst), limit \(frame) (seed \(seed); top holds \(topHolds); viewer open \(controller.deferredOpenOwnCPUForTest.map { "\($0)" } ?? "none"))")
             #expect(round5Worst < Self.parkedHoldCeiling, "round 5's held Save \(round5Worst), parked ceiling \(Self.parkedHoldCeiling) (docs/perf-log.md, 2026-12-16)")
             #expect(worstApplyCPU < frame, "worst landing CPU \(worstApplyCPU), limit \(frame) (seed \(seed))")
-            // A pin move takes more than one main-thread turn (its tap, the landing that lets it
-            // go on, its apply): each turn is held to a frame, the sum is the pin's latency, printed
-            // (docs/testing.md, "Cost gates hold one turn"). A move that waited for a read's landing
-            // (three turns) comes in some runs only: it is held the same way when it does.
+            // A pin move takes more than one main-thread turn: each is held to a frame, the sum is
+            // the pin's latency, printed (docs/testing.md, "Cost gates hold one turn"). Only some
+            // runs have a move that waited for a read's landing (three turns).
             let moves = controller.pinMoveTurnCPUsForTest
             for (at, move) in moves.enumerated() {
                 #expect(move.turns.allSatisfy { $0 < frame }, "pin move \(at): every turn under a frame, \(move.turns) (seed \(seed))")
@@ -405,10 +395,9 @@ import UIKit
         }
     }
 
-    /// With Hide Media enabled on Trail Crew's 2,400-item gallery and connected through the real
-    /// `ChatGalleryBridge` + `ConversationViewController` + `HiddenVisit.noteElsewhereChanges`,
-    /// incremental notes keep every landing, pin move, and held action under 8.3 ms of main-thread
-    /// CPU with zero whole-list passes on main (review round 2, 3.5).
+    /// Through the real `ChatGalleryBridge`, `ConversationViewController` and
+    /// `HiddenVisit.noteElsewhereChanges`: every landing, pin move and held action stays under 8.3
+    /// ms with no whole-list pass on main.
     @MainActor @Test func aHeldTapAndAReadAgainStayUnderAFrameWithHideMedia() async throws {
         let restoreClock = try GalleryWorkClock.install()
         defer { restoreClock() }
@@ -418,7 +407,7 @@ import UIKit
         await model.picturesWritten()
         model.setHidesMedia(true, for: chat)
 
-        // One own photo in its own month (January 2027) so unsending it empties an existing month.
+        // Unsending it empties a month.
         let soloFile = try #require(model.galleryPhotoFiles.first)
         let soloDate = try #require(Calendar.current.date(from: DateComponents(year: 2027, month: 1, day: 15, hour: 12)))
         let soloMessageID = UUID()
@@ -432,9 +421,7 @@ import UIKit
         model.replaceHistory(history, in: chat)
         try #require(model.summary(chat)?.hidesMedia == true)
 
-        // Exact workload counts from Trail Crew's `.media` fixture (2,400 gallery-only items +
-        // `soloMessage` = 2,401 listed; every distinct gallery-only media message tracked in
-        // `mediaElsewhere`): require the full workload before taking any baseline or measurement.
+        // The full workload before any baseline: 2,400 gallery-only items and `soloMessage`.
         let loadedHere = Set(model.messages(in: chat).map(\.id))
         var expectedItems = [ChatGalleryItem]()
         var cursor: ChatGalleryCursor?
@@ -446,10 +433,7 @@ import UIKit
         let expectedListed = expectedItems.count
         let expectedTracked = Set(expectedItems.lazy.map(\.message).filter { !loadedHere.contains($0) })
         try #require(expectedListed == 2_401, "Trail Crew fixture has 2,400 gallery-only media plus soloMessage")
-        // Full workload, not a loosened check: Trail Crew's 2,400 gallery-only media share 1,200
-        // messages (two attachments each: `Self.id(400_000 + i / 2)` in `MessagesFixtures+Gallery.swift:267`),
-        // and the visit tracks messages, not attachments, so 1,200 is every one. The 2,401 listed count
-        // measures the 2,400 media, and later asserts require `mediaElsewhere == expectedTracked` exactly.
+        // Two attachments to a message, and the visit tracks messages: 1,200 is every one.
         try #require(expectedTracked.count >= 1_200, "Trail Crew fixture tracks all gallery-only media messages")
 
         let messages = MessagesViewController(model: model, style: .pane)
@@ -458,8 +442,7 @@ import UIKit
             conversation.loadViewIfNeeded()
             conversation.view.frame = messagesWindow.bounds
             conversation.view.layoutIfNeeded()
-            // Confirmed owner showing the chat's loaded media (`soloMessage`), so `mayShow` stays open
-            // across synchronous `noteItems()` in `showAllForTest()` without prompting Face ID.
+            // `mayShow` then stays open across `showAllForTest()` without prompting Face ID.
             conversation.hiddenVisit.confirm()
             conversation.showAllHidden()
             let bridge = ChatGalleryBridge(messages: messages, conversation: conversation)
@@ -469,7 +452,7 @@ import UIKit
             defer { removeChild(controller) }
             controller.measuresLayoutForTest = true
 
-            // Wait for the initial covered page to land and note into the real visit, then Show All.
+            // The first covered page lands and is noted into the real visit, then Show All.
             try await until(controller, "Hide Media initial page settles and notes", each: {
                 controller.view.layoutIfNeeded()
                 controller.collectionView.layoutIfNeeded()
@@ -486,8 +469,7 @@ import UIKit
                 controller.listedForTest.count > initialListed && !controller.readingForTest
             }
 
-            // Load and reveal every page of Trail Crew's `.media` tab so the full 2,400-item fixture is
-            // listed and tracked in the real visit before any baseline or measurement.
+            // So all 2,400 items are listed and tracked before any measurement.
             var pages = 0
             while !controller.tabAtEndForTest
                 || controller.listedForTest.count < expectedListed
@@ -515,9 +497,9 @@ import UIKit
                 if !conversation.hiddenVisit.mediaElsewhere.isSubset(of: conversation.hiddenVisit.shown) {
                     let listedBeforeShowAll = controller.listedForTest.count
                     controller.showAllForTest()
-                    // `showAllHidden` updates `hiddenVisit.shown` synchronously while
+                    // `showAllHidden` updates `hiddenVisit.shown` at once, but
                     // `ChatGalleryBridge.galleryObserveVisit` delivers `controller.update()` on a
-                    // later turn; wait until the newly revealed items are actually listed.
+                    // later turn.
                     try await until(controller, "Show All lists newly paged Hide Media items", each: {
                         controller.view.layoutIfNeeded()
                         controller.collectionView.layoutIfNeeded()
@@ -560,8 +542,8 @@ import UIKit
             }.sorted { $0.id < $1.id }
             try #require(saveable.count >= 12 && pinnable.count >= 12)
 
-            // Unpin every pinned item, then pin one with a held Save, then unsend `soloMessage`, then
-            // random pin/unpin rounds with held Saves — all through the real bridge with Hide Media on.
+            // Unpin every pinned item, pin one with a held Save, unsend `soloMessage`, then random
+            // rounds.
             let initialPins = listed.filter(\.isPinned).sorted { $0.id < $1.id }
             try #require(!initialPins.isEmpty)
             for item in initialPins {
@@ -574,9 +556,8 @@ import UIKit
                     !controller.readingForTest && controller.pinMovesAppliedForTest > movesBefore
                 }
             }
-            // Collapsing `.pinned(.media)` under Hide Media's `.coverRow` can pull a `.remote` photo
-            // tile onto screen; wait for any auto-triggered download to settle (still measured) so
-            // its completion does not race a later pin move's off-main plan.
+            // The collapsing pinned section can pull a `.remote` tile onto screen: its download
+            // must settle (still measured) so its completion does not race a later pin move's plan.
             try await until(controller, "Hide Media auto-downloads settle after unpinning", each: {
                 controller.view.layoutIfNeeded()
                 controller.collectionView.layoutIfNeeded()
@@ -671,18 +652,16 @@ import UIKit
             printViewerPhases(controller)
             printLandingPhases(controller, from: listAppliesStart)
             let topHolds = holdsCPU.sorted(by: >).prefix(3).map { "\($0)" }.joined(separator: ", ")
-            // Parked for the end-of-work perf pass (docs/perf-log.md, 2026-12-16): a held Save over
-            // a model change; a 25 ms ceiling, printed every run, end-pass target 8.3 ms.
+            // Parked for the perf pass (docs/perf-log.md): a held Save over a model change; a 25 ms
+            // ceiling, target 8.3 ms.
             print("gallery 3000 parked (hide media): worst hold \(worstHoldCPU) (ceiling 25 ms, end-pass target 8.3 ms); top holds \(topHolds)")
             #expect(worstHoldCPU < Self.parkedHoldCeiling, "Hide Media worst hold CPU \(worstHoldCPU), parked ceiling \(Self.parkedHoldCeiling), end-pass target \(frame) (top holds \(topHolds))")
             #expect(worstApplyCPU < frame, "Hide Media worst landing CPU \(worstApplyCPU)")
         }
     }
 
-    /// A deferred viewer open splits our own main-thread CPU (pre-lease setup, viewer init,
-    /// `viewDidLoad`, `viewWillAppear`, first `viewDidLayoutSubviews`, and first cell
-    /// configuration) from UIKit's presentation/commit CPU without double-counting nested phases
-    /// or doing O(items) work on main.
+    /// Splits our own main-thread CPU (up to the first layout and first cell) from UIKit's
+    /// presentation and commit, without counting nested phases twice.
     @MainActor @Test func deferredViewerOpenMeasuresOwnAndPresentCPUWithoutPerItemWork() async throws {
         let restoreClock = try GalleryWorkClock.install()
         defer { restoreClock() }
@@ -770,7 +749,7 @@ import UIKit
             viewer.view.setNeedsLayout()
             viewer.view.layoutIfNeeded()
             let totalCPU = ChatInfoViewController.threadCPU() - startCPU
-            // A subsequent layout pass must not re-report first layout or first cell.
+            // A later layout pass must not report first layout or first cell again.
             viewer.view.setNeedsLayout()
             viewer.view.layoutIfNeeded()
 
@@ -794,9 +773,8 @@ import UIKit
     }
 
     #if DEBUG
-    /// After the gallery settles, a pin move landing that re-dequeues an unchanged month header
-    /// builds 0 new header contents while keeping its exact title; changing the preferred content
-    /// size category invalidates the cache and builds fresh header contents.
+    /// An unchanged month header that is dequeued again builds nothing new; a new content size
+    /// category empties the cache.
     @MainActor @Test func monthHeaderContentIsCachedAcrossPinMoveLandingsAndRebuildsOnContentSizeChange() async throws {
         let model = MessagesFixtureModel(.gallery)
         let chat = model.addManyMonthsGallery(months: 24)
@@ -813,8 +791,8 @@ import UIKit
                 !controller.readingForTest && controller.pageReadsForTest == 0 && controller.listedForTest.count == 24
             }
 
-            // Warm the header cache across all 24 months while every month section is non-empty,
-            // so restoring an oldest month during the unpin landing below also hits the cache.
+            // While every month section is non-empty, so a month restored by the unpin below also
+            // hits the cache.
             let initialMaxY = max(0, list.contentSize.height - list.bounds.height)
             for y in stride(from: CGFloat(0), through: initialMaxY, by: 200) {
                 list.contentOffset.y = y
@@ -825,7 +803,7 @@ import UIKit
             list.contentOffset.y = 0
             list.layoutIfNeeded()
 
-            // Pin 5 items from the oldest months so `.pinned(.media)` spans 2 rows in 4 columns.
+            // From the oldest months, so `.pinned(.media)` spans 2 rows in 4 columns.
             let oldestFive = Array(controller.listedForTest.sorted { $0.date < $1.date }.prefix(5))
             try #require(oldestFive.count == 5)
             for item in oldestFive {
@@ -839,7 +817,6 @@ import UIKit
                 }
             }
 
-            // Scroll down to populate the header cache across top and mid months.
             let maxY = max(0, list.contentSize.height - list.bounds.height)
             for y in stride(from: CGFloat(0), through: min(1_200, maxY), by: 200) {
                 list.contentOffset.y = y
@@ -868,7 +845,7 @@ import UIKit
             let target = try #require(chosen, "found an unchanged month below the fold")
             let expectedTitle = try #require(controller.headerTitleForTest(for: target.section))
 
-            // Bring target month on screen so its header is dequeued and cached.
+            // So its header is dequeued and cached.
             list.contentOffset.y = max(0, target.headerMinY - list.bounds.height / 2)
             list.layoutIfNeeded()
             let initialHeader = try #require(
@@ -880,8 +857,8 @@ import UIKit
             )
             #expect((initialHeader.contentConfiguration as? UIListContentConfiguration)?.text == expectedTitle)
 
-            // Run the unpin landing, then scroll far away until UIKit recycles the target header
-            // and scroll back so UIKit dequeues it again from the cache.
+            // Scrolled far away, UIKit recycles the header; scrolled back, it dequeues it from the
+            // cache.
             let buildsBeforeUnpin = controller.headerContentBuildsForTest
             let movesBefore = controller.pinMovesAppliedForTest
             controller.pinForTest(oldestFive[0].id, false)
@@ -943,16 +920,13 @@ import UIKit
                 "unchanged month header was re-dequeued after scrolling back"
             )
             #expect(controller.headerDequeuesForTest > dequeuesBeforeReturn, "unchanged month header was dequeued again")
-            // Red if the pin move landing clears `headerContentCache` or re-dequeuing rebuilds it.
             #expect(
                 controller.headerContentBuildsForTest == buildsBeforeUnpin,
                 "pin move landing plus re-dequeue built 0 new header contents"
             )
-            // Red without headerContentCache: re-dequeuing target's header builds a new configuration (> 0).
             #expect(controller.headerContentBuildsForTest == buildsBeforeReturn, "re-dequeuing unchanged month header built 0 new contents")
             #expect((redequeuedHeader.contentConfiguration as? UIListContentConfiguration)?.text == expectedTitle)
 
-            // A content size category change clears the cache and builds fresh header contents.
             let buildsBeforeCategoryChange = controller.headerContentBuildsForTest
             let nextCategory: UIContentSizeCategory = controller.traitCollection.preferredContentSizeCategory == .accessibilityLarge
                 ? .large : .accessibilityLarge
@@ -979,8 +953,8 @@ import UIKit
         }
     }
 
-    /// After the first gallery page lands and the run loop idles, all 5 viewer warm-up slices run
-    /// within the 2 ms CPU budget once per Info lifetime, and later page landings do not restart it.
+    /// All 5 slices, each within the 2 ms budget, once per Info lifetime: later page landings do
+    /// not restart it.
     @MainActor @Test func viewerWarmUpRunsOnceInIdleSlicesUnderBudgetAndNotOnLaterPages() async throws {
         let restoreClock = try GalleryWorkClock.install()
         defer { restoreClock() }
@@ -1039,8 +1013,6 @@ import UIKit
         }
     }
 
-    /// No viewer warm-up slice runs while a gate action is held; once released, the remaining
-    /// slices run on idle turns and finish cleanly.
     @MainActor @Test func viewerWarmUpSkipsIdleTurnsWhileGateActionIsHeld() async throws {
         let model = MessagesFixtureModel(.gallery)
         let chat = MessagesFixtureModel.GalleryConversation.crew
@@ -1060,8 +1032,8 @@ import UIKit
 
             var saveAnswer: Bool?
             var heldStarted = false
-            // Hold a gate read synchronously on the same turn the first page lands (before the
-            // run loop reaches `.beforeWaiting`), so warm-up is installed with slices still pending.
+            // On the same turn the first page lands (before the run loop reaches `.beforeWaiting`),
+            // so warm-up is installed with slices still pending.
             try await until(controller, "first page lands and gate action is held", each: {
                 controller.view.layoutIfNeeded()
                 controller.collectionView.layoutIfNeeded()
@@ -1083,7 +1055,7 @@ import UIKit
             let slicesWhileHeld = controller.warmUpSlicesForTest.count
             try #require(slicesWhileHeld < FixedChoices.messagesViewerWarmUpSlices, "at least one warm-up slice remains pending while held")
 
-            // Let the reread settle so `!readingForTest` while the gate action stays held.
+            // `!readingForTest`, with the gate action still held.
             model.holdsGalleryRereadsForTest = false
             try await until(controller, "reread lands while gate action remains held", each: {
                 controller.view.layoutIfNeeded()
@@ -1092,12 +1064,11 @@ import UIKit
                 !controller.readingForTest && controller.heldForTest == 1
             }
 
-            // Idle the main run loop while the action is held: no slice may run.
+            // No slice may run.
             await waitDisplayFrames(8)
             #expect(controller.heldForTest == 1)
             #expect(controller.warmUpSlicesForTest.count == slicesWhileHeld, "warm-up ran no slice while gate action was held")
 
-            // Releasing the held gate action lets the remaining warm-up slices finish.
             model.releaseHeldGalleryItemReadsForTest()
             try await until(controller, "warm-up finishes after held action releases") {
                 controller.heldForTest == 0
@@ -1109,9 +1080,7 @@ import UIKit
         }
     }
 
-    /// No viewer warm-up slice runs while a follow-up page fetch started by `readOnIfNothingShows`
-    /// is outstanding (even when `reading` is false); once the read is released and finishes, all
-    /// warm-up slices run and complete.
+    /// A page fetch started by `readOnIfNothingShows`, even when `reading` is false.
     @MainActor @Test func viewerWarmUpSkipsIdleTurnsWhilePageFetchIsOutstanding() async throws {
         let model = MessagesFixtureModel(.gallery)
         let chat = MessagesFixtureModel.GalleryConversation.crew
@@ -1130,8 +1099,7 @@ import UIKit
             }
             embedChild(controller, in: container)
 
-            // Let only the initial pinned + first page reads proceed while keeping `holdsGalleryReads`
-            // enabled so the follow-up page fetch started by `readOnIfNothingShows` stays held.
+            // `holdsGalleryReads` stays on, so the follow-up page fetch stays held.
             try await untilEachTurn("initial pinned read is held", seconds: 10) {
                 !model.heldGalleryReads.isEmpty
             }
@@ -1154,13 +1122,12 @@ import UIKit
                     && controller.pageReadsForTest == 1
             }
 
-            // Idle the main run loop while the follow-up page read is outstanding: no slice may run.
+            // No slice may run.
             await waitDisplayFrames(8)
             #expect(!controller.readingForTest)
             #expect(controller.pageReadsForTest == 1)
             #expect(controller.warmUpSlicesForTest.isEmpty, "warm-up ran no slice while a page fetch was outstanding")
 
-            // Releasing the held page read lets remaining covered reads settle and warm-up finish.
             model.holdsGalleryReads = false
             try await until(controller, "warm-up finishes after held page read releases", each: {
                 controller.view.layoutIfNeeded()
@@ -1175,9 +1142,8 @@ import UIKit
         }
     }
 
-    /// No viewer warm-up slice runs while the window-level passive touch observer counts an active
-    /// touch (e.g. a finger on the SwiftUI sheet's Done/More outside the collection view); once the
-    /// touch ends, the remaining slices run and the observer is removed from Info's window.
+    /// The window-level passive touch observer counts it, such as a finger on the sheet's Done or
+    /// More outside the collection view.
     @MainActor @Test func viewerWarmUpSkipsIdleTurnsWhileWindowTouchIsActive() async throws {
         let model = MessagesFixtureModel(.gallery)
         let chat = MessagesFixtureModel.GalleryConversation.crew
@@ -1216,12 +1182,11 @@ import UIKit
                 !controller.readingForTest && controller.pageReadsForTest == 0
             }
 
-            // Idle the main run loop while the window touch is active: no slice may run.
+            // No slice may run.
             await waitDisplayFrames(8)
             #expect(controller.hasWarmUpTouchObserverForTest)
             #expect(controller.warmUpSlicesForTest.count == slicesWhileTouched, "warm-up ran no slice while a window touch was active")
 
-            // Ending the touch lets the remaining warm-up slices finish and removes the observer.
             controller.simulateWindowTouchForTest(began: false)
             try await until(controller, "warm-up finishes after window touch ends") {
                 controller.warmUpSlicesForTest.count == FixedChoices.messagesViewerWarmUpSlices
@@ -1233,8 +1198,7 @@ import UIKit
         }
     }
 
-    /// Removing Info's view from its window without dismissing Info still removes the window-level
-    /// warm-up touch observer from that window.
+    /// Info's view leaves its window without a dismissal.
     @MainActor @Test func viewerWarmUpTouchObserverLeavesWindowWhenInfoLeavesWithoutDismissal() async throws {
         let model = MessagesFixtureModel(.gallery)
         let chat = MessagesFixtureModel.GalleryConversation.crew
@@ -1269,7 +1233,6 @@ import UIKit
         }
     }
 
-    /// Each viewer warm-up slice releases all throwaway objects before returning.
     @MainActor @Test func viewerWarmUpReleasesAllThrowawayObjects() {
         MediaViewerController.resetWarmUpTrackingForTest()
         var refs: [MediaViewerController.WeakRefForTest] = []
@@ -1297,21 +1260,14 @@ private final class StubViewerSource: MediaViewerSource {
     func viewerSetChrome(visible: Bool) {}
 }
 
-/// The gallery's cost samples (holds, landings, pin moves, the viewer's open, warm-up slices) in
-/// work, not CPU time: the main thread's retired instructions read at `perNanosecond`
-/// instructions a nanosecond, so the 8.3 ms frame and the 2 ms slice budgets keep their meaning
-/// and hold on a loaded Mac, where CPU time of the same work grew 2-3x and the budgets failed
-/// (under a compile beside them: a hold 2 in 20 runs, the Hide Media landing 4, a warm-up slice 3;
-/// ci-green-2, 2026-12-15). Why 4.5: these paths run at about 2.6 (holds) to 4.75 (landings)
-/// instructions a nanosecond on test Mac 2. At 4.5 the head's worst landing reads 6.1-6.9 ms
-/// (27-31 million instructions), its worst hold 1.2-2.7 ms, a month's rollover 4.6 ms, a warm-up
-/// slice 1.1 ms; the code before a landing applied one snapshot built off main (f3978725c^, 3
-/// runs) reads 13.9-14.0 ms for a landing, 9.3 ms for a rollover and up to 9.5 ms for a hold,
-/// and fails.
+/// Work, not CPU time, which a loaded Mac grows 2-3x for the same work: the main thread's retired
+/// instructions, read at `perNanosecond` instructions a nanosecond, so the 8.3 ms frame and the 2
+/// ms slice budgets keep their meaning. These paths run at about 2.6 (holds) to 4.75 (landings)
+/// instructions a nanosecond.
 enum GalleryWorkClock {
     static let perNanosecond = 4.5
 
-    /// Installs the clock; returns what takes it away.
+    /// Returns what takes it away.
     static func install() throws -> () -> Void {
         try #require(ThreadInstructions.now() != nil, "this host counts a thread's instructions")
         let rate = perNanosecond

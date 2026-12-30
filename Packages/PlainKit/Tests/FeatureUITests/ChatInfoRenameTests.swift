@@ -3,8 +3,7 @@
 import Foundation
 import Testing
 
-/// Info's name field (bug audit W1): closing Info with the field untouched never renames the
-/// group back over a rename another member made while it was open; a name typed still goes.
+/// Closing Info with the field untouched never renames the group back over another member's rename.
 @MainActor
 struct ChatInfoRenameTests {
     @Test func anUntouchedFieldNeverUndoesAnotherMembersRename() throws {
@@ -14,7 +13,6 @@ struct ChatInfoRenameTests {
         #expect(model.summary(chat)?.isGroup == true)
         let state = ChatInfoState(model: model, conversation: chat)
         #expect(state.name == before)
-        // Another member renames the group while Info is open.
         model.rename(chat, to: "Sunday Runners")
         state.rename()
         #expect(model.summary(chat)?.title == "Sunday Runners", "the other member's name stands")

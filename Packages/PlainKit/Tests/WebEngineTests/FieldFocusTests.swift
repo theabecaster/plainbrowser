@@ -4,8 +4,8 @@ import UIKit
 import WebKit
 @testable import WebEngine
 
-/// What the page script calls a field (frameless mode shows the site's address before anything is
-/// typed). The events are the page's own: a web view in a test host never has the keys.
+/// Frameless mode shows the site's address before anything is typed. The events are the page's own:
+/// a web view in a test host never has the keys.
 @MainActor @Suite(.timeLimit(.minutes(1)))
 struct FieldFocusTests {
     private final class Words: NSObject, WKScriptMessageHandler {
@@ -52,7 +52,7 @@ struct FieldFocusTests {
         withExtendedLifetime(webView) {}
     }
 
-    /// Asked, not told: a field that left the page without a word has no keys, and a frame's are not known.
+    /// A field can leave the page without a word, and a frame's are not known.
     @Test func whetherAFieldHasTheKeysNow() async throws {
         let configuration = WKWebViewConfiguration(), words = Words()
         configuration.websiteDataStore = .nonPersistent()

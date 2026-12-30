@@ -1,8 +1,8 @@
 import Testing
 @testable import FeatureUI
 
-/// Accept's haptic waits for the engine (docs/ui-motion.md §6.5): it plays once the accepted row
-/// shows settled, never on the tap, and never for a row another device settled.
+/// It waits for the engine (docs/ui-motion.md §6.5): played once the accepted row shows settled,
+/// never on the tap, and never for a row another device settled.
 @MainActor
 @Suite struct KeyChangeAcceptsTests {
     @Test func theTapAloneSaysNothing() {

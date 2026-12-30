@@ -3,7 +3,6 @@ import Foundation
 @testable import Soundtrack
 import Testing
 
-/// The music glyph's choice: on at every launch, a toggle, never saved (owner, 2026-12-05).
 @MainActor
 @Suite struct SoundtrackMusicTests {
     private func defaults() -> UserDefaults {
@@ -13,7 +12,6 @@ import Testing
         return defaults
     }
 
-    /// On by default, a tap toggles, and a relaunch starts on again with nothing stored.
     @Test func onEveryLaunchNeverSaved() {
         let store = defaults()
         let first = Soundtrack(mode: .off, defaults: store)
@@ -28,7 +26,6 @@ import Testing
         #expect(store.dictionaryRepresentation().keys.allSatisfy { !Soundtrack.retiredKeys.contains($0) })
     }
 
-    /// What an earlier build saved (the music's Off or On, the haptic music's Off) is deleted.
     @Test func earlierSavedChoicesAreDeleted() {
         let store = defaults()
         store.set("off", forKey: "PlainIntroMusic")

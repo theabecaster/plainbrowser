@@ -6,8 +6,6 @@ import Testing
 import UIKit
 @testable import FeatureUI
 
-/// Messages' safety on the Passport (review package 4): the ban notice's way out, requests'
-/// progress and wording, and the rows that open the screen they name.
 @MainActor
 @Suite struct PassportSafetyTests {
     private func make(_ service: PassportFixtureService, environment: PassportEnvironment = .prod) -> PassportCoordinator {
@@ -16,8 +14,7 @@ import UIKit
 
     // MARK: The ban (M16)
 
-    /// A banned account's Passport is the notice, and Delete Account works from it: a fresh
-    /// sign-in first, then the account is gone.
+    /// A fresh sign-in first, then the account is gone.
     @Test func aBannedAccountCanStillDeleteAndSignOut() async {
         let service = PassportFixtureService.banned(rule: 6)
         let coordinator = make(service)
@@ -34,8 +31,7 @@ import UIKit
         #expect(other.account == .signedOut)
     }
 
-    /// The account push opens Notices over whatever the Passport presented (My Code, the
-    /// scanner): nothing stays over it (review 125-2).
+    /// My Code, the scanner: nothing stays over it.
     @Test func notificationsOpenNoticesOverEverythingThePassportPresents() {
         let coordinator = make(PassportFixtureService.banned(rule: 6))
         coordinator.notices = NoticesCenter(client: NoticesClient(transport: NoticesFixtureServer(now: { Date() })))
@@ -46,8 +42,7 @@ import UIKit
         #expect(!coordinator.showsMyCode && !coordinator.showsScanner && coordinator.found == nil && coordinator.entry == nil)
     }
 
-    /// The account push opens Notices over the device-joining code, approval sheet, and any
-    /// pending join transition (review 133-4).
+    /// And over any pending join transition.
     @Test func notificationsOpenNoticesOverJoinSheets() {
         let coordinator = make(PassportFixtureService.signedIn())
         coordinator.notices = NoticesCenter(client: NoticesClient(transport: NoticesFixtureServer(now: { Date() })))
@@ -74,15 +69,14 @@ import UIKit
         #expect(!coordinator.showsScanner)
     }
 
-    /// The support link is the build's own server's: Plain Dev's never points at production.
+    /// Plain Dev's never points at production.
     @Test func theSupportLinkFollowsTheBuildsServer() {
         #expect(PassportEnvironment.dev.supportURL.absoluteString == "https://dev.plainbrowser.com/support")
         #expect(PassportEnvironment.prod.supportURL.absoluteString == "https://plainbrowser.com/support")
     }
 
-    /// Guidelines 1.2 and 5.1.1(i) (docs/app-store-readiness.md): the line under the sign-in
-    /// buttons agrees to the terms, and both its names open the documents on the build's own host;
-    /// About links the same documents and the support page.
+    /// Guidelines 1.2 and 5.1.1(i) (docs/app-store-readiness.md). Both names open the documents on
+    /// the build's own host; About links the same documents and the support page.
     @Test func signingUpAgreesToTermsThatAreOneTapAway() throws {
         for environment in [PassportEnvironment.dev, .prod] {
             let line = PassportTermsLine.text(environment)
@@ -98,8 +92,7 @@ import UIKit
         #expect(PassportEnvironment.dev.termsURL.absoluteString == "https://dev.plainbrowser.com/terms")
     }
 
-    /// In Spanish the documents open their Spanish courtesy translation (the English governs);
-    /// a language without one opens the English.
+    /// The English governs; a language without a translation opens the English.
     @Test func legalPagesOpenInTheAppsLanguageWhenTranslated() {
         #expect(FixedChoices.privacyPolicyURL(webHost: "plainbrowser.com", language: "es").absoluteString
             == "https://plainbrowser.com/privacy?lang=es")
@@ -115,7 +108,6 @@ import UIKit
 
     // MARK: Requests (M17, M28)
 
-    /// While Accept runs, the request shows it and a second tap (Accept or Delete) does nothing.
     @Test func aRequestAnswersOneAtATimeWithProgress() async throws {
         let service = PassportFixtureService.signedIn()
         service.script.delay = .milliseconds(300)
@@ -130,7 +122,7 @@ import UIKit
         #expect(service.calls.filter { $0.hasPrefix("accept:") || $0.hasPrefix("delete:") } == ["accept:\(request.id)"])
     }
 
-    /// A failure is one line under that request, never only a vibration; the next try clears it.
+    /// Never only a vibration; the next try clears it.
     @Test func aFailedAnswerSaysSoInOneLine() async throws {
         let service = PassportFixtureService.signedIn()
         let home = make(service).home
@@ -148,7 +140,6 @@ import UIKit
         #expect(home.requestFailures[request.id] == nil)
     }
 
-    /// A group invite reads as who invited you, and to what (add-friends-redesign §3.1).
     @Test func aGroupInviteNamesWhoInvitedYou() {
         #expect(AddFriendsWording.invited("Sam", to: "Climbing") == "Sam invited you to Climbing")
         #expect(AddFriendsWording.invited("leo", to: nil) == "leo invited you to a group")
@@ -157,8 +148,7 @@ import UIKit
 
     // MARK: Routes (M27)
 
-    /// Messages' controls open Add Friends as the sheet's first screen, a typed username looked
-    /// up; signed out, the sign-up comes first and nothing opens yet.
+    /// A typed username is looked up; signed out, the sign-up comes first and nothing opens yet.
     @Test func messagesControlsOpenAddFriends() {
         let signedIn = make(PassportFixtureService.signedIn())
         signedIn.open(.addFriends)
@@ -171,10 +161,9 @@ import UIKit
         #expect(signedOut.root == .home)
     }
 
-    /// When a Passport is already presented in another or inactive scene, presenting a route
-    /// (`.notices` from an account push or a toast's Show) dismisses the old presentation without
-    /// animation and presents fresh in the requesting front scene; same-scene active reuse and
-    /// explicit dismiss stay intact (reviews 134-4, 135-4).
+    /// A route from an account push or a toast's Show, while the Passport is up in another or
+    /// inactive scene: the old presentation goes without animation and a fresh one opens in the
+    /// requesting front scene.
     @Test func routesLandInTheFrontScene() throws {
         struct Event: Equatable {
             var action: String
@@ -227,14 +216,12 @@ import UIKit
         let first = try #require(host.present())
         #expect(harness.events == [Event(action: "present", presenter: ObjectIdentifier(harness.sceneA), animated: true)])
 
-        // Same active scene A reuses the existing coordinator in place.
         let reused = try #require(host.present(route: .notices))
         #expect(reused === first)
         #expect(reused.path == [.notices])
         #expect(harness.events.count == 1, "same active scene reuses without dismissing")
 
-        // Push arrives while scene B is the front scene: scene A is dismissed without animation
-        // and Notices opens fresh in scene B.
+        // A push while scene B is in front.
         harness.front = harness.sceneB
         harness.activeA = false
         let movedToB = try #require(host.present(route: .notices))
@@ -245,8 +232,7 @@ import UIKit
             Event(action: "present", presenter: ObjectIdentifier(harness.sceneB), animated: true),
         ])
 
-        // Toast Show in Split View (both scenes active, explicit `from: sceneA`): dismisses
-        // scene B without animation and opens Notices in scene A.
+        // A toast's Show in Split View: both scenes active, `from: sceneA`.
         harness.activeA = true
         let backToA = try #require(host.present(route: .notices, from: harness.sceneA))
         #expect(backToA !== movedToB)
@@ -273,10 +259,8 @@ import UIKit
         #expect(harness.presentedIn.isEmpty)
     }
 
-    /// Covers `PassportHost` forwarding the view controller it shows the Passport over (not
-    /// whichever window is now in front) to `prepareOpenConversation`; the app's lookup of that
-    /// window's browser lives in `Plain/AppMessages.swift` (`browser(for:)`, shared with Notices
-    /// links).
+    /// Not whichever window is now in front. The app's lookup of that window's browser lives in
+    /// `Plain/AppMessages.swift` (`browser(for:)`, shared with Notices links).
     @Test func openingConversationPassesPresentingController() throws {
         @MainActor final class Harness {
             let sceneA = UIViewController()

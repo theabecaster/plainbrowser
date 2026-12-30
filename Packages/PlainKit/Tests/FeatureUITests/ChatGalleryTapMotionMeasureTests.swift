@@ -8,26 +8,17 @@ import QuartzCore
 import UIKit
 #endif
 
-/// Shared tap-to-first-visible-change measurement for pinning and unpinning on the large 2,400-item
-/// gallery. Uses only stable `ChatInfoViewController` test hooks so the same file compiles and runs
-/// against both base and head.
+/// Tap to first visible change, for pinning and unpinning on the 2,400-item gallery. Uses only
+/// stable `ChatInfoViewController` test hooks, so the same file compiles on both sides of a
+/// comparison.
 @MainActor @Suite(.serialized) struct ChatGalleryTapMotionMeasureTests: ChatGalleryTestSupport {
     #if os(iOS)
-    /// Measures tap-to-first-visible-change across 5 alternating pin/unpin taps on the same on-screen
-    /// photo in Trail Crew's 2,400-item gallery with Reduce Motion off.
-    ///
-    /// Shared stop rule:
-    /// 1. Immediately before calling `pinForTest(_:_:)`, snapshot the tapped tile's presentation
-    ///    state: `(cell.layer.presentation() ?? cell.layer)` opacity and position, plus for every
-    ///    sublayer of `cell.contentView.layer` (recursively, depth <= 3) its presentation opacity
-    ///    and `isHidden`.
-    /// 2. Record `tapTime = CACurrentMediaTime()`, call `pinForTest(_:_:)`, and start a
-    ///    `CADisplayLink` on `.main` (`.common` mode).
-    /// 3. On each display-link tick, recompute the snapshot for the item's current on-screen cell
-    ///    (`cellForTest(id)`; a missing cell counts as changed). The first tick whose snapshot
-    ///    differs from the tap snapshot is the stop, recording `tickTime - tapTime` in ms.
-    /// 4. Bound each wait at 2 s (a timeout records an issue). Between taps, wait until the item is
-    ///    listed with the expected `isPinned` value plus 30 more display frames.
+    /// 5 alternating pin and unpin taps on the same on-screen photo, Reduce Motion off. The stop is
+    /// the first display-link tick on which the tapped tile's presentation state (its opacity and
+    /// position, and its sublayers' opacity and `isHidden` to depth 3) differs from the snapshot
+    /// taken just before the tap; a missing cell counts as changed. Each wait is bounded at 2 s,
+    /// and between taps the item must be listed with the expected `isPinned`, plus 30 display
+    /// frames.
     @MainActor @Test func pinTapToFirstVisibleChangeOnTheLargeGallery() async throws {
         try #require(
             UIView.areAnimationsEnabled && !Motion.prefersCrossfade,
@@ -58,7 +49,6 @@ import UIKit
                 !controller.listedForTest.isEmpty
             }
 
-            // Load every page of Trail Crew's 2,400-item media gallery.
             var pages = 0
             while controller.listedForTest.count < 2_400 {
                 let before = controller.listedForTest.count
@@ -78,7 +68,7 @@ import UIKit
             }
             try #require(controller.listedForTest.count >= 2_400, "the whole gallery listed")
 
-            // Return to the top so both the Pinned section and the newest month stay on screen.
+            // Both the Pinned section and the newest month stay on screen.
             controller.collectionView.contentOffset.y = 0
             controller.view.layoutIfNeeded()
             controller.collectionView.layoutIfNeeded()
@@ -92,7 +82,7 @@ import UIKit
             controller.view.layoutIfNeeded()
             controller.collectionView.layoutIfNeeded()
 
-            // Pick the topmost unpinned on-screen photo so it stays visible whether pinned or unpinned.
+            // The topmost one stays visible whether pinned or not.
             let readyPhotos = controller.listedForTest.filter {
                 !$0.isPinned && $0.media?.kind == .photo && $0.media?.state == .ready
                     && controller.cellForTest($0.id) != nil

@@ -40,8 +40,8 @@ struct ChromeGeometryTests {
         }
     }
 
-    // The phone bar on an iPhone 17 upright: a 370 pt row 16 pt in, Back's capsule and the gap
-    // (50 pt) before the pill, Tabs and More and the gap (94 pt) after it.
+    // An iPhone 17 upright: a 370 pt row 16 pt in, Back's capsule and the gap (50 pt) before the
+    // pill, Tabs and More and the gap (94 pt) after it.
     private func phoneBarPill(_ progress: CGFloat, rest: CGFloat = 226, row: CGFloat = 370, restMidX: CGFloat = 179)
         -> (left: CGFloat, right: CGFloat, centring: CGFloat, outset: CGFloat)
     {
@@ -59,16 +59,14 @@ struct ChromeGeometryTests {
         let rest = phoneBarPill(0)
         #expect(rest.centring == 0 && rest.outset == 0)
         let pill = phoneBarPill(1)
-        // The small pill spans the row at the compact scale, about the row's centre.
         #expect(abs((pill.right - pill.left) - 370 * ChromeGeometry.compactScale) < 0.001)
         #expect(abs((pill.left + pill.right) / 2 - 201) < 0.001)
-        // Past the pill (hiding) it stays as it is.
         #expect(phoneBarPill(1.5).outset == pill.outset)
     }
 
     @Test func phoneBarPillHoldsItsPlaceWhileTheCapsulesShow() {
-        // The capsules are in sight below `phoneBarCapsulesGone`: the drawn pill keeps the place
-        // it had between them, so it never lies over one, and never shrinks first to grow later.
+        // Below `phoneBarCapsulesGone` the capsules are in sight: the drawn pill keeps its place
+        // between them, so it never lies over one.
         var p: CGFloat = 0
         while p < ChromeGeometry.phoneBarCapsulesGone {
             let pill = phoneBarPill(p)
@@ -86,19 +84,17 @@ struct ChromeGeometryTests {
             for step in 1...1000 {
                 let pill = phoneBarPill(CGFloat(step) / 1000, rest: rest, row: row, restMidX: restMidX)
                 let width = pill.right - pill.left, lastWidth = last.right - last.left
-                // One way only: wider all along where the row is wider, else narrower all along.
+                // Wider all along where the row is wider, else narrower all along.
                 #expect(grows ? width >= lastWidth - 0.0001 : width <= lastWidth + 0.0001)
-                // A thousandth of the collapse (0.06 pt of scroll) moves an edge well under a point.
+                // A thousandth of the collapse is 0.06 pt of scroll.
                 #expect(abs(pill.left - last.left) < 0.5 && abs(pill.right - last.right) < 0.5)
                 last = pill
             }
         }
     }
 
-    /// The finger's widening keeps the pill's edges at most about three times the finger's pace:
-    /// on the iPhone 17 the right edge travels 90 pt while the finger travels the last two
-    /// thirds of the 56 pt collapse (it was all in the last 40% before, up to 6.4 times the
-    /// finger: 30 pt a frame on a slow drag).
+    /// At most about three times the finger's pace: on the iPhone 17 the right edge travels 90 pt
+    /// while the finger travels the last two thirds of the 56 pt collapse.
     @Test func phoneBarPillEdgesKeepCloseToTheFinger() {
         // The simulator's iPhone 17: the pill 190 pt wide about x 157, the row 378 pt.
         func pill(_ p: CGFloat) -> (left: CGFloat, right: CGFloat, centring: CGFloat, outset: CGFloat) {
@@ -153,7 +149,6 @@ struct ChromeGeometryTests {
     @Test func obscuredInsetFollowsTheRestingBar() {
         for geometry in [phone, se, duo] {
             let bottom = geometry.viewHeight
-            // Expanded, the inset reaches the pill's top: nothing under the bar is hidden.
             #expect(geometry.obscuredInset(pageBottom: bottom, rest: .expanded) == bottom - geometry.expandedTop)
             #expect(geometry.obscuredInset(pageBottom: bottom, rest: .pill) == geometry.collapsedInset(pageBottom: bottom))
             #expect(geometry.obscuredInset(pageBottom: bottom, rest: .hidden) == geometry.hiddenInset(pageBottom: bottom))
@@ -182,7 +177,7 @@ struct ChromeGeometryTests {
             let restCenter = geometry.pillRestBottom - ChromeGeometry.pillHeight / 2
             let top = restCenter + move.translationY - ChromeGeometry.pillHeight * move.scale / 2
             #expect(abs(top - geometry.viewHeight - ChromeGeometry.hiddenClearance) < 0.001)
-            // Off screen well before the spring's tail: by 85% of the way.
+            // Off screen well before the spring's tail.
             let early = geometry.pillTransform(progress: 1.85)
             #expect(restCenter + early.translationY - ChromeGeometry.pillHeight * early.scale / 2 > geometry.viewHeight)
             #expect(move.scale == ChromeGeometry.compactScale)
@@ -267,7 +262,7 @@ struct ChromeCollapseTests {
 
 @MainActor
 struct ChromeHideTests {
-    /// A collapse that has reached the pill, on a 5000 pt page.
+    /// On a 5000 pt page.
     private func atThePill() -> ChromeCollapse {
         var collapse = ChromeCollapse(distance: 50, hideDistance: 100)
         collapse.scrolled(to: 100, top: 0, bottom: 5000, canHide: true)
@@ -369,7 +364,6 @@ struct ChromeHideTests {
         #expect(collapse.settleTarget(velocity: 2, coast: 400, canHide: true) == .hidden)
         #expect(collapse.settleTarget(velocity: 2, coast: 400, canHide: false) == .pill)
         #expect(collapse.settleTarget(velocity: 2, coast: 400, canHide: true, coastReachesEnd: true) == .pill)
-        // A flick against the end, where the bar is out, keeps it out.
         #expect(collapse.settleTarget(velocity: 2, coast: 0, canHide: true, coastReachesEnd: true, atEnd: true) == .expanded)
         #expect(collapse.settleTarget(velocity: 0.5, coast: 60, canHide: true) == .pill)
     }
@@ -472,7 +466,6 @@ struct PageInsetStateTests {
         #expect(inset.rest == .expanded)
         inset.barRested(.expanded)
         #expect(inset.pending == nil, "nothing left for the rest")
-        // The pill back to expanded is a reveal too; hidden to the pill grows the inset as well.
         inset.barRested(.pill)
         _ = inset.applyIfSettled(offset: 300, top: 0, bottom: 2000)
         inset.barHeading(to: .expanded)
@@ -521,7 +514,7 @@ struct PullToRefreshTests {
         #expect(tracker.pulled(79.9) == nil)
         #expect(tracker.pulled(80) == .armed)
         #expect(tracker.pulled(120) == nil)
-        // Hysteresis: just under the line stays armed, 10 pt under disarms.
+        // Hysteresis: 10 pt under the line disarms.
         #expect(tracker.pulled(75) == nil)
         #expect(tracker.pulled(60) == .disarmed)
         #expect(tracker.isArmed == false)
@@ -538,7 +531,7 @@ struct PullToRefreshTests {
     }
 }
 
-/// Reload on an error page that fails again: the warning once, when the retried load ends (haptics plan, §4.7).
+/// The warning comes once, when the retried load ends.
 @MainActor
 struct RetryWatchTests {
     let tab = UUID()

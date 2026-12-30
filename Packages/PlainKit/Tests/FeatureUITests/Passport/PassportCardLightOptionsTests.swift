@@ -5,9 +5,9 @@ import Testing
 import UIKit
 @testable import FeatureUI
 
-/// The card's light (owner, 2026-12-16: "the shine looks like a rainbow"; the lead chose "satin"):
-/// a contact sheet from the real card view, every icon in light and dark, at rest and tilted. Written to `PLAIN_SHEET_DIR` (`TEST_RUNNER_PLAIN_SHEET_DIR` through
-/// xcodebuild), else the temporary folder; the path is printed as a `SHEET` line.
+/// A contact sheet from the real card view, every icon in light and dark, at rest and tilted.
+/// Written to `PLAIN_SHEET_DIR` (`TEST_RUNNER_PLAIN_SHEET_DIR` through xcodebuild), else the
+/// temporary folder; the path is printed as a `SHEET` line.
 @Suite(.serialized) @MainActor struct PassportCardLightOptionsTests {
     private static let face = PassportCardFace(handle: "ivy", memberSince: "Member since December 2026", number: "No. 004213", stamp: 1)
     private static let tilts = [CGSize.zero, CGSize(width: 0.45, height: -0.3)]

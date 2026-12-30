@@ -7,13 +7,11 @@ import UIKit
 import WebKit
 @testable import WebEngine
 
-/// The Privacy Report's page side (`UserScripts.blockedLoads`, the slot's judging): a load a rule
-/// list blocks is reported, a load that succeeded or that the page's own policy refused is not,
-/// and a page counts only while its lists stay as they were when it committed.
+/// The page side is `UserScripts.blockedLoads` and the slot's judging. A page counts only while its
+/// lists stay as they were when it committed.
 @MainActor
 @Suite(.serialized) struct BlockedLoadsTests {
-    /// Blocks `/tracker.gif` and `/tracker.js` with a real compiled list; a counting token while
-    /// `counting`.
+    /// A real compiled list; a counting token while `counting`.
     final class CountingRules: UserContentRules {
         let list: WKContentRuleList
         let judge = RecordingJudge()
@@ -32,7 +30,7 @@ import WebKit
         var trackerJudge: (any TrackerJudging)? { judge }
     }
 
-    /// Calls every load whose path says "tracker" one, and records what it was asked.
+    /// Every load whose path says "tracker" is one.
     actor RecordingJudge: TrackerJudging {
         private(set) var asked: [BlockedLoad] = []
 
@@ -64,7 +62,7 @@ import WebKit
                 </body>
                 """, headers: ["Content-Security-Policy": "img-src 'self'"])
         case "/plain": return .html("<!doctype html><title>Plain</title><body>nothing</body>")
-        // Trackers the first time, none after: a reload of the same entry with other content.
+        // Trackers the first time, none after.
         case "/flip":
             let first = flips.withLock { count in count += 1; return count == 1 }
             return .html(first
@@ -107,8 +105,7 @@ import WebKit
         #expect(tab.blockedTrackers.count == 0)
     }
 
-    /// A page back from the back-forward cache loads nothing again, yet shows its count again:
-    /// its script reports what it reported before, as a page shown now.
+    /// It loads nothing again, so its script reports what it reported before.
     @Test func aPageBackFromTheCacheShowsItsCountAgain() async throws {
         let (rules, storeURL) = try await makeRules()
         defer { try? FileManager.default.removeItem(at: storeURL) }
@@ -129,12 +126,11 @@ import WebKit
         let restored = try await harness.evaluate("window.restored === true", in: tab) as? Bool
         #expect(restored == true, "the page came back from the back-forward cache")
         try await waitUntil("the count again") { tab.blockedTrackers.count == 1 }
-        // Shown again, not recorded again: the 30 days already have it.
+        // The 30 days already have it.
         #expect(reported == ["tracker.test"])
     }
 
-    /// The lists changed while the page was away (blocking turned off and on for the site, a
-    /// list compiled): its kept count was made under other lists, so it doesn't come back.
+    /// The kept count was made under other lists.
     @Test func aPageBackFromTheCacheUnderOtherListsShowsNoCount() async throws {
         let (rules, storeURL) = try await makeRules()
         defer { try? FileManager.default.removeItem(at: storeURL) }
@@ -154,8 +150,7 @@ import WebKit
         #expect(tab.blockedTrackers.count == 0)
     }
 
-    /// A kept count belongs to its document: an entry reloaded with no trackers, left and
-    /// returned to from the cache, shows none.
+    /// An entry reloaded with no trackers, left and returned to from the cache, shows none.
     @Test func aReloadedEntryKeepsNoOldCount() async throws {
         let (rules, storeURL) = try await makeRules()
         defer { try? FileManager.default.removeItem(at: storeURL) }
@@ -204,8 +199,7 @@ import WebKit
         #expect(tab.blockedTrackers.count == 0)
     }
 
-    /// The lists changed after the page committed (a compile finished): its loads may have gone
-    /// out under other lists, so none count.
+    /// Its loads may have gone out under other lists.
     @Test func aTokenChangedSinceTheCommitCountsNothing() async throws {
         let (rules, storeURL) = try await makeRules()
         defer { try? FileManager.default.removeItem(at: storeURL) }
@@ -213,7 +207,6 @@ import WebKit
         defer { harness.cleanUp() }
         let tab = harness.pool.makeTab()
         harness.pool.attach(tab, to: harness.container)
-        // Loaded, and its report still waiting for the batch delay: then the lists change.
         try await harness.load("/page", in: tab)
         rules.generation += 1
         try await Task.sleep(for: FixedChoices.blockedLoadBatchDelay + .milliseconds(700))

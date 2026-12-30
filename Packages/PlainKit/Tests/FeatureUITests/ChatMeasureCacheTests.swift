@@ -5,8 +5,7 @@ import Testing
 import UIKit
 @testable import FeatureUI
 
-/// The measure cache (chat-send-scroll lane, 2026-12-10): a conversation's change measures only the
-/// rows it touched, and every row comes out exactly as a full measure makes it, whatever changed.
+/// Every row comes out exactly as a full measure makes it.
 @MainActor
 @Suite struct ChatMeasureCacheTests {
     private let fonts = ChatFonts(category: .large)
@@ -24,7 +23,7 @@ import UIKit
         ChatTimeline(messages: messages, isGroup: true, now: MessagesFixtureModel.referenceNow).rows
     }
 
-    /// Every row's place and parts, as the cell lays them out.
+    /// As the cell lays them out.
     private func shape(_ layout: ChatRowLayout) -> [CGRect?] {
         [
             CGRect(x: 0, y: 0, width: 0, height: layout.height), layout.line, layout.name, layout.avatar, layout.card, layout.media,
@@ -55,18 +54,16 @@ import UIKit
         }
         check("first")
         check("nothing changed", measured: 0)
-        // A message comes in; the window slides: the new row, the first row (now first) and a
-        // time line at most.
+        // The new row, the first row (now first) and a time line at most.
         messages = Array(messages.dropFirst()) + [ChatMessage(id: UUID(), sender: people[0], isOwn: false, text: "Coming?", date: MessagesFixtureModel.referenceNow)]
         check("arrival", measured: 4)
-        // The user's own message, then the one above it gains a reaction and an edit.
         messages.append(ChatMessage(id: UUID(), sender: me, isOwn: true, text: "Yes, leaving now", date: MessagesFixtureModel.referenceNow.addingTimeInterval(5), delivery: .sending))
         check("send", measured: 4)
         messages[messages.count - 2].reactions = [ChatReaction(emoji: "❤️", count: 2, isMine: true)]
         messages[messages.count - 2].isEdited = true
         messages[messages.count - 1].delivery = .read
         check("reaction, edit, delivery", measured: 4)
-        // An earlier page above: the old first row is no longer the first.
+        // The old first row is no longer the first.
         let first = messages[0].date
         let earlier = history(60).enumerated().map { index, message in
             var message = message
@@ -79,7 +76,7 @@ import UIKit
         // A stack of photos opens as a grid.
         if let stack = messages.first(where: { $0.media.count > 1 }) { expanded.insert(stack.id) }
         check("stack opened", measured: 1)
-        // A message leaves (Undo Send): the next one now follows a different row.
+        // Undo Send: the next message now follows a different row.
         messages.remove(at: messages.count / 2)
         check("unsent")
         width = 600
@@ -107,7 +104,7 @@ import UIKit
         expectSame(second, ref, "duplicate row IDs cached")
         #expect(cache.misses == 0)
 
-        // Tail update of a duplicate RowID preserves the other duplicate in overflow (0 misses).
+        // The other duplicate stays in overflow (0 misses).
         var m1Again = m1Edited
         m1Again.text = "First edited twice"
         let dupB2 = ChatTimeline.Row.bubble(id, ChatTimeline.Bubble(message: m1Again, startsRun: false, endsRun: true, showsName: false, showsAvatar: false, status: .delivery(.read)))
@@ -116,7 +113,7 @@ import UIKit
         expectSame(afterDupTail, ChatMeasurer.measure([dupA, dupB2], width: 390, isGroup: true, fonts: fonts), "duplicate ID after tail update")
         #expect(cache.misses == 0)
 
-        // Tail update replaces an existing row in-place so the next full measure hits it.
+        // In place, so the next full measure hits it.
         var m2Updated = m2
         m2Updated.reactions = [ChatReaction(emoji: "🔥", count: 1, isMine: true)]
         let r2Updated = ChatTimeline.Row.bubble(ChatTimeline.RowID(message: m2.id, part: .message), ChatTimeline.Bubble(message: m2Updated, startsRun: true, endsRun: true, showsName: true, showsAvatar: true, status: nil))
@@ -169,21 +166,21 @@ import UIKit
         let base = history(40)
         let oldLayouts = ChatMeasurer.measure(rows(base), width: 390, isGroup: true, fonts: fonts)
 
-        // 1. Append a single own message (.appended fast path).
+        // 1. One own message appended (the `.appended` fast path).
         let sent = ChatMessage(id: UUID(), sender: me, isOwn: true, text: "On my way", date: MessagesFixtureModel.referenceNow.addingTimeInterval(5), delivery: .sending)
         let appendedLayouts = ChatMeasurer.measure(rows(base + [sent]), width: 390, isGroup: true, fonts: fonts)
         let appendPlan = ChatRowsPlan.make(old: oldLayouts, new: appendedLayouts, basis: 1)
         let appendRef = referenceFresh(old: oldLayouts, new: appendedLayouts)
         #expect(appendPlan.freshCount == appendRef.count && appendPlan.freshNewest == appendRef.newest && appendPlan.freshOwn == appendRef.own)
 
-        // 2. Sliding window dropping oldest (triggers leading new separator at new[0]).
+        // 2. The window slides, dropping the oldest: a new leading separator at new[0].
         let incoming = ChatMessage(id: UUID(), sender: people[0], isOwn: false, text: "Here!", date: MessagesFixtureModel.referenceNow.addingTimeInterval(10))
         let slidLayouts = ChatMeasurer.measure(rows(Array(base.dropFirst()) + [incoming]), width: 390, isGroup: true, fonts: fonts)
         let slidPlan = ChatRowsPlan.make(old: oldLayouts, new: slidLayouts, basis: 2)
         let slidRef = referenceFresh(old: oldLayouts, new: slidLayouts)
         #expect(slidPlan.freshCount == slidRef.count && slidPlan.freshNewest == slidRef.newest && slidPlan.freshOwn == slidRef.own)
 
-        // 3. Sliding window dropping multiple rows + appending 2 rows.
+        // 3. It drops two rows and appends two.
         let slid2Layouts = ChatMeasurer.measure(rows(Array(base.dropFirst(2)) + [sent, incoming]), width: 390, isGroup: true, fonts: fonts)
         let slid2Plan = ChatRowsPlan.make(old: oldLayouts, new: slid2Layouts, basis: 3)
         let slid2Ref = referenceFresh(old: oldLayouts, new: slid2Layouts)
@@ -197,10 +194,8 @@ import UIKit
         #expect(prependedPlan.freshCount == prependedRef.count && prependedPlan.freshNewest == prependedRef.newest && prependedPlan.freshOwn == prependedRef.own)
     }
 
-    /// Someone else's countdown at zero (fix-countdown-hold-lift, 2026-12-15): the cached row was
-    /// the running one, so In, Late, Can't stayed beside "Now". The cache keys a row on its
-    /// countdown's phase: a tick within a phase measures nothing, zero measures the row again and
-    /// its capsules go, and settle again for the record.
+    /// The cache keys a row on its countdown's phase: a tick within a phase measures nothing, zero
+    /// measures the row again and its capsules go, and settling does so once more.
     @Test func aCountdownsRowIsMeasuredAgainWhenItsPhaseChangesNotOnATick() throws {
         let start = MessagesFixtureModel.referenceNow
         var message = ChatMessage(id: MessagesFixtureModel.id(951), sender: people[0], isOwn: false, text: "On in 1 min", date: start)

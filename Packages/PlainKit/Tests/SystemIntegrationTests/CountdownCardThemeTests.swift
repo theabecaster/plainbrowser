@@ -2,11 +2,9 @@ import Foundation
 import PlainShared
 import Testing
 
-/// The countdown card's colors per app icon (countdown-card-colors): every icon on every ground,
-/// the App Group word, and the WCAG contrast of every text and graphic on its ground.
 @Suite struct CountdownCardThemeTests {
-    /// The values the card draws, icon by icon (docs/decisions.md, "Countdown card in the icon's
-    /// colors"). A change here is a design change: the lead reads the sheet again.
+    /// The values the card draws (docs/decisions.md, "Countdown card in the icon's colors"). A
+    /// change here is a design change.
     @Test func everyIconHasItsGradientOnEveryGround() {
         let dawnDay = CountdownCardTheme.colors(.dawn, on: .day)
         // Dawn's outline is the address bar's focus rim, Shallows Mint to Lagoon Blue.
@@ -16,12 +14,11 @@ import Testing
         #expect(CountdownCardTheme.colors(.night, on: .night).outline == [0x1FB5A0, 0x7A6BE8])
         #expect(CountdownCardTheme.colors(.paper, on: .day).outline.last == 0xFF6E5E)
         for icon in CountdownCardIcon.allCases {
-            // The island is the night form (black is darker than the night card).
+            // Black is darker than the night card.
             #expect(CountdownCardTheme.colors(icon, on: .island) == CountdownCardTheme.colors(icon, on: .night))
             for ground in CountdownCardGround.allCases {
                 let c = CountdownCardTheme.colors(icon, on: ground)
                 #expect(c.outline.count >= 2 && c.ring.count >= 2 && c.chosen.count >= 2, "\(icon) \(ground)")
-                // Now is apart from the running ring: never one of its stops.
                 #expect(!c.ring.contains(c.now), "\(icon) \(ground)")
             }
         }
@@ -55,8 +52,7 @@ import Testing
         #expect(CountdownCardTheme.contrast(CountdownCardTheme.keyline(icon), 0x000000) >= 3)
     }
 
-    /// A pressed chosen answer deepens away from its words (the widget's overlay: 18% black by day,
-    /// 20% white on the dark grounds): its words stay at least 4.5:1, never less than at rest.
+    /// The widget's overlay is 18% black by day and 20% white on the dark grounds.
     @Test(arguments: CountdownCardIcon.allCases) func aPressedAnswerKeepsItsWordsReadable(_ icon: CountdownCardIcon) {
         for ground in CountdownCardGround.allCases {
             let c = CountdownCardTheme.colors(icon, on: ground)
@@ -83,7 +79,6 @@ import Testing
                 }
             }
         }
-        // A muted outline stays closed: every stop keeps its line apart from the card.
         for icon in CountdownCardIcon.allCases {
             for ground in [CountdownCardGround.day, .night] {
                 for stop in CountdownCardTheme.colors(icon, on: ground).outline {
@@ -92,7 +87,7 @@ import Testing
                 }
             }
         }
-        // A muted ring (running or at zero) keeps 3:1 on every ground, the island included.
+        // The island included.
         for icon in CountdownCardIcon.allCases {
             for ground in CountdownCardGround.allCases {
                 let c = CountdownCardTheme.colors(icon, on: ground)
@@ -116,23 +111,21 @@ import Testing
         #expect(CountdownCardIconFile.read(from: nil) == .dawn)
     }
 
-    /// The app writes the word at launch and after a change; only a real change says "redraw".
+    /// Only a real change says "redraw".
     @Test func theWordIsWrittenOnceAndAChangeAsksForARedraw() throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "card-icon-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         let url = folder.appending(path: CountdownCardIconFile.name)
         #expect(CountdownCardIconFile.read(from: url) == .dawn)
-        // Launch: the first write changes the file (a card up from before redraws once).
         #expect(CountdownCardIconFile.write(.dawn, to: url))
         #expect(CountdownCardIconFile.read(from: url) == .dawn)
-        // The next launch with the same icon: nothing to redraw.
         #expect(!CountdownCardIconFile.write(.dawn, to: url))
         // The person picks Coral: written, redraw.
         #expect(CountdownCardIconFile.write(.coral, to: url))
         #expect(CountdownCardIconFile.read(from: url) == .coral)
         #expect(try String(contentsOf: url, encoding: .utf8) == "Coral")
-        // Only the first 16 bytes are read: a long file is junk, Dawn.
+        // Only the first 16 bytes are read: a long file is junk.
         try Data(("Coral" + String(repeating: "x", count: 100_000)).utf8).write(to: url)
         #expect(CountdownCardIconFile.read(from: url) == .dawn)
         // A file of junk reads as Dawn.
@@ -140,9 +133,7 @@ import Testing
         #expect(CountdownCardIconFile.read(from: url) == .dawn)
     }
 
-    /// The card's first-time headline (countdown-answers-clear): an account not in the file has not
-    /// had the moment; adding its tag changes the file once (then the cards redraw); other accounts
-    /// stay; a card with no tag never says it.
+    /// An account not in the file has not had the moment. A card with no tag never says it.
     @Test func theTaughtFileAddsATagOnce() throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "countdown-taught-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -158,11 +149,11 @@ import Testing
         #expect(CountdownIntroFile.tags(from: url) == ["tag-a", "tag-b"])
     }
 
-    /// No timer text in the widget takes a gradient STYLE (nor a drawing or compositing group):
-    /// iOS draws such a text as a still picture, and the time stops ticking (test iPhone,
-    /// 2026-12-16: b84 to b88). A gradient masked BY a timer text ticks (measured), and is allowed
-    /// in one place only: `CountdownGradientTime`. Checked on the source of every
-    /// `Text(timerInterval:` and `Text(…, style: .timer/.relative)` statement, with its modifiers.
+    /// No timer text in the widget takes a gradient STYLE (nor a drawing or compositing group): iOS
+    /// draws such a text as a still picture, and the time stops ticking. A gradient masked BY a
+    /// timer text ticks, and is allowed in one place only: `CountdownGradientTime`. Checked on the
+    /// source of every `Text(timerInterval:` and `Text(…, style: .timer/.relative)` statement, with
+    /// its modifiers.
     @Test func noTimerTextTakesAGradient() throws {
         let repo = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../../..").standardizedFileURL
         let folder = repo.appending(path: "PlainWidgets")
@@ -172,7 +163,7 @@ import Testing
         var masks: [String] = []
         let banned = ["Gradient", "gradient", ".mask", "drawingGroup", "compositingGroup"]
         for file in files {
-            // Code only: comments (whole-line and trailing) go, so words in them count for nothing.
+            // Code only, so words in comments count for nothing.
             let lines = try String(contentsOf: file, encoding: .utf8).components(separatedBy: "\n").map { line -> String in
                 guard let r = line.range(of: "//") else { return line }
                 return String(line[..<r.lowerBound])
@@ -206,7 +197,6 @@ import Testing
         #expect(masks.count == 1 && masks.allSatisfy { $0.hasPrefix("CountdownGradientTime ") }, "timer text masking outside CountdownGradientTime: \(masks)")
     }
 
-    /// The gradient spans the digits shown: its template has as many digits as the time.
     @Test func theGradientTemplateFitsTheDigits() {
         func template(_ seconds: Double, hours: Bool) -> String { CountdownCardTheme.timeTemplate(seconds: seconds, showsHours: hours) }
         #expect(template(18 * 60 + 36, hours: true) == "00:00")   // 18:36

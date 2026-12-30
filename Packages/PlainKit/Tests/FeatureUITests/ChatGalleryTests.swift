@@ -7,8 +7,6 @@ import QuartzCore
 import UIKit
 #endif
 
-/// A chat's gallery in Info (docs/research/chat-gallery-design.md): its columns, its groups, what
-/// it may show, an item's menu, and nothing read or decoded behind the cover.
 @Suite(.serialized) struct ChatGalleryTests: ChatGalleryTestSupport {
     static let ana = ChatPerson(id: UUID(), name: "Ana", handle: "ana")
 
@@ -24,7 +22,7 @@ import UIKit
 
     // MARK: Columns
 
-    /// From the width only (design §5.3): SE 3, most phones 4, a form sheet 5 or more.
+    /// From the width only: SE 3, most phones 4, a form sheet 5 or more.
     @Test func columnsFollowTheWidth() {
         #expect(ChatGalleryRules.columns(forWidth: 375) == 3)
         #expect(ChatGalleryRules.columns(forWidth: 402) == 4)
@@ -58,8 +56,8 @@ import UIKit
         #expect(ChatGalleryRules.groups(pinned: [], items: [], calendar: calendar).isEmpty)
     }
 
-    /// The chat's order and the senders' dates need not agree (a wrong clock): a month that comes
-    /// back joins its group, so no month is two sections (the list's sections are unique).
+    /// The senders' dates need not follow the chat's order (a wrong clock): a month that comes back
+    /// joins its group, because the list's sections must be unique.
     @Test func aMonthThatComesBackJoinsItsGroup() throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = try #require(TimeZone(identifier: "UTC"))
@@ -76,8 +74,8 @@ import UIKit
 
     // MARK: What may show
 
-    /// Per item (lead, 2026-12-10): what the visit covers is absent, the rest is listed; Show All
-    /// sits above them while anything is covered, or while a Hide Media chat's Show All has not run.
+    /// Show All sits above the listed items while anything is covered, or while a Hide Media chat's
+    /// Show All has not run.
     @Test func coveredItemsAreAbsentAndShowAllSitsAbove() throws {
         let url = try #require(URL(string: "https://example.com/a"))
         let shownPhoto = Self.item("shown", Self.photo())
@@ -93,16 +91,15 @@ import UIKit
         #expect(mixed.pinned.isEmpty && mixedIDs == ["shown"] && mixed.coverRow)
         let open = ChatGalleryRules.shown(pinned: [], items: [shownPhoto], hidesMedia: false) { _ in false }
         #expect(open.items.count == 1 && !open.coverRow)
-        // Hide Media: Show All stays until it ran, even over an empty tab (an empty one would tell).
+        // Even over an empty tab: a missing row would tell that it is empty.
         let none = ChatGalleryRules.shown(pinned: [], items: [], hidesMedia: true) { _ in false }
         #expect(none.isEmpty && none.coverRow)
-        // Hide Media on with media shown: the row stays above it (lead, 2026-12-10).
         let some = ChatGalleryRules.shown(pinned: [], items: [shownPhoto], hidesMedia: true) { _ in false }
         #expect(some.coverRow && some.items.count == 1)
-        // What Hide Media covers: photos, videos, files and cards; an address in words is not.
+        // An address in words is not media.
         #expect(ChatGalleryRules.carriesMedia(shownPhoto) && ChatGalleryRules.carriesMedia(card))
         #expect(!ChatGalleryRules.carriesMedia(words))
-        // A link in a photo's caption: Hide Media covers it with its photo (review round 4).
+        // Hide Media covers it with its photo.
         let caption = ChatGalleryItem(id: "c", message: UUID(), sender: Self.ana, isOwn: false, date: Date(), content: .link(ChatGalleryLink(url: url)), messageCarriesMedia: true)
         #expect(ChatGalleryRules.carriesMedia(caption))
         #expect(ChatGalleryRules.query(card).message == card.message)
@@ -110,27 +107,25 @@ import UIKit
 
     // MARK: The menu
 
-    /// Pin or Unpin, Show in Chat, then what the chat offers; never Delete (lead's review, point 5).
+    /// Never Delete.
     @Test func theMenuMirrorsTheChats() throws {
         let url = try #require(URL(string: "https://example.com/a"))
-        // Delete for Me is last on every item, the user's own and someone else's (owner, 2026-12-11).
+        // On the user's own and someone else's.
         #expect(ChatGalleryRules.actions(for: Self.item("p", Self.photo())) == [.pin, .showInChat, .save, .share, .deleteForMe])
         #expect(ChatGalleryRules.actions(for: Self.item("p", Self.photo(.remote), pinned: true)) == [.unpin, .showInChat, .deleteForMe])
         #expect(ChatGalleryRules.actions(for: Self.item("l", .link(ChatGalleryLink(url: url)))) == [.pin, .showInChat, .copyLink, .share, .deleteForMe])
         let file = ChatFile(name: "a.pdf", mimeType: "application/pdf", byteSize: 1, file: URL(fileURLWithPath: "/tmp/a.pdf"))
-        // Both on an own item inside Undo Send's window: Undo Send first, then Delete for Me.
+        // Inside Undo Send's window: Undo Send first, then Delete for Me.
         #expect(ChatGalleryRules.actions(for: Self.item("f", .file(file), own: true, unsend: true)) == [.pin, .showInChat, .share, .undoSend, .deleteForMe])
         #expect(ChatGalleryRules.actions(for: Self.item("f", .file(file), own: false, unsend: true)) == [.pin, .showInChat, .share, .deleteForMe])
-        // Undo Send as the window is when the menu opens, not when the page was read; Delete for Me stays.
+        // The window as it is when the menu opens, not when the page was read.
         let sent = Date()
         let own = Self.item("o", .file(file), date: sent, own: true, unsend: true)
         #expect(ChatGalleryRules.actions(for: own, now: sent.addingTimeInterval(FixedChoices.messagesUnsendWindow + 1)) == [.pin, .showInChat, .share, .deleteForMe])
-        // A gone item can be unpinned, never pinned; it can still be deleted.
         #expect(ChatGalleryRules.actions(for: Self.item("g", Self.photo(.unavailable))) == [.showInChat, .deleteForMe])
     }
 
-    /// Delete for Me in the made-up world: the item's message leaves every tab of the gallery and
-    /// the chat, at once.
+    /// In the made-up world: from every tab of the gallery and the chat, at once.
     @MainActor @Test func deleteForMeTakesTheItemOutOfTheGallery() async throws {
         let model = MessagesFixtureModel(.gallery)
         let crew = MessagesFixtureModel.GalleryConversation.crew
@@ -140,7 +135,7 @@ import UIKit
         #expect(model.galleryRevision(of: crew) != revision)
         let after = await model.galleryPage(.media, in: crew, after: nil, includeHidden: false).items
         #expect(!after.contains { $0.message == first.message })
-        // The gallery hears it as a removal, as it hears an Undo Send's.
+        // As for an Undo Send.
         #expect(model.galleryRemoved(in: crew, since: 0).messages.contains(first.message))
     }
 
@@ -164,7 +159,6 @@ import UIKit
         #expect(await model.galleryPinned(.media, in: crew, includeHidden: false).count == 2)
     }
 
-    /// Every ready Trail Crew file item gets an existing document on disk when fixture files are written.
     @MainActor @Test func readyCrewFilesExistOnDiskAfterPicturesWritten() async throws {
         let model = MessagesFixtureModel(.gallery)
         let crew = MessagesFixtureModel.GalleryConversation.crew
@@ -184,8 +178,7 @@ import UIKit
         #expect(readyCount > 0)
     }
 
-    /// `ChatGalleryIDs` assigns contiguous, distinct ids from 1 upward across concurrent callers,
-    /// preserves the same id when multiple threads race on a string, and round-trips every entry.
+    /// Also when several threads race on one string.
     @Test func chatGalleryIDsInternsConcurrentlyWithDistinctStableRoundTrips() async {
         let ids = ChatGalleryIDs()
         #expect(ids.existingID(for: "unseen") == nil)
@@ -260,9 +253,8 @@ import UIKit
     }
 
     #if os(iOS)
-    /// The gallery and the chat agree on what is covered, in random visits (lead): both ask the
-    /// one rule, `HiddenCoverRule`, the chat through `HiddenVisitState`, the gallery through its
-    /// list's plan (`ChatInfoViewController.shown`, worked out off the main thread).
+    /// Both ask the one rule, `HiddenCoverRule`: the chat through `HiddenVisitState`, the gallery
+    /// through its list's plan (`ChatInfoViewController.shown`, worked out off the main thread).
     @MainActor @Test(arguments: [0, 1, 2, 3] as [UInt64])
     func theGalleryAndTheChatAgreeOnWhatIsCovered(_ seed: UInt64) {
         var random = SplitMix(seed: seed &+ 0x5eed)
@@ -298,7 +290,6 @@ import UIKit
                     messageCarriesMedia: carries, isHidden: m.isHidden
                 )
             }
-            // The chat's marks as the list of chats has them: the model's own.
             let cover = ChatInfoViewController.Cover(
                 rule: state.coverRule, marks: Set(messages.filter(\.isHidden).map(\.id)), hidesMedia: hidesMedia
             )
@@ -310,8 +301,8 @@ import UIKit
                 #expect(cover.covers(item) == state.isCovered(m))
                 #expect(state.isCovered(id: m.id, isHidden: m.isHidden, carriesMedia: HiddenMessages.carriesMedia(m)) == state.isCovered(m))
             }
-            // The chat's index (`HiddenIndex`) judges the same history the same way, from the visit
-            // as it stands after catching up with it.
+            // The chat's index (`HiddenIndex`), from the visit as it stands after catching up with
+            // the history.
             var indexed = visit
             var index = HiddenIndex()
             let outcome = index.update(
@@ -327,9 +318,8 @@ import UIKit
         #expect(covered > 100 && open > 100)
     }
 
-    /// The visit is told only the gallery's items it needs (hidden now, or known to it), and
-    /// that changes nothing: in random visits, telling it every item and telling it the filtered
-    /// ones leave the same visit and cover the same quotes (review code-11).
+    /// Told every item or only those it needs (hidden now, or known to it), the visit ends the same
+    /// and covers the same quotes.
     @MainActor @Test(arguments: [0, 1, 2, 3] as [UInt64])
     func theVisitsNotesLeaveOutOnlyWhatChangesNothing(_ seed: UInt64) {
         var random = SplitMix(seed: seed &+ 0x707e)
@@ -354,7 +344,7 @@ import UIKit
             }
             let items = told(hidesMedia)
             let filter = ChatGalleryNoteFilter(hidesMedia: hidesMedia, known: visit.knownElsewhere)
-            // What the gallery asks per item: `byChat` is Hide Media over what carries media.
+            // `byChat` is Hide Media over what carries media.
             let kept = items.filter { item in
                 let carries = item.byChat || (!hidesMedia && Bool.random(using: &random))
                 return filter.keeps(ChatGalleryCoverQuery(message: item.id, isMarked: item.marked, carriesMedia: carries))
@@ -367,9 +357,7 @@ import UIKit
         }
     }
 
-    /// Random sequences of full-set `noteElsewhere` calls and the equivalent incremental
-    /// `noteElsewhereChanges` calls leave `HiddenVisit` in the exact same state and return the
-    /// exact same covering sets (round-2 review 3.5).
+    /// The same state, and the same covering sets returned.
     @MainActor @Test(arguments: [0, 1, 2, 3] as [UInt64])
     func noteElsewhereChangesMatchesFullSetNoteElsewhere(_ seed: UInt64) {
         var random = SplitMix(seed: seed &+ 0x6c65)
@@ -389,8 +377,8 @@ import UIKit
                     full.confirm()
                     incremental.confirm()
                 case 1:
-                    // Mirror `ConversationViewController.reveal`: grant a subset of currently
-                    // hidden gallery items that are not loaded in the conversation.
+                    // As `ConversationViewController.reveal`: some hidden gallery items that are
+                    // not loaded in the conversation.
                     let candidates = prev.filter { !loadedHere.contains($0.key) && ($0.value.marked || $0.value.byChat) }
                     if !candidates.isEmpty {
                         let picked = candidates.filter { _ in Bool.random(using: &random) }
@@ -468,8 +456,7 @@ import UIKit
         #expect(totalStepCount == 3_750 && totalCovered > 200)
     }
 
-    /// A message sent in this visit stays uncovered when noted as marked elsewhere, for both
-    /// `noteElsewhere` and `noteElsewhereChanges`.
+    /// For both `noteElsewhere` and `noteElsewhereChanges`.
     @MainActor @Test func noteElsewhereChangesHonoursSentHere() {
         let id = UUID()
         var full = HiddenVisit()
@@ -482,8 +469,8 @@ import UIKit
         #expect(full == incremental)
     }
 
-    /// The chat's marks decide over a page's old flag, both ways (an Unhide or a Hide from
-    /// another phone, before the page is read again); a page's flag only without them.
+    /// Both ways: an Unhide or a Hide from another phone, before the page is read again. A page's
+    /// flag counts only without the chat's marks.
     @MainActor @Test func theChatsMarksDecide() {
         var flagged = Self.item("f", Self.photo())
         flagged.isHidden = true
@@ -493,8 +480,7 @@ import UIKit
         #expect(ChatInfoViewController.isMarked(flagged, marks: nil))
     }
 
-    /// A tile on its way shows the chat's ring (design §5.2); a tile that is here, or waits for
-    /// its tap, shows none.
+    /// A tile that is here, or waits for its tap, shows none.
     @MainActor @Test func aDownloadingTileShowsTheRing() throws {
         let cell = ChatGalleryTileCell(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
         let pictures = ChatMediaPictures()
@@ -505,14 +491,13 @@ import UIKit
             cell.show(item, media: media, pictures: pictures, hidden: false, transfer: state == .loading ? 0.4 : nil)
             #expect(ringShows() == shows, "\(state)")
         }
-        // Under the viewer (its tile lent to the zoom) the ring hides with the tile.
+        // Under the viewer the tile is lent to the zoom.
         let loading = Self.item("t", Self.photo(.loading))
         cell.show(loading, media: try #require(loading.media), pictures: pictures, hidden: true, transfer: nil)
         #expect(!ringShows())
     }
 
-    /// A reused tile computes its VoiceOver label from the newly shown item (never a stale label
-    /// from the item shown before `prepareForReuse`), matching the exact `MessagesWording` text.
+    /// Never a stale label from before `prepareForReuse`.
     @MainActor @Test func aReusedTileReadsTheNewItemsLabel() throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = try #require(TimeZone(identifier: "UTC"))
@@ -560,8 +545,6 @@ import UIKit
         #expect(!labelB.contains(formattedDateA))
     }
 
-    /// A fresh tile creates neither a pin plate nor a download ring until needed; pinning creates
-    /// and shows the plate, and unpinning hides it.
     @MainActor @Test func aNewTileCreatesNoPinPlateOrRingUntilNeeded() throws {
         let cell = ChatGalleryTileCell(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
         let pictures = ChatMediaPictures()
@@ -584,8 +567,7 @@ import UIKit
         #expect(!cell.pinPlateVisibleForTest)
     }
 
-    /// A viewer video page whose item is covered while it shows stops playing and drops Play;
-    /// a Play tap after a cover the page has not seen yet asks the live visit and plays nothing.
+    /// A Play tap after a cover the page has not seen yet asks the live visit and plays nothing.
     @MainActor @Test func aCoveredVideoPageNeitherPlaysNorOffersPlay() {
         final class Gate { var allowed = true }
         let gate = Gate()
@@ -618,7 +600,7 @@ import UIKit
         #expect(!late.isPlaying)
         #expect(!late.playShownForTest)
 
-        // Shown again while allowed (another item, or the cover lifted): Play is back, and plays.
+        // Another item, or the cover lifted.
         gate.allowed = true
         late.show(video, pictures: pictures, host: host)
         #expect(late.playShownForTest)
@@ -627,8 +609,7 @@ import UIKit
         late.stop()
     }
 
-    /// The viewer only grows at its end, in the gallery's order: a photo that became ready
-    /// earlier in the order stays out (independent review 1).
+    /// In the gallery's order: a photo that became ready earlier in the order stays out.
     @MainActor @Test func theViewerTakesWhatComesAfterItsLast() throws {
         func viewer(_ id: String) -> MediaViewerItem {
             MediaViewerItem(media: ChatMedia(id: id, index: 0, kind: .photo, aspect: 1, file: URL(fileURLWithPath: "/tmp/\(id).jpg"), state: .ready),
@@ -641,12 +622,9 @@ import UIKit
         #expect(ChatInfoViewController.after(ViewerDelivered([]), in: order).count == 5)
     }
 
-    /// A Hide Media chat's covered items are never listed, decoded or prefetched (lead's review,
-    /// point 7); Show All lists them.
     // MARK: The help chat's tabs
 
-    /// The help chat's Info shows Links alone (lead, 2026-12-15), plus Media or Files only when
-    /// it holds one, so hiding never hides what exists; every other chat keeps all three tabs.
+    /// Media or Files shows only when the chat holds one, so hiding never hides what exists.
     @Test func theHelpChatShowsLinksAlone() {
         typealias S = ChatInfoViewController.Structure
         #expect(S.galleryTabs(isHelpChat: true) == [.links])
@@ -656,8 +634,7 @@ import UIKit
         #expect(S.galleryTabs(isHelpChat: false, holding: []) == ChatGalleryTab.allCases)
     }
 
-    /// Info on the chat with Plain Team opens on Links, its only segment, and reads that tab; an
-    /// ordinary chat opens on Media with all three.
+    /// Links is its only segment; an ordinary chat opens on Media with all three.
     @MainActor @Test func theHelpChatsInfoOpensOnLinksAlone() async throws {
         let model = MessagesFixtureModel(.team)
         let chat = MessagesFixtureModel.Conversation.plainTeam
@@ -674,7 +651,7 @@ import UIKit
             #expect(await model.galleryPage(.files, in: chat, after: nil, includeHidden: true).items.isEmpty, "nor files")
             #expect(controller.selectedTab == .links)
             #expect(controller.galleryTabsForTest == [.links])
-            // One kind and nothing of it: no switcher, no heading, no "No links" (state-rules).
+            // No switcher, no heading, no "No links" (docs/state-rules.md).
             #expect(controller.galleryTopForTest == .nothing)
             #expect(controller.galleryStatusForTest.isEmpty)
         }
@@ -686,8 +663,7 @@ import UIKit
         #expect(crew.galleryTabsForTest == ChatGalleryTab.allCases)
     }
 
-    /// A gallery of one kind that holds some: its heading over them, never a one-segment
-    /// switcher; the heading takes no touch.
+    /// Never a one-segment switcher; the heading takes no touch.
     @MainActor @Test func aGalleryOfOneKindShowsItsHeadingOverItsItems() async throws {
         let model = MessagesFixtureModel(.team)
         let chat = MessagesFixtureModel.Conversation.plainTeam
@@ -711,7 +687,6 @@ import UIKit
         }
     }
 
-    /// An ordinary chat keeps its switcher, and an empty tab its empty line.
     @MainActor @Test func anOrdinaryChatKeepsItsSwitcherAndEmptyLine() async throws {
         let model = MessagesFixtureModel(.team)
         let chat = try #require(model.conversations.first { model.team(in: $0.id) == nil && !$0.isGroup }?.id)
@@ -736,8 +711,7 @@ import UIKit
         let host = StubHost()
         let controller = ChatInfoViewController(state: ChatInfoState(model: model, conversation: chat), host: host, onFold: nil)
         try await withWindow(root: controller) { _ in
-            // The first page read and told to the visit: what follows checks what came of it, not a
-            // pause (review code-10).
+            // What follows checks what came of the first page, not a pause.
             try await until(controller, "the first page is read and noted", each: {
                 controller.view.layoutIfNeeded()
                 controller.collectionView.layoutIfNeeded()
@@ -747,18 +721,17 @@ import UIKit
             controller.collectionView.contentOffset.y = 600
             controller.view.layoutIfNeeded()
             controller.collectionView.layoutIfNeeded()
-            // "Nothing happens" check: a pause lets a decode that should not start show itself; a
-            // slow Mac only makes it pass (docs/testing.md).
+            // A "nothing happens" check: the pause lets a decode that should not start show itself
+            // (docs/testing.md).
             try await Task.sleep(for: .milliseconds(300))
             #expect(controller.listedMedia == 0)
             #expect(controller.decodesStarted == 0)
             #expect(controller.coverListed, "Show All fills the tab")
-            // The visit is told every item loaded, one per message, the chat's marks included.
+            // One per message, the chat's marks included.
             let loadedMessages = Set((await model.galleryPage(.media, in: chat, after: nil, includeHidden: true)).items.map(\.message))
             let notedMessages = Set(host.noted.map(\.message))
             #expect(loadedMessages.isSubset(of: notedMessages))
-            // One message shown in the chat (a tap on its cover): only its items are listed, Show All
-            // above them.
+            // By a tap on its cover: only its items are listed, Show All above them.
             let page = await model.galleryPage(.media, in: chat, after: nil, includeHidden: true)
             let one = try #require(page.items.first?.message)
             let itsItems = page.items.filter { $0.message == one }.count
@@ -766,23 +739,19 @@ import UIKit
             host.changed?()
             #expect(controller.listedMedia == itsItems)
             #expect(controller.coverListed, "Show All stays above for the rest")
-            // Show All (the row's button): every photo and video loaded is listed; with Hide Media on
-            // the row stays, for pages read later (lead, 2026-12-10).
+            // With Hide Media on the row stays, for pages read later.
             controller.showAllForTest()
             try await until(controller, "Show All lists them") { controller.listedMedia > itsItems }
             #expect(controller.listedMedia == page.items.count)
             #expect(controller.coverListed, "the row stays while Hide Media is on")
-            // The visit covers them again (Hide Again, a Hide elsewhere): they leave at once, the
-            // one shown in the chat stays.
+            // Hide Again, or a Hide elsewhere; the one shown in the chat stays.
             host.shownByShowAll = []
             host.changed?()
             #expect(controller.listedMedia == itsItems)
         }
     }
 
-    /// Info asks its host which items the visit needs and tells it only those: the host's own
-    /// filter is reached through `any ChatGalleryHost`, not the protocol's default (review
-    /// code-12, independent 9).
+    /// The host's own filter is reached through `any ChatGalleryHost`, not the protocol's default.
     @MainActor @Test func theVisitIsToldOnlyTheItemsItsFilterKeeps() async throws {
         let model = MessagesFixtureModel(.gallery)
         let chat = MessagesFixtureModel.MediaConversation.ivy
@@ -797,7 +766,7 @@ import UIKit
         try await withOpenInfo(model, chat, host: host) { controller, _ in
             try await until(controller, "the visit is told") { !host.noted.isEmpty }
             let marks = model.summary(chat)?.hiddenMessageIDs ?? []
-            // Loaded items the default would tell and the filter leaves out.
+            // Items the default would tell and the filter leaves out.
             try #require(!messages.subtracting(marks).subtracting([known]).isEmpty)
             let allKept = host.noted.allSatisfy(filter.keeps)
             #expect(allKept, "only what the filter keeps")
@@ -806,7 +775,7 @@ import UIKit
         }
     }
 
-    /// Waits for `start`'s callback, or fails after `seconds` (a guard against a hang only).
+    /// `seconds` only guards against a hang.
     @MainActor private func bounded(
         _ what: String, seconds: Double = 30, recordFailure: Bool = true, _ start: (@escaping @Sendable () -> Void) -> Void
     ) async throws {
@@ -827,10 +796,8 @@ import UIKit
         throw TimedOut(what: what)
     }
 
-    /// Info over a window, its first page read and listed, with nothing covered. The made-up
-    /// store's pictures and files are written first: written later, they change the chat mid-test
-    /// (a read again, an action held), which is not what the test is about (tier1-m: the first
-    /// tests of a run found no photo on disk yet).
+    /// With nothing covered. The made-up store's pictures and files are written first: written
+    /// later, they change the chat mid-test (a read again, an action held).
     @MainActor private func withOpenInfo(
         _ model: MessagesFixtureModel,
         _ chat: UUID,
@@ -854,10 +821,8 @@ import UIKit
         }
     }
 
-    /// Brings the Links tab's rows under Info's header on screen: the first rows (a pin, the
-    /// chat's own addresses) have no picture, Trail Crew's cards below do (tier1-n: no decode
-    /// began with only the first rows on screen). Waits until their pictures are being decoded:
-    /// a decode starts as its row is configured.
+    /// The first rows (a pin, the chat's own addresses) have no picture, Trail Crew's cards below
+    /// do. A decode starts as its row is configured.
     @MainActor private func showPicturedLinks(_ controller: ChatInfoViewController) async throws {
         let list = controller.collectionView!
         controller.view.layoutIfNeeded()
@@ -872,8 +837,7 @@ import UIKit
         }
     }
 
-    /// A remote photo covered in the visit before Info observes the change neither starts
-    /// downloading nor gets marked requested when its tile scrolls on screen (review round 1, 3.2).
+    /// Nor is it marked requested.
     @MainActor @Test func aRemotePhotoCoveredBeforeInfoHearsDoesNotDownload() async throws {
         let model = MessagesFixtureModel(.media)
         let chat = MessagesFixtureModel.MediaConversation.photos
@@ -898,12 +862,12 @@ import UIKit
             #expect(controller.cellForTest(remotePhoto.id) == nil, "remote photo starts below the fold")
             #expect(!model.galleryItemLoadsForTest.contains(remotePhoto.id))
 
-            // Covered in the visit without telling Info yet; scroll the tile on screen.
+            // Info is not told yet.
             host.covered = [remotePhoto.message]
             #expect(controller.scrollToItemForTest(remotePhoto.id), "remote photo scrolled on screen")
             #expect(!model.galleryItemLoadsForTest.contains(remotePhoto.id), "covered photo must not auto-download")
 
-            // Uncover and re-display: since it was not marked requested while covered, it downloads now.
+            // Not marked requested while covered, so it downloads now.
             host.covered = []
             controller.collectionView.contentOffset.y = 0
             controller.collectionView.layoutIfNeeded()
@@ -912,8 +876,7 @@ import UIKit
         }
     }
 
-    /// A video that came as a file plays in the viewer from Files too, and a cover takes it away
-    /// as any other (Codex review: Info's pictures knew listed media only, so it stayed blank).
+    /// A cover takes it away as any other.
     @MainActor @Test func aVideoSentAsAFilePlaysFromFilesUntilCovered() async throws {
         let model = MessagesFixtureModel(.gallery)
         let chat = MessagesFixtureModel.GalleryConversation.crew
@@ -955,8 +918,7 @@ import UIKit
         }
     }
 
-    /// A link's tap hands the chat a check that the item is still there, asked once Info has
-    /// closed: an edit that takes the address out meanwhile opens nothing (independent review 9).
+    /// Asked once Info has closed: an edit that takes the address out meanwhile opens nothing.
     @MainActor @Test func aLinkEditedOutWhileInfoClosesDoesNotOpen() async throws {
         let model = MessagesFixtureModel(.gallery)
         let chat = MessagesFixtureModel.GalleryConversation.crew
@@ -983,9 +945,7 @@ import UIKit
         }
     }
 
-    /// An edit that takes the address out while the link's check is reading opens nothing: the
-    /// check reads again when the model changed under it, as the gate does (independent review
-    /// 10).
+    /// The check reads again when the model changed under it, as the gate does.
     @MainActor @Test func aLinkEditedOutDuringItsCheckDoesNotOpen() async throws {
         let model = MessagesFixtureModel(.gallery)
         let chat = MessagesFixtureModel.GalleryConversation.crew
@@ -1006,8 +966,7 @@ import UIKit
             let item = try #require(matchingItem)
             controller.tapForTest(item.id)
             let opened = try #require(host.opened, "the tap hands the link to the chat")
-            // The check's first read finds the address, then its answer is held; the edit lands
-            // while it waits, so that answer is stale.
+            // The first read's answer is held, so the edit makes it stale.
             model.holdsGalleryReads = true
             let reads = model.galleryItemReads
             var checking: Task<Bool, Never>?
@@ -1030,15 +989,13 @@ import UIKit
         }
     }
 
-    /// A tile scrolled away before its stand-in was decoded (the decode cancelled) asks for it
-    /// again when it comes back, never staying blank (review indep-8).
+    /// Its decode was cancelled; it must not stay blank.
     @MainActor @Test func aTileBackOnScreenGetsItsStandIn() async throws {
         let pictures = ChatMediaPictures(maxPixels: 120, limit: 2, cacheBytes: 1_000_000, decodeSignpost: "messages.gallery.decode")
         var media = ChatMedia(id: UUID().uuidString, index: 0, kind: .photo, aspect: 1, file: nil, state: .remote)
         media.thumb = try #require(FixturePictures.jpeg(index: 0, aspect: 1, width: 24))
         let tile = ChatMediaTile(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
         tile.show(media, pictures: pictures, radius: 0)
-        // Scrolled away before the stand-in came: its decode is cancelled.
         pictures.cancel(media)
         // Back on screen: the same item.
         tile.show(media, pictures: pictures, radius: 0)
@@ -1047,9 +1004,8 @@ import UIKit
         #expect(tile.imageView.image != nil, "the tile shows its stand-in")
     }
 
-    /// Every item of every tab is reachable: scrolling to the end reads page after page until
-    /// the tab's last, and the list then holds each item once, pins included (independent
-    /// review 7).
+    /// Scrolling to the end reads page after page, and the list then holds each item once, pins
+    /// included.
     @MainActor @Test(arguments: [ChatGalleryTab.media, .links, .files])
     func everyItemIsReachableAcrossPages(_ tab: ChatGalleryTab) async throws {
         let model = MessagesFixtureModel(.gallery)
@@ -1070,7 +1026,6 @@ import UIKit
                         }
                     }
             }
-            // Every item the model has for the tab, page by page.
             var expected = Set((await model.galleryPinned(tab, in: chat, includeHidden: true)).map(\.id))
             var cursor: ChatGalleryCursor?
             repeat {
@@ -1102,9 +1057,7 @@ import UIKit
         }
     }
 
-    /// First-page, inactive-tab and stale-page landings compute the visit's notes off the main
-    /// thread rather than scanning all previously loaded tabs in synchronous `noteItems()`
-    /// (review round 1, 3.1).
+    /// Not a scan of all loaded tabs in `noteItems()`.
     @MainActor @Test func noteItemsRunsOffMainOnEveryLanding() async throws {
         let model = MessagesFixtureModel(.gallery)
         let chat = MessagesFixtureModel.GalleryConversation.crew
@@ -1141,7 +1094,6 @@ import UIKit
                     && !controller.listedForTest.contains { $0.media?.state == .loading }
             }
 
-            // Switch to Files and let its first page land: no synchronous `noteItems()` or whole-list pass.
             model.holdsGalleryReads = true
             controller.pickForTest(.files)
             let passesBeforeFilesFirstPage = controller.wholeListPassesForTest
@@ -1159,8 +1111,7 @@ import UIKit
             #expect(controller.wholeListPassesForTest == passesBeforeFilesFirstPage, "Files first-page landing ran off main")
             try #require(!controller.tabAtEndForTest, "Files has a second page")
 
-            // Start Files' second page, switch back to Media so Files is inactive, then let that page
-            // land: `noteItems` runs off main and `wholeListPassesForTest` does not grow.
+            // Files' second page lands while Files is inactive.
             model.holdsGalleryReads = true
             let list = controller.collectionView!
             try await until(controller, "Files second page read starts", each: {
@@ -1180,8 +1131,7 @@ import UIKit
             }
             #expect(controller.wholeListPassesForTest == passesBeforeInactivePage, "inactive tab page landing ran noteItems off main")
 
-            // Stale-page landing: switch to Links, let its first page land, start its second page and
-            // mutate the chat while that page is in flight so it lands stale.
+            // Links' second page lands stale: the chat changes while it is in flight.
             model.holdsGalleryReads = true
             controller.pickForTest(.links)
             let passesBeforeLinksFirstPage = controller.wholeListPassesForTest
@@ -1227,13 +1177,8 @@ import UIKit
         }
     }
 
-    /// A landing's incremental change, applied step by step from the old list, never holds an item
-    /// twice and ends at the new list: a pin moving between sections, a reorder, an item new to the
-    /// list and one that left, appended older months, new sections inserted before existing months
-    /// (such as advancing the clock from April to May across midnight) or between kept sections,
-    /// `.coverRow` activating when an older page brings the first covered item, and kept empty
-    /// sections; only a section removal or reorder returns nil (whole apply) (review round 2, 3.1;
-    /// review round 3, 3.2).
+    /// Applied step by step from the old list. Only a section removal or reorder returns nil (a
+    /// whole apply).
     @Test func aLandingsStepsHoldEachItemOnceAndEndAtTheNewList() throws {
         typealias S = ChatInfoViewController.Section
         typealias I = ChatInfoViewController.Item
@@ -1279,27 +1224,24 @@ import UIKit
             for section in new.sectionIdentifiers { #expect(now[section] == new.itemIdentifiers(inSection: section)) }
             return steps
         }
-        // Reserved empty `.coverRow` and current month (`may`) stay at the top so first cover and
-        // first current-month message land via section steps rather than a whole-list apply.
+        // The empty `.coverRow` and the current month (`may`) keep their places at the top, so
+        // their first items land by steps.
         let old = list([
             (.tabs, []), (.coverRow, []), (.pinned(.media), gallery(["p1"])),
             (.month(.media, may), []), (.month(.media, april), gallery(["a1", "a2", "a3"])), (.month(.media, march), gallery(["m1", "m2"])),
         ])
-        // a2 pinned (leaves April for the pins), p1 unpinned (back to March), April reordered, m2
-        // gone, n1 new.
+        // a2 pinned, p1 unpinned (back to March), April reordered, m2 gone, n1 new.
         let new = list([
             (.tabs, []), (.coverRow, []), (.pinned(.media), gallery(["a2"])),
             (.month(.media, may), []), (.month(.media, april), gallery(["a3", "a1", "n1"])), (.month(.media, march), gallery(["p1", "m1"])),
         ])
         try applySteps(from: old, to: new)
         #expect(ChatInfoViewController.steps(from: old, to: old)?.isEmpty == true, "nothing changed: no step")
-        // First item arriving in the current month (`may`) lands via section steps.
         let firstInCurrentMonth = list([
             (.tabs, []), (.coverRow, []), (.pinned(.media), gallery(["p1"])),
             (.month(.media, may), gallery(["y1"])), (.month(.media, april), gallery(["a1", "a2", "a3"])), (.month(.media, march), gallery(["m1", "m2"])),
         ])
         try applySteps(from: old, to: firstInCurrentMonth)
-        // Older page brings the first covered item (activating `.coverRow`) plus an older month (`feb`).
         let appendedAndCovered = list([
             (.tabs, []), (.coverRow, [.cover(fills: false)]), (.pinned(.media), []),
             (.month(.media, may), gallery(["y1"])), (.month(.media, april), gallery(["a1", "a2", "a3", "p1"])),
@@ -1313,7 +1255,6 @@ import UIKit
             (.month(.media, march), []), (.month(.media, feb), gallery(["f1", "f2"])),
         ])
         try applySteps(from: appendedAndCovered, to: firstPin)
-        // First page after loading status appends `.coverRow`, `.pinned`, current month and older month.
         let loading = list([(.tabs, []), (.status, [.loading])])
         let loaded = list([
             (.tabs, []), (.status, []), (.coverRow, []), (.pinned(.files), []),
@@ -1321,8 +1262,7 @@ import UIKit
         ])
         try applySteps(from: loading, to: loaded)
 
-        // New month inserted BEFORE existing months (April -> May across midnight), with a pinned
-        // item unpinning into the newly inserted month at the same time.
+        // May comes before April, and a pinned item unpins into it at the same time.
         let aprilOnly = list([
             (.tabs, []), (.coverRow, []), (.pinned(.media), gallery(["p1"])),
             (.month(.media, april), gallery(["a1", "a2"])), (.month(.media, march), gallery(["m1"])),
@@ -1335,7 +1275,6 @@ import UIKit
         let maySteps = try applySteps(from: aprilOnly, to: mayInserted)
         #expect(maySteps.contains(.insertSection(.month(.media, may), before: .month(.media, april))))
 
-        // Multiple consecutive sections inserted before an existing month plus a middle month.
         let sparse = list([
             (.tabs, []), (.pinned(.media), []), (.month(.media, april), gallery(["a1"])), (.month(.media, feb), gallery(["f1"])),
         ])
@@ -1349,7 +1288,7 @@ import UIKit
         #expect(denseSteps.contains(.insertSection(.month(.media, may), before: .month(.media, april))))
         #expect(denseSteps.contains(.insertSection(.month(.media, march), before: .month(.media, feb))))
 
-        // A section reorder or removal returns nil (whole apply).
+        // A whole apply.
         let reorderedMonths = list([
             (.tabs, []), (.coverRow, []), (.pinned(.media), gallery(["p1"])),
             (.month(.media, may), []), (.month(.media, march), gallery(["m1", "m2"])), (.month(.media, april), gallery(["a1", "a2", "a3"])),
@@ -1361,10 +1300,8 @@ import UIKit
         ])
         #expect(ChatInfoViewController.steps(from: old, to: removedMonth) == nil, "section removal: whole list")
 
-        // End-to-end through `ChatInfoViewController.plan(_:)`: start in April (`now: aprilDate`,
-        // so May does not exist yet), then advance the clock across midnight to May (`now: mayDate`)
-        // as a May item arrives. Require non-nil steps inserting May before April, items once each,
-        // and final snapshot equal to a fresh whole apply (`applied: nil, now: mayDate`).
+        // Through `ChatInfoViewController.plan(_:)`, from April (no May yet) across midnight to May
+        // as a May item arrives. The final snapshot equals a fresh whole apply.
         let aprilDate = try #require(Calendar.current.date(from: DateComponents(year: 2026, month: 4, day: 30, hour: 23, minute: 59)))
         let mayDate = try #require(Calendar.current.date(from: DateComponents(year: 2026, month: 5, day: 1, hour: 0, minute: 5)))
         let marchDate = try #require(Calendar.current.date(from: DateComponents(year: 2026, month: 3, day: 10, hour: 12)))
@@ -1407,8 +1344,7 @@ import UIKit
             )
         }
 
-        // Advancing April→May when April was reserved empty (only older March items present) also
-        // stays non-nil steps by keeping empty April in place and inserting May before it.
+        // April is reserved and empty: it stays in place, and May goes before it.
         let emptyAprilPlan = ChatInfoViewController.plan(ChatInfoViewController.ListInputs(
             structure: structure, tab: .media, data: ChatInfoViewController.TabData(items: [marchShown], loaded: true),
             cover: openCover, hidesMedia: false, marks: [], before: [:], shownItems: [:], applied: nil, basis: 0, now: aprilDate, galleryIDs: galleryIDs
@@ -1437,10 +1373,7 @@ import UIKit
         #expect(olderCoverPlan.snapshot.itemIdentifiers(inSection: .coverRow) == [.cover(fills: false)])
     }
 
-    /// Leaving Info open across an April→May month change applies the new May section before April
-    /// through the live `UICollectionViewDiffableDataSource` via incremental steps with
-    /// `wholeListPassesForTest` flat and a final snapshot equal to a fresh whole apply
-    /// (review round 3, 3.2).
+    /// Through the live `UICollectionViewDiffableDataSource`, by steps.
     @MainActor @Test func aNewMonthAfterMidnightLandsViaStepsWithoutAWholeApply() async throws {
         let model = MessagesFixtureModel(.media)
         let chat = MessagesFixtureModel.MediaConversation.photos
@@ -1470,7 +1403,6 @@ import UIKit
             let passesBefore = controller.wholeListPassesForTest
             let appliesBefore = controller.listAppliesForTest.count
 
-            // Advance the clock from April to May and deliver a May photo.
             clockNow = mayDate
             let mayMessage = makePhotoMessage(date: mayDate)
             model.replaceHistory([aprilMessage, mayMessage], in: chat)
@@ -1488,7 +1420,7 @@ import UIKit
             let allBySection = !landed.isEmpty && landed.allSatisfy(\.bySection)
             #expect(allBySection, "April→May rollover landed via incremental steps")
 
-            // Compare live collection view snapshot against a fresh whole apply (`applied: nil`).
+            // A fresh whole apply (`applied: nil`).
             let mayItems = await model.galleryPage(.media, in: chat, after: nil, includeHidden: true).items
             let structure = ChatInfoViewController.Structure(exists: model.summary(chat) != nil, isGroup: model.summary(chat)?.isGroup ?? false, canEdit: controller.state.canEdit)
             let wholeMayPlan = ChatInfoViewController.plan(ChatInfoViewController.ListInputs(
@@ -1497,7 +1429,7 @@ import UIKit
                 hidesMedia: false, marks: model.summary(chat)?.hiddenMessageIDs, before: [:], shownItems: [:],
                 applied: nil, basis: 0, now: mayDate, galleryIDs: controller.galleryIDs
             ))
-            // Drop the empty `.status` placeholder kept from initial loading when comparing sections.
+            // The empty `.status` placeholder is left from the initial loading.
             let liveSections = controller.sectionIdentifiersForTest.filter {
                 !($0 == .status && controller.itemIdentifiersForTest(in: .status).isEmpty)
             }
@@ -1511,9 +1443,8 @@ import UIKit
         }
     }
 
-    /// A scroll to the end while the tab is read again finds the list busy: the next page is read
-    /// once the read again lands, without waiting for another scroll (tier1-m: a page asked for
-    /// then was lost and the list stopped growing).
+    /// The list is busy: the next page is read once the read again lands, without waiting for
+    /// another scroll.
     @MainActor @Test func aPageAskedForDuringAReadAgainIsReadWhenItLands() async throws {
         let model = MessagesFixtureModel(.gallery)
         let chat = MessagesFixtureModel.GalleryConversation.crew
@@ -1528,7 +1459,6 @@ import UIKit
             let other = try #require(unpinnedItem)
             model.setGalleryPinned(true, item: other, in: chat)
             try await until(controller, "the read again starts") { controller.refreshingForTest }
-            // The end on screen: its cells ask for the next page while the tab is read again.
             let list = controller.collectionView!
             controller.view.layoutIfNeeded()
             list.layoutIfNeeded()
@@ -1550,8 +1480,6 @@ import UIKit
         }
     }
 
-    /// A link picture still being decoded for an item that is covered stops with it: none is
-    /// left running for an item no longer listed (independent review 6).
     @MainActor @Test func aCoveredLinksPictureStops() async throws {
         let model = MessagesFixtureModel(.gallery)
         let chat = MessagesFixtureModel.GalleryConversation.crew
@@ -1559,7 +1487,7 @@ import UIKit
         host.hidesMedia = false
         try await withOpenInfo(model, chat, host: host) { controller, _ in
             defer { controller.holdsLinkDecodesForTest = false }
-            // Decodes wait before they begin, so they are under way when the links are covered.
+            // Held before they begin, so they are under way when the links are covered.
             controller.holdsLinkDecodesForTest = true
             controller.pickForTest(.links)
             try await until(controller, "the links are listed", each: {
@@ -1576,9 +1504,7 @@ import UIKit
             #expect(controller.linkDecodesForUnlisted == 0)
             let noLinksListed = controller.listedForTest.allSatisfy { $0.link == nil }
             #expect(noLinksListed)
-            // Every decode of what left stops with the same apply: none runs on for what is covered.
             #expect(controller.linkDecodes == 0, "nothing decodes for what is covered")
-            // Let go, each ends without keeping a picture for what is covered.
             let started = controller.linkDecodesStartedForTest
             controller.holdsLinkDecodesForTest = false
             try await until(controller, "every decode came to its end") { controller.linkDecodesEndedForTest == started }
@@ -1587,8 +1513,7 @@ import UIKit
         }
     }
 
-    /// A link that leaves (covered) and comes back before its cancelled decode ends asks for its
-    /// picture again, and gets it (independent review 9).
+    /// It comes back before its cancelled decode ends.
     @MainActor @Test func aLinkBackBeforeItsCancelledDecodeEndsGetsItsPicture() async throws {
         let model = MessagesFixtureModel(.gallery)
         let chat = MessagesFixtureModel.GalleryConversation.crew
@@ -1611,8 +1536,8 @@ import UIKit
             host.covered = Set(links.map(\.message))
             host.changed?()
             #expect(controller.linkDecodes == 0, "the decodes stop with their items")
-            // Back while those decodes are still held. Covering every link collapsed the list's height
-            // and clamped the scroll back to the top; once the rows return, scroll back to them.
+            // Covering every link collapsed the list and clamped the scroll to the top, so scroll
+            // back to the rows.
             host.covered = []
             host.changed?()
             try await until(controller, "the links ask again", each: {
@@ -1636,8 +1561,7 @@ import UIKit
         }
     }
 
-    /// Two Saves held at the gate together both answer once the read lands: each keeps its own
-    /// callback rather than overwriting one shared test hook.
+    /// Each keeps its own callback rather than one shared test hook.
     @MainActor @Test func twoHeldSavesBothAnswerThroughTheGate() async throws {
         let model = MessagesFixtureModel(.hidden)
         let chat = MessagesFixtureModel.MediaConversation.ivy
@@ -1666,8 +1590,8 @@ import UIKit
         }
     }
 
-    /// While a Pin's move waits for its fade before applying the fresh list, `reading` stays true
-    /// so an action on a photo unsent in that same refresh is still gated and refused.
+    /// `reading` stays true while a Pin's move waits for its fade, so an action on a photo unsent
+    /// in that same refresh is still refused.
     @MainActor @Test func anActionDuringAPinMoveStillWaitsAtTheGate() async throws {
         let model = MessagesFixtureModel(.hidden)
         let chat = MessagesFixtureModel.MediaConversation.ivy
@@ -1696,13 +1620,12 @@ import UIKit
         }
     }
 
-    /// A link covered in the visit before Info hears starts no picture decode, and once uncovered
-    /// visible link rows ask for their pictures.
+    /// Once uncovered, the visible link rows ask for their pictures.
     @MainActor @Test func aLinkCoveredBeforeInfoHearsStartsNoDecode() async throws {
         let model = MessagesFixtureModel(.gallery)
         let chat = MessagesFixtureModel.GalleryConversation.crew
-        // Keep pictured links below the initial viewport and prefetch range so none starts
-        // decoding while uncovered before `host.covered` is set.
+        // Pictured links stay below the viewport and the prefetch range, so none starts decoding
+        // before the cover.
         var history = model.messages(in: chat)
         for index in 0..<30 {
             history.append(ChatMessage(
@@ -1724,7 +1647,7 @@ import UIKit
             }) {
                 controller.selectedTab == .links && !controller.readingForTest && controller.listedForTest.contains { $0.link != nil }
             }
-            // Cover every link in the visit without telling Info yet, then scroll pictured rows on screen.
+            // Info is not told yet.
             let links = controller.listedForTest.filter { $0.link != nil }
             let beforeCover = controller.linkDecodesStartedForTest
             host.covered = Set(links.map(\.message))
@@ -1738,8 +1661,7 @@ import UIKit
                 controller.scrollToItemForTest(firstPictured.id)
             }
             #expect(controller.linkDecodesStartedForTest == beforeCover && controller.linkDecodes == 0, "covered in live visit: no decode starts")
-            // Cover all pictured links (leaving plain links so scroll does not collapse) and tell Info,
-            // then uncover: the uncovered visible links ask for their pictures.
+            // The plain links stay, so the scroll does not collapse.
             let pictured = links.filter { $0.link?.thumb != nil || $0.link?.imageFile != nil }
             let hasVisiblePictured = pictured.contains { controller.cellForTest($0.id) != nil }
             try #require(hasVisiblePictured)
@@ -1762,9 +1684,8 @@ import UIKit
         }
     }
 
-    /// Unhiding and then rehiding a gallery-only message while the first asynchronous note is
-    /// held off main delivers both transitions to the host in start order (none dropped), so the
-    /// visit's previous Show All grant is cleared and the message covers again (review round 2, 3.4).
+    /// Both arrive in start order while the first note is held off main, so the visit's Show All
+    /// grant is cleared and the message covers again.
     @MainActor @Test func unhideThenRehideInFlightNotesPreserveOrderAndClearGrant() async throws {
         let model = MessagesFixtureModel(.gallery)
         let chat = MessagesFixtureModel.GalleryConversation.crew
@@ -1779,14 +1700,12 @@ import UIKit
             let targetMessage = target.message
             let carries = ChatGalleryRules.carriesMedia(target)
 
-            // Hide the gallery-only message and let the note reach the visit.
             model.update(chat) { $0.hiddenMessageIDs.insert(targetMessage) }
             try await until(controller, "hidden gallery-only message is noted and covered") {
                 host.visit?.markedElsewhere.contains(targetMessage) == true
                     && host.galleryIsCovered(ChatGalleryCoverQuery(message: targetMessage, isMarked: true, carriesMedia: carries))
             }
 
-            // Show All grants the gallery-only message in this visit.
             controller.showAllForTest()
             try await until(controller, "Show All grants the hidden gallery-only message", each: {
                 controller.view.layoutIfNeeded()
@@ -1803,7 +1722,6 @@ import UIKit
             let deliveredBefore = controller.notesDeliveredForTest
             let heldBefore = controller.notesHeldForTest
 
-            // Hold the first off-main note (unhide), then rehide before it returns.
             controller.holdsNotesForTest = true
             model.update(chat) { $0.hiddenMessageIDs.remove(targetMessage) }
             try await until(controller, "unhide note is queued and held off main") {
@@ -1829,9 +1747,8 @@ import UIKit
         }
     }
 
-    /// Hide Media turned off and on again while the first note waits off main: each note diffs and
-    /// delivers with the flag of its own moment, so the off reaches the visit (the gallery-only
-    /// Show All grant ends) and the on covers the item again (Codex round 3, chat-gallery).
+    /// Each note carries the flag of its own moment: the off reaches the visit (the Show All grant
+    /// ends) and the on covers the item again.
     @MainActor @Test func hideMediaOffThenOnInFlightNotesEndTheGalleryGrant() async throws {
         let model = MessagesFixtureModel(.gallery)
         let chat = MessagesFixtureModel.GalleryConversation.crew
@@ -1840,7 +1757,7 @@ import UIKit
         host.visit = HiddenVisit()
         try await withOpenInfo(model, chat, host: host) { controller, _ in
             defer { controller.holdsNotesForTest = false }
-            // Listed with Hide Media off (covered items are never listed), then it goes on.
+            // Covered items are never listed, so Hide Media goes on after.
             let historyIDs = Set(model.messages(in: chat).map(\.id))
             let candidate = controller.listedForTest.first {
                 !historyIDs.contains($0.message) && ChatGalleryRules.carriesMedia($0)
@@ -1869,8 +1786,7 @@ import UIKit
             let heldBefore = controller.notesHeldForTest
             let flagsBefore = host.notedHidesMedia.count
 
-            // Off, held off main; then on again before it is delivered. The chat's own flag
-            // (the host's) follows the model at once, as the chat screen's does.
+            // The host's flag follows the model at once, as the chat screen's does.
             controller.holdsNotesForTest = true
             model.setHidesMedia(false, for: chat)
             host.hidesMedia = false
@@ -1894,10 +1810,8 @@ import UIKit
         }
     }
 
-    /// Under Hide Media, `ChatGalleryRules.shown` keeps `coverRow == true` even after Show All
-    /// reveals everything loaded. Calling Show All (including when nothing loaded is covered) must
-    /// not leave a sticky fade flag that forces subsequent landings through synchronous whole-list
-    /// applies.
+    /// `coverRow` stays true under Hide Media even with everything shown. That must not leave a
+    /// fade flag that forces later landings through whole-list applies.
     @MainActor @Test func showAllUnderHideMediaDoesNotLeaveSubsequentLandingsWholeList() async throws {
         let model = MessagesFixtureModel(.gallery)
         let chat = MessagesFixtureModel.GalleryConversation.crew
@@ -1936,8 +1850,6 @@ import UIKit
                     && !controller.listedForTest.contains { $0.media?.state == .loading }
             }
 
-            // A second Show All when every loaded item is already shown must not leave a sticky
-            // crossfade flag even though `coverRow` stays true under Hide Media.
             controller.showAllForTest()
             try await until(controller, "second Show All settles", each: {
                 controller.view.layoutIfNeeded()
@@ -1976,9 +1888,8 @@ import UIKit
         }
     }
 
-    /// A model mutation arriving while `refresh(_:)` is already in flight (`changedMeanwhile`)
-    /// starts a fresh read directly without leaving `waitsForRead` flipped or falling back to a
-    /// synchronous whole-list apply on main.
+    /// `changedMeanwhile` starts a fresh read, without leaving `waitsForRead` flipped or a
+    /// whole-list apply on main.
     @MainActor @Test func aChangeArrivingDuringARefreshStaysSectionBySectionWithoutWholeApply() async throws {
         let model = MessagesFixtureModel(.gallery)
         let chat = MessagesFixtureModel.GalleryConversation.crew
@@ -2006,9 +1917,7 @@ import UIKit
             controller.pinForTest(firstPin.id, true)
             try await until(controller, "first pin refresh starts") { controller.refreshingForTest }
             // The tapped pin's own move is planned off main and does not wait for the held reads.
-            // Let it land first: on a loaded machine the plan could otherwise still be in flight
-            // when the fresh read lands, and that landing cancels it (`pinMovesDiscarded`) instead
-            // of the move applying, so the wait below never saw a move apply.
+            // It must land first: the fresh read's landing would cancel it (`pinMovesDiscarded`).
             try await until(controller, "the tapped pin's own move lands while its refresh is held", each: {
                 controller.view.layoutIfNeeded()
                 controller.collectionView.layoutIfNeeded()
@@ -2016,14 +1925,14 @@ import UIKit
                 controller.pinMovesAppliedForTest > movesBefore
             }
 
-            // Mutate again while the first refresh is paused so `changedMeanwhile` is true on landing.
+            // So `changedMeanwhile` is true on landing.
             model.setGalleryPinned(true, item: secondPin, in: chat)
             try await until(controller, "controller observes second change while first refresh is in flight") {
                 !controller.changeUnreadForTest
             }
 
             model.holdsGalleryReads = false
-            // Timed out once in 11 loaded runs (2026-12-15): the message says which part never came.
+            // So a timeout says which part never came.
             try await until(controller, "fresh read lands with both pins: reading \(controller.readingForTest), refreshing \(controller.refreshingForTest), pin moves \(controller.pinMovesAppliedForTest) of more than \(movesBefore), first pinned \(controller.listedForTest.contains { $0.id == firstPin.id && $0.isPinned }), second pinned \(controller.listedForTest.contains { $0.id == secondPin.id && $0.isPinned }), held reads \(model.holdsGalleryReads)", each: {
                 controller.view.layoutIfNeeded()
                 controller.collectionView.layoutIfNeeded()
@@ -2042,9 +1951,8 @@ import UIKit
         }
     }
 
-    /// Media section headers and status/cover rows use cached measured `.absolute` heights rather
-    /// than fixed constants, so neither wrapped month headers nor the cover row or empty state clip
-    /// at AX5 (`.accessibilityExtraExtraExtraLarge`) or `.large`.
+    /// Measured `.absolute` heights, not constants: wrapped month headers, the cover row and the
+    /// empty state must not clip.
     @MainActor @Test func theGalleryHeaderAndStatusRowsAreNotClippedAtTheLargestTextSize() async throws {
         let model = MessagesFixtureModel(.media)
         let chat = MessagesFixtureModel.MediaConversation.photos
@@ -2217,9 +2125,7 @@ import UIKit
         }
     }
 
-    /// Renaming a group from a short name to a long wrapping name at AX5 while Info shows Media
-    /// invalidates the height cache and header section version so only the header section is
-    /// re-measured and the header cell is not clipped.
+    /// From a short name to a long wrapping one at AX5: only the header section is measured again.
     @MainActor @Test func theHeaderCellIsNotClippedAfterAGroupRenameAtTheLargestTextSize() async throws {
         let model = MessagesFixtureModel(.gallery)
         let chat = MessagesFixtureModel.GalleryConversation.crew
@@ -2307,9 +2213,7 @@ import UIKit
         #expect(cache.countForTest <= FixedChoices.messagesGalleryHeightCacheLimit)
     }
 
-    /// On a 2,400-item Media gallery, a page landing that appends an older month only recomputes
-    /// the changed/appended sections in `ChatGalleryGridLayout.prepare()` rather than
-    /// re-measuring every section in the collection view.
+    /// In `ChatGalleryGridLayout.prepare()`.
     @MainActor @Test func theGridLayoutPreparesOnlyChangedSections() async throws {
         let model = MessagesFixtureModel(.gallery)
         let chat = MessagesFixtureModel.GalleryConversation.crew
@@ -2321,8 +2225,7 @@ import UIKit
             let list = controller.collectionView!
             let layout = try #require(list.collectionViewLayout as? ChatGalleryGridLayout, "Media tab uses ChatGalleryGridLayout")
 
-            // Load pages up to ~2,040 items, leaving the tail pages (bringing older months up to
-            // 2,400 items) to measure one landing at a time.
+            // The tail pages are left, to measure one landing at a time.
             var pages = 0
             while controller.listedForTest.count < 2_040 && !controller.tabAtEndForTest {
                 let before = controller.listedForTest.count
@@ -2402,9 +2305,8 @@ import UIKit
         }
     }
 
-    /// On a 400-month Media gallery (one photo per month), a one-section change (appending a photo
-    /// to one existing month) and a pin move visit only the hinted changed sections in
-    /// `ChatGalleryGridLayout` rather than calling `sectionKeyFor` across all ~404 sections.
+    /// One photo per month: a one-section change and a pin move must not call `sectionKeyFor`
+    /// across all ~404 sections.
     @MainActor @Test func theGridLayoutVisitsOnlyHintedSectionsAcross400Months() async throws {
         let model = MessagesFixtureModel(.gallery)
         let chat = model.addManyMonthsGallery(months: 400)
@@ -2452,7 +2354,7 @@ import UIKit
             try #require(totalSections >= 400, "400 month sections are loaded (got \(totalSections))")
             try #require(controller.listedForTest.count == 400, "all 400 photos are loaded")
 
-            // (1) One-section change: append one photo to one existing month.
+            // (1) Append one photo to one existing month.
             let sampleCandidate = controller.listedForTest.max { $0.date < $1.date }
             let sample = try #require(sampleCandidate, "found newest month photo")
             let sampleMedia = try #require(sample.media)
@@ -2497,7 +2399,7 @@ import UIKit
             )
             #expect(controller.wholeListPassesForTest == passesBeforeAppend, "one-month append ran zero whole-list passes")
 
-            // (2) Pin one photo from a middle month (2 changed sections: source month + .pinned).
+            // (2) Pin one photo from a middle month: two sections change.
             let sortedPhotos = controller.listedForTest.sorted { $0.date > $1.date }
             let pinTarget = sortedPhotos[sortedPhotos.count / 2]
             let lastSection = controller.sectionIdentifiersForTest.count - 1
@@ -2540,9 +2442,8 @@ import UIKit
         }
     }
 
-    /// Measurement-only report on a single 2,400-photo month: opens Media, loads up to the last
-    /// page, settles, then measures (1) a page append and (2) one pin, printing each landing's
-    /// `.apply`, `.steps`, and total main-thread CPU milliseconds from `landingPhasesForTest`.
+    /// A measurement only: a page append and one pin on a single month of 2,400 photos, each
+    /// landing's `.apply`, `.steps` and total main-thread CPU printed.
     @MainActor @Test func aBigMonthLandingReportsItsMainThreadApplyCost() async throws {
         let model = MessagesFixtureModel(.gallery)
         let chat = model.addSingleMonthGallery(count: 2_400)
@@ -2607,7 +2508,7 @@ import UIKit
             await nextMainTurn()
             try #require(!controller.tabAtEndForTest, "final page remains for measured append")
 
-            // (1) Page append onto the single big month (2,280 -> 2,400).
+            // (1) A page append (2,280 -> 2,400).
             let countBeforeAppend = controller.listedForTest.count
             let phasesBeforeAppend = controller.landingPhasesForTest.count
             list.contentOffset.y = max(0, list.contentSize.height - list.bounds.height)
@@ -2665,10 +2566,8 @@ import UIKit
         }
     }
 
-    /// On a large Media gallery, visible cells (and accessible pinned/month headers) sorted in
-    /// VoiceOver's section-then-item order read row by row in layout direction, and every month
-    /// header sits above the first tile of its section — both at the top and after scrolling to
-    /// the middle of the content.
+    /// In section-then-item order the cells read row by row, and every month header sits above its
+    /// section's first tile, at the top and in the middle of the content.
     @MainActor @Test func theGridKeepsReadingOrderForVoiceOver() async throws {
         let model = MessagesFixtureModel(.gallery)
         let chat = MessagesFixtureModel.GalleryConversation.crew
@@ -2811,7 +2710,6 @@ import UIKit
                 return visibleMonthHeaders
             }
 
-            // Every loaded non-empty month header's layout frame sits above its section's first tile.
             for sectionIndex in monthSections {
                 let headerAttrs = try #require(
                     list.layoutAttributesForSupplementaryElement(
@@ -2842,7 +2740,7 @@ import UIKit
             list.layoutIfNeeded()
             seenMonthHeaders.formUnion(try checkReadingOrder("middle"))
 
-            // Also place a middle month's header and first tiles on screen to check live header order there.
+            // A middle month too.
             let middleMonth = monthSections[monthSections.count / 2]
             let middleHeaderAttrs = try #require(
                 list.layoutAttributesForSupplementaryElement(
@@ -2861,9 +2759,8 @@ import UIKit
         }
     }
 
-    /// `ChatGalleryGridLayout` answers `scrollToItem` and `layoutAttributesForItem(at:)` accurately
-    /// for a pinned item, a first-month item, and an item deep in a later loaded page, placing each
-    /// cell fully inside the visible inset bounds and clear of the tabs bar and section headers.
+    /// Each cell must be fully inside the visible inset bounds, clear of the tabs bar and section
+    /// headers.
     @MainActor @Test func theGridScrollsToAnItemAndJumpsToIt() async throws {
         let model = MessagesFixtureModel(.gallery)
         let chat = MessagesFixtureModel.GalleryConversation.crew
@@ -3003,8 +2900,7 @@ import UIKit
         }
     }
 
-    /// A read-again at 2,400 items joins its pages off the main thread and releases the replaced
-    /// `TabData` off the main thread via `releaseLater(_:)`.
+    /// The replaced `TabData` is released off main too (`releaseLater(_:)`).
     @MainActor @Test func aReadAgainJoinsPagesAndFreesTheOldListOffMain() async throws {
         let model = MessagesFixtureModel(.gallery)
         let chat = MessagesFixtureModel.GalleryConversation.crew
@@ -3078,9 +2974,8 @@ import UIKit
         }
     }
 
-    /// Two cells showing the same downloading file (such as old and new cells during an animated
-    /// pin move) must each own their own `ChatProgressRing` so UIKit's accessory manager never
-    /// loops moving one shared view between them; reconfiguring one cell keeps its ring.
+    /// Old and new cells during a pin move show the same file: with one shared view UIKit's
+    /// accessory manager would loop moving it between them.
     @MainActor @Test func twoCellsShowingOneDownloadingFileNeverShareItsRing() async throws {
         let model = MessagesFixtureModel(.gallery)
         let chat = MessagesFixtureModel.GalleryConversation.crew
@@ -3144,7 +3039,6 @@ import UIKit
             #expect(superviewA.isDescendant(of: cellA), "cell A's ring stays inside cell A")
             #expect(superviewB.isDescendant(of: cellB), "cell B's ring stays inside cell B")
 
-            // Reconfiguring cell A for the same item keeps its existing ring instance.
             controller.configureLineForTest(cellA, loadingItem)
             cellA.setNeedsLayout()
             cellA.layoutIfNeeded()
@@ -3155,9 +3049,7 @@ import UIKit
         }
     }
 
-    /// Interned `.gallery(Int)` identifiers in the live data source are unique within every
-    /// snapshot, stay mapped to the exact same `Int` for each item string across paging, read-again
-    /// reloads, and tab switches (Media → Links → Media), and round-trip cleanly through
+    /// Across paging, read-agains and tab switches; they round-trip through
     /// `galleryIDs.string(for:)`.
     @MainActor @Test func galleryIDsAreDistinctPerItemAndStableAcrossPagesReloadsAndTabs() async throws {
         let model = MessagesFixtureModel(.gallery)
@@ -3295,10 +3187,9 @@ import UIKit
         }
     }
 
-    /// After an unsend while the gallery's refresh is held (`holdsGalleryReads`), outstanding
-    /// decode tickets for unconfirmed items are revoked synchronously, scrolling a removed photo
-    /// into view starts neither a decode nor an automatic download, and a held Share or Copy Link
-    /// for a removed item does not run once reads resume.
+    /// An unsend while the refresh is held: outstanding decode tickets are revoked at once, a
+    /// removed photo scrolled into view starts neither a decode nor a download, and a held Share or
+    /// Copy Link for it never runs.
     @MainActor @Test func anUnsendWithRefreshHeldStopsDecodesDownloadsAndActionsForRemovedItems() async throws {
         let model = MessagesFixtureModel(.media)
         let chat = MessagesFixtureModel.MediaConversation.photos
@@ -3311,9 +3202,8 @@ import UIKit
         let sampleThumb = try #require(foundThumb)
         let oldestDate = try #require(messages.map(\.date).min())
 
-        // Prepend 30 older single-photo messages so the bottom targets sit well below the initial
-        // fold and outside the prefetch window of the upper in-flight photo, while keeping all
-        // ~110 media items on page 1, plus one link message for held Copy Link.
+        // 30 older photos keep the targets below the fold and outside the prefetch window, with all
+        // media on page 1.
         var older = [ChatMessage]()
         older.reserveCapacity(30)
         for index in 0..<30 {
@@ -3373,7 +3263,7 @@ import UIKit
             let queuedPhoto = try #require(queuedCandidate, "found an undecoded photo below the initial fold")
             let queuedMedia = try #require(queuedPhoto.media)
 
-            // Start a decode for `queuedPhoto` and hold it before decoder entry while keeping it on screen.
+            // Held before the decoder, on screen.
             controller.heldDecodeMediaIDForTest = queuedMedia.id
             controller.holdsDecodesForTest = true
             #expect(controller.scrollToItemForTest(queuedPhoto.id))
@@ -3388,7 +3278,6 @@ import UIKit
             #expect(!controller.hasCachedPictureForTest(scrolledMedia))
             #expect(!model.galleryItemLoadsForTest.contains(remotePhoto.id))
 
-            // Hold the refresh and unsend all three photo messages while `queuedPhoto` is still on screen.
             model.holdsGalleryReads = true
             model.unsend(queuedPhoto.message, in: chat)
             model.unsend(scrolledMessage, in: chat)
@@ -3397,7 +3286,8 @@ import UIKit
                 controller.refreshingForTest
             }
 
-            // (1) Releasing the held decode while the refresh is held never enters the decoder or caches a picture.
+            // (1) Released while the refresh is held, the decode never enters the decoder or caches
+            // a picture.
             controller.holdsDecodesForTest = false
             try await until(controller, "held decode ends after ticket revocation") {
                 controller.activeDecodesForTest(queuedMedia.id) == 0
@@ -3407,7 +3297,7 @@ import UIKit
             #expect(controller.imagesDeliveredForTest(queuedMedia.id).load == 0, "revoked ticket delivers no image")
             #expect(!controller.hasCachedPictureForTest(queuedMedia), "revoked ticket caches no image")
 
-            // (2) Scrolling the removed photos into view while the refresh is held starts no decode or auto-download.
+            // (2) Scrolling the removed photos into view starts nothing.
             #expect(!controller.mayDecodeForTest(scrolledMedia.id), "stale list refuses decode authorization")
             let scrolledStartedBefore = controller.decodesStartedForTest(scrolledMedia.id)
             #expect(controller.scrollToItemForTest(scrolledPhoto.id))
@@ -3418,7 +3308,7 @@ import UIKit
             #expect(!controller.hasCachedPictureForTest(scrolledMedia), "removed photo is not cached")
             #expect(!model.galleryItemLoadsForTest.contains(remotePhoto.id), "removed remote photo does not auto-download")
 
-            // (3) A held Share for the removed photo is refused and never presents.
+            // (3) A held Share is refused.
             var sharePresented = false
             controller.shareSheetForTest = { _ in
                 sharePresented = true
@@ -3442,7 +3332,7 @@ import UIKit
             #expect(controller.shareOutcomeForTest.isEmpty)
             #expect(controller.mayDecodeForTest(keptMedia.id), "still-present photo can decode once refresh lands")
 
-            // (4) A held Copy Link for a removed link is refused and never runs.
+            // (4) A held Copy Link is refused.
             controller.pickForTest(.links)
             try await until(controller, "links tab lists the target link", each: {
                 controller.view.layoutIfNeeded()
@@ -3479,9 +3369,6 @@ import UIKit
         }
     }
 
-    /// A held read-again (triggered by a pin) does not block still-present tiles from decoding:
-    /// scrolling an undecoded photo tile on screen while `holdsGalleryReads` holds the refresh
-    /// starts and enters its decoder before the refresh is released.
     @MainActor @Test func aStillPresentTileScrolledInDuringAHeldRefreshDecodes() async throws {
         let model = MessagesFixtureModel(.media)
         let chat = MessagesFixtureModel.MediaConversation.photos
@@ -3510,8 +3397,7 @@ import UIKit
                 controller.refreshingForTest
             }
 
-            // Scroll the still-present undecoded tile on screen while the refresh is still held:
-            // its decode starts and enters the load decoder before reads are released.
+            // Before the reads are released.
             #expect(controller.mayDecodeForTest(targetMedia.id), "still-present tile is allowed to decode during a held refresh")
             let startedBefore = controller.decodesStartedForTest(targetMedia.id)
             #expect(controller.scrollToItemForTest(target.id), "still-present photo scrolled on screen")
@@ -3532,11 +3418,9 @@ import UIKit
         }
     }
 
-    /// When more than 256 removals occur while the gallery refresh is held, `galleryRemoved`
-    /// reports `overflowed == true` and Info falls back to refusing every decode, download,
-    /// prefetch and held action for the tab (even for the oldest removed photo whose id was
-    /// evicted from the bounded log) until the replacement list for the current revision lands,
-    /// after which still-present tiles decode again.
+    /// `galleryRemoved` reports `overflowed`: Info refuses every decode, download, prefetch and
+    /// held action for the tab until the replacement list lands, because a removed photo's id may
+    /// have left the bounded log.
     @MainActor @Test func removalLogOverflowRefusesOldestRemovedPhotoAndActionsUntilRefreshLands() async throws {
         let model = MessagesFixtureModel(.media)
         let chat = MessagesFixtureModel.MediaConversation.photos
@@ -3548,8 +3432,8 @@ import UIKit
         let foundThumb = existing.lazy.flatMap(\.media).compactMap(\.thumb).first
         let sampleThumb = try #require(foundThumb)
 
-        // 330 single-photo messages so page 1 (120 items) holds both undecoded below-fold targets
-        // and 30 photos remain after 300 removals.
+        // So page 1 (120 items) holds undecoded targets below the fold, and 30 photos remain after
+        // 300 removals.
         let baseDate = model.now.addingTimeInterval(-330 * 60)
         var messages = [ChatMessage]()
         messages.reserveCapacity(330)
@@ -3594,8 +3478,8 @@ import UIKit
             #expect(extraRemovals.count == 299)
             let removalOrder = [oldestRemoved.message] + extraRemovals
 
-            // Capture the removal cursor before any removal, hold the gallery refresh with a pin,
-            // and hold a Share action on `oldestRemoved` at the gate before the 300 removals arrive.
+            // The cursor is taken before any removal, and a Share on `oldestRemoved` is held at the
+            // gate.
             let cursorBefore = model.galleryRemoved(in: chat, since: nil).cursor
             model.holdsGalleryReads = true
             model.setGalleryPinned(true, item: pinTarget, in: chat)
@@ -3612,8 +3496,7 @@ import UIKit
             controller.shareForTest(oldestRemoved.id)
             #expect(controller.heldForTest == 1, "action for oldest photo is held at the gate before overflow")
 
-            // Perform 300 removals synchronously with `oldestRemoved` FIRST so its entry is evicted
-            // from the 256-entry removal log before Info reads the log.
+            // `oldestRemoved` first, so it is evicted from the 256-entry log before Info reads it.
             for id in removalOrder {
                 model.unsend(id, in: chat)
             }
@@ -3621,8 +3504,6 @@ import UIKit
             #expect(delta.overflowed, "300 removals overflow the 256-entry fixture removal log")
             #expect(!delta.messages.contains(oldestRemoved.message), "oldest removed photo was evicted from the bounded log")
 
-            // Info ingests the overflow, refuses the already-held action, and blocks every decode
-            // and subsequent action on the tab while the refresh remains held.
             try await until(controller, "overflow refuses the held action") {
                 controller.heldForTest == 0
             }
@@ -3648,7 +3529,6 @@ import UIKit
             #expect(!controller.hasCachedPictureForTest(oldestMedia), "evicted removed photo caches no image")
             #expect(controller.decoderEntriesForTest(stillMedia.id).load == 0, "still-present tile has not decoded before refresh lands")
 
-            // Once the replacement list for the current revision lands, still-present tiles decode again.
             model.holdsGalleryReads = false
             try await until(controller, "replacement list lands for current revision", each: {
                 controller.view.layoutIfNeeded()
@@ -3667,10 +3547,8 @@ import UIKit
         }
     }
 
-    /// On a 2,400-item gallery, a superseded off-main plan (both in `applyOffMain` and in
-    /// `movePinned`) is handed to `releaseLater(_:)` off the main thread rather than dropped on
-    /// main, and a plan whose `ListKey` no longer matches reschedules off main instead of falling
-    /// back to a synchronous whole-list `apply`.
+    /// For `applyOffMain` and `movePinned`: a superseded plan goes to `releaseLater(_:)`, and one
+    /// whose `ListKey` no longer matches is planned again off main, never a whole-list `apply`.
     @MainActor @Test func supersededAndKeyMismatchedPlansStayOffMainAndNeverRebuildWholeList() async throws {
         let model = MessagesFixtureModel(.gallery)
         let chat = MessagesFixtureModel.GalleryConversation.crew
@@ -3737,7 +3615,7 @@ import UIKit
             let passesBefore = controller.wholeListPassesForTest
             let appliesBefore = controller.listAppliesForTest.count
 
-            // 1. Superseded `applyOffMain` plan while waiting on serialized note delivery.
+            // 1. A superseded `applyOffMain` plan, waiting on note delivery.
             let heldNotesBefore1 = controller.notesHeldForTest
             let enqueuedBefore1 = controller.notesEnqueuedForTest
             let readAgainsBefore1 = controller.readAgainAppliesForTest.count
@@ -3782,7 +3660,7 @@ import UIKit
             #expect(controller.wholeListPassesForTest == passesBefore, "superseded read-again plan ran zero whole-list passes")
             #expect(controller.listsReleasedOnMainForTest == 0, "superseded read-again plan caused zero main-thread releases")
 
-            // 2. Key-mismatched `applyOffMain` plan while waiting on serialized note delivery.
+            // 2. A key-mismatched one.
             let heldNotesBefore2 = controller.notesHeldForTest
             let enqueuedBefore2 = controller.notesEnqueuedForTest
             let readAgainsBefore2 = controller.readAgainAppliesForTest.count
@@ -3794,9 +3672,8 @@ import UIKit
                     && controller.notesHeldForTest > heldNotesBefore2
             }
 
-            // Change the live cover rule without firing `host.changed?()` (mirroring a visit
-            // change arriving before its async observation turn) so `planTurn == turn` holds while
-            // `listKey().showsTheSame(as: effectiveKey)` is false.
+            // Without firing `host.changed?()`, as a visit change does before its observation turn:
+            // `planTurn == turn` holds while the key differs.
             host.covered.insert(mismatchCover.message)
             controller.holdsNotesForTest = false
             try await until(controller, "key-mismatched read-again reschedules off main and lands", each: {
@@ -3882,17 +3759,14 @@ import UIKit
         }
     }
 
-    /// A pin move whose off-main plan is held while the gallery's live key changes re-plans off
-    /// main and lands through its crossfade motion (never falling back to a bare cut) with the
-    /// moving tile staying visible across every sampled frame.
+    /// The gallery's key changes while the plan is held: it is planned again off main and lands
+    /// with its crossfade, the tile visible in every sampled frame.
     @MainActor @Test func aPinMoveDuringAHeldReloadLandsWithItsCrossfadeAndTheTileNeverBlanks() async throws {
         try await verifyHeldPinMoveLanding(forceCrossfade: true, expectedMotion: "crossfade")
     }
 
     /// The spring form of `aPinMoveDuringAHeldReloadLandsWithItsCrossfadeAndTheTileNeverBlanks`
-    /// (Reduce Motion off): keeps the moving tile at full ink while the plan is held and
-    /// re-planned on key mismatch, then runs `stepFadeOut` into the `Motion.contentSpring` landing
-    /// without leaving the tile blank across sampled frames.
+    /// (Reduce Motion off).
     @MainActor @Test func aPinMoveDuringAHeldReloadLandsWithItsSpringAndTheTileNeverBlanks() async throws {
         try await verifyHeldPinMoveLanding(forceCrossfade: false, expectedMotion: "spring")
     }
@@ -3946,8 +3820,8 @@ import UIKit
             try #require(controller.listedForTest.count >= 2_400, "all 2,400 media items loaded")
             try #require(controller.listsReleasedOnMainForTest == 0, "no main-thread release during setup")
 
-            // Position the viewport so both `.pinned(.media)` (destination) and the newest month's
-            // top rows (source) stay on screen before and after `.coverRow` activates.
+            // Both the pinned section and the newest month's top rows stay on screen before and
+            // after `.coverRow` activates.
             let pinnedSection = try #require(
                 controller.sectionIdentifiersForTest.firstIndex(of: .pinned(.media)),
                 "pinned section exists"
@@ -4016,8 +3890,7 @@ import UIKit
                 "moving tile stayed at full ink while plan was held (min presentation opacity \(holdMinOpacity))"
             )
 
-            // Change the live cover rule without firing `host.changed?()` so `planTurn == turn`
-            // holds while `listKey().showsTheSame(as: effectiveKey)` is false.
+            // Without firing `host.changed?()`: `planTurn == turn` holds while the key differs.
             host.covered.insert(coverTarget.message)
             controller.holdsPinMovePlanForTest = false
             try await until(controller, "key-mismatched pin-move re-plans off main and lands", each: {
@@ -4030,7 +3903,7 @@ import UIKit
                     && !controller.listedForTest.contains { $0.id == coverTarget.id }
             }
 
-            // Keep sampling across the crossfade (0.2 s) / contentSpring (~0.3 s) settle window.
+            // Across the crossfade (0.2 s) or the spring (about 0.3 s).
             try await sampler.waitForFrames(24, seconds: 5) {
                 guard let cell = controller.cellForTest(targetID), !cell.isHidden else {
                     return false
@@ -4062,9 +3935,8 @@ import UIKit
         }
     }
 
-    /// On the 2,400-item gallery with Reduce Motion off, a Pin/Unpin tap flips the on-screen
-    /// tile's `pinPlate` immediately on the tap frame (before any `await`) and commits the move's
-    /// first display-frame motion within 100 ms across 3 consecutive pin/unpin taps.
+    /// `pinPlate` flips before any `await`, and the move's first display-frame motion comes within
+    /// 100 ms, across 3 taps.
     @MainActor @Test func aPinTapAnswersAtOnceAndMovesWithin100msOnTheLargeGallery() async throws {
         try #require(!UIAccessibility.isReduceMotionEnabled, "requires Reduce Motion off")
         let model = MessagesFixtureModel(.gallery)
@@ -4106,8 +3978,7 @@ import UIKit
             await nextMainTurn()
             try #require(controller.listedForTest.count >= 2_400, "all 2,400 media items loaded")
 
-            // Position the viewport so both `.pinned(.media)` and the newest month's top rows stay
-            // on screen across pin and unpin moves.
+            // Both the pinned section and the newest month's top rows stay on screen.
             let pinnedSection = try #require(
                 controller.sectionIdentifiersForTest.firstIndex(of: .pinned(.media)),
                 "pinned section exists"
@@ -4157,9 +4028,7 @@ import UIKit
 
                 controller.pinForTest(targetID, pin)
 
-                // Immediately after the tap call returns (before any await): the on-screen tile's
-                // pinPlate and accessibilityValue already reflect the new pinned state, with no
-                // snapshot apply or whole-list pass.
+                // Before any `await`: no snapshot apply or whole-list pass yet.
                 let tileOnTap = try #require(
                     controller.cellForTest(targetID) as? ChatGalleryTileCell,
                     "\(label): target tile remains visible on the tap frame"
@@ -4207,7 +4076,7 @@ import UIKit
                 )
                 #expect(controller.wholeListPassesForTest == passesBefore, "\(label): zero whole-list passes")
 
-                // Let the spring and fade-in finish completely so the next tap starts from full ink.
+                // So the next tap starts from full ink.
                 let settleSampler = PinMoveFrameSampler(controller: controller, targetID: targetID)
                 settleSampler.start()
                 defer { settleSampler.stop() }
@@ -4228,9 +4097,8 @@ import UIKit
         }
     }
 
-    /// Hosted 2,400-item Trail Crew Media gallery settled with Reduce Motion off and both
-    /// `.pinned(.media)` and the newest month's top rows positioned on screen, returning an
-    /// on-screen unpinned ready photo for pin-move tests.
+    /// Settled, with Reduce Motion off and both the pinned section and the newest month's top rows
+    /// on screen. Returns an unpinned ready photo on screen.
     @MainActor private func withLargeMediaGalleryForPinTest<Setup>(
         beforeOpen: @MainActor (MessagesFixtureModel, UUID) async throws -> Setup,
         _ body: @MainActor (MessagesFixtureModel, UUID, ChatInfoViewController, ChatGalleryItem, Setup) async throws -> Void
@@ -4316,9 +4184,8 @@ import UIKit
         }
     }
 
-    /// Holding the model's re-read does not block a Pin move: the local off-main plan lands the
-    /// tile in `.pinned` with spring motion while the model's read-again is still held, and when
-    /// the matching read returns afterwards it applies no second landing motion or visible apply.
+    /// The local plan lands with spring motion; the matching read that returns afterwards applies
+    /// no second motion.
     @MainActor @Test func aPinMoveLandsBeforeTheModelReadReturns() async throws {
         try await withLargeMediaGalleryForPinTest { model, _, controller, target in
             defer { model.holdsGalleryRereadsForTest = false }
@@ -4399,9 +4266,8 @@ import UIKit
         }
     }
 
-    /// When the model's re-read lands after a local pin move with a different list (one item added
-    /// and another removed while the read was held), Info reconciles to the model's exact list in
-    /// at most one further section-steps apply, with no second pin fade and no blank frame.
+    /// One item added and another removed while the read was held: at most one further steps apply,
+    /// no second pin fade and no blank frame.
     @MainActor @Test func aReadLandingAfterTheMoveWithADifferentListEndsAtTheModelList() async throws {
         try await withLargeMediaGalleryForPinTest(beforeOpen: { model, chat in
             let firstPage = await model.galleryPage(.media, in: chat, after: nil, includeHidden: true)
@@ -4462,8 +4328,7 @@ import UIKit
             let appliesAfterLocalMove = controller.listAppliesCountForTest
             let motionsAfterLocalMove = controller.pinMoveLandingMotionsForTest.count
 
-            // While the re-read is still held: remove one item and add another (preserving total
-            // item count so reconciliation must verify list contents, not just counts).
+            // The count stays the same, so the reconciliation must compare contents.
             model.unsend(setup.removedMessageID, in: chat)
             let addedMessageID = UUID()
             var added = ChatMessage(
@@ -4526,9 +4391,7 @@ import UIKit
         }
     }
 
-    /// When the model refuses a pin write after the local move has landed, Info moves the tile
-    /// back to the model's list with the same spring motion, hides the pin plate again, and keeps
-    /// the tile from blanking across sampled frames.
+    /// With the same spring motion, and the pin plate hidden again.
     @MainActor @Test func aRefusedPinWriteMovesTheTileBack() async throws {
         try await withLargeMediaGalleryForPinTest { model, _, controller, target in
             defer {
@@ -4601,9 +4464,8 @@ import UIKit
         }
     }
 
-    /// A fast double tap (pin then unpin of the same photo before the first local plan returns)
-    /// discards the first plan off main via `releaseLater`, lands exactly once at the final
-    /// unpinned state with no stale move, and keeps the tile from blanking.
+    /// Pin then unpin before the first plan returns: that plan is discarded off main, and the tile
+    /// lands once.
     @MainActor @Test func aFastDoubleTapLandsOnceAtTheFinalState() async throws {
         try await withLargeMediaGalleryForPinTest { model, _, controller, target in
             defer {
@@ -4679,10 +4541,8 @@ import UIKit
         }
     }
 
-    /// Two racing off-main landings where the older plan finishes after the newer one apply only
-    /// the newer list once: the 2-section landing calls `dataSource.apply` once (not once per
-    /// section step), and the older snapshot is dropped and released off main without overwriting
-    /// the newer list.
+    /// The newer list is applied once (not once per section step); the older snapshot is released
+    /// off main.
     @MainActor @Test func twoRacingLandingsApplyOnlyTheNewerListOnce() async throws {
         let model = MessagesFixtureModel(.media)
         let chat = MessagesFixtureModel.MediaConversation.photos
@@ -4734,8 +4594,7 @@ import UIKit
             let droppedBefore = controller.offMainPlansDroppedForTest
             let appliesBefore = controller.listAppliesForTest.count
 
-            // Hold only the first landing's handoff so the second landing races ahead and applies
-            // first, then let the older plan finish after the newer one.
+            // So the older plan finishes after the newer one.
             controller.holdsNextOffMainPlanForTest = true
             model.setGalleryPinned(true, item: olderPin, in: chat)
             try await until(controller, "older landing plan pauses before handoff") {
@@ -4793,7 +4652,7 @@ import UIKit
         }
     }
 
-    /// Downloading a remote Trail Crew video assigns the fixture video URL, not a photo JPEG.
+    /// Not a photo's JPEG.
     @MainActor @Test func downloadingRemoteCrewVideoUsesVideoFile() async throws {
         let model = MessagesFixtureModel(.gallery)
         let crew = MessagesFixtureModel.GalleryConversation.crew
@@ -4816,9 +4675,7 @@ import UIKit
         }
     }
 
-    /// When a read-again landing becomes ready while a gate-held action's item read is still in
-    /// flight, the landing yields until the held action finishes (`finish` runs) before applying
-    /// on main.
+    /// The held action's item read is still in flight: `finish` runs before the landing applies.
     @MainActor @Test func aHeldActionFinishesBeforeALandingThatIsReady() async throws {
         let model = MessagesFixtureModel(.gallery)
         let chat = MessagesFixtureModel.GalleryConversation.crew
@@ -4904,9 +4761,8 @@ import UIKit
         }
     }
 
-    /// When a gate-held action's item read stays stuck, a ready landing waits at most one display
-    /// frame before applying (`landingWaitBoundHitForTest` rises by 1), and the stuck held action
-    /// still finishes once its item read is later released.
+    /// At most one display frame (`landingWaitBoundHitForTest`); the held action still finishes
+    /// once its read is released.
     @MainActor @Test func aStuckHeldReadLetsTheLandingLandAfterOneFrame() async throws {
         let model = MessagesFixtureModel(.gallery)
         let chat = MessagesFixtureModel.GalleryConversation.crew

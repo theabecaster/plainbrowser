@@ -6,8 +6,6 @@ import MessagesCore
 import Testing
 import UIKit
 
-/// The countdown's bubble and words (docs/research/chat-timer-plan.md §4.1, §14 A1 to A5, T4, T21,
-/// T22, P14).
 @MainActor
 struct CountdownViewTests {
     let ana = ChatPerson(id: UUID(), name: "Ana Reyes", handle: "ana")
@@ -18,7 +16,7 @@ struct CountdownViewTests {
         ChatCountdown(key: "k", phase: phase, start: start, end: start.addingTimeInterval(seconds), answers: answers, isMine: mine)
     }
 
-    /// A1: minutes, rounded up; less than a minute; now; ended; cancelled.
+    /// Minutes, rounded up.
     @Test func voiceOverLabel() {
         let now = Date()
         let c = countdown(start: now, seconds: 1080)
@@ -30,13 +28,13 @@ struct CountdownViewTests {
         #expect(CountdownWording.spoken(countdown(phase: .cancelled), at: now) == "Countdown cancelled")
     }
 
-    /// The answers row to VoiceOver, In first.
+    /// In first.
     @Test func answersSpoken() {
         let c = countdown(answers: [.init(person: ana, answer: .going), .init(person: leo, answer: .late)])
         #expect(CountdownWording.answersSpoken(c) == "Ana Reyes in, Leo Park late")
     }
 
-    /// The time on the bubble: m:ss, h:mm:ss above an hour.
+    /// m:ss, h:mm:ss above an hour.
     @Test func clock() {
         #expect(CountdownWording.clock(1122) == "18:42")
         #expect(CountdownWording.clock(3900) == "1:05:00")
@@ -46,14 +44,14 @@ struct CountdownViewTests {
         #expect(CountdownWording.emptyText(1200) == "On in 20 min")
     }
 
-    /// T4: the record's time follows the zone shown, from the same instant.
+    /// From the same instant.
     @Test func endedTimeFollowsZone() {
         let c = countdown(start: Date(timeIntervalSince1970: 1_796_850_000), seconds: 600, phase: .ended, answers: [.init(person: ana, answer: .going)])
         #expect(CountdownWording.record(c).hasPrefix("Ended "))
         #expect(CountdownWording.record(c).hasSuffix("Ana Reyes in"))
     }
 
-    /// The ring: the share gone; Reduce Motion steps by the minute (A3).
+    /// The share gone; Reduce Motion steps by the minute.
     @Test func reduceMotionSteps() {
         let start = Date()
         let c = countdown(start: start, seconds: 600)
@@ -62,7 +60,7 @@ struct CountdownViewTests {
     }
 
     #if DEBUG
-    /// The ring fills for minutes: never above a clock's rate, so the screen can rest.
+    /// Never above a clock's rate, so the screen can rest.
     @Test func theRingFillsAtAClocksRate() throws {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
         let ring = CountdownRingView(frame: CGRect(x: 0, y: 0, width: 22, height: 22))
@@ -75,7 +73,7 @@ struct CountdownViewTests {
     }
     #endif
 
-    /// Zero: "Now" until settle, then the record (§4.1).
+    /// "Now" until settle, then the record.
     @Test func zeroCardState() {
         let start = Date().addingTimeInterval(-700)
         let c = countdown(start: start, seconds: 600)
@@ -84,8 +82,8 @@ struct CountdownViewTests {
         #expect(!c.isNow(at: start.addingTimeInterval(600 + Double(FixedChoices.messagesCountdownSettle) + 1)))
     }
 
-    /// The line inside the bubble keeps one width while it counts (no re-layout per tick), and
-    /// the capsules sit on the message's side; at a large size they wrap (A4).
+    /// The line inside the bubble keeps one width while it counts (no re-layout per tick); at a
+    /// large size the capsules wrap.
     @Test func lineAndCapsules() {
         let fonts = ChatFonts(category: .large)
         let c = countdown()
@@ -108,7 +106,7 @@ struct CountdownViewTests {
         #expect(big.answerColumn && !layout.answerColumn)
     }
 
-    /// Once answered, no row under the bubble: the answer is the message's reaction.
+    /// The answer is the message's reaction.
     @Test func answeredShowsNoRow() {
         let people = (0..<7).map { ChatCountdown.Answer(person: ChatPerson(id: UUID(), name: "P\($0)", handle: "p\($0)"), answer: .going) }
         var c = countdown(answers: people)
@@ -119,8 +117,7 @@ struct CountdownViewTests {
         #expect(layout.answers == nil && layout.answerCapsules.isEmpty)
     }
 
-    /// countdown-answers-clear (owner, 2026-12-16): each button says its whole answer after the
-    /// emoji it becomes ("👍 I'm in"), at the text size; at least 38 pt tall; wide enough for both.
+    /// After the emoji it becomes ("👍 I'm in"), at the text size.
     @Test func buttonsCarryEmojiAndWords() {
         #expect(CountdownAnswer.allCases.map(CountdownWording.capsule) == ["I'm in", "Late", "Can't"])
         #expect(CountdownAnswer.allCases.map(CountdownWording.emoji) == ["👍", "⏳", "👎"])
@@ -135,8 +132,8 @@ struct CountdownViewTests {
         #expect(layout.answerIntro == nil, "no line unless it is the first time")
     }
 
-    /// The one-time line: over the buttons, on the message's side, with the sender's first name;
-    /// the buttons move down under it; VoiceOver's group names whose countdown it is.
+    /// Over the buttons, on the message's side, with the sender's first name; VoiceOver's group
+    /// names whose countdown it is.
     @Test func introLineOverTheButtons() {
         let fonts = ChatFonts(category: .large)
         let bubble = CGRect(x: 16, y: 0, width: 200, height: 60)
@@ -170,7 +167,7 @@ struct CountdownViewTests {
         #expect(answered.answerIntro == nil && answered.answerCapsules.isEmpty)
     }
 
-    /// Which countdown carries the line: someone else's, running, not answered, not hidden.
+    /// Someone else's, running, not answered, not hidden.
     @Test func introOnlyOnAnAnswerableCountdown() {
         let now = Date()
         func message(_ c: ChatCountdown?) -> ChatMessage {
@@ -191,8 +188,7 @@ struct CountdownViewTests {
         #expect(ConversationViewController.withCountdownIntro(shown, on: nil)[0].countdown?.intro == false)
     }
 
-    /// At the largest text a pill of many reactions never runs past the column: it wraps inside
-    /// it and grows taller (Codex on answers-as-reactions, 2026-12-16).
+    /// It wraps inside the column and grows taller.
     @Test func aWideReactionPillWrapsInTheColumn() throws {
         let emoji = ["👍", "⏳", "👎", "❤️", "😂", "🔥", "🎉", "😮", "🙏", "👀"]
         let message = ChatMessage(
@@ -203,28 +199,26 @@ struct CountdownViewTests {
         let width: CGFloat = 375
         let rows = ChatMeasurer.measure(ChatTimeline(messages: [message], isGroup: true, now: Date()).rows, width: width, isGroup: true, fonts: fonts)
         let pill = try #require(rows.compactMap(\.reactions).first)
-        // In the incoming column: past the sender's face in a group, never past the screen.
+        // Past the sender's face in a group, never past the screen.
         #expect(pill.minX >= ChatMetrics.margin + ChatMetrics.smallAvatar + ChatMetrics.avatarGap - 0.5)
         #expect(pill.maxX <= width - ChatMetrics.margin + 0.5)
         #expect(pill.height > ceil(fonts.reaction.lineHeight) + 8, "it wraps onto more lines")
     }
 
-    /// The sender never gets capsules.
     @Test func senderHasNoCapsules() {
         var layout = ChatRowLayout(row: .separator(.init(message: UUID(), part: .separator), "x"))
         _ = ChatMeasurer.answersRow(countdown(mine: true), into: &layout, below: .zero, y: 0, own: true, fonts: ChatFonts(category: .large), width: 402, margin: 16)
         #expect(layout.answerCapsules.isEmpty)
     }
 
-    /// T21, T22, G10: quotes, Copy and Share carry the words without the compatibility line (the
-    /// engine strips it before the text reaches the screen).
+    /// The engine strips the compatibility line before the text reaches the screen.
     @Test func copyDropsLine() {
         let (suffix, units) = CountdownBody.line("10 min")
         #expect(CountdownBody.display("I'm on" + suffix, line: units) == "I'm on")
     }
 
-    /// Opening a conversation while the Messages surface is hidden (`!isShown`, off-window) must
-    /// not load the conversation view or read its messages via countdown setup.
+    /// The Messages surface is hidden (`!isShown`, off-window): countdown setup must not load the
+    /// conversation view or read its messages.
     @Test func hiddenOpenMakesNoCountdownMessageRead() {
         let model = CountingCountdownModel(.countdown)
         for conversation in [MessagesFixtureModel.Conversation.ana, MessagesFixtureModel.Conversation.gameNight] {
@@ -239,8 +233,7 @@ struct CountdownViewTests {
         }
     }
 
-    /// The countdown ticker stays unloaded/stopped while hidden, starts lazily once the
-    /// conversation is shown in a window, and toggles without re-reading `messages(in:)`.
+    /// It toggles without reading `messages(in:)` again.
     @Test func countdownTickerStartsWhenShownWithoutExtraReads() {
         let model = CountingCountdownModel(.countdown)
         let conversation = MessagesFixtureModel.Conversation.gameNight
@@ -282,9 +275,7 @@ struct CountdownViewTests {
         #expect(model.messagesReadCounts[conversation, default: 0] == readsBeforeShow)
     }
 
-    /// A link to a message that is not in the chat (gone, or past the window's cap) ends its
-    /// search when a page brings nothing, instead of reading forever on the main actor (Codex
-    /// review, countdown-activity-v2 r1). Fails on the old code: `finally` never runs.
+    /// Gone, or past the window's cap: the search ends when a page brings nothing.
     @Test(.timeLimit(.minutes(1))) func revealOfMissingMessageStopsWhenPagingStalls() async {
         let model = CountingCountdownModel(.countdown)
         let conversation = MessagesFixtureModel.Conversation.gameNight
@@ -309,9 +300,7 @@ struct CountdownViewTests {
         #expect(model.earlierLoads <= 2)
     }
 
-    /// Owner, 2026-12-15: "you should be able to replace your own countdowns but not others in a
-    /// group chat". The user's own running countdown leaves Countdown offered (a new one replaces
-    /// it); cancelling it changes nothing there.
+    /// A new one replaces it.
     @Test(.timeLimit(.minutes(1))) func composerKeepsCountdownWhileTheUsersOwnRuns() async {
         let model = MessagesFixtureModel(.standard, sendDelay: .seconds(600))
         let conversation = MessagesFixtureModel.Conversation.ana
@@ -340,7 +329,6 @@ struct CountdownViewTests {
         #expect(model.countdownStart(in: conversation) == .allowed)
     }
 
-    /// Owner, 2026-12-15: someone else's running countdown (Ana's in Game night) dims Countdown:
     /// + › Countdown is one dimmed row whose second line says whose and the time left, and Hold
     /// Send's presets are dimmed under the same line. Read at the menu's open.
     @Test(.timeLimit(.minutes(1))) func composerDimsCountdownWhileSomeoneElsesRuns() async {
@@ -387,7 +375,7 @@ struct CountdownViewTests {
         #expect(presets.allSatisfy { $0.attributes.contains(.disabled) })
     }
 
-    /// The dimmed line: the first name and the time left; the time alone without a name.
+    /// The first name and the time left; the time alone without a name.
     @Test func othersRunningWording() {
         #expect(CountdownWording.othersRunning(name: "Ana Reyes", remaining: 18 * 60 + 32) == "Ana · 18:32 left")
         #expect(CountdownWording.othersRunning(name: "", remaining: 65 * 60) == "1:05:00 left")
@@ -440,7 +428,7 @@ private final class CountdownComposerWaiter {
             self?.previousSettled?()
             self?.check()
         }
-        // Deadline guard against a hang (docs/testing.md: 30 s for Plain's own pipelines).
+        // Guards against a hang (docs/testing.md).
         let deadline = Timer(timeInterval: timeout, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.timedOut()
@@ -514,8 +502,8 @@ private final class CountingCountdownModel: MessagesUIModel {
     var failure: ChatFailure? { base.failure }
     func clearFailure() { base.clearFailure() }
     func setVisible(_ visible: Bool, conversation: UUID, screen: UUID) { base.setVisible(visible, conversation: conversation, screen: screen) }
-    /// The window at its cap while the store still has more: `hasEarlier` stays true and a load
-    /// brings nothing (the real model stops at `capacity`).
+    /// The window is at its cap: `hasEarlier` stays true and a load brings nothing (the real model
+    /// stops at `capacity`).
     var earlierStuck = false
     private(set) var earlierLoads = 0
     func hasEarlier(in conversation: UUID) -> Bool { earlierStuck || base.hasEarlier(in: conversation) }

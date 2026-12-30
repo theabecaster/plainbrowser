@@ -7,7 +7,6 @@ import UIKit
 import WebKit
 @testable import WebEngine
 
-/// Popups, downloads, auth, certificates and permissions (docs/plan.md, M4).
 @Suite(.serialized) @MainActor
 struct EdgeCaseTests {
     // MARK: Popups
@@ -26,7 +25,7 @@ struct EdgeCaseTests {
         let child = harness.host.opened[0].child
         #expect(child.openerID == opener.id)
         try await harness.waitForLoad(of: harness.server.url("/child"), in: child)
-        // The child reached its opener through window.opener (OAuth popups depend on it).
+        // OAuth popups depend on `window.opener`.
         try await waitUntil("opener got the message") { opener.title == "got hello" }
 
         _ = try await harness.evaluate("window.close(); 0", in: child)
@@ -52,7 +51,6 @@ struct EdgeCaseTests {
         try await harness.waitForLoad(of: harness.server.url("/child"), in: child)
         let childController = try #require(harness.pool.existingWebView(for: child)).configuration.userContentController
         #expect(childController !== openerController)
-        // The child's navigation applied rules to the child's controller only.
         let childPath = harness.server.url("/child")
         #expect(rules.applied.contains { $0.controller == ObjectIdentifier(childController) && $0.url == childPath })
         #expect(!rules.applied.contains { $0.controller == ObjectIdentifier(openerController) && $0.url == childPath })
@@ -83,8 +81,8 @@ struct EdgeCaseTests {
         // window, which would let a second window's worth through.
         let instant = ContinuousClock.now
         harness.pool.popupClock = { instant }
-        // Each window.open asks the engine at once (WebKit waits for its answer), so every ask has
-        // been answered when the script's result is back.
+        // WebKit waits for the engine's answer to each window.open, so every ask has been answered
+        // when the script's result is back.
         _ = try await harness.evaluate("for (let i = 0; i < 5; i++) window.open('/child?' + i); 0", in: opener)
         #expect(harness.host.opened.count == EngineChoices.popupLimit)
     }
@@ -110,7 +108,6 @@ struct EdgeCaseTests {
         #expect(tab.url == harness.server.url("/a"))
         #expect(tab.loadError == nil)
 
-        // Same name again gets a numbered file instead of failing.
         _ = try await harness.evaluate("location.href = '/file.bin'; 0", in: tab)
         try await waitUntil("second download") { harness.host.endedDownloads.count == 2 }
         guard case .finished(let second) = harness.host.endedDownloads[1].state else {
@@ -167,11 +164,9 @@ struct EdgeCaseTests {
 
     // MARK: http:// and errors
 
-    /// A local http:// address loads as asked: no HTTPS try first, which left the page blank for
-    /// seconds while it timed out (ux-audit item 21). The server counts HTTPS tries (a TLS hello
-    /// at its plain-HTTP port): none, checked without a clock (a loaded test Mac stretched the old
-    /// "under 2 s"). The times are reported for the trend; the second load (the web process is up
-    /// by then) is the one that matters.
+    /// An HTTPS try first would leave the page blank until it timed out. The server counts the
+    /// tries (a TLS hello at its plain-HTTP port), so no clock is needed. The times are reported
+    /// for the trend; the second load, with the web process up, is the one that matters.
     @Test func localHTTPLoadsWithoutWaitingOnHTTPS() async throws {
         let harness = try await Harness()
         defer { harness.cleanUp() }
@@ -188,7 +183,6 @@ struct EdgeCaseTests {
         #expect(harness.server.tlsHellos == 0, "no HTTPS try before the local http:// load")
     }
 
-    /// A refused connection says so in Plain's words, at once (ux-audit item 22).
     @Test func refusedConnectionSaysTheSiteRefusedIt() async throws {
         let harness = try await Harness()
         defer { harness.cleanUp() }
@@ -208,7 +202,7 @@ struct EdgeCaseTests {
         #expect(error.failure.message == "The site refused the connection.")
     }
 
-    /// A port WebKit never opens (9, discard) says so, rather than the catch-all sentence.
+    /// Port 9 (discard).
     @Test func restrictedPortSaysSo() async throws {
         let harness = try await Harness()
         defer { harness.cleanUp() }
@@ -265,8 +259,7 @@ struct EdgeCaseTests {
         #expect(try String(contentsOf: file, encoding: .utf8) == "hello blob")
     }
 
-    /// W17(a): Cancel while the blob is read from the page ends the row at once, and the read
-    /// that comes back writes no file.
+    /// The read that comes back writes no file.
     @Test func cancelDuringTheBlobFallbackWritesNothing() async throws {
         let harness = try await Harness()
         defer { harness.cleanUp() }
@@ -289,7 +282,7 @@ struct EdgeCaseTests {
         #expect(((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).isEmpty, "no file was written")
     }
 
-    /// The main frame's `WKFrameInfo`, captured from a script message.
+    /// Captured from a script message.
     private func mainFrame(of webView: WKWebView) async -> WKFrameInfo? {
         let catcher = FrameCatcher()
         webView.configuration.userContentController.add(catcher, contentWorld: .page, name: "plainFrame")
@@ -371,9 +364,8 @@ struct EdgeCaseTests {
 
     // MARK: Permissions
 
-    // The WebKit permission callbacks (camera, microphone, geolocation, motion) are not driven from
-    // a page here: in a hostless test process WebKit never reaches the delegate without the app's
-    // own camera or location authorization. The pool logic behind them is tested directly.
+    // The WebKit permission callbacks are not driven from a page here: in a hostless test process
+    // WebKit never reaches the delegate without the app's own camera or location authorization.
 
     @Test func permissionIsAskedOncePerSiteThenRemembered() async throws {
         let harness = try await Harness()
@@ -391,7 +383,6 @@ struct EdgeCaseTests {
         #expect(await harness.pool.decide([.location], site: site, for: tab) == false)
         #expect(harness.host.permissionAsks.count == 2)
 
-        // A hidden tab never prompts and nothing is remembered for it.
         let hidden = harness.pool.makeTab()
         #expect(await harness.pool.decide([.motion], site: site, for: hidden) == false)
         #expect(harness.host.permissionAsks.count == 2)

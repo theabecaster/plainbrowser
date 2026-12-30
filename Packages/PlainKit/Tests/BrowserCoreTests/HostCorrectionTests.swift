@@ -2,9 +2,8 @@ import BrowserCore
 import Foundation
 import Testing
 
-/// A typed address whose site can't be found: which sites Plain offers, which it opens by itself,
-/// and the rule that a guess never opens a lookalike (docs/decisions.md, "An address that can't be
-/// found: correct, suggest or search").
+/// A guess never opens a lookalike (docs/decisions.md, "An address that can't be found: correct,
+/// suggest or search").
 @Suite struct HostCorrectionTests {
     private typealias C = HostCorrection.Candidate
 
@@ -56,8 +55,8 @@ import Testing
             == C(host: "github.com", confidence: .go, reason: .visited))
         #expect(HostCorrection.candidates(for: "news.ycombniator.com", known: known).first?.host == "news.ycombinator.com")
         #expect(HostCorrection.candidates(for: "www.githbu.com", known: ["www.github.com"]).first?.host == "www.github.com")
-        // Compared without `www.`, but the site opened is the host exactly as visited, never one
-        // made from it: `www.customer.com` visited is no reason to open `customer.com`.
+        // Compared without `www.`, but the site opened is the host exactly as visited:
+        // `www.customer.com` visited is no reason to open `customer.com`.
         let customer = HostCorrection.candidates(for: "custmer.com", known: ["www.customer.com"])
         #expect(customer.first == C(host: "www.customer.com", confidence: .go, reason: .visited))
         #expect(!customer.contains { $0.host == "customer.com" })
@@ -86,8 +85,8 @@ import Testing
     // MARK: Never the wrong site
 
     @Test func aLookalikeNeverOpensByItself() {
-        // Typos of big sites are offered, never taken: `paypa1.com` and the like resolve to
-        // someone else, so Plain never guesses between names by itself.
+        // Typos of big sites are offered, never taken: `paypa1.com` and the like resolve to someone
+        // else.
         for typed in ["paypai.com", "gooogle.com", "arnazon.com", "faceb00k.com", "rnicrosoft.com"] {
             let candidates = HostCorrection.candidates(for: typed)
             #expect(candidates.allSatisfy { $0.confidence == .suggest }, "\(typed)")
@@ -116,7 +115,6 @@ import Testing
     @Test func theOutcomeFollowsWhatResolves() {
         let sure = [C(host: "developer.apple.com", confidence: .go, reason: .ending)]
         #expect(HostCorrection.outcome(for: sure, resolving: ["developer.apple.com"]) == .go("developer.apple.com"))
-        // A sure fix that doesn't resolve is no fix.
         #expect(HostCorrection.outcome(for: sure, resolving: []) == .search)
         let offered = [C(host: "developer.apple.com", confidence: .suggest, reason: .ending)]
         #expect(HostCorrection.outcome(for: offered, resolving: ["developer.apple.com"]) == .suggest(["developer.apple.com"]))
@@ -146,7 +144,6 @@ import Testing
         #expect(!HostCorrection.isPublicName(url("http://intranet")))
         #expect(!HostCorrection.isPublicName(url("about:blank")))
         #expect(!HostCorrection.isPublicName(url("ftp://example.com")))
-        // An ending of a private network's own: never searched.
         #expect(!HostCorrection.isPublicName(url("http://build.team/")))
         #expect(!HostCorrection.isPublicName(url("http://build.team1/")))
         // A password never goes into a search or to another host.

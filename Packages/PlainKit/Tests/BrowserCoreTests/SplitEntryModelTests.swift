@@ -2,9 +2,8 @@
 import Foundation
 import Testing
 
-/// Splits as list entries (docs/research/tab-model-2026-11-30.md, section 4, lane 7): a list reads
-/// as entries, a split's empty pane is an empty tab, a split pairs one profile (D9), and sessions
-/// saved before come back with their split whole.
+/// A list reads as entries, a split's empty pane is an empty tab, a split pairs one profile, and
+/// older sessions come back with their split whole.
 @MainActor
 @Suite struct SplitEntryModelTests {
     let clock = TestClock()
@@ -63,8 +62,7 @@ import Testing
         #expect(store.entries(in: window, profile: Profile.defaultID).map(\.isSplit) == [true])
     }
 
-    /// W6 (bug audit): a link opened in the background from a split's left page goes after the
-    /// whole split, so the split stays one entry (one switcher card with its close and menu).
+    /// So the split stays one entry.
     @Test func aChildOfASplitsLeftHalfGoesAfterTheSplit() {
         let store = makeStore()
         let window = store.windows[0].id
@@ -76,7 +74,6 @@ import Testing
         let c = store.open(url("c"), opener: a, inBackground: true)
         let d = store.open(url("d"), opener: a, inBackground: true)
         let e = store.open(url("e"), opener: b, inBackground: true)
-        // The right half's child goes right after it, as any child; the left half's after the pair.
         #expect(store.windows[0].tabIDs == [a, b, e, c, d, z])
         #expect(store.entries(in: window).map(\.id) == [split.id, e, c, d, z])
     }
@@ -136,8 +133,7 @@ import Testing
         #expect(store.windows[0].splits.map(\.tabs) == [[a, half]])
     }
 
-    /// F17: an empty pane never closes its partner. A tab of the other mode shows alone, and the
-    /// split stays an entry of its own mode, both halves open.
+    /// A tab of the other mode shows alone, and the split stays an entry of its own mode.
     @Test func aTabOfTheOtherModeNeverClosesTheEmptyHalfsPartner() throws {
         let store = makeStore()
         let window = store.windows[0].id
@@ -174,8 +170,7 @@ import Testing
 
     // MARK: Migration and persistence
 
-    /// A session saved before (an empty pane was nil) comes back with the split whole: the empty
-    /// pane is an empty tab, so the split the owner had open survives the update.
+    /// Older sessions saved an empty pane as nil.
     @Test func aSavedSplitWithAnEmptyPaneComesBackWhole() throws {
         let window = WindowID()
         let entries = ["a", "b"].map { TabEntry(url: url($0), createdAt: clock.now) }
@@ -214,7 +209,7 @@ import Testing
         #expect(store.windows[0].focusedPane == 0, "the tapped half")
     }
 
-    /// D9: a split of two profiles saved before separates on load; the focused tab stays on screen.
+    /// The focused tab stays on screen.
     @Test func aSavedSplitOfTwoProfilesSeparates() {
         let window = WindowID()
         let work = Profile(name: "Work")

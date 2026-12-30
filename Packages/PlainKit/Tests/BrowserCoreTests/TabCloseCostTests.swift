@@ -2,10 +2,7 @@
 import Foundation
 import Testing
 
-/// What `TabStore.closeTabs` costs on large batches (perf-tab-close lane): closing 200 of 500
-/// tabs (including the active tab), Close Other Tabs on 500 tabs, closing 200 of 500 tabs with an
-/// unseated parked split present, and closing 500 of 1,000 tabs. Prints `COST` medians in
-/// milliseconds (Debug builds, matching `WindowReadCostTests` and `MessagesAdapterCostTests`).
+/// Prints `COST` medians in milliseconds (Debug builds).
 @MainActor
 @Suite(.serialized) struct TabCloseCostTests {
     private static func milliseconds(_ duration: Duration) -> Double {
@@ -59,9 +56,8 @@ import Testing
         }
         Self.report("tabStore.closeOthers500", 500, closeOthers500)
 
-        // An unseated parked split (a tab moved between its halves; a background child no longer
-        // goes there, W6 of the bug audit) must not disable the O(N) batch path when other tabs
-        // close.
+        // A parked split whose halves don't sit together must not disable the O(N) batch path when
+        // other tabs close.
         var closeUnseated500: [Double] = []
         for _ in 0..<7 {
             let (store, windowID, ids) = Self.makeLoadedStore(tabCount: 500)

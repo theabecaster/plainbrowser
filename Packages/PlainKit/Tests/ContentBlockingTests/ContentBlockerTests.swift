@@ -1,6 +1,6 @@
-// WebKit content-rule tests. They compile the real bundled lists cold, about 50 s, so they run on
-// the iOS package run (`xcodebuild test -scheme PlainKit-Package -destination ...`) and `swift test`
-// on macOS skips them to stay fast. They do pass on macOS WebKit (tried 2026-12-06).
+// The real bundled lists compile cold in about 50 s, so these run on the iOS package run
+// (`xcodebuild test -scheme PlainKit-Package -destination ...`) and `swift test` on macOS skips
+// them. They do pass on macOS WebKit.
 #if os(iOS)
 import BrowserCore
 @testable import ContentBlocking
@@ -12,13 +12,11 @@ import WebKit
 
 @MainActor
 @Suite(.serialized) struct ContentBlockerTests {
-    /// Cold compile of every bundled list into an empty store, then a warm launch: a new store
-    /// object and a new blocker on the same folder, which must find every list without compiling.
+    /// The warm launch is a new store object and a new blocker on the same folder.
     @Test func compilesOnceThenLooksUp() async throws {
         let (store, url) = try makeTemporaryStore()
         defer { removeStore(at: url) }
 
-        // An old version of a bundled list and a list some other code owns.
         let tiny = #"[{"trigger":{"url-filter":"x"},"action":{"type":"block"}}]"#
         _ = try await store.compileContentRuleList(
             forIdentifier: "blocklist-01-0000000000000000", encodedContentRuleList: tiny)
@@ -45,8 +43,7 @@ import WebKit
         log("warm lookup", warmReport)
     }
 
-    /// The Privacy Report counts only while every bundled blocking list is attached: never on a
-    /// site with blocking off, and a new token once what is attached changes.
+    /// Never on a site with blocking off, and a new token once what is attached changes.
     @Test func countingTokenFollowsTheAttachedLists() async throws {
         let (store, url) = try makeTemporaryStore()
         defer { removeStore(at: url) }
@@ -80,7 +77,7 @@ import WebKit
         await blocker.prepare()
         let probe = PageProbe()
 
-        // Blocked: the ad image never reaches the network layer, and the ad element is hidden.
+        // The ad image never reaches the network layer, and the ad element is hidden.
         let newsURL = PageProbe.url(host: "news.example")
         let newsController = WKUserContentController()
         blocker.apply(to: newsController, forMainFrameURL: newsURL)
@@ -89,7 +86,6 @@ import WebKit
         #expect(blocked == .init(adLoaded: false, ownImageLoaded: true, adElementHidden: true))
         #expect(!probe.requestedURLs.contains { $0.host == "ad.doubleclick.net" })
 
-        // "Turn off on this site", then reload: everything loads.
         #expect(blocker.isBlockingEnabled(for: newsURL))
         blocker.setBlockingEnabled(false, forHost: "www.news.example")
         #expect(!blocker.isBlockingEnabled(for: newsURL))
@@ -104,11 +100,9 @@ import WebKit
         let otherView = WKWebView(frame: .zero, configuration: probe.configuration(controller: otherController))
         #expect(try await probe.load(otherURL, in: otherView).adLoaded == false)
 
-        // The same tab navigating away from the allowed site gets blocking back.
         blocker.apply(to: newsController, forMainFrameURL: otherURL)
         #expect(try await probe.load(otherURL, in: newsView).adLoaded == false)
 
-        // The choice was saved, and a new blocker (next launch) reads it back.
         await blocker.waitForPendingSaves()
         #expect(await allowList.sites == ["news.example"])
         let relaunched = ContentBlocker(allowListStore: allowList, store: store)
@@ -121,7 +115,6 @@ import WebKit
         #expect(await allowList.sites.isEmpty)
     }
 
-    /// Lists finishing after a controller registered are attached to it then.
     @Test func attachesListsThatFinishLater() async throws {
         let (store, url) = try makeTemporaryStore()
         defer { removeStore(at: url) }
@@ -136,7 +129,6 @@ import WebKit
         let webView = WKWebView(frame: .zero, configuration: probe.configuration(controller: controller))
         #expect(try await probe.load(pageURL, in: webView).adLoaded == false)
 
-        // Edits made before the stored allow-list loads are kept on top of it.
         let allowList = MemoryAllowListStore(["kept.example"])
         let early = ContentBlocker(allowListStore: allowList, store: store)
         early.setBlockingEnabled(false, forHost: "early.example")
@@ -145,7 +137,6 @@ import WebKit
         #expect(await allowList.sites == ["kept.example", "early.example"])
     }
 
-    /// An edit made before anything loaded is saved by `waitForPendingSaves()` alone.
     @Test func savesEditsMadeBeforePrepare() async throws {
         let (store, url) = try makeTemporaryStore()
         defer { removeStore(at: url) }
@@ -157,9 +148,9 @@ import WebKit
         #expect(!blocker.isBlockingEnabled(for: URL(string: "https://kept.example/")))
     }
 
-    /// A stored-choices read that fails leaves them unread, never empty (`LaunchRead`): blocking
-    /// stays on meanwhile, nothing is saved over the stored sets, and the choices apply once the
-    /// read goes again, with the edits made meanwhile on top.
+    /// A failed read leaves the choices unread, never empty (`LaunchRead`): blocking stays on,
+    /// nothing is saved over the stored sets, and the edits made meanwhile go on top once the read
+    /// works.
     @Test func aFailedChoicesReadGoesAgainAndSavesNothingOverThem() async throws {
         let (store, url) = try makeTemporaryStore()
         defer { removeStore(at: url) }
@@ -184,8 +175,8 @@ import WebKit
         #expect(await allowList.openedPages == ["opened.example", "other.example"])
     }
 
-    /// The two stored sets are read apart: an Open Anyway set that cannot be read holds back
-    /// neither the allow-list's choices nor their saves.
+    /// An Open Anyway set that cannot be read holds back neither the allow-list's choices nor their
+    /// saves.
     @Test func anUnreadableOpenAnywaySetLeavesTheAllowListWorking() async throws {
         let (store, url) = try makeTemporaryStore()
         defer { removeStore(at: url) }
@@ -200,8 +191,8 @@ import WebKit
         #expect(await allowList.openedPages == ["opened.example"], "nothing saved over it")
     }
 
-    /// Clear History and Data while the stored sets are unread: both empty sets are saved at once,
-    /// and the read that comes after is not taken over the clear.
+    /// Both empty sets are saved at once, and the read that comes after is not taken over the
+    /// clear.
     @Test func aClearWhileTheChoicesAreUnreadSavesEmptySets() async throws {
         let (store, url) = try makeTemporaryStore()
         defer { removeStore(at: url) }
@@ -212,7 +203,6 @@ import WebKit
         await blocker.waitForPendingSaves()
         #expect(await allowList.sites.isEmpty, "the cleared allow-list is saved")
         #expect(await allowList.openedPages.isEmpty, "the cleared Open Anyway set is saved")
-        // Nothing is left to read: a retry asks the store nothing.
         let reads = await allowList.reads
         await blocker.allowListReadFinished()
         #expect(await allowList.reads == reads, "no read after the clear")
@@ -222,7 +212,6 @@ import WebKit
         #expect(!blocker.isPageOpenedAnyway(URL(string: "https://opened.example/")))
     }
 
-    /// A list whose file does not match the manifest's hash is skipped, not compiled.
     @Test func rejectsAListWithAWrongHash() async throws {
         let (store, url) = try makeTemporaryStore()
         defer { removeStore(at: url) }
@@ -243,8 +232,8 @@ import WebKit
         #expect(blocker.isReady)
     }
 
-    /// An app update changed the lists: until the new ones compile, the previously compiled list
-    /// stays attached, so the page is still blocked; then it is swapped out and deleted.
+    /// Until the new lists compile, the previously compiled list stays attached, so the page is
+    /// still blocked.
     @Test func previousListsStayAttachedWhileNewOnesCompile() async throws {
         let (store, url) = try makeTemporaryStore()
         defer { removeStore(at: url) }
@@ -274,9 +263,8 @@ import WebKit
         #expect(try await probe.load(pageURL, in: webView).adLoaded == false)
     }
 
-    /// A new list that fails to compile is off until the next launch retries: the old lists stand
-    /// in only while the compiles run (an old list can carry rules a fix took out, such as the
-    /// pre-2026-12-05 lists that blocked the page the user opened), and wait in the store.
+    /// The old lists stand in only while the compiles run: an old list can carry rules a fix took
+    /// out.
     @Test func standInsGoWhenACompileFails() async throws {
         let (store, url) = try makeTemporaryStore()
         defer { removeStore(at: url) }
@@ -299,8 +287,7 @@ import WebKit
         #expect(await store.availableIdentifiers()?.contains(old) == true)
     }
 
-    /// Stand-ins keep their kind, from their names: an old pages list leaves an Open Anyway site
-    /// while the new lists compile, as the new one does.
+    /// Stand-ins take their kind from their names.
     @Test func standInsKeepTheirKind() async throws {
         #expect(RuleListManifest.Kind(inferredFrom: "blocklist-pages-f2-0123456789abcdef") == .pages)
         #expect(RuleListManifest.Kind(inferredFrom: "blocklist-cookies-01-f2-0123456789abcdef") == .cookieBanners)
@@ -334,21 +321,17 @@ import WebKit
         let preparing = Task { await blocker.prepare() }
         while !blocker.ruleLists.contains(where: { $0.identifier == old }) && !blocker.isReady { await Task.yield() }
         #expect(!blocker.isReady, "the compile ended before the stand-in could be seen")
-        // Mid-update: the old pages list stands in on other sites only.
         #expect(blocker.attachedIdentifiers(for: openedController).isEmpty)
         #expect(blocker.attachedIdentifiers(for: otherController) == [old])
 
         let report = await preparing.value
         #expect(report.failures.count == 1)
-        // The compile failed: the old list is off everywhere, not kept.
         #expect(blocker.ruleLists.isEmpty)
         #expect(blocker.attachedIdentifiers(for: otherController).isEmpty)
     }
 
-    /// Lists compiled from an older manifest format never stand in, not even mid-update, and go
-    /// from the store once the new lists are in: an old list could block the page the user
-    /// opened, and its kind is unknown (the old cookie list `blocklist-06` would follow Content
-    /// Blocking instead of Cookie Banner Blocking).
+    /// A list from an older manifest format could block the page the user opened, and its kind is
+    /// unknown.
     @Test func oldFormatListsNeverStandIn() async throws {
         let (store, url) = try makeTemporaryStore()
         defer { removeStore(at: url) }
@@ -390,9 +373,9 @@ import WebKit
         #expect(!remaining.contains(where: legacy.contains))
     }
 
-    /// A format change keeps the list it left byte for byte (`RuleListManifest.keptIdentifiers`):
-    /// the update looks the cosmetic list up under its format-1 identifier and compiles only the
-    /// others. It is attached at once, but a restored page still waits for the priority list.
+    /// The cosmetic list is looked up under its format-1 identifier
+    /// (`RuleListManifest.keptIdentifiers`) and attached at once, but a restored page still waits
+    /// for the priority list.
     @Test func formatChangeLooksUpTheUnchangedCosmeticList() async throws {
         let (store, url) = try makeTemporaryStore()
         defer { removeStore(at: url) }
@@ -421,8 +404,8 @@ import WebKit
         #expect(atRelease.contains { $0.hasPrefix(FixedChoices.priorityBlocklist + "-") }, "released with \(atRelease)")
     }
 
-    /// After the first compile, each compile waits for the shell's gate (a quiet main thread:
-    /// WebKit parses the list there), and the first never does: a restored page waits for it.
+    /// The gate is a quiet main thread: WebKit parses the list there. The first compile never
+    /// waits, because a restored page waits for it.
     @Test func compilesAfterTheFirstWaitForTheGate() async throws {
         let (store, url) = try makeTemporaryStore()
         defer { removeStore(at: url) }
@@ -440,8 +423,7 @@ import WebKit
         #expect(blocker.ruleLists.count == 3)
     }
 
-    /// An update that changed one list while the priority list is still compiled: the page has
-    /// its protection at once, so that one compile waits for the gate too.
+    /// The page has its protection at once, so that one compile waits for the gate too.
     @Test func aCompileAfterProtectionIsInWaitsForTheGate() async throws {
         let (store, url) = try makeTemporaryStore()
         defer { removeStore(at: url) }
@@ -461,8 +443,7 @@ import WebKit
         #expect(attachedAtGate.counts == [1])
     }
 
-    /// The priority list fails to compile after a format change that kept the cosmetic list: a
-    /// restored page still waits for a network list, and the next one compiles at once for it.
+    /// A restored page still waits for a network list, so the next one compiles at once for it.
     @Test func aFailedPriorityListKeepsTheRestoredPageWaitingForANetworkList() async throws {
         let (store, url) = try makeTemporaryStore()
         defer { removeStore(at: url) }
@@ -485,8 +466,7 @@ import WebKit
         #expect(attachedAtGate.counts.isEmpty, "the page needed both compiles at once")
     }
 
-    /// A private session's choices hold over regular choices made after them, and a site it left
-    /// alone follows the regular choice, also when that changes later.
+    /// A site the session left alone follows the regular choice, also when that changes later.
     @Test func privateChoicesFollowLaterRegularOnes() throws {
         let (store, url) = try makeTemporaryStore()
         defer { removeStore(at: url) }
@@ -517,9 +497,7 @@ import WebKit
         #expect(!blocker.isBlockingEnabled(for: a, isPrivate: true))
     }
 
-    /// A private tab's choice holds for the private session only: it never reaches the store, it
-    /// leaves regular tabs alone, a site it has not decided follows the regular choice, and it
-    /// goes with the session.
+    /// It never reaches the store and goes with the session.
     @Test func privateChoicesAreNotSaved() async throws {
         let (store, url) = try makeTemporaryStore()
         defer { removeStore(at: url) }
@@ -535,7 +513,6 @@ import WebKit
         #expect(blocker.isBlockingEnabled(for: pageURL), "regular tabs keep blocking")
         #expect(!blocker.isBlockingEnabled(for: regularOff, isPrivate: true), "the regular choice shows through")
 
-        // A private tab's page loads unblocked; a regular tab's page on the same site stays blocked.
         let privateController = WKUserContentController()
         blocker.apply(to: privateController, forMainFrameURL: pageURL, isPrivate: true, cookieBannersOff: false)
         let privateView = WKWebView(frame: .zero, configuration: probe.configuration(controller: privateController))
@@ -545,7 +522,6 @@ import WebKit
         let regularView = WKWebView(frame: .zero, configuration: probe.configuration(controller: regularController))
         #expect(try await probe.load(pageURL, in: regularView).adLoaded == false)
 
-        // A private tab turning a regularly-off site back on, also for this session only.
         blocker.setBlockingEnabled(true, forHost: "regular.example", isPrivate: true)
         #expect(blocker.isBlockingEnabled(for: regularOff, isPrivate: true))
         #expect(!blocker.isBlockingEnabled(for: regularOff))
@@ -554,7 +530,6 @@ import WebKit
         #expect(await allowList.sites == ["regular.example"])
         #expect(await allowList.saveCount == 0, "a private choice is never saved")
 
-        // A regular change still reaches private tabs where they made no choice of their own.
         blocker.setBlockingEnabled(false, forHost: "later.example")
         #expect(!blocker.isBlockingEnabled(for: PageProbe.url(host: "later.example"), isPrivate: true))
 
@@ -566,8 +541,6 @@ import WebKit
         #expect(await allowList.sites == ["regular.example", "later.example"])
     }
 
-    /// The cookie lists are their own compiled lists: they stay out where Cookie Banner Blocking
-    /// is off, while ad blocking stays, and they stay in where only Content Blocking is off.
     @Test func cookieListsFollowCookieBannerBlocking() async throws {
         let (store, url) = try makeTemporaryStore()
         defer { removeStore(at: url) }
@@ -607,14 +580,12 @@ import WebKit
         blocker.apply(to: controller, forMainFrameURL: pageURL, isPrivate: false, cookieBannersOff: false)
         #expect(try await probe.load(pageURL, in: webView) == .init(adLoaded: true, ownImageLoaded: true, adElementHidden: true))
 
-        // Clear History and Data: both kinds of list come back to the page at once, before any
-        // navigation applies the rules again.
+        // Before any navigation applies the rules again.
         blocker.apply(to: controller, forMainFrameURL: pageURL, isPrivate: true, cookieBannersOff: true)
         blocker.removeAllSiteChoices()
         #expect(try await probe.load(pageURL, in: webView) == .init(adLoaded: false, ownImageLoaded: true, adElementHidden: true))
     }
 
-    /// Clear History and Data: every site gets blocking back, saved after the earlier saves.
     @Test func removingAllSiteChoicesSavesAnEmptyList() async throws {
         let (store, url) = try makeTemporaryStore()
         defer { removeStore(at: url) }
@@ -629,18 +600,15 @@ import WebKit
         #expect(blocker.isBlockingEnabled(for: URL(string: "https://private.example/"), isPrivate: true))
     }
 
-    /// Cold compile time of each bundled list on its own, priority list first, and how much of it
-    /// holds the main thread: WebKit parses the JSON on the calling (main) thread before it
-    /// compiles on its own queue, so the call itself returns only after the parse. A measurement
-    /// for docs/decisions.md; the bound only catches a list that stopped compiling sensibly. Every
-    /// list compiling is already `compilesOnceThenLooksUp`; this cold-compiles them all again, so
-    /// it runs only with PLAIN_SLOW_TESTS=1.
+    /// WebKit parses the JSON on the calling (main) thread before it compiles on its own queue. A
+    /// measurement: the bound only catches a list that stopped compiling sensibly. It compiles
+    /// everything again, so it runs only with PLAIN_SLOW_TESTS=1.
     @Test(.enabled(if: SlowTests.enabled, "slow; runs with PLAIN_SLOW_TESTS=1")) func compileTimePerList() async throws {
         let directory = try #require(RuleListManifest.bundledDirectory)
         let manifest = try await RuleListManifest.load(from: directory)
         var lines: [String] = []
         for list in ContentBlocker.compileOrder(manifest.lists) {
-            // Read as the app reads it: an NSString made off the main thread.
+            // As the app reads it: an NSString made off the main thread.
             let json = try await RuleListManifest.readJSON(of: list, in: directory).value as String
             let time = try await timedCompile(json, identifier: list.identifier)
             #expect(time.total < .seconds(20), "\(list.name)")
@@ -649,9 +617,9 @@ import WebKit
         print("[ContentBlocking] compile per list: " + lines.joined(separator: "; "))
     }
 
-    /// How the main thread's share scales with a list's size: the priority list cut into chunks
-    /// of its block rules, each with every exception (as the generator writes each list). Only
-    /// with `PLAIN_COMPILE_CHUNKS=1` (`TEST_RUNNER_PLAIN_COMPILE_CHUNKS=1` through xcodebuild).
+    /// The priority list cut into chunks of its block rules, each with every exception (as the
+    /// generator writes each list). Only with `PLAIN_COMPILE_CHUNKS=1`
+    /// (`TEST_RUNNER_PLAIN_COMPILE_CHUNKS=1` through xcodebuild).
     @Test(.enabled(if: ProcessInfo.processInfo.environment["PLAIN_COMPILE_CHUNKS"] == "1"))
     func compileTimeByChunkSize() async throws {
         let directory = try #require(RuleListManifest.bundledDirectory)
@@ -674,8 +642,7 @@ import WebKit
         }
     }
 
-    /// Compiles `json` into a fresh store: the whole time, and the time the call held the main
-    /// thread (from the call until it returned, before WebKit's queue took over).
+    /// The whole time, and the time the call held the main thread, before WebKit's queue took over.
     private func timedCompile(_ json: String, identifier: String) async throws -> (total: Duration, main: Duration) {
         let (store, url) = try makeTemporaryStore()
         defer { removeStore(at: url) }
@@ -700,12 +667,10 @@ import WebKit
     }
 }
 
-/// What the compile gate saw, each time it was called.
 @MainActor private final class GateLog {
     var counts: [Int] = []
 }
 
-/// A duration written inside a synchronous closure and read after it.
 private final class HeldTime: @unchecked Sendable {
     var value: Duration = .zero
 }

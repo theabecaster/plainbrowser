@@ -289,7 +289,6 @@ import Testing
     }
 }
 
-/// Where Listen to Page is offered, and where the pill shows its glyph.
 @Suite struct ListenControlRulesTests {
     static func article() -> ChromeState {
         var state = ChromeState()

@@ -6,10 +6,9 @@ import UIKit
 import WebKit
 @testable import WebEngine
 
-/// AutoFill in the engine (docs/decisions.md, "AutoFill"): the page's script describes and fills,
-/// the engine decides. Pages come from the local server; cards need HTTPS, so tests that fill one
-/// say the loopback server counts (`autoFillTrustsLoopback`), and one test checks that it doesn't
-/// otherwise. Test card numbers only.
+/// docs/decisions.md, "AutoFill". Pages come from the local server; cards need HTTPS, so tests that
+/// fill one say the loopback server counts (`autoFillTrustsLoopback`), and one test checks that it
+/// doesn't otherwise. Test card numbers only.
 @Suite(.serialized) @MainActor
 struct AutoFillEngineTests {
     static let address = AutoFillAddress(
@@ -153,8 +152,7 @@ struct AutoFillEngineTests {
 
     /// Focuses a field and waits for the engine to have read its form.
     private func focus(_ id: String, in harness: Harness, tab: Tab, frame: WKFrameInfo? = nil) async throws -> AutoFillOffer? {
-        // Every focus is a new snapshot with its own key: the engine has read this one when the
-        // active form is no longer the one from before.
+        // Every focus is a new snapshot with its own key.
         func current() -> String? {
             harness.pool.slot(for: tab)?.autoFill.active.map { $0.known.document + "/" + $0.known.key }
         }
@@ -163,7 +161,7 @@ struct AutoFillEngineTests {
             "const el = document.getElementById('\(id)'); if (document.activeElement === el) return false; el.focus(); return true",
             in: harness, tab: tab, frame: frame
         ) as? Bool ?? true
-        // Already there (a fill moved the keyboard to it): the engine reads that focus on its own.
+        // A fill moved the keyboard to it: the engine reads that focus on its own.
         guard moved else {
             try await Task.sleep(for: .milliseconds(200))
             return tab.autoFillOffer
@@ -205,21 +203,21 @@ struct AutoFillEngineTests {
         #expect(harness.host.autoFillOffers.last == .some(nil))
     }
 
-    /// The bar over the keyboard covers the name on card, and moving the page that clears it
-    /// would leave Pay under the bar: the reveal clears Pay too (it fits with the focused field).
+    /// Moving the page that clears the name on card would leave Pay under the bar, so the reveal
+    /// clears Pay too (it fits with the focused field).
     @Test func theRevealClearsTheNextFieldAndTheFormsPayButton() async throws {
         let harness = try await Harness(route: Self.route)
         defer { harness.cleanUp() }
         let tab = try await open("/reveal", in: harness, trusted: true)
         let offer = try #require(try await focus("number", in: harness, tab: tab))
         #expect(offer.group == .card)
-        // In the document's coordinates: the visible bottom, the name's and Pay's bottoms.
+        // In the document's coordinates.
         let rects = try #require(try await page("""
             const r = (id) => document.getElementById(id).getBoundingClientRect().bottom + scrollY;
             return [scrollY + innerHeight, r('name'), r('pay')]
             """, in: harness, tab: tab) as? [Double])
         let (viewBottom, nameBottom, payBottom) = (rects[0], rects[1], rects[2])
-        // The bar (with its gap) from 10 px above the name's bottom down to the keyboard.
+        // The bar, with its gap.
         let barTop = nameBottom - 10
         let scrollView = try #require(harness.pool.scrollView(for: tab))
         let zoom = scrollView.zoomScale
@@ -252,8 +250,7 @@ struct AutoFillEngineTests {
     @Test func cardsAreOfferedOnlyOverHTTPS() async throws {
         let harness = try await Harness(route: Self.route)
         defer { harness.cleanUp() }
-        // The local server is plain HTTP: without the test's say-so a card is never offered there,
-        // and a fill asked for anyway does nothing. An address still is.
+        // The local server is plain HTTP.
         let tab = try await open("/checkout", in: harness, trusted: false)
         #expect(try await focus("number", in: harness, tab: tab) == nil)
         let forged = AutoFillOffer(id: harness.pool.slot(for: tab)!.autoFill.serial, group: .card, frameSite: nil)
@@ -275,7 +272,7 @@ struct AutoFillEngineTests {
             == ["ada@example.com", "Ada", "Lovelace", "1 Infinite Loop", "Cupertino", "CA", "95014"])
         // Nothing of the card moved.
         #expect(try await values(["number", "exp", "cvc"], in: harness, tab: tab) == ["", "", ""])
-        // A framework that keeps its own copy of the value saw the change.
+        // A framework keeps its own copy of the value.
         #expect(try await page("return window.frameworkSaw", in: harness, tab: tab) as? String == "Ada")
         let events = try #require(try await page("return window.events", in: harness, tab: tab) as? [String])
         for expected in ["keydown:first", "input:first", "keyup:first", "change:first", "input:state", "change:state"] {
@@ -353,7 +350,6 @@ struct AutoFillEngineTests {
         #expect(tab.autoFillOffer == nil)
         #expect(await tab.fill(.address(Self.address), for: offer) == .nothing)
         #expect(try await values(["first"], in: harness, tab: tab) == [""])
-        // And a fill for a focus that is no longer the current one.
         let first = try #require(try await focus("first", in: harness, tab: tab))
         _ = try await focus("number", in: harness, tab: tab)
         #expect(await tab.fill(.address(Self.address), for: first) == .nothing)
@@ -381,8 +377,8 @@ struct AutoFillEngineTests {
     @Test func aFrameNobodyCanSeeIsOfferedNothing() async throws {
         let harness = try await Harness(route: Self.route)
         defer { harness.cleanUp() }
-        // The transparent frame takes the tap meant for the shop's field under it: the card
-        // would go to the frame's site. Nothing is offered there, and a fill asked for is refused.
+        // The transparent frame takes the tap meant for the shop's field under it: the card would
+        // go to the frame's site.
         let tab = try await open("/overlay", in: harness)
         let frame = try #require(try await frames(in: harness, tab: tab).first).frame
         #expect(try await focus("number", in: harness, tab: tab, frame: frame) == nil)
@@ -445,7 +441,6 @@ struct AutoFillEngineTests {
             if case .address(let address) = capture { return address } else { return nil }
         }.first)
         #expect(address.givenName == "Ada" && address.line1 == "1 Infinite Loop" && address.postalCode == "95014")
-        // The code never left the page: nothing the engine holds has it.
         let known = try #require(harness.pool.slot(for: tab)).autoFill.known
         #expect(!known.contains { $0.form.form.fields.contains { $0.value == "123" } })
     }
@@ -480,7 +475,6 @@ struct AutoFillEngineTests {
         let tab = try await open("/checkout", in: harness, isPrivate: true)
         try await type([("number", "4242 4242 4242 4242"), ("exp", "03 / 29"), ("street", "1 Infinite Loop"),
                         ("city", "Cupertino"), ("zip", "95014")], in: harness, tab: tab)
-        // The private script has no part that reports: nothing was marked for it.
         let webView = try #require(harness.pool.existingWebView(for: tab))
         #expect(AutoFillScripts.source(captures: false).contains("const CAPTURES = false"))
         let offer = try #require(try await focus("first", in: harness, tab: tab))
@@ -505,14 +499,13 @@ struct AutoFillEngineTests {
             samples.append(ContinuousClock.now - start)
         }
         report("autofill focus-to-offer, 201-field form (80 read): \(describe(samples))")
-        // Only the fields around the focused one are read.
         #expect(try #require(harness.pool.slot(for: tab)).autoFill.active?.known.form.fields.count == FixedChoices.autoFillFieldsRead)
     }
 }
 
-/// The detection corpus (Fixtures/AutoFill): forms in the shape real checkouts have, each field
-/// marked with what the classifier must answer. Measures accuracy and holds two lines: no field
-/// that must be left alone is ever classified, and at least 95% of the rest are right.
+/// Forms in the shape real checkouts have (Fixtures/AutoFill), each field marked with what the
+/// classifier must answer. Two lines hold: no field that must be left alone is ever classified, and
+/// at least 95% of the rest are right.
 @Suite(.serialized) @MainActor
 struct AutoFillCorpusTests {
     nonisolated static let fixtures = [

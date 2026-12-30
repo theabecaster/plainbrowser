@@ -5,8 +5,7 @@ import DesignSystem
 import Testing
 import UIKit
 
-/// The field's trailing options: one rule sizes every disc and glyph, both options keep their
-/// places while dictation listens, and a change leaves only what it should.
+/// Both options keep their places while dictation listens.
 @MainActor @Suite(.serialized) struct FieldOptionsTests {
     private static let sizes: [UIContentSizeCategory] = [
         .extraSmall, .large, .extraExtraExtraLarge, .accessibilityExtraExtraExtraLarge,
@@ -72,7 +71,6 @@ import UIKit
         #expect(pill.fieldOptions.browse.accessibilityValue == nil)
     }
 
-    /// The outline gives way exactly where the circle has come, and nowhere else.
     @Test func theCircleAndTheOutlineShareOneEdge() {
         guard !Motion.prefersCrossfade else { return }
         let options = FieldOptions()

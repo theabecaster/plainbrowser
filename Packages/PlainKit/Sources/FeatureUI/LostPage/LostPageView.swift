@@ -5,11 +5,9 @@ import os
 import PerfSignposts
 import UIKit
 
-/// The world behind an error page's sentence, and the lost page that flies in it: a handful of layers
-/// with pictures made ahead, moved by one display link that lives only while the plane is in the air.
-/// At rest nothing here runs.
-///
-/// It draws and moves; the error page decides what a touch means (`PageStateView`).
+/// The world behind an error page's sentence, and the lost page that flies in it: a few layers with
+/// pictures made ahead, moved by one display link that lives only while the plane is in the air. The
+/// error page decides what a touch means (`PageStateView`).
 public final class LostPageView: UIView {
     public enum Phase { case resting, flying, over }
 
@@ -17,7 +15,6 @@ public final class LostPageView: UIView {
     /// A run that waits: something covers the page, or Plain is not in front. The next tap goes on.
     public private(set) var isPaused = false
     public var score: Int { flight?.score ?? 0 }
-    /// A run began or ended.
     public var phaseChanged: ((Phase) -> Void)?
     /// How far the ground has moved since the run began, in points.
     public var groundMoved: ((CGFloat) -> Void)?
@@ -28,15 +25,12 @@ public final class LostPageView: UIView {
     private var still: LostPagePictures.Still?
     private var stillKey: LostPagePictures.Key?
     private var run: LostPagePictures.Run?
-    /// From the press to the first frame with the plane off the ground.
     private var takeOff: OSSignpostIntervalState?
-    /// The pictures under way; nil once they are there.
     private var making: Task<Void, Never>?
 
     private var flight: LostPageFlight?
     private var link: CADisplayLink?
     private var lastFrame: CFTimeInterval = 0
-    /// The strips of a new run on a wide page are still to come in.
     private var stripsEnter = false
     private var shownPose: LostPageArt.Pose?
 
@@ -85,7 +79,6 @@ public final class LostPageView: UIView {
         noteLabel.adjustsFontForContentSizeCategory = true
         noteLabel.textColor = Palette.ink
         noteLabel.numberOfLines = 0
-        // The plane passes in front of the score, and the strips behind it.
         layer.addSublayer(plane)
         plane.opacity = 0
         registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitDisplayScale.self, PrivateLook.self]) { (view: LostPageView, _) in
@@ -114,7 +107,6 @@ public final class LostPageView: UIView {
 
     // MARK: The world
 
-    /// Where the world lies; the same again costs nothing.
     public var place: LostPageLayout? {
         didSet {
             guard place != oldValue else { return }
@@ -132,7 +124,6 @@ public final class LostPageView: UIView {
         didSet { veil.isHidden = !isUnderClock }
     }
 
-    /// One quiet line under the score.
     public var note: String? {
         didSet {
             guard note != oldValue else { return }
@@ -145,8 +136,8 @@ public final class LostPageView: UIView {
         traitCollection[PrivateLook.self] ? .coal : traitCollection.userInterfaceStyle == .dark ? .night : .day
     }
 
-    /// Makes the pictures this place needs, off the main thread: first what shows at rest, then what
-    /// a run adds. The page's own paper shows until then, and the world comes up on it.
+    /// Makes the pictures this place needs, off the main thread: first what shows at rest, then what a
+    /// run adds. The page's own paper shows until then.
     private func make() {
         guard window != nil, let place else { return }
         let next = LostPagePictures.Key(layout: place, look: look, scale: max(1, traitCollection.displayScale))
@@ -165,7 +156,6 @@ public final class LostPageView: UIView {
                 return
             }
             self?.show(still)
-            // In the background only what a run needs: made when one starts.
             guard self?.window?.windowScene?.activationState != .background else {
                 self?.making = nil
                 return
@@ -192,7 +182,7 @@ public final class LostPageView: UIView {
         guard let made else { return }
         run = made
         shownPose = nil
-        // The first strip may be in view by now: it fades in, as at a start.
+        // The first strip may be in view by now: it fades in.
         let isLate = phase == .flying && !stripsEnter && strips.contains { !$0.hanging.isHidden && $0.hanging.contents == nil }
         for i in strips.indices { strips[i].kind = nil }
         if flight != nil { render() }
@@ -247,7 +237,6 @@ public final class LostPageView: UIView {
         }
     }
 
-    /// Everything's place for this layout, the plane on the ground.
     private func arrange() {
         guard let place, let key else { return }
         CATransaction.begin()
@@ -307,7 +296,6 @@ public final class LostPageView: UIView {
 
     // MARK: A run
 
-    /// The plane takes off. Every run is a new one.
     public func start(seed: UInt64 = .random(in: 1 ... .max)) {
         guard let place, phase != .flying, !isCovered() else { return }
         takeOff = Signposts.signposter.beginInterval(Signposts.lostPageTakeOff)
@@ -365,7 +353,6 @@ public final class LostPageView: UIView {
         }
     }
 
-    /// Ends the fall at once: the plane lies there.
     private func settle() {
         guard phase == .over else { return }
         while let phase = flight?.phase, phase != .down { _ = flight?.advance(by: LostPageFlight.Rule.longestFrame) }
@@ -433,7 +420,6 @@ public final class LostPageView: UIView {
         phase = .over
         stripsEnter = false
         layoutLabels()
-        // The sentence comes back to a clear page.
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         stripHost.opacity = 0
@@ -442,7 +428,6 @@ public final class LostPageView: UIView {
         phaseChanged?(.over)
     }
 
-    /// How far this run's ground has come, and all the runs' ground and hills.
     private var moved: CGFloat { CGFloat(flight?.travelled ?? 0) * (place?.unit ?? 1) }
     private var groundWay: CGFloat { wentGround + moved }
     private var hillsWay: CGFloat { wentHills + (hillsDrift ? moved * FixedChoices.lostPageHillSpeed : 0) }
@@ -548,7 +533,6 @@ public final class LostPageView: UIView {
         CATransform3DMakeRotation(CGFloat(-degrees * .pi / 180), 0, 0, 1)
     }
 
-    /// Where the plane is, for VoiceOver.
     public var planeFrame: CGRect { plane.frame.insetBy(dx: 0, dy: -4) }
 }
 #endif

@@ -2,15 +2,14 @@ import CoreGraphics
 import DesignSystem
 import Foundation
 
-/// The lost page and its world, drawn with Core Graphics on Plain's own paper: the grain is
-/// `PaperTexture`'s and the light is `PaperLight`'s. No UIKit, so tests and tools draw it on macOS.
+/// The lost page and its world, drawn with Core Graphics on Plain's own paper (`PaperTexture`,
+/// `PaperLight`). No UIKit, so tests and tools draw it on macOS. Call it off the main thread.
 ///
-/// The plane is a real folded sheet, a handful of flat faces in space, each lit by where it turns: a
-/// pose is a change of the wings' angles, never another drawing. Call it off the main thread.
+/// The plane is a folded sheet: flat faces in space, each lit by where it turns, so a pose is only a
+/// change of the wings' angles.
 nonisolated enum LostPageArt {
     typealias Vector = SIMD3<Double>
 
-    /// The paper it stands on.
     enum Look: Sendable, CaseIterable { case day, night, coal }
 
     /// The plane's pictures. In flight only these change; tilt is a turn of the layer.
@@ -53,10 +52,8 @@ nonisolated enum LostPageArt {
         }
     }
 
-    /// The page's own paper, flat.
     static func paper(_ look: Look) -> CGColor { color(Tones.of(look).ground) }
 
-    /// The fold's coral, as on the app's mark, in private too: there it is the one colour.
     private static let coral = [rgb(0xFFB096), rgb(0xFF6E5E), rgb(0xEC4A57)]
     private static let white = Vector(255, 255, 255)
     private static let space = CGColorSpace(name: CGColorSpace.sRGB)!
@@ -74,13 +71,10 @@ nonisolated enum LostPageArt {
     /// 6. a crash folds the nose's tip over.
     enum Fold {
         static let half = 0.7071
-        /// Where the leading edge meets the sheet's own side edge.
         static let shoulder = SIMD2(half / 0.41421, half)
         static let root = SIMD2(0.36, 0.36 * 0.41421), rear = SIMD2(2, 0.31)
         static let corner = SIMD2(2.0, half)
-        /// The corner's fold, from the side edge to the rear edge.
         static let cornerFold = (SIMD2(1.715, half), SIMD2(2.0, 0.355))
-        /// The nose's fold after a crash.
         static let tipFold = (SIMD2(0.33, 0.33 * 0.41421), SIMD2(0.44, 0.0))
         static let eye = SIMD2(0.80, 0.105)
 
@@ -132,7 +126,6 @@ nonisolated enum LostPageArt {
             return path
         }
 
-        /// The wing, its back corner folded away.
         func wing(far: Bool) -> [CGPoint] {
             [Fold.root, Fold.shoulder, Fold.cornerFold.0, Fold.cornerFold.1, Fold.rear].map { place($0, wing: far) }
         }
@@ -158,7 +151,6 @@ nonisolated enum LostPageArt {
                 ctx.restoreGState()
             }
             if day {
-                // Cream on cream: a thin warm edge all round holds the plane apart from sky and strips.
                 ctx.addPath(whole)
                 ctx.setLineJoin(.round)
                 ctx.setLineWidth(1.5 * grain / half)
@@ -166,21 +158,17 @@ nonisolated enum LostPageArt {
                 ctx.strokePath()
             }
             let angle = pose.wing.angle * .pi / 180, outer = (pose.wing.angle + pose.wing.bend) * .pi / 180
-            // The far wing shows its upper side, the near one its lower side, the body its flank.
             face(ctx, far, normal: [0, cos(angle), sin(angle)])
             face(ctx, body, normal: [0, 0.05, 1])
-            // What the wing's own shadow leaves on the body, close under the crease.
             ctx.saveGState()
             ctx.addPath(body)
             ctx.clip()
             linear(ctx, [(tones.shade * 0.6, 0.34), (tones.shade * 0.6, 0)], [0, 1], CGPoint(x: 0, y: place(Fold.root).y), CGPoint(x: 0, y: place(Fold.root).y - 0.11))
             ctx.restoreGState()
             face(ctx, near, normal: [0, -cos(angle), sin(angle)], towards: [0, -cos(outer), sin(outer)])
-            // The back corner, turned in: the sheet's other side.
             let tip = Fold.turned(Fold.corner, over: Fold.cornerFold)
             let corner = path([Fold.cornerFold.0, Fold.cornerFold.1, tip].map { place($0, wing: false) })
             face(ctx, corner, normal: [0, -0.35, 1], isBack: true)
-            // The one crease seen from the side.
             crease(ctx, place(Fold.root), place(Fold.rear))
             if pose == .down {
                 let bent = Fold.turned([0, 0], over: Fold.tipFold, by: 125)
@@ -215,7 +203,6 @@ nonisolated enum LostPageArt {
             }
             linear(ctx, [(white, 0.14), (white, 0), (here * 0.55, 0.12)], [0, 0.5, 1], CGPoint(x: box.minX, y: box.maxY), CGPoint(x: box.maxX, y: box.minY))
             ctx.restoreGState()
-            // The sheet's edge catches the light.
             ctx.addPath(shape)
             ctx.setLineJoin(.round)
             ctx.setLineWidth(0.35 * grain / half)
@@ -233,7 +220,6 @@ nonisolated enum LostPageArt {
             }
         }
 
-        /// One small, calm eye on the body, its lid a flat cut. Closed when it lies there.
         func drawEye(_ ctx: CGContext) {
             let q = place(Fold.eye), r = 0.05, ink = color(tones.ink)
             if pose == .down {
@@ -256,7 +242,6 @@ nonisolated enum LostPageArt {
 
     // MARK: The world
 
-    /// Room round a strip's picture for its shadow, in points.
     static let stripMargin: CGFloat = 16
 
     /// One end of a strip with its middle torn out, `length` points long. `stands`: it comes from the
@@ -289,7 +274,6 @@ nonisolated enum LostPageArt {
             ctx.setFillColor(color(tones.strip))
             ctx.fillPath()
             ctx.restoreGState()
-            // The tear shows the paper's core, then the sheet itself.
             let tile = Double(PaperTexture.side) / Double(scale)
             for (path, tone) in [(all, tones.core), (shape(2.6), tones.strip)] {
                 ctx.saveGState()
@@ -346,7 +330,6 @@ nonisolated enum LostPageArt {
     /// The hills behind the ground, one round back after the other. Each ends a little under the
     /// ground's edge, so where two meet is never seen.
     struct Hills {
-        /// From one crest to the next, and the picture's height.
         let length: CGFloat, height: CGFloat
         /// The picture's top (y runs down), and how many cover the page wherever they have drifted.
         let top: CGFloat, count: Int
@@ -363,7 +346,6 @@ nonisolated enum LostPageArt {
             start = size.width * 0.60 - length / 2
         }
 
-        /// Where the first one begins, `moved` points on.
         func first(moved: CGFloat) -> CGFloat {
             let x = (start - moved).truncatingRemainder(dividingBy: length)
             return x > 0 ? x - length : x
@@ -388,8 +370,8 @@ nonisolated enum LostPageArt {
         }
     }
 
-    /// One length of the ground, which meets itself: cut paper in front of everything, a soft wave
-    /// along its edge. The edge is `groundRise` under the picture's top.
+    /// One length of the ground, which tiles with itself: cut paper with a soft wave along its edge,
+    /// `groundRise` under the picture's top.
     static let groundLength: CGFloat = 480, groundRise: CGFloat = 16
 
     static func ground(depth: CGFloat, look: Look, scale: CGFloat, tiles: Tiles) -> CGImage? {
@@ -426,7 +408,7 @@ nonisolated enum LostPageArt {
 
     // MARK: Drawing
 
-    /// The paper tiles of one set of pictures, each dyed once. Used by one thread, then dropped.
+    /// The paper tiles of one set of pictures, each dyed once. For one thread.
     final class Tiles {
         private struct Key: Hashable { var sheet: PaperTexture.Sheet, tone: SIMD3<Int> }
         private var made: [Key: CGImage] = [:]
@@ -477,7 +459,7 @@ nonisolated enum LostPageArt {
 }
 
 /// The pictures of one error page's world, made off the main thread. `Key` says exactly what they
-/// show: another size, scale or paper is another set.
+/// show.
 nonisolated struct LostPagePictures {
     struct Key: Equatable, Sendable {
         var layout: LostPageLayout
@@ -489,7 +471,6 @@ nonisolated struct LostPagePictures {
         var half: CGFloat { LostPageLayout.planeHalf * layout.unit }
     }
 
-    /// What the page shows before anyone plays.
     struct Still: @unchecked Sendable {
         let dawn: CGImage, hill: CGImage, ground: CGImage, plane: CGImage
 

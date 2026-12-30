@@ -11,11 +11,9 @@ import (
 	"plainbrowser.com/server/internal/notices"
 )
 
-// The fixes after code reviews 67 and 68: each test failed before its fix.
-
-// Review 67-5: an appeal's answer whose push the outbox dropped because
-// the previous build changed the comment (then its thread expired) is
-// pushed after all once the backfill takes the decision as it stands.
+// An appeal's answer whose push the outbox dropped because the previous build
+// changed the comment (then its thread expired) is pushed after all once the
+// backfill takes the decision as it stands.
 func TestAnAdoptedAnswerIsPushedAfterAll(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")
@@ -45,9 +43,9 @@ func TestAnAdoptedAnswerIsPushedAfterAll(t *testing.T) {
 	}
 }
 
-// Review 67-2: an operator's release at exactly the keep's end, on both
-// report tables, is remembered as the release: once nothing rests on the
-// reports they keep it, and the previous build's purge waits its 7 days.
+// An operator's release at exactly the keep's end, on both report tables, is
+// remembered as the release: once nothing rests on the reports they keep it,
+// and the previous build's purge waits its 7 days.
 func TestAReleaseAtTheKeepsEndKeepsItsGrace(t *testing.T) {
 	e := newEnv(t)
 	ana, ben := e.user("ana"), e.user("ben")
@@ -87,10 +85,10 @@ func TestAReleaseAtTheKeepsEndKeepsItsGrace(t *testing.T) {
 	}
 }
 
-// Review 68-1: a comment's decision revisions are never used again. A hold
-// and its restore go, the comment's thread expires and retention removes
-// everything about it; its author posts again under the same id and it is
-// held again. A remove saved with the first hold's revision is refused.
+// A comment's decision revisions are never used again. A hold and its restore
+// go, the comment's thread expires and retention removes everything about it;
+// its author posts again under the same id and it is held again. A remove saved
+// with the first hold's revision is refused.
 func TestARevisionIsNeverUsedAgain(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")
@@ -127,11 +125,10 @@ func (hung) Send(ctx context.Context, _ apns.Environment, _ apns.Notification) (
 	return apns.Result{}, ctx.Err()
 }
 
-// Review 68-2: a provider that never answers holds the job run only for
-// its time budget: the rows it did not reach stay pending, untried, for
-// the next run. Counted on the service's clock (reviews 69-4 and 71-7):
-// each row moves it 100 ms, so a 350 ms budget starts exactly 4 rows,
-// however the machine schedules the run.
+// A provider that never answers holds the job run only for its time budget: the
+// rows it did not reach stay pending, untried. Each row moves the service's
+// clock 100 ms, so a 350 ms budget starts exactly 4 rows, however the machine
+// schedules the run.
 func TestAHungProviderHoldsTheJobOnlyItsBudget(t *testing.T) {
 	e := newEnv(t)
 	e.app.Notes.Push = hung{}

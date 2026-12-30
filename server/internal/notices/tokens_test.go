@@ -13,16 +13,13 @@ import (
 	"plainbrowser.com/server/internal/modevents"
 )
 
-// The lead's principle (2026-12-11): a verb that changes a person's content
-// or standing acts only on a token from the read the operator just made,
-// and every such token changes on every change of its target. For every
-// such verb: bring a target to where the verb acts, read what the operator
-// passes (comments show, account history, reports show, appeals show),
-// make one kind of change to the target (this build, the previous build as
-// raw SQL, an author's repost under the same id, retention), then run the
-// verb with what was read: it is refused and nothing changes. A control
-// runs it right after the read and must act. Seeded and deterministic: the
-// seed picks each change's variant and the order of the kinds.
+// A verb that changes a person's content or standing acts only on a token from
+// the read the operator just made, and every such token changes on every change
+// of its target. For every such verb: bring a target to where the verb acts,
+// read what the operator passes, make one kind of change to the target, then
+// run the verb with what was read: it is refused and nothing changes. A control
+// runs it right after the read and must act. The seed picks each change's
+// variant and the order of the kinds.
 
 // tokenTarget is one person's comment, an account and reports about them.
 type tokenTarget struct {
@@ -117,9 +114,9 @@ var tokenVerbs = []tokenVerb{
 		tok, rev, _ := e.commentRead(x.c)
 		return commentVerbArgs("restore", x, tok, rev)
 	}, restricted, []string{"this build", "previous build", "wrong token"}},
-	// A removal the previous build made, read before any decision (review
-	// 97-1): the backfill decides it, the person acknowledges it, and
-	// retention deletes the decision.
+	// A removal the previous build made, read before any decision: the backfill
+	// decides it, the person acknowledges it, and retention deletes the
+	// decision.
 	{"comments restore after the previous build", func(e *env, x *tokenTarget) {
 		e.oldState(x.c, "removed")
 		e.exec(`INSERT INTO ops_log (at, command, rule, note) VALUES ($1, 'comments remove', 6, $2)`, e.clock.Now(), x.c.String())
@@ -374,9 +371,9 @@ func TestEveryTokenGoesStaleOnEveryChange(t *testing.T) {
 	}
 }
 
-// Review 96-1: a removal given the comment's token and no --rev, replayed
-// after a restore and after retention deleted both decisions, is refused:
-// the token names the comment in the state that was read.
+// A removal given the comment's token and no --rev, replayed after a restore
+// and after retention deleted both decisions, is refused: the token names the
+// comment in the state that was read.
 func TestARemovalIsNeverReplayedAfterRetention(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")
@@ -394,10 +391,9 @@ func TestARemovalIsNeverReplayedAfterRetention(t *testing.T) {
 	e.refused("read it again", remove...)
 }
 
-// The lead's ruling on review 96-3: --generation is for ban and unban only.
-// invite hold|release and moderators add|remove are operator set-up verbs
-// with no person's content at stake (docs/decisions.md); they refuse the
-// flag rather than ignore it.
+// --generation is for ban and unban only: invite hold|release and moderators
+// add|remove are set-up verbs with no person's content at stake. They refuse
+// the flag rather than ignore it.
 func TestGenerationIsForBanAndUnbanOnly(t *testing.T) {
 	e := newEnv(t)
 	e.user("ana")
@@ -410,10 +406,10 @@ func TestGenerationIsForBanAndUnbanOnly(t *testing.T) {
 	}
 }
 
-// Review 95-1: every write of a floor (here the stamp floor) takes one lock
-// first, so a floor raised while another write is under way lands above it: a
-// generation read while the other was uncommitted never comes back. The
-// forget waits for a floor write that holds the lock, then lands above it.
+// Every write of a floor (here the stamp floor) takes one lock first, so a
+// floor raised while another write is under way lands above it: a generation
+// read while the other was uncommitted never comes back. The forget waits for a
+// floor write that holds the lock, then lands above it.
 func TestFloorWritesWaitForEachOther(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")

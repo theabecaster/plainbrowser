@@ -12,10 +12,6 @@ import (
 	"plainbrowser.com/server/internal/ids"
 )
 
-// The app's routes: always on without any setting, the list's order and
-// pages, the acknowledgment's revision rules, the appeal's limits, and what
-// a banned session may call.
-
 // Notices are always on without any setting: the app's routes answer 200
 // and the mod_notices job sends the account push.
 func TestNoticesRoutesAndPushNeedNoSetting(t *testing.T) {
@@ -49,9 +45,9 @@ func TestNoticesRoutesAndPushNeedNoSetting(t *testing.T) {
 	}
 }
 
-// The order (design §6): the standing ban, then waiting appeals, then
-// unseen, then the rest, each newest change first; 50 a page; the cursor
-// walks it all without repeats. 60 entries bury nothing.
+// The order: the standing ban, then waiting appeals, then unseen, then the
+// rest, each newest change first; 50 a page; the cursor walks it all without
+// repeats. 60 entries bury nothing.
 func TestListOrderAndPages(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")
@@ -286,9 +282,9 @@ func TestReadAndSeenLimits(t *testing.T) {
 	e.want(e.call("POST", "/v1/account/notices/seen", ana.token, map[string]any{"seen": []any{map[string]any{"id": ev.ID, "rev": 1}}}), 429, "rate_limited")
 }
 
-// What a banned session reaches (design §7): exactly the allow-list. Every
-// other route of the API answers 403 account_banned; reading Site
-// Comments takes no session at all.
+// What a banned session reaches: exactly the allow-list. Every other route of
+// the API answers 403 account_banned; reading Site Comments takes no session at
+// all.
 func TestBannedSessionRoutes(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")
@@ -301,8 +297,7 @@ func TestBannedSessionRoutes(t *testing.T) {
 		"POST /v1/auth/sign-out": true, "POST /v1/account/delete": true,
 		"GET /v1/account/notices": true, "GET /v1/account/notices/{id}": true,
 		"POST /v1/account/notices/seen": true, "POST /v1/account/notices/{id}/appeal": true,
-		// Comment mentions (docs/research/comment-mentions-design.md §1.4, §1.4a, S10,
-		// S16): a banned account still finds its name in comments and removes it.
+		// A banned account still finds its name in comments and removes it.
 		"GET /v1/comments/mentions": true, "DELETE /v1/comments/{id}/mention": true,
 		"GET /v1/comments/{id}/mine": true,
 	}
@@ -310,7 +305,7 @@ func TestBannedSessionRoutes(t *testing.T) {
 	sessionless := map[string]bool{
 		"POST /v1/auth/signup": true, "POST /v1/invites/preview": true,
 		"POST /v1/comments/read": true, "POST /v1/comments/replies": true, "POST /v1/comments/get": true, "POST /v1/comments/one": true,
-		// What a site's owner hid is everyone's to read (site-claim-design §5.3).
+		// What a site's owner hid is everyone's to read.
 		"POST /v1/comments/hidden": true,
 		"POST /v1/ai-reports":      true,
 		// Plain Team's bot signs in with its secret, not a session (404 where it is not set).

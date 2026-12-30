@@ -6,13 +6,11 @@ import (
 	"time"
 )
 
-// The fixes after code review 72: each test failed before its fix.
-
-// Review 72-4: the previous build removes an already removed comment again
-// under another rule (its state stays 'removed'). That is a change of the
-// comment: the silent decision is no longer its target's, so a delayed
-// unsilence is refused, and the backfill makes the removal in force its own
-// decision, with that build's rule, told as any removal is.
+// The previous build removes an already removed comment again under another
+// rule (its state stays 'removed'). That is a change of the comment: the silent
+// decision is no longer its target's, so a delayed unsilence is refused, and
+// the backfill makes the removal in force its own decision, with that build's
+// rule, told as any removal is.
 func TestAPreviousBuildsRemovalOfARemovedCommentIsAChange(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")

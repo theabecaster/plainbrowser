@@ -80,9 +80,9 @@ func TestOperatorJSON(t *testing.T) {
 	if out := e.mustOps("account", "history", "@ana"); !strings.Contains(out, "REPEAT: 2 holds, 3 removals, 1 bans in 12 months") {
 		t.Fatalf("human history: %s", out)
 	}
-	// The previous build's log rows name no account (review 58): a hold and
-	// a removal of a comment still hers, logged before the upgrade, count;
-	// one of a comment gone does not.
+	// The previous build's log rows name no account: a hold and a removal of a
+	// comment still hers, logged before the upgrade, count; one of a comment
+	// gone does not.
 	e.exec(`UPDATE schema_migrations SET applied_at = $1 WHERE name = 'mod_notices'`, e.clock.Now().Add(time.Hour))
 	old := e.post(ana, "before the upgrade")
 	e.exec(`INSERT INTO ops_log (at, command, note) VALUES ($1, 'comments auto-hold', $2), ($1, 'comments remove', $3), ($1, 'comments remove', $4)`,
@@ -158,9 +158,9 @@ func TestCapabilitiesAndB64(t *testing.T) {
 	}
 }
 
-// The backfill (migration and notices backfill): standing holds, recent
-// removals and bans get their decision, unshown and without a toast; run
-// twice, it adds nothing; it repairs what an older build left.
+// Standing holds, recent removals and bans get their decision, unshown and
+// without a toast; run twice, it adds nothing; it repairs what an older build
+// left.
 func TestBackfill(t *testing.T) {
 	e := newEnv(t)
 	ana, ben, cat := e.user("ana"), e.user("ben"), e.user("cat")
@@ -207,10 +207,9 @@ func TestBackfill(t *testing.T) {
 	}
 }
 
-// Retention (design §9): standing holds and bans, waiting appeals and open
-// windows keep an event; otherwise 90 days after the last change, a year
-// when unseen; silent ones 90 days; report holds at most 180 days; outbox
-// rows 7 days.
+// Standing holds and bans, waiting appeals and open windows keep an event;
+// otherwise 90 days after the last change, a year when unseen; silent ones 90
+// days; report holds at most 180 days; outbox rows 7 days.
 func TestRetention(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")
@@ -329,18 +328,17 @@ func TestReportCloseRepeat(t *testing.T) {
 	}
 }
 
-// Revisions outlive retention: a decision deleted by the retention job (or
-// a backfill after a deploy) leaves its last revision, so a new decision on
-// the same account starts past it and an old --rev never matches. status
-// names a ban without its decision.
+// Revisions outlive retention: a deleted decision leaves its last revision, so
+// a new decision on the same account starts past it and an old --rev never
+// matches. status names a ban without its decision.
 func TestRevisionsOutliveRetention(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")
 	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "account")
 	e.mustOps("unban", "@ana", "--rev", "1")
 	e.exec(`DELETE FROM mod_events WHERE account_id = $1`, ana.id) // as retention does
-	// No decision is left to name (review 86): a new ban takes no --rev,
-	// and starts past the floor.
+	// No decision is left to name: a new ban takes no --rev, and starts past
+	// the floor.
 	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "account")
 	if ev := e.banEvent(ana); ev.Rev != 3 {
 		t.Fatalf("a new ban after retention starts at rev %d", ev.Rev)
@@ -409,10 +407,9 @@ func TestBackfillKeepsOnlyTheBansOwnReport(t *testing.T) {
 }
 
 // During the overlap a previous build restores a held comment and holds it
-// again. The decision of the first hold no longer stands for anything: an
-// answer to its appeal is refused (it would restore the new hold), and the
-// backfill reverses it, as that restore would have, and gives the hold in
-// force its own decision, with its own appeal, from that build's log.
+// again. An answer to the first hold's appeal is refused (it would restore the
+// new hold); the backfill reverses that decision and gives the hold in force
+// its own, with its own appeal, from that build's log.
 func TestAPreviousBuildsRestoreAndHoldIsANewDecision(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")
@@ -492,10 +489,9 @@ func TestAPreviousBuildsRestoreAndHoldIsANewDecision(t *testing.T) {
 	}
 	// The previous build restores and holds a third comment again, and its
 	// thread expires before any backfill: an answer is refused until the
-	// daily job's backfill takes the decision as it stands, alone (nothing
-	// is left to restore), as a new revision (review 69): then an answer at
-	// that revision applies, and one at the old revision is still refused.
-	// The count outlives the comment while the decision names it.
+	// backfill takes the decision as it stands, alone, as a new revision; an
+	// answer at that revision applies, and one at the old is still refused. The
+	// count outlives the comment while the decision names it.
 	f := e.post(ana, "third words")
 	e.mustOps("comments", "hold", f.String(), "--account", "@ana")
 	fev := e.commentEvent(f)
@@ -581,10 +577,10 @@ func TestADecisionWaitingBehindARestoreSeesItsChanges(t *testing.T) {
 	}
 }
 
-// Review 59: a log row Delete Account cleared names no account, like the
-// previous build's rows. It never counts for the next account that posts
-// under its comment's id: only a row logged before the upgrade counts, and
-// only for a comment that was there when it was logged.
+// A log row Delete Account cleared names no account, like the previous build's
+// rows. It never counts for the next account that posts under its comment's id:
+// only a row logged before the upgrade counts, and only for a comment that was
+// there when it was logged.
 func TestAClearedLogRowNeverCountsForTheNextAuthor(t *testing.T) {
 	e := newEnv(t)
 	e.exec(`UPDATE schema_migrations SET applied_at = $1 WHERE name = 'mod_notices'`, e.clock.Now().Add(-time.Hour))
@@ -616,8 +612,7 @@ func TestAClearedLogRowNeverCountsForTheNextAuthor(t *testing.T) {
 }
 
 // A refused appeal answer prints nothing on stdout, the note's warning
-// included (docs/moderation-cli.md: failure is nothing on stdout, one line
-// on stderr): a stale revision, and a hidden comment's uphold with a note.
+// included: a stale revision, and a hidden comment's uphold with a note.
 func TestARefusedAnswerWithANotePrintsNothing(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")

@@ -5,13 +5,11 @@ import (
 	"time"
 )
 
-// The fixes after code reviews 85 and 86: each test failed before its fix.
-
-// Review 85-1: this build's operator holds a comment; the previous build
-// removes it under rule 6, its log row late. A backfill between reads the
-// earlier rule-3 row and turns the hold into a removal: that removal is the
-// backfill's inference, not the operator's, so the late row contradicts it
-// and the next backfill decides again with rule 6.
+// This build's operator holds a comment; the previous build removes it under
+// rule 6, its log row late. A backfill between reads the earlier rule-3 row and
+// turns the hold into a removal: that removal is the backfill's inference, not
+// the operator's, so the late row contradicts it and the next backfill decides
+// again with rule 6.
 func TestAnInferredRemovalOfAnOperatorsHoldTakesTheLateRow(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")
@@ -30,9 +28,9 @@ func TestAnInferredRemovalOfAnOperatorsHoldTakesTheLateRow(t *testing.T) {
 	}
 }
 
-// Review 86-1: once a lifted ban's decisions are gone, nothing names the
-// account's ban history: no revision row and no change count. A new ban
-// still starts past every revision the old ones had.
+// Once a lifted ban's decisions are gone, nothing names the account's ban
+// history: no revision row and no change count. A new ban still starts past
+// every revision the old ones had.
 func TestNothingNamesALiftedBanAfterRetention(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")

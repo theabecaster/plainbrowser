@@ -11,14 +11,11 @@ import (
 	"plainbrowser.com/server/internal/ops"
 )
 
-// Review 108 (Codex, 2026-12-11).
-
 // Retention deletes decisions one target at a time: while it waits for one
-// target's stamp (another writer holds it), it holds no other target's
-// stamp, so it never waits in a cycle with a path that stamps several
-// (comment expiry, Delete Account) in another order (108-3). The second
-// comment's decision is written first, so one statement over both would
-// reach it first.
+// target's stamp (another writer holds it), it holds no other target's stamp,
+// so it never waits in a cycle with a path that stamps several (comment expiry,
+// Delete Account) in another order. The second comment's decision is written
+// first, so one statement over both would reach it first.
 func TestRetentionHoldsOneTargetsStampAtATime(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")
@@ -78,8 +75,8 @@ func TestRetentionHoldsOneTargetsStampAtATime(t *testing.T) {
 }
 
 // Two unbans of a deleted account (no row to lock) run one at a time: the
-// second waits for the first's lock, then reads the generation the first
-// moved and is refused (review 109).
+// second waits for the first's lock, then reads the generation the first moved
+// and is refused.
 func TestUnbansOfADeletedAccountRunOneAtATime(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")
@@ -136,10 +133,9 @@ func TestUnbansOfADeletedAccountRunOneAtATime(t *testing.T) {
 	}
 }
 
-// Unsilence and an appeal's answer name the decision they act on by its
-// --rev, not the comment's token (docs/moderation-cli.md, the lead's ruling
-// on 108-4): retention deleting an older decision of the same comment
-// leaves that --rev good, and the command acts on that decision.
+// Unsilence and an appeal's answer name the decision they act on by its --rev,
+// not the comment's token (docs/moderation-cli.md): retention deleting an older
+// decision of the same comment leaves that --rev good.
 func TestDeletingAnOlderDecisionLeavesTheActedDecisionsRev(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")

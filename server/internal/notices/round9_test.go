@@ -21,9 +21,6 @@ import (
 	"plainbrowser.com/server/internal/notices"
 )
 
-// The fixes after the ninth review (independent, adversarial): each test
-// failed before its fix.
-
 // A hidden comment removed late: its report hold runs from the removal,
 // so the removal's appeal window never outlives its evidence.
 func TestARemovalRestartsItsReportHold(t *testing.T) {
@@ -63,8 +60,8 @@ func TestAReusedReportIDNeverReachesAnotherReportersEntry(t *testing.T) {
 	if e.count(`SELECT count(*) FROM mod_events WHERE kind = 'report' AND report_id = $1 AND account_id = $2`, r, ben.id) != 1 {
 		t.Fatal("ben has no entry")
 	}
-	// The report is purged (90 days); ben's entry still names its id, so
-	// no new report takes it (review 12), whoever sends it.
+	// The report is purged (90 days); ben's entry still names its id, so no new
+	// report takes it, whoever sends it.
 	e.exec(`DELETE FROM comment_reports WHERE id = $1`, r)
 	d := e.post(ana, "another comment")
 	e.want(e.call("POST", "/v1/comments/"+d.String()+"/report", cy.token, map[string]any{"report_id": r, "category": 4}), 409, "id_reused")
@@ -190,8 +187,6 @@ func TestCommentMovesLogInTheirTransaction(t *testing.T) {
 		t.Fatalf("log: %s", got)
 	}
 }
-
-// The fixes after the tenth review (correctness of the ninth's).
 
 // A report closed on its own while its comment was held stays the
 // removal's evidence: the removal holds it again, from the removal.
@@ -323,8 +318,6 @@ func TestABanSendWaitsForABanUnderWay(t *testing.T) {
 	}
 }
 
-// The fixes after the twelfth review (independent, adversarial).
-
 // A silent removal's reason stays on its decision alone: the log keeps
 // ids, so the reason goes with the decision and the account.
 func TestASilentReasonIsNotLogged(t *testing.T) {
@@ -340,12 +333,10 @@ func TestASilentReasonIsNotLogged(t *testing.T) {
 	}
 }
 
-// A report purged and sent again under the same id while the operator's
-// close waits: the close refuses, never closing the new report with the old
-// one's revision. The close waits at the reporter's account (its first
-// lock), so it reads the new row and compares: another reporter, or the
-// same reporter at another time. And at the report's own row lock, where
-// the old row is gone.
+// A report purged and sent again under the same id while the operator's close
+// waits: the close refuses, never closing the new report with the old one's
+// revision, whoever sent it. Checked at the reporter's account (its first lock)
+// and at the report's own row lock, where the old row is gone.
 func TestACloseRefusesAReportReplacedUnderIt(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -433,8 +424,6 @@ func TestACloseRefusesAReportReplacedUnderIt(t *testing.T) {
 		})
 	}
 }
-
-// The fixes after the fourteenth review (independent, adversarial).
 
 // A ban rests on the report the command checked: purged since, or purged
 // and sent again under its id, the ban is refused and nothing is written,
@@ -604,10 +593,9 @@ func TestAPushRetriesOnlyTheDeviceThatMissedIt(t *testing.T) {
 	}
 }
 
-// A restore from a snapshot taken during ban A, while the bucket holds a
-// later ban B of the account (lifted and banned again after the snapshot,
-// same rule): B stands with its own time, A's decision ends as reversed
-// and B gets its own, so an appeal of A never touches B. A later unban
+// A restore from a snapshot taken during ban A, while the bucket holds a later
+// ban B of the account: B stands with its own time, A's decision ends as
+// reversed and B gets its own, so an appeal of A never touches B. A later unban
 // with A's revision is refused before that repair.
 func TestARestoreKeepsTheBanTheBucketHolds(t *testing.T) {
 	e := newEnv(t)
@@ -963,12 +951,12 @@ func TestNobodyToTellEndsEachRowWithWhy(t *testing.T) {
 	}
 }
 
-// The previous build checks a new row's id only against its own tables:
+// The previous build checks a new row's id only against its own tables, so
 // during the deploy overlap it could give an expired comment's or a purged
-// report's id to a new row, which the old decision, its appeal and the
-// operator's commands would then act on (review 51). The database refuses
-// it with the unique violation each old handler answers as a reused id; a
-// decision whose comment row is now someone else's is refused as well.
+// report's id to a new row, which the old decision and its appeal would then
+// act on. The database refuses it with the unique violation each old handler
+// answers as a reused id; a decision whose comment row is now someone else's is
+// refused as well.
 func TestAPreviousBuildNeverTakesANamedID(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()

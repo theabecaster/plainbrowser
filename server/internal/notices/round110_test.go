@@ -10,8 +10,6 @@ import (
 	"plainbrowser.com/server/internal/modevents"
 )
 
-// Review 110 (Codex, 2026-12-11).
-
 // retainedComment writes a retracted decision on a comment of ana's and
 // moves the clock past its retention, so the daily job deletes it.
 func retainedComment(t *testing.T, e *env) (account, comment ids.ID) {
@@ -49,9 +47,9 @@ func waitBlocked(t *testing.T, e *env, done <-chan error) string {
 }
 
 // Retention takes the author's account row before the floors' lock and the
-// guard, the order Delete Account takes them in. While a deletion holds the
-// row (and next the floor), retention waits for the row and holds no guard,
-// so the deletion's wait for the guard never closes a cycle (110-1).
+// guard, the order Delete Account takes them in. While a deletion holds the row
+// (and next the floor), retention waits for the row and holds no guard, so the
+// deletion's wait for the guard never closes a cycle.
 func TestRetentionTakesTheAccountBeforeTheGuard(t *testing.T) {
 	e := newEnv(t)
 	account, comment := retainedComment(t, e)
@@ -92,10 +90,9 @@ func TestRetentionTakesTheAccountBeforeTheGuard(t *testing.T) {
 }
 
 // A deletion that finishes while retention waits for the account leaves no
-// guard behind: retention reads the account under its lock and makes no
-// guard for one that is gone (110, independent 2). The deletion here is the
-// rows Delete Account removes, with the foreign keys' triggers off for this
-// transaction only.
+// guard behind: retention reads the account under its lock and makes no guard
+// for one that is gone. The deletion here is the rows Delete Account removes,
+// with the foreign keys' triggers off for this transaction only.
 func TestRetentionMakesNoGuardForAnAccountDeletedMeanwhile(t *testing.T) {
 	e := newEnv(t)
 	account, _ := retainedComment(t, e)
@@ -135,7 +132,7 @@ func TestRetentionMakesNoGuardForAnAccountDeletedMeanwhile(t *testing.T) {
 
 // The unban of a deleted account takes the floors' lock: retention, which
 // forgets a gone account's stamps and deletes its decisions under it, never
-// moves the generation between the unban's check and its write (110-2).
+// moves the generation between the unban's check and its write.
 func TestTheUnbanOfADeletedAccountTakesTheFloor(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")

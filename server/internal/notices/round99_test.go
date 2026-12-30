@@ -6,8 +6,6 @@ import (
 	"plainbrowser.com/server/internal/ids"
 )
 
-// Review 99 (Codex, 2026-12-11): each test failed before its fix.
-
 // userWithID is user with a chosen account id.
 func (e *env) userWithID(handle, id string) *user {
 	e.t.Helper()
@@ -18,8 +16,8 @@ func (e *env) userWithID(handle, id string) *user {
 	return e.userAs(handle, want)
 }
 
-// 99-1: two accounts never share a generation, whatever their ids: these
-// two collided under a 32-bit hash of the id.
+// Two accounts never share a generation, whatever their ids: these two collided
+// under a 32-bit hash of the id.
 func TestTwoAccountsNeverShareAGeneration(t *testing.T) {
 	e := newEnv(t)
 	a := e.userWithID("ana", "14af9194-5faf-47e1-9725-c17748420f4a")
@@ -30,10 +28,10 @@ func TestTwoAccountsNeverShareAGeneration(t *testing.T) {
 	e.refused("not as you read it", "ban", "@bob", "--rule", "3", "--reason", "account", "--generation", e.generation(a))
 }
 
-// 99-4: retention deleting an older decision of a target makes a token
-// read before it stale, even when it moves neither the floor nor the
-// target's last revision: a comment with an old reversed hold and a
-// standing one, and an account with an old reversed ban and a standing one.
+// Retention deleting an older decision of a target makes a token read before it
+// stale, even when it moves neither the floor nor the target's last revision: a
+// comment with an old reversed hold and a standing one, and an account with an
+// old reversed ban and a standing one.
 func TestDeletingAnOlderDecisionMakesTheTokenStale(t *testing.T) {
 	e := newEnv(t)
 	ana, ben := e.user("ana"), e.user("ben")
@@ -62,10 +60,10 @@ func TestDeletingAnOlderDecisionMakesTheTokenStale(t *testing.T) {
 	e.refused("not as you read it", "unban", "@ben", "--generation", gen, "--rev", banRev)
 }
 
-// 99-3: the wait for a comment's decision is bounded by its own
-// restriction's 180 days, never by a keep's end another decision moved: a
-// removal the previous build made that the backfill never decides (no log
-// row names its rule), then a ban on its report, lifted.
+// The wait for a comment's decision is bounded by its own restriction's 180
+// days, never by a keep's end another decision moved: a removal the previous
+// build made that the backfill never decides (no log row names its rule), then
+// a ban on its report, lifted.
 func TestACommentsWaitEndsWithItsOwnRestriction(t *testing.T) {
 	e := newEnv(t)
 	ana, ben := e.user("ana"), e.user("ben")

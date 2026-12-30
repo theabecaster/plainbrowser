@@ -10,12 +10,10 @@ import (
 	"plainbrowser.com/server/internal/modevents"
 )
 
-// Review 101 (Codex, 2026-12-11).
-
 // Retention deletes a gone target's count before its stamp, each in its own
-// statement: while it waits for a count row another writer holds, it holds
-// no stamp row (every write takes the count, then the stamp, 0031's
-// target_stamped), so the two never wait in a cycle (101-1).
+// statement: while it waits for a count row another writer holds, it holds no
+// stamp row (every write takes the count, then the stamp, 0031's
+// target_stamped), so the two never wait in a cycle.
 func TestRetentionTakesACountBeforeItsStamp(t *testing.T) {
 	for _, kind := range []string{"c:", "b:"} {
 		t.Run(kind, func(t *testing.T) {
@@ -72,9 +70,9 @@ func TestRetentionTakesACountBeforeItsStamp(t *testing.T) {
 	}
 }
 
-// A repeated close with a stale --rev (read before a previous build closed
-// the report the same way) writes nothing; with the report's revision as it
-// is now it gives the reporter the entry that close left out (101-2).
+// A repeated close with a stale --rev (read before a previous build closed the
+// report the same way) writes nothing; with the report's revision as it is now
+// it gives the reporter the entry that close left out.
 func TestAStaleRepeatedCloseWritesNothing(t *testing.T) {
 	e := newEnv(t)
 	ana, ben := e.user("ana"), e.user("ben")

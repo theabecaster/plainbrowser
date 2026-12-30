@@ -264,13 +264,18 @@ extension MessagesEngine {
     /// From the cache, else read back from its stored record exactly as it was saved. Nothing is
     /// replayed through the list rules, so an accepted key change stays accepted across a relaunch.
     /// A pin with no record is rebuilt from its stored chain, taken as accepted.
+    /// Nil too when the store cannot be read.
     @discardableResult
-    func pin(of account: ID16) async -> ContactTrust? {
-        guard let s = scope else { return nil }
+    func pin(of account: ID16) async -> ContactTrust? { try? await storedPin(of: account) }
+
+    /// Nil only when the store holds no pin. Throws when it cannot be read, or the session ended.
+    func storedPin(of account: ID16) async throws -> ContactTrust? {
+        guard let s = scope else { throw StoreRetired() }
         if let t = s.trust[account] { return t }
-        guard let store = s.store, let read = try? await readPin(of: account, from: store) else { return nil }
+        guard let store = s.store else { throw StoreRetired() }
+        let read = try await readPin(of: account, from: store)
         // A decision or another read may have put a newer one here meanwhile.
-        guard scope === s, store.sameLease(s.store) else { return nil }
+        guard scope === s, store.sameLease(s.store) else { throw StoreRetired() }
         if s.trust.pins[account] == nil, read.value != nil || read.isDeleted { s.trust.pins[account] = read }
         return s.trust[account]
     }

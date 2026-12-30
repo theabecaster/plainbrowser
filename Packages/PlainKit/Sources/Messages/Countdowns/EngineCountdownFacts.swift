@@ -2,13 +2,9 @@ import Foundation
 import MessagesCore
 import PlainSQLite
 
-// Production `CountdownFactsSource` over `MessagesEngine`, `CountdownLocalStore`,
-// `CountdownAccountEffectsStore`, and `CountdownNSEFiles` (l2-design-plan §1, §5.2, §5.4; L3c
-// NSE marks; lead rulings 2026-12-13). All SQLite and file I/O runs off the main thread.
-// `nseMark` is populated from the App Group NSE mark directory once per snapshot build. Zero
-// output calls (V5).
+// The production `CountdownFactsSource`. All SQLite and file I/O runs off the main thread, and
+// nothing is logged.
 
-/// Engine-backed facts source consumed by `CountdownEffectsRunner`.
 public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
     private final class HookBox: @unchecked Sendable {
         private let lock = NSLock()
@@ -80,18 +76,16 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
     private let hooks = HookBox()
 
     #if DEBUG
-    /// Test-only hook invoked immediately before `engine.drainCountdownJournalEntry(...)`.
     func setBeforeJournalDrainHook(_ hook: (@Sendable (CountdownJournalEntry) async -> Void)?) {
         hooks.setBeforeJournalDrainHook(hook)
     }
 
-    /// Test-only hook invoked in `saveLocalState` after SQLite write and before `effectsStore` write.
+    /// Test hook: after the SQLite write, before the `effectsStore` write.
     func setBeforeEffectsStoreWriteHook(_ hook: (@Sendable () async -> Void)?) {
         hooks.setBeforeEffectsStoreWriteHook(hook)
     }
 
-    /// Test-only hook invoked in `appendJournalTap` after runner ownership verification and
-    /// floor sync, right before acquiring `journal.lock` (F7 pin).
+    /// Test hook: after the ownership check, before `journal.lock`.
     func setBeforeJournalAppendHook(_ hook: (@Sendable (String, CountdownOpOwnership?) async -> Void)?) {
         hooks.setBeforeJournalAppendHook(hook)
     }
@@ -123,8 +117,7 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
         self.openConversationProvider = openConversationID
     }
 
-    /// Creates an engine-backed facts source for a live `MessagesService`, or `nil` when the
-    /// service is backed by preview fixtures.
+    /// `nil` when the service is backed by preview fixtures.
     @MainActor
     public convenience init?(
         service: MessagesService,
@@ -166,9 +159,8 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
             openConversationID = engineCtx.visibleConversationID
         }
 
-        // Fail closed to "no account" when signed out or when `.countdownTagKey` is unreadable,
-        // preserving `.signedOut` vs `.unavailable` in `accountIdentity` so Keychain read failures
-        // never trigger an orphan journal sweep (F6).
+        // Fail closed to "no account" when signed out or when `.countdownTagKey` is unreadable.
+        // `accountIdentity` keeps the two apart: a Keychain failure must never sweep the journal.
         guard let accountTag = engineCtx.signedInAccountTag,
               !accountTag.isEmpty,
               let store = engineCtx.store,
@@ -223,8 +215,8 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
         let storeReadFailed = rawStoreResult == nil
         let storeResult = rawStoreResult ?? StoreReadResult()
         hooks.replaceHidden(from: storeResult.foldsByKey)
-        // Each countdown's sender photo, the one the chat shows (a group's own photo is never a
-        // person's: its key is not an account id).
+        // The photo the chat shows. A group's own photo is never a person's: its key is not an
+        // account id.
         var foldsByKey = storeResult.foldsByKey
         for (key, fold) in foldsByKey {
             if let file = engineCtx.photos[fold.senderAccountID.lowercased()] {
@@ -524,8 +516,6 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
         return journal.hasJournalFileOnDisk
     }
 
-    /// Builds `CountdownPhoneContext` from `snapshot`, `clock`, and notification/Live Activity
-    /// settings (L2 default `unlocked = true` while running).
     public func phoneContext(
         from snapshot: CountdownFactsSnapshot,
         notifAuth: Bool = true,
@@ -571,7 +561,7 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
         var hasUnstampedKnown: Bool = false
         var hasExpiredKnown: Bool = false
         var nextRetentionBoundaryMs: UInt64? = nil
-        /// Long countdown messages that have no short card text for their current words yet.
+        /// Long countdown messages with no short card text for their current words yet.
         var shortLabelRequests: [CountdownShortLabelRequest] = []
     }
 
@@ -606,8 +596,7 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
             nextRetentionBoundaryMs = nil
         }
 
-        // Only compute `countdown_known` retention against sampled server time (ms); when the
-        // clock is unsampled (G2), never filter or prune `countdown_known` with the wall clock.
+        // Retention by sampled server time only, never the wall clock.
         let knownCutoff = sampledServerNow.map { CountdownLocalStore.knownRetentionCutoff(nowMs: $0) }
         let hasUnstampedKnown: Bool
         let hasExpiredKnown: Bool
@@ -622,11 +611,9 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
             hasExpiredKnown = false
         }
 
-        // Conversation-left keys (`13.4#8left`): covers held countdowns (when removed or left on
-        // another device, state == 2), unheld countdowns once the echoed leave commit lands
-        // (`member.left_version IS NOT NULL`), and local `changeGroup(.leave)` immediately before
-        // the echoed commit arrives (persisted in `membership_change` at `c.send_version >
-        // c.membership_version` with `ownAccount` absent from `members`).
+        // Chats left: removed or left on another device (state 2), an echoed leave
+        // (`member.left_version`), and this device's own leave before its echo arrives
+        // (`membership_change`), so unheld countdowns are covered too.
         let leftConversationRows = try Row.fetchAll(
             db,
             sql: """
@@ -702,11 +689,10 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
             }
         }
 
-        // Deleted conversations (`13.4#7`, model `Derived.answerable` `!f.deleted`):
-        // `clearConversation` and `applyClear` delete `message` rows (cascading `countdown`), so
-        // the fold disappears while `conversation.state = 3`, `cleared_seq > 0`, `countdown_known`,
-        // and `countdown_event` remain. Expose both conversation IDs and known keys so pushed cards
-        // and other artifacts end immediately without waiting for a queue drain.
+        // Deleted chats: `clearConversation` and `applyClear` delete `message` rows, and with them
+        // `countdown`, so the fold is gone while the conversation, `countdown_known` and
+        // `countdown_event` remain. Both the chats and the known keys are given, so cards end
+        // without waiting for a queue read.
         let deletedConversationRows = try Row.fetchAll(
             db,
             sql: "SELECT id, server_id FROM conversation WHERE state = ?",
@@ -753,9 +739,8 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
                 deletedKeys.insert(CountdownBody.key(conversation: convServerID, sender: sender, clientID: client))
             }
         }
-        // Also cover countdowns erased by `applyClear` / `clearConversation` in a conversation that
-        // later became active again (`cleared_seq > 0` with `countdown` gone and `countdown_known`
-        // retained; exclude left conversations which belong to `leftKeys` / `13.4#8left`).
+        // Also countdowns erased in a chat that later became active again. Chats left belong to
+        // `leftKeys`.
         let clearedKnownRows: [Row]
         if let knownCutoff {
             clearedKnownRows = try Row.fetchAll(
@@ -803,9 +788,8 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
             deletedKeys.insert(CountdownBody.key(conversation: convServerID, sender: sender, clientID: client))
         }
 
-        // Blocked-sender keys (`13.4#7`, model `Derived.answerable` `!blocked`): covers both held
-        // countdowns and known/event-referenced keys whose fold is gone so artifacts end at once
-        // without waiting for a queue drain.
+        // Blocked senders, with keys whose fold is gone, so cards end without waiting for a queue
+        // read.
         var blockedKeys = Set<String>()
         if !blocked.isEmpty {
             let blockedRows: [Row]
@@ -861,7 +845,6 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
             }
         }
 
-        // Held countdown folds across conversations that hold at least one countdown row.
         let conversations = try Row.fetchAll(
             db,
             sql: """
@@ -916,9 +899,8 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
                 peerName = nil
             }
 
-            // Non-void countdowns: when clock is sampled, bound by 6-hour server-time recency
-            // (fitting max 4 h + three +5 m + 15 m settle); when unsampled (G2), never use wall
-            // clock to drop held server-stamped rows.
+            // Bound by 6 hours of server time (a countdown lasts at most 4 h, three +5 and 15
+            // minutes of settle). Unsampled, the wall clock never drops a held row.
             let nonVoidIDs: [Int64]
             if let recentServerCutoff {
                 nonVoidIDs = try Int64.fetchAll(
@@ -963,7 +945,7 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
                     let baseNow = sampledServerNow ?? wallNowMs
                     let at = baseNow > age ? baseNow - age : 0
                     folded = CountdownTimeline.fold(.init(seq: 0, at: at, durationS: read.durationS, sender: ownAccount), events: [])
-                    // A later own send on its way replaces it (owner, 2026-12-15): no card, no reminder.
+                    // A later own send on its way replaces it: no card, no reminder.
                     if read.provisionalReplaced { folded?.terminal = .replaced }
                     provisional = true
                 }
@@ -984,9 +966,8 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
                 let isMine = read.sender == ownAccount
                 let title = isGroup ? (groupTitle ?? senderName) : (isMine ? (peerName ?? CountdownWords.countdown) : senderName)
                 let label = MessagesEngine.countdownLabel(body: m["body"], cardTitle: m["card_title"], line: read.line)
-                // The card's words when the message is too long for it (owner, 2026-12-14): the
-                // model's short text made for these very words, else the words cut at a word while
-                // the model is asked (only for a countdown that can still show a card).
+                // The model's short text for these very words, else the words cut at a word while
+                // the model is asked.
                 var shortLabel: String?
                 if CountdownCardLabel.needsShortening(label) {
                     if (m["short_label_source"] as String?) == label {
@@ -1065,8 +1046,8 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
                 foldsByKey[read.key]?.replacedByKey = read.replacedByKey
             }
 
-            // Void countdowns (stored while conversation was a request; §1.2): exposed with
-            // `void = true` so `answerable == false` and stray cards end immediately.
+            // Countdowns stored while the chat was a request: `void`, so none is answerable and
+            // stray cards end.
             if let convServerID = ID16(uuidString: convServerIDString) {
                 let voidRows: [Row]
                 if let recentServerCutoff {
@@ -1176,15 +1157,13 @@ struct CountdownEngineContext: Sendable {
     var visibleConversationID: String?
     var sessionEpoch: Int = 0
     var accountIdentity: CountdownAccountIdentityState = .signedOut
-    /// The photos the chat shows, by account id (lowercase UUID), the signed-in account's own
-    /// included: the card's photo is the same picture (`ProfilePhotos`).
+    /// By account id (lowercase UUID), the signed-in account's own included.
     var photos: [String: ProfilePhotoFile] = [:]
 }
 
 extension MessagesEngine {
-    /// Reads session/store state and computes the per-install `accountTag` (failing closed to
-    /// `nil` whenever signed out or when `.countdownTagKey` is unreadable, while preserving
-    /// `.signedOut` vs `.unavailable` in `accountIdentity` for F6).
+    /// The account tag is `nil` when signed out or when `.countdownTagKey` is unreadable;
+    /// `accountIdentity` says which.
     func countdownEffectsContext(ensureTagSecret: Bool) async -> CountdownEngineContext {
         await boot()
         let identity = currentCountdownAccountIdentity(ensureSecret: ensureTagSecret)

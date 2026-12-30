@@ -8,7 +8,7 @@ import SQLite3
 /// A Swift value stored in one SQLite value.
 ///
 /// `fromDatabaseValue` is the **strict path**: it reads an owned value (a copied `Row`, a function
-/// argument) and converts only between storage classes GRDB converts (section 6 of the design).
+/// argument) and converts only between the storage classes each type names.
 package protocol DatabaseValueConvertible: Sendable {
     var databaseValue: DatabaseValue { get }
     static func fromDatabaseValue(_ value: DatabaseValue) -> Self?
@@ -33,7 +33,7 @@ extension DatabaseValue: DatabaseValueConvertible {
 extension Int64: DatabaseValueConvertible, StatementColumnDecodable {
     package var databaseValue: DatabaseValue { .integer(self) }
 
-    /// INTEGER; REAL in range, rounded toward zero (GRDB: `StandardLibrary.swift:293-305`).
+    /// INTEGER; REAL in range, rounded toward zero.
     package static func fromDatabaseValue(_ value: DatabaseValue) -> Int64? {
         switch value {
         case .integer(let int64):
@@ -69,7 +69,7 @@ extension Int: DatabaseValueConvertible, StatementColumnDecodable {
 // MARK: - Double, Bool
 
 extension Double: DatabaseValueConvertible, StatementColumnDecodable {
-    /// NaN binds as NULL: SQLite stores a bound NaN as NULL.
+    /// SQLite stores a bound NaN as NULL.
     package var databaseValue: DatabaseValue { .real(self) }
 
     package static func fromDatabaseValue(_ value: DatabaseValue) -> Double? {
@@ -89,7 +89,7 @@ extension Double: DatabaseValueConvertible, StatementColumnDecodable {
 extension Bool: DatabaseValueConvertible, StatementColumnDecodable {
     package var databaseValue: DatabaseValue { .integer(self ? 1 : 0) }
 
-    /// INTEGER or REAL only (`!= 0`); TEXT and BLOB give nil (GRDB: `StandardLibrary.swift:97-103`).
+    /// INTEGER or REAL only (`!= 0`); TEXT and BLOB give nil.
     package static func fromDatabaseValue(_ value: DatabaseValue) -> Bool? {
         switch value {
         case .integer(let int64): int64 != 0
@@ -159,7 +159,7 @@ extension Date: DatabaseValueConvertible, StatementColumnDecodable {
     package var databaseValue: DatabaseValue { .text(DateCoding.storageString(from: self)) }
 
     /// Date text first (TEXT, or a BLOB holding UTF-8 text), then INTEGER or REAL as seconds since
-    /// 1970 (GRDB: `Date.swift`, `fromDatabaseValue`).
+    /// 1970.
     package static func fromDatabaseValue(_ value: DatabaseValue) -> Date? {
         if let string = String.fromDatabaseValue(value), let date = DateCoding.date(fromStorageText: string) {
             return date
@@ -193,8 +193,8 @@ extension Date: DatabaseValueConvertible, StatementColumnDecodable {
 // MARK: - UUID, URL
 
 extension UUID: DatabaseValueConvertible, StatementColumnDecodable {
-    /// A 16-byte BLOB, as GRDB 7.12 binds a raw `UUID` (S0's `values.json`). Plain's tables store
-    /// UUIDs as uppercase text: records and call sites bind `uuidString` explicitly.
+    /// A 16-byte BLOB. Plain's tables store UUIDs as uppercase text instead: records and call sites
+    /// bind `uuidString` explicitly.
     package var databaseValue: DatabaseValue {
         .blob(withUnsafeBytes(of: uuid) { Data($0) })
     }
@@ -228,8 +228,8 @@ extension UUID: DatabaseValueConvertible, StatementColumnDecodable {
     }
 }
 
-/// `URL` has no fast path, as in GRDB: it always decodes through `String.fromDatabaseValue`, so an
-/// INTEGER column never reads as a URL.
+/// `URL` has no fast path: it always decodes through `String.fromDatabaseValue`, so an INTEGER
+/// column never reads as a URL.
 extension URL: DatabaseValueConvertible {
     package var databaseValue: DatabaseValue { .text(absoluteString) }
 

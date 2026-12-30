@@ -1,12 +1,10 @@
 import Foundation
 import MessagesCore
 
-// Notices inside the app (docs/research/in-app-notices.md): what Plain shows, in a card of its
-// own, for a push that arrives while it is in front. The push has already been judged by the
-// server and the notification extension, with the words it would have had on the lock screen;
-// these rules only take away from that. Pure: no clock, no files, no UIKit.
+// What Plain shows, in a card of its own, for a push that arrives while it is in front. The server
+// and the notification extension have already judged the push; these rules only take away from
+// that. Pure: no clock, no files, no UIKit.
 
-/// One push as `willPresent` hands it over, as plain values.
 public struct InAppPush: Equatable, Sendable {
     public enum Kind: Equatable, Sendable {
         /// A message, a reaction, a countdown and its changes: the Messages row.
@@ -29,7 +27,6 @@ public struct InAppPush: Equatable, Sendable {
     public var category: String
     public var title: String
     public var body: String
-    /// The push rules would have played a sound for it.
     public var sounds: Bool
     public var conversation: String?
     public var originAccount: String?
@@ -42,7 +39,7 @@ public struct InAppPush: Equatable, Sendable {
     /// A site claim's push: the site it names.
     public var site: String?
     public var deliveredAt: Date
-    /// For `InAppNoticeLog`: which push a line is about, without its words.
+    /// Names the push in a log line, without its words.
     public var logName: String {
         #if DEBUG
         "\(kind) \(Int(deliveredAt.timeIntervalSince1970 * 1000) % 1_000_000)"
@@ -90,13 +87,12 @@ public struct InAppPush: Equatable, Sendable {
     func isSame(as other: InAppPush) -> Bool { identifier == other.identifier && deliveredAt == other.deliveredAt && seq == other.seq }
 }
 
-/// The message a push is about, found in the store by its chat and its place there: that one,
-/// never another unread one.
+/// The message a push is about, found in the store by its chat and its place there, never another
+/// unread one.
 public enum PushedMessage: Equatable, Sendable {
-    /// Not here yet.
     case missing
-    /// The app is past its place and has no message of someone else's there it can put into
-    /// words: a reaction, a countdown's change, one that could not be opened.
+    /// The app is past its place and has no message of someone else's there it can put into words:
+    /// a reaction, a countdown's change, one that could not be opened.
     case unnamed
     /// Read, unsent, or from someone blocked here.
     case over
@@ -104,22 +100,18 @@ public enum PushedMessage: Equatable, Sendable {
     case message(ID16, line: String?, carriesMedia: Bool)
 }
 
-/// What the card says and what a tap opens.
 public struct InAppNotice: Equatable, Sendable {
     public var push: InAppPush
-    /// The chat, once known (an unopened push's is found by its thread).
+    /// Once known: an unopened push's is found by its thread.
     public var conversation: String?
-    /// The person's or the group's name.
     public var title: String
-    /// One message's words. The row's third line ("4 new", "Ana and 3 more · 9 new") is not here:
-    /// the card is about the message that just came, and the unread mark counts.
+    /// One message's words.
     public var body: String
-    /// The words with nothing of anyone in them, for a private or shared screen; nil where there
-    /// are none: then nothing shows there.
+    /// The words with nothing of anyone in them, for a private or shared screen; nil: nothing shows
+    /// there.
     public var neutralBody: String?
     /// Show Previews is Never: the neutral words everywhere.
     public var alwaysNeutral: Bool
-    /// Whose it is.
     public var account: String
     /// The push's message is not known yet: "New message" for now.
     public var awaitsWords = false
@@ -166,12 +158,10 @@ public enum InAppNoticeRules {
         }
     }
 
-    /// What the app knows as the push arrives.
     public struct App: Equatable, Sendable {
         public var account: String?
         /// Banners are off for Plain in the Settings app (Deliver Quietly too).
         public var alertsOff: Bool
-        /// Show Previews: Never.
         public var previewsOff: Bool
         public var activeSince: Date
         public var conversation: String?
@@ -228,7 +218,7 @@ public enum InAppNoticeRules {
         )
         if push.isUnopened {
             // With Plain open the app often takes the message off the queue before the extension
-            // asks for it. Its own message's words, checked by the app's engine, or "New message"
+            // asks for it. Then that message's words, checked by the app's engine, or "New message"
             // under the chat's name: never another message's words.
             guard let chat = app.chat, !chat.isBlocked, app.message != .over else { return nil }
             // A push that names no message: only a chat with something unread has a new one.
@@ -247,7 +237,6 @@ public enum InAppNoticeRules {
         return notice
     }
 
-    /// What has become of a notice that waits or shows.
     public enum Standing: Equatable, Sendable {
         /// Signed out, or hidden since: its words may not show a moment longer.
         case gone
@@ -268,10 +257,9 @@ public enum InAppNoticeRules {
         return chat.unread > 0 ? .unread : .read
     }
 
-    /// The window in front, as the card would find it.
     public struct Screen: Equatable, Sendable {
-        /// Active, its own window in front (a full-screen video and the private lock are windows
-        /// of their own).
+        /// Active, its own window in front (a full-screen video and the private lock are windows of
+        /// their own).
         public var isFront = true
         public var isCovered = false
         public var isFullScreen = false
@@ -299,8 +287,8 @@ public enum InAppNoticeRules {
     }
 }
 
-/// One card at a time: a chat's newer message takes its card over in place, other chats follow
-/// one by one, and past `limit` the oldest waiting goes (the unread mark has it).
+/// One card at a time: a chat's newer message takes its card over in place, other chats follow one
+/// by one, and past `limit` the oldest waiting goes (the unread mark has it).
 public struct InAppNoticeQueue: Equatable, Sendable {
     public enum Change: Equatable, Sendable { case show, update, wait, tooLate }
 
@@ -334,7 +322,6 @@ public struct InAppNoticeQueue: Equatable, Sendable {
         return .wait
     }
 
-    /// The card left: the next one, if any.
     public mutating func next() -> InAppNotice? {
         shown = waiting.isEmpty ? nil : waiting.removeFirst()
         return shown

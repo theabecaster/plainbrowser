@@ -2,17 +2,15 @@ import Foundation
 import MessagesCore
 import PlainSQLite
 
-// Account-scoped SQLite store for countdown L3b local-order actions, suppression cuts, chat leave
-// counters, per-account read watermarks, and G12 retention (build/l3b-design-plan.md §3.1, §4,
-// §5.4; lead rulings Q3, Q6–Q8). Every async entry point runs on `MessagesStore`'s background
-// queues (never the main thread) and writes zero log lines (V5).
+// Account-scoped SQLite store for countdown actions in local order (`lc`), suppression cuts, chat
+// leave counters, queue-read watermarks, and their retention. Every async entry point runs on
+// `MessagesStore`'s background queues, and nothing is logged.
 
-/// Per-account queue-read watermarks persisted in `countdown_account_meta` (§3.1).
 public struct CountdownAccountMeta: Equatable, Hashable, Sendable {
-    /// Highest `lc` of a queue read attempt that completed or timed out (`-1` before first read).
+    /// Highest `lc` of a queue read that completed or timed out (`-1` before the first).
     public var readLc: Int64
-    /// Highest `lc` of a queue read that reached the head (`-1` before first full read; never
-    /// raised by a timed-out or incomplete read).
+    /// Highest `lc` of a queue read that reached the head (`-1` before the first); never raised by
+    /// an incomplete read.
     public var fullReadLc: Int64
 
     public init(readLc: Int64 = -1, fullReadLc: Int64 = -1) {
@@ -21,7 +19,6 @@ public struct CountdownAccountMeta: Equatable, Hashable, Sendable {
     }
 }
 
-/// Per-conversation leave-cut counters persisted in `countdown_chat_cut` (§3.1, G11).
 public struct CountdownChatCutRecord: Equatable, Hashable, Sendable {
     public var conversationServerID: String
     public var leavesSeen: Int
@@ -34,16 +31,15 @@ public struct CountdownChatCutRecord: Equatable, Hashable, Sendable {
     }
 }
 
-/// Stored row from `countdown_action` with its binary `clientID` and G12 retention timestamps.
 public struct CountdownStoredAction: Equatable, Hashable, Sendable {
     public var action: CountdownActionRecord
     public var clientID: ID16
-    /// Retention anchor only (sampled server time when available, else wall clock; lead ruling Q7).
-    /// Never used as `action.momentServerMs`.
+    /// For retention only (sampled server time when available, else wall clock). Never used as
+    /// `action.momentServerMs`.
     public var tappedAtMs: UInt64
-    /// G12 retention deadline (ms).
+    /// Retention deadline (ms).
     public var expiresAtMs: UInt64
-    /// Target envelope identifiers persisted for unread notification taps (`nil` when held).
+    /// For unread notification taps; `nil` when held.
     public var unreadTarget: CountdownUnreadTarget?
 
     public init(
@@ -61,7 +57,7 @@ public struct CountdownStoredAction: Equatable, Hashable, Sendable {
     }
 }
 
-/// Outbox payload enqueued in the same transaction as a `countdown_action` insert or promotion.
+/// Enqueued in the same transaction as a `countdown_action` insert or promotion.
 struct CountdownActionOutboxPayload: Sendable {
     var content: OutboxContent
     var conversationRow: Int64
@@ -76,25 +72,21 @@ struct CountdownActionOutboxPayload: Sendable {
     }
 }
 
-/// Inputs for an atomic, idempotent `CountdownActionStore.drainInsert` transaction (§3.1, §4.2).
 struct CountdownDrainInsertRequest: Sendable {
     var accountTag: String
     var action: CountdownActionRecord
     var clientID: ID16
-    /// Retention anchor only (sampled server time when available, else wall clock; lead ruling Q7).
+    /// For retention only (sampled server time when available, else wall clock).
     var tappedAtMs: UInt64
-    /// End time (server ms) when the countdown is already held locally (`!action.unread`); used to
-    /// compute `expires_at_ms = heldEndServerMs + CountdownChoices.heldRetentionMs`.
+    /// End time (server ms) when the countdown is already held; sets the action's retention.
     var heldEndServerMs: UInt64?
-    /// Outbox reaction to enqueue in the same transaction when `!action.unread` and
-    /// `action.sentState == .queued`.
+    /// Enqueued in the same transaction when `!action.unread` and `action.sentState == .queued`.
     var outbox: CountdownActionOutboxPayload?
-    /// Clears `stop_lc`, `stop_mark`, `stop_remove_open`, and `countdown_card_local.stop_end_open`
-    /// in lockstep in the same transaction (lead ruling Q8).
+    /// Clears `stop_lc`, `stop_mark`, `stop_remove_open` and `countdown_card_local.stop_end_open`
+    /// in the same transaction.
     var clearStop: Bool
-    /// Marks `countdown_local.row_answered_nothing = 1` in the same transaction.
     var markRowAnsweredNothing: Bool
-    /// Target envelope identifiers persisted when `action.unread == true`.
+    /// Set when `action.unread == true`.
     var unreadTarget: CountdownUnreadTarget?
 
     init(
@@ -120,12 +112,9 @@ struct CountdownDrainInsertRequest: Sendable {
     }
 }
 
-/// Outcome of `CountdownActionStore.drainInsert`.
 public struct CountdownDrainInsertResult: Equatable, Hashable, Sendable {
-    /// True when the action row was inserted; false on replay of an existing `(account_tag, lc)`
-    /// or `(account_tag, client_id)`.
+    /// False on replay of an existing `(account_tag, lc)` or `(account_tag, client_id)`.
     public var inserted: Bool
-    /// True when a new outbox row was enqueued in the same transaction.
     public var enqueuedOutbox: Bool
 
     public init(inserted: Bool = false, enqueuedOutbox: Bool = false) {
@@ -134,7 +123,6 @@ public struct CountdownDrainInsertResult: Equatable, Hashable, Sendable {
     }
 }
 
-/// Outcome of `CountdownActionStore.promoteUnreadActions`.
 public struct CountdownPromotionResult: Equatable, Hashable, Sendable {
     public var promotedLcs: [Int64]
     public var ignoredLcs: [Int64]
@@ -154,7 +142,6 @@ public struct CountdownPromotionResult: Equatable, Hashable, Sendable {
     }
 }
 
-/// Counts of rows pruned or refreshed during a G12 retention sweep.
 public struct CountdownRetentionResult: Equatable, Hashable, Sendable {
     public var prunedUnreadActions: Int
     public var prunedHeldActions: Int
@@ -289,9 +276,9 @@ enum CountdownActionStore {
 
     // MARK: Drain Insert (Atomic & Idempotent by (account_tag, lc) and (account_tag, client_id))
 
-    /// Inserts a drained action row and (when valid & held) enqueues its outbox item in the caller's
-    /// transaction. Idempotent on replay by both `(account_tag, lc)` and `(account_tag, client_id)`
-    /// so a crash between SQLite commit and journal trim never enqueues or sends twice.
+    /// Inserts a drained action and (when valid and held) enqueues its outbox item in the caller's
+    /// transaction. Idempotent by both `(account_tag, lc)` and `(account_tag, client_id)`, so a
+    /// crash between SQLite commit and journal trim never sends twice.
     @discardableResult
     nonisolated static func drainInsert(
         _ request: CountdownDrainInsertRequest,
@@ -387,8 +374,7 @@ enum CountdownActionStore {
 
     // MARK: Action Reads & Delivery State Updates
 
-    /// Adopts legacy `account_tag = ''` migrated actions (backfilled during `"countdown-journal"`
-    /// upgrade from L2 pending outbox reactions; F15) onto `accountTag`.
+    /// Adopts migrated actions with `account_tag = ''` onto `accountTag`.
     @discardableResult
     nonisolated static func adoptLegacyActions(to accountTag: String, in db: Database) throws -> Int {
         guard !accountTag.isEmpty else { return 0 }
@@ -574,10 +560,9 @@ enum CountdownActionStore {
         return decodeStoredAction(from: row)
     }
 
-    /// Reads every active countdown action (`sent_state IN (0, 1)`) for `accountTag` in ascending
-    /// `lc` order for outbox dispatch gating (`CountdownOrder.nextDispatchableAction`): includes
-    /// every `unread = 1` hold-barrier row, every `inFlight` row, and every held `queued` row that
-    /// still has a matching row in `outbox`.
+    /// Every active action (`sent_state IN (0, 1)`) in ascending `lc` order, for
+    /// `CountdownOrder.nextDispatchableAction`: every `unread = 1` row (they hold back later ones),
+    /// every `inFlight` row, and every held `queued` row still in `outbox`.
     nonisolated static func readActiveActionsForOutbox(
         accountTag: String,
         in db: Database
@@ -602,8 +587,7 @@ enum CountdownActionStore {
         return rows.compactMap(decodeStoredAction(from:)).map(\.action)
     }
 
-    /// Moves a held `queued` action to `inFlight` right before posting. Returns `true` when the
-    /// row transitioned from `queued` (`0`) to `inFlight` (`1`).
+    /// Right before posting. `true` when the row moved from `queued` (`0`) to `inFlight` (`1`).
     @discardableResult
     nonisolated static func markInFlight(
         accountTag: String,
@@ -622,8 +606,7 @@ enum CountdownActionStore {
         return db.changesCount > 0
     }
 
-    /// Moves a single `inFlight` action back to `queued` on a retryable or unknown-outcome failure
-    /// (never overwriting `.sent`, `.refused`, `.dropped`, or `.ignored`).
+    /// After a retryable or unknown outcome; never overwrites a settled state.
     @discardableResult
     nonisolated static func resetActionInFlightToQueued(
         accountTag: String? = nil,
@@ -653,9 +636,8 @@ enum CountdownActionStore {
         return db.changesCount > 0
     }
 
-    /// Records `.sent(seq)` when a self-copy lands in `countdown_event` before HTTP 200 settled
-    /// the action row (e.g. lost HTTP 200 reply), so the earlier `lc` stops holding later actions
-    /// and becomes eligible for G12 retention once settled.
+    /// Records `.sent(seq)` when a self-copy lands before the HTTP answer settled the row (a lost
+    /// 200), so this `lc` stops holding later actions.
     @discardableResult
     nonisolated static func markSentIfUnsettledByClientID(
         clientID: ID16,
@@ -673,7 +655,7 @@ enum CountdownActionStore {
         return db.changesCount > 0
     }
 
-    /// Resets any `inFlight` actions back to `queued` on startup so crash-interrupted sends retry.
+    /// At startup, so crash-interrupted sends retry.
     @discardableResult
     nonisolated static func resetInFlightToQueued(accountTag: String, in db: Database) throws -> Int {
         guard !accountTag.isEmpty else { return 0 }
@@ -684,7 +666,7 @@ enum CountdownActionStore {
         return db.changesCount
     }
 
-    /// Raises `expires_at_ms` for held actions of `key` when a countdown is extended (+5 min).
+    /// After a +5.
     nonisolated static func extendHeldActionExpiry(
         accountTag: String,
         key: String,
@@ -705,10 +687,9 @@ enum CountdownActionStore {
 
     // MARK: Unread Promotion in Ascending lc Order (One Transaction)
 
-    /// Promotes every `unread = 1` action for `(accountTag, key)` in ascending `lc` order inside
-    /// the caller's transaction, delegating validity and stop-clearing decisions to
-    /// `CountdownOrder.promoteDecision` (lead ruling Q2: invalid promoted actions become `.ignored`,
-    /// never `.refused`). Valid queued actions are enqueued into `outbox` in ascending `lc` order.
+    /// Promotes every `unread = 1` action for `(accountTag, key)` in ascending `lc` order in the
+    /// caller's transaction, as `CountdownOrder.promoteDecision` says: invalid ones become
+    /// `.ignored`, never `.refused`; valid ones go into `outbox`.
     @discardableResult
     nonisolated static func promoteUnreadActions(
         accountTag: String,
@@ -740,8 +721,7 @@ enum CountdownActionStore {
         let newExpiresAt = Int64(clamping: heldExpiresAtMs(endServerMs: heldEndServerMs))
         var enqueuedLcs: [Int64] = []
 
-        // `storedActions` was fetched `ORDER BY lc ASC`, so `decision.promotedLcs` is strictly
-        // ascending by `lc`; enqueuing in this order commits outbox rows in ascending `lc` order.
+        // Ascending `lc`, so outbox rows are committed in that order.
         for lc in decision.promotedLcs {
             if ignoredSet.contains(lc) {
                 try db.execute(
@@ -815,8 +795,7 @@ enum CountdownActionStore {
         }
     }
 
-    /// Returns every distinct countdown key that currently holds at least one `unread = 1` action
-    /// for `accountTag`, ordered deterministically.
+    /// Every countdown key with an `unread = 1` action for `accountTag`, in a fixed order.
     nonisolated static func readPendingUnreadKeys(
         accountTag: String,
         in db: Database
@@ -834,10 +813,8 @@ enum CountdownActionStore {
         )
     }
 
-    /// Finds every known countdown key matching `cut` (`key`, `conversationServerID`, or
-    /// `senderAccountID`) across `countdown`, `countdown_known`, `countdown_event`, and
-    /// `countdown_action`, and upserts `countdown_cut` at `cutLc` for each inside the caller's
-    /// transaction. Returns the sorted list of affected keys.
+    /// Upserts `countdown_cut` at `cutLc` for every known countdown matching `cut` (its key,
+    /// conversation or sender), in the caller's transaction. Returns the sorted keys.
     @discardableResult
     nonisolated static func applyCutToKnownCountdowns(
         accountTag: String,
@@ -960,9 +937,7 @@ enum CountdownActionStore {
         }
     }
 
-    /// Advances `read_lc` monotonically, and advances `full_read_lc` monotonically ONLY when
-    /// `reachedHead == true`. A timed-out or incomplete queue read (`reachedHead == false`) raises
-    /// `read_lc` only and never raises `full_read_lc` (§4.3).
+    /// Advances `read_lc`, and `full_read_lc` only when `reachedHead`. Neither ever goes back.
     @discardableResult
     nonisolated static func recordQueueReadCompletion(
         accountTag: String,
@@ -1031,8 +1006,8 @@ enum CountdownActionStore {
         try recordQueueReadCompletion(accountTag: accountTag, readLc: readLc, reachedHead: true, in: db)
     }
 
-    /// Durable monotonic floor for `nextLc` computed from SQLite tables for `accountTag`, ensuring
-    /// `nextLc` starts strictly above every stored watermark, action, cut, stop, and card sighting.
+    /// The floor for `nextLc`: strictly above every stored watermark, action, cut, stop and card
+    /// sighting.
     nonisolated static func durableNextLcFloor(accountTag: String, in db: Database) throws -> Int64 {
         guard !accountTag.isEmpty else { return CountdownChoices.initialLc }
         let meta = try readMeta(accountTag: accountTag, in: db)
@@ -1136,8 +1111,8 @@ enum CountdownActionStore {
         }
     }
 
-    /// Upserts a suppression cut for `(accountTag, key)` keeping `cut_lc = max(old, new)` and
-    /// `expires_at_ms = max(old, new)`, adopting any legacy `account_tag = ''` backfilled cut.
+    /// Keeps the larger `cut_lc` and `expires_at_ms`, and adopts a migrated cut with `account_tag =
+    /// ''`.
     @discardableResult
     nonisolated static func upsertCut(
         accountTag: String,
@@ -1207,8 +1182,7 @@ enum CountdownActionStore {
         }
     }
 
-    /// Raises `provisional_at_ms` and `expires_at_ms` on an existing cut without changing `cut_lc`
-    /// (G11 provisional cut refresh, §3.1).
+    /// Raises `provisional_at_ms` and `expires_at_ms` on an existing cut without changing `cut_lc`.
     @discardableResult
     nonisolated static func raiseProvisionalCutTime(
         accountTag: String,
@@ -1331,8 +1305,7 @@ enum CountdownActionStore {
         }
     }
 
-    /// Increments `leaves_seen` for `(accountTag, conversationServerID)` when a leave/removal is
-    /// stored in the fold (G11).
+    /// When a leave or removal is stored in the fold.
     @discardableResult
     nonisolated static func recordChatLeaveSeen(
         accountTag: String,
@@ -1390,7 +1363,7 @@ enum CountdownActionStore {
             ?? CountdownChatCutRecord(conversationServerID: conversationServerID, leavesSeen: target, leavesCut: 0)
     }
 
-    /// Advances `leaves_cut` monotonically up to `leaves_seen` after emitting a `.leaveCut`.
+    /// Advances `leaves_cut`, at most to `leaves_seen`, after a `.leaveCut`.
     @discardableResult
     nonisolated static func advanceChatLeavesCut(
         accountTag: String,
@@ -1429,8 +1402,8 @@ enum CountdownActionStore {
 
     // MARK: Lockstep Stop Helper (Q8)
 
-    /// Clears `stop_lc`, `stop_mark`, and `stop_remove_open` on `countdown_local` in one row
-    /// update, together with `stop_end_open = 0` on `countdown_card_local` (lead ruling Q8).
+    /// `stop_lc`, `stop_mark`, `stop_remove_open` and `countdown_card_local.stop_end_open` always
+    /// clear together.
     nonisolated static func clearStopInLockstep(
         accountTag: String,
         key: String,
@@ -1455,10 +1428,9 @@ enum CountdownActionStore {
         )
     }
 
-    /// Anchors every provisional cut (`provisional_at_ms IS NOT NULL`) for `accountTag` to sampled
-    /// server time `sampledNowMs` via `raiseProvisionalCutTime` (raising `expires_at_ms` without
-    /// shrinking it or altering `cut_lc`), then clears `provisional_at_ms` so subsequent samples do
-    /// not push the cut's expiry forward indefinitely (F1, G11).
+    /// Anchors every provisional cut to sampled server time (raising `expires_at_ms`, never
+    /// shrinking it or changing `cut_lc`), then clears `provisional_at_ms`, so later samples do not
+    /// push the expiry forward forever.
     @discardableResult
     nonisolated static func refreshProvisionalCuts(
         accountTag: String,
@@ -1492,8 +1464,7 @@ enum CountdownActionStore {
         return keys.count
     }
 
-    /// Cheap indexed check for whether `accountTag` has any provisional cut to anchor or any
-    /// expired action/cut row eligible for G12 retention pruning at sampled server time `nowMs`.
+    /// A cheap indexed check: a provisional cut to anchor, or an expired row to prune.
     nonisolated static func hasDueRetentionWork(
         accountTag: String,
         nowMs: UInt64,
@@ -1533,8 +1504,8 @@ enum CountdownActionStore {
         return false
     }
 
-    /// Earliest future G12 retention expiry timestamp (`> nowMs`) across unread actions, prunable
-    /// terminal held actions, and suppression cuts for `accountTag` (F1, G12).
+    /// The earliest future expiry (`> nowMs`) across unread actions, prunable held actions and
+    /// cuts.
     nonisolated static func nextRetentionBoundaryMs(
         accountTag: String,
         after nowMs: UInt64,
@@ -1584,14 +1555,11 @@ enum CountdownActionStore {
 
     // MARK: G12 Retention Pruning
 
-    /// Prunes expired `countdown_action` and `countdown_cut` rows for `accountTag` at sampled
-    /// server time `nowMs` (G12, G2, l3b-design-plan §5.4):
-    /// - Skips completely when `nowMs == nil` (clock unsampled, G2).
-    /// - Unread taps (`unread = 1`): pruned when `expires_at_ms <= nowMs` (1 day + 4 h 30 min from
-    ///   `tapped_at_ms`); clears any `stop_lc`/`stop_mark` owned by a pruned unread tap in lockstep.
-    /// - Held actions (`unread = 0`): pruned when `expires_at_ms <= nowMs` (1 day after end) AND no
-    ///   held action for `(account_tag, key)` is still `queued` (0) or `inFlight` (1).
-    /// - Cuts (`countdown_cut`): pruned when `expires_at_ms <= nowMs` (1 day + 4 h 30 min).
+    /// Prunes expired `countdown_action` and `countdown_cut` rows at sampled server time; does
+    /// nothing when `nowMs` is nil (clock unsampled).
+    /// - Unread taps: once expired; a stop owned by a pruned one is cleared with it.
+    /// - Held actions: once expired and no held action for `(account_tag, key)` is still `queued`
+    ///   (0) or `inFlight` (1).
     @discardableResult
     nonisolated static func pruneExpired(
         accountTag: String,

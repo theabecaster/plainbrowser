@@ -2,9 +2,8 @@ import BrowserCore
 import Foundation
 import PlainSQLite
 
-/// A package the user saved (docs/research/tracking-codes.md §8.1): browser data, per profile like
-/// the reading list, synced through iCloud. Where it was mentioned in Messages is never stored
-/// here: each device finds that in its own messages.
+/// A package the user saved: browser data, per profile like the reading list, synced through
+/// iCloud. Where it was mentioned in Messages is never stored here.
 public struct SavedPackage: Hashable, Sendable, Identifiable {
     public var id: Int64
     /// Uppercase, no spaces or dashes (`PackageCodes.key`): one package wherever it is written.
@@ -16,7 +15,6 @@ public struct SavedPackage: Hashable, Sendable, Identifiable {
     public var savedAt: Date
     /// Marked received (by the user or by a delivered status); nil while on its way.
     public var receivedAt: Date?
-    /// The page it was saved from, if any.
     public var sourceURL: URL?
     public var sourceTitle: String?
 
@@ -100,7 +98,6 @@ extension AppDatabase {
         }
     }
 
-    /// Marks it received (`at` a date) or on its way again (nil).
     public func setPackageReceived(id: Int64, at date: Date?) async throws {
         try await writer.write { db in
             let table = "\"\(Schema.package)\""

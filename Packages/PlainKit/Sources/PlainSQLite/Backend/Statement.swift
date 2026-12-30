@@ -1,13 +1,13 @@
-// BACKEND CONTRACT (design section 1). See Database.swift for the change rule.
+// BACKEND CONTRACT. See Database.swift for the change rule.
 
 import Foundation
 import SQLite3
 
-/// One prepared statement. Not `Sendable`.
+/// One prepared statement. Not `Sendable`. Owns its `sqlite3_stmt`.
 ///
-/// **Stepping contract** (RowCursor, Fetching and Records use it; call sites do not):
-/// - `start(arguments:)` resets, then binds with `extractBindings(…, allowingRemainingValues: false)`
-///   and reports the bindings to `BindingTap`.
+/// **Stepping contract** (for RowCursor, Fetching and Records; call sites do not step):
+/// - `start(arguments:)` resets, binds (every argument must be used) and reports the bindings to
+///   `BindingTap`.
 /// - `step()` returns true when positioned on a row, false when done; when done, or when it
 ///   throws, the statement is reset.
 /// - `reset()` is idempotent and ends any iteration.
@@ -16,22 +16,19 @@ import SQLite3
 /// - Column access (`sqliteStatement` with `sqlite3_column_*`, `columnType`) is valid only while
 ///   positioned on a row.
 ///
-/// Owns its `sqlite3_stmt` (finalized on deinit). The first step after a reset runs the
-/// connection's checks (cancellation, aborted transaction) and tracks the statement as active;
-/// completion runs the epilogue (schema cache, post-commit delivery).
+/// The first step after a reset checks for cancellation and an aborted transaction; completion
+/// runs the epilogue (schema cache, post-commit delivery).
 package final class Statement {
-    /// `sqlite3_sql`, trimmed of whitespace, newlines and `;` at both ends (GRDB 7.12's
-    /// `Statement.sql`). In a multi-statement `execute`, each statement's own text.
+    /// The statement's own text, trimmed of whitespace, newlines and `;` at both ends.
     package let sql: String
-    /// The `sqlite3_stmt *`.
     let handle: OpaquePointer
     // Single owner (the connection's queue), so the per-step state skips dynamic exclusivity
-    // checks: they were a measurable share of a 10k-row decode.
+    // checks, which cost measurably on large decodes.
     @exclusivity(unchecked) package private(set) var rowGeneration: UInt32 = 0
     private(set) lazy var parameterNames: [String?] = StatementArguments.parameterNames(of: handle)
 
-    /// Unmanaged, not `unowned(unsafe)`: loading an unowned reference retains it, and `step()`
-    /// paid a retain and a release on every row. The connection owns its statements.
+    /// Unmanaged, not `unowned(unsafe)`: loading an unowned reference costs a retain and a release
+    /// on every row. The connection owns its statements.
     let nativeConnection: Unmanaged<NativeConnection>
     var connection: NativeConnection { nativeConnection.takeUnretainedValue() }
     let metadata: StatementMetadata
@@ -57,7 +54,6 @@ package final class Statement {
         String(cString: sqlite3_column_name(handle, index))
     }
 
-    /// `sqlite3_stmt_readonly`.
     package var isReadonly: Bool { sqlite3_stmt_readonly(handle) != 0 }
 
     /// Resets, binds `arguments` (all of them must be used) and runs the statement to completion.
@@ -66,7 +62,6 @@ package final class Statement {
         try execute(resolving: &arguments, allowingRemainingValues: false, tapping: true)
     }
 
-    /// The shared path of `execute(arguments:)` and the multi-statement `Database.execute`.
     func execute(resolving arguments: inout StatementArguments, allowingRemainingValues: Bool, tapping: Bool = true) throws {
         reset()
         let bindings = try arguments.extractBindings(
@@ -154,8 +149,7 @@ package final class Statement {
                     }
                 }
             case .blob(let data):
-                // A zero-length blob, not NULL: a nil pointer would bind NULL, and `zeroblob(0)`
-                // would expand differently from GRDB (`x''`).
+                // A zero-length blob, not NULL: a nil pointer would bind NULL.
                 code = data.isEmpty
                     ? withUnsafeBytes(of: 0) { sqlite3_bind_blob(handle, index, $0.baseAddress, 0, sqliteTransient) }
                     : data.withUnsafeBytes { sqlite3_bind_blob(handle, index, $0.baseAddress, Int32($0.count), sqliteTransient) }
@@ -168,11 +162,8 @@ package final class Statement {
 
     // MARK: Column access (positioned on a row)
 
-    /// The raw `sqlite3_stmt *`, for the frontend's fast-path decoders.
     package var sqliteStatement: OpaquePointer { handle }
 
-    /// `sqlite3_column_type`: `SQLITE_INTEGER`, `SQLITE_FLOAT`, `SQLITE_TEXT`, `SQLITE_BLOB` or
-    /// `SQLITE_NULL`.
     package func columnType(_ index: Int32) -> Int32 {
         sqlite3_column_type(handle, index)
     }

@@ -1,21 +1,18 @@
 import Foundation
 import MessagesCore
 
-/// The sign-outs the server has not confirmed yet (review M15). Each token is a Keychain item,
-/// `.signOutToken(id)`, whose id is the start of the token's hash; the ids are listed in
-/// `signouts.json` in Messages' folder, beside the session file. Ids only, never the tokens.
+/// The sign-outs the server has not confirmed yet. Each token is a Keychain item,
+/// `.signOutToken(id)`, whose id is the start of the token's hash; `signouts.json` in Messages'
+/// folder lists the ids only, never the tokens.
 ///
 /// The engine keeps one at Sign Out, before it erases anything, and retries each at every start
-/// until the server confirms. A fresh install keeps the session a deleted install left, so the
-/// old device entry signs out instead of staying as a ghost (review, account minors).
+/// until the server confirms. A fresh install adds the session a deleted install left
+/// (`FreshInstallSecrets`).
 nonisolated enum PendingSignOuts {
     static let fileName = "signouts.json"
 
-    /// Outcome of reading `signouts.json` before any malformed-file rebuild:
-    /// - `.present`: file existed and decoded cleanly.
-    /// - `.absent`: file confirmed absent (`ENOENT` / `NSFileReadNoSuchFileError`).
-    /// - `.malformed`: file was read, but its bytes did not decode as a pending sign-out list.
-    /// - `.unreadable`: I/O or permission failure reading an existing file.
+    /// What `signouts.json` holds. `.absent` only when the file is confirmed missing; `.malformed`
+    /// when it was read but did not decode; `.unreadable` for an I/O or permission failure.
     enum ReadResult: Sendable {
         case present([ID16])
         case absent
@@ -29,8 +26,6 @@ nonisolated enum PendingSignOuts {
         return ID16(Crypto.sha256(raw).raw.prefix(16))
     }
 
-    /// Splits `signouts.json` reads into confirmed absence, valid decode, malformed bytes, and
-    /// I/O-unreadable failure.
     static func readResult(in directory: URL) -> ReadResult {
         let url = directory.appending(path: fileName)
         switch FileRead.bytes(at: url) {
@@ -54,14 +49,9 @@ nonisolated enum PendingSignOuts {
         }
     }
 
-    /// Reads the pending sign-out ids from `signouts.json`.
-    /// - Confirmed absent returns `[]`.
-    /// - I/O failure reading an existing file is UNREADABLE: throws and leaves the file untouched.
-    /// - Malformed content (file read, decode failed): when `secrets` is provided, treats the list
-    ///   content as lost, rebuilds it from durable Keychain `.signOutToken` items via the Keychain
-    ///   three-way primitive (staying unreadable and throwing if that Keychain read fails),
-    ///   rewrites valid JSON, and returns the rebuilt list (review round 31). Without `secrets`,
-    ///   throws the decode error.
+    /// The pending sign-out ids. A missing file returns `[]`. An unreadable one throws and is left
+    /// untouched. A malformed one is rebuilt from the Keychain's `.signOutToken` items when
+    /// `secrets` is given (throwing if that read fails), else throws the decode error.
     static func readChecked(
         in directory: URL,
         secrets: (any SecretStore)? = nil,
@@ -86,10 +76,8 @@ nonisolated enum PendingSignOuts {
         }
     }
 
-    /// Rebuilds the pending sign-out id list from durable Keychain `.signOutToken` items using
-    /// the Keychain three-way read primitive. Requires valid 32-byte token bytes whose derived id
-    /// matches each listed item id; anything else (unreadable, missing, wrong length, or
-    /// mismatched id) throws so the malformed file stays untouched for retry.
+    /// Each item must hold a 32-byte token whose derived id matches its listed id; anything else
+    /// throws, so the malformed file stays for a retry.
     static func rebuildFromKeychain(_ secrets: any SecretStore) throws -> [ID16] {
         let listed = try secrets.readSignOutTokenIDsThreeWay().valueOrAbsent() ?? []
         var rebuilt: [ID16] = []

@@ -2,8 +2,8 @@
 import Foundation
 import MessagesCore
 
-/// A scripted radio and server for People Nearby (Debug builds and tests): captures need people
-/// around who aren't there. `-PlainPassport nearby-<scene>` uses them.
+/// A scripted radio for People Nearby (Debug builds and tests), used by `-PlainPassport
+/// nearby-<scene>`.
 public final class ScriptedNearbyTransport: NearbyTransport, @unchecked Sendable {
     public enum Call: Equatable, Sendable { case start, advertise(String?), stop }
 
@@ -11,18 +11,15 @@ public final class ScriptedNearbyTransport: NearbyTransport, @unchecked Sendable
     private var _authorization: NearbyAuthorization
     private var _calls: [Call] = []
     private var events: (@MainActor @Sendable (NearbyTransportEvent) -> Void)?
-    /// What `start` reports, a moment later, when the script runs by itself.
     public var radioOnStart: NearbyRadio?
-    /// Broadcasts heard every second, when the script runs by itself (read at each beat, so a
-    /// script can fill it after `start`).
+    /// Broadcasts heard every second, when the script runs by itself. Read at each beat, so it can
+    /// be filled after `start`.
     public var around: [String] {
         get { lock.withLock { _around } }
         set { lock.withLock { _around = newValue } }
     }
     private var _around: [String] = []
-    /// Beats on their own (Debug captures); tests deliver events themselves.
     public var runsByItself = false
-    /// Reported after `start` when the script runs by itself: on a local network or not.
     public var localNetwork: String?
     private var loop: Task<Void, Never>?
 
@@ -68,14 +65,12 @@ public final class ScriptedNearbyTransport: NearbyTransport, @unchecked Sendable
         }
     }
 
-    /// Delivers an event as the radio would.
     @MainActor public func emit(_ event: NearbyTransportEvent) {
         let events = lock.withLock { self.events }
         events?(event)
     }
 }
 
-/// A server that knows the scripted people's tokens.
 public actor ScriptedNearbyDirectory: NearbyDirectory {
     public struct Person: Sendable {
         public var token: Data
@@ -85,7 +80,6 @@ public actor ScriptedNearbyDirectory: NearbyDirectory {
 
     public private(set) var people: [Person] = []
     public private(set) var published: [Data] = []
-    /// Every publish asked for, failed ones too.
     public private(set) var publishAttempts = 0
     public private(set) var resolved: [[Data]] = []
     public private(set) var ended: [Data] = []
@@ -97,14 +91,12 @@ public actor ScriptedNearbyDirectory: NearbyDirectory {
     public private(set) var aroundAsked: [Data] = []
     public private(set) var aroundLans: [String] = []
     public private(set) var meetCodes: [String] = []
-    /// Accounts the server leaves out (a block).
     public var hidden: Set<String> = []
     /// Answers with another handle than the card's, as a lying server would.
     public var swapsHandles = false
 
     public init() {}
 
-    /// A scripted person: the broadcast a phone near them hears.
     @discardableResult
     public func add(name: String, handle: String, accountID: String = UUID().uuidString.lowercased()) -> String {
         let token = NearbyCard.makeToken()
@@ -114,7 +106,6 @@ public actor ScriptedNearbyDirectory: NearbyDirectory {
 
     public func setPublishFailure(_ failure: NearbyFailure?) { publishFailure = failure }
     public func setAroundFailure(_ failure: NearbyFailure?) { aroundFailure = failure }
-    /// The scripted person with this account is (or is no longer) on the caller's network.
     public func setSameNetwork(_ accountID: String, _ on: Bool) {
         if on { sameNetwork.insert(accountID) } else { sameNetwork.remove(accountID) }
     }

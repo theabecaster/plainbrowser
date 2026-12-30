@@ -3,11 +3,10 @@ import Foundation
 import PerfSignposts
 import os
 
-/// A store's read, at launch, of what the person keeps in Storage (their per-site choices, the
-/// settings, the Downloads list). A read that fails never stands for "nothing there": the store
-/// stays unloaded, answers from what this launch did, keeps that for when the read works, and the
-/// read goes again after a rest (`FixedChoices.storeReadRetryDelay`), at the store's next load,
-/// or at `finished()`, until it works. Every store that reads at launch goes through one of these.
+/// A store's read, at launch, of what the person keeps in Storage (per-site choices, settings, the
+/// Downloads list). A read that fails never stands for "nothing there": the store stays unloaded,
+/// answers from what this launch did and keeps that for when the read works. The read goes again
+/// after `FixedChoices.storeReadRetryDelay`, at the store's next load, or at `finished()`.
 @MainActor
 public final class LaunchRead {
     static let log = Logger(subsystem: Signposts.subsystem, category: "readFailure")
@@ -17,7 +16,6 @@ public final class LaunchRead {
     private var body: (() async throws -> Void)?
     private var failed = false
     private var retryScheduled = false
-    /// The read on its way, so a load that comes meanwhile waits for it instead of reading twice.
     private var reading: Task<Void, Never>?
 
     /// `site` names the store in the log (a constant, never a value). `retryDelay`: tests only.
@@ -26,15 +24,14 @@ public final class LaunchRead {
         self.retryDelay = retryDelay
     }
 
-    /// Runs `body`, the store's read of Storage and what it does with what it read. `body` throws
-    /// when the read failed (it must then leave the store unloaded) and returns when the store is
-    /// loaded or has nothing to read.
+    /// Runs `body`, the store's read. `body` throws when the read failed (it must then leave the
+    /// store unloaded) and returns when the store is loaded or has nothing to read.
     public func run(_ body: @escaping () async throws -> Void) async {
         self.body = body
         await attempt()
     }
 
-    /// Tests: a read that failed goes again now, and this returns when it ended.
+    /// Tests: runs a failed read again now.
     public func finished() async {
         if let reading { await reading.value }
         guard failed else { return }
@@ -44,8 +41,8 @@ public final class LaunchRead {
     private func attempt() async {
         if let reading { return await reading.value }
         guard let body else { return }
-        // Set before the task first runs (it starts after this method's next suspension), and
-        // cleared by the task itself as it ends, so a retry it schedules never finds it set.
+        // The task clears this itself as it ends, so a retry it schedules never finds it set. It
+        // starts only after this method's next suspension, so the assignment comes first.
         let task = Task {
             do {
                 try await body()

@@ -5,15 +5,13 @@ import PlainSQLite
 /// "Downloads list"). Private tabs' downloads are never written.
 public struct DownloadEntry: Hashable, Sendable, Codable, Identifiable {
     public var id: UUID
-    /// The file's name in the downloads folder.
     public var fileName: String
     public var sourceURL: URL?
     public var bytes: Int64
     public var finishedAt: Date
-    /// The saved file's identity on disk (its file number), so a file that took its name later
-    /// (replaced or moved in Files while Plain was closed) is never opened or deleted as this
-    /// one. Nil for a row an earlier build kept (`v19.downloadFileNumber`) or a number that could
-    /// not be read: Delete File then removes only the row, never a file it cannot prove is its.
+    /// The saved file's identity on disk (its file number), so a file that took its name later is
+    /// never opened or deleted as this one. Nil when it is not known (rows from before
+    /// `v19.downloadFileNumber`, or an unreadable number): Delete File then removes only the row.
     public var fileNumber: UInt64?
 
     public init(id: UUID, fileName: String, sourceURL: URL?, bytes: Int64, finishedAt: Date, fileNumber: UInt64? = nil) {
@@ -27,7 +25,6 @@ public struct DownloadEntry: Hashable, Sendable, Codable, Identifiable {
 }
 
 extension AppDatabase {
-    /// Every kept download, oldest first.
     public func downloadEntries() async throws -> [DownloadEntry] {
         try await writer.read { db in
             try DownloadEntry.fetchAll(
@@ -39,7 +36,7 @@ extension AppDatabase {
         try await writer.write { db in try entry.save(db) }
     }
 
-    /// Rows whose file was deleted or is gone, or that Clear List removed. The files stay.
+    /// Removes the rows. The files stay.
     public func deleteDownloads(ids: [UUID]) async throws {
         guard !ids.isEmpty else { return }
         let keys = ids.map(\.uuidString)
@@ -49,7 +46,7 @@ extension AppDatabase {
         }
     }
 
-    /// Clear History and Data: every row goes, the files stay.
+    /// Removes every row. The files stay.
     public func clearDownloads() async throws {
         try await writer.write { db in try db.execute(sql: "DELETE FROM \"\(Schema.downloadEntry)\"") }
     }

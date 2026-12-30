@@ -1,13 +1,9 @@
 import Foundation
 
-/// One entry of the account's Notices (docs/messages-api.md §12b, design
-/// docs/research/mod-notices-design.md §4): what Plain did to the person's own comment or
-/// account, or, for a person who reported, whether Plain acted. Built from the server's `Notice`;
-/// a value this build does not know is kept as `.unknown`, so the entry still shows its date and
-/// the support line (§12b: "A value the app does not know … shows the entry's date and
-/// 'Questions: plainbrowser.com/support'").
-///
-/// No member carries a reporter, a report's words or a count of reports: the server sends none.
+/// One entry of the account's Notices (docs/messages-api.md §12b): what Plain did to the person's
+/// own comment or account, or, for a person who reported, whether Plain acted. A value this build
+/// does not know is kept as `.unknown`, and the entry then shows only its date and the support
+/// line. The server never sends a reporter, a report's words or a count of reports.
 public struct ModerationNotice: Identifiable, Hashable, Sendable {
     public enum Kind: Hashable, Sendable { case comment, ban, report, unknown(String) }
     public enum Phase: Hashable, Sendable { case hidden, removed, unknown(String) }
@@ -15,7 +11,6 @@ public struct ModerationNotice: Identifiable, Hashable, Sendable {
     public enum State: Hashable, Sendable { case active, reversed, closed, unknown(String) }
     public enum Outcome: Hashable, Sendable { case acted, noAction, unknown(String) }
 
-    /// The appeal of the current decision, as the server tells it.
     public struct Appeal: Hashable, Sendable {
         public enum State: Hashable, Sendable { case waiting, upheld, reversed, withdrawn, unknown(String) }
         public enum Answer: Hashable, Sendable { case kept, rule, context, unknown(String) }
@@ -40,9 +35,9 @@ public struct ModerationNotice: Identifiable, Hashable, Sendable {
     public var rev: Int
     public var kind: Kind
     public var phase: Phase?
-    /// The rule by number (1 to 11); nil for a hidden comment and a report entry.
+    /// 1 to 11; nil for a hidden comment and a report entry.
     public var rule: Int?
-    /// True only while a comment is hidden by the automatic hold (reports by 3 or more people).
+    /// True only while a comment is hidden by the automatic hold.
     public var auto: Bool
     public var basis: Basis?
     /// When the restriction began (a report entry: when the report was sent).
@@ -52,10 +47,9 @@ public struct ModerationNotice: Identifiable, Hashable, Sendable {
     /// The person's own comment as they wrote it; nil for a ban and a report entry.
     public var text: String?
     public var state: State
-    /// A reversed comment: readable again now or not.
+    /// Whether a reversed comment is readable again now.
     public var restored: Bool?
-    /// Whether this decision is still its target's current one; false once a newer decision has
-    /// acted on the same comment or account.
+    /// False once a newer decision has acted on the same comment or account.
     public var current: Bool
     public var outcome: Outcome?
     public var appeal: Appeal?
@@ -67,8 +61,8 @@ public struct ModerationNotice: Identifiable, Hashable, Sendable {
     public var seen: Bool
     /// This revision deserves a toast and no app has acknowledged it.
     public var toast: Bool
-    /// Seen, and this phone's acknowledgment is the one that counted it: of two phones that
-    /// acknowledge at once, only this one shows the toast. True from a server that does not say.
+    /// Of two phones that acknowledge at once, only the one whose acknowledgment counted shows the
+    /// toast.
     public var claimed: Bool
 
     public init(
@@ -100,8 +94,7 @@ public struct ModerationNotice: Identifiable, Hashable, Sendable {
         self.claimed = claimed
     }
 
-    /// Every value is one this build knows how to say. Otherwise the entry shows only its date
-    /// and the support line.
+    /// Every value is one this build knows how to say.
     public var isUnderstood: Bool {
         switch kind {
         case .unknown: return false
@@ -122,11 +115,11 @@ public struct ModerationNotice: Identifiable, Hashable, Sendable {
         return true
     }
 
-    /// The rules this build can name: Messages' nine and Site Comments' two (FeatureUI's
-    /// `MessagesRule`; a test keeps the two in step). A newer rule shows as a newer value does.
+    /// Messages' nine and Site Comments' two (FeatureUI's `MessagesRule`; a test keeps the two in
+    /// step).
     public static let knownRules = 1...11
 
-    /// What the appeal route names as this decision's phase: the comment's phase, or "ban".
+    /// The comment's phase, or "ban".
     public var appealPhase: String? {
         switch (kind, phase) {
         case (.ban, _): "ban"

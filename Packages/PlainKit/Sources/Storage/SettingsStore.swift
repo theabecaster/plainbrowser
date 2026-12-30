@@ -2,8 +2,7 @@ import BrowserCore
 import Foundation
 import PlainSQLite
 
-/// Persists `BrowserSettings`: search engine, tab layout, archive interval, appearance and the default page appearance. Nothing else is a
-/// setting (docs/plan.md, section 4b), so there is no generic key-value API.
+/// Persists `BrowserSettings`. Nothing else is a setting, so there is no generic key-value API.
 ///
 /// Built-in engines are stored by id, so a template fix in the catalog reaches existing users. A
 /// custom engine is stored in full and kept even after switching away from it, so the picker can
@@ -31,8 +30,8 @@ extension AppDatabase {
         try await writer.read { db in try Self.readSettings(db) }
     }
 
-    /// Changes stored settings in one write transaction: what another window saved a moment ago
-    /// is read and kept, and only `change` is applied over it. Returns what is stored now.
+    /// Changes stored settings in one transaction: `change` is applied over what is stored now,
+    /// which another window may have saved a moment ago. Returns what is stored after it.
     public func updateSettings(_ change: @escaping @Sendable (inout BrowserSettings) -> Void) async throws -> BrowserSettings {
         try await writer.write { db in
             var settings = try Self.readSettings(db)
@@ -68,8 +67,7 @@ extension AppDatabase {
             if let raw = values[SettingKey.appearance.rawValue], let appearance = Appearance(rawValue: raw) {
                 settings.appearance = appearance
             }
-            // Absent or empty until the user first chooses: nil (as Off), for
-            // upgraders too (docs/research/dark-pages-optin.md, Migration).
+            // Absent or empty until the user first chooses: nil, which acts as Off.
             if let raw = values[SettingKey.pageAppearance.rawValue] {
                 settings.pageAppearance = PageAppearance(rawValue: raw)
             }
@@ -77,7 +75,6 @@ extension AppDatabase {
         }
     }
 
-    /// The custom engine the user defined, even when another engine is selected.
     public func savedCustomSearchEngine() async throws -> SearchEngine? {
         try await writer.read { db in
             let raw = try String.fetchOne(
@@ -117,7 +114,6 @@ extension AppDatabase {
         }
     }
 
-    /// Decodes and re-validates a stored custom engine; nil when missing or no longer valid.
     private static func decodeCustomEngine(_ raw: String?) -> SearchEngine? {
         guard let raw, let stored = try? JSONDecoder().decode(StoredCustomEngine.self, from: Data(raw.utf8)) else {
             return nil

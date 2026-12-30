@@ -2,7 +2,6 @@ import BrowserCore
 import Foundation
 import PlainSQLite
 
-/// A page pinned above the keyboard, in the user's order.
 public struct Favorite: Hashable, Sendable, Codable {
     public var id: Int64?
     public var url: URL
@@ -12,21 +11,17 @@ public struct Favorite: Hashable, Sendable, Codable {
 }
 
 extension AppDatabase {
-    /// Favorites in display order.
     public func favorites() async throws -> [Favorite] {
         try await writer.read { db in
             try Self.favoritesInOrder(db)
         }
     }
 
-    /// Favorites in display order: the query builder's SQL, with the record's column list in
-    /// place of `*`.
     static func favoritesInOrder(_ db: Database) throws -> [Favorite] {
         try Favorite.fetchAll(
             db, sql: "SELECT \(Favorite.table.projection) FROM \"\(Schema.favorite)\" ORDER BY \"position\"")
     }
 
-    /// The favorite for `url`, if any.
     static func favorite(url: some DatabaseValueConvertible, in db: Database) throws -> Favorite? {
         try Favorite.fetchOne(
             db, sql: "SELECT \(Favorite.table.projection) FROM \"\(Schema.favorite)\" WHERE \"url\" = ?", arguments: [url])
@@ -44,14 +39,12 @@ extension AppDatabase {
         }
     }
 
-    /// The favorite for `url`, or nil when the page is not a favorite.
     public func favorite(for url: URL) async throws -> Favorite? {
         try await writer.read { db in
             try Self.favorite(url: url, in: db)
         }
     }
 
-    /// Removes the favorite for `url`, if there is one.
     public func removeFavorite(url: URL) async throws {
         try await writer.write { db in
             try db.execute(sql: "DELETE FROM \"\(Schema.favorite)\" WHERE \"url\" = ?", arguments: [url])
@@ -83,13 +76,10 @@ extension AppDatabase {
         }
     }
 
-    /// Favorites in display order now and after every change, from any writer (the page menu, the
-    /// favorites editor, a sync). For the system copies (the widgets' file) that follow the list
-    /// without each writer having to tell them. The reads run off the main thread; a burst of writes
-    /// can arrive as one value. Ends when the consuming task is cancelled.
+    /// Favorites in display order now and after every change, from any writer, for the system
+    /// copies that follow the list (the widgets' file). The reads run off the main thread; a burst
+    /// of writes can arrive as one value. Ends when the consuming task is cancelled.
     public func favoritesChanges() -> AsyncStream<[Favorite]> {
-        // The list now, then again after every commit that changed the table; an equal list is
-        // not sent twice.
         let observation = writer.observe(tracking: [Schema.favorite], removeDuplicates: true) { db in
             try Self.favoritesInOrder(db)
         }
@@ -106,7 +96,7 @@ extension AppDatabase {
         }
     }
 
-    /// Case- and diacritic-insensitive form, so "cafe" matches "Café" as in history search.
+    /// So "cafe" matches "Café", as in history search.
     private static func fold(_ text: String) -> String {
         text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
     }
@@ -120,24 +110,24 @@ extension AppDatabase {
     }
 
     /// Favorites whose title or address contains every typed word, in favorites order, with the
-    /// page's history frecency attached when it has one. Like history, input shorter than
-    /// `FixedChoices.minTitleSearchLength` matches only addresses that start with it.
+    /// page's history frecency when it has one. Input shorter than
+    /// `FixedChoices.minTitleSearchLength` matches only addresses that start with it, as in
+    /// history.
     ///
-    /// At most `limit` pages (`FixedChoices.favoriteMatchLimit`), one per page as the address bar
-    /// merges them, in the order it ranks favorites (by frecency, then the favorites' order), so a
-    /// short input that matches thousands of imported favorites stops early.
+    /// At most `limit` pages, one per page as the address bar merges them, in the order it ranks
+    /// favorites (by frecency, then the favorites' order), so a short input that matches thousands
+    /// of imported favorites stops early.
     static func favoriteMatches(
         _ text: String, limit: Int = FixedChoices.favoriteMatchLimit, in db: Database
     ) throws -> [PageCandidate] {
         let words = fold(text).split(whereSeparator: \.isWhitespace).map(String.init)
         guard !words.isEmpty else { return [] }
         let addressOnly = text.count < FixedChoices.minTitleSearchLength
-        // An import can bring thousands of favorites (`FixedChoices.importMaxFavorites`), so SQLite
-        // narrows them first on `favorite` BEFORE joining `historyPlace`: a typed ASCII word must
-        // appear in the address or title, ignoring ASCII case (`LIKE`). Rows it can't judge pass
-        // through to the exact check below: any with a character past ASCII (folding could make it
-        // match) or a percent escape in the address (decoded before matching). Words past ASCII
-        // skip the narrowing.
+        // An import can bring thousands of favorites, so SQLite narrows them on `favorite` before
+        // joining `historyPlace`: a typed ASCII word must appear in the address or title, ignoring
+        // ASCII case (`LIKE`). Rows it can't judge pass through to the exact check below: any with
+        // a character past ASCII (folding could make it match) or a percent escape in the address
+        // (decoded before matching). Words past ASCII skip the narrowing.
         func escaped(_ word: String) -> String {
             word.replacingOccurrences(of: "\\", with: "\\\\")
                 .replacingOccurrences(of: "%", with: "\\%").replacingOccurrences(of: "_", with: "\\_")
@@ -152,7 +142,6 @@ extension AppDatabase {
         var arguments: [String] = []
         let cacheable: Bool
         if addressOnly {
-            // The first word starts the address: right after the scheme, or after its `www.`.
             // Only `f.url` is tested, so SQLite filters `favorite` before joining `historyPlace`.
             if let word = words.first, word.allSatisfy(\.isASCII) {
                 narrowing = """
@@ -168,8 +157,8 @@ extension AppDatabase {
             let asciiWords = words.filter { $0.allSatisfy(\.isASCII) }
             if !asciiWords.isEmpty {
                 // Split on `f.title IS NULL` so SQLite evaluates the `f`-only conjunct before
-                // probing `historyPlace` (almost all favorites have a title); rows without a
-                // favorite title fall through to check `p.title` after the LEFT JOIN.
+                // probing `historyPlace` (almost all favorites have a title); rows without one fall
+                // through to check `p.title` after the LEFT JOIN.
                 let favFilters = asciiWords.map { _ in "(f.url || ' ' || f.title) LIKE ? ESCAPE '\\'" }.joined(separator: " AND ")
                 let joinFilters = asciiWords.map { _ in "(f.url || ' ' || COALESCE(p.title, '')) LIKE ? ESCAPE '\\'" }.joined(separator: " AND ")
                 narrowing = """
@@ -183,8 +172,6 @@ extension AppDatabase {
             }
             cacheable = asciiWords.count <= FixedChoices.favoriteSearchCachedWordLimit
         }
-        /// The favorites, in the order the address bar ranks them (frecency, then their order),
-        /// narrowed by `condition`.
         func cursor(_ condition: String, _ values: [String], cache: Bool) throws -> RowCursor {
             let whereClause = condition.isEmpty ? "" : "\nWHERE \(condition)"
             let sql = """
@@ -199,9 +186,7 @@ extension AppDatabase {
             }
             return try Row.fetchCursor(db, sql: sql, arguments: StatementArguments(values))
         }
-        /// The row as a candidate when it matches the typed words exactly; nil otherwise.
         func match(_ row: Row) -> (candidate: PageCandidate, position: Int, key: String)? {
-            // By index: url, title, frecency, position (the cursor's rows are read in place).
             guard let url = URL(string: row[0] as String) else { return nil }
             let title: String? = row[1]
             let frecency: Double? = row[2]
@@ -217,9 +202,9 @@ extension AppDatabase {
             return (candidate, position, AddressBarSuggestions.addressKey(url))
         }
         var matches: [(candidate: PageCandidate, position: Int)] = []
-        // The cut counts pages as the address bar does (`AddressBarSuggestions.addressKey`):
-        // variants of one page (fragments, `www.`, a trailing slash) are one, kept as the address
-        // bar's merge keeps them, so they can never crowd a different favorite out.
+        // Variants of one page (fragments, `www.`, a trailing slash) count once, as in the address
+        // bar's merge (`AddressBarSuggestions.addressKey`), so they never crowd a different
+        // favorite out.
         var pages: [String: Int] = [:]
         func keep(_ found: (candidate: PageCandidate, position: Int, key: String)) {
             if let index = pages[found.key] {
@@ -248,8 +233,8 @@ extension AppDatabase {
                 keep(found)
             }
         }
-        // Past the cut, that top hit is kept whatever ranks above it: read only when the pages
-        // kept have none (the first one in this order is the address bar's).
+        // Past the cut, that top hit is kept whatever ranks above it: read only when the pages kept
+        // have none.
         if cut, let prefix {
             if lead == nil {
                 var condition = narrowing
@@ -266,9 +251,9 @@ extension AppDatabase {
                     break
                 }
             }
-            // Still a host, and the top hit is a deeper page: the host's own page. SQLite keeps
-            // the favorites whose address holds the host anywhere (any spelling the key reduces to
-            // it: scheme, `www.`, slashes, a fragment, a user name); the key decides.
+            // Still a host, and the top hit is a deeper page: look for the host's own page. SQLite
+            // keeps the favorites whose address holds the host anywhere (any spelling the key
+            // reduces to it); the key decides.
             if let lead, !prefix.contains("/"), !prefix.contains("?") {
                 let host = AddressBarSuggestions.siteKey(lead)
                 if host.hasPrefix(prefix), lead != host, pages[host] == nil {
@@ -279,7 +264,6 @@ extension AppDatabase {
                 }
             }
         }
-        // Back in the favorites' own ranking (by frecency, then their order), as the merge expects.
         return matches.sorted { lhs, rhs in
             let left = lhs.candidate.frecency ?? -.infinity, right = rhs.candidate.frecency ?? -.infinity
             return left != right ? left > right : lhs.position < rhs.position

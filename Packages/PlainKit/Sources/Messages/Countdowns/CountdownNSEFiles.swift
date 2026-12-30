@@ -1,15 +1,13 @@
 import Darwin
 import Foundation
 
-// App Group NSE countdown verification records (`nse/verify/<accountTag>.<key>.json`) and removal
-// marks (`nse/marks/<accountTag>.<key>`), per L3c design (§13.3). Every write publishes via a
-// sibling temp file and atomic `rename(2)` with default class C file protection on iOS so readers
-// stay lock-free and never observe torn files (and read nothing before first unlock, R2). All I/O
-// is synchronous inside `CountdownNSEFiles`; callers must invoke it off the main thread. Zero
-// output calls (V5).
+// The App Group files Plain and the notification extension share: verification records
+// (`nse/verify/<accountTag>.<key>.json`) and removal marks (`nse/marks/<accountTag>.<key>`). Every
+// write is a temp file and an atomic rename, so readers need no lock; before first unlock they read
+// nothing. All I/O is synchronous: call it off the main thread.
 
-/// Verification record written by Plain under the key's effect lock before adding/replacing a
-/// countdown reminder, and rewritten when the held fold's end extends later (§13.3).
+/// Written by Plain under the key's effect lock before it adds or replaces a reminder, and again
+/// when the end is extended.
 public struct CountdownVerificationRecord: Codable, Equatable, Hashable, Sendable {
     public var accountTag: String
     public var key: String
@@ -41,9 +39,7 @@ public struct CountdownVerificationRecord: Codable, Equatable, Hashable, Sendabl
     }
 }
 
-/// Synchronous file store over `<countdownsDirectory>/nse/verify/` and
-/// `<countdownsDirectory>/nse/marks/`. Safe to share across threads (`Sendable`); callers must
-/// invoke its methods off the main thread.
+/// Call its methods off the main thread.
 public struct CountdownNSEFiles: CountdownNSEFilesLike, Sendable {
     public enum Failure: Error, Equatable, Sendable {
         case missingDirectory
@@ -63,7 +59,6 @@ public struct CountdownNSEFiles: CountdownNSEFilesLike, Sendable {
         self.directory = directory
     }
 
-    /// Runs synchronous NSE file work off the main thread on the dedicated utility queue.
     public static func offMain<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
         await withCheckedContinuation { continuation in
             ioQueue.async {
@@ -72,7 +67,6 @@ public struct CountdownNSEFiles: CountdownNSEFilesLike, Sendable {
         }
     }
 
-    /// Runs throwing synchronous NSE file work off the main thread on the dedicated utility queue.
     public static func offMainThrowing<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
         try await withCheckedThrowingContinuation { continuation in
             ioQueue.async {
@@ -85,11 +79,9 @@ public struct CountdownNSEFiles: CountdownNSEFilesLike, Sendable {
         }
     }
 
-    /// True when `value` is a safe single filename component for an `accountTag` or countdown `key`:
-    /// non-empty, within `CountdownChoices.nseMaxNameComponentBytes`, and composed strictly of
-    /// unpadded base64url ASCII characters (`A-Z`, `a-z`, `0-9`, `_`, `-`). Rejects dots (including
-    /// leading `.` and `..`), path separators (`/` and `\`), wildcards (`*`), whitespace, NUL, and
-    /// any non-ASCII byte so `<accountTag>.<key>` and `<accountTag>.<key>.json` parse unambiguously.
+    /// Whether `value` is safe in a file name: not empty, at most
+    /// `CountdownChoices.nseMaxNameComponentBytes`, and only unpadded base64url characters. No
+    /// dots, so `<accountTag>.<key>` parses one way.
     public static func isValidNameComponent(_ value: String) -> Bool {
         let utf8 = value.utf8
         guard !utf8.isEmpty, utf8.count <= CountdownChoices.nseMaxNameComponentBytes else { return false }
@@ -189,8 +181,8 @@ public struct CountdownNSEFiles: CountdownNSEFilesLike, Sendable {
         else { return false }
         let fileURL = Self.marksDirectoryURL(in: directory)
             .appending(path: Self.markFileName(accountTag: accountTag, key: key))
-        // Read bytes rather than stat so class C protection fails closed before first unlock (R2)
-        // and unreadable files return false.
+        // Read, not stat: before first unlock the file is there but unreadable, and that must be
+        // false.
         return (try? Data(contentsOf: fileURL)) != nil
     }
 
@@ -264,8 +256,8 @@ public struct CountdownNSEFiles: CountdownNSEFilesLike, Sendable {
         deleteAll(exceptAccountTag: exceptAccountTag, olderThanMs: nil)
     }
 
-    /// Deletes the records and marks of every account tag but `exceptAccountTag`; with
-    /// `olderThanMs`, only files whose last write is older than that. Stale temp files go too.
+    /// Deletes the files of every account but `exceptAccountTag`; with `olderThanMs`, only those
+    /// last written before that. Stale temp files go too.
     public func deleteAll(exceptAccountTag: String?, olderThanMs minAgeMs: UInt64?) {
         Self.assertOffMainThread()
         guard let directory else { return }

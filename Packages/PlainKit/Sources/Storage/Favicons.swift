@@ -2,11 +2,10 @@ import BrowserCore
 import Foundation
 import PlainSQLite
 
-/// A cached site icon, keyed by host.
 public struct Favicon: Hashable, Sendable, Codable {
     /// Lowercased host, for example `www.apple.com`.
     public var host: String
-    /// Encoded image bytes as fetched. Decoding happens off-main in the UI layer.
+    /// Encoded image bytes as fetched. The UI layer decodes them off the main thread.
     public var data: Data
     public var updatedAt: Date
 
@@ -17,7 +16,7 @@ public struct Favicon: Hashable, Sendable, Codable {
     }
 }
 
-/// Lightweight fingerprint of a cached icon without loading its PNG bytes.
+/// Identifies a cached icon without loading its image bytes.
 public struct FaviconMetadata: Hashable, Sendable {
     public var updatedAt: Date
     public var byteCount: Int
@@ -36,7 +35,7 @@ extension AppDatabase {
         }
     }
 
-    /// Cached icons for `hosts`, keyed by lowercased host. Missing hosts are omitted.
+    /// Keyed by lowercased host. Missing hosts are omitted.
     public func favicons(forHosts hosts: some Collection<String>) async throws -> [String: Favicon] {
         let keys = Array(Set(hosts.map { $0.lowercased() }))
         guard !keys.isEmpty else { return [:] }
@@ -61,8 +60,7 @@ extension AppDatabase {
         }
     }
 
-    /// Lowercased hosts from `hosts` that already have a cached icon (reads the primary-key index
-    /// only, without loading image blobs).
+    /// Lowercased hosts from `hosts` that already have a cached icon. Loads no image bytes.
     public func cachedFaviconHosts(in hosts: some Collection<String>) async throws -> Set<String> {
         let keys = Array(Set(hosts.map { $0.lowercased() }))
         guard !keys.isEmpty else { return [] }
@@ -86,7 +84,6 @@ extension AppDatabase {
         }
     }
 
-    /// Metadata for cached icons matching `hosts`, keyed by lowercased host, without loading blobs.
     public func faviconMetadata(forHosts hosts: some Collection<String>) async throws -> [String: FaviconMetadata] {
         let keys = Array(Set(hosts.map { $0.lowercased() }))
         guard !keys.isEmpty else { return [:] }
@@ -122,8 +119,8 @@ extension AppDatabase {
         }
     }
 
-    /// Inserts each icon whose host has none yet, in one transaction, so an icon stored meanwhile
-    /// by a page visit always wins. Returns stored metadata for each host actually inserted.
+    /// An icon already stored (by a page visit, perhaps meanwhile) always wins. Returns the
+    /// metadata of each icon inserted.
     public func insertMissingFavicons(_ favicons: [Favicon]) async throws -> [String: FaviconMetadata] {
         guard !favicons.isEmpty else { return [:] }
         return try await writer.write { db in
@@ -144,8 +141,6 @@ extension AppDatabase {
         }
     }
 
-    /// Inserts each icon whose host has none yet, in one transaction, so an icon stored meanwhile
-    /// by a page visit always wins. Returns whether any icon was inserted.
     @discardableResult
     public func saveFaviconsIfMissing(_ favicons: [Favicon]) async throws -> Bool {
         try await !insertMissingFavicons(favicons).isEmpty
@@ -158,7 +153,6 @@ extension AppDatabase {
         }
     }
 
-    /// Drops icons not refreshed since `date`.
     public func removeFavicons(updatedBefore date: Date) async throws {
         try await writer.write { db in
             try db.execute(sql: "DELETE FROM \"\(Schema.favicon)\" WHERE \"updatedAt\" < ?", arguments: [date])

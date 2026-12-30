@@ -2,13 +2,12 @@ import BrowserCore
 import Foundation
 import PlainSQLite
 
-/// Adaptive history, like Firefox's `moz_inputhistory`: which page the user picked from the
-/// address bar after typing what. Next time, typing text that starts the same way makes that page
-/// the top hit (`PageCandidate.adaptiveUse`).
+/// Adaptive history, like Firefox's `moz_inputhistory`: which page the user picked from the address
+/// bar after typing what. Typing text that starts the same way makes that page the top hit
+/// (`PageCandidate.adaptiveUse`).
 ///
-/// Each pick sets `useCount = useCount * FixedChoices.inputHistoryPickRetention + 1` (Firefox's
-/// update). Daily maintenance decays every count
-/// by `FixedChoices.inputHistoryDailyDecay` and forgets those under
+/// Each pick sets `useCount = useCount * FixedChoices.inputHistoryPickRetention + 1`. Daily
+/// maintenance decays every count by `FixedChoices.inputHistoryDailyDecay` and forgets those under
 /// `FixedChoices.inputHistoryMinimumUse`. Writes go through `HistoryRecorder` (`.pick`), so they
 /// are ordered with history deletes.
 enum InputHistory {
@@ -30,8 +29,7 @@ enum InputHistory {
         try db.execute(sql: "DELETE FROM \(Schema.inputHistory) WHERE url = ?", arguments: [url])
     }
 
-    /// Pages picked after input that starts with `inputKey`, strongest first. A range scan on the
-    /// primary key, so it costs microseconds.
+    /// Pages picked after input that starts with `inputKey`, strongest first.
     static func matches(for inputKey: String, in db: Database) throws -> [PageCandidate] {
         guard !inputKey.isEmpty else { return [] }
         let statement = try db.cachedStatement(sql: """
@@ -43,12 +41,10 @@ enum InputHistory {
             ORDER BY use DESC
             LIMIT ?
             """)
-        // Every string that starts with `inputKey` sorts below it plus the highest code point.
         let cursor = try Row.fetchCursor(
             statement, arguments: [inputKey, inputKey + "\u{10FFFF}", FixedChoices.inputHistoryMatches])
         var pages: [PageCandidate] = []
-        // Read by position while the cursor is on the row: url, use, title, frecency. Strictly
-        // (`Row.strictValue`): a stored value of the wrong type traps, it is never read as another.
+        // By position: url, use, title, frecency. Strictly (`Row.strictValue`).
         while let row = try cursor.next() {
             guard let url = URL(string: row.strictValue(at: 0)) else { continue }
             let use: Double? = row.strictValueIfPresent(at: 1)
@@ -59,7 +55,6 @@ enum InputHistory {
         return pages
     }
 
-    /// Ages every pick by `days` days of decay and forgets the faint ones.
     static func decay(days: Double, in db: Database) throws {
         guard days > 0 else { return }
         let factor = pow(FixedChoices.inputHistoryDailyDecay, days)
@@ -71,9 +66,8 @@ enum InputHistory {
 }
 
 extension AppDatabase {
-    /// Remembers that the user typed `input` in the address bar and picked the page suggestion
-    /// for `url`. Call it when a page row is tapped (not for searches). Goes through
-    /// `historyRecorder`, so a history clear removes it with the visits.
+    /// Remembers that the user typed `input` in the address bar and picked the page suggestion for
+    /// `url`. Not for searches.
     public func recordPickedSuggestion(input: String, url: URL, at date: Date = Date()) async {
         await historyRecorder.recordPick(input: input, url: url, at: date)
     }

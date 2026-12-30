@@ -1,31 +1,29 @@
 import Foundation
 import MessagesCore
 
-/// Per `(accountTag, key)` cooperative async effect lock paired with an optional timed cross-process
-/// `flock` on an App Group lock file (plan §5.3; §13.3, §13.7). Lock-free at-once removals
-/// (`CountdownWork.now`) never acquire this lock. Mirrors `MessagesSessionEndMark.withLock`: `flock`
-/// belongs to the open fd (released by the kernel on crash) and all file I/O runs off the main thread.
+/// One async lock per `(accountTag, key)`, with a timed cross-process `flock` on an App Group file
+/// (released by the kernel on a crash). At-once removals (`CountdownWork.now`) never take it. All
+/// file I/O runs off the main thread.
 public final class CountdownEffectLock: @unchecked Sendable {
     public enum Failure: Error, Equatable, Sendable {
         case timedOut
-        /// The cross-process lock file could not be opened or locked (`flock` non-retryable error).
-        /// Ordinary ops must defer rather than running without the lock.
+        /// The lock file could not be opened or locked: ordinary ops must defer rather than run
+        /// without the lock.
         case lockUnavailable
     }
 
     public static func lockKey(accountTag: String, key: String) -> String { "\(accountTag):\(key)" }
 
-    /// The file lock the current op runs under (nil outside `withLock`, or with no lock directory).
+    /// Nil outside `withLock`, or with no lock directory.
     @TaskLocal static var currentHold: SharedFileLock.Hold?
 
-    /// False once the current op's file lock was dropped for it (its background time ran out
-    /// mid-op, `SharedFileLock`): the op must start no new Live Activity, which another process
-    /// could then start too; the saved start intent leaves it owed for the next pass. Reminders need
-    /// no check: a second add of the same request id replaces the first.
+    /// False once the current op's file lock was dropped (its background time ran out): the op must
+    /// start no new Live Activity, which another process could then start too; the saved start
+    /// intent leaves it owed. Reminders need no check: a second add of the same request id replaces
+    /// the first.
     public static var holdIntact: Bool { !(currentHold?.lostLock ?? false) }
 
-    /// Lock key scoping account-wide delivered countdown notification cleanup on sign-out or
-    /// account switch so it participates in `CountdownEffectLock` and `CountdownLockOrder`.
+    /// For the account-wide removal of delivered rows at sign-out or account switch.
     public static func deliveredCleanupLockKey(accountTag: String) -> String {
         lockKey(accountTag: accountTag, key: "delivered-notifications")
     }
@@ -69,8 +67,7 @@ public final class CountdownEffectLock: @unchecked Sendable {
     #if DEBUG
     func waiterCount(key: String) -> Int { mutex.withLock { waiters[key]?.count ?? 0 } }
 
-    /// Test-only signal: returns immediately if `key` is already held in-process, otherwise
-    /// suspends until `acquireInProcess` inserts `key` (or the calling task is cancelled).
+    /// Test-only: suspends until `key` is held in-process.
     func waitUntilHeld(key: String) async {
         if mutex.withLock({ held.contains(key) }) { return }
         if Task.isCancelled { return }
@@ -320,12 +317,10 @@ public final class CountdownEffectLock: @unchecked Sendable {
         }
         guard fd >= 0 else { throw Failure.lockUnavailable }
 
-        // A place in the shared background assertion over the whole wait and the op (SharedFileLock),
-        // asked for before the first try. No background time counts as a timeout: the op is deferred and
-        // retried, as for a busy lock. If the time runs out during the op, the file lock is dropped
-        // for it after a short grace (the in-process gate stays held until the op ends) and
-        // `holdIntact` turns false, so the op starts no new outside effect.
-        // Never waits for the system: until the assertion runs, tries read as busy.
+        // A background assertion over the whole wait and the op. No background time counts as a
+        // timeout: the op is retried. If the time runs out during the op, the file lock is dropped
+        // after a short grace (the in-process gate stays held) and `holdIntact` turns false. Never
+        // waits for the system: until the assertion runs, tries read as busy.
         let hold = SharedFileLock.begin(fd: fd, reason: "Plain countdown effect")
         let poll = Duration.milliseconds(Int64(clamping: CountdownChoices.fileLockPollIntervalMs))
         while true {
@@ -340,8 +335,7 @@ public final class CountdownEffectLock: @unchecked Sendable {
             case .locked:
                 return hold
             case .busy where hold.isStarting:
-                // The shared assertion is still starting: resumed the moment it answers; the start
-                // has its own bound and does not use up this lock's deadline.
+                // The assertion's start has its own bound and does not use up this lock's deadline.
                 guard await hold.awaitStart(extending: &deadline) else {
                     await Self.release(hold)
                     throw Failure.timedOut

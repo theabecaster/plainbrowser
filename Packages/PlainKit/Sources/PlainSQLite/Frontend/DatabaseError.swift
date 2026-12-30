@@ -1,10 +1,8 @@
 import Foundation
 import SQLite3
 
-/// An SQLite error, or a PlainSQLite misuse reported with an SQLite result code.
-///
-/// The description has GRDB 7.12's shape (`SQLite error <code>: <message> - while executing
-/// `<sql>``), so logs and test messages read the same after the port.
+/// An SQLite error, or a PlainSQLite misuse reported with an SQLite result code. Described as
+/// `SQLite error <code>: <message> - while executing `<sql>``.
 package struct DatabaseError: Error, CustomStringConvertible, Sendable {
     /// The primary result code (`extendedResultCode & 0xFF`).
     package var resultCode: Int32
@@ -17,7 +15,7 @@ package struct DatabaseError: Error, CustomStringConvertible, Sendable {
         self.init(resultCode: SQLITE_ERROR, message: message)
     }
 
-    /// `resultCode` may be an extended code; the primary code is derived from it, as GRDB does.
+    /// `resultCode` may be an extended code; the primary code is derived from it.
     package init(resultCode: Int32, message: String? = nil, sql: String? = nil) {
         extendedResultCode = resultCode
         self.resultCode = resultCode & 0xFF

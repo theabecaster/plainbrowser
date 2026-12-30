@@ -2,13 +2,12 @@ import BrowserCore
 import CryptoKit
 import Foundation
 
-/// Friends first, without telling the server who your friends are (docs/research/site-comments.md,
-/// section 5). The first page carries an index of older comments by author tag; the phone matches
-/// its friends' tags and asks for exactly eight comments of eight distinct tags, match or not, so
-/// the request's presence says nothing and never names an account.
+/// Friends first, without telling the server who your friends are. The first page carries an index
+/// of older comments by author tag; the phone matches its friends' tags and always asks for exactly
+/// eight comments of eight distinct tags, match or not, so the request says nothing.
 public enum CommentFriends {
-    /// The first 4 bytes of `SHA-256("plain-comment-author-v1" ‖ host ‖ account id)`: an author's
-    /// tag on one host. The account id is its 16 bytes.
+    /// The first 4 bytes of `SHA-256("plain-comment-author-v1" ‖ host ‖ account id)`, the account
+    /// id as its 16 bytes.
     public static func tag(host: String, accountID: String) -> UInt32? {
         guard let id = UUID(uuidString: accountID) else { return nil }
         var hash = SHA256()
@@ -18,15 +17,14 @@ public enum CommentFriends {
         return hash.finalize().prefix(4).reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
     }
 
-    /// The ids to ask for, or nil when the index holds fewer than `count` distinct tags (no
-    /// request then: the first page and scrolling cover such a thread). Always `count` ids of
-    /// `count` distinct tags: the newest comment of up to `count` matched friends, filled with
-    /// comments of other tags picked at random.
+    /// The ids to ask for: the newest comment of up to `count` matched friends, filled with
+    /// comments of other tags picked at random. Nil (no request) when the index holds fewer than
+    /// `count` distinct tags.
     public static func lookup<Random: RandomNumberGenerator>(
         index: [CommentIndexEntry], friendTags: Set<UInt32>, count: Int = FixedChoices.commentFriendsLookup,
         using random: inout Random
     ) -> [UUID]? {
-        // The index is newest first: the first entry of a tag is that author's newest comment.
+        // The index is newest first: a tag's first entry is that author's newest comment.
         var newest: [UInt32: UUID] = [:]
         var order: [UInt32] = []
         for entry in index where newest[entry.tag] == nil {

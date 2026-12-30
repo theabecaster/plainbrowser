@@ -1,4 +1,3 @@
-// The SQLite backend, private to Backend/. Design section 3, "OperationCancellation".
 
 import SQLite3
 import Synchronization
@@ -21,7 +20,6 @@ final class OperationCancellation: Sendable {
     /// Lets the per-statement check skip the lock while nothing was cancelled (the common case).
     private let latched = Atomic<Bool>(false)
 
-    /// `onCancel`: any thread.
     func cancel() {
         state.withLock { state in
             state.cancelled = true
@@ -55,8 +53,7 @@ final class OperationCancellation: Sendable {
         latched.load(ordering: .acquiring)
     }
 
-    /// GRDB's `ignoringCancellation`: the latch stays set, but no interrupt fires and no statement
-    /// check throws inside `body`.
+    /// The latch stays set, but no interrupt fires and no statement check throws inside `body`.
     func suppressingInterrupts<T>(_ body: () throws -> T) rethrows -> T {
         state.withLock { $0.suppressed += 1 }
         defer { state.withLock { $0.suppressed -= 1 } }

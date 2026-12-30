@@ -4,22 +4,17 @@ import PlainShared
 import Storage
 
 /// Puts the Share extension's saves (`ShareSaveInbox`) in the real stores: Read Later in the
-/// reading list, Add to Favorites in the favorites. Each record is deleted only once the database
-/// has it on disk for good (`AppDatabase.makeDurable`, after the pass stores it: the database's
-/// `synchronous=NORMAL` commits can be lost to a power cut). Until then the file stays, and this
-/// process's later passes only retry that step: they never store it again, so a page removed
-/// meanwhile does not come back. A crash or power cut before the delete imports it again at the
-/// next launch, which changes nothing
-/// (`AppDatabase.keepShared`: a reading list item added at or after the save's time is left as
-/// it is, read or not; an older one is saved again and moves to the top as unread, as Read Later
-/// does in the app); a favorite that exists stays as it is. The writes are ordinary ones, so iCloud sync sends
-/// them as it sends any other change.
+/// reading list, Add to Favorites in the favorites. Runs off the main thread.
 ///
-/// Callers pass one database, always the same (the default profile's): a call while an import
-/// runs only makes that import look again.
+/// Each record is deleted only once the database has it on disk for good
+/// (`AppDatabase.makeDurable`): ordinary commits can be lost to a power cut. Until then the file
+/// stays, and this process's later passes only retry the delete, never the store, so a page removed
+/// meanwhile does not come back. A crash before the delete imports it again at the next launch,
+/// which changes nothing (`AppDatabase.keepShared`); a favorite that exists stays as it is.
 ///
-/// One import at a time: a call while one runs makes it look again when it ends, so a record
-/// written meanwhile is never left until the next launch. Runs off the main thread.
+/// One import at a time, always into the same database (the default profile's): a call while one
+/// runs makes it look again when it ends, so a record written meanwhile is never left until the
+/// next launch.
 public actor ShareSaveImport {
     public let inbox: ShareSaveInbox
     private var running = false
@@ -37,11 +32,10 @@ public actor ShareSaveImport {
         self.durable = durable
     }
 
-    /// The App Group's inbox, or nil in a process without it.
     public static var live: ShareSaveImport? { ShareSaveInbox.shared.map { ShareSaveImport(inbox: $0) } }
 
     /// Imports every save waiting into `database`. Returns how many it stored (0 when another
-    /// import was already under way: that one looks again before it ends).
+    /// import was already under way).
     @discardableResult
     public func run(into database: AppDatabase, now: @Sendable () -> Date = { Date() }) async -> Int {
         guard !running else {
@@ -54,7 +48,6 @@ public actor ShareSaveImport {
         repeat {
             again = false
             for batch in Self.batches(inbox.pending(now: now())) {
-                // Stored by an earlier pass: only its delete is left.
                 if batch.allSatisfy({ waiting[$0.file] != nil }) { continue }
                 guard await store(batch, in: database) else { continue }
                 for pending in batch where waiting.updateValue(pending, forKey: pending.file) == nil {
@@ -70,8 +63,7 @@ public actor ShareSaveImport {
     }
 
     /// The saves in the order they were made, one batch each; a page's reading list saves are one
-    /// batch, at its last, so its notes go in together and in time order (several shipped Save
-    /// for Later notes for one page).
+    /// batch, at its last, so its notes go in together and in time order.
     static func batches(_ pending: [ShareSaveInbox.Pending]) -> [[ShareSaveInbox.Pending]] {
         var batches: [[ShareSaveInbox.Pending]] = []
         var page: [URL: Int] = [:]

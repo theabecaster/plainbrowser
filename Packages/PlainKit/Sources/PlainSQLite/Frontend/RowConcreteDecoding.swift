@@ -2,12 +2,10 @@ import Foundation
 
 // Concrete overloads of `Row`'s generic decoders for the fast-path types.
 //
-// `package` declarations cannot be `@inlinable` in a way the compiler uses: without library
-// evolution, Swift 6.3 does not specialize a `package` generic in another module, so a call like
-// `row[0] as Int64` from Storage ran the unspecialized generic and instantiated `Decoded<T>`
-// metadata on every value (3 to 4 times slower than raw GRDB, whose accessors are public and
-// `@inlinable`). These non-generic overloads win overload resolution, and each one calls the
-// generic core inside this module, where it is specialized. Behavior is unchanged.
+// Swift does not specialize a `package` generic in another module, so a call like
+// `row[0] as Int64` from Storage would run the unspecialized generic and instantiate `Decoded<T>`
+// metadata on every value, several times slower. These overloads win overload resolution, and each
+// calls the generic core inside this module, where it is specialized.
 
 extension Row {
     @inline(__always)

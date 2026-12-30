@@ -3,9 +3,7 @@ import Foundation
 import PlainSQLite
 import Synchronization
 
-/// Choices remembered per site, never configured (AGENTS.md, "Opinionated and simple"): the
-/// answer to each permission prompt, the desktop or mobile choice from the page menu, and the
-/// sites where content blocking is off, and each site's page appearance.
+/// Choices remembered per site, never configured.
 ///
 /// Values are plain strings: the engine's types (`SitePermission`, `ContentMode`) live above
 /// Storage, and adapters in the shell map them. A site is whatever key the caller uses (an origin
@@ -13,7 +11,7 @@ import Synchronization
 extension AppDatabase {
     // MARK: Permissions
 
-    /// The remembered answer for `permission` on `site`, or nil when the user was never asked.
+    /// Nil when the user was never asked.
     public func sitePermission(_ permission: String, forSite site: String) async throws -> Bool? {
         try await writer.read { db in
             try Bool.fetchOne(
@@ -23,7 +21,6 @@ extension AppDatabase {
         }
     }
 
-    /// Every remembered answer for `site`, permission to answer (Site Settings' rows).
     public func sitePermissions(forSite site: String) async throws -> [String: Bool] {
         try await writer.read { db in
             let rows = try Row.fetchAll(
@@ -44,9 +41,9 @@ extension AppDatabase {
     }
 
     /// Remembers one answer for `permissions` on `site`, in one transaction. `ifNotClearedSince`:
-    /// the `sitePermissionClears` count read as the prompt went up. Checked inside the write, so
-    /// an answer given before Clear History and Data deleted the rows is dropped even when its
-    /// write reaches the database after the delete (it is never remembered past the clear).
+    /// the `sitePermissionClears` count read as the prompt went up. Checked inside the write, so an
+    /// answer given before Clear History and Data is dropped even when its write lands after the
+    /// delete.
     public func setSitePermissions(
         _ allowed: Bool, _ permissions: [String], forSite site: String, ifNotClearedSince clears: Int? = nil
     ) async throws {
@@ -62,8 +59,8 @@ extension AppDatabase {
         }
     }
 
-    /// How many times the stored permission answers were cleared since the database opened. Read
-    /// as a permission prompt goes up, and handed to `setSitePermissions(_:_:forSite:ifNotClearedSince:)`.
+    /// How many times the stored permission answers were cleared since the database opened. Read as
+    /// a permission prompt goes up, for `setSitePermissions(_:_:forSite:ifNotClearedSince:)`.
     public var sitePermissionClears: Int { permissionClears.withLock { $0 } }
 
     // MARK: Desktop or mobile site
@@ -99,8 +96,8 @@ extension AppDatabase {
 
     // MARK: Page zoom
 
-    /// Every remembered page zoom, site to zoom (1 is 100%). Read once at launch: the engine applies
-    /// it at every page commit, so the shell answers from memory.
+    /// Every remembered page zoom, site to zoom (1 is 100%). Read once at launch: the engine
+    /// applies it at every page commit.
     public func sitePageZooms() async throws -> [String: Double] {
         try await writer.read { db in
             var zooms: [String: Double] = [:]
@@ -136,8 +133,6 @@ extension AppDatabase {
         }
     }
 
-    /// Replaces the whole list in one transaction. The list is small (sites the user turned
-    /// blocking off on), and the content blocker saves it whole after each change.
     public func saveBlockingAllowList(_ sites: Set<String>) async throws {
         try await writer.write { db in
             try db.execute(sql: "DELETE FROM \(Schema.blockingAllowList)")
@@ -150,8 +145,8 @@ extension AppDatabase {
 
     // MARK: Pages opened anyway
 
-    /// The sites where the user chose Open Anyway on a page Plain's lists blocked. A small set
-    /// (one line per site in the settings table, so no new table), read once at launch.
+    /// The sites where the user chose Open Anyway on a page Plain's lists blocked, read once at
+    /// launch.
     public func openedBlockedPages() async throws -> Set<String> {
         try await writer.read { db in
             let raw = try String.fetchOne(
@@ -162,7 +157,7 @@ extension AppDatabase {
         }
     }
 
-    /// Replaces the whole set; the content blocker saves it whole after each change.
+    /// Replaces the whole set.
     public func saveOpenedBlockedPages(_ sites: Set<String>) async throws {
         try await writer.write { db in
             try db.execute(
@@ -174,8 +169,8 @@ extension AppDatabase {
 
     // MARK: Pop-ups allowed per site
 
-    /// The sites the user let open pop-ups by themselves (Site Settings' Pop-ups). A small set,
-    /// one line per site in the settings table like the pages opened anyway, read once at launch.
+    /// The sites the user let open pop-ups by themselves (Site Settings' Pop-ups), read once at
+    /// launch.
     public func popupsAllowedSites() async throws -> Set<String> {
         try await writer.read { db in
             let raw = try String.fetchOne(
@@ -186,7 +181,7 @@ extension AppDatabase {
         }
     }
 
-    /// Replaces the whole set (empty after Clear History and Data).
+    /// Replaces the whole set.
     public func savePopupsAllowedSites(_ sites: Set<String>) async throws {
         try await writer.write { db in
             try db.execute(
@@ -199,7 +194,7 @@ extension AppDatabase {
     // MARK: Page appearance per site
 
     /// Each site's own page appearance. Read once at launch: the engine builds each page's script
-    /// from them, so the shell answers from memory.
+    /// from them.
     public func sitePageAppearances() async throws -> [String: PageAppearance] {
         try await writer.read { db in
             var sites: [String: PageAppearance] = [:]
@@ -237,7 +232,6 @@ extension AppDatabase {
         }
     }
 
-    /// Turns cookie banner handling off for `site` (true) or back on (false).
     public func setCookieBannersOff(_ off: Bool, forSite site: String) async throws {
         try await writer.write { db in
             if off {
@@ -251,11 +245,6 @@ extension AppDatabase {
         }
     }
 
-    // MARK: Clearing
-
-    /// Forgets every choice of `kinds` for every site, in one transaction (Clear History and Data
-    /// clears them all; docs/privacy.md). The default page appearance is a setting, not a site's
-    /// choice, and stays.
     // MARK: Hidden items per site
 
     /// Every site's hidden items (Hide Distracting Items): its selectors in the order they were
@@ -290,13 +279,17 @@ extension AppDatabase {
         }
     }
 
+    // MARK: Clearing
+
+    /// Forgets every choice of `kinds` for every site. The default page appearance is a setting and
+    /// stays.
     public func clearSiteSettings(_ kinds: [SiteSetting] = SiteSetting.allCases) async throws {
         try await writer.write { [self] db in
             for kind in kinds {
                 try db.execute(sql: "DELETE FROM \(kind.table)")
             }
-            // Counted as the delete commits, on the writer: every permission write after it in
-            // the writer's order sees the new count.
+            // Counted as the delete commits, on the writer: every permission write after it in the
+            // writer's order sees the new count.
             if kinds.contains(.permissions) {
                 db.afterNextTransaction { _ in self.permissionClears.withLock { $0 += 1 } }
             }
@@ -304,7 +297,6 @@ extension AppDatabase {
     }
 }
 
-/// One kind of per-site choice, for clearing (Clear History and Data).
 public enum SiteSetting: Sendable, CaseIterable {
     case permissions
     case contentModes

@@ -1,28 +1,20 @@
 import Foundation
 import MessagesCore
 
-// Pure local-order derivation and journal-step decisions for countdowns
-// (docs/research/chat-timer-plan.md §13.2, §13.7, G11; build/l3b-design-plan.md §4).
-// Line-for-line ports of Packages/PlainKit/Tests/CountdownModelTests/Model/
-// Derived.swift and Reducer.swift. No I/O, no UIKit, no clocks, and zero log calls (V5).
+// Pure local-order rules and journal steps for countdowns: no I/O, no clocks. A line-for-line port
+// of the executable model in Tests/CountdownModelTests/Model (Derived.swift, Reducer.swift).
 
-/// Decision produced by `CountdownOrder.drainDecision` for the head entry of the intake journal
-/// (ports `Reducer.swift:159-165, 1490-1555`).
+/// What to do with the journal's head entry.
 public enum CountdownDrainDecision: Equatable, Hashable, Sendable {
-    /// The intake journal has no entry to drain.
     case empty
-    /// The head is a `.tap` for the signed-in account and `readLc <= head.lc`, so draining waits
-    /// for a queue read started after the tap (`Reducer.swift:160-161`).
+    /// The head is a `.tap`, and no queue read started after it has finished yet.
     case blockedWaitingForRead
-    /// The head is a `.cut` entry; updates `cutLc` to `newCutLc` (`Reducer.swift:1493-1497`).
     case cut(entry: CountdownJournalCut, newCutLc: Int64)
-    /// The head is a `.tap` entry; appends `action` to the action log, optionally clears the
-    /// local stop (`stopLc`/`stopMark`/`stopRemoveOpen`/`stopEndOpen`), and optionally sets
-    /// `rowAnsweredNothing` (`Reducer.swift:1498-1553`).
+    /// Appends `action` to the action log, and may clear the local stop or set
+    /// `rowAnsweredNothing`.
     case tap(action: CountdownActionRecord, clearStop: Bool, markRowAnsweredNothing: Bool)
 
-    /// True when the journal head is consumed and any existing App Group record should be rewritten
-    /// (`Reducer.swift:1554`).
+    /// The head is consumed, so an existing App Group record is rewritten.
     public var rewritesRecordIfPresent: Bool {
         switch self {
         case .cut, .tap: true
@@ -31,18 +23,15 @@ public enum CountdownDrainDecision: Equatable, Hashable, Sendable {
     }
 }
 
-/// Decision produced by `CountdownOrder.promoteDecision` when a previously unread countdown is
-/// now held locally (ports `Reducer.swift:166, 1436-1457`, lead ruling Q2).
+/// For a countdown that was unread and is now held here.
 public struct CountdownPromoteDecision: Equatable, Hashable, Sendable {
-    /// Full action list after clearing `.unread` on every unread action (and marking invalid ones
-    /// `.ignored`, never `.refused`).
+    /// Every action with `.unread` cleared; invalid ones are `.ignored`, never `.refused`.
     public var updatedActions: [CountdownActionRecord]
-    /// `lc` values of actions promoted in this step (in list order).
+    /// In list order.
     public var promotedLcs: [Int64]
-    /// `lc` values of promoted actions marked `.ignored` because `!answerable`.
+    /// Promoted actions marked `.ignored` because the countdown is not answerable.
     public var ignoredLcs: [Int64]
-    /// True when an ignored promoted action owned `stopLc`, so `stopLc`/`stopMark`/`stopRemoveOpen`
-    /// and `stopEndOpen` must be cleared.
+    /// An ignored action owned the local stop, so the stop must be cleared.
     public var clearStop: Bool
 
     public init(
@@ -58,14 +47,11 @@ public struct CountdownPromoteDecision: Equatable, Hashable, Sendable {
     }
 }
 
-/// Decision produced by `CountdownOrder.leaveCutDecision` when the fold holds more leaves than
-/// `leavesCut` for the signed-in account (ports `Reducer.swift:156, 1458-1464`, G11).
+/// The fold holds more leaves of this account than were cut.
 public struct CountdownLeaveCutDecision: Equatable, Hashable, Sendable {
-    /// The `lc` allocated for the `.cut` entry and written to `cutLc`.
+    /// The `lc` of the `.cut` entry.
     public var cutLc: Int64
-    /// Incremented `leavesCut` count (`leavesCut + 1`, matching `Reducer.swift:1459`).
     public var newLeavesCut: Int
-    /// Next `nextLc` counter value (`nextLc + 1`, matching `Reducer.swift:1463`).
     public var newNextLc: Int64
 
     public init(cutLc: Int64, newLeavesCut: Int, newNextLc: Int64) {
@@ -75,21 +61,16 @@ public struct CountdownLeaveCutDecision: Equatable, Hashable, Sendable {
     }
 }
 
-/// Pure countdown order derivations and journal-step decisions (model `Derived.swift`, `Reducer.swift`).
 public enum CountdownOrder {
-    /// Whether the countdown is not known to have ended: held, running, and either unsampled or
-    /// `serverNowMs < fold.endServerMs`.
-    /// Port of `World.notEnded(_:_:)` (`Derived.swift:45-50`).
+    /// Held, running, and either unsampled or before `fold.endServerMs`.
     public static func notEnded(fold: CountdownOrderFold, serverNowMs: UInt64?) -> Bool {
         guard fold.held, fold.state == .running else { return false }
         guard let now = serverNowMs else { return true }
         return now < fold.endServerMs
     }
 
-    /// Derives an action's outcome at read time from its durable delivery state and the stored
-    /// fold. An action is `.landed` only when its own self-copy is stored and counted in the fold;
-    /// HTTP 200 (`.sent(seq)`) alone leaves it `.pending` (lead ruling Q3).
-    /// Port of `World.outcome(_:_:_:)` (`Derived.swift:55-76`).
+    /// `.landed` only when the action's own self-copy is stored and counted in the fold: an HTTP
+    /// 200 (`.sent(seq)`) alone leaves it `.pending`.
     public static func outcome(
         action: CountdownActionRecord,
         fold: CountdownOrderFold
@@ -118,10 +99,8 @@ public enum CountdownOrder {
         }
     }
 
-    /// Returns `L`: the highest-`lc` action eligible to determine the effective answer.
-    /// Skips `.ignored` actions, pending `postEnd` plain reactions, and `.droppedLate` actions
-    /// without a sampled moment strictly before `fold.endServerMs`.
-    /// Port of `World.latestAction(_:_:)` (`Derived.swift:78-91`).
+    /// The highest-`lc` action that can decide the answer. Skips `.ignored` ones, pending `postEnd`
+    /// plain reactions, and `.droppedLate` ones without a sampled moment strictly before the end.
     public static func latestAction(
         actions: [CountdownActionRecord],
         fold: CountdownOrderFold
@@ -140,9 +119,7 @@ public enum CountdownOrder {
         }
     }
 
-    /// Derives the effective answer and its provenance (`action`, `fold`, or `none`) under one
-    /// rule whether running or ended (§13.2).
-    /// Port of `World.effective(_:_:)` (`Derived.swift:95-113`).
+    /// The answer and where it came from, by one rule whether running or ended.
     public static func effective(
         actions: [CountdownActionRecord],
         fold: CountdownOrderFold
@@ -166,9 +143,7 @@ public enum CountdownOrder {
         return (own.answer, .fold(seq: own.seq, fromThisDevice: own.fromThisDevice, lc: own.lc))
     }
 
-    /// Whether a suppression cut (`cutLc`) is absent or lifted by an In/Late answer authored on
-    /// this device strictly after `cutLc` (G11).
-    /// Port of `World.lifted(_:_:)` (`Derived.swift:115-127`).
+    /// No suppression cut, or an In or Late answered on this device strictly after it.
     public static func lifted(
         cutLc: Int64?,
         actions: [CountdownActionRecord],
@@ -187,10 +162,8 @@ public enum CountdownOrder {
         }
     }
 
-    /// Derives the selection shown on every surface (§13.7): the newest unsettled `.tap` in the
-    /// intake journal for `key` (without filtering `lost`, per lead ruling Q5); else `.none` on a
-    /// suppressed running countdown without a lift; else `effective`.
-    /// Port of `World.selection(_:_:)` (`Derived.swift:129-137`).
+    /// The answer every surface shows: the newest `.tap` still in the journal for `key` (`lost`
+    /// ones too); else `.none` on a suppressed running countdown without a lift; else `effective`.
     public static func selection(
         key: String,
         journal: [CountdownJournalEntry],
@@ -213,22 +186,15 @@ public enum CountdownOrder {
         return effective(actions: actions, fold: fold)
     }
 
-    /// Whether a local stop holds (`stopLc != nil`, §13.7).
-    /// Port of `World.stopActive(_:)` (`Derived.swift:140`).
     public static func stopActive(stopLc: Int64?) -> Bool {
         stopLc != nil
     }
 
-    /// Whether a local stop holds on `CountdownLocalState` (`stopMark` stays in lockstep with
-    /// `stopLc != nil`, lead ruling Q8).
-    /// Port of `World.stopActive(_:)` (`Derived.swift:140`).
     public static func stopActive(local: CountdownLocalState) -> Bool {
         local.stopLc != nil
     }
 
-    /// Decides whether a leave stored in the fold owes a `.leaveCut` step and computes the
-    /// resulting `cutLc`, `leavesCut`, and `nextLc` (G11).
-    /// Port of `.leaveCut` guard & step (`Reducer.swift:156, 1458-1464`).
+    /// Whether a leave stored in the fold still owes a cut, and the values after it.
     public static func leaveCutDecision(
         isAccountSignedIn: Bool,
         leavesSeen: Int,
@@ -243,9 +209,7 @@ public enum CountdownOrder {
         )
     }
 
-    /// Decides whether the head entry of the intake journal can drain now and computes its exact
-    /// transition (cut update or drained action, stop clearing, and `rowAnsweredNothing`).
-    /// Port of `.drain` gate & `World.drain(_:_:_:)` (`Reducer.swift:159-165, 775, 1490-1555`).
+    /// Whether the journal's head can drain now, and its exact transition.
     public static func drainDecision(
         head: CountdownJournalEntry?,
         readLc: Int64,
@@ -267,8 +231,8 @@ public enum CountdownOrder {
             let newCutLc = max(cutLc ?? head.lc, head.lc)
             return .cut(entry: cut, newCutLc: newCutLc)
         case .tap(let tap):
-            // "A plain reaction after the end" is decided here, after the read to the head, from
-            // the tap's own moment: the fold at the tap may have missed a +5 (`Reducer.swift:1508`).
+            // "After the end" is decided here, after the read, from the tap's own moment: the fold
+            // at the tap may have missed a +5.
             let postEnd = tap.answer == .none
                 && fold.held
                 && fold.state == .running
@@ -302,9 +266,7 @@ public enum CountdownOrder {
                         }
                     }
                 }
-                // `Reducer.swift:1536-1539` sets `rowAnsweredNothing` for an ignored row action
-                // while signed in and not lost, and `Reducer.swift:775` clears it whenever no
-                // delivered row remains (`deliveredRow == nil`).
+                // Only while a delivered row remains.
                 if action.sentState == .ignored, tap.fromRow, hasOwnDeliveredRow {
                     markRowAnsweredNothing = true
                 }
@@ -320,10 +282,8 @@ public enum CountdownOrder {
         }
     }
 
-    /// Decides whether any unread actions owe promotion now that the countdown is held locally,
-    /// marking invalid ones `.ignored` (never `.refused`, lead ruling Q2) and clearing `stopLc`
-    /// when an ignored promoted action owned it.
-    /// Port of `.promote` guard & step (`Reducer.swift:166, 1436-1457`).
+    /// Promotes unread actions now that the countdown is held. Invalid ones become `.ignored`,
+    /// never `.refused`, and one that owned the local stop clears it.
     public static func promoteDecision(
         actions: [CountdownActionRecord],
         foldHeld: Bool,
@@ -357,14 +317,9 @@ public enum CountdownOrder {
         )
     }
 
-    /// Picks the single countdown action eligible to dispatch next for an account, or `nil` when
-    /// countdown dispatch must wait:
-    /// - Sampled-clock gate (G2): returns `nil` while `sampledServerNowMs == nil`.
-    /// - One at a time: returns `nil` while any action for the account is `.inFlight`.
-    /// - Strict `lc` order: examines the lowest-`lc` action with `sentState == .queued`.
-    /// - Unread hold barrier: returns `nil` when that lowest-`lc` queued action has `unread == true`,
-    ///   holding both it and every higher-`lc` action until promotion.
-    /// Port of `.dispatch` guard (`Reducer.swift:322-325`).
+    /// The one action to dispatch next for an account, or `nil` when dispatch must wait: the clock
+    /// is unsampled, or an action is `.inFlight`. Strict `lc` order: an unread action at the head
+    /// holds back every later one until its promotion.
     public static func nextDispatchableAction(
         actions: [CountdownActionRecord],
         sampledServerNowMs: UInt64?
@@ -377,11 +332,9 @@ public enum CountdownOrder {
         return next
     }
 
-    /// Decides at outbox dispatch whether a queued countdown action must be marked `.dropped` and
-    /// never sent (§14 T24, R11; ports `Reducer.swift:1315-1322`).
-    /// Drops only when the sampled server clock has reached or passed `fold.endServerMs` — never
-    /// merely because the fold is terminal (e.g. cancelled before `end`).
-    /// Post-end plain reactions (`action.postEnd == true`) are exempt so they still send after zero.
+    /// Whether a queued action is `.dropped` and never sent: only once the sampled server clock
+    /// reached the end, never merely because the countdown is over (a cancel before its end). Plain
+    /// reactions made after the end still go.
     public static func shouldDropAtDispatch(
         action: CountdownActionRecord,
         fold: CountdownOrderFold,

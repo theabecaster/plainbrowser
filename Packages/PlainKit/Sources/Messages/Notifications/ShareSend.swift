@@ -6,21 +6,18 @@ import MessagesCore
 /// Send sends"): it seals one handoff record against the trust snapshot and posts it, without the
 /// app, the database or the account key.
 ///
-/// What it reads: the session file and the trust snapshot (public keys and names, MAC'd), and
-/// from the shared Keychain group the snapshot key, the session token and this device's key, all
-/// of which the extensions could already read. What it writes: only the record's own folder. It
-/// never writes trust: a newer device list that passes the pin's rules is used for this one send
-/// and forgotten, and anything it cannot verify sends nothing and leaves the record to the app.
+/// It writes only the record's own folder, and never trust: a newer device list that passes the
+/// pin's rules is used for this one send and forgotten. Anything it cannot verify sends nothing and
+/// leaves the record to the app.
 ///
-/// One sender at a time, by the record's lock (`OpenHandoff`): the app imports a record only once
-/// the extension let it go or died. Exactly once, by the stored bundle: it is durable before the
-/// first post, and whoever posts next posts those bytes, which the server's dedup key answers.
+/// One sender at a time, by the record's lock (`OpenHandoff`). Exactly once, by the stored bundle:
+/// it is durable before the first post, and whoever posts next posts those bytes, which the
+/// server's dedup key answers.
 struct ShareSender: Sendable {
     let files: MessagesSharedFiles
     let secrets: any SecretStore
     let api: MessagesAPI
     var now: @Sendable () -> UInt64 = { UInt64(max(0, Date().timeIntervalSince1970 * 1000)) }
-    /// The refusal this sheet heard, kept in memory whatever became of the shared mark.
     var heard = SessionEndLatch()
 
     /// Why nothing was sealed.
@@ -30,7 +27,7 @@ struct ShareSender: Sendable {
         case ended(MessagesSessionFile.Ended)
     }
 
-    /// The session's end in a server's answer: the codes that refuse the session, not the send.
+    /// The codes that refuse the session, not the send.
     static func ended(by code: String?) -> MessagesSessionFile.Ended? {
         switch code {
         case "session_invalid": .signInAgain
@@ -39,8 +36,7 @@ struct ShareSender: Sendable {
         }
     }
 
-    /// The server refused the session: the mark says so to this sheet and to Plain
-    /// (`MessagesSessionEndMark`), and the pick fails as the sheet's ended state.
+    /// Tells this sheet and Plain (`MessagesSessionEndMark`) that the server refused the session.
     private func refused(_ ended: MessagesSessionFile.Ended, session: MessagesSessionFile, token: Data, open: OpenHandoff) -> ShareFailure {
         open.removeBundle()
         let mark = MessagesSessionEndMark(generation: session.generation, token: token, ended: ended)
@@ -49,10 +45,9 @@ struct ShareSender: Sendable {
         return ended == .banned ? .banned : .signedOut
     }
 
-    /// Before each request under the session: the session file unchanged, and no refusal of
-    /// this session another sheet heard meanwhile. When `session-ended` is unreadable (and no end
-    /// is latched in memory), asks `/v1/account/status` so a real ban/end is still surfaced and
-    /// latched, and otherwise fails closed (`.needsPlain`) without proceeding.
+    /// Before each request under the session: the session file unchanged, and no refusal of this
+    /// session heard meanwhile. When `session-ended` is unreadable, asks `/v1/account/status`, so a
+    /// real end is still surfaced, and otherwise fails closed (`.needsPlain`).
     private func stillCurrent(_ session: MessagesSessionFile, token: Data) async throws {
         switch MessagesSessionFile.readThreeWay(files.session) {
         case .present(let current):
@@ -100,13 +95,12 @@ struct ShareSender: Sendable {
         }
     }
 
-    /// Seals and posts one record. On `.offline` the stored bundle stays in the record (the
-    /// answer is unknown); on every other failure nothing of this record was accepted and no
-    /// bundle is left, so the app seals it afresh if the record is handed to it.
+    /// Seals and posts one record. On `.offline` the stored bundle stays in the record (the answer
+    /// is unknown); on every other failure nothing was accepted and no bundle is left, so the app
+    /// seals it afresh.
     func deliver(_ open: OpenHandoff, session: MessagesSessionFile) async -> Result<HandoffRecord.Sent, ShareFailure> {
-        // An earlier attempt with no answer: the identical bytes (api §14 "Reseal rule").
-        // Unreadable bundle -> `.needsPlain` with original files untouched; never reseal or replace
-        // a bundle whose server outcome is unknown (round 6, Q6).
+        // An earlier attempt with no answer: the identical bytes (api §14 "Reseal rule"). Never
+        // reseal or replace a bundle that cannot be read: its server outcome is unknown.
         var stored: Data?
         switch open.readBundleThreeWay() {
         case .present(let data):
@@ -144,9 +138,9 @@ struct ShareSender: Sendable {
                 return .failure(.needsPlain)
             }
             if stored == nil {
-                // The card's picture goes up first, once: its ref is durable in the record before
-                // the bundle that carries it, so the app knows what that bundle's card holds. A
-                // picture that did not go up leaves the card without one (as the app's send does).
+                // The card's picture goes up first: its ref is durable in the record before the
+                // bundle that carries it, so the app knows what that bundle's card holds. A picture
+                // that did not go up leaves the card without one.
                 let sealed: (bundle: Wire.BundleRequest, generation: UInt64)
                 do {
                     try await stillCurrent(session, token: token)
@@ -204,8 +198,8 @@ struct ShareSender: Sendable {
                     open.removeBundle()
                     return .failure(.waitingForAccept)
                 default:
-                    // Membership this snapshot is behind on, a limit, a refusal: every 4xx here
-                    // proves nothing was accepted, and the app's outbox knows what each one needs.
+                    // Every 4xx here proves nothing was accepted, and the app's outbox knows what
+                    // each one needs.
                     open.removeBundle()
                     return .failure(.needsPlain)
                 }
@@ -215,13 +209,13 @@ struct ShareSender: Sendable {
         return .failure(.needsPlain)
     }
 
-    /// The bundle for one record: the audience is the conversation's members as the snapshot has
-    /// them, each account's devices from the server's current list, checked against the pin.
+    /// The audience is the conversation's members as the snapshot has them, each account's devices
+    /// from the server's current list, checked against the pin.
     private func seal(
         _ record: HandoffRecord, picture: HandoffRecord.Picture?, session: MessagesSessionFile, token: Data
     ) async throws -> (bundle: Wire.BundleRequest, generation: UInt64) {
-        // No snapshot to judge by (missing, unreadable, or full and this chat left out): that is
-        // not "gone". Nothing is sealed and the record stays for the app (protocol §14).
+        // No snapshot to judge by (missing, unreadable, or full and this chat left out) is not
+        // "gone": the record stays for the app (protocol §14).
         guard let snapshot = files.snapshot(secrets: secrets, session: session), let conversation = snapshot.conversation(record.conversationID)
         else { throw Refusal.failed(.needsPlain) }
         guard conversation.state == .accepted, conversation.members.contains(where: { $0.account == snapshot.accountID })
@@ -233,7 +227,7 @@ struct ShareSender: Sendable {
 
         let nowMs = now()
         // Everything the snapshot alone decides comes first: nothing is asked of the server for a
-        // send that cannot go (fail closed, protocol §14).
+        // send that cannot go.
         var pins = [ID16: ContactTrust]()
         for member in conversation.members.map(\.account) {
             if member == snapshot.accountID {
@@ -245,8 +239,8 @@ struct ShareSender: Sendable {
                 // A member the snapshot does not vouch for sends nothing.
                 guard let contact = snapshot.contact(member) else { throw Refusal.failed(.needsPlain) }
                 guard contact.keyState != .changed else { throw Refusal.failed(.keyChanged) }
-                // A blocked person: a DM with them is not a target any more; a group they are in
-                // is the app's to send (the extension seals to no one it blocked).
+                // A DM with a blocked person is not a target any more; a group they are in is the
+                // app's to send (the extension seals to no one it blocked).
                 if contact.blocked { throw Refusal.failed(conversation.kind == .dm ? .conversationGone : .needsPlain) }
                 guard let theirs = try? ContactTrust(snapshotHead: contact.list, state: contact.keyState, removed: Set(contact.removed))
                 else { throw Refusal.failed(.needsPlain) }
@@ -257,10 +251,9 @@ struct ShareSender: Sendable {
         var offered = [ID16: [ID16: AudiencePlanner.Offered]]()
         let bearer = Base64URL.encode(token)
         let memberAccounts = conversation.members.map(\.account)
-        // Fetch the first member after checking `stillCurrent`, then fan out remaining members
-        // concurrently (bounded to `FixedChoices.messagesDeviceFetchConcurrency`) so a session end
-        // mark published during the first request stops before any subsequent member is fetched,
-        // while large groups avoid N sequential RTTs.
+        // The first member alone, then the rest at once (at most
+        // `FixedChoices.messagesDeviceFetchConcurrency`): a session end heard on the first request
+        // stops before any other member is fetched.
         var answers = Array<Wire.DevicesResponse?>(repeating: nil, count: memberAccounts.count)
         if let first = memberAccounts.first {
             try await stillCurrent(session, token: token)
@@ -315,8 +308,8 @@ struct ShareSender: Sendable {
                 }
                 return results
             }
-            // Scan all completed results for a session-ending outcome before throwing ordinary
-            // per-member errors (such as `.offline`), so session-end handling always runs.
+            // A session-ending answer comes before ordinary per-member errors, so it is always
+            // handled.
             for case .failure(let error)? in fetched {
                 if case Refusal.ended(let ended) = error {
                     throw Refusal.ended(ended)
@@ -335,7 +328,6 @@ struct ShareSender: Sendable {
                 answers[offset + 1] = try res.get()
             }
         }
-        // Apply lists and trust rules sequentially in deterministic member order.
         for (idx, member) in memberAccounts.enumerated() {
             let own = member == snapshot.accountID
             guard var pin = pins[member], let answer = answers[idx] else { throw Refusal.failed(.needsPlain) }
@@ -355,8 +347,8 @@ struct ShareSender: Sendable {
             }
             switch outcome {
             case .unchanged, .accepted:
-                // The pin now ends at the very list the server showed: a short or empty page of
-                // history (which would leave the old devices in use) is not taken for an answer.
+                // The pin must end at the very list the server showed: a short or empty page of
+                // history would leave the old devices in use.
                 guard pin.head.listHash == list.listHash, pin.state != .changed else { throw Refusal.failed(.needsPlain) }
             // A new key or a list that needs the person's say: the app asks, the extension never.
             case .changed: throw Refusal.failed(own ? .needsPlain : .keyChanged)
@@ -374,8 +366,8 @@ struct ShareSender: Sendable {
             offered: { offered[$0]?[$1] }, nowMs: nowMs, aheadAllowanceMs: MessagesRules.prekeyClockAllowanceMs
         )
         guard case .success(let audience) = plan, !audience.targets.isEmpty else { throw Refusal.failed(.needsPlain) }
-        // Someone with no usable prekey yet: the app waits for it and sends then (protocol §7
-        // rule 3); the extension never sends without them.
+        // Someone with no usable prekey yet: the app waits for it and sends then (protocol §7 rule
+        // 3); the extension never sends without them.
         guard audience.waiting.isEmpty else { throw Refusal.failed(.needsPlain) }
         // Someone would be left out: the app keeps who missed what and sends it after an Accept.
         guard audience.excluded.isEmpty else { throw Refusal.failed(.keyChanged) }
@@ -399,9 +391,8 @@ struct ShareSender: Sendable {
     }
 
     /// The body of a shared link or text, as the app's composer path makes it
-    /// (`MessagesEngine.store`): a link that is not https goes as text, the text is cleaned and
-    /// cut to the protocol's limit.
-    /// `picture`: the card's picture as this extension uploaded it; nil sends the card's words.
+    /// (`MessagesEngine.store`): a link that is not https goes as text, and the text is cleaned and
+    /// cut to the protocol's limit. `picture` nil sends the card's words.
     static func body(_ content: HandoffRecord.Content, picture: HandoffRecord.Picture? = nil) -> Data? {
         let message = MessagesEngine.linkAsTextUnlessHTTPS(content.message)
         let text = String(String.UnicodeScalarView(BodyEncoder.clean(message.text).unicodeScalars.prefix(MessagesRules.maxTextScalars)))
@@ -415,11 +406,10 @@ struct ShareSender: Sendable {
         return text.isEmpty ? nil : BodyEncoder.text(text)
     }
 
-    /// The record's card picture on the server: the one an earlier seal of this record uploaded,
-    /// else uploaded now (sealed under a fresh key; reserve, PUT, finalize: api §9) and stored in
-    /// the record. Nil: the card has no picture, or it did not go up; the card goes without it.
-    /// Throws a `Refusal` when the session is no longer this one or the server refused it: nothing
-    /// more is asked under it.
+    /// The record's card picture on the server: the one an earlier seal uploaded, else uploaded now
+    /// under a fresh key and stored in the record. Nil: the card goes without it. Throws a
+    /// `Refusal` when the session is no longer this one or the server refused it: nothing more is
+    /// asked under it.
     private func uploadedPicture(for open: OpenHandoff, session: MessagesSessionFile, token: Data) async throws -> HandoffRecord.Picture? {
         let message = MessagesEngine.linkAsTextUnlessHTTPS(open.record.content.message)
         guard message.card != nil, let jpeg = message.cardImage else { return nil }
@@ -469,13 +459,11 @@ struct ShareSender: Sendable {
     }
 }
 
-/// The values the Share extension's send fixes.
 enum ShareSendChoices {
     /// One seal, and up to two more after an answer that proves nothing was accepted (prekeys or
-    /// lists that moved): past that the app's outbox, which can ask and wait, takes the record.
+    /// lists that moved): past that the app's outbox takes the record.
     static let attempts = 3
-    /// A request with no answer for this long has failed: the sheet is open and someone waits
-    /// on it (the app's own 20 s suits a queue nobody watches).
+    /// Seconds. Shorter than the app's own 20 s: the sheet is open and someone waits on it.
     static let requestTimeout: TimeInterval = 10
 }
 

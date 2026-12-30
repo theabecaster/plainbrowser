@@ -1,30 +1,25 @@
 import Foundation
 
-/// Something the system asks Plain to do: from an App Intent (Shortcuts, Siri, Spotlight, a
-/// Control Center control), a widget tap or a Handoff. The app turns each into
-/// one browser action (`BrowserViewController.perform`).
+/// Something the system asks Plain to do: from an App Intent, a widget tap or a Handoff. The app
+/// turns each into one browser action (`BrowserViewController.perform`).
 public enum PlainCommand: Hashable, Sendable {
     /// The search field, focused, in a new tab (the widget, the "Search in Plain" control).
     case focusSearch
     /// Search for the text with the engine chosen in Settings, in a new tab.
     case search(String)
-    /// Open a web page in a new tab. `from` says who asked: a link another app handed Plain is
-    /// offered to the app that claims it first (docs/research/app-links.md); one the user asked
-    /// Plain for (a widget, Siri, Shortcuts, Spotlight, Handoff) never is.
+    /// Open a web page in a new tab. A link another app handed Plain is offered to the app that
+    /// claims it first; one the user asked Plain for (`.system`) never is.
     case open(URL, from: LinkOrigin = .system)
     case newTab
     case newPrivateTab
-    /// The tab switcher.
     case showTabs
-    /// Messages on a conversation, scrolled to `messageID` when given (a countdown Live Activity tap).
+    /// Messages on a conversation, scrolled to `messageID` when given (a countdown card's tap).
     /// `accountTag`, from a countdown card: the chat opens only under that account (two accounts
     /// can share a chat); the list otherwise.
     case openChat(conversationID: String, messageID: String?, accountTag: String? = nil)
-    /// The Messages list.
     case openMessages
 }
 
-/// Who asked Plain to open a web page.
 public enum LinkOrigin: Hashable, Sendable {
     /// Another app or a notification opened a web link, and Plain is the default browser.
     case otherApp
@@ -32,15 +27,14 @@ public enum LinkOrigin: Hashable, Sendable {
     case system
 }
 
-/// The `plainbrowser:` links widgets use to reach the app (`widgetURL`, `Link`), and the reverse:
-/// a link the app receives turned back into a command. A plain `http` or `https` link is an open.
+/// The `plainbrowser:` links widgets use to reach the app, and the reverse: a link the app receives
+/// turned back into a command. A plain `http` or `https` link is an open.
 ///
-/// The scheme is registered in the app's Info.plist, so any app can use these links. Each one does
-/// only what a tap in Plain does (open a page, a tab, the search field, Messages or a chat), so
-/// that is safe.
+/// Any app can use these links, so each one does only what a tap in Plain does (open a page, a tab,
+/// the search field, Messages or a chat).
 public enum PlainLink {
     /// `plainbrowser`, or `plainbrowser.dev` in Plain Dev (the `PlainLinkScheme` key both
-    /// Info.plists carry), so a Plain Dev widget never opens the TestFlight app, or the reverse.
+    /// Info.plists carry), so a Plain Dev widget never opens the App Store app, or the reverse.
     public static let scheme: String = {
         let value = (Bundle.main.object(forInfoDictionaryKey: "PlainLinkScheme") as? String)?.lowercased()
         guard let value, value.hasPrefix(defaultScheme) else { return defaultScheme }
@@ -70,7 +64,6 @@ public enum PlainLink {
             components.queryItems = items
         case .openMessages: components.host = "messages"
         }
-        // Every part above is valid, so this never fails.
         return components.url!
     }
 
@@ -98,7 +91,7 @@ public enum PlainLink {
             else { return nil }
             #if DEBUG
             // UI tests reach the other-app path this way: the simulator's default browser is
-            // Safari, so a web link opened there never comes to Plain.
+            // Safari.
             if value("from") == "app" { return .open(page, from: .otherApp) }
             #endif
             return .open(page)
@@ -107,8 +100,8 @@ public enum PlainLink {
         case "tabs": return .showTabs
         case "chat":
             guard let conversationID = value("c"), UUID(uuidString: conversationID) != nil else { return nil }
-            // A card's account tag (base64url); one of any other shape is no tag, so the chat
-            // never opens on an account it was not checked against.
+            // A tag of any other shape is no tag, so the chat never opens on an account it was not
+            // checked against.
             let tag = value("a").flatMap { $0.isEmpty || $0.count > 64 || !$0.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }) ? nil : $0 }
             if value("a") != nil, tag == nil { return .openMessages }
             if let messageItem = components.queryItems?.first(where: { $0.name == "m" }) {

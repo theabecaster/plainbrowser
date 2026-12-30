@@ -1,18 +1,14 @@
 import Foundation
 import MessagesCore
 
-// Per-account durable countdown effects store (`<dir>.countdown-effects.json`, l2-design-plan
-// §5.4, §14.8 R29, G12; lead ruling 2026-12-13 "Sign Out leaves nothing of the account"; L2 r1 #5).
-// Lives beside the Messages store directory ONLY so an open sign-out cleanup intent survives
-// `removeStoreFiles()` across a crash during Sign Out until cleanup finishes; then it goes too.
-// Sign Out erases `consumed`, `goneBoot`, any legacy `<dir>.countdowns.json`, and (on completion)
-// the account's entire entry and the empty file itself. Keyed by per-install `accountTag`, writes
-// atomically with read-back verification off the main thread, migrates legacy `<dir>.countdowns.json`
-// only for the signed-in account (deleting the legacy file), and never writes any field, key, or
-// tag to output (V5).
+// Per-account durable countdown effects (`<dir>.countdown-effects.json`). It lives beside the
+// Messages store directory only so that an open sign-out cleanup intent survives
+// `removeStoreFiles()` and a crash during Sign Out; once cleanup finishes, nothing of the account
+// stays. Keyed by per-install `accountTag`. Writes are atomic, read back to verify, and off the
+// main thread. The legacy `<dir>.countdowns.json` is migrated only for the signed-in account. No
+// field, key or tag is ever written to a log.
 
-/// Per-boot card disappearance tombstone for the currently signed-in account
-/// (§13.4 rows 11–12, lead ruling 2026-12-13 #3, l2-design-plan §5.4). Erased at Sign Out.
+/// A card's disappearance, remembered for one boot. Erased at Sign Out.
 public struct CountdownGoneBootRecord: Codable, Hashable, Sendable {
     public var boot: Int64
     public var untilMs: UInt64
@@ -23,14 +19,13 @@ public struct CountdownGoneBootRecord: Codable, Hashable, Sendable {
     }
 }
 
-/// Durable countdown effects state for one `accountTag`. At Sign Out, `consumed` and `goneBoot`
-/// are erased immediately and only `signOutOpen` persists until cleanup completes, after which
-/// the entry is removed completely (lead ruling 2026-12-13).
+/// At Sign Out, `consumed` and `goneBoot` are erased at once and only `signOutOpen` stays until
+/// cleanup completes; then the entry goes.
 public struct CountdownAccountEffectsEntry: Codable, Hashable, Sendable {
     public var signOutOpen: Bool
-    /// Countdown key -> expiration timestamp (ms) using `CountdownChoices.effectsRecordTTLMs`.
+    /// Countdown key to expiration (ms).
     public var consumed: [String: UInt64]
-    /// Countdown key -> per-boot gone record with expiration timestamp (ms).
+    /// Countdown key to a per-boot gone record with its expiration (ms).
     public var goneBoot: [String: CountdownGoneBootRecord]
 
     public init(
@@ -48,19 +43,15 @@ public struct CountdownAccountEffectsEntry: Codable, Hashable, Sendable {
     }
 }
 
-/// Per-account durable countdown effects file store (`<dir>.countdown-effects.json`), executing
-/// all disk I/O off the main thread.
+/// All disk I/O runs off the main thread.
 public actor CountdownAccountEffectsStore {
-    /// Reserved key for a durable sign-out intent persisted when the signing-out account's
-    /// `accountTag` cannot be computed (L2 r2 F4a / #5).
+    /// Stands for a sign-out whose account tag cannot be computed.
     public static let anyAccountSignOutTag = CountdownChoices.wildcardSignOutTag
 
-    /// True when `tag` is the fail-closed wildcard sign-out key (`anyAccountSignOutTag`).
     public static func isWildcardSignOutTag(_ tag: String) -> Bool {
         tag == anyAccountSignOutTag
     }
 
-    /// Persistence failures surfaced when writing or verifying durable sign-out state (L2 r1 #5).
     public enum PersistenceError: Error, Equatable, Sendable {
         case writeFailed
         case readbackMismatch
@@ -351,8 +342,8 @@ public actor CountdownAccountEffectsStore {
             do {
                 try await acquireAsync()
             } catch {
-                // Fail closed so an in-flight record save observes a generation mismatch rather
-                // than hanging or writing stale state while the storage lock is contended (F9).
+                // Fail closed: an in-flight save sees a generation mismatch rather than writing
+                // stale state.
                 return UInt64.max
             }
             defer { release() }
@@ -437,13 +428,11 @@ public actor CountdownAccountEffectsStore {
     private nonisolated let storeDirectory: URL?
     private nonisolated let storage = StorageBox()
 
-    /// Sibling file `<dir>.countdown-effects.json` outside `directory`, surviving `removeStoreFiles()`
-    /// only while a sign-out cleanup intent is open.
+    /// Outside `directory`, so it survives `removeStoreFiles()`.
     public static func fileURL(forStoreDirectory directory: URL) -> URL {
         directory.deletingLastPathComponent().appending(path: directory.lastPathComponent + ".countdown-effects.json")
     }
 
-    /// Legacy sibling file `<dir>.countdowns.json` written by `CountdownTombstones`.
     public static func legacyTombstonesURL(forStoreDirectory directory: URL) -> URL {
         directory.deletingLastPathComponent().appending(path: directory.lastPathComponent + ".countdowns.json")
     }
@@ -461,24 +450,20 @@ public actor CountdownAccountEffectsStore {
     }
 
     #if DEBUG
-    /// Test-only fault injection: causes writes to fail with `.writeFailed`.
     nonisolated func setFailWrites(_ value: Bool) {
         storage.setFailWrites(value)
     }
 
-    /// Test-only hook invoked inside `recordConsumed` / `recordGoneBoot` after capturing the
-    /// caller's generation and before acquiring the storage lock to persist (L2 r2 F3).
+    /// Test hook: after the caller's generation is captured, before the storage lock is taken.
     nonisolated func setBeforeRecordWriteHook(_ hook: (@Sendable () async -> Void)?) {
         storage.setBeforeRecordWriteHook(hook)
     }
 
-    /// Test-only override for the effects store lock deadline in milliseconds (F9).
     public nonisolated func setLockTimeoutMs(_ ms: UInt64) {
         storage.setLockTimeoutMs(ms)
     }
 
-    /// Test-only seam to hold the internal storage lock from another holder thread to test
-    /// bounded deadline failure and retry (F9).
+    /// Holds the storage lock from another thread, for tests of the deadline.
     nonisolated func acquireLockForTesting() {
         storage.acquireLockForTesting()
     }
@@ -488,18 +473,17 @@ public actor CountdownAccountEffectsStore {
     }
     #endif
 
-    /// Cooperative async generation counter, bumped whenever Sign Out opens or completes so an
-    /// in-flight save started before Sign Out cannot recreate erased history afterwards (L2 r2 F3 / #4).
-    /// Waits up to the lock deadline without blocking any cooperative thread-pool thread; returns
-    /// `UInt64.max` (fail-closed) on timeout.
+    /// Bumped whenever Sign Out opens or completes, so a save started before it cannot recreate
+    /// erased history. Waits up to the lock deadline without blocking a cooperative thread; returns
+    /// `UInt64.max` (fail closed) on timeout.
     public func currentGeneration(for accountTag: String) async -> UInt64 {
         guard !accountTag.isEmpty else { return 0 }
         return await storage.generationAsync(for: accountTag)
     }
 
-    /// Reads the non-expired effects entry for `accountTag`, migrating legacy consumed keys once
-    /// ONLY for the signed-in account when its store is present and no sign-out is open. Order:
-    /// read legacy -> write new -> read back/verify -> delete legacy (L2 r2 F5).
+    /// The non-expired entry for `accountTag`. Migrates legacy consumed keys once, only for the
+    /// signed-in account with its store present and no sign-out open: read legacy, write new,
+    /// verify, then delete legacy.
     public func entry(for accountTag: String, nowMs: UInt64) async -> CountdownAccountEffectsEntry {
         guard !accountTag.isEmpty else { return CountdownAccountEffectsEntry() }
         let result = try? await storage.withLockAsync { memoryFile, failWrites in
@@ -521,8 +505,8 @@ public actor CountdownAccountEffectsStore {
                     )
                     self.deleteLegacyFileAfterVerifiedPersist()
                 } catch {
-                    // Write or read-back verification failed: keep the legacy file on disk for
-                    // later retry while honoring the read history in this snapshot (L2 r2 F5).
+                    // Not persisted: the legacy file stays for a later try, and this snapshot still
+                    // honors what it said.
                 }
             }
             return Self.pruned(file.accounts[accountTag] ?? CountdownAccountEffectsEntry(), nowMs: nowMs)
@@ -530,8 +514,7 @@ public actor CountdownAccountEffectsStore {
         return result ?? CountdownAccountEffectsEntry()
     }
 
-    /// True when the store currently holds any entry (open sign-out, consumed, or goneBoot) for
-    /// `accountTag`. Always `false` after `completeSignOut(for:)` finishes (lead ruling 2026-12-13).
+    /// Always `false` after `completeSignOut(for:)` finishes.
     public func hasEntry(for accountTag: String) async -> Bool {
         guard !accountTag.isEmpty else { return false }
         let result = try? await storage.withLockAsync { memoryFile, _ in
@@ -540,9 +523,7 @@ public actor CountdownAccountEffectsStore {
         return result ?? true
     }
 
-    /// Marks `key` as consumed for `accountTag` with the 2-day `CountdownChoices.effectsRecordTTLMs`
-    /// TTL. Ignored once Sign Out has opened or completed since `expectedGeneration` (lead ruling
-    /// 2026-12-13; L2 r2 F3 / #4).
+    /// Ignored once Sign Out has opened or completed since `expectedGeneration`.
     public func recordConsumed(
         key: String,
         accountTag: String,
@@ -593,14 +574,12 @@ public actor CountdownAccountEffectsStore {
                     self.deleteLegacyFileAfterVerifiedPersist()
                 }
             } catch {
-                // Keep the legacy file untouched when persisting the new file fails (L2 r2 F5).
+                // The legacy file stays when the new one could not be written.
             }
         }
     }
 
-    /// Records a per-boot card disappearance for `(accountTag, key)` with the 2-day TTL.
-    /// Ignored once Sign Out has opened or completed since `expectedGeneration` (lead ruling
-    /// 2026-12-13; L2 r2 F3 / #4).
+    /// Ignored once Sign Out has opened or completed since `expectedGeneration`.
     public func recordGoneBoot(
         key: String,
         boot: Int64,
@@ -652,7 +631,7 @@ public actor CountdownAccountEffectsStore {
                     self.deleteLegacyFileAfterVerifiedPersist()
                 }
             } catch {
-                // Keep the legacy file untouched when persisting the new file fails (L2 r2 F5).
+                // The legacy file stays when the new one could not be written.
             }
         }
     }
@@ -679,11 +658,9 @@ public actor CountdownAccountEffectsStore {
         }
         let existingTags = Array(file.accounts.keys)
         if Self.isWildcardSignOutTag(accountTag) {
-            // Tag could not be computed: fail closed per Ruling A by erasing consumed and
-            // goneBoot across all entries NOT belonging to `normalizedKeepTag` (keeping any
-            // already-open sign-out intents and the signed-in account's history) and recording
-            // the wildcard sign-out intent so cleanup removes every artifact not belonging to
-            // the signed-in account (L2 r2 F4a / #5, I1 #3).
+            // The tag could not be computed: fail closed. Erase the history of every entry but the
+            // signed-in account's, keep sign-out intents already open, and record the wildcard
+            // intent, so cleanup removes everything not the signed-in account's.
             for (existingTag, existingEntry) in file.accounts {
                 if existingTag == normalizedKeepTag {
                     continue
@@ -701,19 +678,16 @@ public actor CountdownAccountEffectsStore {
             file, url: url, memoryFile: &memoryFile, failWrites: failWrites,
             verify: { $0.accounts[accountTag] == openOnly }
         )
-        // Erase any legacy consumed file after sign-out intent is durably open so a subsequent
-        // account can never import it (lead ruling 2026-12-13).
+        // Only after the intent is durably open. A later account must never import the legacy file.
         if hadLegacyFile {
             deleteLegacyFileAfterVerifiedPersist()
         }
         bumpGeneration(accountTag, normalizedKeepTag, existingTags)
     }
 
-    /// Synchronously erases `consumed`, `goneBoot`, and any legacy consumed file for `accountTag`,
-    /// durably writes `signOutOpen = true`, and reads back to verify before returning (L2 r1 #5;
-    /// lead ruling 2026-12-13). Nonblocking: throws `.lockTimedOut` immediately if the gate is
-    /// contended so synchronous actor paths never block a cooperative thread. Prefer
-    /// `setSignOutOpen(for:keepingAccountTag:)` from async callers.
+    /// Erases the account's history and any legacy file, durably writes `signOutOpen = true`, and
+    /// reads it back before returning. Never blocks: throws `.lockTimedOut` at once if the gate is
+    /// contended. Async callers use `setSignOutOpen(for:keepingAccountTag:)`.
     nonisolated func openSignOutSync(for accountTag: String, keepingAccountTag: String? = nil) throws {
         guard !accountTag.isEmpty else { return }
         let keepTag = Self.normalizedKeepTag(keepingAccountTag)
@@ -728,10 +702,8 @@ public actor CountdownAccountEffectsStore {
         }
     }
 
-    /// Opens the durable sign-out cleanup intent for `accountTag`, erasing `consumed`/`goneBoot`
-    /// (preserving `keepingAccountTag` on wildcard sign-out) and reading back to verify durability.
-    /// Waits cooperatively off the pool up to the lock deadline and runs file I/O on `ioQueue`.
-    /// Propagates persistence failures (L2 r1 #5, I1 #3).
+    /// As `openSignOutSync`, but waits up to the lock deadline without blocking a cooperative
+    /// thread. A wildcard sign-out keeps `keepingAccountTag`'s history.
     public func setSignOutOpen(for accountTag: String, keepingAccountTag: String? = nil) async throws {
         guard !accountTag.isEmpty else { return }
         let keepTag = Self.normalizedKeepTag(keepingAccountTag)
@@ -746,9 +718,8 @@ public actor CountdownAccountEffectsStore {
         }
     }
 
-    /// Completes Sign Out for `accountTag`: removes the account's entire entry (leaving nothing
-    /// of the account on the device, hashed or not; lead ruling 2026-12-13), removes any leftover
-    /// legacy file, deletes `<dir>.countdown-effects.json` when empty, and reads back to verify.
+    /// Removes the account's whole entry and any legacy file, deletes the store file when empty,
+    /// and reads back to verify.
     public func completeSignOut(for accountTag: String) async throws {
         guard !accountTag.isEmpty else { return }
         try await storage.withGenerationLockAsync { memoryFile, failWrites, _, bumpGeneration in
@@ -779,9 +750,8 @@ public actor CountdownAccountEffectsStore {
         return file.accounts.filter { $0.value.signOutOpen }.keys.sorted().first
     }
 
-    /// Returns an account tag whose `signOutOpen` intent is currently open (`preferred` first if
-    /// open, then the fail-closed wildcard `*` if open, otherwise the lexicographically smallest
-    /// open tag), or `nil` when none is open.
+    /// An account tag whose sign-out intent is open: `preferred` first, then the wildcard `*`, then
+    /// the smallest open tag.
     public func openSignOutAccountTag(preferred: String? = nil) async -> String? {
         let result = try? await storage.withLockAsync { memoryFile, _ in
             self.openSignOutAccountTagLocked(preferred: preferred, memoryFile: memoryFile)
@@ -789,8 +759,7 @@ public actor CountdownAccountEffectsStore {
         return result ?? nil
     }
 
-    /// Cooperative async check for whether a sign-out intent is currently open for `accountTag`.
-    /// Fails closed (returns `true`) if lock acquisition times out.
+    /// Fails closed: `true` if the lock is not had in time.
     public func isSignOutOpen(for accountTag: String) async -> Bool {
         guard !accountTag.isEmpty else { return false }
         let result = try? await storage.withLockAsync { memoryFile, _ in
@@ -852,10 +821,10 @@ public actor CountdownAccountEffectsStore {
         guard verify(readBack) else { throw PersistenceError.readbackMismatch }
     }
 
-    /// Reads and merges unexpired `consumed` keys from legacy `<dir>.countdowns.json` into `file`
-    /// WITHOUT deleting the legacy file yet (L2 r2 F5). Callers must durably write and read-back
-    /// verify the new effects store first, and only then call `deleteLegacyFileAfterVerifiedPersist()`.
-    /// On any read or decode failure returns `nil` so the legacy file stays intact for retry.
+    /// Merges unexpired legacy `consumed` keys into `file` without deleting the legacy file: the
+    /// caller must write and verify the new store first, then call
+    /// `deleteLegacyFileAfterVerifiedPersist()`. Nil on a read or decode failure, so it stays for
+    /// retry.
     private nonisolated func prepareLegacyMigration(
         _ file: inout StoreFile,
         accountTag: String,

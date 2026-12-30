@@ -1,6 +1,6 @@
 import Foundation
 
-/// One cookie as it is kept on disk: the fields `HTTPCookie` needs to make it again, nothing else.
+/// One cookie as it is kept on disk: the fields `HTTPCookie` needs to make it again.
 public struct SavedCookie: Codable, Sendable, Hashable {
     public var name: String
     public var value: String
@@ -28,7 +28,6 @@ public struct SavedCookie: Codable, Sendable, Hashable {
         self.expires = expires
     }
 
-    /// The cookie as saved; nil for one that has expired.
     public init?(_ cookie: HTTPCookie, now: Date = Date()) {
         let expires = cookie.isSessionOnly ? nil : cookie.expiresDate
         if let expires, expires <= now { return nil }
@@ -44,7 +43,6 @@ public struct SavedCookie: Codable, Sendable, Hashable {
         return expires <= now
     }
 
-    /// The cookie again: a session cookie, or one with its expiry. Nil when Foundation refuses it.
     public var cookie: HTTPCookie? {
         var properties: [HTTPCookiePropertyKey: Any] = [.name: name, .value: value, .domain: domain, .path: path]
         if let expires {
@@ -64,17 +62,16 @@ public struct SavedCookie: Codable, Sendable, Hashable {
 }
 
 /// The cookies of one website data store, kept so a login survives iOS ending Plain in the
-/// background or WebKit's network process, which holds session cookies (no expiry) in memory only
-/// and writes the others to disk only now and then (docs/decisions.md, "Logins survive the app
-/// being ended").
+/// background or WebKit's network process, which holds session cookies in memory only and writes
+/// the others to disk only now and then (docs/decisions.md, "Logins survive the app being ended").
 ///
 /// One file per store, written with `NSFileProtectionCompleteUnlessOpen`: it can be written after
-/// the device locks (the save runs as the app leaves), but it is read only while the device is
-/// unlocked, and a backup restored elsewhere can't read it. It is excluded from backups too.
-/// Private tabs' cookies never come here.
+/// the device locks (the save runs as the app leaves), but read only while the device is unlocked,
+/// and a backup restored elsewhere can't read it. It is excluded from backups too. Private tabs'
+/// cookies never come here.
 ///
-/// All file work runs on this actor, never on the caller's (the main thread). `remove()` bumps
-/// `epoch`, so a save that read the cookies before a Clear History and Data never writes them back.
+/// All file work runs on this actor, never on the main thread. `remove()` bumps `epoch`, so a save
+/// that read the cookies before a Clear History and Data never writes them back.
 public actor SessionCookieVault {
     public enum ReadResult: Sendable, Equatable {
         case cookies([SavedCookie])
@@ -83,7 +80,6 @@ public actor SessionCookieVault {
     }
 
     nonisolated public let fileURL: URL
-    /// Bumped by `remove()`: writes that began before it are dropped.
     public private(set) var epoch = 0
 
     public init(fileURL: URL) {
@@ -129,7 +125,7 @@ public actor SessionCookieVault {
             do {
                 try url.setResourceValues(values)
             } catch {
-                // Never a file of cookies a backup could carry.
+                // Never leave a file of cookies a backup could carry.
                 _ = deleteFile()
                 return false
             }
@@ -139,9 +135,9 @@ public actor SessionCookieVault {
         }
     }
 
-    /// Clear History and Data, or the store's profile deleted: the file goes, and any save
-    /// already on its way is dropped. A file that can't be deleted is emptied instead, so no
-    /// cookie in it can come back; false when neither worked.
+    /// Deletes the file (Clear History and Data, or the store's profile deleted) and drops any save
+    /// already on its way. A file that can't be deleted is emptied instead; false when neither
+    /// worked.
     @discardableResult
     public func remove() -> Bool {
         epoch += 1

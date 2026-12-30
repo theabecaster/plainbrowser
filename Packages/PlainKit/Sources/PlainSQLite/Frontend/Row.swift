@@ -2,7 +2,7 @@ import Foundation
 import SQLite3
 
 /// Column names shared by every owned row of one fetch. Lookup by name is case-insensitive and the
-/// first match wins, as in GRDB.
+/// first match wins.
 final class RowLayout {
     let names: [String]
     private let index: [String: Int]
@@ -28,15 +28,15 @@ final class RowLayout {
 ///
 /// - A **borrowed** row reads the statement it came from, through the fast path. It is valid only
 ///   until its cursor steps again or ends; debug builds trap on a later use (`rowGeneration`).
-/// - An **owned** row holds its values and reads them through the strict path, as GRDB's copied
-///   rows do. `Row.fetchOne`, `Row.fetchAll` and `copy()` return owned rows.
+/// - An **owned** row holds its values and reads them through the strict path. `Row.fetchOne`,
+///   `Row.fetchAll` and `copy()` return owned rows.
 ///
-/// Subscripts trap where GRDB's do: on a value that does not convert, on NULL through a
-/// non-optional subscript, and on a missing column through a non-optional name subscript. `decode`
-/// and `decodeIfPresent` throw instead; records decode with them.
+/// Subscripts trap on a value that does not convert, on NULL through a non-optional subscript, and
+/// on a missing column through a non-optional name subscript. `decode` and `decodeIfPresent` throw
+/// instead; records decode with them.
 package struct Row {
-    /// Trivial on purpose: matching `.borrowed` on every decode then costs no retain (a retain per
-    /// value showed in a 10k-row decode). `Row.owner` keeps the statement alive.
+    /// Trivial on purpose: matching `.borrowed` on every decode then costs no retain. `Row.owner`
+    /// keeps the statement alive.
     struct Borrowed {
         /// Unmanaged and the raw handle: loading an `unowned` reference retains it, once per
         /// decoded value.
@@ -66,10 +66,9 @@ package struct Row {
 
     let storage: Storage
     /// A borrowed row keeps its cursor alive (or its statement, when it has no cursor), so the
-    /// optimizer releasing a cursor after its last use cannot reset or free the statement under
-    /// the row. Staleness is still caught by the generation check. Nil for owned rows. Every
-    /// borrowed access runs inside `withExtendedLifetime(owner)`: the unmanaged statement and raw
-    /// handle alone do not keep it alive.
+    /// optimizer releasing a cursor after its last use cannot reset or free the statement under the
+    /// row. Nil for owned rows. Every borrowed access runs inside `withExtendedLifetime(owner)`:
+    /// the unmanaged statement and raw handle alone do not keep it alive.
     let owner: AnyObject?
 
     init(borrowing statement: Statement, cursor: RowCursor? = nil, columnCount: Int32? = nil) {
@@ -92,7 +91,6 @@ package struct Row {
         owner = nil
     }
 
-    /// An owned row from names and values, for tests and callers that build rows by hand.
     package init(columns: [(String, DatabaseValue)]) {
         storage = .owned(RowLayout(names: columns.map(\.0)), ContiguousArray(columns.map(\.1)))
         owner = nil
@@ -128,7 +126,6 @@ package struct Row {
         }
     }
 
-    /// The raw value at `index`, with no conversion.
     package func databaseValue(at index: Int) -> DatabaseValue {
         precondition(index >= 0 && index < count, "row index out of range: \(index)")
         switch storage {
@@ -176,7 +173,7 @@ extension Row {
         case mismatch(DatabaseValue)
     }
 
-    /// The strict path (GRDB's `fromDatabaseValue`), for owned rows and for types with no fast path.
+    /// The strict path (`fromDatabaseValue`), for owned rows and for types with no fast path.
     @inline(__always)
     func strict<T: DatabaseValueConvertible>(_: T.Type, at index: Int) -> Decoded<T> {
         let value = databaseValue(at: index)
@@ -231,7 +228,6 @@ extension Row {
 // MARK: - Throwing decode (records)
 
 extension Row {
-    /// Throws on NULL and on a value that does not convert.
     package func decode<T: DatabaseValueConvertible>(_: T.Type, at index: Int) throws -> T {
         try require(strict(T.self, at: index), at: index)
     }
@@ -240,7 +236,6 @@ extension Row {
         try require(fast(T.self, at: index), at: index)
     }
 
-    /// Nil on NULL; throws on a value that does not convert.
     package func decodeIfPresent<T: DatabaseValueConvertible>(_: T.Type, at index: Int) throws -> T? {
         if databaseValue(at: index).isNull { return nil }
         return try optional(strict(T.self, at: index), at: index)

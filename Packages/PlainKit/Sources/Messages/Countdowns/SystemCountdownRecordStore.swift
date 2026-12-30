@@ -3,16 +3,12 @@ import Foundation
 import MessagesCore
 import PlainShared
 
-// Production `CountdownRecordStoreLike` over the App Group `countdowns.json` file that
-// `CountdownActivityWidget` reads (l2-design-plan §3.2, §5.1; l3b-design-plan §2.2; §13.4,
-// §14.8 R17, G9). Runs all disk and lock I/O off the main thread, serializes cross-process
-// writers via POSIX `flock` on `<appGroup>/countdowns/record.lock` (while `PlainWidgets` keeps
-// reading `countdowns.json` lock-free per Q9), obeys global lock order `effect -> record ->
-// journal`, reports `isUnlocked() == false` when data protection blocks reading an existing file,
-// and degrades any unreadable file to empty (generic view). Zero output calls (V5).
+// The App Group `countdowns.json` that the widget reads without a lock. Writers are serialized
+// across processes by `flock` on `countdowns/record.lock`, in the lock order `effect -> record ->
+// journal`. All disk and lock I/O runs off the main thread. An unreadable file reads as empty (the
+// generic view), and nothing is logged.
 
 public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
-    /// Failures surfaced when sign-out cannot durably delete or verify App Group records (L2 r2 F4b).
     public enum SignOutDeleteError: Error, Equatable, Sendable {
         case readFailed
         case writeFailed
@@ -20,7 +16,6 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
         case verificationFailed
     }
 
-    /// Failures surfaced when writing or deleting the App Group countdown record file fails (L2 r2 G4, I1 #4).
     public enum WriteError: Error, Equatable, Sendable {
         case missingContainerURL
         case lockUnavailable
@@ -47,11 +42,11 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
     }
 
     private nonisolated let owedThumbnails = OwedThumbnails()
-    /// The record lock's hold while it is held: every write checks it is still intact first.
+    /// Every write checks it is still intact first.
     private nonisolated let currentHold = SharedFileLock.CurrentHold()
 
-    /// Throws (the write stays owed) when the record lock was dropped at the background
-    /// assertion's expiry: another process may own the files now.
+    /// Throws (the write stays owed) when the lock was dropped at the background assertion's
+    /// expiry: another process may own the files now.
     private nonisolated func ensureLockIntact() throws {
         guard currentHold.intact else { throw LockError(posixCode: ETIMEDOUT) }
     }
@@ -71,7 +66,6 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
         attributes: .concurrent
     )
 
-    /// Derives `<appGroup>/countdowns/record.lock` beside `countdowns.json` (or `nil` when `fileURL` is `nil`).
     public static func defaultLockURL(for fileURL: URL?) -> URL? {
         fileURL?
             .deletingLastPathComponent()
@@ -81,7 +75,6 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
 
     public nonisolated let url: URL?
     public nonisolated let lockURL: URL?
-    /// The card photos' folder beside the records (`CountdownCardPhotos`).
     public nonisolated var photosURL: URL? { CountdownCardPhotos.directory(forRecordsFile: url) }
     #if DEBUG
     private nonisolated let readFileHook: @Sendable (URL) throws -> Data
@@ -120,7 +113,7 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
         try Data(contentsOf: url)
     }
 
-    /// Atomic through a temp file of our own, never in a backup (`CountdownCardFiles`).
+    /// Atomic, and never in a backup.
     private nonisolated static func defaultWriteFile(_ data: Data, to url: URL) throws {
         try CountdownCardFiles.writeAtomically(data, to: url)
     }
@@ -138,7 +131,6 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
     }
 
     private nonisolated func writeFile(_ data: Data, _ url: URL) throws {
-        // Right before the write: a lock dropped at expiry writes nothing (owed).
         try ensureLockIntact()
         #if DEBUG
         try writeFileHook(data, url)
@@ -157,7 +149,6 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
     }
 
     #if DEBUG
-    /// Test-only override for `record.lock` acquisition deadline in milliseconds (F9).
     public func setLockTimeoutMs(_ ms: UInt64) {
         lockTimeoutMs = ms
     }
@@ -277,9 +268,9 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
                 continuation.resume(returning: descriptor)
             }
         }
-        // A place in the shared background assertion over the whole wait and the hold (SharedFileLock),
-        // asked for before the first try. No background time counts as a timeout: the write stays owed.
-        // Never waits for the system: until the assertion runs, tries read as busy.
+        // A background assertion over the whole wait and the hold. No background time counts as a
+        // timeout: the write stays owed. Never waits for the system: until the assertion runs,
+        // tries read as busy.
         let hold = SharedFileLock.begin(fd: fd, reason: "Plain countdown records")
         let pollInterval = Duration.milliseconds(Int64(clamping: CountdownChoices.fileLockPollIntervalMs))
         while true {
@@ -294,8 +285,7 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
             case .locked:
                 return hold
             case .busy where hold.isStarting:
-                // The shared assertion is still starting: resumed the moment it answers; the start
-                // has its own bound and does not use up this lock's deadline.
+                // The assertion's start has its own bound and does not use up this lock's deadline.
                 guard await hold.awaitStart(extending: &deadline) else {
                     await Self.releaseRecordLockAsync(hold)
                     throw LockError(posixCode: ETIMEDOUT)
@@ -494,8 +484,7 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
     }
 
     /// `update` with `precheck` run while the record lock is held, right before the read and the
-    /// write: nothing changes when it says no (a Show Previews switch or an account switch that
-    /// came after the caller decided). Nil when refused.
+    /// write. Nil when refused.
     public func updateChecked<T: Sendable>(
         precheck: @escaping @Sendable () -> Bool,
         _ transform: @Sendable (_ revCounter: inout Int, _ records: inout [String: CountdownRecordContent]) -> T
@@ -505,11 +494,10 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
         do {
             outcome = try await withHeldRecordLock { () async throws -> (value: T, revCounter: Int)? in
                 // Synchronous: nothing waits on another process or the system while the lock is
-                // held (SharedFileLock). Async facts (Show Previews) are read just before and
-                // just after, by the caller.
+                // held. The caller reads async facts (Show Previews) just before and just after.
                 guard try await Self.runOnLockQueue({ precheck() }) else { return nil }
-                // A file that is there but cannot be read or decoded is never taken for empty: a
-                // write on top of it would drop every record in it. Nothing is written then.
+                // A file that is there but cannot be read is never taken for empty: a write on top
+                // of it would drop every record.
                 guard let before = try await Self.runOnLockQueue({ () -> ReadAllResult? in
                     self.readAllLockedStrict(baseRev: baseRev)
                 }) else { return nil }
@@ -533,20 +521,17 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
         return outcome.value
     }
 
-    /// The records file read without the lock (a look only: never written from); nil when it
-    /// cannot be read.
+    /// A look without the lock, never written from; nil when it cannot be read.
     public nonisolated func peekRecords() -> [String: CountdownRecordContent]? {
         guard url != nil else { return nil }
         return readAllLockedStrict(baseRev: 0)?.records
     }
 
-    /// One read-check-write in a single synchronous hold on the calling thread: no suspension
-    /// point inside it (SharedFileLock), for the notification extension, which must never hand
-    /// its notification back while it holds the lock. The lock is waited for at most `wait`, and
-    /// no longer once `gate` is closed; the check and the write run inside `gate`, so once
-    /// `gate.close()` returns nothing here writes or holds the lock. A hold whose assertion ran
-    /// out (`lostLock`) writes nothing. Nil when nothing was written for any of these reasons,
-    /// the check said no, or the records file is unreadable (never written over).
+    /// One read-check-write in a single synchronous hold on the calling thread, for the
+    /// notification extension, which must never hand its notification back while it holds the lock.
+    /// The lock is waited for at most `wait`; once `gate.close()` returns, nothing here writes or
+    /// holds it. Nil when nothing was written: no lock in time, the gate closed, the assertion ran
+    /// out, the check said no, or the records file is unreadable.
     public nonisolated func updateCheckedNow<T>(
         wait: Duration,
         gate: CountdownWriteGate,
@@ -560,13 +545,12 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
         defer { close(fd) }
         let hold = SharedFileLock.begin(fd: fd, reason: "Plain countdown records")
         defer { hold.release() }
-        // Thumbnails a write finds missing are the app's to make (no decoding here).
+        // Missing thumbnails are the app's to make: no decoding here.
         defer { _ = owedThumbnails.drain() }
         let deadline = ContinuousClock.now + wait
         while true {
-            // Each try runs inside the gate from the lock to its release (`release` lets go of
-            // it at once), so once `gate.close()` returns this writer holds no lock and takes
-            // none (codex 2a-final F6). The wait between tries is outside it.
+            // Each try runs inside the gate from the lock to its release; the wait between tries is
+            // outside it.
             let step: CountdownLockStep<T>? = gate.run { () -> CountdownLockStep<T> in
                 switch hold.tryLock() {
                 case .locked:
@@ -596,8 +580,7 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
         }
     }
 
-    /// Photos a write could not remove (`photos/.owed`) are tried again against the records on
-    /// disk, under the record lock: each pass of the app calls it.
+    /// Photos a write could not remove (`photos/.owed`) are tried again, under the record lock.
     public func repairOwedPhotos() async {
         guard let photosURL, FileManager.default.fileExists(atPath: photosURL.appending(path: Self.owedName).path) else { return }
         _ = try? await withRecordLock {
@@ -643,8 +626,8 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
         let isWildcard = CountdownAccountEffectsStore.isWildcardSignOutTag(signOutTag)
         let keepTag = keepingAccountTag.flatMap { $0.isEmpty ? nil : $0 }
 
-        // Fail closed when wildcard sign-out runs while signed out: delete the file directly,
-        // even if its contents are unreadable or corrupt, throwing if deletion fails (L2 r2 F4a/b).
+        // Wildcard sign-out while signed out: delete the file itself, even if its contents are
+        // unreadable.
         if isWildcard, keepTag == nil {
             do {
                 try removeFile(url)
@@ -766,7 +749,7 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
         return records
     }
 
-    /// `readAllLocked`, but nil when the file exists and cannot be read or decoded.
+    /// Nil when the file exists and cannot be read or decoded.
     private nonisolated func readAllLockedStrict(baseRev: Int) -> ReadAllResult? {
         guard let url else { return ReadAllResult(revCounter: baseRev, records: [:]) }
         let data: Data
@@ -857,10 +840,9 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
         syncPhotos(records)
     }
 
-    /// The card photos become exactly the ones `records` name: a missing thumbnail is made from
-    /// its source photo, and every other one leaves (a person's new photo has a new id, so the
-    /// old thumbnail goes with the record that named it). Under the record lock, off the main
-    /// thread; the thumbnails themselves are made after it is let go (`publishOwedThumbnails`). A thumbnail that cannot be made is left out: the card then shows the initial.
+    /// The card photos become exactly the ones `records` name; missing thumbnails are noted here
+    /// and made after the lock is let go (`publishOwedThumbnails`). A new photo has a new id, so
+    /// the old thumbnail goes with the record that named it.
     private nonisolated func syncPhotos(_ records: [String: CountdownRecordContent]) {
         guard let photosURL else { return }
         var keep = Set<CountdownCardPhotoName>()
@@ -869,8 +851,8 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
                   let file = CountdownCardPhotos.url(in: photosURL, accountTag: content.accountTag, photo: photo.id)
             else { continue }
             keep.insert(CountdownCardPhotoName(accountTag: content.accountTag, photo: photo.id))
-            // Only the photo the record names: the bytes read now must still be that photo (a
-            // person's or one's own photo file can change after the id was taken).
+            // The bytes must still be the photo the record names: the file can change after the id
+            // was taken.
             if !FileManager.default.fileExists(atPath: file.path), let source = photo.source {
                 owedThumbnails.add(OwedThumbnails.Item(source: source, accountTag: content.accountTag, photoID: photo.id, file: file))
             }
@@ -880,8 +862,8 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
 
     static let owedName = ".owed"
 
-    /// Prunes the photos to `keep`; a photo that stays is owed (`photos/.owed`) and tried again
-    /// at the next write and pass (`repairOwedPhotos`), as at Sign Out.
+    /// A photo that could not be removed is owed (`photos/.owed`) and tried again at the next write
+    /// and pass.
     private nonisolated func prunePhotos(keeping keep: Set<CountdownCardPhotoName>) {
         guard let photosURL else { return }
         let fm = FileManager.default
@@ -895,10 +877,9 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
         }
     }
 
-    /// Makes the thumbnails `syncPhotos` found missing: decoded and encoded with no lock held (a
-    /// hold stays short), then published under the record lock only while a record still names the
-    /// photo (a sign-out's clean-up in between keeps its photos gone). One that cannot be made is
-    /// left out: the card shows the initial.
+    /// Decodes and encodes with no lock held, then publishes each thumbnail under the lock only
+    /// while a record still names the photo (a sign-out in between keeps its photos gone). One that
+    /// cannot be made is left out: the card shows the initial.
     private func publishOwedThumbnails() async {
         let owed = owedThumbnails.drain()
         guard !owed.isEmpty else { return }
@@ -906,7 +887,7 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
             owed.compactMap { item -> (OwedThumbnails.Item, Data)? in
                 guard !FileManager.default.fileExists(atPath: item.file.path),
                       let bytes = try? Data(contentsOf: URL(fileURLWithPath: item.source)),
-                      // Only the photo the record names: the bytes read now must still be that photo.
+                      // The bytes must still be the photo the record names.
                       Crypto.sha256(bytes).hex == item.photoID,
                       let data = CountdownCardThumbnail.make(from: bytes)
                 else { return nil }
@@ -930,8 +911,7 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
         }
     }
 
-    /// The card photos of the accounts a sign-out targets leave with their records; throws when
-    /// one is still there, so the sign-out's clean-up is not counted done (it is retried).
+    /// Throws when a photo is still there, so the sign-out's clean-up is retried.
     private nonisolated func removePhotosForSignOut(signOutTag: String, keepingAccountTag: String?) throws {
         try ensureLockIntact()
         guard let photosURL else { return }
@@ -957,8 +937,7 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
         }
     }
 
-    /// Returns `false` when `countdowns.json` exists on disk but cannot be read due to file data
-    /// protection / permission denial; `true` when the file is readable or absent.
+    /// `false` when the file exists but data protection keeps it from being read.
     public func isUnlocked() async -> Bool {
         guard let url else { return true }
         do {
@@ -1027,8 +1006,7 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
     }
 }
 
-/// One try of `SystemCountdownRecordStore.updateCheckedNow`: done (with the transform's value or
-/// nil), the lock busy, or stop (the assertion ran out, or `flock` failed).
+/// One try: done, the lock busy, or stop (the assertion ran out, or `flock` failed).
 private enum CountdownLockStep<T> {
     case done(T?)
     case busy

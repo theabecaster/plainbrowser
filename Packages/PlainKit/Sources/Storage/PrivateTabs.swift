@@ -2,8 +2,7 @@ import BrowserCore
 import Foundation
 
 /// One private tab as a relaunch brings it back (docs/decisions.md, "Private tabs come back,
-/// locked"): its page, title and back/forward history, nothing of the site's data (the private
-/// website data store stays in memory) and no thumbnail.
+/// locked"): its page, title and back/forward history, nothing of the site's data and no thumbnail.
 public struct SavedPrivateTab: Codable, Sendable, Hashable {
     public var id: UUID
     public var url: URL
@@ -23,13 +22,13 @@ public struct SavedPrivateTab: Codable, Sendable, Hashable {
     }
 }
 
-/// A window's private tabs, in their list's order, and its private splits (both halves with a
-/// page: a split whose other half had none comes back as the tab alone).
+/// A window's private tabs, in their list's order, and its private splits. A split whose other half
+/// had no page comes back as the tab alone.
 public struct SavedPrivateWindow: Codable, Sendable, Hashable {
     public var id: UUID
     public var tabs: [SavedPrivateTab]
-    /// Each split's two tabs (left, right) and its focused half. Optional: files written before
-    /// splits were kept have none.
+    /// Each split's two tabs (left, right) and its focused half. Nil in files written before splits
+    /// were kept.
     public var splits: [TabSplit]?
 
     public init(id: UUID, tabs: [SavedPrivateTab], splits: [TabSplit] = []) {
@@ -39,19 +38,18 @@ public struct SavedPrivateWindow: Codable, Sendable, Hashable {
     }
 }
 
-/// The private tabs a relaunch brings back: one file beside the database, written with complete
-/// file protection (`NSFileProtectionComplete`): the system encrypts it with a key that exists
-/// only while the device is unlocked, so it cannot be read while the device is locked, nor by a
-/// backup restored elsewhere without the passcode. The database itself keeps the system's default
-/// (readable after the first unlock), which the regular tabs need for background work; the
-/// private tabs need none. Gone from disk the moment no private tab has a page.
+/// The private tabs a relaunch brings back: one file beside the database, with complete file
+/// protection (`NSFileProtectionComplete`), so it cannot be read while the device is locked, nor
+/// from a backup restored elsewhere without the passcode. The database itself keeps the system's
+/// default (readable after the first unlock), which the regular tabs need for background work. The
+/// file is deleted the moment no private tab has a page.
 ///
-/// All file work runs on this actor, never on the caller's (the main thread).
+/// All file work runs on this actor, never on the main thread.
 public actor PrivateTabsStore {
     public enum ReadResult: Sendable, Equatable {
         case windows([SavedPrivateWindow])
-        /// The file exists but the device is locked (complete protection): read again once
-        /// protected data is available, and never write over it before.
+        /// The file exists but the device is locked: read again once protected data is available,
+        /// and never write over it before.
         case unavailable
     }
 
@@ -61,7 +59,7 @@ public actor PrivateTabsStore {
         self.fileURL = fileURL
     }
 
-    /// The saved windows (none without a file or with a file that does not decode).
+    /// None without a file or with one that does not decode.
     public func read() -> ReadResult {
         let data: Data
         do {
@@ -69,15 +67,15 @@ public actor PrivateTabsStore {
         } catch CocoaError.fileReadNoSuchFile {
             return .windows([])
         } catch {
-            // Complete protection while the device is locked: the file is there, its key is not.
+            // The device is locked: the file is there, its key is not.
             if FileManager.default.fileExists(atPath: fileURL.path) { return .unavailable }
             return .windows([])
         }
         return .windows((try? PropertyListDecoder().decode([SavedPrivateWindow].self, from: data)) ?? [])
     }
 
-    /// Replaces the saved private tabs; none deletes the file. Returns false when the write
-    /// failed (the device locked meanwhile): the caller writes again later.
+    /// Replaces the saved private tabs; none deletes the file. Returns false when the write failed
+    /// (the device locked meanwhile): the caller writes again later.
     @discardableResult
     public func write(_ windows: [SavedPrivateWindow]) -> Bool {
         let windows = windows.filter { !$0.tabs.isEmpty }

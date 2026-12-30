@@ -309,8 +309,6 @@ final class SideTabCell: UICollectionViewCell, TabDragHeldCell {
         joinSlot.strokeColor = Palette.accentOnGlass.resolvedColor(with: traitCollection).cgColor
     }
 
-    /// The sidebar shows `width` of the row now. Sets a frame and two opacities; inside an
-    /// animation they follow the sidebar's spring.
     func setVisibleWidth(_ width: CGFloat) {
         visibleWidth = width
         mark.frame = contentView.sideRowPlaced(SideTabMetrics.markFrame(rowHeight: contentView.bounds.height, visibleWidth: width))
@@ -322,9 +320,8 @@ final class SideTabCell: UICollectionViewCell, TabDragHeldCell {
         closeButton.isUserInteractionEnabled = alpha > 0.5
     }
 
-    /// Where VoiceOver, Switch Control and UI tests touch the row: its tile, which shows in the
-    /// rail too. The row is as wide as the titled sidebar, so its middle is under the page while
-    /// the rail clips it, and a touch there went to the page.
+    /// The row's tile, which shows in the rail too: the row is as wide as the titled sidebar, so its
+    /// middle is under the page while the rail clips it, and a touch there went to the page.
     override var accessibilityActivationPoint: CGPoint {
         get {
             let tile = sideRowPlaced(SideTabMetrics.tileFrame(rowHeight: bounds.height))
@@ -347,7 +344,6 @@ final class SideTabCell: UICollectionViewCell, TabDragHeldCell {
     override func layoutSubviews() {
         super.layoutSubviews()
         let bounds = contentView.bounds
-        // Laid out left to right, then placed for the writing direction (mirrored in right-to-left).
         mark.frame = contentView.sideRowPlaced(SideTabMetrics.markFrame(rowHeight: bounds.height, visibleWidth: visibleWidth))
         let transform = tile.transform
         tile.transform = .identity
@@ -370,8 +366,7 @@ final class SideTabCell: UICollectionViewCell, TabDragHeldCell {
     }
 }
 
-/// One of the sidebar's own rows (New Tab, Show Titles): a symbol where the tabs' tiles stand and
-/// its name where their titles start, so it reads as a button in the rail and as a row in Expanded.
+/// One of the sidebar's own rows (New Tab, Show Titles), in the tab rows' columns.
 final class SideActionRow: UIControl {
     private let tile = UIView()
     private let symbol = UIImageView()
@@ -388,9 +383,8 @@ final class SideActionRow: UIControl {
         symbol.contentMode = .center
         symbol.tintColor = prominent ? Palette.accentOnPaper : Palette.inkSecondary
         symbol.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .body, scale: prominent ? .medium : .small)
-        // The row is one 44 pt line with a 32 pt tile, as a tab's: the glyph stops growing with
-        // the title, at the largest standard size, so an accessibility size never runs it out of
-        // its tile (the Large Content Viewer shows it big on a long press).
+        // Capped, so an accessibility size never runs the glyph out of its tile (the Large Content Viewer
+        // shows it big on a long press).
         symbol.maximumContentSizeCategory = .extraExtraExtraLarge
         tile.addSubview(symbol)
         label.font = UIFont.preferredFont(forTextStyle: .subheadline)
@@ -406,8 +400,7 @@ final class SideActionRow: UIControl {
         accessibilityTraits = .button
         showsLargeContentViewer = true
         addInteraction(UILargeContentViewerInteraction())
-        // A plain control sends no primary action of its own (only UIButton does): a touch that
-        // ends inside is the row's action. Without this New Tab and Show Titles took no taps.
+        // A plain control sends no primary action of its own (only UIButton does).
         addAction(UIAction { [weak self] _ in self?.sendActions(for: .primaryActionTriggered) }, for: .touchUpInside)
         set(symbolName: symbolName, title: title)
     }
@@ -458,9 +451,7 @@ final class SideActionRow: UIControl {
         label.alpha = SideTabMetrics.titleAlpha(visibleWidth: width)
     }
 
-    /// A switch row (the sidebar's Private): on, its tile fills in Coal's ink with the glyph in ink,
-    /// as the switcher's filled Private side, and the glyph takes its filled form, so on is told by
-    /// shape too, not colour alone. VoiceOver hears a toggle button with its state.
+    /// A switch row. On is told by shape too, not colour alone; VoiceOver hears a toggle button.
     func setOn(_ on: Bool, symbolName: String, onSymbolName: String) {
         symbol.image = UIImage(symbol: on ? onSymbolName : symbolName)
         largeContentImage = symbol.image
@@ -470,9 +461,7 @@ final class SideActionRow: UIControl {
         accessibilityTraits = on ? [.button, .toggleButton, .selected] : [.button, .toggleButton]
     }
 
-    /// Where VoiceOver, Switch Control and UI tests touch the row: its tile, which shows in the
-    /// rail too. The row is as wide as the titled sidebar, so its middle is under the page while
-    /// the rail clips it, and a touch there went to the page.
+    /// The row's tile, as in `SideTabCell`.
     override var accessibilityActivationPoint: CGPoint {
         get {
             let tile = sideRowPlaced(SideTabMetrics.tileFrame(rowHeight: bounds.height))

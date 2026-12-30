@@ -3,8 +3,7 @@ import DesignSystem
 import PerfSignposts
 import UIKit
 
-/// Drag a card to a new place: long-press it (its menu opens), then move. The cards make room
-/// under the finger as it goes, with the same springs as a close, and the gallery scrolls on its
+/// Drag a card to a new place: long-press it (its menu opens), then move. The gallery scrolls on its
 /// own near the edges.
 extension TabGalleryViewController: UIDragInteractionDelegate, UIDropInteractionDelegate {
     private func dragCard(_ interaction: UIDragInteraction) -> (UUID, TabCardView)? {
@@ -13,8 +12,8 @@ extension TabGalleryViewController: UIDragInteractionDelegate, UIDropInteraction
     }
 
     public func dragInteraction(_ interaction: UIDragInteraction, itemsForBeginning session: any UIDragSession) -> [UIDragItem] {
-        // A split card drags as one, by either half, as the strip and the sidebar move a split
-        // whole: the drag carries its left half, and its right half rides along.
+        // A split card drags as one, by either half: the drag carries its left half, and its right half rides
+        // along.
         guard let (id, _) = dragCard(interaction), let lead = reorderGroup(id).first, let item = tabItem(lead) else { return [] }
         let provider = item.url.map { NSItemProvider(object: $0 as NSURL) } ?? NSItemProvider()
         let dragItem = UIDragItem(itemProvider: provider)
@@ -24,7 +23,6 @@ extension TabGalleryViewController: UIDragInteractionDelegate, UIDropInteraction
 
     public func dragInteraction(_ interaction: UIDragInteraction, previewForLifting item: UIDragItem, session: any UIDragSession) -> UITargetedDragPreview? {
         guard let (id, card) = dragCard(interaction) else { return nil }
-        // A split card lifts whole: both halves' pages in one picture.
         if let preview = splitDragPreview(for: id) { return preview }
         let parameters = UIDragPreviewParameters()
         parameters.visiblePath = UIBezierPath(roundedRect: card.thumbnailContainer.bounds, cornerRadius: Radius.large)
@@ -39,7 +37,6 @@ extension TabGalleryViewController: UIDragInteractionDelegate, UIDropInteraction
         // The drag counts places by card (a split card's hole closes while cards make room).
         guard let (touched, _) = dragCard(interaction), let id = reorderGroup(touched).first, let slot = order.firstIndex(of: id)
         else { return }
-        // The lifted preview stands in for the card (both halves of a split card) while it moves.
         if isSplitCard(id) {
             Signposts.signposter.emitEvent(Signposts.galleryReorder, "lift split")
         } else {
@@ -58,7 +55,6 @@ extension TabGalleryViewController: UIDragInteractionDelegate, UIDropInteraction
         autoScroll?.stop()
         autoScroll = nil
         guard operation != .move, let reorder else { return }
-        // Cancelled: every card goes back to its place; the lifted preview flies back to its card.
         Signposts.signposter.emitEvent(Signposts.galleryReorder, "cancel")
         self.reorder = nil
         reorderCarried = []
@@ -99,7 +95,6 @@ extension TabGalleryViewController: UIDragInteractionDelegate, UIDropInteraction
         reorderCarried = []
         let moved = order.firstIndex(of: reorder.id) != reorder.slot
         if let split = splitOfCard(reorder.id) {
-            // Both halves move together, left then right, to the card's new place.
             dataSource.moveSplit(split, to: reorder.slot)
         } else {
             dataSource.moveTab(reorder.id, to: reorder.slot)
@@ -107,7 +102,7 @@ extension TabGalleryViewController: UIDragInteractionDelegate, UIDropInteraction
         // The cards already stand in their new places, so nothing moves again.
         keepDraggedCardHidden(reorder.id)
         reloadTabs(animated: true)
-        // The release is the landing: the drop, in a new place only (back home flies silently).
+        // In a new place only: back home it lands silently.
         if moved { Haptic.drop.play(in: view, at: session.location(in: view)) }
     }
 
@@ -116,7 +111,6 @@ extension TabGalleryViewController: UIDragInteractionDelegate, UIDropInteraction
     ) -> UITargetedDragPreview? {
         guard let id = (item.localObject as? NSUUID).map({ $0 as UUID }), let card = cards[id] else { return nil }
         let preview = card.thumbnailContainer
-        // A split card lands between its two halves' pages.
         let center = splitDropCenter(for: id)
             ?? preview.convert(CGPoint(x: preview.bounds.midX, y: preview.bounds.midY), to: scrollView)
         let scale = card.transform.a
@@ -135,8 +129,7 @@ extension TabGalleryViewController: UIDragInteractionDelegate, UIDropInteraction
 
     // MARK: Moving cards out of the way
 
-    /// The slot under `location` (in the gallery's view): the card whose uncovered part is under
-    /// the finger in the cascade, the nearest card in the grid.
+    /// The card whose uncovered part is under the finger in the cascade, the nearest card in the grid.
     func slot(at location: CGPoint) -> Int? {
         let count = slotCount
         guard count > 0, metrics.width > 0 else { return nil }
@@ -164,24 +157,20 @@ extension TabGalleryViewController: UIDragInteractionDelegate, UIDropInteraction
 
     private func moveReorder(toward location: CGPoint) {
         guard let current = reorder, let slot = slot(at: location) else { return }
-        // The slot is a card's place: a split card is one, so the tab lands before its left
-        // half, never between its halves. A dragged split card moves its two halves as one.
+        // The slot is a card's place: a tab lands before a split's left half, never between its halves.
         let carried = reorderGroup(current.id)
         let others = order.filter { !carried.contains($0) }
         let otherSlots = slotMap(others)
         let target = others.firstIndex { (otherSlots[$0] ?? 0) >= slot } ?? others.count
         guard target != current.slot else { return }
         reorder = (current.id, target)
-        // Everyone else keeps their order around the dragged card's new place.
         var arranged = others
         arranged.insert(contentsOf: carried, at: min(target, arranged.count))
         applyArrangement(arranged)
-        // A tick per slot, as the cards start making room. Auto-scroll ticks only when the slot
-        // changes, and the throttle caps a fast run.
+        // Auto-scroll ticks only when the slot changes, and the throttle caps a fast run.
         Haptic.selection.play(in: view, at: location)
     }
 
-    /// Puts every card back at its resting place (a split card's hole too).
     func restoreSlots() {
         applySlots(restingSlots())
     }
@@ -191,7 +180,7 @@ extension TabGalleryViewController: UIDragInteractionDelegate, UIDropInteraction
     }
 
     private func applySlots(_ slots: [UUID: Int]) {
-        // The dragged card (both halves of a split card) is the lifted preview: it never slides.
+        // The dragged card is the lifted preview: it never slides.
         let carried = reorder.map { reorderGroup($0.id) } ?? []
         for (id, slot) in slots {
             guard let old = slotOf(id), old != slot else { continue }
@@ -233,7 +222,6 @@ extension TabGalleryViewController: UIDragInteractionDelegate, UIDropInteraction
     }
 }
 
-/// Scrolls the gallery while a dragged card waits at an edge.
 @MainActor
 final class AutoScroller {
     /// Points per second at the very edge.

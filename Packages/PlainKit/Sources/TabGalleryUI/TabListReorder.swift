@@ -1,14 +1,14 @@
 #if canImport(UIKit)
 import UIKit
 
-/// Drag to reorder in the tab strip and the sidebar, where the diffable data source moves the
-/// cells itself (`reorderingHandlers`). Its `didReorder` runs inside UIKit's own commit of the
-/// move: applying a snapshot there throws (the TestFlight crash of build 2611280102), so the lists
-/// only tell the store there and show the store's order on the next turn of the main queue.
+/// Drag to reorder in the tab strip and the sidebar, where the diffable data source moves the cells
+/// itself. Its `didReorder` runs inside UIKit's own commit of the move: applying a snapshot there
+/// throws, so the lists only tell the store there and show the store's order on the next turn of the
+/// main queue.
 enum TabListReorder {
     struct Move: Equatable {
         let id: UUID
-        /// The tab's place in its own list (section), as the strip or sidebar shows it.
+        /// In its own list (section).
         let index: Int
     }
 
@@ -16,8 +16,7 @@ enum TabListReorder {
         moves(transaction.difference, from: transaction.initialSnapshot, to: transaction.finalSnapshot)
     }
 
-    /// The tab a finished reorder moved, with its final place, to tell the store. A drag carries
-    /// one tab (`itemsForBeginning` gives one item), so there is one move. A tab that changed
+    /// The tab a finished reorder moved, with its final place; a drag carries one tab. A tab that changed
     /// lists is left out: a regular tab never becomes private, or the reverse.
     static func moves(
         _ difference: CollectionDifference<UUID>,

@@ -142,55 +142,44 @@ public protocol TabGalleryDataSource: AnyObject {
     var canSearchTabs: Bool { get }
     /// The shell presents the Search Tabs sheet over the switcher, for the shown list.
     func searchTabs()
-    /// How many tabs of the shown list the archive passes moved since the switcher last said so,
-    /// clearing it (the "3 tabs archived · Show" notice shows once per pass). 0: nothing to say.
+    /// How many tabs of the shown list the archive passes moved since the switcher last said so, clearing
+    /// it: the notice shows once per pass.
     func takeArchiveNotice() -> Int
-    /// Done with no card of the tab on screen in the list (its list has no tabs), or the empty space
-    /// of another profile's list: the shell goes back to that tab as it is.
+    /// Done with no card of the tab on screen in the list: the shell goes back to that tab.
     func returnToPage()
-    /// Where the empty space leads while the tab on screen has no card in the list.
     var emptySpaceExit: GalleryEmptySpaceExit { get }
-    /// The Reopen toast after a close: brings back exactly that close, if it still can.
+    /// Brings back exactly the close the toast was shown for, if it still can.
     @discardableResult func reopenOfferedTab() -> UUID?
 
-    /// Profiles there are (0: the data source has none). With one, the More menu offers New
-    /// Profile; with two or more, the switcher shows over the cards.
+    /// 0: the data source has no profiles.
     var profileCount: Int { get }
-    /// The name of the profile whose tabs the gallery lists.
     var profileTitle: String? { get }
-    /// The switcher's menu: the profiles, New Profile, and Rename and Delete for the shown one.
     func profileMenuElements() -> [UIMenuElement]
-    /// New Profile from the More menu.
     func newProfile()
-    /// Tabs on the user's other devices (iCloud sync): a section for the More menu, or nothing.
+    /// Tabs on the user's other devices (iCloud sync).
     func otherDevicesMenuElements() -> [UIMenuElement]
-    /// Whether that section has something to list, as last read: More shows for it alone.
+    /// As last read: More shows for it alone.
     var hasOtherDevices: Bool { get }
-    /// The empty regular list's sentence (a profile with no tabs yet); nil for the default.
+    /// Nil for the default.
     var emptyListText: String? { get }
-    /// After a close: the shown list holds only the empty tab Plain made where its last tab
-    /// closed (the fallback, docs/state-rules.md principle 1). The gallery leaves as it does for
-    /// an empty list.
+    /// The shown list holds only the empty tab Plain made where its last tab closed (docs/state-rules.md,
+    /// principle 1): the gallery leaves as for an empty list.
     var listHoldsOnlyFallback: Bool { get }
-    /// The tab on screen is the shown list's fallback, all that list holds: the list has no
-    /// card, but Done still goes back to that screen (owner, 2026-12-07: "no tabs").
+    /// The tab on screen is that empty tab: it has no card, but Done still goes back to its screen.
     var selectedIsListFallback: Bool { get }
-    /// The list shown is another profile's than the window's (picked in the switcher's capsule):
-    /// when it empties, the gallery stays on it, with its empty state and its own Reopen, instead
-    /// of leaving for the page (owner, 2026-12-01; F14 of the tab model).
+    /// The list shown is another profile's than the window's: when it empties, the gallery stays on it,
+    /// with its own Reopen, instead of leaving for the page.
     var staysOnEmptyList: Bool { get }
 
-    /// The shown list's splits where a split can show (the wide grid; docs/research/
-    /// tab-model-2026-11-30.md, section 6.1): each is one card, two units wide. Empty elsewhere:
-    /// a phone lists a split's two tabs as two cards.
+    /// Each split is one card in the grid. Empty where a split can't show: a phone lists its two tabs as
+    /// two cards.
     var splits: [TabListSplit] { get }
-    /// The split card's ×, its swipe and its menu's Close Split: both tabs go, as one close.
+    /// Both tabs go, as one close.
     func closeSplit(_ id: UUID)
-    /// The split card's menu: Separate Tabs, Swap Sides.
     func separateSplit(_ id: UUID)
     func swapSplit(_ id: UUID)
-    /// A split card dragged to a new place: its two tabs move together, left then right, so the
-    /// left one sits at `index` among the other tabs (the list without the split's two).
+    /// The two tabs move together, so the left one sits at `index` among the list without the split's
+    /// two.
     func moveSplit(_ id: UUID, to index: Int)
 }
 

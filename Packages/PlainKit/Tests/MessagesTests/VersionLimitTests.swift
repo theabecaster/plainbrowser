@@ -268,6 +268,40 @@ import Testing
         await g.pair.stop()
     }
 
+    /// A new group of someone Ben does not know, whose list, or its earlier lists, cannot be read
+    /// now: it comes later.
+    @Test(arguments: [(503, "unavailable"), (403, "http_403"), (426, "upgrade")], [false, true])
+    func aNewGroupWaitsForItsCreatorsList(_ answer: (status: Int, code: String), _ replaced: Bool) async throws {
+        let pair = try await Pair.make()
+        try await pair.ben.engine.closeForTest()
+        let clock = pair.clock
+        let cat = await TestDevice.make(transport: pair.server, baseURL: Pair.base, secret: "x", sleep: pair.sleep, now: { clock.now })
+        try await cat.signUp(name: "cat", handle: "cat")
+        await cat.engine.setActive(true)
+        #expect(await pair.ben.engine.drainQueue())
+        let id = try await cat.engine.createGroup(name: "Trip", memberAccountIDs: [await pair.ben.accountID])
+        let group = try #require(ID16(uuidString: id)), own = try #require(await cat.engine.own)
+        #expect(await pair.ben.engine.pin(of: own.account) == nil)
+        await cat.engine.setActive(false)
+        if replaced {
+            let head = try #require(await cat.engine.pin(of: own.account)).head
+            let next = try DeviceListBuilder.next(
+                after: head, adding: [(ID16.random(), DeviceKey().publicKey)], removing: [own.device], nowMs: clock.now
+            )
+            let signer = try #require(try cat.secrets.accountKey(own.account))
+            await pair.server.publishLists("cat", [try SignedDeviceList(signing: next, with: signer)])
+        }
+        let path = "GET /v1/accounts/\(own.account.uuidString)/devices" + (replaced ? "/history" : "")
+        await pair.server.refuse(path, times: 1000, status: answer.status, code: answer.code)
+        #expect(await pair.ben.engine.drainQueue() == false)
+        #expect(await pair.ben.engine.chain(of: group) == nil)
+        await pair.server.refuse(path, times: 0, status: answer.status, code: answer.code)
+        #expect(await pair.ben.engine.drainQueue())
+        #expect(await pair.ben.engine.chain(of: group) != nil)
+        await cat.probe.stop()
+        await pair.stop()
+    }
+
     @Test func aHeldEnvelopeWaitsForItsActorsListToo() async throws {
         let g = try await group()
         try await g.ben.engine.closeForTest()
@@ -332,6 +366,34 @@ import Testing
         #expect(await g.held() == 1)
         await g.ben.engine.resumeHeld(from: nil)
         #expect(await g.held() == 1, "nor does an answer without its commits end it")
+        await g.pair.stop()
+    }
+
+    /// Its sender's identity change arrives while its commits are asked for: it stays.
+    @Test(arguments: [true, false])
+    func anIdentityChangeDuringTheRequestKeepsIt(_ isRefused: Bool) async throws {
+        let g = try await group()
+        let ana = try #require(await g.pair.ana.engine.own).account
+        let old = try await made(g, version: 2)
+        await g.ben.engine.matchCode(of: ana, key: try #require(await g.ben.engine.pin(of: ana)).pinnedKey)
+        try await g.ben.engine.closeForTest()
+        await g.pair.ana.engine.setActive(false)
+        let ana2 = try await Pair.replaceKey(of: "ana", on: g.pair.server)
+        try await hold(old, g, reason: 1)
+        #expect(await g.ben.engine.pin(of: ana)?.state == .verified)
+        if isRefused { await refuseCommits(g, status: 404, code: "not_found") }
+        let asked = await g.asked()
+        await g.pair.server.hold(g.commits)
+        let check = Task { await g.ben.engine.resumeHeld(from: nil) }
+        try await eventually("the commits are asked for") { await g.asked() > asked }
+        _ = try await g.ben.engine.refreshDevices(ana)
+        #expect(await g.ben.engine.pin(of: ana)?.state == .changed)
+        await g.pair.server.release(g.commits)
+        await check.value
+        #expect(await g.held() == 1)
+        #expect(await g.failures().isEmpty)
+        await ana2.engine.setActive(false)
+        await ana2.probe.stop()
         await g.pair.stop()
     }
 

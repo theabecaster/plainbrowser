@@ -1357,7 +1357,7 @@ extension MessagesEngine {
             do {
                 lists = try await fetchListHistory(account, after: 0)
             } catch {
-                if error.isUnknownOutcome || error.status == 401 || error.status == 429 { throw error }
+                guard error.isFinalRefusal else { throw error }
                 historyIncomplete = true
                 continue
             }
@@ -1965,13 +1965,14 @@ extension MessagesEngine {
                     "SELECT 1 FROM replay WHERE sender_account = ? AND sender_device = ? AND client_id = ?", [held.sender, device, client]
                 )
             } ?? nil) != nil
-            let pin = await pin(of: account)
+            _ = await pin(of: account)
             guard s.live else { return }
-            // Bindings were checked when the row came; the re-check starts at step 5.
+            // Bindings were checked when the row came; the re-check starts at step 5, with the pin
+            // of this moment: an identity change can arrive while its commits are fetched.
             func check(_ chain: MembershipChain) -> OpenOutcome {
                 Opening.check(
                     p, row: nil, heldAt: Opening.Place(q: held.q, seq: held.seq), own: own.named(ownShownName), prekeyID: h.prekeyID, nowMs: now,
-                    context: OpeningState(pin: pin, replayed: replayed, chain: chain, nowMs: now)
+                    context: OpeningState(pin: s.trust[account], replayed: replayed, chain: chain, nowMs: now)
                 )
             }
             var outcome = check(chain)
@@ -1981,7 +1982,7 @@ extension MessagesEngine {
                 let mayEnd = held.reason != 2
                 let missing: [MembershipChain.Fetched]
                 do { missing = try await fetchCommits(conversation, after: c.receiveState.version, through: h.membershipVersion) } catch {
-                    if mayEnd, error.isFinalRefusal, s.live {
+                    if mayEnd, error.isFinalRefusal, s.live, check(chain) == .needCommits {
                         await end(0)
                         touched.insert(conversation)
                     }

@@ -4,8 +4,7 @@ import Foundation
 import Testing
 @testable import TabGalleryUI
 
-/// What a title row shows for a title that may not fit (`ShortTitleBinding.text`). Widths here
-/// are characters: `measure` counts them.
+/// Widths here are characters: `measure` counts them.
 struct ShortTitleFitTests {
     let full = "Amazon.com: Apple AirPods Pro (2nd Generation) Wireless Ear Buds"
     let short = ShortTitle(core: "AirPods Pro", site: "Amazon", source: .model)

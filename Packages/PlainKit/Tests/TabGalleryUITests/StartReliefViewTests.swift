@@ -5,11 +5,10 @@ import Testing
 import UIKit
 @testable import TabGalleryUI
 
-/// The relief on the real start screen: its pictures, and the live views left exactly as they were.
 @MainActor @Suite(.serialized) struct StartReliefViewTests {
     static let phone = CGSize(width: 402, height: 874)
 
-    /// The three papers the relief is pressed into. Private is no variant: every test here has it.
+    /// Private is no variant: every test here has it.
     enum Sheet: String, CaseIterable { case light, dark, coal }
 
     static func start(
@@ -47,7 +46,6 @@ import UIKit
         return relief
     }
 
-    /// Every opacity under the start screen, in order.
     private func values(_ layer: CALayer) -> [Float] {
         [layer.opacity, layer.shadowOpacity] + (layer.sublayers ?? []).flatMap(values)
     }
@@ -83,7 +81,6 @@ import UIKit
         #expect(!relief.isOnDisk)
     }
 
-    /// The pictures belong to one look: another appearance or another place is another key.
     @Test func theKeySaysWhatThePicturesShow() throws {
         let (a, light) = Self.start(), (b, dark) = Self.start(Self.phone, .dark), (c, small) = Self.start(CGSize(width: 375, height: 667)),
             (d, coal) = Self.start(Self.phone, .coal)
@@ -93,7 +90,6 @@ import UIKit
         #expect(try #require(light.reliefScene()).key == keys[0])
     }
 
-    /// The words fade in last, and nothing with its own color waits for them.
     @Test(arguments: Sheet.allCases) func noColorWaitsForTheWords(_ sheet: Sheet) throws {
         let (window, view) = Self.start(Self.phone, sheet)
         defer { window.isHidden = true }
@@ -114,20 +110,19 @@ import UIKit
 
     // MARK: The live screen
 
-    /// A live start screen with its pictures made from a resting copy, as the shell does it.
+    /// As the shell does it.
     private static func live(_ sheet: Sheet) async throws -> (window: UIWindow, view: EmptyTabView, copyWindow: UIWindow) {
         let (window, view) = start(phone, sheet, resting: false), (copyWindow, copy) = start(phone, sheet)
         copy.restingInsets = view.safeAreaInsets
         copy.layoutIfNeeded()
         #expect(copy.reliefScene()?.key == view.reliefScene()?.key, "the copy's pictures are the live view's")
         view.prepareImprint(from: copy)
-        // A bounded poll for the pictures, made off the main thread.
+        // A bounded poll: the pictures are made off the main thread.
         for _ in 0..<250 where view.reliefForTests.key == nil { try await Task.sleep(for: .milliseconds(20)) }
         try #require(view.reliefForTests.key != nil)
         return (window, view, copyWindow)
     }
 
-    /// The same way in and out on every paper: the same times, the same taps.
     @Test(arguments: Sheet.allCases) func searchPressesItInAndLetsItUpAgain(_ sheet: Sheet) async throws {
         guard EmptyTabView.imprintPlays else { return }
         let (window, view, other) = try await Self.live(sheet)
@@ -171,9 +166,8 @@ import UIKit
         #expect(view.reliefForTests.share(of: .button, at: now + 0.499) > 0.5)
         #expect(view.reliefForTests.share(of: .mark, at: now + 0.499) == 1)
         #expect(view.reliefForTests.share(of: .mark, at: now + 0.7) == 0)
-        // The keyboard's word and a layout ask again for the same start: that silences nothing.
+        // The keyboard's word and a layout ask again for the same start.
         view.sink(at: now + FixedChoices.newTabSheetDelay)
-        // Two taps as it is made, none as it goes under.
         #expect(felt.map(\.name) == ["startMade"])
         #expect(felt.first?.taps.map(\.style) == [.soft, .light])
         #expect(felt.allSatisfy { $0.keepsLimits() })
@@ -181,7 +175,7 @@ import UIKit
         view.imprintFigures = nil
     }
 
-    /// A key at once: the taps of a start screen that never came up are off.
+    /// The taps of a start screen that never came up are off.
     @Test(arguments: Sheet.allCases) func aSheetBroughtEarlySilencesTheMaking(_ sheet: Sheet) async throws {
         guard EmptyTabView.imprintPlays else { return }
         let (window, view, other) = try await Self.live(sheet)
@@ -197,7 +191,7 @@ import UIKit
 
     enum Ends: CaseIterable { case turned, hidden }
 
-    /// Turned, or gone behind a page, on its way up: whole at once, and no tap comes later.
+    /// Whole at once, and no tap comes later.
     @Test(arguments: Ends.allCases) func whatEndsTheMotionEndsItsTaps(_ how: Ends) async throws {
         guard EmptyTabView.imprintPlays else { return }
         let (window, view, other) = try await Self.live(.light)
@@ -219,8 +213,7 @@ import UIKit
 
     enum Before: CaseIterable { case under, sinking, making, plain }
 
-    /// A finger takes the sheet, whatever the start screen was doing: whole at once and unfelt, and it
-    /// stays so when the pictures go. Under the sheet again it is under the paper.
+    /// Whole at once and unfelt, and it stays so when the pictures go.
     @Test(arguments: Sheet.allCases, Before.allCases) func aFingerFindsItWhole(_ sheet: Sheet, _ before: Before) async throws {
         guard EmptyTabView.imprintPlays else { return }
         let (window, view, other) = try await Self.live(sheet)
@@ -242,7 +235,6 @@ import UIKit
         view.stand()
         #expect(view.stands && !view.isPaperMoving && view.showsButtons && !view.takesTouches)
         #expect(values(content.layer) == rest)
-        // What was planned for the sheet it was under is off.
         view.make(at: CACurrentMediaTime())
         view.sink(at: CACurrentMediaTime())
         #expect(values(content.layer) == rest && !view.isPaperMoving)
@@ -256,7 +248,6 @@ import UIKit
         #expect((content.alpha == 0 || view.reliefForTests.isUnder) && !view.takesTouches)
     }
 
-    /// Let go down: the sheet leaves, and the start screen has nothing left to do.
     @Test(arguments: Sheet.allCases) func letGoDownNothingMorePlays(_ sheet: Sheet) async throws {
         guard EmptyTabView.imprintPlays else { return }
         let (window, view, other) = try await Self.live(sheet)
@@ -273,8 +264,7 @@ import UIKit
         #expect(!view.isPaperMoving && felt.isEmpty && view.showsButtons && view.takesTouches && !view.isImprinted && !view.stands)
     }
 
-    /// Its pictures gone while it is under the sheet, or its shortcuts changed: nothing shows there,
-    /// and it comes back the plain way, whole.
+    /// Nothing shows under the sheet, and it comes back the plain way, whole.
     @Test(arguments: Sheet.allCases, [true, false]) func losingThePicturesUnderTheSheetShowsNothing(_ sheet: Sheet, dropped: Bool) async throws {
         guard EmptyTabView.imprintPlays else { return }
         let (window, view, other) = try await Self.live(sheet)
@@ -290,8 +280,7 @@ import UIKit
         #expect(view.mark.superview?.alpha == 1 && view.mark.alpha == 1)
     }
 
-    /// Stills at one share for every shape, for the eye: attached to the run, cream, night and Coal
-    /// at the same moments.
+    /// For the eye: attached to the run, cream, night and Coal at the same moments.
     @Test(arguments: [("phone", CGSize(width: 402, height: 874)), ("duo-inner", CGSize(width: 960, height: 690)), ("ipad", CGSize(width: 1210, height: 834))])
     func stills(_ screen: (name: String, size: CGSize)) async throws {
         for sheet in Sheet.allCases {
@@ -314,7 +303,8 @@ import UIKit
         let format = UIGraphicsImageRendererFormat()
         format.scale = 3
         let image = UIGraphicsImageRenderer(size: view.bounds.size, format: format).image { context in
-            // The layers themselves: a package test has no scene, so the screen's own copy is blank.
+            // The layers themselves: a package test has no scene, so the screen's own copy is
+            // blank.
             view.layer.render(in: context.cgContext)
         }
         Attachment.record(try #require(image.pngData()), named: "relief-\(name).png")

@@ -3,9 +3,8 @@ import UIKit
 import XCTest
 @testable import TabGalleryUI
 
-/// Scripted fingers for the swipe up into the switcher, traced frame by frame
-/// (docs/research/tab-gallery-feel.md). `testTraces` writes one table per script into
-/// `PLAIN_FEEL_OUT` and is skipped without it; the other tests guard what the tables showed.
+/// Scripted fingers for the swipe up into the switcher, traced frame by frame. `testTraces` writes
+/// one table per script into `PLAIN_FEEL_OUT` and is skipped without it.
 @MainActor
 final class TabGalleryFeelTests: XCTestCase {
     private var window: UIWindow!
@@ -28,7 +27,6 @@ final class TabGalleryFeelTests: XCTestCase {
         return gallery
     }
 
-    /// A finger's path: its translation at a time, and its end.
     struct Script {
         let name: String
         let duration: TimeInterval
@@ -63,7 +61,7 @@ final class TabGalleryFeelTests: XCTestCase {
                 let y: CGFloat = min(175, 500 * t)
                 return CGPoint(x: 0, y: -y)
             },
-            // Smoothly up with an eased stop a little past the card's size, where the mapping bends.
+            // An eased stop a little past the card's size, where the mapping bends.
             Script(name: "long-ease", duration: 1.6) { t in
                 let u = min(1, t / 1.4)
                 let y = 520 * u * u * (3 - 2 * u)
@@ -72,7 +70,7 @@ final class TabGalleryFeelTests: XCTestCase {
         ] }
     }
 
-    /// Moves a transition with a script, one update per display frame, then lets go.
+    /// One update per display frame.
     @MainActor
     final class Finger: NSObject {
         private let script: Script
@@ -106,7 +104,6 @@ final class TabGalleryFeelTests: XCTestCase {
         }
     }
 
-    /// Runs one script to its end and returns the trace's table.
     private func trace(_ script: Script, dark: Bool = false) async throws -> String {
         window.overrideUserInterfaceStyle = dark ? .dark : .light
         let data = TabGalleryDemoData(count: 6, selectedIndex: 2)
@@ -127,20 +124,17 @@ final class TabGalleryFeelTests: XCTestCase {
         return try XCTUnwrap(TransitionTrace.finished.last, "\(script.name): no trace")
     }
 
-    /// Under a finger the page is where the finger puts it, in the frame it moves: no spring
-    /// runs between them and none is left in any layer, so what shows is what was asked, on
-    /// every frame, however the frames fall. It used to chase the finger on a 0.06 s spring per
-    /// update: about 24 ms behind, at a pace that rippled under a steady finger.
+    /// A spring between the finger and the page trails it and ripples under a steady finger, so
+    /// what shows must be what was asked, on every frame.
     func testAFingerMovesThePageWithNoSpringBetween() async throws {
         let table = try await trace(Script.all[0])
         let rows = table.split(separator: "\n").dropFirst().filter { !$0.hasPrefix("#") }
             .map { $0.split(separator: ",").map { Double($0) ?? 0 } }
         let tracked = rows.filter { $0[2] == 0 && $0[3] > 0 }
         XCTAssertGreaterThan(tracked.count, 30, "the drag's frames were traced")
-        // Columns: 8-11 the page as asked, 12-15 as shown, 16-19 the card under it.
-        // "As shown" is the presentation layer, read as each frame starts: with nothing animating
-        // it is the page as set when the last frame was drawn, which is this row's "as asked" or
-        // the row before's (the finger's update can fall on either side of the read).
+        // Columns: 8-11 the page as asked, 12-15 as shown, 16-19 the card under it. "As shown" is
+        // the presentation layer, read as each frame starts: this row's "as asked" or the row
+        // before's (the finger's update can fall on either side of the read).
         var behind = 0.0, apart = 0.0
         for (index, row) in rows.enumerated() where index > 0 && row[2] == 0 && row[3] > 0 {
             func gap(_ asked: [Double]) -> Double {
@@ -153,9 +147,7 @@ final class TabGalleryFeelTests: XCTestCase {
         XCTAssertLessThan(apart, 0.05, "the page and the card under it showed \(apart) pt apart")
     }
 
-    /// The release sets its springs' values itself, frame by frame: no animation is added to the
-    /// page or the cards (one would run on its own clock, apart from the rest), and the run ends
-    /// on the card.
+    /// An added animation would run on its own clock, apart from the rest.
     func testAReleaseAnimatesNoLayer() async throws {
         let data = TabGalleryDemoData(count: 6, selectedIndex: 2)
         let gallery = show(data)
@@ -177,15 +169,14 @@ final class TabGalleryFeelTests: XCTestCase {
         while ended == nil, Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
         XCTAssertEqual(ended, .gallery)
         XCTAssertEqual(progress.last, 1, "the chrome's progress ends at the end")
-        // Every frame drawn reports one; a loaded test host draws few, so only "more than the end".
+        // A loaded test host draws few frames, so only "more than the end".
         XCTAssertGreaterThan(progress.count, 1, "and was told on the way")
         XCTAssertEqual(gallery.scrollView.transform, .identity)
     }
 
-    /// The release goes on from the finger's last frame at its pace: no frame in which the page
-    /// stands still, and none that moves it by two frames' worth. (Both happened: springs started
-    /// ahead of the frame being drawn stood still for a frame; springs counted in frames stepped
-    /// twice into the first.)
+    /// No frame in which the page stands still, and none that moves it by two frames' worth:
+    /// springs started ahead of the frame being drawn stand still for a frame, and springs counted
+    /// in frames step twice into the first.
     func testTheReleasesFirstFramesKeepThePace() async throws {
         let table = try await trace(Script.all[1])
         let rows = table.split(separator: "\n").dropFirst().filter { !$0.hasPrefix("#") }
@@ -205,9 +196,8 @@ final class TabGalleryFeelTests: XCTestCase {
         }
     }
 
-    /// A turn-around mid-flight (a tap on the moving page) starts from the page as it is set
-    /// for the frame being drawn: the turn itself moves nothing, the next frame does. Started
-    /// from the clock's "now" instead, it moved the page on by part of a frame twice.
+    /// It starts from the page as set for the frame being drawn: started from the clock's "now",
+    /// the page moves by part of a frame twice.
     func testATurnAroundMovesNothingItself() async throws {
         let data = TabGalleryDemoData(count: 6, selectedIndex: 2)
         let gallery = show(data)
@@ -231,8 +221,7 @@ final class TabGalleryFeelTests: XCTestCase {
         XCTAssertEqual(ended, .page)
     }
 
-    /// A touch that lifts before it moved anything is not a finger's run: nothing reports its
-    /// progress, so the shell animates the chrome itself. Nor is a run under Reduce Motion.
+    /// The shell then animates the chrome itself. The same under Reduce Motion.
     func testOnlyAFingerThatMovedThePageDrivesTheChrome() async throws {
         let data = TabGalleryDemoData(count: 6, selectedIndex: 2)
         let gallery = show(data)
@@ -254,8 +243,7 @@ final class TabGalleryFeelTests: XCTestCase {
         reduced.cancel()
     }
 
-    /// A finger that rested before lifting hands on no pace, whatever the recognizer still
-    /// reports from its last move: the release decides and starts as from rest.
+    /// The recognizer still reports a pace from its last move.
     func testARestBeforeLiftingHandsOnNoPace() async throws {
         let data = TabGalleryDemoData(count: 6, selectedIndex: 2)
         let gallery = show(data)

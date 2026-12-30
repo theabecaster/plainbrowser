@@ -9,9 +9,8 @@ import UIKit
 /// The window's side of the private lock (`PrivateLock`, docs/state-rules.md, "Private lock").
 final class PrivateLockUIState: Observable {
     private let observation = ObservationRegistrar()
-    /// The shield's own window, above the browser's and any alert or sheet it presents later,
-    /// while it covers or locks private tabs. Key while it shows, so keyboard shortcuts never
-    /// reach the browser under it.
+    /// The shield's own window, above the browser's and any alert or sheet. Key while it shows, so keyboard shortcuts
+    /// never reach the browser under it.
     var window: UIWindow?
     private var _shield: PrivateShield?
     var shield: PrivateShield? {
@@ -24,8 +23,7 @@ final class PrivateLockUIState: Observable {
             showOrHideBrowserWindow()
         }
     }
-    /// The browser's own window. While the shield is up it draws nothing and VoiceOver finds nothing
-    /// in it, its sheets included. Only `shield` decides, here and nowhere else.
+    /// While the shield is up it draws nothing and VoiceOver finds nothing in it, its sheets included.
     weak var browserWindow: UIWindow? {
         willSet { if newValue !== browserWindow { Self.setHidden(false, browserWindow) } }
         didSet { showOrHideBrowserWindow() }
@@ -42,24 +40,17 @@ final class PrivateLockUIState: Observable {
         UIView.performWithoutAnimation { window.alpha = isHidden ? 0 : 1 }
         CATransaction.commit()
     }
-    /// The scene resigned active (the app switcher, Control Center, a call, the unlock sheet):
-    /// private tabs are covered until it is active again.
+    /// The scene resigned active: private tabs are covered until it is active again.
     var isInactive = false
-    /// The locked screen asked Face ID by itself in this appearance: it never asks again until the
-    /// screen goes and comes back (the app leaves and returns, or the window leaves private and comes
-    /// back). The unlock sheet's own inactivity is not leaving.
+    /// The locked screen asks Face ID by itself once per appearance. The unlock sheet's own inactivity is not leaving.
     var askedThisAppearance = false
     /// How often the window went to the background or away: what was asked for before is dropped.
     fileprivate var departures = 0
-    /// Something waits for the window to be active again, or to leave (`unlocksFirst`).
     fileprivate(set) var returning: CheckedContinuation<Void, Never>?
-    /// The scene currently marked covered by this window's private shield, cleared when the shield
-    /// window hides (or if the state deallocates).
+    /// Marked covered by this window's shield.
     var coveredScene: ObjectIdentifier?
-    /// Bumped whenever a shield window is created so an earlier fade-out completion never clears a
-    /// newer shield's cover.
+    /// So an earlier fade-out's completion never clears a newer shield's cover.
     var shieldGeneration = 0
-    /// On while the last shield counts as leaving (`removePrivateShield`).
     let leaving = MomentHold()
     var observer: (any NSObjectProtocol)?
 
@@ -71,12 +62,11 @@ final class PrivateLockUIState: Observable {
     }
 }
 
-/// Holds the shield; the status bar reads light on its Coal.
+/// The status bar reads light on its Coal.
 final class PrivateShieldController: UIViewController {
     let shield: PrivateShield
-    /// What the shield leaves for, from the start of its fade: the clock is that screen's from then
-    /// on. The system does not pick the clock's color again when a window with a color of its own
-    /// goes, so it would stay white on a light page.
+    /// The clock is this screen's from the start of the shield's fade: the system does not pick the clock's color again
+    /// when a window with a color of its own goes.
     weak var leavesFor: UIViewController? {
         didSet { setNeedsStatusBarAppearanceUpdate() }
     }
@@ -95,31 +85,26 @@ final class PrivateShieldController: UIViewController {
 extension BrowserViewController {
     var privateLock: PrivateLock { session.stores.privateLock }
 
-    /// The window shows private tabs: the mode on screen, or the switcher's private list over a
-    /// regular screen. A private screen under the switcher's regular list counts: it shows again the
-    /// moment the switcher leaves.
+    /// The mode on screen, or the switcher's private list over a regular screen. A private screen under the switcher's
+    /// regular list counts: it shows again the moment the switcher leaves.
     var showsPrivateContent: Bool {
         if showsPrivateMode { return true }
         guard isShowingGallery, let tabs = tabsUI.galleryTabs else { return false }
         return tabs.isShowingPrivateTabs
     }
 
-    /// The window's private tabs are behind the locked screen: nothing may open the field or the
-    /// keyboard under it.
+    /// Nothing may open the field or the keyboard under the locked screen.
     var isPrivateLocked: Bool { privateLockUI.shield?.look == .locked }
 
-    /// The private shield is up, or still fading. Under the shield, lists change at once, whichever
-    /// way private is left.
+    /// Up, or still fading: lists change at once.
     var isUnderPrivateShield: Bool { privateLockUI.shield != nil || privateLockUI.leaving.isOn }
 
-    /// Hears the lock open and close in any window.
     func startPrivateLock() {
         privateLockUI.observer = NotificationCenter.default.addObserver(
             forName: PrivateLock.didChange, object: privateLock, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                // The lock closed during a change of mode: the change ends now, and the lists' own.
                 if self.privateLock.isLocked {
                     if self.modeFillUI.picturesPrivate { self.dropModeCrossfades() }
                     self.endTabListCrossfades()
@@ -129,35 +114,30 @@ extension BrowserViewController {
         }
     }
 
-    /// The tab row and the sidebar change to the new mode's tabs at once.
     func endTabListCrossfades() {
         for list in [duo.strip?.view, duo.sidebar?.view] { list?.layer.endTransitions() }
     }
 
-    /// The scene stops being active: the private tabs are covered now, before the system takes
-    /// the app switcher's snapshot.
+    /// The private tabs are covered now, before the system takes the app switcher's snapshot.
     public func privateSceneWillResignActive() {
-        // Nothing is drawn for a screen that is going, and no one's words are in its snapshot.
         dropInAppNotices()
         tabsUI.gallery?.dropCardsTurn()
-        // A mode crossfade's picture may still show a private page just left.
+        // A mode crossfade, a close cover, a closing pane or a list on its way out may still show a private page.
         dropModeCrossfades()
-        // So may a leaving page's close cover, and a closing pane's picture.
         tabsUI.closeCovers.removeAll()
         dropPanePictures()
-        // A tab row's or sidebar's too, and a crossfade of any list.
         removeLeavingTabLists()
         view.layer.endTransitions()
         privateLockUI.isInactive = true
         updatePrivateShield(animated: false)
     }
 
-    /// Back in the foreground: the locked screen replaces the cover if the lock closed meanwhile.
+    /// The locked screen replaces the cover if the lock closed meanwhile.
     public func privateSceneWillEnterForeground() {
         updatePrivateShield(animated: false)
     }
 
-    /// Active again: the cover fades out unless the private tabs are locked.
+    /// The cover fades out unless the private tabs are locked.
     public func privateSceneDidBecomeActive() {
         privateLockUI.isInactive = false
         updatePrivateShield(animated: true)
@@ -169,31 +149,27 @@ extension BrowserViewController {
         privateLockUI.returning = nil
     }
 
-    /// The scene went to the background (another window may stay in front) or away for good: it
-    /// shows nothing private now; the last window to stop showing private locks it.
+    /// To the background (another window may stay in front) or away for good. The last window to stop showing private
+    /// locks it.
     public func privateSceneDidLeave() {
         dropInAppNotices()
         privateLockUI.departures += 1
         endWaitForReturn()
         privateLock.window(self, showsPrivate: false)
-        // The return is a new appearance of the locked screen: it may ask once more.
         privateLockUI.askedThisAppearance = false
     }
 
-    /// Private is left under the shield, or its last page closed there: before the shield goes, the
-    /// window is what it will show, with nothing on its way. An unlock changes nothing.
+    /// Before the shield goes, the window is what it will show, with nothing on its way. An unlock changes nothing.
     private func settleUnderShield() {
         guard let shield = privateLockUI.shield else { return }
         let isLocked = shield.look == .locked
         guard !showsPrivateContent || (isLocked && !privateLock.hasPrivatePages()) else { return }
         Motion.holdCrossfades(for: Motion.privateShieldLeaving)
-        // A sheet over the private page or list (Share, the page sheet, Search Tabs) goes with it.
         if isLocked { closeSheetAtOnce() }
         dropModeCrossfades()
         tabsUI.closeCovers.removeAll()
         dropPanePictures()
         removeLeavingTabLists()
-        // At once even if it was on its way out.
         tabsUI.toast.hide(animated: false)
         tabsUI.toast.isHidden = true
         reloadTabLists()
@@ -201,16 +177,14 @@ extension BrowserViewController {
         view.layer.endTransitions()
     }
 
-    /// Puts up, changes or takes down the shield for what the window shows now. Called whenever
-    /// the mode on screen or the switcher's list changes, and as the scene comes and goes.
+    /// Called whenever the mode on screen or the switcher's list changes, and as the scene comes and goes.
     func updatePrivateShield(animated: Bool) {
         defer { endHidingItemsIfLeft() }
         inAppNoticeScreenChanged()
         // A full screen over the page takes the browser's view out of its window for a while.
         if let window = viewIfLoaded?.window { privateLockUI.browserWindow = window }
         let shows = showsPrivateContent
-        // Only an active window says what it shows: one going to the background says so in
-        // `privateSceneDidLeave`; the unlock sheet's own inactivity changes nothing.
+        // Only an active window says what it shows; the unlock sheet's own inactivity changes nothing.
         if !privateLockUI.isInactive { privateLock.window(self, showsPrivate: shows) }
         // Locked wins over the cover: an inactive locked window's snapshot is the locked screen.
         let look: PrivateShield.Look? = if shows, privateLock.isLocked {
@@ -225,10 +199,8 @@ extension BrowserViewController {
             settleUnderShield()
             return removePrivateShield(animated: animated)
         }
-        // The last private page closed while the window is inactive: the lock turns into the cover,
-        // which later leaves with nothing to settle.
+        // The last private page closed while the window is inactive: the lock turns into the cover.
         if look != .locked { settleUnderShield() }
-        // No picture of a page moves under it, and the bars take the mode with nothing fading.
         if privateLockUI.shield == nil {
             UIView.performWithoutAnimation {
                 dropModeCrossfades()
@@ -243,15 +215,12 @@ extension BrowserViewController {
         let tabCount = session.tabs.entries(private: true).count
         let change = { shield.set(look, biometry: self.privateLock.biometry, tabCount: tabCount) }
         if isNew, animated, look == .locked {
-            // Moving to private while locked: the Coal is there at once (nothing private may show
-            // through), and the rest fades in on it. The cover is never animated: it must be up before
-            // the snapshot.
+            // The Coal is there at once: nothing private may show through. The cover is never animated: it must be up
+            // before the snapshot.
             shield.alpha = 1
             change()
             shield.fadeContentsIn()
         } else if animated, !isNew, shield.look != look {
-            // The cover turning into the locked screen: the words and buttons fade in around the
-            // disc, which stays where it is.
             shield.alpha = 1
             Motion.animate(Motion.privateUncover, changes: change)
         } else {
@@ -260,7 +229,6 @@ extension BrowserViewController {
         }
         shield.setUnlocking(privateLock.isUnlocking)
         if look == .locked {
-            // The field and its keyboard never stay up over the locked screen.
             if isEditingAddress { endAddressEditing() }
             privateLockUI.browserWindow?.endEditing(true)
             if privateLockUI.window?.isKeyWindow == false { privateLockUI.window?.makeKey() }
@@ -269,22 +237,19 @@ extension BrowserViewController {
         }
     }
 
-    /// The locked screen asks Face ID (Touch ID, Optic ID, the passcode) by itself, once per
-    /// appearance (`FixedChoices.privateUnlockAsksByItself`): when it is up in this window, the
-    /// window is active and in front, and no ask is already up. It waits for the end of this turn, so
-    /// the screen is drawn and the scene settled before the system's sheet comes up. After a cancel
-    /// or a failure the button is the retry.
+    /// Once per appearance (`FixedChoices.privateUnlockAsksByItself`), when the window is active and no ask is up. It
+    /// waits for the end of this turn, so the screen is drawn before the system's sheet comes up. After a cancel or a
+    /// failure the button is the retry.
     private func askToUnlockOnce() {
         guard FixedChoices.privateUnlockAsksByItself, !privateLockUI.askedThisAppearance, !privateLockUI.isInactive,
               privateLockUI.browserWindow?.windowScene?.activationState == .foregroundActive else { return }
-        // Another window's ask counts for this appearance too: its cancel is this one's.
         privateLockUI.askedThisAppearance = true
         guard !privateLock.isUnlocking else { return }
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             guard isPrivateLocked, !privateLockUI.isInactive,
                   privateLockUI.browserWindow?.windowScene?.activationState == .foregroundActive else {
-                // Not asked after all: the next time the screen is up and active may ask.
+                // Not asked after all: the next time may ask.
                 privateLockUI.askedThisAppearance = false
                 return
             }
@@ -315,11 +280,10 @@ extension BrowserViewController {
         return shield
     }
 
-    /// Closes what is presented over the window, off the screen in this turn. A dismissal with no
-    /// animation may still take a while, so what holds each sheet is hidden first; UIKit drops it
-    /// with the sheet.
-    /// `quickTries`: how often it is asked again 0.1 s apart (10 s: longer than any sheet takes to
-    /// open, and than the Share sheet's service to end), before every 0.5 s.
+    /// Off the screen in this turn. A dismissal with no animation may still take a while, so what holds each sheet is
+    /// hidden first.
+    /// `quickTries`: how often it is asked again 0.1 s apart, before every 0.5 s. 10 s is longer than any sheet takes to
+    /// open, and than the Share sheet's service to end.
     func closeSheetAtOnce(quickTries: Int = 100) {
         let root = navigationController ?? self
         guard let sheet = root.presentedViewController else { return }
@@ -334,15 +298,13 @@ extension BrowserViewController {
         root.dismiss(animated: false)
         DispatchQueue.main.async { [weak self, weak sheet] in
             guard let self else { return }
-            // Let go of as it closed: gone.
             guard let sheet else { return sheetIsGone() }
             finishClosing(sheet, closing: closing, quickTries: quickTries)
         }
     }
 
-    /// UIKit does not close a sheet that is still opening. A sheet left up would keep the next one
-    /// from opening, so it is asked again until it is gone, and stays hidden. A sheet that opened
-    /// over it since is left alone.
+    /// UIKit does not close a sheet that is still opening, and a sheet left up would keep the next one from opening: it
+    /// is asked again until it is gone. A sheet that opened over it since is left alone.
     private func finishClosing(_ sheet: UIViewController, closing: NSHashTable<UIViewController>, quickTries: Int) {
         let root = navigationController ?? self
         guard root.presentedViewController === sheet else { return sheetIsGone() }
@@ -352,7 +314,6 @@ extension BrowserViewController {
         if closing.contains(top), !sheet.isBeingPresented, !sheet.isBeingDismissed { root.dismiss(animated: false) }
         DispatchQueue.main.asyncAfter(deadline: .now() + (quickTries > 0 ? 0.1 : 0.5)) { [weak self, weak sheet] in
             guard let self else { return }
-            // Let go of as it closed: gone.
             guard let sheet else { return sheetIsGone() }
             finishClosing(sheet, closing: closing, quickTries: max(0, quickTries - 1))
         }
@@ -373,16 +334,13 @@ extension BrowserViewController {
         let clearCover = { [weak self] in
             guard let coveredScene else { return }
             if let self {
-                // A newer shield created during the fade-out owns the scene's cover now.
                 guard self.privateLockUI.shieldGeneration == generation else { return }
                 self.privateLockUI.coveredScene = nil
             }
             Self.setSceneCover(.privateShield, in: coveredScene, covered: false)
-            // The page is in front again: what frameless waited with may go on.
             self?.checkFrameless()
         }
-        // Longer than the fade: the tabs-changed pass comes a turn later, also after a shield that
-        // goes at once (not animated, Reduce Motion).
+        // Longer than the fade: the tabs-changed pass comes a turn later.
         privateLockUI.leaving.start(for: Motion.privateShieldLeaving)
         Motion.holdCrossfades(for: Motion.privateShieldLeaving)
         guard animated else {
@@ -395,27 +353,23 @@ extension BrowserViewController {
             window.isHidden = true
             clearCover()
         }
-        // Reduce Motion: the shield is gone at once, and its clear window stays as long as the fade
-        // would take, out of touch. Without it the system has no time to see the page and keeps the
-        // wrong color for the clock.
+        // Reduce Motion: the shield is gone at once, and its clear window stays as long as the fade would take:
+        // without it the system keeps the wrong color for the clock.
         guard !Motion.prefersCrossfade else {
             UIView.performWithoutAnimation { shield.alpha = 0 }
             window.isUserInteractionEnabled = false
             DispatchQueue.main.asyncAfter(deadline: .now() + Motion.privateUncoverDuration) { leave() }
             return
         }
-        // The private tabs come back where they were: the shield fades, nothing moves.
         Motion.animate(
             Motion.privateUncover, changes: { shield.alpha = 0 },
             completion: Motion.ensured(within: Motion.privateUncoverDuration) { leave() }
         )
     }
 
-    /// The first line of every way from regular into private: true where private is locked. The system
-    /// asks then, over the screen as it is, and `act` runs once, on a yes and with the window active again.
-    /// On anything else (a cancel, a failure, the window going to the background, another screen in the
-    /// place of the one that asked, the lock closing again) `act` is forgotten. One ask at a time: a second
-    /// wish meanwhile is dropped.
+    /// The first line of every way from regular into private: true where private is locked. `act` runs once, on a yes and
+    /// with the window active again; on anything else it is forgotten. One ask at a time: a second wish meanwhile is
+    /// dropped.
     func unlocksFirst(then act: @escaping @MainActor () -> Void) -> Bool {
         guard !showsPrivateContent, privateLock.isLockedOnEntering() else { return false }
         guard !privateLock.isUnlocking else { return true }
@@ -426,7 +380,6 @@ extension BrowserViewController {
         Task.immediate { [weak self] in
             let outcome = await lock.unlock(ifStill: {
                 guard let self, await self.isBack(since: departures) else { return false }
-                // A switcher on its way out or in since is another screen too.
                 return self.currentTab?.id == tab && self.tabsUI.galleryGeneration == switcher
             })
             if outcome == .unlocked { act() }
@@ -442,30 +395,24 @@ extension BrowserViewController {
         return departures == privateLockUI.departures
     }
 
-    /// The locked screen's Unlock: Face ID, Touch ID or Optic ID, else the passcode.
     func unlockPrivateTabs() {
         privateLockUI.shield?.setUnlocking(true)
         Task { [weak self] in
             guard let self else { return }
             let outcome = await privateLock.unlock()
             privateLockUI.shield?.setUnlocking(false)
-            // A cancel was the user's own choice; a failure says so, softly.
             if outcome == .failed { Haptic.failed.play(in: view) }
         }
     }
 
-    /// The locked screen's Leave Private: the regular tabs, with no unlock. The switcher's
-    /// private list over a regular screen turns to the regular list; else Leave Private as on
-    /// any private tab.
+    /// With no unlock. The switcher's private list over a regular screen turns to the regular list.
     func leavePrivateFromLock() {
         Signposts.signposter.emitEvent(Signposts.privateLock, "leave")
         if !showsPrivateMode, isShowingGallery, let tabs = tabsUI.galleryTabs, tabs.isShowingPrivateTabs {
             tabs.setShowingPrivateTabs(false)
             tabsUI.gallery?.showList(tick: true)
         } else {
-            // A private page's sheet goes first: nothing of it shows as the shield leaves. The
-            // switcher's list turns regular too, so the new tab's field can open while the switcher
-            // fades.
+            // A private page's sheet goes first: nothing of it shows as the shield leaves.
             closeSheetAtOnce()
             tabsUI.galleryTabs?.setShowingPrivateTabs(false)
             tabsUI.gallery?.reloadTabs(animated: false)
@@ -476,7 +423,6 @@ extension BrowserViewController {
 }
 
 private extension CALayer {
-    /// Ends every crossfade running in the layer and under it.
     func endTransitions() {
         for key in animationKeys() ?? [] where animation(forKey: key) is CATransition { removeAnimation(forKey: key) }
         for layer in sublayers ?? [] { layer.endTransitions() }

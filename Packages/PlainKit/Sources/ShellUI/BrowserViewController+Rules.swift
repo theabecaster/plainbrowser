@@ -8,8 +8,7 @@ import WebEngine
 // MARK: - State rules: describe the state, apply what ControlRules answers
 
 extension BrowserViewController {
-    /// The screen's state in the terms of docs/state-rules.md §2. Reads the tab store once per
-    /// call (a pass over the open tabs), so hot paths use the cached `rules` instead.
+    /// In the terms of docs/state-rules.md §2. A pass over the open tabs per call: hot paths use the cached `rules`.
     var chromeState: ChromeState {
         let tabs = session.tabs
         var state = ChromeState()
@@ -27,7 +26,6 @@ extension BrowserViewController {
         state.hasArchived = tabs.hasArchivedTabs
         state.offersImport = offersImport
         state.offersMessages = offersMessages
-        // Both from the one state (`isMessagesOpen`); which of the two is the layout's to say.
         state.isMessagesInPane = isMessagesOpen && messagesShowsInPane
         state.isMessagesSurfaceOpen = isMessagesSurfaceOpen
         state.usesAssistiveTech = UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning
@@ -35,9 +33,7 @@ extension BrowserViewController {
         state.queryIsSearch = isEditingAddress && Self.isSearch(pill.textField.text ?? "")
         guard let tab = currentTab else {
             state.others = tabs.otherTabCount(besides: nil) + tabs.otherProfilesTabCount
-            // An empty pane beside a private page is in the window's private mode.
             state.isPrivate = showsPrivateMode
-            // The last tab's picture stands in until the restored session is in.
             if let hint = launchUI.placeholder { placeholderState(hint, into: &state) }
             return state
         }
@@ -53,7 +49,7 @@ extension BrowserViewController {
         } else if tab.loadError != nil, !tab.isLoading {
             state.condition = .failed
         } else {
-            // A load still waiting to start (`Tab.askedURL`) is loading: Stop drops it.
+            // A load still waiting to start is loading: Stop drops it.
             state.condition = tab.isLoading || tab.askedURL != nil ? .loading : .loaded
         }
         state.canGoBack = canGoBack
@@ -61,15 +57,11 @@ extension BrowserViewController {
         state.isReaderOpen = isShowingReader
         state.isFindOpen = isFindOpen
         state.isHidingItems = isHidingItems
-        // Tabs of other profiles count: the switcher is the way to them.
         state.others = tabs.otherTabCount(besides: tab.id) + tabs.otherProfilesTabCount
-        // The list the bar swipe moves through: every tab of the on-screen tab's list.
         let list = tabs.entries(private: tab.isPrivate)
         state.listCount = list.count
-        // What the tabs menu's Close All Tabs would close (TabStore.closeAllTabs).
         state.closableInList = tab.isPrivate
             ? list.count : list.count { !(FixedChoices.closeAllKeepsPinnedTabs && $0.isPinned) }
-        // What Close Other Tabs would close (`TabStore.otherTabs(closedByCloseOthersOn:)`).
         let kept = tabs.store.tabsKept(byCloseOthersOn: tab.id)
         state.closableOthers = list.count {
             !kept.contains($0.id) && !(FixedChoices.closeAllKeepsPinnedTabs && $0.isPinned)
@@ -81,8 +73,7 @@ extension BrowserViewController {
         state.isPostFrame = tab.showsPostFrame
         if let url = pageAddress {
             let scheme = url.scheme?.lowercased()
-            // A post frame is Plain's page around an embed: the controls that act on a web page
-            // have nothing to act on.
+            // A post frame is Plain's page around an embed.
             state.isWebPage = (scheme == "http" || scheme == "https") && !tab.showsPostFrame
             state.isRecordable = LiveAddressBarData.isRecordable(url)
             state.isCookieBannersOff = session.cookieBanners.isOff(for: url, isPrivate: tab.isPrivate)
@@ -107,19 +98,18 @@ extension BrowserViewController {
         return state
     }
 
-    /// The rules for the state right now (fresh, not the cached `rules`).
+    /// Fresh, not the cached `rules`.
     func currentRules() -> ControlRules {
         ControlRules(chromeState)
     }
 
-    /// The address the tab on screen is about: its page, or the one a failed load tried.
+    /// The tab's page, or the address a failed load tried.
     var pageAddress: URL? {
         guard let tab = currentTab else { return launchUI.placeholder?.url }
         if let error = tab.loadError, !tab.isLoading, let tried = error.url { return tried }
         return tab.url
     }
 
-    /// The system find bar shows over the page or the reader.
     var isFindOpen: Bool {
         if findInteraction?.isFindNavigatorVisible == true { return true }
         guard let find = engineUI.find, find.watch.isLost else { return false }
@@ -130,32 +120,24 @@ extension BrowserViewController {
         (engineUI.reader.webView ?? currentTab.flatMap { session.pool.webView(for: $0) })?.findInteraction
     }
 
-    /// Find is open, or was asked for and is on its way (`watchFindBar`).
+    /// Open, or asked for and on its way.
     var isFinding: Bool { isFindOpen || engineUI.isOpeningFind || engineUI.findWatch != nil }
 
-    /// Applies the rules to the bar: each control shown, dimmed or hidden in place, and the tabs
-    /// slot's face. Called whenever the tab on screen or the tab list changes.
+    /// Called whenever the tab on screen or the tab list changes.
     func updateButtons() {
-        // Picking ends as Done once its page is not the one on screen.
         endHidingItemsIfLeft()
         endAutoFillIfLeft()
         rules = currentRules()
-        // The reader follows the page's translation (Translate Page acts on both).
         syncReaderTranslation()
-        // The pill names the page's mode (Reader, Translated) where it says Not Secure. Translated
-        // only once translated text is on screen.
+        // Translated only once translated text is on screen.
         pill.setMode(
             reader: rules.state.isReaderOpen, translated: currentTab?.translation == .translated, postView: rules.state.isPostFrame
         )
         pill.setReload(rules.pillReload)
-        // A state that no longer lets the bar hide (a load, an error, VoiceOver) brings it back.
         chromeRulesChanged()
-        // Under the gallery the page's own buttons rest; Tabs goes back to the page.
         let onPage = !isShowingGallery
-        // The phone bar draws the tabs slot as its grabber, not a button (`applyGrabber`).
         let tabsSlot = rules.tabsButton
-        // Beside the Duo's vertical bar, Messages filling the window rests the page's buttons, dim
-        // in their places (`ControlRules.barRestsForMessages`).
+        // Beside the Duo's vertical bar, Messages filling the window rests the page's buttons.
         let visibility: [PageButton: ControlVisibility] = [
             .back: rules.resting(rules.back),
             .forward: rules.resting(rules.forward),
@@ -169,20 +151,17 @@ extension BrowserViewController {
         for (kind, rule) in visibility {
             let applied = onPage || kind == .tabs ? rule : (rule.isVisible ? .dimmed : .hidden)
             if kind == .forward, phoneBar {
-                // The phone bar places Forward itself, after the others (`placeForward`); a narrow
-                // phone's bar has no room for it (Back's long press and the page sheet have it).
+                // The phone bar places Forward itself; a narrow phone's bar has no room for it.
                 forwardInBar = rules.forwardInPhoneBar ? applied : .hidden
             } else {
                 barGate.apply(.buttonVisibility(kind)) { [buttonBar] in buttonBar.setVisibility(applied, for: kind) }
             }
             if applied.isVisible { shownBarItems.insert(kind) } else { shownBarItems.remove(kind) }
             guard let item = barItems[kind] else { continue }
-            // Set only when it changes, and never under a press or an open menu (`BarItemGate`).
             barGate.update(.enabled(kind), current: { item.isEnabled }, to: applied.isEnabled) { item.isEnabled = $0 }
         }
         if phoneBar {
-            // Not through the bars' gate: the phone bar's Forward has its own wait for the finger
-            // (`placeForward`, `barTouches`), and the phone bar must stay as it is.
+            // Not through the bars' gate: the phone bar's Forward has its own wait for the finger.
             placeForward(forwardInBar)
             updateSingleRowPillInsets()
         }
@@ -191,7 +170,6 @@ extension BrowserViewController {
         applySidebarToggle()
         updateGestureMenus()
         updateVerticalBarGround()
-        // One New Tab button on screen: the sidebar's only while the bar has none.
         duo.sidebar?.setNewTabShown(rules.menuNewTab && !rules.newTab.isVisible)
         if !tabsUI.start.isHidden { applyStartShortcuts() }
         applyToolbarItems()
@@ -202,32 +180,28 @@ extension BrowserViewController {
         pill.setComments(onPage && rules.pillComments)
         applyPagePackage(onPage: onPage)
         applyMessagesEntry()
-        // Listen's glyph while the voice reads; a tab it read that closed stops it.
         applyListen()
-        // The suggestion gives way to the gallery, the reader, Find and the search field.
         if darkPagesUI.suggestion?.isShowing == true || darkPagesUI.pending != nil,
            isShowingGallery || isShowingReader || isFindOpen || isEditingAddress {
             hideDarkPagesSuggestion()
         }
     }
 
-    /// Forward in the phone bar: it joins Back's capsule only while there is somewhere forward, and
-    /// the pill gives it 44 pt. Back, Tabs and More never move. The change waits while a finger is on
-    /// the bar (`ControlRules.forwardHeld`), so nothing changes width under a touch.
+    /// Forward joins Back's capsule only while there is somewhere forward. The change waits while a finger is on the bar,
+    /// so nothing changes width under a touch.
     private func placeForward(_ rule: ControlVisibility) {
         let isPlaced = buttonBar.button(.forward).isUserInteractionEnabled
         let applied = ControlRules.forwardHeld(rule, isPlaced: isPlaced, fingerOnBar: barTouches.isDown)
         forwardWaitsForLift = applied != rule
         if forwardWaitsForLift { BarLog.record("held") }
-        // In step at once: before the first layout, under an animation already running (a
-        // rotation, the bar's own reshaping) and while the bar is away (editing, collapsed).
+        // At once before the first layout, under an animation already running and while the bar is away.
         let moves = applied.isVisible != isPlaced && view.window != nil && UIView.inheritedAnimationDuration == 0
             && !isEditingAddress && !sheetUI.isLaidOutOpen && collapseProgress == 0
         guard moves else {
             buttonBar.setVisibility(applied, for: .forward)
             return
         }
-        // Only this change moves: anything else pending lays out first, unanimated.
+        // Anything else pending lays out first, unanimated.
         view.layoutIfNeeded()
         if applied.isVisible { buttonBar.prepareArrival(of: .forward) }
         BarLog.record(applied.isVisible ? "in" : "out")
@@ -239,8 +213,7 @@ extension BrowserViewController {
         }
     }
 
-    /// The last finger left the phone bar: a Forward that waited takes its place. After the
-    /// touch's own action (a tap on the pill lands where the pill was).
+    /// After the touch's own action: a tap on the pill lands where the pill was.
     func barTouchesLifted() {
         guard forwardWaitsForLift else { return }
         DispatchQueue.main.async { [weak self] in
@@ -249,34 +222,28 @@ extension BrowserViewController {
         }
     }
 
-    /// The system's vertical bar (Duo) holds the page buttons only where the bar shows. It empties
-    /// rather than hides, so its column keeps its width and nothing under it lays out again.
+    /// The system's vertical bar (Duo) empties rather than hides, so its column keeps its width and nothing under it lays
+    /// out again.
     ///
-    /// A button that does not show is not in the bar, and never an item with `isHidden`: on iOS 27.2
-    /// an item unhidden while the bar still draws its first buttons keeps the system's blue, and so
-    /// does its neighbour, until the bar is next filled.
+    /// A button that does not show is left out, never an item with `isHidden`: on iOS 27.2 an item unhidden while the bar
+    /// still draws its first buttons keeps the system's blue, and so does its neighbour, until the bar is next filled.
     func applyToolbarItems() {
-        // Kept in step in either bar mode, so a switch to the vertical bar finds them right.
-        // A card growing into its page brings the page's buttons back with it, not after it.
+        // In step in either bar mode, so a switch to the vertical bar finds them right.
         let galleryUp = isShowingGallery && tabsUI.galleryTransition?.destination != .page
         let items = rules.barShown && !galleryUp ? PageButton.allCases.filter(shownBarItems.contains).compactMap { barItems[$0] } : []
         barGate.update(.toolbarItems, current: { [weak self] in self?.toolbarItems ?? [] }, to: items) { [weak self] items in
             guard let self else { return }
-            // Buttons coming back (editing ended) are ready at once, never gliding in: a press the
-            // moment the page shows must land on a button, not on one still being made. Going away
-            // still fades.
+            // Buttons coming back are ready at once: a press the moment the page shows must land on a button, not on
+            // one still being made.
             let returning = (self.toolbarItems ?? []).isEmpty && !items.isEmpty
             self.setToolbarItems(items, animated: !returning)
         }
     }
 
-    /// The tabs slot's face: always Tabs where it shows. VoiceOver hears how many tabs are open and,
-    /// with two or more profiles, the window's profile ("3 tabs, Work").
     private func applyTabsFace() {
         let open = rules.state.others + (rules.state.hasTab ? 1 : 0)
         let count = open == 1 ? String(localized: "1 tab") : String(localized: "\(open) tabs")
         let value = shownProfileName.map { "\(count), \($0)" } ?? count
-        // Set only when it changes, never again under the finger.
         let tabs = buttonBar.button(.tabs)
         barGate.update(.buttonValue(.tabs), current: { tabs.accessibilityValue }, to: value) { tabs.accessibilityValue = $0 }
         if let item = barItems[.tabs] {

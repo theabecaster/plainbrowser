@@ -162,11 +162,15 @@ final class SearchSheetTests: XCTestCase {
         XCTAssertFalse(page.exists)
         leaveAppAndReturn(app)
         // Whether the sheet is still there or went with the app, the page follows it.
-        XCTAssertTrue(waitUntil(timeout: 5) { page.exists != app.otherElements["searchCard"].exists }, "back from the background")
-        if !app.otherElements["searchCard"].exists { _ = focus(app) }
+        let card = app.otherElements["searchCard"]
+        XCTAssertTrue(waitUntil(timeout: 5) { page.exists != card.exists }, "back from the background")
+        if card.exists { app.buttons[app.buttons["search.close"].exists ? "search.close" : "search.cancel"].tap() }
+        XCTAssertTrue(waitUntil(timeout: 5) { page.exists }, "in reach again after the background")
+
+        _ = focus(app)
         XCTAssertFalse(page.exists)
         field.typeText(server.address("/b") + "\n")
-        XCTAssertTrue(app.webViews.staticTexts["Page B"].waitFor(timeout: 15), "a new page is in reach")
+        XCTAssertTrue(app.webViews.staticTexts["Page B"].waitFor(timeout: 15), "a new page is in reach; the pill: \(pill.exists ? pill.value ?? "" : "gone")")
     }
 
     func testSwipeDownDismisses() throws {

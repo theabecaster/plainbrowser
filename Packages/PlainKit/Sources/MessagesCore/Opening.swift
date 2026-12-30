@@ -92,8 +92,8 @@ public enum MembershipVerdict: Equatable, Sendable {
     case needCommits
 }
 
-/// What the opening checks read from trust, replay and membership state. The storage lane backs it
-/// with `messages.sqlite` inside the ingest transaction; tests back it with values.
+/// What the opening checks read from trust, replay and membership state. The store backs it with
+/// `messages.sqlite` inside the ingest transaction; tests back it with values.
 public protocol OpeningContext {
     /// `queue` is the row's queue number, or nil for an envelope that did not come from the queue
     /// (checked against the current accepted list only, protocol §5).
@@ -101,7 +101,7 @@ public protocol OpeningContext {
     func hasReplay(_ key: ReplayKey) -> Bool
     /// `seq` is the row's, or nil for an `ephemeral` envelope (checked against the receive state).
     func membership(conversation: ID16, version: UInt64, hash: Bytes32, sender: ID16, seq: UInt64?) -> MembershipVerdict
-    /// Whether the conversation is a group: only a group's mentions can keep `ping` (design §4.3).
+    /// Whether the conversation is a group: only a group's mentions can keep `ping`.
     func isGroup(conversation: ID16) -> Bool
 }
 
@@ -121,8 +121,7 @@ public struct OpenedEnvelope: Equatable, Sendable {
     /// The body's accepted `mention_ranges`, cached from the single body JSON parse.
     public let mentionRanges: [MentionRange]
 
-    /// For an effect that passed `Opening.check` earlier and was parked until its target came
-    /// (storage `pending_effect`).
+    /// For an effect that passed `Opening.check` earlier and was parked until its target came.
     public init(plaintext: EnvelopePlaintext, body: Body, notify: Notify, mentionRanges: [MentionRange]? = nil) {
         self.plaintext = plaintext
         self.body = body
@@ -151,8 +150,7 @@ public enum OpenOutcome: Equatable, Sendable {
 /// Steps 4 to 10 of protocol §8 "Opening", in order; the first failure decides.
 public enum Opening {
     /// Where a held or pending envelope's row stood in the queue: its re-check runs at that place
-    /// (protocol §10 rule 3: "re-checked against the version that covered their own `seq`"), not
-    /// against whatever is current when it runs.
+    /// (protocol §10 rule 3), not against whatever is current when it runs.
     public struct Place: Equatable, Sendable {
         public let q: UInt64
         public let seq: UInt64
@@ -163,9 +161,9 @@ public enum Opening {
         }
     }
 
-    /// Step 4: the sealed header names this device and its prekey, the body is the one it
-    /// hashes, and it repeats the queue row's cleartext fields. Checked when the row comes, before
-    /// anything is stored to be checked later (a later check has no row to compare with).
+    /// Step 4: the sealed header names this device and its prekey, the body is the one it hashes, and
+    /// it repeats the queue row's cleartext fields. Checked when the row comes, before anything is
+    /// stored: a later check has no row to compare with.
     public static func bindingsHold(_ p: EnvelopePlaintext, row: QueueRowFields?, own: OwnIdentity, prekeyID: ID16) -> Bool {
         let bodyJSON = row != nil ? (try? StrictJSON.parse(p.body)) : nil
         return bindingsHold(p, row: row, own: own, prekeyID: prekeyID, bodyJSON: bodyJSON)
@@ -182,8 +180,8 @@ public enum Opening {
             guard h.conversationID == row.conversationID, h.senderAccount == row.senderAccount,
                   h.senderDevice == row.senderDevice, h.clientID == row.clientID, h.envelopeClass == row.envelopeClass
             else { return false }
-            // A row may carry `normal` where the header says `ping` (the server's ping cap lowers,
-            // never raises); no other difference.
+            // A row may carry `normal` where the header says `ping` (the server's ping cap lowers, never
+            // raises); no other difference.
             guard h.notify == row.notify || (h.notify == .ping && row.notify == .normal) else { return false }
             // Read on its own, so an unsend with a wrong `target_seq` is `malformed` here even when
             // another member of its body is invalid.
@@ -202,8 +200,8 @@ public enum Opening {
     ) -> OpenOutcome {
         let h = p.header
         let place = row.map { Place(q: $0.q, seq: $0.seq) } ?? heldAt
-        // Parse the body JSON at most once: up front only when `row != nil` (step 4 checks
-        // `unsend.target_seq`), otherwise deferred until step 9 after cheap checks succeed.
+        // Parses the body at most once: now for a queue row (step 4 checks `unsend.target_seq`),
+        // otherwise at step 9, after the cheap checks.
         var bodyJSON: JSONValue? = row != nil ? (try? StrictJSON.parse(p.body)) : nil
 
         // 4. Bindings.
@@ -253,14 +251,13 @@ public enum Opening {
         case .notMember: return .failed(.notMember)
         case .fork: return .failed(.membershipFork)
         case .member:
-            // Any member names the group and sets its photo (§9 `group_meta`, 2026-12-09; before,
-            // admins only): being a member at the version that covers the row's `seq` is the
-            // whole check, so someone removed changes nothing after their removal.
+            // Any member names the group and sets its photo (§9 `group_meta`): being a member at the
+            // version that covers the row's `seq` is the whole check, so someone removed changes
+            // nothing after their removal.
             break
         }
-        // A held envelope re-checked later has lost its queue row, and with it the server's
-        // lowered value (the ping cap): it never counts as a mention or a reply to this account
-        // (lower, never raise).
+        // A held envelope re-checked later has lost its queue row, and with it the server's lowered
+        // value (the ping cap): it never counts as a mention or a reply to this account.
         let ceiling: Notify = row?.notify ?? (heldAt != nil && h.notify == .ping ? .normal : h.notify)
         let mentionRanges = MessageMentions.ranges(inBody: bodyJSON)
         let notify = EnvelopeMatrix.effectiveNotify(

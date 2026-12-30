@@ -1,8 +1,7 @@
 import Foundation
 
-/// Why a canonical byte string was refused (protocol §3: "A parser MUST reject trailing bytes,
-/// out-of-range enum values, unsorted or duplicate list items ... and counts outside the stated
-/// range").
+/// Why a canonical byte string was refused (protocol §3: trailing bytes, out-of-range enum values,
+/// unsorted or duplicate list items, counts outside the stated range).
 public enum CanonicalError: Error, Equatable, Sendable {
     case truncated
     case trailingBytes
@@ -15,7 +14,7 @@ public enum CanonicalError: Error, Equatable, Sendable {
 }
 
 /// `id` (protocol §3): 16 raw bytes. Account, device, conversation, client and prekey ids.
-/// Ordered bytewise, which is how every "sorted" list in the protocol is ordered.
+/// Ordered bytewise, as every "sorted" list in the protocol is.
 public struct ID16: Hashable, Comparable, Sendable, CustomStringConvertible {
     public let hi: UInt64
     public let lo: UInt64

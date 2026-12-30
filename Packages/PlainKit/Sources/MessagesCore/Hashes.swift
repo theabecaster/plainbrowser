@@ -138,9 +138,9 @@ public struct ReportManifest: Equatable, Sendable {
         }
     }
 
-    /// A person as People Nearby showed them (moderation §5.1, report-gaps 2026-12-20): their
-    /// username and the name on their row. A report with one names exactly that person and may
-    /// carry no message; its manifest is `plain.report.v2`.
+    /// A person as People Nearby showed them (moderation §5.1): their username and the name on their
+    /// row. A report with one names exactly that person and may carry no message; its manifest is
+    /// `plain.report.v2`.
     public struct Profile: Equatable, Sendable, Codable {
         /// Lowercase, without `@`.
         public let handle: String
@@ -180,9 +180,8 @@ public struct ReportManifest: Equatable, Sendable {
     /// The note as sent and hashed: normalized (moderation §5.1).
     public let note: String
 
-    /// A note, normalized (moderation §5.1): no C0 or C1 control, bidi control or U+FEFF (the
-    /// characters the owner's tool would print escaped), no white space at either end, and no
-    /// other change (no Unicode normalization form).
+    /// A note, normalized (moderation §5.1): no C0 or C1 control, bidi control or U+FEFF, no white
+    /// space at either end, and no other change (no Unicode normalization form).
     public static func normalizedNote(_ note: String) -> String {
         var scalars = String.UnicodeScalarView()
         for u in note.unicodeScalars {
@@ -200,10 +199,10 @@ public struct ReportManifest: Equatable, Sendable {
     }
 
     /// Throws for anything the server would refuse: a report id that is not a UUIDv7, a category
-    /// outside 1 to 5 (moderation §3), a note over 280 scalars or 1,120 bytes after
-    /// normalization, 0 or more than 5 reported accounts, 0 or more than 50 items. With a profile:
-    /// exactly one reported account, 0 to 50 items, a handle of 3 to 20 lowercase ASCII
-    /// characters and a name of at most 64 scalars.
+    /// outside 1 to 5 (moderation §3), a normalized note over 280 scalars or 1,120 bytes, 0 or more
+    /// than 5 reported accounts, 0 or more than 50 items. With a profile: exactly one reported
+    /// account, 0 to 50 items, a handle of 3 to 20 lowercase ASCII characters, a name of at most 64
+    /// scalars.
     public init(
         reportID: ID16, reporterAccount: ID16, reporterDevice: ID16, conversationID: ID16, category: UInt8,
         note: String, reportedAccounts: [ID16], items: [Item], profile: Profile? = nil, createdAt: UInt64

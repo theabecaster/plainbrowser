@@ -1,11 +1,9 @@
 import Foundation
 
-// The exact model a device card shows and sends (docs/research/team-assistant-next.md §2; owner,
-// 2026-12-10: the card shares the exact model, "iPhone 17 Pro"). Only hardware identifiers read
-// from Xcode 27.2's device list (the `modelIdentifier` of each iPhone and iPad device type in
-// /Library/Developer/CoreSimulator/Profiles/DeviceTypes). An identifier not listed shows as itself
-// ("iPhone19,9"): never a guess. Plain Team's server holds the same table
-// (tools/plain-friends/assist/device.go); its test reads this file, so the two never drift.
+// The exact model a device card shows and sends. Only hardware identifiers read from Xcode's device
+// list (the `modelIdentifier` of each iPhone and iPad type in
+// /Library/Developer/CoreSimulator/Profiles/DeviceTypes). One not listed shows as itself
+// ("iPhone19,9"), never a guess.
 
 /// Hardware identifiers and the names Apple gives them.
 public enum TeamDeviceModels {

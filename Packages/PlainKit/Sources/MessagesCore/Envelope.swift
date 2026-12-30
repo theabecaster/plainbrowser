@@ -147,7 +147,7 @@ public struct EnvelopeHeader: Equatable, Sendable {
         bodyLen = try r.u32()
         guard (1...UInt32(MessagesRules.maxResendBodyBytes)).contains(bodyLen) else { throw CanonicalError.badCount }
         bodyHash = try r.b32()
-        // "sender_ts MUST equal client_id's 48-bit timestamp": one more thing the signature fixes.
+        // `sender_ts` must equal the client id's timestamp, so the signature fixes one more thing.
         guard Identifiers.clientIDTimestamp(clientID) == senderTs else { throw CanonicalError.badValue }
     }
 
@@ -180,8 +180,8 @@ public struct EnvelopePlaintext: Equatable, Sendable {
     /// `len(P)`.
     public let bucket: Int
 
-    /// For a plaintext a device stored after opening it (a held or parked envelope, storage
-    /// `held_envelope`): the parts are the ones `Envelope.parse` gave.
+    /// For a plaintext a device stored after opening it (a held or parked envelope): the parts are
+    /// the ones `Envelope.parse` gave.
     public init(header: EnvelopeHeader, headerBytes: Data, body: Data, sig: Data, bucket: Int) {
         self.header = header
         self.headerBytes = headerBytes
@@ -262,9 +262,9 @@ public enum Envelope {
         return p
     }
 
-    /// Signs the header with the sender's device key, pads, and seals to one recipient device's
-    /// prekey with a fresh HPKE context (steps 1 to 4 of "Signing and sealing"). `header` names the
-    /// recipient and the prekey; this checks that it agrees with `body` and `recipientPrekey`.
+    /// Signs the header with the sender's device key, pads, and seals to one recipient device's prekey
+    /// with a fresh HPKE context (steps 1 to 4 of "Signing and sealing"). Checks that `header`, which
+    /// names the recipient and the prekey, agrees with `body` and `recipientPrekey`.
     public static func seal(
         header: EnvelopeHeader, body: Data, deviceKey: DeviceKey, recipientPrekey: Bytes32, resend: Bool = false
     ) throws -> SealedEnvelope {
@@ -329,8 +329,8 @@ public enum Envelope {
             let sig = try r.bytes(64)
             let padding = try r.bytes(r.remaining)
             guard padding.allSatisfy({ $0 == 0 }) else { throw CanonicalError.trailingBytes }
-            // Only an `ephemeral` envelope is held to one bucket here; the 32,768 bucket and the
-            // larger body are a `resend`'s alone, which the body check decides (step 9).
+            // Only an `ephemeral` envelope is held to one bucket here; the 32,768 bucket and the larger
+            // body are a `resend`'s alone, which the body check decides (step 9).
             if header.envelopeClass == .ephemeral, p.count != MessagesRules.ephemeralBucket {
                 throw CanonicalError.badLength
             }

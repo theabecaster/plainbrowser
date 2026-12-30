@@ -10,11 +10,10 @@ public enum PrekeyRules {
     }
 
     /// The prekey a sender seals to: the one whose window contains `nowMs` (the server's time when
-    /// the engine knows it, else the sender's own clock), signed by the device key from the
-    /// accepted list, naming this account and device (rule 3). With none, and `aheadAllowanceMs`
-    /// above zero (no server time), the earliest window starting at most that far ahead: a clock
-    /// a few minutes slow still reaches a device that just enrolled. Never an expired window,
-    /// never one further ahead.
+    /// known, else the sender's own clock), signed by the device key from the accepted list, naming
+    /// this account and device (rule 3). With none, and `aheadAllowanceMs` above zero (no server
+    /// time), the earliest window starting at most that far ahead, so a clock a few minutes slow still
+    /// reaches a device that just enrolled. Never an expired window, never one further ahead.
     public static func select(
         from offered: [SignedPrekey], device: DeviceList.Entry, account: ID16, acceptedListVersion: UInt64, nowMs: UInt64,
         aheadAllowanceMs: UInt64 = 0
@@ -39,9 +38,9 @@ public enum PrekeyRules {
         return .failure(needNewer ? .needNewerList : .noCurrentPrekey)
     }
 
-    /// The `not_before` of each window to sign so that 5 lie ahead (rule 1): the current window and
+    /// The `not_before` of each window to sign so that 5 are ready (rule 1): the current window and
     /// the four after it, each starting where the previous one ends. With no usable window (a new
-    /// device, or one that was away past its last window) the first starts now.
+    /// device, or one long away) the first starts now.
     public static func windowsToCreate(existing: [Prekey], nowMs: UInt64) -> [UInt64] {
         let live = existing.filter { $0.notAfter > nowMs }.sorted { $0.notBefore < $1.notBefore }
         var count = live.count
@@ -79,9 +78,9 @@ public struct Audience: Equatable, Sendable {
     public let targets: [SealTarget]
     /// Accounts the bundle names as excluded, shown "Not delivered to Ana" (§6 rule 2).
     public let excluded: [ID16]
-    /// Other members none of whose devices had a usable prekey now (a window not yet started on
-    /// the sender's clock, none fetched yet): the send waits and tries again with fresh bundles,
-    /// so nothing meant for them is lost (lead ruling, 2026-12-16).
+    /// Other members none of whose devices had a usable prekey now (a window not yet started on the
+    /// sender's clock, none fetched yet): the send waits and tries again with fresh bundles, so
+    /// nothing meant for them is lost.
     public let waiting: [ID16]
 
     public init(targets: [SealTarget], excluded: [ID16], waiting: [ID16] = []) {
@@ -128,8 +127,8 @@ public enum AudiencePlanner {
             }
             var reached = false, unready = false
             for d in devices {
-                // No offer for a listed device (the server has no prekey of it) or a dormant one:
-                // skipped, as rule 5 says; only a window the clock has not reached is waited for.
+                // No offer for a listed device (the server has no prekey of it) or a dormant one: skipped, as
+                // rule 5 says. Only a window the clock has not reached is waited for.
                 guard let o = offered(account, d.deviceID), !o.dormant else { continue }
                 switch PrekeyRules.select(
                     from: o.prekeys, device: d, account: account, acceptedListVersion: t.head.list.version, nowMs: nowMs,
@@ -167,9 +166,9 @@ public enum ResendRules {
         return .send
     }
 
-    /// Rule 2: a sending device answers only a device it sealed the bundle to, whose account is
-    /// not `changed`, that is in its account's current accepted list, for a message sent in the
-    /// last 7 days that is not unsent or deleted, fewer than 3 times.
+    /// Rule 2: a sending device answers only a device it sealed the bundle to, whose account is not
+    /// `changed`, that is in its account's current accepted list, for a message sent in the last 7
+    /// days that is not unsent or deleted, fewer than 3 times.
     public static func mayAnswer(
         requesterDevice: ID16, requester: ContactTrust, audience: Set<ID16>, sentAtMs: UInt64, nowMs: UInt64,
         unsentOrDeleted: Bool, answersSoFar: Int

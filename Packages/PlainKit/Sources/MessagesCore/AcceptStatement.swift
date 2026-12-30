@@ -1,8 +1,8 @@
 import Foundation
 
-/// An accept statement, `AP` of protocol §10A: the device on which a person accepted a DM request
-/// says so, signed with its device key. It names the DM, the create commit it answers (the
-/// request), who asked and who accepted, so it holds for nothing else.
+/// An accept statement, `AP` of protocol §10A, signed with the device key of the device that
+/// accepted a DM request. It names the DM, the create commit it answers, who asked and who
+/// accepted, so it holds for nothing else.
 public struct AcceptStatement: Equatable, Sendable {
     public let conversationID: ID16
     /// `commit_hash` of the DM's create commit.
@@ -70,10 +70,9 @@ public struct SignedAccept: Equatable, Sendable {
 
     public func isSigned(by deviceKey: Bytes32) -> Bool { Crypto.verify(signature: sig, over: ap, key: deviceKey) }
 
-    /// Rules 2, 3 and 5 of protocol §10A "Checking one", for the account that asked: the
-    /// statement answers this DM's create commit, which `own` signed, and `peer` accepted. The
-    /// caller finds the acceptor device's key in the lists it accepted (rule 4) and checks
-    /// `isSigned(by:)`.
+    /// Rules 2, 3 and 5 of protocol §10A "Checking one", for the account that asked: `own` signed the
+    /// create commit, `peer` accepted it. The caller finds the acceptor device's key in the lists it
+    /// accepted (rule 4) and checks `isSigned(by:)`.
     public func answers(_ create: SignedCommit, own: ID16, peer: ID16, nowMs: UInt64) -> Bool {
         let c = create.commit, s = statement
         guard c.kind == .dm, c.op == .create, c.actorAccount == own, own != peer,

@@ -1,10 +1,9 @@
 import Foundation
 
-/// Server time on this phone (docs/research/chat-timer-plan.md §14 G2): one sample of the server's
-/// clock, taken from a response's `Date` header, anchored to the continuous clock (which runs
-/// through sleep and never jumps when someone changes the time). Server now is the sample plus the
-/// continuous time since. A sample from another boot session means nothing (the continuous clock
-/// starts again at boot): until a new one comes, the wall clock.
+/// Server time on this phone: one sample of the server's clock, from a response's `Date` header,
+/// anchored to the continuous clock (which runs through sleep and never jumps when someone changes
+/// the time). A sample from another boot session means nothing, since the continuous clock starts
+/// again at boot: until a new one comes, the wall clock serves.
 public struct ServerClock: Equatable, Sendable {
     public struct Sample: Equatable, Sendable {
         /// The server's time, ms.

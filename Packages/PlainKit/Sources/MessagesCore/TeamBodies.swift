@@ -1,15 +1,15 @@
 import Foundation
 
-// Plain Team's wire shapes (docs/research/team-friend-design.md §18, §6.2, §9.7). Read leniently
-// where a mistake costs nothing (a mark that does not parse is ignored and the text still shows)
-// and bounded everywhere. Whether a mark is honoured is the receiver's call: only from the
-// verified Plain Team account with the shipped account key (`FixedChoices.plainTeam`).
+// Plain Team's wire shapes. Read leniently where a mistake costs nothing (a mark that does not parse
+// is ignored and the text still shows) and bounded everywhere. The receiver decides whether a mark
+// is honoured: only from the verified Plain Team account with the shipped account key
+// (`FixedChoices.plainTeam`).
 
 /// The `team` member of a `text` body from Plain Team.
 public struct TeamMark: Sendable, Hashable, Codable {
     public enum By: String, Sendable, Codable { case assistant, owner }
     /// `notice`: a fixed line from Plain Team itself (a daily limit reached), shown as automatic.
-    /// `chat`: Abe's own words in the chat, shown with no byline (owner, 2026-12-10).
+    /// `chat`: Abe's own words in the chat, shown with no byline.
     public enum Kind: String, Sendable, Codable { case welcome, answer, reply, fixed, notice, chat }
 
     public var by: By
@@ -33,8 +33,8 @@ public struct TeamMark: Sendable, Hashable, Codable {
         self.offer = offer
     }
 
-    /// The mark of a text body's bytes; nil when there is none or it does not read. The text itself
-    /// is read by `Body.parse` as always: a bad mark never makes a body `malformed`.
+    /// The mark in a text body's bytes; nil when there is none or it does not read. A bad mark never
+    /// makes a body `malformed`: `Body.parse` reads the text as always.
     public static func of(textBody bytes: Data) -> TeamMark? {
         guard let json = try? StrictJSON.parse(bytes), let o = try? JSONObjectReader(json), (try? o.string("t")) == "text",
               let member = try? o.object("team")
@@ -65,8 +65,8 @@ public struct TeamAnswer: Sendable, Equatable {
     public var offer: String?
     /// The server's word that the AI wrote it (`"ai": true`); a fixed line from the server is false.
     public var ai: Bool
-    /// Kind `device` only: why it asks for the device details (`TeamDeviceReason`); a device ask
-    /// without a known reason is not an answer at all.
+    /// Kind `device` only: why it asks for the device details. A device ask without a known reason is
+    /// not an answer at all.
     public var reason: TeamDeviceReason?
     /// Kind `consent` only: the epoch of the account's choice the text names.
     public var epoch: Int?
@@ -88,8 +88,8 @@ public struct TeamAnswer: Sendable, Equatable {
         self.epoch = epoch
     }
 
-    /// The kind that carries the account's choice about Plain's AI (team-ai-consent): `yes`, `no`
-    /// or `none` as its text, the choice's epoch in `epoch`. Never shown: the AI card's state.
+    /// The kind that carries the account's choice about Plain's AI: `yes`, `no` or `none` as its text,
+    /// the choice's epoch in `epoch`. Never shown: it is the AI card's state.
     public static let consentKind = "consent"
     /// What a question says when this build shows the AI card: without the account's yes, Plain
     /// Team answers with its choice (`consentKind`) instead of an answer.
@@ -97,11 +97,11 @@ public struct TeamAnswer: Sendable, Equatable {
     /// What a question says when this build can turn Plain's AI off after a yes.
     public static let consentOffCapability = "consent-off"
 
-    /// The kind of a device ask (docs/research/team-assistant-next.md §2).
+    /// The kind of a device ask.
     public static let deviceKind = "device"
-    /// What a question says this build can show (`team_q` "can"): the device card whose Share
-    /// sends its rows alone. Builds before 2026-12-15 said `device` and also sent the kind of
-    /// device; Plain Team asks them nothing (Codex r40).
+    /// What a question says this build can show (`team_q` "can"): the device card whose Share sends its
+    /// rows alone. Old builds say `device` and also send the kind of device; Plain Team asks them
+    /// nothing.
     public static let deviceCardCapability = "device-rows"
 
     /// A `team_a` body's bytes; nil for anything else or anything out of bounds.
@@ -129,8 +129,8 @@ public struct TeamAnswer: Sendable, Equatable {
 }
 
 /// Why Plain Team's assistant asks for the device details: whether a feature is in the person's
-/// version, something that depends on the screen or model, or a problem it cannot look into
-/// without them. The words it asks with are fixed per reason, never the model's.
+/// version, something that depends on the screen or model, or a problem it cannot look into without
+/// them. The words it asks with are fixed per reason, never the model's.
 public enum TeamDeviceReason: String, Sendable, Codable, CaseIterable {
     case version, screen, problem
 }
@@ -200,9 +200,8 @@ public struct TeamReport: Sendable, Equatable, Codable {
     }
 }
 
-/// The person's bodies to Plain Team (§18): `team_report`, `team_q`, `team_consent`, `team_log`, `team_device`,
-/// `team_forget`. Class
-/// `control`, notify `none`, sealed to Plain Team's devices only.
+/// The person's bodies to Plain Team: `team_report`, `team_q`, `team_consent`, `team_log`,
+/// `team_device`, `team_forget`. Class `control`, notify `none`, sealed to Plain Team's devices only.
 public enum TeamBodies {
     static func shortString(_ o: JSONObjectReader, _ name: String, max: Int) -> String? {
         guard let s = try? o.string(name), !s.isEmpty, s.unicodeScalars.count <= max else { return nil }
@@ -230,8 +229,8 @@ public enum TeamBodies {
 
     /// - Parameter log: this device showed the welcome that says Abe can read the chat before the
     ///   question was asked: Plain Team keeps it and its answer for him.
-    /// `can`: the cards this build can show beyond an answer's (`device`: the device card), so
-    /// Plain Team never asks a build for something it cannot show.
+    /// `can`: the cards this build can show beyond an answer's, so Plain Team never asks a build for
+    /// something it cannot show.
     public static func question(
         id: String, text: String, build: Int, lang: String, provider: String, epoch: Int, expires: Int, max: Int, log: Bool = false,
         can: [String] = []
@@ -245,9 +244,9 @@ public enum TeamBodies {
         return json(body)
     }
 
-    /// A question and the answer the chat showed for it, for Abe to read (`team_log`): the only
-    /// answer Plain Team keeps for him (docs/privacy.md, "the answer shown"). `ai`: the answer was
-    /// the AI's own words. `at` is when it was asked, in seconds.
+    /// A question and the answer the chat showed for it, for Abe to read (`team_log`): the only answer
+    /// Plain Team keeps for him (docs/privacy.md, "the answer shown"). `ai`: the answer was the AI's
+    /// own words. `at` is when it was asked, in seconds.
     public static func log(
         id: String, question: String, answer: String, place: String?, at: Int, questionMax: Int, answerMax: Int, ai: Bool = false
     ) -> Data {
@@ -259,9 +258,9 @@ public enum TeamBodies {
         return json(body)
     }
 
-    /// The device card's Share: exactly the rows it showed (Plain's version and build, iOS, the
-    /// model, the language), for the ask of question `inReplyTo`. The kind of device is not a
-    /// row, so it does not go (the policy names these four; the model says it anyway).
+    /// The device card's Share: exactly the rows it showed (Plain's version and build, iOS, the model,
+    /// the language), for the ask of question `inReplyTo`. The kind of device is not a row, so it does
+    /// not go: the privacy policy names these four.
     public static func device(_ d: TeamDeviceDetails, inReplyTo: String) -> Data {
         json([
             "t": "team_device", "v": 1, "in_reply_to": inReplyTo, "version": d.version, "build": d.build, "ios": d.ios, "model": d.model,
@@ -274,16 +273,15 @@ public enum TeamBodies {
         json(["t": "team_device", "v": 1, "in_reply_to": inReplyTo, "declined": true])
     }
 
-    /// The person deleted this chat on this phone (`team_forget`): Plain Team deletes its copy
-    /// of it (owner, 2026-12-10, "Delete my copy too"). The body names nothing: the account is
-    /// the envelope's sender.
+    /// The person deleted this chat on this phone (`team_forget`): Plain Team deletes its copy of it.
+    /// The body names nothing: the account is the envelope's sender.
     public static func forget() -> Data { json(["t": "team_forget", "v": 1]) }
 
     /// `ask` records nothing: Plain Team answers this device with the account's choice.
     public enum ConsentState: String, Sendable { case yes, no, off, ask }
 
-    /// - Parameter after: the epoch of the newest no this phone knew of when the person chose, so
-    ///   Plain Team tells a new Allow from an old one sent again; 0 with none.
+    /// - Parameter after: the epoch of the newest no this phone knew of when the person chose (0 with
+    ///   none), so Plain Team tells a new Allow from an old one sent again.
     public static func consent(provider: String, cardVersion: Int, state: ConsentState, epoch: Int, after: Int = 0) -> Data {
         json(["t": "team_consent", "v": 1, "provider": provider, "card_v": cardVersion, "state": state.rawValue, "epoch": epoch, "after": after])
     }

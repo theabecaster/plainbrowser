@@ -2,8 +2,8 @@ import CryptoKit
 import Foundation
 
 /// The account's settings record and history log as sealed for the server (protocol §9B, §9C;
-/// docs/messages-account-data.md). Like the profile (§9A), every key is derived from the account
-/// key under its own label, so only the account's devices open them and the server only stores.
+/// docs/messages-account-data.md). Every key is derived from the account key under its own
+/// label, so only the account's devices open them.
 public enum AccountData {
     public static let version: UInt8 = 1
     /// version, key_id, nonce, tag.
@@ -272,9 +272,9 @@ public enum HistoryRecord: Equatable, Sendable {
         }
     }
 
-    /// An unsent message's place, without its words (§9C "Unsent places"): a phone that never
-    /// saw the message nor its unsend (a log restored to before them) still shows "Message
-    /// unsent" where it stood. Its own id, never the snapshot's: the unsend forgot that one.
+    /// An unsent message's place, without its words (§9C "Unsent places"): a phone that saw neither
+    /// the message nor its unsend still shows "Message unsent" there. It has its own id, since the
+    /// unsend forgot the snapshot's.
     public struct Unsent: Equatable, Sendable {
         public let conversation: ID16
         public let seq: UInt64
@@ -291,9 +291,9 @@ public enum HistoryRecord: Equatable, Sendable {
         }
     }
 
-    /// A message deleted for me on a phone of this account (kind 4, MS-212): no words, only which
-    /// message, so every phone, one that signs in later too, deletes it and never shows it again.
-    /// `at` is when it was deleted; `seq` the message's, or 0 if it had none.
+    /// A message deleted for me on a phone of this account (kind 4): no words, only which message,
+    /// so every phone, later ones too, deletes it and never shows it again. `at` is when it was
+    /// deleted; `seq` the message's, or 0 if it had none.
     public typealias Deleted = Unsent
 
     case envelope(Envelope)

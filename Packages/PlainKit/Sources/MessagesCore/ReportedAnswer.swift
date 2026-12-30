@@ -1,8 +1,8 @@
 import Foundation
 
-// Plain Team's answers in a report (docs/messages-moderation.md §5.1, team-report). They are not
-// messages: the help chat keeps them on this phone, so the report sheet gives the engine what it
-// showed, and the engine builds the item.
+// Plain Team's answers in a report (docs/messages-moderation.md §5.1). They are not messages: the
+// help chat keeps them on this phone, so the report sheet gives the engine what it showed, and the
+// engine builds the item.
 
 /// One answer of Plain Team's as its chat showed it.
 public struct ReportedAnswer: Sendable, Equatable {
@@ -13,8 +13,8 @@ public struct ReportedAnswer: Sendable, Equatable {
     /// Shown as AI; otherwise as Automatic.
     public let ai: Bool
     public let shownAt: Date
-    /// The signed envelope it came in (`TeamAnswer.evidence`); nil for a line the app made itself
-    /// and for an answer from before envelopes were kept.
+    /// The signed envelope it came in (`TeamAnswer.evidence`); nil for a line the app made itself and
+    /// for an answer stored without one.
     public let evidence: Data?
 
     public init(id: String, text: String, ai: Bool, shownAt: Date, evidence: Data?) {
@@ -28,8 +28,8 @@ public struct ReportedAnswer: Sendable, Equatable {
     /// The longest answer Plain Team gives (`TeamAnswer.parse`), and so the longest one reported.
     public static let maxScalars = 1000
 
-    /// The words a report shows and sends: the same rules as an answer's, so what the sheet shows
-    /// is exactly what goes.
+    /// The words a report shows and sends, by an answer's own rules, so what the sheet shows is
+    /// exactly what goes.
     static func fitting(_ text: String) -> String {
         let clean = MessageText.sanitized(text)
         guard clean.unicodeScalars.count > maxScalars else { return clean }
@@ -40,9 +40,9 @@ public struct ReportedAnswer: Sendable, Equatable {
     /// person's question is never among them.
     public var shownBody: Data { TeamBodies.json(["t": "team_shown", "v": 1, "text": text, "ai": ai]) }
 
-    /// `label("plain.shown.v1") || H`: what the reporter's device signs over `shownBody`'s header.
-    /// A label of its own, so no real envelope of the person's can pass as a shown answer, nor a
-    /// shown answer as an envelope.
+    /// `label("plain.shown.v1") || H`: what the reporter's device signs over `shownBody`'s header. A
+    /// label of its own, so no real envelope of the person's passes as a shown answer, nor a shown
+    /// answer as an envelope.
     public static func signedBytes(header: Data) -> Data {
         var w = ByteWriter(capacity: 16 + header.count)
         w.label("plain.shown.v1")
@@ -51,9 +51,9 @@ public struct ReportedAnswer: Sendable, Equatable {
     }
 }
 
-/// An answer's signed envelope lives in the help log beside its words for 30 days, like the
-/// evidence of any message (storage D6): with the log it goes on a delete of the chat, a sign-out
-/// and an account deletion.
+/// An answer's signed envelope lives in the help log beside its words for 30 days, like any
+/// message's evidence, and goes with the log on a delete of the chat, a sign-out or an account
+/// deletion.
 public enum TeamLogEvidence {
     public static let keep: TimeInterval = 30 * 24 * 3600
 
@@ -63,7 +63,7 @@ public enum TeamLogEvidence {
               var entries = file["entries"] as? [[String: Any]] else { return nil }
         var dropped = false
         for i in entries.indices where entries[i]["evidence"] != nil {
-            // A date `JSONEncoder` writes: seconds since the reference date. One that does not read
+            // `JSONEncoder` writes a date as seconds since the reference date. One that does not read
             // keeps nothing.
             if let date = (entries[i]["date"] as? NSNumber)?.doubleValue, now.timeIntervalSinceReferenceDate - date < keep { continue }
             entries[i]["evidence"] = nil

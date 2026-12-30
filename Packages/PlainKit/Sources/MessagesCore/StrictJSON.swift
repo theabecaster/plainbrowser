@@ -1,8 +1,8 @@
 import Foundation
 
 /// A JSON value read under the one set of rules every Messages parser shares (protocol §9 "JSON
-/// rules", wire §3): I-JSON (RFC 7493). Valid UTF-8, no lone surrogates, no duplicate member names.
-/// Two clients therefore never read one signed body two ways.
+/// rules", wire §3): I-JSON (RFC 7493). Valid UTF-8, no lone surrogates, no duplicate member names,
+/// so two clients never read one signed body two ways.
 public enum JSONValue: Equatable, Sendable {
     case object([Member])
     case array([JSONValue])
@@ -98,10 +98,10 @@ public struct StrictJSON {
         }
     }
 
-    /// Streaming zero-AST validator under wire §3 / I-JSON (RFC 7493). Enforces valid UTF-8,
-    /// no lone surrogates or noncharacters, no duplicate member names, nesting depth limit,
-    /// no trailing garbage, and every number an integer in 0 to 2^53 − 1 (or a fraction in 0 to 1
-    /// at `aps.relevance-score` when `allowRelevanceScore` is true).
+    /// Validates without building values, under wire §3 / I-JSON (RFC 7493): valid UTF-8, no lone
+    /// surrogates or noncharacters, no duplicate member names, limited nesting, no trailing garbage,
+    /// and every number an integer in 0 to 2^53 − 1 (or a fraction in 0 to 1 at `aps.relevance-score`
+    /// when `allowRelevanceScore` is true).
     public static func validate(_ data: Data, allowRelevanceScore: Bool = false) throws {
         try data.withUnsafeBytes { raw in
             let bytes = raw.bindMemory(to: UInt8.self)
@@ -244,8 +244,8 @@ public struct StrictJSON {
         }
     }
 
-    /// Raw UTF-8 key bytes: zero-copy slice into the input buffer for unescaped keys, owned bytes
-    /// only when escapes were present. Valid only within the enclosing `withUnsafeBytes` call.
+    /// A key's raw UTF-8: a zero-copy slice of the input when unescaped, owned bytes when escapes
+    /// were present. Valid only within the enclosing `withUnsafeBytes` call.
     private enum KeyBytes: Hashable {
         case slice(UnsafeBufferPointer<UInt8>)
         case owned([UInt8])
@@ -577,8 +577,8 @@ public struct StrictJSON {
                     skipSpace()
                     guard try peek() == UInt8(ascii: "\"") else { throw JSONError.syntax }
                     let (name, key) = try stringWithKey()
-                    // Names are compared as Unicode scalar sequences, not canonical equivalence: "é"
-                    // spelled two ways is two names, as in every other JSON parser.
+                    // Names are compared as Unicode scalar sequences, not canonical equivalence: "é" spelled two
+                    // ways is two names, as in every other JSON parser.
                     if keySet != nil {
                         guard keySet!.insert(key).inserted else { throw JSONError.duplicateMember }
                     } else {

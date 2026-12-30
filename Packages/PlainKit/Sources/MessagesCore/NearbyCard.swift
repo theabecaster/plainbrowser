@@ -1,17 +1,17 @@
 import CryptoKit
 import Foundation
 
-/// People Nearby's token and card (docs/research/nearby.md, wire §8A).
+/// People Nearby's token and card (wire §8A).
 ///
-/// A phone on the Passport's nearby view broadcasts a random 16-byte token over Wi-Fi (Bonjour), never
-/// a handle or an account id. From the token come two values: the id the server knows it by
-/// (SHA-256 under a domain prefix) and the key of the card (another SHA-256), which holds the
-/// shown name, the handle and the account key's fingerprint. The server keeps the id and the
-/// sealed card; only a phone that heard the token can ask for it and open the card.
+/// A phone on the Passport's nearby view broadcasts a random 16-byte token over Wi-Fi (Bonjour),
+/// never a handle or an account id. Two values come from the token: the id the server knows it by
+/// (SHA-256 under a domain prefix) and the key of the card (another SHA-256), which holds the shown
+/// name, the handle and the account key's fingerprint. The server keeps the id and the sealed card;
+/// only a phone that heard the token can ask for it and open it.
 public enum NearbyCard {
     public static let tokenBytes = 16
-    /// The broadcast form: base64url without padding, 22 characters: the Bonjour service's
-    /// instance name (at most 63 bytes).
+    /// The broadcast form, the Bonjour service's instance name (at most 63 bytes): base64url without
+    /// padding, 22 characters.
     public static let tokenCharacters = 22
     /// The card's longest name, in Unicode scalars, as the profile's.
     public static let maxNameScalars = 64
@@ -22,8 +22,8 @@ public enum NearbyCard {
         public var name: String
         /// Lowercase, without `@`.
         public var handle: String
-        /// `k`: the account key's fingerprint (protocol §13), so an Add can check the key the
-        /// server hands over against the one this person's own phone sent. Nil before keys exist.
+        /// `k`: the account key's fingerprint (protocol §13), so an Add can check the key the server
+        /// hands over against the one this person's own phone sent. Nil before keys exist.
         public var k: String?
 
         public init(name: String, handle: String, k: String?) {
@@ -51,16 +51,16 @@ public enum NearbyCard {
         Data(SHA256.hash(data: Data("plain.nearby.id.v1\u{0}".utf8) + token))
     }
 
-    /// What an Add from People Nearby carries as `met`'s `n` (22 characters, like a code's
-    /// number), so the phone that published `id` shows the add live. Both sides can make it: the
-    /// phone that published the id, and a phone the server named the id to.
+    /// What an Add from People Nearby carries as `met`'s `n` (22 characters, like a code's number), so
+    /// the phone that published `id` shows the add live. Only that phone and one the server named the
+    /// id to can make it.
     public static func meetCode(_ id: Data) -> String {
         Base64URL.encode(Data(SHA256.hash(data: Data("plain.nearby.met.v1\u{0}".utf8) + id)).prefix(tokenBytes))
     }
 
-    /// What the phone tells the server of its local network for `around`: a hash of its subnet
-    /// ("192.168.1.0/24", or an IPv6 /64), 22 characters. With the public address, two homes
-    /// behind one carrier's shared address don't match unless their subnets do too.
+    /// The phone's local network as `around` tells the server: a hash of its subnet
+    /// ("192.168.1.0/24", or an IPv6 /64), 22 characters. Beside the public address, it keeps two
+    /// homes behind one carrier's shared address from matching.
     public static func lanKey(_ subnet: String) -> String {
         Base64URL.encode(Data(SHA256.hash(data: Data("plain.nearby.lan.v1\u{0}".utf8) + Data(subnet.utf8))).prefix(tokenBytes))
     }

@@ -2,14 +2,13 @@ import BrowserCore
 import Foundation
 
 /// The emoji the person reacted with, and when: what the quick row adapts to
-/// (any-emoji-reactions, owner 2026-12-19; `FixedChoices.messagesReactionHalfLife`). Account data:
-/// kept in the account's settings record as `reaction_uses` (protocol §9B), sealed, so the row
-/// follows the person to a new phone and the server never reads it.
+/// (`FixedChoices.messagesReactionHalfLife`). Kept in the account's sealed settings record as
+/// `reaction_uses` (protocol §9B), so the row follows the person to a new phone.
 ///
-/// Merging is a union of times, then the same cut (the newest uses per emoji, the emoji used
-/// last): idempotent and commutative, so a write put on the record twice changes nothing. The cut
-/// makes it not quite associative, so each phone reads the record's value with only its own
-/// unsent uses on top (`MessagesEngine.adoptReactionUses`), never a union it kept itself.
+/// Merging is a union of times, then a cut (the newest uses per emoji, the emoji used last). It is
+/// idempotent and commutative, so a write put on the record twice changes nothing. The cut makes it
+/// not quite associative, so each phone reads the record's value with only its own unsent uses on
+/// top (`MessagesEngine.adoptReactionUses`), never a union it kept itself.
 public struct ReactionUses: Sendable, Equatable {
     /// Each emoji's uses, seconds since 1970, newest first, each once.
     public private(set) var times: [String: [UInt64]]
@@ -21,9 +20,9 @@ public struct ReactionUses: Sendable, Equatable {
         })
     }
 
-    /// From the record's JSON (`reaction_uses`): anything that is not an emoji and its seconds is
-    /// skipped, never the whole value. A time must be whole seconds, not a boolean, not negative,
-    /// and not more than a day ahead of `now` (one from the far future would never fade).
+    /// From the record's JSON (`reaction_uses`): an entry that is not an emoji and its seconds is
+    /// skipped, never the whole value. A time must be whole seconds, not a boolean, not negative, and
+    /// at most a day ahead of `now` (one from the far future would never fade).
     public init(json: Any?, now: UInt64 = UInt64(Date().timeIntervalSince1970)) {
         guard let object = json as? [String: Any] else {
             self.init()
@@ -98,11 +97,10 @@ public struct ReactionUses: Sendable, Equatable {
         }
     }
 
-    /// The row the message menu and the double tap show: as many emoji as `defaults`, by the rule
-    /// in `FixedChoices.messagesReactionHalfLife`. Defaults that stay keep their slots; each
-    /// newcomer takes a slot a default left, the best newcomer the leftmost.
-    /// `count`: fewer slots than defaults (the message menu holds five and the emoji button): the
-    /// same rule, the lowest-ranked of the six left out, the rest in their row order.
+    /// The row the message menu and the double tap show: as many emoji as `defaults`, by the rule in
+    /// `FixedChoices.messagesReactionHalfLife`. Defaults that stay keep their slots; each newcomer
+    /// takes a slot a default left, the best newcomer the leftmost. `count`: fewer slots, the
+    /// lowest-ranked left out and the rest in their row order.
     public func quickRow(defaults: [String] = FixedChoices.messagesQuickReactions, count: Int? = nil, now: UInt64) -> [String] {
         let ranked = ranked(defaults: defaults, count: count, now: now)
         let place = Set(defaults)
@@ -130,22 +128,22 @@ public struct ReactionUses: Sendable, Equatable {
         return ranked
     }
 
-    /// Both rows: the double tap's card (six) and the message menu's (`messagesMenuQuickReactions`).
+    /// The double tap's row and the message menu's (`messagesMenuQuickReactions`).
     public func quickReactions(now: UInt64) -> QuickReactions {
         QuickReactions(row: quickRow(now: now), ranked: ranked(now: now))
     }
 
-    /// The row with the person's own reaction on this message in it: one that is not in the row
-    /// takes the last slot, so it shows picked and a tap takes it back.
+    /// The row with the person's own reaction in it: one not already there takes the last slot, so it
+    /// shows picked and a tap takes it back.
     public static func row(_ row: [String], showing mine: String?) -> [String] {
         guard let mine, !row.isEmpty, !row.contains(mine) else { return row }
         return row.dropLast() + [mine]
     }
 }
 
-/// The quick reactions as shown: the double tap's card holds the six; the message menu holds as
-/// many as fit its width in one row with the emoji button (`messagesMenuReactionCount`), leaving
-/// out the lowest-ranked first, the rest in the row's order.
+/// The quick reactions as shown: the double tap's card holds all of them; the message menu holds as
+/// many as fit one row beside the emoji button (`messagesMenuReactionCount`), without the
+/// lowest-ranked, the rest in the row's order.
 public struct QuickReactions: Sendable, Equatable {
     public var row: [String]
     /// The row's emoji, best first.

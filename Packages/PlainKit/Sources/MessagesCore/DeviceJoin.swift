@@ -1,16 +1,15 @@
 import CryptoKit
 import Foundation
 
-/// Use Another Device: the code a new device shows and the sealed account key the old device sends
-/// back through the server (docs/research/key-recovery-design.md §4.4, protocol §6A).
+/// Use Another Device (protocol §6A): the code a new device shows, and the sealed account key the
+/// old device sends back through the server.
 ///
-/// The new device makes a join id, a 32-byte secret `S`, a one-time X25519 key `En` and its device
-/// key `Dn`, and shows them as a code. Only `S` and `En` decide who can open the answer, and they
-/// travel only through the camera: the server sees the join id and a commitment, never `S`, and
-/// relays bytes it cannot open. The old device seals the account key's seed with HPKE in PSK mode
-/// (`psk` = `S`), so only the device that showed this code opens it, and a server without `S`
-/// cannot forge an answer. The sealed checkpoint (the old device's list version and hash) lets the
-/// new device refuse a server that replays an older list.
+/// The code holds a join id, a 32-byte secret `S`, a one-time X25519 key `En` and the new device's
+/// key `Dn`. Only `S` and `En` decide who can open the answer, and they travel only through the
+/// camera: the server sees the join id and a commitment, never `S`. The old device seals the
+/// account key's seed with HPKE in PSK mode (`psk` = `S`), so only the device that showed the code
+/// opens it, and a server without `S` cannot forge an answer. The sealed checkpoint (the old
+/// device's list version and hash) lets the new device refuse a replayed older list.
 public enum DeviceJoin {
     /// The kind of the new device, one byte in the code and in the commitment.
     public enum Kind: UInt8, Sendable, CaseIterable {
@@ -68,8 +67,8 @@ public enum DeviceJoin {
             self.init(account: account, join: join, secret: secret, recipient: recipient, deviceKey: deviceKey, kind: kind)
         }
 
-        /// What the new device registers with the server and the old device checks against the
-        /// code it scanned: SHA-256(label ‖ join ‖ En ‖ Dn ‖ kind). It holds no secret.
+        /// What the new device registers with the server and the old device checks against the scanned
+        /// code: SHA-256(label ‖ join ‖ En ‖ Dn ‖ kind). It holds no secret.
         public var commit: Bytes32 {
             var w = ByteWriter(capacity: 128)
             w.label("plain.devicejoin.commit.v1")

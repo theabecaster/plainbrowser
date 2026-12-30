@@ -19,8 +19,8 @@ public struct MentionRange: Hashable, Sendable {
     public var nsRange: NSRange { NSRange(location: start, length: length) }
 }
 
-/// The rules of `mention_ranges` (docs/research/group-mentions-design.md §4). A body's ranges
-/// never make it `malformed`: what fails is left out and the words show as plain text.
+/// The rules of `mention_ranges`. A body's ranges never make it `malformed`: what fails is left out
+/// and the words show as plain text.
 public enum MessageMentions {
     /// At most this many ranges a message: a group's size (protocol §10).
     public static let maxRanges = MessagesRules.maxGroupMembers
@@ -29,16 +29,15 @@ public enum MessageMentions {
     /// The body member.
     public static let member = "mention_ranges"
 
-    /// The valid ranges of a body, against its own `text` member. Empty when the body has none,
-    /// when the member is not a list, has more than `maxRanges` entries, or when the text
-    /// changed under the text rules (its offsets would point elsewhere). Each range must then
-    /// pass `valid(_:in:)`; one that fails is left out alone.
+    /// The valid ranges of a body, against its own `text` member. Empty when the member is absent, not
+    /// a list or longer than `maxRanges`, or when the text rules changed the text (the offsets would
+    /// point elsewhere). A range that fails `valid(_:in:)` is left out alone.
     public static func ranges(inBody bytes: Data) -> [MentionRange] {
         guard let json = try? StrictJSON.parse(bytes) else { return [] }
         return ranges(inBody: json)
     }
 
-    /// Reads `mention_ranges` from an already-parsed `StrictJSON` body value without re-parsing.
+    /// Reads `mention_ranges` from a parsed `StrictJSON` body, without parsing it again.
     public static func ranges(inBody json: JSONValue) -> [MentionRange] {
         guard let list = json.member(member), let raw = json.member("text"),
               case .string(let text) = raw
@@ -48,10 +47,9 @@ public enum MessageMentions {
 
     static func ranges(_ list: JSONValue, rawText: String) -> [MentionRange] {
         guard case .array(let items) = list, items.count <= maxRanges else { return [] }
-        // The offsets count the text as sent; one the text rules would change (a control
-        // character, a decomposed accent) is not the text the reader shows.
-        // Scalar by scalar: `String`'s `==` is canonical equivalence, which takes "e\u{301}" for
-        // "é" though their offsets differ.
+        // The offsets count the text as sent, so one the text rules would change is not the text the
+        // reader shows. Compared scalar by scalar: `String`'s `==` is canonical equivalence, which
+        // takes "e\u{301}" for "é" though their offsets differ.
         guard MessageText.sanitized(rawText).unicodeScalars.elementsEqual(rawText.unicodeScalars) else { return [] }
         var parsed = [MentionRange]()
         for item in items {
@@ -64,18 +62,16 @@ public enum MessageMentions {
         return valid(parsed, in: rawText)
     }
 
-    /// The ranges a reader accepts: `valid(_:in:)`, which also refuses any range over a web
-    /// address, so an address stays whole and a mention that alerts is always one that shows.
+    /// The ranges a reader accepts. `valid(_:in:)` also refuses any range over a web address, so an
+    /// address stays whole and a mention that alerts is always one that shows.
     public static func accepted(_ ranges: [MentionRange], in text: String) -> [MentionRange] { valid(ranges, in: text) }
 
     private static let linkDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
 
     /// The web addresses in `text` (`http` and `https` only), as the conversation finds them.
-    /// `explicit`: the words spell the scheme ("https://…"); a bare "robin.dev" is a link only
-    /// where no mention covers it (a person may be called that). `NSDataDetector` is immutable
-    /// and safe to share across threads (Apple: `NSRegularExpression` "objects are immutable and
-    /// thread safe"; the conversation's measurer has shared one off the main thread since
-    /// 2026-12-05).
+    /// `explicit`: the words spell the scheme ("https://…"); a bare "robin.dev" is a link only where
+    /// no mention covers it (a person may be called that). `NSDataDetector` is immutable and safe to
+    /// share across threads.
     public static func links(in text: String) -> [(range: NSRange, url: URL, explicit: Bool)] {
         // Nothing that could be an address: no detector run (most messages).
         guard mightContainLink(text), let linkDetector else { return [] }
@@ -86,10 +82,9 @@ public enum MessageMentions {
         }
     }
 
-    /// Fast UTF-8 byte prefilter for `links(in:)`: true only when `text` contains `"://"` or an
-    /// ASCII `.` immediately flanked by host-label bytes (ASCII alphanumeric or UTF-8 non-ASCII
-    /// `>= 0x80` for IDN). Skips normal prose ending in `.`, `...`, `Mr. Smith`, or `1. `, while
-    /// never missing any valid HTTP/HTTPS URL or bare host.
+    /// Fast byte prefilter for `links(in:)`: true only when `text` contains `"://"` or an ASCII `.`
+    /// between two host-label bytes (ASCII alphanumeric, or non-ASCII for IDN). Skips prose ("Mr.
+    /// Smith", "...", "1. ") and never misses an HTTP/HTTPS URL or a bare host.
     static func mightContainLink(_ text: String) -> Bool {
         @inline(__always)
         func isHostByte(_ b: UInt8) -> Bool {
@@ -133,18 +128,17 @@ public enum MessageMentions {
         ranges.filter { $0.account != sender && members.contains($0.account) }
     }
 
-    /// The ranges that hold in `text`, in the one order every device uses (design §4.4):
-    /// (1) each alone: inside the text, 1 to `maxLength` units, both ends on a grapheme cluster
-    /// boundary (never inside an emoji or between the halves of a surrogate pair), words that
-    /// are neither blank nor hold a line break, and touching no web address; (2) the rest by
-    /// start, each dropped when it overlaps one already kept.
+    /// The ranges that hold in `text`, in the one order every device uses: (1) each alone: inside the
+    /// text, 1 to `maxLength` units, both ends on a grapheme cluster boundary (never inside an emoji
+    /// or a surrogate pair), words neither blank nor holding a line break, touching no web address;
+    /// (2) the rest by start, each dropped when it overlaps one already kept.
     public static func valid(_ ranges: [MentionRange], in text: String) -> [MentionRange] {
         guard !ranges.isEmpty else { return [] }
         let ns = text as NSString
         let count = ns.length
         let links = links(in: text).filter(\.explicit).map(\.range)
         let alone = ranges.enumerated().filter { _, r in
-            // `start <= count - length` before any sum: a stored or hostile start near Int.max never overflows.
+            // Compared before any sum: a stored or hostile start near Int.max never overflows.
             guard r.length >= 1, r.length <= maxLength, r.start >= 0, r.start <= count - r.length,
                   isBoundary(r.start, in: text), isBoundary(r.end, in: text)
             else { return false }
@@ -164,9 +158,9 @@ public enum MessageMentions {
         return out
     }
 
-    /// Whether a range's words name the reader (rule (c) of design §4.3): its current shown name
-    /// or `@` and its handle, without case, after NFC. A mention of you alerts only when your
-    /// name is the words it covers, never hidden or unrelated words.
+    /// Whether a range's words name the reader: their current shown name, or `@` and their handle,
+    /// without case, after NFC. A mention alerts only when your name is the words it covers, never
+    /// hidden or unrelated words.
     public static func wordsName(_ words: String, name: String?, handle: String?) -> Bool {
         let w = words.precomposedStringWithCanonicalMapping
         if let name = MentionDisplay.mentionName(name: name, handle: handle),
@@ -177,11 +171,11 @@ public enum MessageMentions {
         return false
     }
 
-    /// The accepted ranges of a message for a reader, the ones its sender supplied and the
-    /// `@handle`s an older sender typed (an account in the `text` body's `mentions` whose
-    /// `@handle` the text spells), in one set by the order of `valid(_:in:)`: supplied ranges
-    /// first where they overlap, never inside a web address. The `ping` rule and the bubble both
-    /// read this set, so a mention that alerts is always one that shows.
+    /// The accepted ranges of a message for a reader, in one set by the order of `valid(_:in:)`: the
+    /// ones its sender supplied, and the `@handle`s an old sender typed (an account in the `text`
+    /// body's `mentions` whose `@handle` the text spells). Supplied ranges win where they overlap. The
+    /// `ping` rule and the bubble both read this set, so a mention that alerts is always one that
+    /// shows.
     public static func readerRanges(
         supplied: [MentionRange], text: String, listed: [ID16], handles: (ID16) -> String?
     ) -> [MentionRange] {
@@ -210,9 +204,8 @@ public enum MessageMentions {
         ranges.map { ["a": $0.account.uuidString, "s": $0.start, "l": $0.length] }
     }
 
-    /// `@handle` written in `text` by hand (or by an older build), for each `(account, handle)`:
-    /// a range over the `@` and the handle, as protocol §8 "When `ping` stands" finds a mention.
-    /// Ranges already given win where they overlap.
+    /// `@handle` typed in `text`, for each `(account, handle)`: a range over the `@` and the handle, as
+    /// protocol §8 "When `ping` stands" finds a mention. Ranges already given win where they overlap.
     public static func handleRanges(in text: String, handles: [(account: ID16, handle: String)], besides given: [MentionRange] = []) -> [MentionRange] {
         guard text.contains("@") else { return [] }
         let ns = text as NSString
@@ -238,8 +231,8 @@ public enum MessageMentions {
             fresh.append(f)
             taken.append(f)
         }
-        // One per person, the first that holds: an `@handle` said a thousand times is one
-        // mention (and every reader, the NSE included, finds the same one).
+        // One per person, the first that holds: an `@handle` said a thousand times is one mention,
+        // and every reader, the NSE included, finds the same one.
         var seen = Set<ID16>()
         return valid(fresh, in: text).filter { seen.insert($0.account).inserted }
     }
@@ -253,9 +246,9 @@ public enum MessageMentions {
     }
 }
 
-/// A message's text as a reader shows it (docs/research/group-mentions-design.md §3.4): each
-/// mention drawn as the current name of its account, and every span (mentions and web
-/// addresses) in the shown text's UTF-16 units. One transformation for every reader.
+/// A message's text as a reader shows it: each mention drawn as the current name of its account,
+/// and every span (mentions and web addresses) in the shown text's UTF-16 units. One
+/// transformation for every reader.
 public struct MentionDisplay: Sendable {
     public struct Span: Hashable, Sendable {
         public let account: ID16
@@ -289,10 +282,9 @@ public struct MentionDisplay: Sendable {
 
     /// - Parameters:
     ///   - ranges: the accepted ranges (`MessageMentions`), in the sent text.
-    ///   - name: the current name to draw for a range, given its sent words; nil keeps the sent
-    ///     words. A reader names a range only when its words named that person
-    ///     (`MessageMentions.wordsName`) when the message came, never for unrelated words
-    ///     (design §3.4).
+    ///   - name: the current name to draw for a range, given its sent words; nil keeps them. A
+    ///     reader names a range only when its words named that person (`MessageMentions.wordsName`)
+    ///     when the message came, never for unrelated words.
     public static func make(text: String, ranges: [MentionRange], name: (MentionRange, String) -> String?) -> MentionDisplay {
         let ranges = MessageMentions.valid(ranges, in: text)
         // A mention wins over a bare address it covers; an explicit one was never accepted under it.
@@ -301,8 +293,8 @@ public struct MentionDisplay: Sendable {
         }.map { (range: $0.range, url: $0.url) }
         guard !ranges.isEmpty else { return MentionDisplay(text: text, mentions: [], links: sentLinks) }
         var keepSent = Set<Int>()
-        // A name that would join its neighbour into one character keeps the sent words; at most
-        // one more pass per range.
+        // A name that would join its neighbour into one character keeps the sent words; at most one
+        // more pass per range.
         for _ in 0...ranges.count {
             let built = build(text, ranges, name: name, keepSent: keepSent)
             let broken = built.mentions.enumerated().filter { _, span in

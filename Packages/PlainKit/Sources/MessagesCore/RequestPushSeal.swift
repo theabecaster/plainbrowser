@@ -2,10 +2,9 @@ import CryptoKit
 import Foundation
 
 /// A friend-request push's sealed `h` (wire §13, kind `r`): who asks, in which conversation, under
-/// which handle, for this device only. base64url(`nonce || AES-256-GCM(key, nonce, json, label)`)
-/// with key = `HMAC-SHA256(push_secret, label("plain.pushreq.v1"))`; the label is the additional
-/// data. APNs sees neither the handle nor the account (docs/decisions.md, "Friend-request
-/// notifications").
+/// which handle, for this device only, so APNs sees neither the handle nor the account.
+/// base64url(`nonce || AES-256-GCM(key, nonce, json, label)`) with key =
+/// `HMAC-SHA256(push_secret, label("plain.pushreq.v1"))`; the label is the additional data.
 public enum RequestPushSeal {
     static let label = "plain.pushreq.v1"
 

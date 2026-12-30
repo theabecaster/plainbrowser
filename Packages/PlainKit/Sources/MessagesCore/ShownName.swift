@@ -1,15 +1,14 @@
 import Foundation
 
-/// The one rule for the name Messages shows for a person: the name they set (their profile), and
-/// only when none came, their handle without Plain's own `plain.` namespace. Handles that start
-/// with `plain` are reserved for Plain's accounts (messages-auth.md §6.4 rule 6), so the prefix is
-/// never part of a person's name and never gives an avatar its initial.
+/// The one rule for the name Messages shows for a person: the name they set, and only when none
+/// came, their handle without Plain's own `plain.` namespace. Handles that start with `plain` are
+/// reserved for Plain's accounts (messages-auth.md §6.4 rule 6), so the prefix is never part of a
+/// person's name and never gives an avatar its initial.
 public enum ShownName {
     /// The reserved namespace a Plain-assigned handle starts with.
     static let namespace = "plain."
-    /// Plain's help account, by its reserved handle, and its name. Its profile came once, to the
-    /// device the account had then: after Start Fresh on another its chat was titled "team"
-    /// (team-report, 2026-12-29).
+    /// Plain's help account, by its reserved handle, and its name. Named here because a device that
+    /// joins the account later may never get its profile; its chat would then be titled "team".
     static let team = (handle: "plain.team", name: "Plain Team")
     /// What counts as blank around a name: space, tab and line breaks (a profile's name keeps no
     /// other controls), the same set in Swift and SQL.
@@ -19,9 +18,8 @@ public enum ShownName {
         given(name) ?? (handle.lowercased() == team.handle ? team.name : bare(handle))
     }
 
-    /// The name the person set, trimmed; nil when they set none (blank counts as none). Screens
-    /// that write a missing name as "@username" (Add Friends) ask this, so every screen agrees on
-    /// who has a name.
+    /// The name the person set, trimmed; nil when they set none (blank counts as none). Screens that
+    /// write a missing name as "@username" ask this, so every screen agrees on who has a name.
     public static func given(_ name: String?) -> String? {
         guard let name = name?.trimmingCharacters(in: blank), !name.isEmpty else { return nil }
         return name

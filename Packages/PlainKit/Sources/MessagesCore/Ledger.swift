@@ -2,11 +2,11 @@ import Foundation
 
 /// The rules of storage §6 "Own actions, self copies and deletion" (invariants I1 to I5, rules R1
 /// to R4, S6.5, S6.6, S6.6a, S6.13, S6.15, S6.18) as a pure state machine over one conversation
-/// on one device. The storage lane persists the same transitions in `messages.sqlite`; this value
-/// is the reference its tests compare against, and what the property tests exercise.
+/// on one device. The store makes the same transitions in `messages.sqlite`; its tests compare
+/// against this one.
 ///
-/// What it models: message rows, replay keys, failure rows and placeholders, parked effects, the
-/// outbox, `cleared_seq`. What it leaves out: attachments, counters, search, receipts' display.
+/// Models message rows, replay keys, failure rows and placeholders, parked effects, the outbox and
+/// `cleared_seq`. Leaves out attachments, counters, search and how receipts are shown.
 public struct ConversationLedger: Equatable, Sendable {
     public struct MessageKey: Hashable, Sendable {
         public let author: ID16
@@ -131,8 +131,8 @@ public struct ConversationLedger: Equatable, Sendable {
 
     // MARK: - Receiving (I1, I2, R1, R2)
 
-    /// One authenticated envelope, in queue order. This device's own `self` copy comes through
-    /// here like any envelope (R2): no rule reads an outbox row to decide whether it applies (I5).
+    /// One authenticated envelope, in queue order. This device's own `self` copy comes through here
+    /// too (R2): no rule reads an outbox row to decide whether it applies (I5).
     public mutating func ingest(_ e: Incoming) -> IngestOutcome {
         processedSeq = max(processedSeq, e.seq)
         // R1: checked here with no exception.
@@ -148,9 +148,9 @@ public struct ConversationLedger: Equatable, Sendable {
     private mutating func apply(_ e: Incoming, at seq: UInt64) -> IngestOutcome {
         let key = MessageKey(author: e.sender, clientID: e.clientID)
         if !(e.body.kind?.isMessage ?? true), let placeholder = messages[key], placeholder.isPlaceholder {
-            // The row that did not open was an effect, and it opens now: its placeholder and
-            // failure row go, and the effect applies at the placeholder's `seq` (the original
-            // row's), as a `resend` of it would: a newer edit applied meanwhile stays.
+            // The row that did not open was an effect, and it opens now: its placeholder and failure
+            // row go, and the effect applies at the placeholder's `seq`, as a `resend` of it would,
+            // so a newer edit applied meanwhile stays.
             messages[key] = nil
             clearFailures(for: key)
             return apply(e, at: placeholder.seq ?? seq)
@@ -165,8 +165,8 @@ public struct ConversationLedger: Equatable, Sendable {
                     row = Message(seq: seq, sentAt: e.sentAt, state: .sent, content: e.body)
                     clearFailures(for: key)
                 } else {
-                    // S6.18: the copy fills only delivery fields. It never changes content, so it
-                    // cannot undo a later edit or bring back an unsent message (I4).
+                    // S6.18: the copy fills only delivery fields, never content, so it cannot undo a later
+                    // edit or bring back an unsent message (I4).
                     if row.seq == nil { row.seq = seq }
                     if row.state == .queued || row.state == .failed { row.state = .sent }
                 }
@@ -190,7 +190,7 @@ public struct ConversationLedger: Equatable, Sendable {
         }
     }
 
-    /// The failure rows of one placeholder: this sender's, for this client id. Another account's
+    /// Clears one placeholder's failure rows: this sender's, for this client id. Another account's
     /// placeholder with the same client id keeps its own.
     private mutating func clearFailures(for key: MessageKey) {
         failures = failures.filter { !($0.key.sender == key.author && $0.key.clientID == key.clientID && $0.value) }
@@ -208,8 +208,8 @@ public struct ConversationLedger: Equatable, Sendable {
         guard row.state != .unsent else { return .dropped }
         switch e.body {
         case .editText(_, let text):
-            // The text of a text message, or the text beside a card or media. Card enrichment is a
-            // separate order (`card_data`), so a text edit applies to a card filled before or after.
+            // The text of a text message, or the text beside a card or media. Card enrichment
+            // (`card_data`) is ordered apart, so a text edit applies before or after it.
             let edited: Body
             switch row.content {
             case .text(_, let mentions): edited = .text(text: text, mentions: mentions)
@@ -220,16 +220,16 @@ public struct ConversationLedger: Equatable, Sendable {
             }
             guard e.sentAt <= row.sentAt + MessagesRules.editWindowMs, row.editCount < MessagesRules.maxEdits else { return .dropped }
             row.editCount += 1
-            // A text edit with a lower `seq` than one already applied changes no text and writes
-            // no history, and still counts toward the 5 (a held edit released late, L5).
+            // A text edit with a lower `seq` than one already applied changes no text and writes no
+            // history, and still counts toward the 5 (a held edit released late, L5).
             if seq > row.lastEffectSeq {
                 if let current = row.content { row.history.append(current) }
                 row.content = edited
                 row.lastEffectSeq = seq
             }
         case .editCard(_, let data):
-            // Once per target, within 24 h, only for a card that has only its address, and the
-            // address must stay the same. It does not count toward the 5 and writes no history.
+            // Once per target, within 24 h, only for a card that has only its address, which must
+            // stay the same. It does not count toward the 5 and writes no history.
             guard case .card(let card, let text) = row.content, card.isOnlyURL, !row.cardFilled, data.url == card.url,
                   e.sentAt <= row.sentAt + MessagesRules.cardDataWindowMs
             else { return .dropped }
@@ -257,8 +257,8 @@ public struct ConversationLedger: Equatable, Sendable {
         for e in waiting.sorted(by: { $0.seq < $1.seq }) { _ = applyEffect(e, on: key, at: e.seq) }
     }
 
-    /// Unsend erases, in one transaction (S6.6): content, edit history and count, reactions,
-    /// parked effects; unsealed outbox items that target it go, sealed ones keep only their bundle.
+    /// Unsend erases, in one transaction (S6.6): content, edit history and count, reactions and
+    /// parked effects. Unsealed outbox items that target it go; sealed ones keep only their bundle.
     private mutating func erase(_ key: MessageKey) {
         guard var row = messages[key] else { return }
         row.content = nil
@@ -279,10 +279,10 @@ public struct ConversationLedger: Equatable, Sendable {
         }
     }
 
-    /// A row that did not open (no prekey, or HPKE failed): nothing is authenticated, so only the
-    /// row's cleartext fields are known. Returns whether a placeholder was stored; no placeholder
-    /// means no `resend_request` either. No replay key is written, so a forged row cannot block
-    /// the real message.
+    /// A row that did not open (no prekey, or HPKE failed): nothing is authenticated, so only its
+    /// cleartext fields are known. Returns whether a placeholder was stored; without one, no
+    /// `resend_request` goes either. No replay key is written, so a forged row cannot block the real
+    /// message.
     public mutating func ingestUndecryptable(
         claimedSender: ID16, claimedDevice: ID16, clientID: ID16, seq: UInt64, nowMs: UInt64
     ) -> Bool {
@@ -306,9 +306,9 @@ public struct ConversationLedger: Equatable, Sendable {
         return true
     }
 
-    /// A `resend` is applied only when its original's failure row still has its placeholder and
-    /// the original has no replay key, from the same sender device; otherwise it is dropped and
-    /// writes nothing (protocol §11 rule 3, S6.5).
+    /// A `resend` applies only when its original's failure row, from the same sender device, still
+    /// has its placeholder and the original has no replay key; otherwise it is dropped and writes
+    /// nothing (protocol §11 rule 3, S6.5).
     private mutating func ingestResend(_ e: Incoming, _ original: Body.ResendOriginal) -> IngestOutcome {
         let failure = FailureKey(sender: e.sender, senderDevice: e.senderDevice, clientID: original.clientID)
         let key = MessageKey(author: e.sender, clientID: original.clientID)
@@ -330,8 +330,8 @@ public struct ConversationLedger: Equatable, Sendable {
             // `apply` fills the placeholder in place and deletes the failure row.
             return apply(recovered, at: seq)
         }
-        // Not a message (an edit, a reaction…): the placeholder goes, and the body is applied as
-        // its effect at the placeholder's `seq`, checked like any effect released late (L5).
+        // Not a message (an edit, a reaction…): the placeholder goes, and the body applies as an
+        // effect at the placeholder's `seq`, checked like any effect released late (L5).
         failures[failure] = nil
         messages[key] = nil
         return apply(recovered, at: seq)
@@ -348,15 +348,15 @@ public struct ConversationLedger: Equatable, Sendable {
         outbox[clientID] = OutboxItem(kind: .message, state: .ready, target: nil)
     }
 
-    /// An edit or reaction of the user's writes only its outbox item: the stored rows change when
-    /// its own envelope is ingested from the queue, in `seq` order with everyone else's (I1).
+    /// The user's edit or reaction writes only its outbox item: the stored rows change when its own
+    /// envelope is ingested from the queue, in `seq` order with everyone else's (I1).
     public mutating func sendEffect(clientID: ID16, kind: OutboxKind, target: MessageKey) {
         guard messages[target].map({ $0.state != .unsent && !$0.isPlaceholder }) ?? false else { return }
         outbox[clientID] = OutboxItem(kind: kind, state: .ready, target: target)
     }
 
-    /// An unsend of the user's erases the local rows at once, in the same transaction as its
-    /// outbox item. An own message never POSTed is cancelled instead: nothing is sent.
+    /// The user's unsend erases the local rows at once, in the same transaction as its outbox item.
+    /// An own message never POSTed is cancelled instead: nothing is sent.
     public mutating func sendUnsend(clientID: ID16, target: ID16) {
         let key = MessageKey(author: ownAccount, clientID: target)
         guard let row = messages[key], row.state != .unsent, !row.isPlaceholder else { return }
@@ -381,8 +381,8 @@ public struct ConversationLedger: Equatable, Sendable {
         switch answer {
         case .accepted(let seq), .idReused(let seq):
             guard item.kind == .message else {
-                // An edit or reaction is not applied by the answer: it stays, only as the pending
-                // drawing, until its own envelope is ingested. Other kinds are done.
+                // An accepted edit or reaction stays, only as the pending drawing, until its own envelope
+                // is ingested. Other kinds are done.
                 if case .accepted = answer, item.kind == .edit || item.kind == .reaction {
                     outbox[clientID]?.state = .accepted
                 } else {
@@ -416,8 +416,8 @@ public struct ConversationLedger: Equatable, Sendable {
         }
     }
 
-    /// Retry gives a failed message a new client id and a new outbox row. The old id stops naming
-    /// a message, so its key is written in the same transaction (R4): a late copy of the old send
+    /// Retry gives a failed message a new client id and a new outbox row. The old id stops naming a
+    /// message, so its key is written in the same transaction (R4): a late copy of the old send
     /// cannot add a second bubble. An unsent message has no Retry (I4).
     public mutating func retry(_ clientID: ID16, newClientID: ID16) {
         let old = MessageKey(author: ownAccount, clientID: clientID)
@@ -441,8 +441,8 @@ public struct ConversationLedger: Equatable, Sendable {
         replay.insert(ReplayKey(senderAccount: ownAccount, senderDevice: ownDevice, clientID: clientID))
     }
 
-    /// Deleting a message row deletes what hangs on it and writes the key of a row this account
-    /// authored. A placeholder writes no key: it was never authenticated; its failure row stays
+    /// Deletes a message row with what hangs on it, and writes the key of a row this account
+    /// authored. A placeholder writes no key, since it was never authenticated; its failure row stays
     /// without a message, so the same ciphertext makes no second placeholder.
     public mutating func deleteMessage(_ key: MessageKey) {
         guard let row = messages.removeValue(forKey: key) else { return }
@@ -457,8 +457,8 @@ public struct ConversationLedger: Equatable, Sendable {
     }
 
     /// The user deletes the conversation here: the cutoff is everything this device has processed.
-    /// Every message row goes, those without a `seq` too, with every outbox item and parked
-    /// effect. Returns the cutoff, the `through_seq` of the `sync` item for the other devices.
+    /// Every message row goes, those without a `seq` too, with every outbox item and parked effect.
+    /// Returns the cutoff, the `through_seq` of the `sync` item for the other devices.
     public mutating func deleteConversation() -> UInt64 {
         let cutoff = processedSeq
         delete(through: cutoff, own: true)

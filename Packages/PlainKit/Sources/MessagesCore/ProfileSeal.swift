@@ -2,8 +2,7 @@ import CryptoKit
 import Foundation
 
 /// The account's own profile as sealed for the server (protocol §9A): the name and photo under a
-/// key only the account key derives, so the server keeps it for the account's devices and never
-/// reads it.
+/// key only the account key derives, so the server never reads it.
 public enum ProfileSeal {
     public static let version: UInt8 = 1
     public static let format: UInt8 = 1
@@ -13,7 +12,7 @@ public enum ProfileSeal {
     static let padding = MessagesRules.profilePadding
     static let maxNameScalars = 64
     /// The largest photo a profile carries: with the JSON and the padding it stays under
-    /// `maxBlobBytes`. The app's photos (320 pixels, JPEG) are a small part of it.
+    /// `maxBlobBytes`.
     public static let maxPhotoBytes = 150_000
 
     public struct Profile: Equatable, Sendable {

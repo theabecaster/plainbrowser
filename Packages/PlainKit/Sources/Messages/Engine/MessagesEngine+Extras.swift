@@ -58,7 +58,7 @@ extension MessagesEngine {
         }
     }
 
-    // MARK: Share profile (docs/research/messages-share-profile.md §3 to §5)
+    // MARK: Share profile
 
     struct StagedCheck: Sendable {
         let account: ID16

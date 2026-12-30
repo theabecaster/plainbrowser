@@ -1208,7 +1208,7 @@ nonisolated extension ChatMeasurer {
     }
 }
 
-// MARK: Countdowns (chat-timer-plan §4.1)
+// MARK: Countdowns
 
 nonisolated extension ChatRowLayout {
     /// Between the words and the countdown's line, and between the ring and the time.

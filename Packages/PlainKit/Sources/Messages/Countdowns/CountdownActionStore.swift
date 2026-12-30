@@ -173,7 +173,7 @@ public struct CountdownRetentionResult: Equatable, Hashable, Sendable {
 }
 
 enum CountdownActionStore {
-    // MARK: Retention Deadlines (G12)
+    // MARK: Retention Deadlines
 
     nonisolated static func unreadAndCutExpiresAtMs(from baseMs: UInt64) -> UInt64 {
         let (sum, overflow) = baseMs.addingReportingOverflow(CountdownChoices.unreadAndCutRetentionMs)
@@ -1400,7 +1400,7 @@ enum CountdownActionStore {
         }
     }
 
-    // MARK: Lockstep Stop Helper (Q8)
+    // MARK: Lockstep Stop Helper
 
     /// `stop_lc`, `stop_mark`, `stop_remove_open` and `countdown_card_local.stop_end_open` always
     /// clear together.

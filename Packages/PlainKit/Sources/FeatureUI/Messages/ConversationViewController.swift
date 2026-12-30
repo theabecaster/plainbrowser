@@ -4258,7 +4258,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         model.setDraft(composer.text, mentions: composer.mentions, in: conversationID)
     }
 
-    // MARK: Mentions (docs/research/group-mentions-design.md)
+    // MARK: Mentions
 
     private func updateMentionPeople(_ messages: [ChatMessage]? = nil) {
         guard summary?.isGroup == true else {

@@ -251,7 +251,7 @@ public struct ResetProofVault: Sendable {
         }
     }
 
-    // MARK: The check credential (review N15)
+    // MARK: The check credential
 
     /// Keeps the ended session's token that asks, at each start, whether the account was deleted
     /// since. The caller sweeps first: another token kept there goes only once the vault holds it;

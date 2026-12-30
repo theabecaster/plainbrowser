@@ -59,7 +59,7 @@ public enum FixedChoices {
     /// new tab opens straight to search.
     public static let startMakingRest: TimeInterval = 10
 
-    // MARK: Haptics (docs/ui-reference.md, "Haptics"; docs/research/haptics.md)
+    // MARK: Haptics (docs/ui-reference.md, "Haptics")
 
     /// Two haptics closer than this are one event: the first, synced to the visual, wins. 60 ms is
     /// under one tap's duration and over the gap between two calls for the same moment.
@@ -74,7 +74,7 @@ public enum FixedChoices {
     /// small files are done sooner, and then their success is the one haptic.
     public static let hapticDownloadStartDelay: Duration = .milliseconds(150)
 
-    // MARK: Launch and return (docs/research/launch.md)
+    // MARK: Launch and return
 
     /// Away this long, Plain opens to a fresh search over the last tab: a short break comes back to
     /// the page being read, the next morning is a new errand. Well inside the shortest auto-archive
@@ -277,7 +277,7 @@ public enum FixedChoices {
     /// The spread's outer margin from the screen's safe edge: the phone's side margin. On an iPad
     /// the spread's centering adds to it.
     public static let introWideMargin: Double = 24
-    // MARK: Intro soundtrack (docs/research/intro-sound.md)
+    // MARK: Intro soundtrack
 
     /// The intros and Passport's sign-up play music whether the ringer is on or off. The volume
     /// buttons set its level, and one glyph turns it and the haptic music off or on for the app's
@@ -323,7 +323,7 @@ public enum FixedChoices {
     /// tapping Next quickly gives a moving mix, not a pile of figures.
     public static let soundtrackStingerGapBeats: Double = 2
 
-    // MARK: Intro haptic music (docs/research/intro-haptics.md)
+    // MARK: Intro haptic music
 
     /// The intro's music is also felt, made from the soundtrack's own notes, only while the music
     /// is heard (`introHapticsSilentVolume`). The music's one glyph turns both off and on.
@@ -460,7 +460,7 @@ public enum FixedChoices {
     /// a page doesn't use up the days.
     public static let defaultBrowserAskInSight: Duration = .seconds(1)
 
-    // MARK: Sign-in (docs/research/sign-in.md)
+    // MARK: Sign-in
 
     /// With the `com.apple.developer.web-browser` entitlement `WKWebView` handles passkeys for
     /// every site itself (`...web-browser.public-key-credential` is macOS only). Off, for a build
@@ -478,7 +478,7 @@ public enum FixedChoices {
     /// lands on one of these, so a site's remembered zoom always matches a step.
     public static let pageZoomSteps: [Double] = [0.5, 0.75, 0.85, 1.0, 1.15, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0]
 
-    // MARK: Desktop or mobile across the fold (docs/research/content-mode.md)
+    // MARK: Desktop or mobile across the fold
 
     /// Open, the page switches to the desktop site; closed, to the mobile site, reloading in place
     /// only when nothing would be lost, else at the next navigation. A per-site choice from Desktop
@@ -505,7 +505,7 @@ public enum FixedChoices {
     /// picture; a missed one leaves the phone site on the big screen.
     public static let contentModeSkipsResponsivePages = false
 
-    // MARK: Dark pages (docs/research/dark-mode.md)
+    // MARK: Dark pages
 
     /// Unchosen shows every site as it was made (docs/decisions.md, "Page appearance"): every
     /// converting engine gets some pages wrong, and a user who chose Dark or Light knows where the
@@ -613,7 +613,7 @@ public enum FixedChoices {
     public static let darkPagesVarScanCacheMaxLength = 512
     public static let darkPagesVarScanCacheMaxUnknowns = 16
 
-    // MARK: Page appearance, toward light (docs/research/notes.md, "Page appearance, both ways")
+    // MARK: Page appearance, toward light
 
     /// A page is lightened when its background's relative luminance is under this, about #505050.
     /// Mid greys and colored backgrounds are a design, not a dark theme; the gap up to
@@ -656,7 +656,7 @@ public enum FixedChoices {
     public static let lightPagesPicturePoints = 4
     public static let lightPagesContentRead = 300
 
-    // MARK: Translate Page (docs/research/translate.md)
+    // MARK: Translate Page
 
     /// The page's text stays on the phone, and it works offline once a language is downloaded.
     public static let translationOnDevice = true
@@ -690,7 +690,7 @@ public enum FixedChoices {
     /// only a page that will never report waits this long.
     public static let translateFirstPassTimeout: Duration = .seconds(20)
 
-    // MARK: Print and Save as PDF (docs/research/print-pdf.md)
+    // MARK: Print and Save as PDF
 
     /// Regions whose standard paper is US Letter (ISO 3166 codes); everywhere else gets A4. Nobody
     /// wants to pick a size.
@@ -707,7 +707,7 @@ public enum FixedChoices {
     /// thread is held, so the cue is committed to the screen before the hold (`PageExport.pdf`).
     public static let exportProgressPages = 20
 
-    // MARK: Cookie banners (docs/research/cookie-banners.md)
+    // MARK: Cookie banners
 
     /// Answered automatically, rejecting wherever the banner offers it: nobody reads them. A site
     /// that breaks can be turned off in Site Settings.
@@ -848,7 +848,7 @@ public enum FixedChoices {
     /// the list.
     public static let inputHistoryMatches = 2
 
-    // MARK: Reading list (docs/research/bookmarks.md)
+    // MARK: Reading list
 
     /// Favorites are the one list of kept pages, History and the archive find the rest, and the
     /// reading list holds pages saved to read once.
@@ -1023,7 +1023,7 @@ public enum FixedChoices {
     /// 100 phone-size previews at 3x are about 60 MB; the rest decode again in about a frame each.
     public static let tabGalleryPreviewCacheBytes = 64 * 1024 * 1024
 
-    // MARK: Duo layouts (docs/plan.md, section 6)
+    // MARK: Duo layouts
 
     /// A sidebar is docked only when the page beside it keeps this width, measured in layout after
     /// the sidebar and the system's bars, not on the window. Below it sites switch to their mobile
@@ -1229,7 +1229,7 @@ public enum FixedChoices {
     /// as an end.
     public static let sidePaneOverdragFactor = 0.25
 
-    // MARK: The side pane's divider (docs/research/resizable-pane.md)
+    // MARK: The side pane's divider
 
     /// The divider rests at Narrow (`sidePaneFraction`), Half and Two Thirds, where the page keeps
     /// `sidePanePageMinimumWidth` and the rest sits `sidePaneSnapSpacing` past the one before it.
@@ -1418,7 +1418,7 @@ public enum FixedChoices {
     /// the page sheet's address row (docs/decisions.md, "The SE's phone bar").
     public static let phoneBarForwardMinWidth: Double = 390
 
-    // MARK: The phone bar's grabber (owner, 2026-12-11; docs/decisions.md, "The phone bar's grabber")
+    // MARK: The phone bar's grabber (docs/decisions.md, "The phone bar's grabber")
 
     /// The grabber inside the pill's glass: a sheet grabber's form.
     public static let pillGrabberWidth: Double = 36
@@ -1468,7 +1468,7 @@ public enum FixedChoices {
     public static let linkPreviewMinimumHeight: Double = 120
     public static let linkPreviewMaximumAspect: Double = 1.3
 
-    // MARK: On-device AI (docs/research/browse-for-me.md)
+    // MARK: On-device AI
 
     /// Apple's on-device model only, never Private Cloud Compute or any server: the pages read stay
     /// on the phone. Where the model can't run, the entries are not there at all
@@ -1569,7 +1569,7 @@ public enum FixedChoices {
     /// open.
     public static let summariesLeaveNoTrace = true
 
-    // MARK: System integration (docs/research/system-integration.md)
+    // MARK: System integration
 
     /// No page in Spotlight or Siri suggestions, by title, address or text, and no App Shortcut
     /// phrase that names one: a look at Spotlight on a borrowed phone should not show what someone
@@ -1615,7 +1615,7 @@ public enum FixedChoices {
     /// imported favorites.
     public static let favoriteIconSaveBatchSize = 16
 
-    // MARK: Gestures and keys (docs/research/gestures.md)
+    // MARK: Gestures and keys
 
     /// More scrolls off a phone's menu and is never reached by hand.
     public static let historyMenuLimit = 15
@@ -1698,7 +1698,7 @@ public enum FixedChoices {
     public static let sidePaneFieldPadding: Double = 10
     public static let sidePaneFieldSymbolGap: Double = 6
 
-    // MARK: Split tab entry (docs/research/split-tab-entry.md)
+    // MARK: Split tab entry
 
     /// Two tabs side by side are one entry in the strip and the sidebar, and stay one while
     /// another tab is on screen.
@@ -1713,7 +1713,7 @@ public enum FixedChoices {
     /// Two Close "<title>" items fit a menu's width on the Duo's inner screen without wrapping.
     public static let splitEntryMenuTitleLimit = 24
 
-    // MARK: Sidebar: drag to split, pinch apart to separate (owner, 2026-12-02)
+    // MARK: Sidebar: drag to split, pinch apart to separate
     // The strip uses the same values along its row (`TabStripCombine`).
 
     /// A dragged tab combines onto a row while the finger is in its middle: this share of the row's
@@ -1775,7 +1775,7 @@ public enum FixedChoices {
     /// depends on layout that changes between pages of a site, so the tap is refused.
     public static let hiddenItemPathSteps = 4
 
-    // MARK: Import from another browser (docs/research/import.md)
+    // MARK: Import from another browser
 
     /// An imported page weighs the visits the other browser counted, but no more than this (a month
     /// of daily visits), so one page visited thousands of times can't bury everything Plain sees

@@ -715,7 +715,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
         return id
     }
 
-    // MARK: Countdowns (the `countdown` scenario, chat-timer-plan §4.1)
+    // MARK: Countdowns (the `countdown` scenario)
 
     public func send(text: String, mentions: [ChatComposerMention], card: PostCard?, replyingTo: UUID?, countdown seconds: Int,
                      in conversation: UUID) -> UUID {
@@ -2461,7 +2461,7 @@ nonisolated enum FixturePictures {
     }
 }
 
-// MARK: - Photos, videos and files (media-ui lane)
+// MARK: - Photos, videos and files
 
 extension MessagesFixtureModel {
     nonisolated public enum MediaConversation {

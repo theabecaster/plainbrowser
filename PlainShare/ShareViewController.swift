@@ -1231,7 +1231,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         }
     }
 
-    // MARK: The note's length (review M7)
+    // MARK: The note's length
 
     static let noteCut = String(localized: "Your note was shortened to fit.")
     static let sendLaterTitle = String(localized: "Send Later from Plain")

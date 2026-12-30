@@ -691,7 +691,7 @@ public actor CountdownEffectsRunner {
             || !waitingTaps.isEmpty
     }
 
-    // MARK: Trigger Entry Points (plan §5.2 items 1–14)
+    // MARK: Trigger Entry Points
 
     /// Reads no SQLite and opens no absent journal.
     private func hasExternalCountdownArtifacts() async -> Bool {
@@ -1320,7 +1320,7 @@ public actor CountdownEffectsRunner {
         schedulePass()
     }
 
-    // MARK: Serial Non-Reentrant Pass Loop (plan §5.2 steps 1–6)
+    // MARK: Serial Non-Reentrant Pass Loop
 
     private func runLoop() async {
         defer {
@@ -3182,7 +3182,7 @@ public actor CountdownEffectsRunner {
         }
     }
 
-    // MARK: Work Execution & Unified Locked-Op Scaffold (G13)
+    // MARK: Work Execution & Unified Locked-Op Scaffold
 
     private func executeWork(_ work: CountdownWork, key: String, snapshot: PassSnapshot) async {
         let ownership = OpOwnership(snapshot.ctx)

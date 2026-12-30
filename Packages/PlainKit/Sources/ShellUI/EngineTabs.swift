@@ -362,7 +362,7 @@ final class EngineTabs {
         scheduleChange()
     }
 
-    // MARK: The post viewer's page (docs/research/post-viewing.md)
+    // MARK: The post viewer's page
 
     /// A regular tab that is in no list: the post viewer's page. The pool owns its web view; the store never hears of it, so it has no
     /// card, no saved state and no place in iCloud tabs, until `adoptDetached`.
@@ -426,7 +426,7 @@ final class EngineTabs {
         store.swapPanes(in: window)
     }
 
-    // MARK: Splits (docs/research/split-tab-entry.md)
+    // MARK: Splits
 
     func splits(private isPrivate: Bool) -> [TabSplit] {
         store.window(windowID)?.splits.filter { $0.tabs.first.flatMap { store.tabs[$0]?.isPrivate } == isPrivate } ?? []

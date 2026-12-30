@@ -777,7 +777,7 @@ public final class TabStore {
         saveSession()
     }
 
-    // MARK: Splits (docs/research/split-tab-entry.md)
+    // MARK: Splits
 
     /// The two tabs of a split are tabs of their own again. When it is on screen the window shows
     /// its focused tab alone.

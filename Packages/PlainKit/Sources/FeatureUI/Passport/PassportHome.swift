@@ -387,7 +387,7 @@ public final class PassportHomeModel {
         answerEmailCode(nil)
     }
 
-    // MARK: Setting up (review B3, docs/messages-protocol.md §6 "Asking first")
+    // MARK: Setting up (docs/messages-protocol.md §6 "Asking first")
 
     /// Where setting up this iPhone stands, when it needs a line or a choice; nil once ready.
     public var setupStep: MessagesSetupStep? {

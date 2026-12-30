@@ -4,7 +4,7 @@ import DesignSystem
 import PerfSignposts
 import UIKit
 
-// MARK: - A split as one tab entry (docs/research/split-tab-entry.md)
+// MARK: - A split as one tab entry
 
 extension BrowserViewController {
     /// A step toward the drag-to-split tip, shown over the list the drag landed in.

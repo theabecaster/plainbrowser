@@ -7,7 +7,7 @@ import Storage
 import UIKit
 import WebEngine
 
-// MARK: - Reading list (docs/research/bookmarks.md)
+// MARK: - Reading list
 
 extension BrowserViewController {
     /// `url` is the address the menu acts on (`pageAddress`).

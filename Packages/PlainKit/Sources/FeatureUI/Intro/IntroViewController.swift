@@ -646,7 +646,7 @@ public final class IntroViewController: UIViewController {
         }
     }
 
-    // MARK: Update intros (docs/research/update-intro.md)
+    // MARK: Update intros
 
     /// The update intro comes in as the splash's window goes. No zoom: the dive already carried the
     /// movement.

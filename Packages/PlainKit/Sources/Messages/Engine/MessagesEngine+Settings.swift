@@ -432,7 +432,7 @@ extension MessagesEngine {
         }
     }
 
-    // MARK: One-time moments (owner, 2026-12-16, countdown-answers-clear)
+    // MARK: One-time moments
 
     /// The topics this device knows the account has had (`settings.taught`).
     nonisolated static func taughtTopics(in db: Database) throws -> Set<String> {
@@ -475,7 +475,7 @@ extension MessagesEngine {
         if CountdownIntroFile.add(tag) { await countdownEffectsRunner?.redrawLiveCards() }
     }
 
-    // MARK: The quick reactions (any-emoji-reactions, owner 2026-12-19)
+    // MARK: The quick reactions
 
     // Reaction uses never go in `settings.pending`: an older Plain fails on a kind it does not know
     // and could drop the rest of the list with it. This device's own uses not yet in the record

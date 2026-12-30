@@ -1578,7 +1578,7 @@ extension MessagesEngine {
         emit(.unsentCount(Int(count)))
     }
 
-    // MARK: Left out ("Not delivered to Ana", protocol §6 rule 2; review M3)
+    // MARK: Left out ("Not delivered to Ana", protocol §6 rule 2)
 
     /// Who a message send left out, with what was sent, in the send's transaction. The accounts it
     /// reached are delivered; a copy already made for an account stays as it is.

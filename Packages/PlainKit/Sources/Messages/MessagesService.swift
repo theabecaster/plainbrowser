@@ -434,7 +434,7 @@ public final class MessagesService {
 
     public func retrySetup() { Task { await backend.retrySetup() } }
 
-    // MARK: Use Another Device (key-recovery-design §4)
+    // MARK: Use Another Device
 
     /// Asks whether a scan can work for this phone (the card's Use Another Device).
     public func refreshJoinAvailability() { Task { await backend.refreshJoinAvailability() } }
@@ -714,7 +714,7 @@ public final class MessagesService {
         Task { await backend.loadAttachment(messageID: messageID, index: index, conversationID: conversationID) }
     }
 
-    // MARK: Gallery (docs/research/chat-gallery-design.md)
+    // MARK: Gallery
 
     public func galleryPage(_ tab: GalleryTab, conversationID: String, after cursor: GalleryCursor?, includeHidden: Bool) async -> GalleryPage {
         await backend.galleryPage(tab, conversationID: conversationID, after: cursor, includeHidden: includeHidden)

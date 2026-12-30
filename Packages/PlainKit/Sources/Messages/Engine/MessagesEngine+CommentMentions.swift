@@ -591,7 +591,7 @@ extension MessagesEngine {
         }
     }
 
-    // MARK: The 24-hour count (design §2.3)
+    // MARK: The 24-hour count
 
     /// For each friend, in the last 24 hours: this device's `waiting` rows plus the union, by
     /// `client_id`, of its `queued` and `unsent` rows and the mention cards from this account it
@@ -1322,7 +1322,7 @@ extension MessagesEngine {
         }
     }
 
-    // MARK: Remove My Name (design §1.4)
+    // MARK: Remove My Name
 
     /// The mark is written only to the store of the account that asked: its own name may still be
     /// in the comment for another. The request goes only while `account` is signed in, checked in
@@ -1386,7 +1386,7 @@ extension MessagesEngine {
         }
     }
 
-    // MARK: Your Name in Comments (design §1.4a)
+    // MARK: Your Name in Comments
 
     /// Bound to the account that opened the list: the read goes only while it is signed in, and a
     /// late answer is not given to another.
@@ -1430,7 +1430,7 @@ extension MessagesEngine {
         return .success(names.page)
     }
 
-    // MARK: The tap's check (design §3 step 3)
+    // MARK: The tap's check
 
     func commentMentionTarget(for tap: CommentMentionTap) async -> CommentMentionTarget? {
         await boot()

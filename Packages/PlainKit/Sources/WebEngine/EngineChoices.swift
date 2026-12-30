@@ -7,7 +7,7 @@ import UIKit
 /// Values the web engine decides for the user, each with its reason. The ones shared with other
 /// modules are in BrowserCore's `FixedChoices`.
 nonisolated public enum EngineChoices {
-    // MARK: Tab tiers (docs/plan.md, "Engine rules" 2)
+    // MARK: Tab tiers
 
     /// Tabs that keep a web view, visible ones included. Hidden ones are suspended by WebKit and
     /// cost about 3-5 MB each; switching back to one is instant. Older tabs are discarded to
@@ -83,7 +83,7 @@ nonisolated public enum EngineChoices {
     /// opens without the image items.
     public static let pressedElementTimeout: Duration = .milliseconds(120)
 
-    // MARK: Thumbnails (docs/plan.md, "Engine rules" 3)
+    // MARK: Thumbnails
 
     /// Pixels per point of `FixedChoices.thumbnailWidth`: a 3x screen's pixels on a card. At 2x a
     /// card reads blurry.
@@ -102,7 +102,7 @@ nonisolated public enum EngineChoices {
     /// disk.
     public static let thumbnailMemoryBytes = 40 * 1024 * 1024
 
-    // MARK: Desktop or mobile site (docs/plan.md, section 4b)
+    // MARK: Desktop or mobile site
 
     /// Off the iPhone, a pane whose shorter side is at least this wide gets desktop sites: a full
     /// iPad window does, a narrow iPad split does not.
@@ -118,7 +118,7 @@ nonisolated public enum EngineChoices {
     }
     #endif
 
-    // MARK: Media (docs/research/media-playback.md)
+    // MARK: Media
 
     /// Whether pages may use the Fullscreen API: as Safari, on iPad and Mac but never on iPhone.
     /// Without it a site's player (YouTube, Vimeo, X) falls back to the video's own fullscreen, the
@@ -144,7 +144,7 @@ nonisolated public enum EngineChoices {
     public static let externalAppLimit = 2
     public static let externalAppWindow: Duration = .seconds(10)
 
-    // MARK: Links that belong to an app (docs/research/app-links.md, section 6)
+    // MARK: Links that belong to an app
 
     /// How long a link from another app waits for iOS to say whether an app takes it before its tab
     /// shows, unloaded. A failure fallback only, far past any measured answer: a link must never be
@@ -171,7 +171,7 @@ nonisolated public enum EngineChoices {
     /// Its links are handled inside Plain, never offered to an app.
     public static let plainHost = "plainbrowser.com"
 
-    // MARK: Crash recovery (docs/plan.md, "Engine rules" 6)
+    // MARK: Crash recovery
 
     /// Automatic reloads after a web content crash within `crashWindow`. One more crash shows the
     /// shell's "page crashed" state.

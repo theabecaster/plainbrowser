@@ -88,7 +88,7 @@ final class ChatComposerView: UIView, UITextViewDelegate {
         didSet { if oldValue != isEditingMessage { refreshCountdownWays() } }
     }
 
-    // MARK: Group mentions (docs/research/group-mentions-design.md §3.2, §3.3)
+    // MARK: Group mentions
 
     let mentionList = ComposerMentionList()
     /// The names in the field, the suggestions and their keys.
@@ -604,7 +604,7 @@ final class ChatComposerView: UIView, UITextViewDelegate {
         hideMentionSuggestions()
     }
 
-    // MARK: Countdowns (chat-timer-plan §4.1)
+    // MARK: Countdowns
 
     /// Hold Send: a pick sends at once with that countdown. + › Countdown: a pick sits above the field
     /// as a chip. Gestures are never the only way. While someone else's countdown runs both stay,

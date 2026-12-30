@@ -148,7 +148,7 @@ public final class BrowserWindow: UIWindow {
     public static var tabSwitchQueued: (@MainActor () -> Void)?
     #endif
 
-    // MARK: The launch's touches and keys (docs/research/update-intro.md §3.1)
+    // MARK: The launch's touches and keys
 
     /// While an update intro may still come in at launch; nothing below is recorded otherwise.
     public var watchesLaunchInput = false {

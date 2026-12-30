@@ -7,7 +7,7 @@ import PlainShared
 
 /// Decides reminders, delivered rows, Live Activities, and App Group records.
 public enum CountdownEffects {
-    // MARK: Reminder Identifiers (§13.3; lead ruling 2026-12-13 #6)
+    // MARK: Reminder Identifiers
 
     /// Also the prefix of the legacy form, `countdown.<key>`.
     public static let reminderIDPrefix = "countdown."
@@ -1106,7 +1106,7 @@ public enum CountdownEffects {
         return earliest
     }
 
-    // MARK: The Three Writers of `rem` + Read-Back Reconcile (`Reducer.swift`, `Effects.swift`, G13)
+    // MARK: The Three Writers of `rem` + Read-Back Reconcile
 
     /// Resolves open intents and card sightings against the system's current lists: the final fact
     /// wins over an unfinished intent.

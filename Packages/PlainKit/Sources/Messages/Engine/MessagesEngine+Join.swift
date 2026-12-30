@@ -672,7 +672,7 @@ extension MessagesEngine {
         return .unconfirmed
     }
 
-    // MARK: The Share sheet's line (key-recovery-design §3, J19)
+    // MARK: The Share sheet's line
 
     /// A file whose presence says this phone is setting up.
     func noteSettingUpForExtensions(_ state: MessagesAccountState) {
@@ -688,7 +688,7 @@ extension MessagesEngine {
         }
     }
 
-    // MARK: This device's own copy of the key (key-recovery-design §7.3)
+    // MARK: This device's own copy of the key
 
     private var forgetLocalKeyURL: URL? { config.directory?.appending(path: "forget-local-key") }
 

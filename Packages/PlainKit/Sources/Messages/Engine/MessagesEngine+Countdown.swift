@@ -2185,7 +2185,7 @@ extension MessagesEngine {
     }
     #endif
 
-    // MARK: Effects runner triggers (l2-design-plan §5.2)
+    // MARK: Effects runner triggers
 
     private var hasPendingCountdownSignOut: Bool {
         countdownSignOutsInFlight > 0 || pendingCountdownEffects.contains(where: \.isSignOut)

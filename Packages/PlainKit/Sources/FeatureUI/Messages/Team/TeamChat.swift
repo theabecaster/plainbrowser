@@ -663,7 +663,7 @@ public final class TeamChat {
     /// Questions go to Plain's AI now. Read live.
     var aiAnswersOn: Bool { isTrusted && !transport.isBlocked() && aiChoice == true }
 
-    // MARK: Plain's AI: the card and the choice (team-ai-consent, 2026-12-20)
+    // MARK: Plain's AI: the card and the choice
 
     private func askAccountChoiceIfNeeded() {
         // Once per run, whatever this phone knows: Plain Team's record is the account's, and its answer
@@ -1152,7 +1152,7 @@ public final class TeamChat {
         Signposts.signposter.endInterval(wait.signpost, wait.interval, "2")
     }
 
-    // MARK: Device details (docs/research/team-assistant-next.md §2)
+    // MARK: Device details
 
     /// What a device card shows and Share sends.
     func deviceDetails(lang: String) -> TeamDeviceDetails {
@@ -1472,7 +1472,7 @@ public final class TeamChat {
         isBlockedOffer(entry, blocked: blocked) ? line(.blocked, entry.report?.facts?.lang ?? HelpText.language(of: entry.text)) : entry.text
     }
 
-    // MARK: Reporting an answer (docs/messages-moderation.md §5.1, team-report)
+    // MARK: Reporting an answer (docs/messages-moderation.md §5.1)
 
     /// Plain Team's answers as this chat shows them, for the report sheet: the AI's, the phone's own
     /// and its status lines. Never the person's questions, nor the AI card.

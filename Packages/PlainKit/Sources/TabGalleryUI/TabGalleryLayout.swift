@@ -278,7 +278,7 @@ struct TabGalleryMetrics: Equatable {
         return CGPoint(x: x, y: y)
     }
 
-    // MARK: Split cards (docs/research/tab-model-2026-11-30.md, section 6.1)
+    // MARK: Split cards
 
     /// Each card's slot. A split's right half (`rightHalves`, by index; its left half is the card
     /// before it) shares its left half's slot: a split is one card, one unit wide.

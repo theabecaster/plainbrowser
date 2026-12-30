@@ -139,7 +139,7 @@ extension BrowserViewController {
         scheduleGalleryPrewarm()
     }
 
-    // MARK: Update intros (docs/research/update-intro.md §3.4, §3.5)
+    // MARK: Update intros
 
     /// The launch search is open and empty, with nothing over it (docs/decisions.md, "Update intros").
     public var isInUntouchedLaunchSearch: Bool {

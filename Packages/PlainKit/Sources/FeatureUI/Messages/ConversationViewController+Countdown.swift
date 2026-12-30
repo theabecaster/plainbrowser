@@ -41,7 +41,7 @@ extension ConversationViewController {
         model.answerCountdown(answer, on: message.id, in: conversationID)
     }
 
-    // MARK: An answer being taken (countdown-answer-pending, owner 2026-12-19)
+    // MARK: An answer being taken
 
     private func beginCountdownAnswerWait(_ answer: CountdownAnswer, on id: UUID) {
         let interval = Signposts.signposter.beginInterval(Signposts.messagesCountdownAnswerPending, id: Signposts.signposter.makeSignpostID())
@@ -92,7 +92,7 @@ extension ConversationViewController {
         collectionView.visibleCells.lazy.compactMap { $0 as? ChatMessageCell }.first { $0.message?.id == id }
     }
 
-    // MARK: The one-time moment (owner, 2026-12-16, countdown-answers-clear)
+    // MARK: The one-time moment
 
     /// Asks once as the chat loads whether this account has had the moment. An answer or a close
     /// meanwhile wins over the read.

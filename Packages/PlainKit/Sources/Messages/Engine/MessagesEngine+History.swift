@@ -526,7 +526,7 @@ extension MessagesEngine {
         }
     }
 
-    // MARK: Delete for me (MS-212)
+    // MARK: Delete for me
 
     /// `seq` is 0 if the message had none.
     struct DeletedEntry: Sendable, Hashable {

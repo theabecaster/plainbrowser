@@ -2038,7 +2038,7 @@ extension MessagesEngine {
         }
     }
 
-    // MARK: Setup choices (review B3)
+    // MARK: Setup choices
 
     /// Set Up Again: a new account key, after the person chose it. A sign-in that is not fresh
     /// throws `.reauthRequired`; the Passport reauthenticates and calls again.
@@ -3464,7 +3464,7 @@ extension MessagesEngine {
         }
     }
 
-    // MARK: Ended tokens: "Sign in again" after a deletion (review N15) and reset proofs (auth §7.8)
+    // MARK: Ended tokens: "Sign in again" after a deletion and reset proofs (auth §7.8)
 
     /// Every place a build kept a session's token goes into the vault before a step may destroy one
     /// (`ResetProofVault.sweep`). `ending`: the session's own token goes too; otherwise a live

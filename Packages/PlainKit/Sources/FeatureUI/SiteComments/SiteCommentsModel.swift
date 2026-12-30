@@ -1701,7 +1701,7 @@ public struct SiteCommentPerson: Identifiable {
         Haptic.success.play()
     }
 
-    // MARK: The site's owner (docs/research/site-claim-design.md §4.5)
+    // MARK: The site's owner
 
     var ownClaim: SiteClaim? { isSignedIn ? claims?.claim(for: host) : nil }
     public var canManage: Bool { ownClaim?.canManage == true }
@@ -1912,7 +1912,7 @@ public struct SiteCommentPerson: Identifiable {
 
     var didEmpty: Bool { scope == .hidden && phase == .thread && threads.isEmpty && !hasMore && ownerActs == 0 }
 
-    // MARK: Comment mentions (docs/research/comment-mentions-design.md)
+    // MARK: Comment mentions
 
     var field: SiteCommentsField {
         if let fieldStore { return fieldStore }

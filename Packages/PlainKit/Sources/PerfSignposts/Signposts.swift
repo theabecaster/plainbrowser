@@ -813,7 +813,7 @@ public enum Signposts {
     public static let importChoose: StaticString = "import.choose"
 
     #if DEBUG
-    // MARK: Messages phase 0 proofs (Debug only; docs/research/messages-proofs.md)
+    // MARK: Messages phase 0 proofs (Debug only)
 
     // The post zoom's intervals are in `Signposts+MessagesUI.swift`.
     /// Event: a proof screen opened (message: which).

@@ -1439,7 +1439,7 @@ final class ChatMessageCell: UICollectionViewCell {
         }
     }
 
-    // MARK: VoiceOver (review M31)
+    // MARK: VoiceOver
 
     var accessibilityActionsProvider: (() -> [UIAccessibilityCustomAction])?
 
@@ -1707,7 +1707,7 @@ final class ChatMessageCell: UICollectionViewCell {
 
     var captionView: UIView? { layout?.media != nil && layout?.bubble != nil ? bubbleView : nil }
 
-    // MARK: Countdowns (chat-timer-plan §4.1)
+    // MARK: Countdowns
 
     private func showCountdown(_ message: ChatMessage, layout: ChatRowLayout, fonts: ChatFonts, own: Bool) {
         let c = coverShows ? nil : message.countdown

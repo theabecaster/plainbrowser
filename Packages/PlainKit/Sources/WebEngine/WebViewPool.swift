@@ -635,7 +635,7 @@ public final class WebViewPool {
         return (webView, controller)
     }
 
-    // MARK: - Warm-up (docs/plan.md, "Engine rules" 1)
+    // MARK: - Warm-up
 
     /// Creates one offscreen web view and starts its WebContent and Networking processes: the first
     /// web view costs 47–100+ ms, later ones 2–8 ms. Call it once the first frame is on screen,
@@ -2034,7 +2034,7 @@ public final class WebViewPool {
         Task { await store.setAllowed(allowed, [permission], forSite: site, ifNotClearedSince: mark) }
     }
 
-    // MARK: - Switched-off features (docs/research/permissions-states.md)
+    // MARK: - Switched-off features
 
     private func startSystemAccess() {
         guard !systemAccessStarted else { return }

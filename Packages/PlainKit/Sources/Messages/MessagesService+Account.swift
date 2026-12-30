@@ -196,7 +196,7 @@ extension MessagesService {
     /// The name step is not asked again on this device.
     public func declineProfileName() async { await backend.declineProfileName() }
 
-    // MARK: Share profile (docs/research/messages-share-profile.md)
+    // MARK: Share profile
 
     /// Looks a code's handle up and applies the trust rules. `k` is the code's 22 characters, or
     /// nil; `scanned` is true only for Plain's own scanner. Nothing is pinned here. Throws

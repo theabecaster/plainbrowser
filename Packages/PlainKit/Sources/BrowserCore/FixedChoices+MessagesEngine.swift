@@ -162,9 +162,6 @@ extension FixedChoices {
     /// this the server is filling the device, and the rest show as messages that couldn't be
     /// opened.
     public static let messagesHeldEnvelopesPerConversation = 1000
-    /// How long an envelope whose sender's device no list shows waits for one: the 7 days of
-    /// protocol §11. Past it, a message shows as one that couldn't be opened.
-    public static let messagesPendingEnvelopeMaxAge: TimeInterval = 7 * 86_400
 }
 
 extension FixedChoices {

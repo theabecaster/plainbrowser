@@ -57,8 +57,8 @@ import Testing
         return group
     }
 
-    /// Ana's message to Ben that names `version`, from `device` (nil: her own).
-    private func made(_ g: Group, version: UInt64, device: ID16? = nil, key other: DeviceKey? = nil) async throws -> Made {
+    /// Ana's message to Ben that names `version`.
+    private func made(_ g: Group, version: UInt64) async throws -> Made {
         let state = try #require(await g.ben.engine.chain(of: g.id)).receiveState
         let ana = try #require(await g.pair.ana.engine.own), ben = try #require(await g.ben.engine.own)
         // One the server holds: a key it does not know goes at the next start.
@@ -69,11 +69,10 @@ import Testing
         let body = Data(#"{"t":"text","text":"far","mentions":[]}"#.utf8)
         let header = EnvelopeHeader(
             envelopeClass: .message, notify: .normal, conversationID: g.id, membershipVersion: version, membershipHash: state.hash,
-            senderAccount: ana.account, senderDevice: device ?? ana.device, recipientAccount: ben.account, recipientDevice: ben.device,
+            senderAccount: ana.account, senderDevice: ana.device, recipientAccount: ben.account, recipientDevice: ben.device,
             prekeyID: prekey.prekeyID, clientID: client, senderTs: now, reply: nil, bodyLen: UInt32(body.count), bodyHash: Crypto.sha256(body)
         )
-        let own = try g.pair.ana.secrets.deviceKey()
-        let key = try #require(other ?? own)
+        let key = try #require(try g.pair.ana.secrets.deviceKey())
         let sealed = try Envelope.seal(header: header, body: body, deviceKey: key, recipientPrekey: prekey.publicKey)
         return Made(header: header, body: body, key: key, row: [
             "kind": "envelope", "at": now, "conversation_id": g.text, "sender_account": ana.account.uuidString,
@@ -84,11 +83,11 @@ import Testing
     }
 
     /// An envelope Ben's phone already holds, as `holdEnvelope` stores it.
-    private func hold(_ made: Made, _ g: Group, reason: Int64, days: UInt64 = 0) async throws {
+    private func hold(_ made: Made, _ g: Group, reason: Int64) async throws {
         let header = made.header, h = header.encoded()
         let sig = try made.key.signing.sign(Envelope.signedBytes(header: h))
         let bytes = SignedBlob.encode(h, SignedBlob.encode(made.body, sig))
-        let at = Int64(g.pair.clock.now - days * MessagesRules.dayMs)
+        let at = Int64(g.pair.clock.now)
         let store = try #require(await g.ben.engine.store)
         try await store.write { db in
             try db.execute(
@@ -231,22 +230,9 @@ import Testing
     @Test func aRefusalOfAHeldEnvelopesCommitsEndsIt() async throws {
         let g = try await group()
         try await hold(try await made(g, version: 2), g, reason: 1)
-        await refuseCommits(g, status: 400, code: "malformed")
-        await g.ben.engine.resumeHeld(from: nil)
-        #expect(await g.held() == 0)
-        await g.pair.stop()
-    }
-
-    /// Protocol §11: one whose device no list shows waits 7 days, then says it couldn't be opened.
-    @Test func anEnvelopeFromAnUnknownDeviceWaitsSevenDays() async throws {
-        let g = try await group()
-        try await hold(try await made(g, version: 1, device: .random()), g, reason: 0, days: 6)
-        await g.ben.engine.resumeHeld(from: nil)
-        #expect(await g.held() == 1)
-        #expect(await g.ben.texts(in: g.text).last == "before")
         // A place in a queue that was reset since: the queue's own place stays.
         try await g.ben.engine.store?.write { db in try db.execute(sql: "UPDATE held_envelope SET queue_number = 1 << 40") }
-        g.pair.clock.advance(2 * 86_400)
+        await refuseCommits(g, status: 400, code: "malformed")
         await g.ben.engine.resumeHeld(from: nil)
         #expect(await g.held() == 0)
         #expect(await g.failures() == [0])
@@ -255,86 +241,36 @@ import Testing
         await g.pair.stop()
     }
 
-    /// Without the newest list nothing says the device is still unknown.
-    @Test func anOldEnvelopeStaysWhileTheListCannotBeRead() async throws {
+    /// One held for a commit's actor may wait on that person's identity change.
+    @Test func oneThatWaitsForACommitsActorStays() async throws {
         let g = try await group()
-        let ana = try #require(await g.pair.ana.engine.own).account.uuidString
-        try await hold(try await made(g, version: 1, device: .random()), g, reason: 0, days: 8)
-        await g.pair.server.refuse("GET /v1/accounts/\(ana)/devices", times: 1, status: 503, code: "unavailable")
+        try await hold(try await made(g, version: 2), g, reason: 2)
+        await refuseCommits(g, status: 404, code: "not_found", times: 1)
         await g.ben.engine.resumeHeld(from: nil)
         #expect(await g.held() == 1)
         await g.ben.engine.resumeHeld(from: nil)
-        #expect(await g.held() == 0)
+        #expect(await g.held() == 1, "nor does an answer without its commits end it")
         await g.pair.stop()
     }
 
-    /// Whatever it waited for first: only its device is missing now.
-    @Test(arguments: [1, 2] as [Int64]) func anOldEnvelopeHeldForAnotherReasonGoesToo(_ reason: Int64) async throws {
-        let g = try await group()
-        try await hold(try await made(g, version: 1, device: .random()), g, reason: reason, days: 8)
-        await g.ben.engine.resumeHeld(from: nil)
-        #expect(await g.held() == 0)
-        #expect(await g.ben.texts(in: g.text).suffix(2) == ["before", "<unreadable>"])
-        await g.pair.stop()
-    }
-
-    /// The Accept may still make its device known.
-    @Test func anOldEnvelopeStaysWhileAnIdentityChangeWaits() async throws {
+    /// Its sender's identity change comes before the version it names: nothing is asked, it stays.
+    @Test func anEnvelopeStaysWhileAnIdentityChangeWaits() async throws {
         let g = try await group()
         let ana = try #require(await g.pair.ana.engine.own).account
-        let old = try await made(g, version: 1, device: .random())
+        let old = try await made(g, version: 2)
         await g.ben.engine.matchCode(of: ana, key: try #require(await g.ben.engine.pin(of: ana)).pinnedKey)
         await g.pair.ana.engine.setActive(false)
         let ana2 = try await Pair.replaceKey(of: "ana", on: g.pair.server)
         _ = try await g.ben.engine.refreshDevices(ana)
         #expect(await g.ben.engine.pin(of: ana)?.state == .changed)
-        try await hold(old, g, reason: 0, days: 8)
+        try await hold(old, g, reason: 1)
+        await refuseCommits(g, status: 404, code: "not_found")
+        let asked = await g.asked()
         await g.ben.engine.resumeHeld(from: nil)
         #expect(await g.held() == 1)
+        #expect(await g.asked() == asked)
         await ana2.engine.setActive(false)
         await ana2.probe.stop()
-        await g.pair.stop()
-    }
-
-    /// Ana's new phone, whose list has not reached Ben: the list read last opens it.
-    @Test func theNewestListOpensAnOldEnvelope() async throws {
-        let g = try await group()
-        try await g.ben.engine.closeForTest()
-        let ana = try #require(await g.pair.ana.engine.own).account
-        let head = try #require(await g.pair.ana.engine.pin(of: ana)).head
-        let signer = try #require(try g.pair.ana.secrets.accountKey(ana))
-        let device = ID16.random(), key = DeviceKey()
-        let next = try DeviceListBuilder.next(after: head, adding: [(device, key.publicKey)], nowMs: g.pair.clock.now)
-        await g.pair.server.publishLists("ana", [try SignedDeviceList(signing: next, with: signer)])
-        try await hold(try await made(g, version: 1, device: device, key: key), g, reason: 0, days: 8)
-        await g.ben.engine.resumeHeld(from: nil)
-        #expect(await g.held() == 0)
-        #expect(await g.failures().isEmpty)
-        #expect(await g.ben.texts(in: g.text).last == "far")
-        await g.pair.stop()
-    }
-
-    /// One that can be opened by then still is.
-    @Test func anOldHeldEnvelopeIsCheckedBeforeItGoes() async throws {
-        let g = try await group()
-        try await hold(try await made(g, version: 1), g, reason: 0, days: 8)
-        await g.ben.engine.resumeHeld(from: nil)
-        #expect(await g.held() == 0)
-        #expect(await g.failures().isEmpty)
-        #expect(await g.ben.texts(in: g.text).last == "far")
-        await g.pair.stop()
-    }
-
-    /// A chat this phone does not hold has no place for a line.
-    @Test func anOldEnvelopeOfNoChatGoes() async throws {
-        let g = try await group()
-        let made = try await made(g, version: 1, device: .random())
-        try await hold(made, g, reason: 0, days: 8)
-        let store = try #require(await g.ben.engine.store)
-        let other = ID16.random().uuidString
-        try await store.write { db in try db.execute(sql: "UPDATE held_envelope SET conversation_server_id = ?", arguments: [other]) }
-        await g.ben.engine.resumeHeld(from: nil)
-        #expect(await g.held() == 0)
         await g.pair.stop()
     }
 }

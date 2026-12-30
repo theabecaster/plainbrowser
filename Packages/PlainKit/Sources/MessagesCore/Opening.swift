@@ -153,8 +153,8 @@ public enum Opening {
     }
 
     /// Step 4: the sealed header names this device, its prekey, the body and a membership version
-    /// within the JSON limit, and repeats the row's cleartext fields. Checked before anything is stored: a later check has no row to compare
-    /// with.
+    /// within the JSON limit, and repeats the row's cleartext fields. Checked before anything is
+    /// stored: a later check has no row to compare with.
     public static func bindingsHold(_ p: EnvelopePlaintext, row: QueueRowFields?, own: OwnIdentity, prekeyID: ID16) -> Bool {
         let bodyJSON = row != nil ? (try? StrictJSON.parse(p.body)) : nil
         return bindingsHold(p, row: row, own: own, prekeyID: prekeyID, bodyJSON: bodyJSON)

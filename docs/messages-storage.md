@@ -848,9 +848,9 @@ Accepted limits:
   - **`unverified` or `held`**: a `held_envelope` row with the decrypted bytes, its queue number
     and `seq`; no replay record yet. It is re-checked from step 5, at its own queue number and
     `seq`, when the list arrives or the user accepts, and then ends as one of the other outcomes;
-    a row is deleted only when that check fails; an `unverified` row older than 7 days is checked against a
-    freshly fetched list and, still unverified, ends as `undecryptable` ("This message couldn't be
-    opened.");
+    a row is deleted only when that check fails. One received more than 7 days ago whose check
+    still says `unverified` against a freshly fetched list ends as `undecryptable` ("This message
+    couldn't be opened."), and so does one whose conversation is not here;
   - **applied**: the replay record, then the message, edit, reaction, unsend, receipt, `sync` or
     other effect (S6.6). A message kind whose `seq` is at or below `cleared_seq` writes the
     replay record only (R4's gate);
@@ -1508,7 +1508,7 @@ chunks of 500 rows per write transaction, so no write blocks the writer for long
 | S13.6 Outbox | items whose client id is older than 30 days become `expired` (S6.15); an `accepted` edit or reaction whose own envelope never came (its queue row expired) is deleted then, with its pending drawing (limit L4) |
 | S13.7 Holds | none expire on time alone; a hold ends when its attachment is stored, terminal, or past `expires_at` (S6.4, S12.1) |
 | S13.8 Own prekeys | The private key is deleted from the Keychain, and the row set to state 2, once every queue number up to its `watermark` is at or below `queue_committed`, and at `delete_by` at the latest (protocol §7 rule 6). Rows in state 2 are removed after `delete_by` |
-| S13.11 Held and sent | `held_envelope` rows with reason `unverified` older than 7 days dropped; `sent_record` rows (and their audience) older than 7 days deleted |
+| S13.11 Held and sent | `held_envelope` rows still `unverified` 7 days after they came end (S6.1), at the next start; `sent_record` rows (and their audience) older than 7 days deleted |
 | S13.9 Handoff | as S6.22 |
 | S13.10 SQLite | Through `writeWithoutTransaction`: `PRAGMA optimize`; `checkpoint(.truncate)` (S10.4); `VACUUM` only when free pages exceed 25 % and 8 MB, in a `BGProcessingTask` with the phone charging (it needs twice the space and holds the writer). FTS5 `optimize` once a week, in a `write` |
 

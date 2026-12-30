@@ -58,7 +58,7 @@ import Testing
     }
 
     /// Ana's message to Ben that names `version`, from `device` (nil: her own).
-    private func made(_ g: Group, version: UInt64, device: ID16? = nil) async throws -> Made {
+    private func made(_ g: Group, version: UInt64, device: ID16? = nil, key other: DeviceKey? = nil) async throws -> Made {
         let state = try #require(await g.ben.engine.chain(of: g.id)).receiveState
         let ana = try #require(await g.pair.ana.engine.own), ben = try #require(await g.ben.engine.own)
         // One the server holds: a key it does not know goes at the next start.
@@ -72,7 +72,8 @@ import Testing
             senderAccount: ana.account, senderDevice: device ?? ana.device, recipientAccount: ben.account, recipientDevice: ben.device,
             prekeyID: prekey.prekeyID, clientID: client, senderTs: now, reply: nil, bodyLen: UInt32(body.count), bodyHash: Crypto.sha256(body)
         )
-        let key = try #require(try g.pair.ana.secrets.deviceKey())
+        let own = try g.pair.ana.secrets.deviceKey()
+        let key = try #require(other ?? own)
         let sealed = try Envelope.seal(header: header, body: body, deviceKey: key, recipientPrekey: prekey.publicKey)
         return Made(header: header, body: body, key: key, row: [
             "kind": "envelope", "at": now, "conversation_id": g.text, "sender_account": ana.account.uuidString,
@@ -264,12 +265,31 @@ import Testing
         await g.pair.stop()
     }
 
-    /// Only the wait for a device has a limit: an identity change waits for the person.
-    @Test func anEnvelopeBehindAnIdentityChangeHasNoLimit() async throws {
+    /// Whatever it waited for first: only its device is missing now.
+    @Test(arguments: [1, 2] as [Int64]) func anOldEnvelopeHeldForAnotherReasonGoesToo(_ reason: Int64) async throws {
         let g = try await group()
-        try await hold(try await made(g, version: 1, device: .random()), g, reason: 1, days: 30)
+        try await hold(try await made(g, version: 1, device: .random()), g, reason: reason, days: 8)
         await g.ben.engine.resumeHeld(from: nil)
-        #expect(await g.held() == 1)
+        #expect(await g.held() == 0)
+        #expect(await g.ben.texts(in: g.text).suffix(2) == ["before", "<unreadable>"])
+        await g.pair.stop()
+    }
+
+    /// Ana's new phone, whose list has not reached Ben: the list read last opens it.
+    @Test func theNewestListOpensAnOldEnvelope() async throws {
+        let g = try await group()
+        try await g.ben.engine.closeForTest()
+        let ana = try #require(await g.pair.ana.engine.own).account
+        let head = try #require(await g.pair.ana.engine.pin(of: ana)).head
+        let signer = try #require(try g.pair.ana.secrets.accountKey(ana))
+        let device = ID16.random(), key = DeviceKey()
+        let next = try DeviceListBuilder.next(after: head, adding: [(device, key.publicKey)], nowMs: g.pair.clock.now)
+        await g.pair.server.publishLists("ana", [try SignedDeviceList(signing: next, with: signer)])
+        try await hold(try await made(g, version: 1, device: device, key: key), g, reason: 0, days: 8)
+        await g.ben.engine.resumeHeld(from: nil)
+        #expect(await g.held() == 0)
+        #expect(await g.failures().isEmpty)
+        #expect(await g.ben.texts(in: g.text).last == "far")
         await g.pair.stop()
     }
 

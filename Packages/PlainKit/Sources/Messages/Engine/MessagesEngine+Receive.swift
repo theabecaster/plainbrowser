@@ -1933,17 +1933,17 @@ extension MessagesEngine {
         let rows = (try? await startStore.read { db in
             try Row.fetchAll(
                 db,
-                sql: "SELECT id, queue_number, seq, conversation_server_id, sender_account, sender_device, client_id, plaintext, server_at, reason = 0 AND received_at < \(oldest) AS expired FROM held_envelope WHERE \(filter) ORDER BY queue_number",
+                sql: "SELECT id, queue_number, seq, conversation_server_id, sender_account, sender_device, client_id, plaintext, server_at, received_at FROM held_envelope WHERE \(filter) ORDER BY queue_number",
                 arguments: StatementArguments(arguments)
             ).map { r in
                 (id: r["id"] as Int64, q: UInt64(r["queue_number"] as Int64), seq: UInt64(r["seq"] as Int64),
                  conversation: r["conversation_server_id"] as String, sender: r["sender_account"] as String, device: r["sender_device"] as String,
-                 client: r["client_id"] as Data, plaintext: r["plaintext"] as Data, serverAt: (r["server_at"] as Int64?).map { UInt64($0) }, expired: r["expired"] as Int64)
+                 client: r["client_id"] as Data, plaintext: r["plaintext"] as Data, serverAt: (r["server_at"] as Int64?).map { UInt64($0) }, receivedAt: r["received_at"] as Int64)
             }
         }) ?? []
         var touched = Set<ID16>()
-        // Whether the server answered with the account's list just now.
-        var listed: [ID16: Bool] = [:]
+        // Accounts whose newest list is here; after one request that failed, no more are asked for.
+        var listed = Set<ID16>(), canAsk = true
         for held in rows {
             guard s.live else { return }
             guard let conversation = ID16(uuidString: held.conversation), let account = ID16(uuidString: held.sender),
@@ -1952,7 +1952,7 @@ extension MessagesEngine {
             else { continue }
             // The server's time when it took it (a countdown counts from it); older held rows have
             // only the sender's.
-            let fields = Wire.EnvelopeFields(q: held.q, seq: held.seq, at: held.serverAt ?? h.senderTs, conversationID: conversation, header: h)
+            let fields = Wire.EnvelopeFields(q: held.q, seq: held.seq, at: held.serverAt ?? min(h.senderTs, now), conversationID: conversation, header: h)
             // It ends as a new row does; lost, the next re-check ends it.
             func end(_ result: Int64) async {
                 let placeholder = result == 0 && h.envelopeClass == .message && account != own.account
@@ -1960,27 +1960,19 @@ extension MessagesEngine {
                     WriteFailures.note("messages.dropHeldEnvelope", error)
                 }
             }
-            // Its time is over only against the newest list: the row that brings it may still be in
-            // the queue.
-            if held.expired == 1 {
-                if listed[account] == nil {
-                    do {
-                        try await refreshDevices(account)
-                        listed[account] = true
-                    } catch { listed[account] = Self.isFinalForRow(error) }
-                    guard s.live else { return }
-                }
-                guard listed[account] == true else { continue }
+            let expired = held.receivedAt < oldest
+            // Its conversation is not readable now (not yet stored, or "Can't verify"): it stays, for
+            // its time. One that is stored and in use may only miss a key for now.
+            guard let chain = await chain(of: conversation) else {
+                guard expired, s.live, let store = s.store, let inUse = try? await store.read({ db in
+                    try db.int(
+                        "SELECT count(*) FROM conversation WHERE server_id = ? AND state NOT IN (?, ?)",
+                        [held.conversation, StoredConversationState.unverifiable.rawValue, StoredConversationState.deleted.rawValue]
+                    )
+                }), inUse == 0, s.live else { continue }
+                await end(0)
+                continue
             }
-            let chain: MembershipChain
-            do {
-                // Its conversation is not stored yet, or "Can't verify": it stays, for its time.
-                guard let stored = try await storedChain(of: conversation) else {
-                    if held.expired == 1, s.live { await end(0) }
-                    continue
-                }
-                chain = stored
-            } catch { continue }
             // Still behind a commit that waits, or that cannot be read now: it stays.
             guard (try? await hasHeldCommits(conversation)) == false else { continue }
             guard s.live, let readStore = s.store, startStore.sameLease(readStore) else { return }
@@ -1991,7 +1983,7 @@ extension MessagesEngine {
                     "SELECT 1 FROM replay WHERE sender_account = ? AND sender_device = ? AND client_id = ?", [held.sender, device, client]
                 )
             } ?? nil) != nil
-            let pin = await pin(of: account)
+            var pin = await pin(of: account)
             guard s.live else { return }
             // Bindings were checked when the row came; the re-check starts at step 5.
             func check(_ chain: MembershipChain) -> OpenOutcome {
@@ -2001,10 +1993,28 @@ extension MessagesEngine {
                 )
             }
             var outcome = check(chain)
-            if outcome == .unverified, held.expired == 1 {
-                await end(0)
-                touched.insert(conversation)
-                continue
+            if outcome == .unverified, expired {
+                // Its time is over only against the newest list: the row that brings it may still be
+                // in the queue.
+                if !listed.contains(account) {
+                    guard canAsk else { continue }
+                    do { try await refreshDevices(account) } catch {
+                        guard Self.isFinalForRow(error) else {
+                            canAsk = false
+                            continue
+                        }
+                    }
+                    guard s.live else { return }
+                    listed.insert(account)
+                    pin = await self.pin(of: account)
+                    guard s.live else { return }
+                    outcome = check(chain)
+                }
+                if outcome == .unverified {
+                    await end(0)
+                    touched.insert(conversation)
+                    continue
+                }
             }
             if outcome == .needCommits {
                 var c = chain
@@ -2035,8 +2045,8 @@ extension MessagesEngine {
                     guard s.live else { return }
                     s.chains[conversation] = c
                     outcome = check(c)
-                    // Everything the server has, and not the version it names.
-                    if outcome == .needCommits {
+                    // The server has nothing more, and not the version it names.
+                    if outcome == .needCommits, c.receiveState.version == version {
                         await end(5)
                         continue
                     }

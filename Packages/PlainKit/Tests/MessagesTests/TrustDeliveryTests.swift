@@ -49,6 +49,10 @@ import Testing
         try await eventually("held at Ben until he accepts") { await count(ben, "SELECT count(*) FROM held_envelope") == 1 }
         #expect(await ben.texts(in: conversation) == ["hello"])
         #expect(await ben.engine.pin(of: anaAccount)?.state == .changed)
+        // However long he takes.
+        try await ben.engine.store?.write { db in try db.execute(sql: "UPDATE held_envelope SET received_at = 0") }
+        await ben.engine.resumeHeld(from: nil)
+        #expect(await count(ben, "SELECT count(*) FROM held_envelope") == 1)
 
         // It waits, and says who it has not reached.
         _ = await ben.send("while changed", in: conversation)

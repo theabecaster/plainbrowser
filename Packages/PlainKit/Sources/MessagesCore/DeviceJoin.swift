@@ -67,8 +67,8 @@ public enum DeviceJoin {
             self.init(account: account, join: join, secret: secret, recipient: recipient, deviceKey: deviceKey, kind: kind)
         }
 
-        /// What the new device registers with the server and the old device checks against the scanned
-        /// code: SHA-256(label ‖ join ‖ En ‖ Dn ‖ kind). It holds no secret.
+        /// What the new device registers with the server and the old device checks against the
+        /// scanned code: SHA-256(label ‖ join ‖ En ‖ Dn ‖ kind). It holds no secret.
         public var commit: Bytes32 {
             var w = ByteWriter(capacity: 128)
             w.label("plain.devicejoin.commit.v1")

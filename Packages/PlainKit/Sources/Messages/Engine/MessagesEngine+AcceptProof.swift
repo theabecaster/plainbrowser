@@ -5,8 +5,8 @@ import PlainSQLite
 
 // An accept is proved by the friend's phone (docs/messages-protocol.md §10A, docs/messages-api.md
 // §8 "Accept proofs"). This account asked; the other member's accept counts when one of their
-// devices signed it: an accept statement, or a message they wrote in the DM. The server's bare
-// word counts only until the cut-over (`FixedChoices.messagesAcceptProofRequiredFromMs`).
+// devices signed it: an accept statement, or a message they wrote in the DM. The server's bare word
+// counts only until the cut-over (`FixedChoices.messagesAcceptProofRequiredFromMs`).
 extension MessagesEngine {
     enum AcceptVerdict: Sendable {
         /// A device of the other member signed the accept of this DM's request.
@@ -29,7 +29,8 @@ extension MessagesEngine {
         """
 
     /// The DM's other member made it: its first stored commit, checked when it was stored, is
-    /// theirs, and their signed word. `EXISTS`, so a DM with no commit or no peer reads as not theirs.
+    /// theirs, and their signed word. `EXISTS`, so a DM with no commit or no peer reads as not
+    /// theirs.
     static let peerMadeSQL = """
         EXISTS (SELECT 1 FROM membership_change mc WHERE mc.conversation_id = c.id AND mc.actor_id = c.peer_contact_id
                 AND mc.version = (SELECT min(version) FROM membership_change WHERE conversation_id = c.id))
@@ -39,19 +40,19 @@ extension MessagesEngine {
     /// no message of theirs, and not made by them. Read where it is needed, never stored.
     static let unprovenSQL = "(c.kind = 0 AND c.accept_proven = 0 AND NOT \(peerWroteSQL) AND NOT \(peerMadeSQL))"
 
-    /// Whether conversation `c` waits for its other member's accept, as a SQL condition for the
-    /// moment it is made. `outgoing_request` is the server's word that a request is pending.
-    /// Past the cut-over a DM without proof waits whatever that word is: nothing was rewritten
-    /// when the date came, so nothing can be missed, raced or left in a queue (protocol §10A).
+    /// Whether conversation `c` waits for its other member's accept now, as a SQL condition.
+    /// `outgoing_request` is the server's word that a request is pending. Past the cut-over a DM
+    /// without proof waits whatever that word is. Nothing is rewritten at the date, so nothing can
+    /// be missed, raced or left in a queue (protocol §10A).
     func waitsSQL() -> String { acceptNeedsProof() ? "(c.outgoing_request = 1 OR \(Self.unprovenSQL))" : "(c.outgoing_request = 1)" }
 
-    /// The cut-over outside the account's data: a file beside the store that Sign Out leaves, so
-    /// a phone that passed the date stays past it for the next account and after a clock set back.
+    /// The cut-over outside the account's data: a file beside the store that Sign Out leaves, so a
+    /// phone that passed the date stays past it for the next account and after a clock set back.
     private var phoneLatch: URL? { config.directory?.appending(path: Self.acceptLatchFile) }
 
-    /// Whether a bare accept, the server's word, no longer counts
+    /// Whether the server's bare word that a request was accepted no longer counts
     /// (`FixedChoices.messagesAcceptProofRequiredFromMs`). One way: a phone that passed the date
-    /// once stays past it, whatever its clock says later. Nothing else happens at the date.
+    /// once stays past it, whatever its clock says later.
     func acceptNeedsProof() -> Bool {
         if !acceptLatched {
             if !acceptLatchRead {
@@ -70,14 +71,13 @@ extension MessagesEngine {
         return true
     }
 
-    /// The one gate (protocol §10A): asked just before an outbox item is posted, for every
-    /// item, whatever state it was queued, held, sealed, failed or revived in. Not posted, and
-    /// kept in the queue as held until the accept is proved (or, before the cut-over, until
-    /// the server's word):
+    /// The one gate (protocol §10A), asked just before any outbox item is posted, whatever state it
+    /// was queued, held, sealed, failed or revived in. Not posted, and kept in the queue as held
+    /// until the accept is proved (or, before the cut-over, until the server's word):
     /// - this account's name and photo (`profile`) for a DM that waits, unless it goes with a
     ///   message of this account's (a request shows who wrote);
-    /// - past the cut-over, a photo or file message in a DM without proof: its bundle carries
-    ///   the keys of what was uploaded, so nothing an upload did before matters.
+    /// - past the cut-over, a photo or file message in a DM without proof: its bundle carries the
+    ///   keys of what was uploaded.
     func mayPost(_ item: OutboxItem) async -> Bool {
         let condition: String
         switch try? Body.parse(item.content.body) {
@@ -95,9 +95,9 @@ extension MessagesEngine {
 
     /// What a statement the server handed over is worth for the DM with `peer` (protocol §10A
     /// "Checking one"). The acceptor's device key comes from the lists this device accepted for
-    /// them, never from a pin held for review (`bootstrapDeviceKey`). A device none of them
-    /// names is looked up: the current list once, then the account's earlier lists (a restored
-    /// phone knows only the newest, and the friend may have accepted on a phone since replaced).
+    /// them, never from a pin held for review (`bootstrapDeviceKey`). A device none of them names
+    /// is looked up: the current list once, then the account's earlier lists (a restored phone
+    /// knows only the newest, and the friend may have accepted on a phone since replaced).
     func judgeAccept(_ proof: Wire.AcceptProof?, conversation: ID16, peer: ID16) async -> AcceptVerdict {
         guard let proof else { return .bare }
         guard case .signed(let signed) = proof, let own, let create = await chain(of: conversation)?.receive.first?.commit,
@@ -111,8 +111,8 @@ extension MessagesEngine {
         return .proven
     }
 
-    /// Whether this device holds proof that the DM's other member accepted, with no statement
-    /// from the server: one kept before, a message they wrote, or their own create commit.
+    /// Whether this device holds proof that the DM's other member accepted, without asking the
+    /// server: a statement kept before, a message they wrote, or their own create commit.
     func acceptProved(_ conversation: ID16) async -> Bool {
         guard let store else { return false }
         return (try? await store.read { db in
@@ -120,8 +120,9 @@ extension MessagesEngine {
         }) ?? false
     }
 
-    /// Proof that the DM's other member accepted, in the caller's transaction: kept, and a wait
-    /// ends. True when a wait ended (the caller then runs `didAccept`, once). `waits`: `waitsSQL()`.
+    /// Keeps proof that the DM's other member accepted, in the caller's transaction, and ends a
+    /// wait. True when a wait ended (the caller then runs `didAccept`, once). `waits`:
+    /// `waitsSQL()`.
     nonisolated static func noteProvenAccept(conversationRow id: Int64, waits: String, nowMs: UInt64, in db: Database) throws -> Bool {
         guard let row = try Row.fetchOne(
             db, sql: """
@@ -157,40 +158,40 @@ extension MessagesEngine {
     /// DM `c`'s other member is not blocked by this account.
     static let notBlockedSQL = "NOT EXISTS (SELECT 1 FROM contact p JOIN block b ON b.account_id = p.account_id WHERE p.id = c.peer_contact_id)"
 
-    /// What lets this device sign for DM `c` with no tap (owner 2026-12-08): a record, stored on
-    /// this device, that its person tapped Accept here for a group request from the DM's other
-    /// member (`accepted_contact_id`: who had added them, written at that tap), a group still
-    /// shown here, and no record that they ever left or deleted that group or this DM here
-    /// (`accept_refused`). One kind of evidence, read from the store in the transaction that
-    /// uses it. Nothing the server reports and no commit it echoes or withholds is part of it.
+    /// What lets this device sign for DM `c` with no tap: a record on this device that its person
+    /// tapped Accept here for a group request from the DM's other member (`accepted_contact_id`:
+    /// who had added them, written at that tap), a group still shown here, and no record that they
+    /// ever left or deleted that group or this DM here (`accept_refused`). Read from the store in
+    /// the transaction that uses it. Nothing the server reports, and no commit it echoes or
+    /// withholds, is part of it.
     static let groupAcceptSQL = """
         (c.accept_refused = 0 AND EXISTS (SELECT 1 FROM conversation g WHERE g.kind = 1 AND g.state = 0
             AND g.accept_refused = 0 AND g.accepted_contact_id = c.peer_contact_id))
         """
 
     /// A statement this device owes for DM `c`: the person accepted it here (an Accept that
-    /// finished on this device, or the group record above), it is a conversation, the mark of
-    /// that accept still stands, and the other member is not blocked.
+    /// finished on this device, or the group record above), it is a conversation, the mark of that
+    /// accept still stands, and the other member is not blocked.
     static let owedSQL = "c.kind = 0 AND c.state = 0 AND c.accept_owed != 0 AND \(notBlockedSQL) AND (c.accepted_contact_id = c.peer_contact_id OR \(groupAcceptSQL))"
 
-    /// What the person's delete, decline or leave of a conversation stores on this device, at
-    /// that moment: nothing is owed for it, and it is never evidence again.
+    /// What the person's delete, decline or leave of a conversation stores on this device, at that
+    /// moment: nothing is owed for it, and it is never evidence again.
     static let refusedSQL = "accept_owed = 0, accepted_contact_id = 0, accept_refused = 1"
 
-    /// `POST …/accept` at the person's Accept, with this device's statement where one can be
-    /// made (a DM the other account created). The conversation carries a mark made here for this
-    /// one Accept while the request is on its way (`accept_owed`): deleting the request, a newer
-    /// request or a block removes it, and `finishAccept` finishes only while it stands. Any
-    /// failure, a lost answer too, removes it: the person sees the Accept fail and taps again.
-    /// Returns the mark, and whether the server holds the statement.
+    /// `POST …/accept` at the person's Accept, with this device's statement where one can be made
+    /// (a DM the other account created). The conversation carries a mark made for this one Accept
+    /// while the request is on its way (`accept_owed`): deleting the request, a newer request or a
+    /// block removes it, and `finishAccept` finishes only while it stands. Any failure, a lost
+    /// answer too, removes it: the person sees the Accept fail and taps again. Returns the mark,
+    /// and whether the server holds the statement.
     func postAccept(_ conversation: ID16, token: String) async throws(APIError) -> (mark: Int64?, held: Bool) {
         guard let signed = await signedAccept(conversation) else {
             try await api.run("POST", "/v1/conversations/\(conversation.uuidString)/accept", token: token)
             return (nil, false)
         }
-        // The mark is set only for a DM still shown here whose other member is not blocked, in
-        // one write, just before the statement goes: a delete or a block that came first (while
-        // a reply's upload was asking, say) leaves nothing to sign.
+        // The mark is set only for a DM still shown here whose other member is not blocked, in one
+        // write, just before the statement goes: a delete or a block that came first leaves nothing
+        // to sign.
         let mark = Int64.random(in: 1...Int64.max)
         // Not stored: nothing is signed or sent, and the Accept fails for the person to try again.
         let marked = (await store?.attempt("messages.acceptOwed") { db -> Bool in
@@ -222,16 +223,16 @@ extension MessagesEngine {
 
     /// Only the debt of that one accept.
     private func clearOwedAccept(_ conversation: ID16, mark: Int64) async {
-        // Lost, the statement is offered again at the next connect (`sendOwedAccepts`), which
-        // the server answers as it answered this one.
+        // If lost, the statement is offered again at the next connect (`sendOwedAccepts`), and the
+        // server answers it the same way.
         await store?.attempt("messages.clearOwedAccept") { db -> Void in
             try db.execute(sql: "UPDATE conversation SET accept_owed = 0 WHERE server_id = ? AND accept_owed = ?", arguments: [conversation.uuidString, mark])
         }
     }
 
     /// At each connect: the statements the server does not hold yet go again, each signed anew
-    /// (`owedSQL`). Only the statement: nothing here changes what a conversation is on this
-    /// device, so a request whose Accept never got its answer stays a request, for the person.
+    /// (`owedSQL`). Nothing here changes what a conversation is on this device, so a request whose
+    /// Accept never got its answer stays a request, for the person.
     func sendOwedAccepts() async {
         guard let s = scope, let store = s.store, !s.owedAcceptsRunning else { return }
         s.owedAcceptsRunning = true
@@ -248,9 +249,9 @@ extension MessagesEngine {
     }
 
     /// One owed statement. What it stands on (`owedSQL`, with this mark) is read again from the
-    /// store after it is signed and just before it goes: taken back meanwhile (a delete, a
-    /// leave, a block, a newer request), nothing goes. The mark is cleared when the server holds
-    /// the statement or refuses it; no answer leaves it owed.
+    /// store after it is signed and just before it goes: taken back meanwhile (a delete, a leave, a
+    /// block, a newer request), nothing goes. The mark is cleared when the server holds the
+    /// statement or refuses it; no answer leaves it owed.
     private func sendOwedAccept(_ conversation: ID16, mark: Int64) async {
         guard let store else { return }
         guard let signed = await signedAccept(conversation) else {
@@ -271,11 +272,11 @@ extension MessagesEngine {
         }
     }
 
-    /// A DM the other account made, shown here as a conversation with no tap (the server shows
-    /// no request where it says this account accepted its maker before, api §8): this device
-    /// signs the accept by itself only on the group record (`groupAcceptSQL`), marked owed in
-    /// the one write that reads it. No record: nothing is signed, and the one who asked waits
-    /// for this person's own word (a message, or an Accept where a request is shown).
+    /// A DM the other account made, shown here as a conversation with no tap (the server shows no
+    /// request where it says this account accepted its maker before, api §8): this device signs the
+    /// accept by itself only on the group record (`groupAcceptSQL`), marked owed in the one write
+    /// that reads it. Without that record nothing is signed, and the one who asked waits for this
+    /// person's own word (a message, or an Accept where a request is shown).
     func autoAccept(_ conversation: ID16) async {
         guard let store else { return }
         let mark = Int64.random(in: 1...Int64.max)

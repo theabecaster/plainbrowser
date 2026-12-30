@@ -1,9 +1,9 @@
 import CryptoKit
 import Foundation
 
-/// The trust snapshot the app writes for its extensions (protocol §14): everything the NSE and the Share
-/// extension may trust, as of one generation. Only the app writes it; an extension that cannot read it
-/// whole fails closed.
+/// The trust snapshot the app writes for its extensions (protocol §14): everything the NSE and the
+/// Share extension may trust, as of one generation. Only the app writes it; an extension that
+/// cannot read it whole fails closed.
 public struct TrustSnapshot: Equatable, Sendable {
     public struct Contact: Equatable, Sendable {
         public var accountID: ID16
@@ -55,11 +55,11 @@ public struct TrustSnapshot: Equatable, Sendable {
         public var mutedUntil: UInt64?
         /// Hide Media is on: notifications say the kind only and attach no picture.
         public var hidesMedia = false
-        /// A message here is marked hidden: an unsend's row is removed, never rebuilt from the sender's
-        /// previous message (which may be the hidden one).
+        /// A message here is marked hidden: an unsend's row is removed, never rebuilt from the
+        /// sender's previous message (which may be the hidden one).
         public var hasHidden = false
-        /// The client ids of the messages marked hidden here: a push of one, opened before or after its
-        /// Hide, says only "Hidden message".
+        /// The client ids of the messages marked hidden here: a push of one, opened before or after
+        /// its Hide, says only "Hidden message".
         public var hiddenMessages: Set<ID16> = []
 
         public init(
@@ -92,8 +92,8 @@ public struct TrustSnapshot: Equatable, Sendable {
     /// The account's own shown name: what a mention of it covers. Absent from an old snapshot file.
     public var selfName: String?
     public var contacts: [Contact]
-    /// Most recently active first: when the file would pass 1 MiB, conversations are left out from the
-    /// end, which an extension treats as unknown.
+    /// Most recently active first: when the file would pass 1 MiB, conversations are left out from
+    /// the end, which an extension treats as unknown.
     public var conversations: [Conversation]
     public var selfList: SignedDeviceList
 
@@ -181,9 +181,9 @@ public struct TrustSnapshot: Equatable, Sendable {
 
     // MARK: decoding
 
-    /// Reads a snapshot file, failing closed (protocol §14 "Fail-closed rules"): nil when the MAC is wrong,
-    /// `v` is unknown, a required member is missing or of the wrong type, the file is over 1 MiB, or its
-    /// account or device differ from the Keychain's.
+    /// Reads a snapshot file, failing closed (protocol §14 "Fail-closed rules"): nil when the MAC
+    /// is wrong, `v` is unknown, a required member is missing or of the wrong type, the file is
+    /// over 1 MiB, or its account or device differ from the Keychain's.
     public static func read(file: Data, key: Data, account: ID16, device: ID16) -> TrustSnapshot? {
         let file = Data(file)
         guard key.count == 32, file.count > 32, file.count <= MessagesRules.snapshotMaxBytes else { return nil }
@@ -279,9 +279,9 @@ public enum NSEOutcome: Equatable, Sendable {
     case show(OpenedEnvelope)
     /// Any failure of a message push: the passive generic "New message" with no sound.
     case generic
-    /// A filtered unsend push: remove the conversation's rows that show the unsent message, and rebuild
-    /// the row from `previous` only when it is given here. `targetSeq` is the sender's signed word for
-    /// the message's place, never the push's plain `s`, which the server chose.
+    /// A filtered unsend push: remove the conversation's rows that show the unsent message, and
+    /// rebuild the row from `previous` only when it is given here. `targetSeq` is the sender's
+    /// signed word for the message's place, never the push's plain `s`, which the server chose.
     case unsend(conversation: ID16, target: ID16, targetSeq: UInt64, rebuild: Body.UnsendPrevious?)
     /// A clear or unsend push that fails a step changes nothing.
     case nothing
@@ -346,16 +346,16 @@ public enum NSEOpening {
         switch (kind, body) {
         case (.unsend, .unsend(let target, let targetSeq, let previous)):
             guard h.envelopeClass == .control, h.notify == .retract else { return .nothing }
-            // 9. Rebuild only from the unsender's own previous message (a sender vouches only for its own
-            // words), and only when it is above the push's `rs`.
+            // 9. Rebuild only from the unsender's own previous message (a sender vouches only for
+            // its own words), and only when it is above the push's `rs`.
             let rebuild = previous.flatMap { $0.sender == h.senderAccount && $0.seq > rs ? $0 : nil }
             return .unsend(conversation: h.conversationID, target: target, targetSeq: targetSeq, rebuild: rebuild)
         case (.messages, .text), (.messages, .card), (.messages, .media), (.messages, .file), (.messages, .reaction),
              (.mentions, .text), (.mentions, .card), (.mentions, .media), (.mentions, .file), (.mentions, .reaction):
             guard h.envelopeClass == .message else { return .generic }
-            // Lower, never raise: `ping` stands only by the rule, with the snapshot's handle. The server chose
-            // the push's row: a Messages row (`m`) is its `normal`, also when the header says `ping` (the ping
-            // cap), so `ping` can stand only on a Mentions row (`p`).
+            // Lower, never raise: `ping` stands only by the rule, with the snapshot's handle. The
+            // server chose the push's row: a Messages row (`m`) is its `normal`, also when the
+            // header says `ping` (the ping cap), so `ping` can stand only on a Mentions row (`p`).
             let ceiling: Notify = kind == .mentions || h.notify != .ping ? h.notify : .normal
             let mentionRanges = MessageMentions.ranges(inBody: bodyJSON)
             let notify = EnvelopeMatrix.effectiveNotify(

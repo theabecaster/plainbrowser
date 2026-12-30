@@ -1,10 +1,10 @@
 import Foundation
 import MessagesCore
 
-/// Signing and sealing one bundle (docs/messages-protocol.md §8 "Signing and sealing"): one
-/// envelope per device of an audience already planned, each signed by the sending device and
-/// sealed to that device's prekey. It holds no state and reads none: the outbox and the Share
-/// extension's own send (protocol §14) both seal through it, so there is one sealing path.
+/// Signs and seals one bundle (docs/messages-protocol.md §8 "Signing and sealing"): one envelope
+/// per device of an audience already planned, each signed by the sending device and sealed to that
+/// device's prekey. Stateless. The outbox and the Share extension's own send (protocol §14) both
+/// use it, so there is one sealing path.
 enum BundleSealer {
     struct Failure: Error, Equatable { let reason: String }
 

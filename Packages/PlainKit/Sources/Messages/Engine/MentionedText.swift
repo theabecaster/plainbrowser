@@ -2,9 +2,9 @@ import CryptoKit
 import Foundation
 import MessagesCore
 
-/// A message's text and its mentions as they go out (docs/research/group-mentions-design.md
-/// §4.2): cleaned piece by piece so every range still covers its name after the text rules,
-/// cut at the protocol's length, the offsets counted in the final text.
+/// A message's text and its mentions as they go out: cleaned piece by piece so every range still
+/// covers its name after the text rules, cut at the protocol's length, the offsets counted in the
+/// final text.
 struct MentionedText: Equatable, Sendable {
     var text: String
     var ranges: [MentionRange]
@@ -63,7 +63,7 @@ struct MentionedText: Equatable, Sendable {
 
     /// The pieces cleaned one by one, then the whole trimmed at its two ends, cut at `limit`.
     private static func join(_ pieces: [(text: String, account: ID16?)], limit: Int) -> (text: String, ranges: [MentionRange], pieceAt: (Int, Bool) -> Int?) {
-        // No trim here: the composer hands over its text trimmed (with the names moved), and
+        // Not trimmed here: the composer hands over its text trimmed (with the names moved), and
         // the engine stores other senders' text as given, as the Share extension seals it.
         let cleaned = pieces.map { (text: BodyEncoder.clean($0.text), account: $0.account) }
         let space = CharacterSet.whitespacesAndNewlines
@@ -91,16 +91,16 @@ struct MentionedText: Equatable, Sendable {
             scalars += count
         }
         let pieceAt: (Int, Bool) -> Int? = { scalar, _ in
-            // The mention at or right before the scalar (a composing mark changes the edge).
-            // A mark composing into a name's last scalar, or a scalar before it composing with its first.
+            // The mention at the scalar, or right before it: a mark may compose into a name's last
+            // scalar, or an earlier scalar with its first.
             spans.last { $0.isMention && $0.scalarStart - 1 <= scalar && scalar <= $0.scalarEnd }?.index
         }
         return (text, ranges, pieceAt)
     }
 }
 
-/// What the composer hands over for each picked name: the person and where the name sits in the
-/// text as typed (UTF-16 units).
+/// A name picked in the composer: the person and where the name sits in the text as typed (UTF-16
+/// units).
 public struct OutgoingMention: Hashable, Sendable {
     public var accountID: String
     public var range: NSRange
@@ -112,24 +112,24 @@ public struct OutgoingMention: Hashable, Sendable {
 }
 
 /// One stored mention: its range, and whether its words named that person (their name or
-/// `@username`) when the message came to this phone. Only a named range is drawn as the
-/// person's current name; another keeps its sent words (design §3.4).
+/// `@username`) when the message came to this phone. Only a named range is drawn as the person's
+/// current name; another keeps its sent words.
 struct StoredMention: Equatable, Sendable {
     var range: MentionRange
     var named: Bool
 }
 
-/// A message's ranges as stored (`message.mentions`, `draft.mentions`): bound to the text they
-/// count by a hash of it, so a path that changes the text without them leaves ranges that no
-/// longer match, and readers ignore those (design §4.1, "A replacement replaces both").
+/// A message's ranges as stored (`message.mentions`, `draft.mentions`), bound to the text they
+/// count by its hash: a path that changes the text without them leaves ranges that do not match,
+/// and readers ignore those.
 enum StoredMentions {
     private struct Stored: Codable {
         /// The first 16 hex digits of SHA-256 of the text's UTF-8.
         var h: String
         /// `[account, start, length, named]` each; `named` "1" or "0".
         var r: [[String]]
-        /// The membership version the ranges were checked at: the envelope that brought this
-        /// text (a message's or an edit's). Absent: the message's own version.
+        /// The membership version the ranges were checked at: the envelope that brought this text
+        /// (a message's or an edit's). Absent: the message's own version.
         var v: UInt64?
     }
 

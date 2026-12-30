@@ -15,9 +15,8 @@ enum BodyEncoder {
     /// `typing` (§9): class `ephemeral` only, never stored.
     static func typing(on: Bool) -> Data { json(["t": "typing", "on": on]) }
 
-    /// `mentions` (the ids an older build pings by `@handle`) and `ranges` (`mention_ranges`,
-    /// counted in `text` as given: pass text already cleaned when there are ranges,
-    /// `MentionedText`).
+    /// `mentions`: the ids an old build pings by `@handle`. `ranges`: `mention_ranges`, counted in
+    /// `text` as given, so pass text already cleaned when there are ranges (`MentionedText`).
     static func text(_ text: String, mentions: [ID16] = [], ranges: [MentionRange] = [], countdown: CountdownBody.Countdown? = nil, change: CountdownBody.Change? = nil) -> Data {
         var o: [String: Any] = ["t": "text", "text": clean(text)]
         // A change carries no mentions (chat-timer-plan §13.1).
@@ -54,22 +53,21 @@ enum BodyEncoder {
         return ranges.compactMap { seen.insert($0.account).inserted ? $0.account : nil }
     }
 
-    /// The most a card's picture ref adds to its body: a 2,048-byte thumbnail as base64 (2,732)
-    /// and the ref's other members, rounded up.
+    /// The most a card's picture ref adds to its body: a 2,048-byte thumbnail as base64 (2,732) and
+    /// the ref's other members, rounded up.
     static let cardPictureReserve = 3_200
 
-    /// A `text` body's `mentions`: only the accounts whose `@handle` the text spells under a
-    /// range, the only ones a build before mention ranges can ping (design §4.1).
+    /// A `text` body's `mentions`: only the accounts whose `@handle` the text spells under a range,
+    /// the only ones a build without mention ranges can ping.
     static func handleIDs(_ ranges: [MentionRange], in text: String) -> [ID16] {
         let ns = text as NSString
         return ids(ranges.filter { ns.substring(with: $0.nsRange).hasPrefix("@") })
     }
 
-    /// A body within the protocol's 15,000 bytes (design §4.2, "Byte budget"): typed
-    /// `@handle`s go first, then picked names from the end, until it fits. Returns the body and
-    /// the ranges kept, in order.
+    /// A body within the protocol's 15,000 bytes: typed `@handle`s go first, then picked names from
+    /// the end, until it fits. Returns the body and the ranges kept, in order. Mentions never push
+    /// a body over the limit; one over it with none is returned as it is.
     /// - Parameter reserve: bytes to keep free for what is added after (a card's picture ref).
-    /// Mentions never push a body over the limit; a body over it with none is today's case.
     static func fitting(
         _ ranges: [MentionRange], text: String, reserve: Int = 0, _ make: ([MentionRange]) -> Data
     ) -> (body: Data, ranges: [MentionRange]) {
@@ -147,9 +145,8 @@ enum BodyEncoder {
 
     /// A copy of a message's body with its text replaced (an edit that reaches a copy still on its
     /// way): a `media` or `file` body keeps its items and takes the new caption; anything else
-    /// becomes the text.
-    /// The text and its ranges are replaced together: the old ranges never outlive the text
-    /// they counted (design §4.1).
+    /// becomes the text. The ranges are replaced with it: old ranges never outlive the text they
+    /// counted.
     static func replacingText(in body: Data, with text: String, mentions: [ID16], ranges: [MentionRange] = []) -> Data {
         guard var o = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any], let t = o["t"] as? String, t == "media" || t == "file"
         else { return Self.text(text, mentions: mentions, ranges: ranges) }
@@ -165,7 +162,7 @@ enum BodyEncoder {
         return json(o)
     }
 
-    /// An edit carries the new text's ranges; none means the new text has none (design §4.1).
+    /// An edit carries the new text's ranges; none means the new text has none.
     static func editText(target: ID16, text: String, ranges: [MentionRange] = []) -> Data {
         var o: [String: Any] = ["t": "edit", "target": target.uuidString, "mode": "text", "text": clean(text)]
         put(ranges, into: &o)
@@ -214,9 +211,9 @@ enum BodyEncoder {
     }
 
     /// The group's photo (`ref`: an attachment ref's JSON; `hash`: the SHA-256 of the picture's
-    /// bytes), or with `ref` nil that it has none. No `name`: the name stays, and a build before
-    /// group photos refuses the body and changes nothing (protocol §9 `group_meta`).
-    /// `of`: the `seq` of the change this only says again (a repeat); nil for a change.
+    /// bytes), or with `ref` nil that it has none. No `name`, so the name stays (protocol §9
+    /// `group_meta`). `of`: the `seq` of the change this only says again (a repeat); nil for a
+    /// change.
     static func groupPhoto(commit: Bytes32, ref: Data?, hash: Bytes32?, of: UInt64? = nil) -> Data {
         var o: [String: Any] = ["t": "group_meta", "commit": Base64URL.encode(commit.raw)]
         if let of { o["of"] = of }
@@ -229,9 +226,8 @@ enum BodyEncoder {
         return json(o)
     }
 
-    /// An ask for the group's photo (protocol §9 `group_meta`, `want_photo`), as a build of
-    /// 2026-12-09 sent it. Nothing sends it now and nobody answers; kept for the tests that
-    /// prove it is ignored.
+    /// An ask for the group's photo (protocol §9 `group_meta`, `want_photo`), as an old build sends
+    /// it. Kept only for the tests that prove it is ignored.
     static func groupPhotoWanted(commit: Bytes32) -> Data {
         json(["t": "group_meta", "commit": Base64URL.encode(commit.raw), "want_photo": true])
     }
@@ -247,8 +243,8 @@ enum BodyEncoder {
         ])
     }
 
-    /// "@ana scanned your code." (docs/research/messages-share-profile.md §5.4). A kind
-    /// MessagesCore does not parse: class `message`, `notify` `none`, shown as nothing.
+    /// "@ana scanned your code." A kind MessagesCore does not parse: class `message`, `notify`
+    /// `none`, shown as nothing.
     static func met(n: String) -> Data { json(["t": "met", "n": n]) }
 
     /// The `n` of a `met` body, read from the raw bytes; nil for anything else.

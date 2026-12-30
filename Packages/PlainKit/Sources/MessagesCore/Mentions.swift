@@ -29,9 +29,9 @@ public enum MessageMentions {
     /// The body member.
     public static let member = "mention_ranges"
 
-    /// The valid ranges of a body, against its own `text` member. Empty when the member is absent, not
-    /// a list or longer than `maxRanges`, or when the text rules changed the text (the offsets would
-    /// point elsewhere). A range that fails `valid(_:in:)` is left out alone.
+    /// The valid ranges of a body, against its own `text` member. Empty when the member is absent,
+    /// not a list or longer than `maxRanges`, or when the text rules changed the text (the offsets
+    /// would point elsewhere). A range that fails `valid(_:in:)` is left out alone.
     public static func ranges(inBody bytes: Data) -> [MentionRange] {
         guard let json = try? StrictJSON.parse(bytes) else { return [] }
         return ranges(inBody: json)
@@ -128,10 +128,10 @@ public enum MessageMentions {
         ranges.filter { $0.account != sender && members.contains($0.account) }
     }
 
-    /// The ranges that hold in `text`, in the one order every device uses: (1) each alone: inside the
-    /// text, 1 to `maxLength` units, both ends on a grapheme cluster boundary (never inside an emoji
-    /// or a surrogate pair), words neither blank nor holding a line break, touching no web address;
-    /// (2) the rest by start, each dropped when it overlaps one already kept.
+    /// The ranges that hold in `text`, in the one order every device uses: (1) each alone: inside
+    /// the text, 1 to `maxLength` units, both ends on a grapheme cluster boundary (never inside an
+    /// emoji or a surrogate pair), words neither blank nor holding a line break, touching no web
+    /// address; (2) the rest by start, each dropped when it overlaps one already kept.
     public static func valid(_ ranges: [MentionRange], in text: String) -> [MentionRange] {
         guard !ranges.isEmpty else { return [] }
         let ns = text as NSString
@@ -171,11 +171,11 @@ public enum MessageMentions {
         return false
     }
 
-    /// The accepted ranges of a message for a reader, in one set by the order of `valid(_:in:)`: the
-    /// ones its sender supplied, and the `@handle`s an old sender typed (an account in the `text`
-    /// body's `mentions` whose `@handle` the text spells). Supplied ranges win where they overlap. The
-    /// `ping` rule and the bubble both read this set, so a mention that alerts is always one that
-    /// shows.
+    /// The accepted ranges of a message for a reader, in one set by the order of `valid(_:in:)`:
+    /// the ones its sender supplied, and the `@handle`s an old sender typed (an account in the
+    /// `text` body's `mentions` whose `@handle` the text spells). Supplied ranges win where they
+    /// overlap. The `ping` rule and the bubble both read this set, so a mention that alerts is
+    /// always one that shows.
     public static func readerRanges(
         supplied: [MentionRange], text: String, listed: [ID16], handles: (ID16) -> String?
     ) -> [MentionRange] {
@@ -204,8 +204,9 @@ public enum MessageMentions {
         ranges.map { ["a": $0.account.uuidString, "s": $0.start, "l": $0.length] }
     }
 
-    /// `@handle` typed in `text`, for each `(account, handle)`: a range over the `@` and the handle, as
-    /// protocol §8 "When `ping` stands" finds a mention. Ranges already given win where they overlap.
+    /// `@handle` typed in `text`, for each `(account, handle)`: a range over the `@` and the
+    /// handle, as protocol §8 "When `ping` stands" finds a mention. Ranges already given win where
+    /// they overlap.
     public static func handleRanges(in text: String, handles: [(account: ID16, handle: String)], besides given: [MentionRange] = []) -> [MentionRange] {
         guard text.contains("@") else { return [] }
         let ns = text as NSString

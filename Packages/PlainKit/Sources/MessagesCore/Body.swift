@@ -237,9 +237,9 @@ public enum Body: Equatable, Sendable {
         case wantPhoto
     }
 
-    /// What a `profile` says about the sender's photo (protocol §9 `profile`): a photo to fetch, none
-    /// (`no_avatar`: the sender removed it), or nothing (the photo is not up yet, or the build has no
-    /// photos): the photo shown stays.
+    /// What a `profile` says about the sender's photo (protocol §9 `profile`): a photo to fetch,
+    /// none (`no_avatar`: the sender removed it), or nothing (the photo is not up yet, or the build
+    /// has no photos): the photo shown stays.
     public enum ProfilePhoto: Equatable, Sendable {
         case photo(AttachmentRef)
         case none
@@ -265,8 +265,8 @@ public enum Body: Equatable, Sendable {
 
     public enum SyncOp: Equatable, Sendable {
         /// `deleteID`: the delete's own id, the same in the settings record's `cleared_by`, so a
-        /// device that sees one delete twice (record and sync, in either order) erases the Plain Team
-        /// help log once. Absent from older senders.
+        /// device that sees one delete twice (record and sync, in either order) erases the Plain
+        /// Team help log once. Absent from older senders.
         case deleteConversation(conversation: ID16, throughSeq: UInt64, deleteID: ID16? = nil)
         case markUnread(conversation: ID16, unread: Bool)
         case prefs(readReceipts: Bool)
@@ -356,8 +356,8 @@ public enum Body: Equatable, Sendable {
             )
         case .reaction:
             let raw = MessageText.sanitized(try o.string("emoji"))
-            // "One grapheme, ≤ 32 bytes"; a recipient that sees more than one shows the first. It must
-            // be an emoji: letters or words are malformed.
+            // "One grapheme, ≤ 32 bytes"; a recipient that sees more than one shows the first. It
+            // must be an emoji: letters or words are malformed.
             guard raw.utf8.count <= 32, let first = raw.first, ReactionEmoji.isEmoji(first) else { throw BodyError.malformed }
             return .reaction(
                 target: try o.id("target"), targetAuthor: try o.id("target_author"), emoji: String(first),

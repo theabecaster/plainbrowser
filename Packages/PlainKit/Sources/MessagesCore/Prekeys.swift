@@ -12,8 +12,8 @@ public enum PrekeyRules {
     /// The prekey a sender seals to: the one whose window contains `nowMs` (the server's time when
     /// known, else the sender's own clock), signed by the device key from the accepted list, naming
     /// this account and device (rule 3). With none, and `aheadAllowanceMs` above zero (no server
-    /// time), the earliest window starting at most that far ahead, so a clock a few minutes slow still
-    /// reaches a device that just enrolled. Never an expired window, never one further ahead.
+    /// time), the earliest window starting at most that far ahead, so a clock a few minutes slow
+    /// still reaches a device that just enrolled. Never an expired window, never one further ahead.
     public static func select(
         from offered: [SignedPrekey], device: DeviceList.Entry, account: ID16, acceptedListVersion: UInt64, nowMs: UInt64,
         aheadAllowanceMs: UInt64 = 0
@@ -127,8 +127,8 @@ public enum AudiencePlanner {
             }
             var reached = false, unready = false
             for d in devices {
-                // No offer for a listed device (the server has no prekey of it) or a dormant one: skipped, as
-                // rule 5 says. Only a window the clock has not reached is waited for.
+                // No offer for a listed device (the server has no prekey of it) or a dormant one:
+                // skipped, as rule 5 says. Only a window the clock has not reached is waited for.
                 guard let o = offered(account, d.deviceID), !o.dormant else { continue }
                 switch PrekeyRules.select(
                     from: o.prekeys, device: d, account: account, acceptedListVersion: t.head.list.version, nowMs: nowMs,

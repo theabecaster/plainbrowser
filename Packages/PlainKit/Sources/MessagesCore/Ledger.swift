@@ -165,8 +165,8 @@ public struct ConversationLedger: Equatable, Sendable {
                     row = Message(seq: seq, sentAt: e.sentAt, state: .sent, content: e.body)
                     clearFailures(for: key)
                 } else {
-                    // S6.18: the copy fills only delivery fields, never content, so it cannot undo a later
-                    // edit or bring back an unsent message (I4).
+                    // S6.18: the copy fills only delivery fields, never content, so it cannot undo
+                    // a later edit or bring back an unsent message (I4).
                     if row.seq == nil { row.seq = seq }
                     if row.state == .queued || row.state == .failed { row.state = .sent }
                 }
@@ -381,8 +381,8 @@ public struct ConversationLedger: Equatable, Sendable {
         switch answer {
         case .accepted(let seq), .idReused(let seq):
             guard item.kind == .message else {
-                // An accepted edit or reaction stays, only as the pending drawing, until its own envelope
-                // is ingested. Other kinds are done.
+                // An accepted edit or reaction stays, only as the pending drawing, until its own
+                // envelope is ingested. Other kinds are done.
                 if case .accepted = answer, item.kind == .edit || item.kind == .reaction {
                     outbox[clientID]?.state = .accepted
                 } else {
@@ -442,8 +442,8 @@ public struct ConversationLedger: Equatable, Sendable {
     }
 
     /// Deletes a message row with what hangs on it, and writes the key of a row this account
-    /// authored. A placeholder writes no key, since it was never authenticated; its failure row stays
-    /// without a message, so the same ciphertext makes no second placeholder.
+    /// authored. A placeholder writes no key, since it was never authenticated; its failure row
+    /// stays without a message, so the same ciphertext makes no second placeholder.
     public mutating func deleteMessage(_ key: MessageKey) {
         guard let row = messages.removeValue(forKey: key) else { return }
         if row.isPlaceholder {

@@ -2,8 +2,8 @@ import AVFoundation
 import BrowserCore
 import Foundation
 
-/// Writes a video again at a bitrate of our choice (`VideoFit`): H.264 and AAC in an MP4, standard
-/// colors, at most 30 frames a second, with none of the source's metadata.
+/// Writes a video again at a given bitrate (`VideoFit`): H.264 and AAC in an MP4, standard colors,
+/// at most 30 frames a second, with none of the source's metadata.
 @available(macOS 26.0, *)
 enum VideoShrinker {
     static func shrink(
@@ -59,9 +59,9 @@ enum VideoShrinker {
         writer.startSession(atSourceTime: .zero)
         do {
             // Both at once: the writer weaves them, and waits for the one that is behind. So each
-            // ends its own input however it stops (`copy`): the other is never left waiting for
-            // samples that no longer come. Nothing else stops them, as neither the reader nor the
-            // writer may be cancelled while one of them is in it.
+            // ends its own input however it stops (`copy`), or the other would wait for samples
+            // that never come. Nothing else stops them: neither the reader nor the writer may be
+            // cancelled while one of them is in it.
             async let pictures: Void = copy(shown, to: drawn, length: length, progress: progress)
             if let heard, let written { try await copy(heard, to: written) }
             try await pictures

@@ -21,8 +21,8 @@ public struct ReactionUses: Sendable, Equatable {
     }
 
     /// From the record's JSON (`reaction_uses`): an entry that is not an emoji and its seconds is
-    /// skipped, never the whole value. A time must be whole seconds, not a boolean, not negative, and
-    /// at most a day ahead of `now` (one from the far future would never fade).
+    /// skipped, never the whole value. A time must be whole seconds, not a boolean, not negative,
+    /// and at most a day ahead of `now` (one from the far future would never fade).
     public init(json: Any?, now: UInt64 = UInt64(Date().timeIntervalSince1970)) {
         guard let object = json as? [String: Any] else {
             self.init()
@@ -133,8 +133,8 @@ public struct ReactionUses: Sendable, Equatable {
         QuickReactions(row: quickRow(now: now), ranked: ranked(now: now))
     }
 
-    /// The row with the person's own reaction in it: one not already there takes the last slot, so it
-    /// shows picked and a tap takes it back.
+    /// The row with the person's own reaction in it: one not already there takes the last slot, so
+    /// it shows picked and a tap takes it back.
     public static func row(_ row: [String], showing mine: String?) -> [String] {
         guard let mine, !row.isEmpty, !row.contains(mine) else { return row }
         return row.dropLast() + [mine]

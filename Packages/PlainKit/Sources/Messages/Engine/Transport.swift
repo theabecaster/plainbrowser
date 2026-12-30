@@ -2,7 +2,7 @@ import BrowserCore
 import Foundation
 import MessagesCore
 
-/// The network seam (plan §8: "Seams for HTTP, the event stream…, each with a scripted double").
+/// The network seam; tests use a scripted double.
 protocol MessagesTransport: Sendable {
     /// One request and its whole answer. Throws only for a transport failure.
     func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse)
@@ -49,8 +49,8 @@ extension MessagesTransport {
     }
 }
 
-/// URLSession, with no cookies, no cache and no credentials store: the token travels only in
-/// the header Messages sets (docs/messages-auth.md §7.1).
+/// URLSession, with no cookies, no cache and no credentials store: the token travels only in the
+/// header Messages sets (docs/messages-auth.md §7.1).
 final class URLSessionTransport: MessagesTransport {
     private let session: URLSession
     private let sessionRouter: SessionRouter
@@ -133,8 +133,8 @@ final class URLSessionTransport: MessagesTransport {
     func download(
         _ request: URLRequest, limit: Int, to destination: URL, progress: @escaping @Sendable (Double) -> Void
     ) async throws -> HTTPURLResponse {
-        // Streamed through a bounded writer on the shared transfer session: a byte past `limit`
-        // is never written (an answer whose length header says more is refused before its body).
+        // Streamed through a bounded writer: a byte past `limit` is never written, and an answer
+        // whose length header says more is refused before its body.
         let writer = try BoundedWriter(destination: destination, limit: limit, progress: progress)
         let session = self.transferSession
         let router = self.transferRouter
@@ -157,7 +157,7 @@ final class URLSessionTransport: MessagesTransport {
     }
 }
 
-/// Task-keyed `URLSessionDataDelegate` router shared across a session's concurrent tasks.
+/// What one task of the shared session hands its events to.
 private protocol TaskHandler: AnyObject, Sendable {
     func didReceive(response: URLResponse) -> URLSession.ResponseDisposition
     func didReceive(data: Data, task: URLSessionDataTask)
@@ -294,9 +294,8 @@ private final class BoundedDataHandler: TaskHandler, @unchecked Sendable {
     }
 }
 
-/// Chunked SSE line framer over `URLSessionDataDelegate`: splits incoming HTTP 200 `Data` chunks
-/// on LF, CRLF, or bare CR (matching `Wire.EventStreamParser`) with a hard per-line cap of
-/// `Wire.EventStreamParser.maxBufferedBytes`, while passing non-200 error bodies through bounded
+/// Splits an HTTP 200 stream into lines on LF, CRLF or bare CR (as `Wire.EventStreamParser` does),
+/// each at most `Wire.EventStreamParser.maxBufferedBytes`. A non-200 body passes through bounded
 /// and verbatim.
 private final class SSEStreamHandler: TaskHandler, @unchecked Sendable {
     private static let maxLineBytes = Wire.EventStreamParser.maxBufferedBytes
@@ -492,8 +491,8 @@ private final class SSEStreamHandler: TaskHandler, @unchecked Sendable {
     }
 
     func didComplete(task: URLSessionTask, error: (any Error)?) {
-        // Return `stream` out of the lock so releasing the last strong reference (which can
-        // synchronously invoke `onTermination` -> `cancel()`) never re-enters `lock`.
+        // Return `stream` out of the lock: releasing its last strong reference can synchronously
+        // call `onTermination` and `cancel()`, which would take `lock` again.
         let (respCont, heldStream, streamCont, trailing, hadFailed) = lock.withLock {
             () -> (
                 CheckedContinuation<(HTTPURLResponse, AsyncThrowingStream<Data, any Error>), any Error>?,
@@ -527,8 +526,8 @@ private final class SSEStreamHandler: TaskHandler, @unchecked Sendable {
     }
 }
 
-/// An upload's task, its cancel and its progress: the task's byte counts are read on a timer
-/// (4 times a second) rather than by key-value observation, so nothing outlives the task.
+/// An upload's task, its cancel and its progress. The byte counts are read on a timer (4 times a
+/// second) instead of observed, so nothing outlives the task.
 private final class TaskBox: @unchecked Sendable {
     private let lock = NSLock()
     private var task: URLSessionTask?
@@ -575,10 +574,10 @@ private final class TaskBox: @unchecked Sendable {
     deinit { timer?.cancel() }
 }
 
-/// A download's handler: writes each chunk to the file only while the total stays within the
-/// limit, throttles progress updates via `FixedChoices` (always reporting initial and completion),
-/// cancels non-200 bodies immediately while preserving their status, and runs `synchronize()` /
-/// `close()` off the shared transfer delegate queue so concurrent transfers never stall.
+/// A download's handler: writes each chunk only while the total stays within the limit, throttles
+/// progress (the first and last always reported), and cancels a non-200 body at once while keeping
+/// its status. `synchronize()` and `close()` run off the shared delegate queue, so concurrent
+/// transfers never stall.
 private final class BoundedWriter: TaskHandler, @unchecked Sendable {
     private let lock = NSLock()
     private let handle: FileHandle
@@ -643,8 +642,8 @@ private final class BoundedWriter: TaskHandler, @unchecked Sendable {
                 failure = URLError(.badServerResponse)
                 return .cancel
             }
-            // Only a 200's body is the object; stop reading non-200 bodies promptly while
-            // keeping the HTTP status code for the caller.
+            // Only a 200's body is the object; any other stops here, its status kept for the
+            // caller.
             guard http.statusCode == 200 else {
                 non200Response = http
                 return .cancel

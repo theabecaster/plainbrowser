@@ -262,9 +262,10 @@ public enum Envelope {
         return p
     }
 
-    /// Signs the header with the sender's device key, pads, and seals to one recipient device's prekey
-    /// with a fresh HPKE context (steps 1 to 4 of "Signing and sealing"). Checks that `header`, which
-    /// names the recipient and the prekey, agrees with `body` and `recipientPrekey`.
+    /// Signs the header with the sender's device key, pads, and seals to one recipient device's
+    /// prekey with a fresh HPKE context (steps 1 to 4 of "Signing and sealing"). Checks that
+    /// `header`, which names the recipient and the prekey, agrees with `body` and
+    /// `recipientPrekey`.
     public static func seal(
         header: EnvelopeHeader, body: Data, deviceKey: DeviceKey, recipientPrekey: Bytes32, resend: Bool = false
     ) throws -> SealedEnvelope {
@@ -329,8 +330,8 @@ public enum Envelope {
             let sig = try r.bytes(64)
             let padding = try r.bytes(r.remaining)
             guard padding.allSatisfy({ $0 == 0 }) else { throw CanonicalError.trailingBytes }
-            // Only an `ephemeral` envelope is held to one bucket here; the 32,768 bucket and the larger
-            // body are a `resend`'s alone, which the body check decides (step 9).
+            // Only an `ephemeral` envelope is held to one bucket here; the 32,768 bucket and the
+            // larger body are a `resend`'s alone, which the body check decides (step 9).
             if header.envelopeClass == .ephemeral, p.count != MessagesRules.ephemeralBucket {
                 throw CanonicalError.badLength
             }

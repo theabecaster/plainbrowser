@@ -4,9 +4,9 @@ import PlainSQLite
 import SQLite3
 
 /// How failed history writes are retried (`FixedChoices.messagesHistoryRetryBackoff`): each pass
-/// kind (read or flush) backs off along its own ladder with at most one retry timer pending at a
-/// time, and stops both until the app returns to the foreground after the last wait; terminal
-/// errors and a gone database file stop at once until the next start.
+/// kind (read or flush) backs off along its own ladder, one timer at a time. After the last wait
+/// both stop until the app returns to the foreground; a terminal error stops both until the next
+/// start.
 struct HistoryRetry: Sendable {
     enum Pass: Hashable, Sendable {
         case read
@@ -26,14 +26,13 @@ struct HistoryRetry: Sendable {
 
     init() {}
 
-    /// SQLITE_IOERR_VNODE (6922): the file was removed or replaced under an open connection. A compound C macro that Swift does not import.
+    /// SQLITE_IOERR_VNODE (6922): the file was removed or replaced under an open connection. A
+    /// compound C macro, which Swift does not import.
     private static let ioErrVnode: Int32 = SQLITE_IOERR | (27 << 8)
 
-    /// Terminal: the store is closed or retired (`StoreRetired`, `DatabaseError` with primary code
-    /// `SQLITE_MISUSE` from a closed connection), its file is gone, or SQLite says the file cannot
-    /// be used again (`SQLITE_IOERR_VNODE`, `SQLITE_CANTOPEN`, `SQLITE_READONLY`, `SQLITE_NOTADB`,
-    /// `SQLITE_CORRUPT`). Everything else (`SQLITE_BUSY`, `SQLITE_LOCKED`, `SQLITE_FULL`, an
-    /// injected failure) may pass.
+    /// Terminal: the store is closed or retired (`StoreRetired`, or `SQLITE_MISUSE` from a closed
+    /// connection), its file is gone, or SQLite says the file cannot be used again. Everything else
+    /// (`SQLITE_BUSY`, `SQLITE_LOCKED`, `SQLITE_FULL`, an injected failure) may pass.
     static func isTerminal(_ error: (any Error)?, fileGone: Bool) -> Bool {
         if fileGone { return true }
         guard let error else { return false }
@@ -48,9 +47,9 @@ struct HistoryRetry: Sendable {
         }
     }
 
-    /// One more failure for `pass`: a terminal error always stops until the next start; a transient
-    /// failure returns `.waiting` when a timer for `pass` is already pending, otherwise returns the
-    /// next wait and marks `pass` pending, or `.stop` past the last wait of the ladder.
+    /// One more failure for `pass`. A terminal error stops until the next start. A transient one
+    /// returns `.waiting` when a timer for `pass` is already pending, else the next wait (and marks
+    /// `pass` pending), or `.stop` past the ladder's last wait.
     mutating func failed(_ error: (any Error)?, fileGone: Bool, pass: Pass) -> Verdict {
         if Self.isTerminal(error, fileGone: fileGone) {
             stopped = true
@@ -70,14 +69,13 @@ struct HistoryRetry: Sendable {
         return .retry(after: ladder[count - 1])
     }
 
-    /// The retry timer for `pass` fired: clears its pending mark so another failure can advance the
-    /// ladder and schedule the next wait.
+    /// The retry timer for `pass` fired: another failure can schedule the next wait.
     mutating func timerFired(_ pass: Pass) {
         pending.remove(pass)
     }
 
-    /// The app came back to the foreground: pending marks clear (a timer may have been lost), and
-    /// a non-terminal stop ends with both ladders reset; a terminal stop stays.
+    /// The app came back to the foreground: pending marks clear (a timer may have been lost), and a
+    /// stop that is not terminal ends with both ladders reset.
     mutating func resumeInForeground() {
         guard !terminal else { return }
         pending.removeAll()
@@ -94,9 +92,9 @@ struct HistoryRetry: Sendable {
 
 /// How a history read the server refused as too many (429) is tried again
 /// (`FixedChoices.messagesHistoryReadLimitBackoff`): one timer at a time, each wait at least what
-/// the server asked, and no more timers past the last wait until a read gets through or the app
-/// comes back to the foreground. While a timer waits, other reads ask the server nothing, so the
-/// read budget is not spent on refusals. Uploads (flush) never wait on it.
+/// the server asked, and none past the last wait until a read gets through or the app comes back to
+/// the foreground. While a timer waits, other reads ask the server nothing, so the read budget is
+/// not spent on refusals. Uploads (flush) never wait on it.
 struct HistoryReadLimit: Sendable {
     private(set) var refusals = 0
     private(set) var pending = false

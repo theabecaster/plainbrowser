@@ -70,9 +70,9 @@ public struct SignedAccept: Equatable, Sendable {
 
     public func isSigned(by deviceKey: Bytes32) -> Bool { Crypto.verify(signature: sig, over: ap, key: deviceKey) }
 
-    /// Rules 2, 3 and 5 of protocol §10A "Checking one", for the account that asked: `own` signed the
-    /// create commit, `peer` accepted it. The caller finds the acceptor device's key in the lists it
-    /// accepted (rule 4) and checks `isSigned(by:)`.
+    /// Rules 2, 3 and 5 of protocol §10A "Checking one", for the account that asked: `own` signed
+    /// the create commit, `peer` accepted it. The caller finds the acceptor device's key in the
+    /// lists it accepted (rule 4) and checks `isSigned(by:)`.
     public func answers(_ create: SignedCommit, own: ID16, peer: ID16, nowMs: UInt64) -> Bool {
         let c = create.commit, s = statement
         guard c.kind == .dm, c.op == .create, c.actorAccount == own, own != peer,

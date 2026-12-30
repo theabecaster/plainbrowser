@@ -40,16 +40,16 @@ public struct ResetProofVault: Sendable {
         /// No file, or nothing it says of this token.
         public static let none = Holder()
 
-        /// Whose the token is by this phone's files alone: the file's account, only for the token the
-        /// file names; otherwise the server's to say.
+        /// Whose the token is by this phone's files alone: the file's account, only for the token
+        /// the file names; otherwise the server's to say.
         var owner: ID16 { fileNamesToken ? fileAccount ?? ResetProofVault.unknownAccount : ResetProofVault.unknownAccount }
     }
 
     /// What the server said of an ended token.
     public enum Word: Equatable, Sendable {
-        /// A proof of the first Start Fresh of a run, for the account named, with the server's time (ms)
-        /// when that Start Fresh ended the session: the proof's place in the order, which no step on the
-        /// phone can renew.
+        /// A proof of the first Start Fresh of a run, for the account named, with the server's time
+        /// (ms) when that Start Fresh ended the session: the proof's place in the order, which no
+        /// step on the phone can renew.
         case proof(ID16, endedMs: UInt64)
         /// It could not say (a bare `session_invalid` racing a Start Fresh, an unreadable answer,
         /// a "proof" that does not say whose): asked again at the next start.
@@ -79,15 +79,16 @@ public struct ResetProofVault: Sendable {
     /// The one place that decides what the vault keeps of a token, and under which account, after
     /// `event`, from what it kept before (nil: nothing). Pure, and every path that records a token
     /// comes here (`record`), so whose a token is never depends on which path heard it.
-    /// - A token found, or one the server could not say about, is kept to ask about: under the file's
-    ///   account when the file names that very token, else under no account until one is known.
+    /// - A token found, or one the server could not say about, is kept to ask about: under the
+    ///   file's account when the file names that very token, else under no account until one is
+    ///   known.
     /// - The server's no: nothing is kept (a proof past its 90 days too).
     /// - The server's proof for an account: a proof under it, in the place the token had. Once per
     ///   token: a later answer naming another account is not believed and takes no second place. A
-    ///   file that says another account is signed in here keeps no new proof of this one (proofs are
-    ///   the signed-in account's only), but never drops one already kept. A file that names another
-    ///   account but cannot say who is signed in (an old build's, or a switch whose file write
-    ///   failed) leaves the token to ask about under the account the server named.
+    ///   file that says another account is signed in here keeps no new proof of this one (proofs
+    ///   are the signed-in account's only), but never drops one already kept. A file that names
+    ///   another account but cannot say who is signed in (an old build's, or a switch whose file
+    ///   write failed) leaves the token to ask about under the account the server named.
     public static func entry(_ current: Entry?, after event: Event) -> Entry? {
         switch event {
         case .found(let holder), .answered(.cannotSay, let holder):
@@ -112,8 +113,8 @@ public struct ResetProofVault: Sendable {
 
     let secrets: any SecretStore
 
-    /// The account a token is kept under when this phone cannot say whose it was (a pending sign-out,
-    /// a reinstall's old session): the server's answer names it.
+    /// The account a token is kept under when this phone cannot say whose it was (a pending
+    /// sign-out, a reinstall's old session): the server's answer names it.
     public static let unknownAccount = ID16(Data(repeating: 0, count: 16))!
 
     public init(_ secrets: any SecretStore) { self.secrets = secrets }
@@ -129,8 +130,9 @@ public struct ResetProofVault: Sendable {
         try carry(Self.plan(try secrets.resetProofNames(), token: id, event: event, nowMs: nowMs), token: token)
     }
 
-    /// `record` for a verdict already reached: a proof for an account (the server ended its session at
-    /// `nowMs`), one to ask about under an account (the unknown account: under none), or no proof.
+    /// `record` for a verdict already reached: a proof for an account (the server ended its session
+    /// at `nowMs`), one to ask about under an account (the unknown account: under none), or no
+    /// proof.
     public func record(_ token: Data, _ verdict: Verdict, nowMs: UInt64) throws {
         let event: Event = switch verdict {
         case .proof(let account): .answered(.proof(account, endedMs: nowMs), .none)
@@ -145,8 +147,8 @@ public struct ResetProofVault: Sendable {
         try read(try live(nowMs: nowMs).filter { $0.kind == .toAsk })
     }
 
-    /// Every token kept, the proofs too, newest first: each start asks about them all, so a proof the
-    /// server no longer takes goes on its word.
+    /// Every token kept, the proofs too, newest first: each start asks about them all, so a proof
+    /// the server no longer takes goes on its word.
     public func toCheck(nowMs: UInt64) throws -> [Data] {
         let names = try live(nowMs: nowMs)
         return try read(names.filter { $0.kind == .toAsk }) + read(names.filter { $0.kind == .proof })
@@ -154,17 +156,17 @@ public struct ResetProofVault: Sendable {
 
     /// What a Start Fresh sends (auth §7.8): the account's proofs (at most the room, newest by the
     /// server's time), then the tokens still to ask about that may be its (under it, or under no
-    /// account), newest first, at most `ResetProofName.sendLimit` in all. The proofs fill at most half,
-    /// so they never push out the current run's token. A token signed in again a moment ago is sent
-    /// before any start has asked.
+    /// account), newest first, at most `ResetProofName.sendLimit` in all. The proofs fill at most
+    /// half, so they never push out the current run's token. A token signed in again a moment ago
+    /// is sent before any start has asked.
     public func startFreshTokens(_ account: ID16, nowMs: UInt64) throws -> [Data] {
         let (proofs, toAsk) = try startFreshCandidates(account, nowMs: nowMs)
         var seen = Set<Data>()
         return (proofs + toAsk).filter { seen.insert($0).inserted }.prefix(ResetProofName.sendLimit).map { $0 }
     }
 
-    /// The account's candidates for a Start Fresh, unlimited: its proofs, then the tokens still to ask
-    /// about that may be its, each newest first.
+    /// The account's candidates for a Start Fresh, unlimited: its proofs, then the tokens still to
+    /// ask about that may be its, each newest first.
     public func startFreshCandidates(_ account: ID16, nowMs: UInt64) throws -> (proofs: [Data], toAsk: [Data]) {
         let names = try live(nowMs: nowMs)
         let proofs = try read(names.filter { $0.kind == .proof && $0.account == account })
@@ -179,13 +181,14 @@ public struct ResetProofVault: Sendable {
     }
 
     /// Deletes every proof and token to ask about but the account's (nil: all of them): another
-    /// account signed in, or Delete Account. `preserving` keeps `.toAsk` entries for tokens that still
-    /// need their proven owner (pending sign-outs waiting to upload); ignored when `account` is nil.
-    /// Returns how many went.
+    /// account signed in, or Delete Account. `preserving` keeps `.toAsk` entries for tokens that
+    /// still need their proven owner (pending sign-outs waiting to upload); ignored when `account`
+    /// is nil. Returns how many went.
     @discardableResult
     public func forget(except account: ID16?, preserving: Set<ID16> = []) throws -> Int {
-        // A token whose account is unknown stays until the server names it, except on Delete Account
-        // (nil). Each token by the name `live` keeps for it; all its names go, the hidden ones first.
+        // A token whose account is unknown stays until the server names it, except on Delete
+        // Account (nil). Each token by the name `live` keeps for it; all its names go, the hidden
+        // ones first.
         var gone = 0
         for names in Dictionary(grouping: try secrets.resetProofNames(), by: \.id).values {
             guard let kept = Self.kept(names), kept.account != account, account == nil || kept.account != Self.unknownAccount else { continue }
@@ -196,9 +199,9 @@ public struct ResetProofVault: Sendable {
         return gone
     }
 
-    /// Deletes every proof and token to ask about kept under `account` (a Delete Account retried after
-    /// a later session took over this phone). Other accounts' and unknown-account entries stay. Returns
-    /// how many went.
+    /// Deletes every proof and token to ask about kept under `account` (a Delete Account retried
+    /// after a later session took over this phone). Other accounts' and unknown-account entries
+    /// stay. Returns how many went.
     @discardableResult
     public func forget(account: ID16) throws -> Int {
         var gone = 0
@@ -217,8 +220,8 @@ public struct ResetProofVault: Sendable {
         }
     }
 
-    /// The raw 32-byte token with id `id` from the check credential or any vault entry; nil if absent.
-    /// Throws on a Keychain error when no other readable item held the token.
+    /// The raw 32-byte token with id `id` from the check credential or any vault entry; nil if
+    /// absent. Throws on a Keychain error when no other readable item held the token.
     public func token(withID id: ID16) throws -> Data? {
         var firstError: (any Error)?
         do {
@@ -251,13 +254,13 @@ public struct ResetProofVault: Sendable {
 
     // MARK: The sweep (build/new-device-journey-proof/reset-extra-inventory.md)
 
-    /// Takes every place a build of Plain has kept a session's token into the vault, to ask about: the
-    /// session's item, unless it is the live session's (`liveSession`); the check credential; and every
-    /// pending sign-out's token, found by its item, since the list that names them is a file a
-    /// reinstall deletes. Every step that can destroy one of those places sweeps first and destroys
-    /// nothing when the sweep throws, so a token is in the vault before its place goes.
-    /// `holder`: what this phone's files say of each token found; `entry` decides whose it is. Throws
-    /// when a place could not be read or a token kept.
+    /// Takes every place a build of Plain has kept a session's token into the vault, to ask about:
+    /// the session's item, unless it is the live session's (`liveSession`); the check credential;
+    /// and every pending sign-out's token, found by its item, since the list that names them is a
+    /// file a reinstall deletes. Every step that can destroy one of those places sweeps first and
+    /// destroys nothing when the sweep throws, so a token is in the vault before its place goes.
+    /// `holder`: what this phone's files say of each token found; `entry` decides whose it is.
+    /// Throws when a place could not be read or a token kept.
     public func sweep(holder: (Data) -> Holder, liveSession: Bool, nowMs: UInt64) throws {
         var found: [Data] = []
         for id in try secrets.signOutTokenIDs() {
@@ -275,9 +278,10 @@ public struct ResetProofVault: Sendable {
 
     // MARK: The check credential (review N15)
 
-    /// Keeps the ended session's token that asks, at each start, whether the account was deleted since.
-    /// The caller sweeps first: another token kept there goes only once the vault holds it; otherwise
-    /// this throws and leaves it. Reads the written item back to verify it before returning.
+    /// Keeps the ended session's token that asks, at each start, whether the account was deleted
+    /// since. The caller sweeps first: another token kept there goes only once the vault holds it;
+    /// otherwise this throws and leaves it. Reads the written item back to verify it before
+    /// returning.
     public func keepCheck(_ token: Data) throws {
         guard token.count == 32, let id = ResetProofName.id(of: token) else { throw SecretStoreError.badLength }
         if let older = try check(), older != token { try ensureHeld(older) }
@@ -331,18 +335,18 @@ public struct ResetProofVault: Sendable {
         try secrets.resetProofNames().contains { $0.id == id }
     }
 
-    /// Every name kept, one per token, the proofs at most the room: `plan` from one listing. What it
-    /// says goes is deleted, best effort: an interrupted eviction or move finishes here. Age is never
-    /// read.
+    /// Every name kept, one per token, the proofs at most the room: `plan` from one listing. What
+    /// it says goes is deleted, best effort: an interrupted eviction or move finishes here. Age is
+    /// never read.
     private func live(nowMs: UInt64) throws -> [ResetProofName] {
         try carry(Self.plan(try secrets.resetProofNames(), nowMs: nowMs), token: nil)
     }
 
-    /// What the vault's items become, from one listing of every name and, for `record`, what happened
-    /// to one token. Pure, and a function of the tokens' facts alone: a proof's place is the server's
-    /// end time of its session, never the phone's own bookkeeping, which an eviction erases. So the
-    /// room keeps the same proofs whatever order the steps came in, whatever a crash or a refused
-    /// Keychain call left, and whatever was let go and found again.
+    /// What the vault's items become, from one listing of every name and, for `record`, what
+    /// happened to one token. Pure, and a function of the tokens' facts alone: a proof's place is
+    /// the server's end time of its session, never the phone's own bookkeeping, which an eviction
+    /// erases. So the room keeps the same proofs whatever order the steps came in, whatever a crash
+    /// or a refused Keychain call left, and whatever was let go and found again.
     struct Plan: Equatable {
         /// The event's token's new name, written before anything goes.
         var write: ResetProofName?
@@ -355,11 +359,11 @@ public struct ResetProofVault: Sendable {
     }
 
     /// - One name per token: the one `kept` picks; the others are hidden and go.
-    /// - The event's token: `entry` decides from its kept name. A proof's place is the server's time;
-    ///   one to ask about keeps its place, and only a token not kept takes a new one.
-    /// - The room: proofs only, the newest `ResetProofName.limit` by the server's time; an older one
-    ///   goes whole, found again or not. Tokens to ask about have no limit: only this phone's own
-    ///   sessions make them, and each start's answers drain them.
+    /// - The event's token: `entry` decides from its kept name. A proof's place is the server's
+    ///   time; one to ask about keeps its place, and only a token not kept takes a new one.
+    /// - The room: proofs only, the newest `ResetProofName.limit` by the server's time; an older
+    ///   one goes whole, found again or not. Tokens to ask about have no limit: only this phone's
+    ///   own sessions make them, and each start's answers drain them.
     static func plan(_ raw: [ResetProofName], token id: ID16? = nil, event: Event? = nil, nowMs: UInt64) -> Plan {
         let groups = Dictionary(grouping: raw, by: \.id)
         var kept = groups.compactMapValues { Self.kept($0) }
@@ -402,9 +406,9 @@ public struct ResetProofVault: Sendable {
         )
     }
 
-    /// Does what `plan` says: the new name first (a failed write throws, nothing else done), then whole
-    /// tokens through `remove`, then hidden names. Each after the first is best effort: the next plan
-    /// decides what is left the same way. Returns the names that stay.
+    /// Does what `plan` says: the new name first (a failed write throws, nothing else done), then
+    /// whole tokens through `remove`, then hidden names. Each after the first is best effort: the
+    /// next plan decides what is left the same way. Returns the names that stay.
     @discardableResult
     private func carry(_ plan: Plan, token: Data?) throws -> [ResetProofName] {
         if let name = plan.write, let token { try secrets.write(.resetProof(name), token) }
@@ -421,8 +425,8 @@ public struct ResetProofVault: Sendable {
         return true
     }
 
-    /// A proof over one to ask about: a move writes the new name first, so the old one may stand beside
-    /// it until its delete.
+    /// A proof over one to ask about: a move writes the new name first, so the old one may stand
+    /// beside it until its delete.
     static func rank(_ kind: ResetProofName.Kind) -> Int {
         switch kind {
         case .proof: 1
@@ -439,8 +443,8 @@ public struct ResetProofVault: Sendable {
     }
 
     /// Deletes every name of one token, the hidden ones first and the kept one last: a delete that
-    /// fails stops there, so a hidden name never stands alone. Throws on the first that could not go;
-    /// the rest stay for the next time.
+    /// fails stops there, so a hidden name never stands alone. Throws on the first that could not
+    /// go; the rest stay for the next time.
     private func remove(_ names: [ResetProofName]) throws {
         guard let kept = Self.kept(names) else { return }
         for name in names where name != kept { try secrets.delete(.resetProof(name)) }

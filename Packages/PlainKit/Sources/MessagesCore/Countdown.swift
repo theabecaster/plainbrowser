@@ -356,8 +356,8 @@ public enum CountdownTimeline {
         /// Change and unsend events for this countdown (`.extend`, `.cancel`, `.unsend`).
         public let events: [Event]
         /// Unsent with no known `seq`: a row from before `countdown.unsent_seq` existed, or an own
-        /// unsend the server has not acknowledged. Treated as unsent before any later countdown, so it
-        /// never blocks one.
+        /// unsend the server has not acknowledged. Treated as unsent before any later countdown, so
+        /// it never blocks one.
         public let unsentWithoutSeq: Bool
 
         public init(

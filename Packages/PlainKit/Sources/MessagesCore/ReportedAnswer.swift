@@ -13,8 +13,8 @@ public struct ReportedAnswer: Sendable, Equatable {
     /// Shown as AI; otherwise as Automatic.
     public let ai: Bool
     public let shownAt: Date
-    /// The signed envelope it came in (`TeamAnswer.evidence`); nil for a line the app made itself and
-    /// for an answer stored without one.
+    /// The signed envelope it came in (`TeamAnswer.evidence`); nil for a line the app made itself
+    /// and for an answer stored without one.
     public let evidence: Data?
 
     public init(id: String, text: String, ai: Bool, shownAt: Date, evidence: Data?) {
@@ -63,8 +63,8 @@ public enum TeamLogEvidence {
               var entries = file["entries"] as? [[String: Any]] else { return nil }
         var dropped = false
         for i in entries.indices where entries[i]["evidence"] != nil {
-            // `JSONEncoder` writes a date as seconds since the reference date. One that does not read
-            // keeps nothing.
+            // `JSONEncoder` writes a date as seconds since the reference date. One that does not
+            // read keeps nothing.
             if let date = (entries[i]["date"] as? NSNumber)?.doubleValue, now.timeIntervalSinceReferenceDate - date < keep { continue }
             entries[i]["evidence"] = nil
             dropped = true

@@ -65,9 +65,9 @@ public enum CommentMentionRules {
         return url
     }
 
-    /// The `page` a writer's phone sends: the address it was given (already cleaned as Send in Plain
-    /// cleans one, the article's under Reader), when it passes `page`. A private tab never gives one:
-    /// Site Comments has no private thread.
+    /// The `page` a writer's phone sends: the address it was given (already cleaned as Send in
+    /// Plain cleans one, the article's under Reader), when it passes `page`. A private tab never
+    /// gives one: Site Comments has no private thread.
     public static func sendablePage(_ url: URL?, host: String, isPrivate: Bool) -> String? {
         guard !isPrivate, let url else { return nil }
         let raw = url.absoluteString

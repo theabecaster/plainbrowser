@@ -161,9 +161,9 @@ public enum Opening {
         }
     }
 
-    /// Step 4: the sealed header names this device and its prekey, the body is the one it hashes, and
-    /// it repeats the queue row's cleartext fields. Checked when the row comes, before anything is
-    /// stored: a later check has no row to compare with.
+    /// Step 4: the sealed header names this device and its prekey, the body is the one it hashes,
+    /// and it repeats the queue row's cleartext fields. Checked when the row comes, before anything
+    /// is stored: a later check has no row to compare with.
     public static func bindingsHold(_ p: EnvelopePlaintext, row: QueueRowFields?, own: OwnIdentity, prekeyID: ID16) -> Bool {
         let bodyJSON = row != nil ? (try? StrictJSON.parse(p.body)) : nil
         return bindingsHold(p, row: row, own: own, prekeyID: prekeyID, bodyJSON: bodyJSON)
@@ -180,8 +180,8 @@ public enum Opening {
             guard h.conversationID == row.conversationID, h.senderAccount == row.senderAccount,
                   h.senderDevice == row.senderDevice, h.clientID == row.clientID, h.envelopeClass == row.envelopeClass
             else { return false }
-            // A row may carry `normal` where the header says `ping` (the server's ping cap lowers, never
-            // raises); no other difference.
+            // A row may carry `normal` where the header says `ping` (the server's ping cap lowers,
+            // never raises); no other difference.
             guard h.notify == row.notify || (h.notify == .ping && row.notify == .normal) else { return false }
             // Read on its own, so an unsend with a wrong `target_seq` is `malformed` here even when
             // another member of its body is invalid.

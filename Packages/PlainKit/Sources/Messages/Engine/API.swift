@@ -7,7 +7,7 @@ enum APIError: Error, Sendable {
     /// No answer: no network, a timeout, a dropped connection. Nothing is known about the effect.
     case transport
     /// No session token in memory (signed out, or Keychain `.session` was unreadable). Never a
-    /// server refusal and never treated as `session_invalid` by session-end or revocation logic.
+    /// server refusal, and session-end and revocation logic never treat it as `session_invalid`.
     case noLocalToken
     case http(status: Int, code: String, body: Data, retryAfter: TimeInterval?)
     /// The server answered, and this device's store did not take what it said (a full disk). To a
@@ -54,7 +54,7 @@ enum APIError: Error, Sendable {
             case "invite_required": return .inviteRequired
             case "invite_invalid": return .inviteInvalid
             case "reauth_required": return .reauthRequired
-            // A 502/503 the person can act on: the mailer refused or is off. Not "offline" (api §email/start).
+            // A 502/503 the person can act on: the mailer refused or is off. Not "offline".
             case "email_send_failed", "email_unavailable": return .server(code: code)
             default: return status >= 500 ? .offline : .server(code: code)
             }
@@ -62,20 +62,19 @@ enum APIError: Error, Sendable {
     }
 }
 
-/// The typed client of the wire contract. It holds no state but the token it is given; every
-/// method is one request.
+/// The typed client of the wire contract. Every method is one request; it holds no state but the
+/// token it is given.
 struct MessagesAPI: Sendable {
     let baseURL: URL
     let clientHeader: String
     let transport: any MessagesTransport
-    /// Server-time sampler observed on every HTTP response (defaults to `ServerTime.shared`).
+    /// Gets a server-time sample from every response.
     var serverTime: ServerTime = .shared
     /// A shorter wait for an answer than the transport's own, where someone watches the request
     /// (the Share extension's send).
     var timeout: TimeInterval? = nil
-    /// Single structural fence for authenticated requests (round 16, item 6): when set and
-    /// returning true, attaching a session token fails locally with `APIError.noLocalToken`
-    /// without touching the network.
+    /// The one fence for authenticated requests: when it returns true, attaching a session token
+    /// fails locally with `APIError.noLocalToken`, without touching the network.
     var refusesToken: (@Sendable () async -> Bool)? = nil
 
     private struct ErrorHead: Decodable {
@@ -112,9 +111,8 @@ struct MessagesAPI: Sendable {
         return .http(status: status, code: head?.error ?? "http_\(status)", body: data, retryAfter: retry.flatMap(Self.retryAfter))
     }
 
-    /// A server's wait, as the client uses it: finite and within `messagesRetryAfterRange`
-    /// (every caller turns it into whole milliseconds, which a negative or huge value would trap);
-    /// anything else is no wait said.
+    /// A server's wait, as the client uses it: finite and within `messagesRetryAfterRange`, else
+    /// nil (callers turn it into whole milliseconds, which a negative or huge value would trap).
     static func retryAfter(_ seconds: Double) -> TimeInterval? {
         guard seconds.isFinite else { return nil }
         let range = FixedChoices.messagesRetryAfterRange
@@ -154,7 +152,8 @@ struct MessagesAPI: Sendable {
         }
     }
 
-    /// As `call`, for an endpoint whose answer may have no body (204, or an older server): nil then.
+    /// As `call`, for an endpoint whose answer may have no body (a 204, or an old server): nil
+    /// then.
     func callOptional<Response: Decodable>(
         _ method: String, _ path: String, token: String?, body: any Encodable, as type: Response.Type = Response.self
     ) async throws(APIError) -> Response? {
@@ -220,7 +219,7 @@ enum AuthWire {
         let email: String?
         let code: String
         let purpose: String?
-        /// False: "Sign in again" finds the account or nothing (auth §4A, review M10).
+        /// False: "Sign in again" finds the account or nothing (auth §4A).
         var allow_create: Bool? = nil
     }
 
@@ -274,7 +273,7 @@ enum AuthWire {
         /// Plain Team's kill switch (design §8.6): `on` or `articles`; missing means `articles`.
         var team_assist: String?
         /// The id of the AI provider Plain Team uses while `team_assist` is `on`. The consent is
-        /// tied to it; the app never shows it (owner, 2026-12-10).
+        /// tied to it; the app never shows it.
         var team_ai_provider: String?
         /// The company that processes Plain Team's questions while `team_assist` is `on`: the
         /// consent card's one "Processed by <company>." line. Missing means no cloud answers.

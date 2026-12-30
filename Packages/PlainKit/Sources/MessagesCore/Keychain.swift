@@ -115,8 +115,8 @@ public struct KeychainSecretStore: SecretStore {
     /// Test seam: when set, answers in place of `SecItemCopyMatching`.
     private let copyMatching: (@Sendable (String?) -> (OSStatus, KeychainRawResult))?
 
-    /// Internal: callers outside MessagesCore use `make(...)`, which returns an in-memory store under
-    /// `TestIsolation`, so no test run can reach a real Keychain.
+    /// Internal: callers outside MessagesCore use `make(...)`, which returns an in-memory store
+    /// under `TestIsolation`, so no test run can reach a real Keychain.
     init(configuration: KeychainConfiguration, process: SecretStoreProcess) {
         self.configuration = configuration
         self.process = process

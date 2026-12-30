@@ -285,8 +285,8 @@ public protocol SecretStore: Sendable {
     func delete(_ item: SecretItem) throws
     /// The ids of the prekeys this device still holds.
     func prekeyIDs() throws -> [ID16]
-    /// The public keys of the account's own items in iCloud Keychain (`SecretItem.syncedAccountKey`),
-    /// read from their names only.
+    /// The public keys of the account's own items in iCloud Keychain
+    /// (`SecretItem.syncedAccountKey`), read from their names only.
     func syncedAccountKeyIDs(_ account: ID16) throws -> [Bytes32]
     /// The accounts this device holds its own copy of a key for (`SecretItem.localAccountKey`), read
     /// from the items' names only. App only.
@@ -306,10 +306,10 @@ public protocol SecretStore: Sendable {
 }
 
 extension SecretStore {
-    /// Delete Account (rule 4): the device items (when `wholeVault` is true), the account's keys, and
-    /// the whole reset-proof vault, or only `account`'s entries when `wholeVault` is false (a later
-    /// session took over this phone). Every deletion is attempted even when an earlier one throws, so
-    /// a refused one never leaves the account key behind; the first error is rethrown.
+    /// Delete Account (rule 4): the device items (when `wholeVault` is true), the account's keys,
+    /// and the whole reset-proof vault, or only `account`'s entries when `wholeVault` is false (a
+    /// later session took over this phone). Every deletion is attempted even when an earlier one
+    /// throws, so a refused one never leaves the account key behind; the first error is rethrown.
     public func deleteEverything(account: ID16, wholeVault: Bool = true) throws {
         var first: (any Error)?
         func attempt(_ body: () throws -> Void) {
@@ -408,10 +408,10 @@ extension SecretStore {
         try delete(.madeAccountKeyID(account))
     }
 
-    /// Drops this device's copy of the account's key where nothing needs it: a key a scan brought, or
-    /// one made here that iCloud Keychain holds. An unsettled key (a made key iCloud Keychain does not
-    /// hold; a pending key, never touched here) stays until a list read proves what it is (protocol
-    /// §6A rule 6).
+    /// Drops this device's copy of the account's key where nothing needs it: a key a scan brought,
+    /// or one made here that iCloud Keychain holds. An unsettled key (a made key iCloud Keychain
+    /// does not hold; a pending key, never touched here) stays until a list read proves what it is
+    /// (protocol §6A rule 6).
     public func dropSettledLocalCopy(_ account: ID16) throws {
         guard let local = try localAccountKey(account) else { return }
         let settled: Bool = switch local.provenance {
@@ -454,9 +454,9 @@ extension SecretStore {
         return nil
     }
 
-    /// Puts an account key into iCloud Keychain: its own item, which nothing writes over. The item old
-    /// builds read gets it too while that item is empty or holds `retired`, a key this device knows
-    /// the server retired (best effort: only those builds read it alone).
+    /// Puts an account key into iCloud Keychain: its own item, which nothing writes over. The item
+    /// old builds read gets it too while that item is empty or holds `retired`, a key this device
+    /// knows the server retired (best effort: only those builds read it alone).
     public func store(_ key: AccountKey, account: ID16, retiring retired: Bytes32? = nil) throws {
         try write(.syncedAccountKey(account, key.publicKey), key.signing.seed)
         do {

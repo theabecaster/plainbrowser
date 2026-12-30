@@ -51,9 +51,9 @@ public enum NearbyCard {
         Data(SHA256.hash(data: Data("plain.nearby.id.v1\u{0}".utf8) + token))
     }
 
-    /// What an Add from People Nearby carries as `met`'s `n` (22 characters, like a code's number), so
-    /// the phone that published `id` shows the add live. Only that phone and one the server named the
-    /// id to can make it.
+    /// What an Add from People Nearby carries as `met`'s `n` (22 characters, like a code's number),
+    /// so the phone that published `id` shows the add live. Only that phone and one the server
+    /// named the id to can make it.
     public static func meetCode(_ id: Data) -> String {
         Base64URL.encode(Data(SHA256.hash(data: Data("plain.nearby.met.v1\u{0}".utf8) + id)).prefix(tokenBytes))
     }

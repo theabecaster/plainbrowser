@@ -11,11 +11,11 @@ public enum ReactionEmoji {
         return clean
     }
 
-    /// Whether one grapheme is an emoji, by the shape of emoji sequences (UTS #51): a keycap (0-9, #
-    /// or *, an optional U+FE0F, U+20E3), a flag (two regional indicators), a tag flag (U+1F3F4, tags,
-    /// U+E007F), or emoji joined by U+200D, each with an optional U+FE0F or a skin tone after a base
-    /// that takes one. Unassigned scalars in U+1F000 to U+1FAFF count, so an emoji from a newer iOS
-    /// works on an older one.
+    /// Whether one grapheme is an emoji, by the shape of emoji sequences (UTS #51): a keycap (0-9,
+    /// # or *, an optional U+FE0F, U+20E3), a flag (two regional indicators), a tag flag (U+1F3F4,
+    /// tags, U+E007F), or emoji joined by U+200D, each with an optional U+FE0F or a skin tone after
+    /// a base that takes one. Unassigned scalars in U+1F000 to U+1FAFF count, so an emoji from a
+    /// newer iOS works on an older one.
     public static func isEmoji(_ c: Character) -> Bool {
         let s = Array(c.unicodeScalars)
         guard let first = s.first else { return false }

@@ -1,7 +1,7 @@
 import Foundation
 
-// Generated from docs/messages-storage.md §5 "Tables" (the block is copied byte for byte; a test
-// compares the two). Migration `m1.initial`.
+// Generated from docs/messages-storage.md §5 "Tables", copied byte for byte; a test compares the
+// two. Migration `m1.initial`.
 enum MessagesSchema {
     static let initial = """
 CREATE TABLE account (
@@ -422,8 +422,8 @@ CREATE TRIGGER trust_conversation_ad AFTER DELETE ON conversation BEGIN
 END;
 """
 
-    /// High-impact lookup indexes for unresolved replies, conversation/seq queries, client_id
-    /// lookups, reactions, and card URL lookups (migration `perf_message_indexes`).
+    /// Lookup indexes for unresolved replies, conversation and `seq`, `client_id`, reactions and
+    /// card URLs (migration `perf_message_indexes`).
     static let perfMessageIndexes = """
 CREATE INDEX IF NOT EXISTS message_on_unresolved_reply ON message(conversation_id, reply_to_author_id, reply_to_client_id) WHERE reply_to_id IS NULL AND reply_to_client_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS message_on_conversation_author_seq ON message(conversation_id, author_id, seq);

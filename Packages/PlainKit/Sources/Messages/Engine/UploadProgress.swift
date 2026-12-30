@@ -2,7 +2,7 @@ import BrowserCore
 import Foundation
 
 /// One message's way out as one fraction: its items one after another, each prepared, sealed and
-/// uploaded. Pure. That it never goes back is `MessagesEngine.emitTransfer`'s part.
+/// uploaded. `MessagesEngine.emitTransfer` keeps it from going back.
 struct UploadProgress: Sendable {
     enum Step: Sendable, Equatable {
         case preparing(Double)
@@ -45,8 +45,7 @@ struct UploadProgress: Sendable {
         return starts[index] + shares[index] * Self.within(kind, step)
     }
 
-    /// An item's own way, 0 to 1. One that was prepared before (a retry) starts after that part:
-    /// it is done.
+    /// An item's own way, 0 to 1. One already prepared (a retry) starts after that part.
     static func within(_ kind: StoredAttachmentKind, _ step: Step) -> Double {
         let preparing = preparingShare(kind)
         let sealed = preparing + (1 - preparing) * FixedChoices.messagesSealingShare

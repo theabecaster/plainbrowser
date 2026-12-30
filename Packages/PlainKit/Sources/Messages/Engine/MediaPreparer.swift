@@ -6,11 +6,10 @@ import ImageIO
 import MessagesCore
 import UniformTypeIdentifiers
 
-/// Makes a picked photo or video into what is sent (protocol §9 `media`): a photo downscaled to
-/// `FixedChoices.messagesPhotoMaxPixels` and written again as JPEG (PNG when it has transparency),
-/// which drops its location and every other metadata; a video compressed to H.264 MP4 without its
-/// metadata. Runs off the main thread and off the engine's actor (callers use a detached task):
-/// nothing here touches the store.
+/// Makes a picked photo or video into what is sent (protocol §9 `media`), without its location or
+/// any other metadata: a photo downscaled to `FixedChoices.messagesPhotoMaxPixels` and written
+/// again as JPEG (PNG when it has transparency); a video compressed to H.264 MP4. Runs off the main
+/// thread and off the engine's actor (callers use a detached task): nothing here touches the store.
 enum MediaPreparer {
     struct Prepared: Sendable, Equatable {
         var file: URL
@@ -46,8 +45,8 @@ enum MediaPreparer {
         try preparePhoto(source, into: directory, beforeCreateDestination: nil, afterCreateDestination: nil)
     }
 
-    /// Test seam: observes right before creating the destination file (after pixels are decoded
-    /// into memory) and right after finalizing it (before returning to engine cleanup).
+    /// Test seam: called right before the destination file is made (the pixels are in memory) and
+    /// right after it is finished.
     static func preparePhoto(
         _ source: URL, into directory: URL,
         beforeCreateDestination: (@Sendable () -> Void)?,
@@ -60,8 +59,7 @@ enum MediaPreparer {
               let h = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue, w > 0, h > 0
         else { throw Failure.unreadable }
         let longSide = min(max(w, h), FixedChoices.messagesPhotoMaxPixels)
-        // The thumbnail call applies the orientation, so the pixels are upright and the
-        // orientation tag (with every other tag) is not needed.
+        // The thumbnail call applies the orientation, so the pixels are upright and need no tag.
         let options = [
             kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceThumbnailMaxPixelSize: longSide, kCGImageSourceShouldCacheImmediately: true,
@@ -91,7 +89,7 @@ enum MediaPreparer {
         )
     }
 
-    /// The protocol's inline stand-in: a tiny JPEG of at most 2,048 bytes, blurred by its size.
+    /// The protocol's inline stand-in: a tiny JPEG of at most 2,048 bytes.
     static func thumb(of image: CGImage) -> Data? {
         for side in [FixedChoices.messagesCardThumbPixels, 24, 16] {
             let scale = Double(side) / Double(max(image.width, image.height))
@@ -240,8 +238,8 @@ enum MediaPreparer {
         name = name.trimmingCharacters(in: .whitespaces)
         while name.hasPrefix(".") { name.removeFirst() }
         if name.unicodeScalars.count > MessagesRules.maxFileNameScalars {
-            // The extension is kept: it is how the other phone knows what opens it. One that leaves
-            // no room for a name before it is none: the whole name is cut.
+            // The extension is kept: the other phone knows by it what opens the file. One that
+            // leaves no room for a name before it does not count: the whole name is cut.
             let ext = (name as NSString).pathExtension
             let room = MessagesRules.maxFileNameScalars - ext.unicodeScalars.count - 1
             let end = ext.isEmpty || room < 1 ? "" : "." + ext

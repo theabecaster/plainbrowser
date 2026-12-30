@@ -159,9 +159,9 @@ public struct MembershipChain: Equatable, Sendable {
         return c.isSigned(by: key)
     }
 
-    /// Rule 1, bootstrap: the first row for a conversation is a `commit` row. The device fetched the
-    /// chain from version 1 through it; every commit is validated in order, each actor device against
-    /// any list of the actor's chain. Nil when the chain fails: "Can't verify this group."
+    /// Rule 1, bootstrap: the first row for a conversation is a `commit` row. The device fetched
+    /// the chain from version 1 through it; every commit is validated in order, each actor device
+    /// against any list of the actor's chain. Nil when the chain fails: "Can't verify this group."
     public init?(bootstrap chain: [Fetched], row: SignedCommit, rowSeq: UInt64, actorKey: ActorKey) {
         guard let last = chain.last, last.commit.commitHash == row.commitHash, last.seq == rowSeq,
               let first = chain.first, first.commit.commit.predVersion == 0
@@ -181,8 +181,8 @@ public struct MembershipChain: Equatable, Sendable {
         lastRowSeq = rowSeq
     }
 
-    /// The creator's own conversation, before its `commit` row arrives: the create commit is the send
-    /// state's base. `seq` 0 covers every row until the real row replaces it.
+    /// The creator's own conversation, before its `commit` row arrives: the create commit is the
+    /// send state's base. `seq` 0 covers every row until the real row replaces it.
     public init?(created commit: SignedCommit, actorKey: Bytes32) {
         guard commit.commit.predVersion == 0, CommitRules.isValid(commit.commit, after: nil), commit.isSigned(by: actorKey)
         else { return nil }
@@ -193,19 +193,19 @@ public struct MembershipChain: Equatable, Sendable {
         lastRowSeq = 0
     }
 
-    /// Rule 3: row `seq` values of one conversation strictly increase in queue order. Called once per
-    /// `envelope` row, when it is first processed; a held or pending envelope is re-checked later at
-    /// its own `seq` without this. False: the row is refused.
+    /// Rule 3: row `seq` values of one conversation strictly increase in queue order. Called once
+    /// per `envelope` row, when it is first processed; a held or pending envelope is re-checked
+    /// later at its own `seq` without this. False: the row is refused.
     public mutating func admit(rowSeq seq: UInt64) -> Bool {
         guard seq > lastRowSeq else { return false }
         lastRowSeq = seq
         return true
     }
 
-    /// Rule 2 (and rule 9 for a DM): a `commit` row in queue order. `actorKey` is the actor device's
-    /// key under §5's queue-relative rule at the row's queue number, or nil when unknown. `admitted`:
-    /// a row that waited for its actor's key is applied now; `admit` took its place when it came, and
-    /// later rows may have been admitted since.
+    /// Rule 2 (and rule 9 for a DM): a `commit` row in queue order. `actorKey` is the actor
+    /// device's key under §5's queue-relative rule at the row's queue number, or nil when unknown.
+    /// `admitted`: a row that waited for its actor's key is applied now; `admit` took its place
+    /// when it came, and later rows may have been admitted since.
     public mutating func applyCommitRow(_ c: SignedCommit, seq: UInt64, actorKey: Bytes32?, admitted: Bool = false) -> CommitRowOutcome {
         if unverifiable { return .unverifiable }
         let hash = c.commitHash
@@ -251,10 +251,10 @@ public struct MembershipChain: Equatable, Sendable {
         return .applied
     }
 
-    /// A `commit` row whose actor device can never be trusted at its place in the queue: its account
-    /// removed the device before that place (a revoked or stolen key), or no key of the actor's
-    /// verifies the signature. It never moves the chain, which cannot follow the server's past it, so
-    /// the conversation is unverifiable.
+    /// A `commit` row whose actor device can never be trusted at its place in the queue: its
+    /// account removed the device before that place (a revoked or stolen key), or no key of the
+    /// actor's verifies the signature. It never moves the chain, which cannot follow the server's
+    /// past it, so the conversation is unverifiable.
     public mutating func refuseActor() -> CommitRowOutcome { fail(.invalid) }
 
     private mutating func fail(_ outcome: CommitRowOutcome) -> CommitRowOutcome {
@@ -299,8 +299,8 @@ public struct MembershipChain: Equatable, Sendable {
     }
 
     /// Rule 3: an envelope is accepted only if its version and hash are the chain's at the row's
-    /// `seq`, and the sender is a member there. `seq` nil is an `ephemeral` envelope, checked against
-    /// the receive state.
+    /// `seq`, and the sender is a member there. `seq` nil is an `ephemeral` envelope, checked
+    /// against the receive state.
     public func check(version: UInt64, hash: Bytes32, sender: ID16, seq: UInt64?) -> MembershipVerdict {
         if unverifiable { return .fork }
         let entry: Entry
@@ -325,10 +325,10 @@ public struct MembershipChain: Equatable, Sendable {
         return sendState.role(of: account) == nil ? .notMember : nil
     }
 
-    /// 409 `membership_stale`: the server's head version and the commits above the bundle's version.
-    /// The commits are validated into the send state; the bundle is then resealed with the same client
-    /// id. A head below the device's own version is a server that is behind: no device ever goes back
-    /// to an earlier version (rule 9).
+    /// 409 `membership_stale`: the server's head version and the commits above the bundle's
+    /// version. The commits are validated into the send state; the bundle is then resealed with the
+    /// same client id. A head below the device's own version is a server that is behind: no device
+    /// ever goes back to an earlier version (rule 9).
     public mutating func handleStale(headVersion: UInt64, commits: [SignedCommit], actorKey: ActorKey) -> StaleDecision {
         if unverifiable { return .cannotVerify }
         if kind == .dm {

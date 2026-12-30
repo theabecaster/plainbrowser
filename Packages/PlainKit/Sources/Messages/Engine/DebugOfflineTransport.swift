@@ -2,9 +2,9 @@
 import BrowserCore
 import Foundation
 
-/// Messages' network as with no network while Debug's offline switch is on (`DebugNetwork`): every
-/// call fails as URLSession fails offline, and an open stream ends the moment the switch goes on.
-/// Only under `-PlainOfflineSwitch` (`MessagesService.live`).
+/// Messages' network while Debug's offline switch is on (`DebugNetwork`): every call fails as
+/// URLSession fails offline, and an open stream ends the moment the switch goes on. Only under
+/// `-PlainOfflineSwitch` (`MessagesService.live`).
 final class DebugOfflineTransport: MessagesTransport {
     private let base: any MessagesTransport
 

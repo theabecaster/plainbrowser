@@ -1,8 +1,8 @@
 import Foundation
 
 // The one rule for a friend's pin. Pure: the engine reads the pin and the account's record in a
-// transaction, asks here, and writes what comes back in the same transaction. The row names (L, R, P,
-// S) say which case decided, for the log and the tests.
+// transaction, asks here, and writes what comes back in the same transaction. The row names (L, R,
+// P, S) name the case that decided.
 
 /// How the account's settings record marks a friend's key (protocol §9B `trust`).
 public enum TrustMark: String, Codable, Sendable, CaseIterable {
@@ -244,8 +244,8 @@ public enum TrustRule {
             case .refused: break
             case .lists(let between):
                 outcome = t.offer(with(list, between), places: places, signed: context.signed)
-                // The pin moved back while they were fetched: asked again from where it is now. Otherwise the
-                // server left a gap in its answer, and would again.
+                // The pin moved back while they were fetched: asked again from where it is now.
+                // Otherwise the server left a gap in its answer, and would again.
                 if case .refused(.missingVersions(let again)) = outcome, again < evidence.after { return needing(.lists(after: again), before, outcome) }
             }
         }
@@ -407,8 +407,8 @@ public enum TrustRule {
         switch evidence.full {
         case .notAsked: return needing(.fullChain, pin, .unchanged)
         case .lists(let lists) where ContactTrust.verifiesFromFirst(lists, account: pin.accountID, signed: context.signed): full = lists
-        // Nothing to read it from. A checked friend's pin waits for the person, never taken on the server's
-        // word; anyone else's goes on, and is looked at with the next record.
+        // Nothing to read it from. A checked friend's pin waits for the person, never taken on the
+        // server's word; anyone else's goes on, and is looked at with the next record.
         case .refused, .lists: return entry.mark == .checked ? review("R8") : TrustDecision("R11", pin)
         }
         guard let here = full.firstIndex(where: { $0.listHash == pin.head.listHash }) else {
@@ -417,8 +417,8 @@ public enum TrustRule {
         if full[..<here].contains(where: { $0.list.accountKey == key }) {
             if isChecked { return repaired("R6") }
             if entry.mark == .checked { return held(at: key, Array(full[...here])) }
-            // Changed since the account last took their key, and nobody checked it: it goes on, and the
-            // conversations say so once one is on this phone.
+            // Changed since the account last took their key, and nobody checked it: it goes on, and
+            // the conversations say so once one is on this phone.
             guard try context.sharesActiveChat() else { return TrustDecision("R9n", pin) }
             var out = done("R9n", pin)
             out.notice = .init(isQuiet: true, isDevicesOnly: false)
@@ -515,8 +515,8 @@ public enum TrustRule {
 
     // MARK: Parts
 
-    /// A key a person accepted or checked elsewhere settles the change that waits here. Never a change of
-    /// devices alone, and never a key taken by itself.
+    /// A key a person accepted or checked elsewhere settles the change that waits here. Never a
+    /// change of devices alone, and never a key taken by itself.
     private static func settled(_ t: ContactTrust, by entry: TrustEntry?, row: String) -> TrustDecision? {
         guard let entry, entry.mark != .auto, t.canSettleByKey, let candidate = t.candidate, entry.names(candidate.head.list.accountKey)
         else { return nil }

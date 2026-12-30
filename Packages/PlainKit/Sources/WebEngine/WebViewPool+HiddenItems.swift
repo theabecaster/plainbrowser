@@ -3,9 +3,9 @@ import BrowserCore
 import UIKit
 import WebKit
 
-/// One Hide Distracting Items session on one page. It keeps what it was started for (the tab's
-/// web view, its site, private or not, and the private session and Clear History marks then),
-/// so what it hid is kept where it was picked, never where the window happens to be at the end.
+/// One Hide Distracting Items session on one page. It keeps what it was started for (web view,
+/// site, private or not, and the private session and Clear History marks then), so what it hid is
+/// kept where it was picked, never where the window happens to be at the end.
 @MainActor
 public final class HiddenItemsSession {
     public let site: String
@@ -16,9 +16,8 @@ public final class HiddenItemsSession {
     let linkPreviews: Bool
     /// The page's scroll lock went with an item hidden this session.
     var unlocksScroll = false
-    /// Items hidden this session, so far.
     public var hiddenCount: Int { picked.count }
-    /// Their selectors, as the page reported them: kept even if the page is gone by Done.
+    /// Kept even if the page is gone by Done.
     private(set) var picked: [String] = []
     fileprivate(set) var isOpen = true
 
@@ -40,16 +39,14 @@ public final class HiddenItemsSession {
 // MARK: - Hide Distracting Items (HiddenItems)
 
 extension WebViewPool {
-    /// How many items the tab's site has hidden, for the tab's kind.
+    /// For the tab's kind (regular or private).
     public func hiddenItemCount(for tab: Tab) -> Int {
         guard let site = NavigationRules.siteKey(for: tab.url) else { return 0 }
         return hiddenItemsChoices(isPrivate: tab.isPrivate).count(for: site)
     }
 
-    /// The sites' hidden items changed (a pick kept, Show Hidden Items, another window, the stored
-    /// copy read after launch, Clear History and Data): every web view's next page gets them, and
-    /// the open pages of a changed site take them now, without a reload (items coming back fade
-    /// in over `hiddenItemsReturnFade`).
+    /// Every web view's next page gets the changed choices, and the open pages of a changed site
+    /// take them now, without a reload.
     public func hiddenItemsChoicesDidChange() {
         let current = [false: hiddenItemsChoices(isPrivate: false), true: hiddenItemsChoices(isPrivate: true)]
         guard current != appliedHiddenItems else { return }
@@ -65,9 +62,8 @@ extension WebViewPool {
         }
     }
 
-    /// Starts picking on the tab's page: its links, buttons and long presses stand still and a tap
-    /// hides the item under it. Nil when the page can't be picked on (no page, no site, the
-    /// script couldn't run).
+    /// The page's links, buttons and long presses stand still and a tap hides the item under it.
+    /// Nil when the page can't be picked on (no page, no site, the script couldn't run).
     public func beginHidingItems(on tab: Tab, look: HiddenItemsLook) async -> HiddenItemsSession? {
         guard let webView = webView(for: tab), let site = NavigationRules.siteKey(for: webView.url) else { return nil }
         let session = HiddenItemsSession(
@@ -86,8 +82,7 @@ extension WebViewPool {
         return session
     }
 
-    /// Waits for the next tap: what it hid, or a refusal. Nil once picking ended (Done, Cancel,
-    /// the page went away).
+    /// Waits for the next tap. Nil once picking ended (Done, Cancel, the page went away).
     public func nextHiddenItem(in session: HiddenItemsSession) async -> HiddenItemPick? {
         guard session.isOpen, let webView = session.webView else { return nil }
         let answer = try? await webView.callAsyncJavaScript(
@@ -102,9 +97,9 @@ extension WebViewPool {
         return session.isOpen ? .hidden(selector: selector, unlocksScroll: unlocks) : nil
     }
 
-    /// Ends picking. `keep`: what was hidden stays hidden and is remembered for the site (in the
-    /// store of the kind of tab it was picked in, while its session and the site choices are
-    /// the ones it began with); otherwise it all comes back. Returns how many items were kept.
+    /// `keep`: what was hidden is remembered for the site, in the store of the kind of tab it was
+    /// picked in, while its session and the site choices are the ones it began with; otherwise it
+    /// all comes back. Returns how many items were kept.
     @discardableResult
     public func endHidingItems(_ session: HiddenItemsSession, keep: Bool) async -> Int {
         guard session.isOpen else { return 0 }
@@ -112,9 +107,8 @@ extension WebViewPool {
         var fromPage: [[String: Any]] = []
         if let webView = session.webView {
             webView.allowsLinkPreview = session.linkPreviews
-            // The page restores what Cancel brings back (or settles what Done keeps) and answers
-            // what it hid; a page already gone answers nothing. Kept: the session's own list and
-            // the page's answer together (a pick whose reply was still on its way).
+            // A page already gone answers nothing. Kept: the session's own list and the page's
+            // answer together (a pick whose reply was still on its way).
             let answer = try? await webView.evaluateJavaScript(
                 HiddenItems.endSource(keep: keep), in: nil, contentWorld: UserScripts.world
             )
@@ -141,8 +135,7 @@ extension WebViewPool {
         return kept.count
     }
 
-    /// Show Hidden Items: the tab's site shows everything again (in private tabs, for the private
-    /// session only).
+    /// In private tabs, for the private session only.
     public func showHiddenItems(on tab: Tab) {
         guard let site = NavigationRules.siteKey(for: tab.url) else { return }
         hiddenItemsStore(isPrivate: tab.isPrivate).setItems([], forSite: site)

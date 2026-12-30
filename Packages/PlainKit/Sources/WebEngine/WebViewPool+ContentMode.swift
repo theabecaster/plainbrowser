@@ -7,57 +7,48 @@ import WebKit
 
 /// Desktop or mobile across the fold (docs/decisions.md, "Desktop or mobile across the fold").
 ///
-/// A navigation takes the mode its pane wants when it starts (`TabWebViewHandler`). When a pane
-/// changes size afterwards, the shell says so (`panesWillChange()`, `panesDidChange()`), and
-/// once the change has settled each page on screen whose wanted mode differs is switched by a
-/// reload in place, under a picture of itself, scrolled back to where it was, when nothing would
-/// be lost (`ContentModeRules`). Otherwise it keeps its mode until its next navigation. A tab
-/// coming on screen is checked the same way after it is attached.
-///
-/// Cost: nothing on launch, on scroll or during the fold's animation. A settled pane change
-/// compares two values per attached tab; only a page that needs the other mode runs one page
-/// script, then reloads.
+/// A navigation takes the mode its pane wants when it starts. When a pane changes size afterwards
+/// and has settled, each page on screen whose wanted mode differs is reloaded in place, under a
+/// picture of itself, and scrolled back to where it was, when nothing would be lost
+/// (`ContentModeRules`). Otherwise it keeps its mode until its next navigation. A tab coming on
+/// screen is checked the same way.
 final class ContentModeCoordinator {
     var debounce = ContentModeDebounce()
     var panesChanging = false
     var pending: Task<Void, Never>?
-    /// When the pending check runs. A later, shorter request (a tab attached right after a fold)
-    /// never brings it forward, so a pane change always gets its full settle time.
+    /// A later, shorter request (a tab attached right after a fold) never brings it forward, so a
+    /// pane change always gets its full settle time.
     var pendingDeadline: ContinuousClock.Instant?
     /// Counts pane changes (a fold, a drag), not their passes: a place read belongs to one.
     var changeID = 0
-    /// A pane change is under way: from its first notice (`panesMayChange()`, `panesWillChange()`)
-    /// until the check that follows it runs. Every notice in between belongs to the same change,
-    /// so the place read at the first one (before any reflow) is the one a switch puts back.
+    /// From a pane change's first notice until the check that follows it runs. Every notice in
+    /// between belongs to the same change, so the place read at the first one (before any reflow)
+    /// is the one a switch puts back.
     var changeOpen = false
-    /// How long after a pane change's last notice its pages are checked:
-    /// `FixedChoices.contentModeSettleDelay`, always, in the app. A test that plays a fold step by
-    /// step and waits for the page between two notices sets it longer for that wait, so a busy
-    /// simulator's slow page can't let the check run in the middle of the fold.
+    /// A test that plays a fold step by step sets it longer, so a busy simulator's slow page can't
+    /// let the check run in the middle of the fold.
     var settleDelay = FixedChoices.contentModeSettleDelay
 }
 
-/// A tab's mode bookkeeping, kept on its slot.
 struct SlotContentMode {
     /// The mode the navigation in flight was given; it becomes the tab's when it commits.
     var pending: ContentMode?
     /// The navigation in flight goes back or forward: its page may come from the back-forward
     /// cache, in the mode it had then.
     var pendingIsBackForward = false
-    /// The page kept its mode because it was loading: check it again when the load ends.
+    /// The page kept its mode because it was loading.
     var checkWhenLoaded = false
     /// A back or forward ended: the page may be from the back-forward cache, in the mode it was
     /// loaded in, so the next check asks the page which mode it shows.
     var needsVerify = false
-    /// Where the reader was when the pane began to change size (`ContentModeScripts.place`): a
-    /// switch after it puts that place back, not the one the fold's reflow left.
+    /// Where the reader was when the pane began to change size: a switch puts that place back, not
+    /// the one the fold's reflow left.
     var placeBeforeChange: ContentModeProbe?
-    /// A place is being read or was read for the change under way: one read per change.
+    /// One read per change.
     var readsPlace = false
     /// That read did not hold the page's line: frameless put the page back itself.
     var placeUnheld = false
-    /// Frameless is putting the page back after its own change of width (`keepReadingPlace`), until it has or the
-    /// window's own change of size takes over.
+    /// Frameless is putting the page back after its own change of width (`keepReadingPlace`).
     var framelessKeepsPlace = false
     /// Which of frameless's changes that is. An answer to an earlier one moves nothing.
     var framelessPlaceToken = 0
@@ -68,26 +59,23 @@ struct SlotContentMode {
         framelessKeepsPlace = false
     }
 
-    /// Which read a reply belongs to: bumped by every read and every reset, so a late reply from
-    /// an earlier change (or an earlier page) is dropped.
+    /// Bumped by every read and every reset, so a late reply from an earlier change or page is
+    /// dropped.
     var placeToken = 0
-    /// The pane change the place was read for (`ContentModeCoordinator.changeID`): a place from
-    /// an earlier change is never used, even if the page left the screen in between (a fold can
-    /// detach and attach it again, so leaving the screen does not forget it).
+    /// The pane change the place was read for: a place from an earlier change is never used, even
+    /// if the page left the screen in between (a fold can detach and attach it again).
     var placeChange = -1
-    /// Someone typed in this document or one of its frames (each reports its first `input`
-    /// event): what the probe can't read, such as cross-origin frames.
+    /// Someone typed in this document or one of its frames: covers what the probe can't read, such
+    /// as cross-origin frames.
     var subframeTyped = false
     /// The switch in progress: its picture over the page and where to scroll back to.
     var running: ContentModeSwitch?
-    /// Why the last check kept the page's mode (for tests and the log).
+    /// For tests and the log.
     var lastKept: ContentModeRules.KeepReason?
-    /// When the last switch began its reload, and whether its picture covered the page then (for
-    /// tests: a look after the switch can come late, when it has ended and its picture is gone).
+    /// For tests: a look after the switch can come when its picture is already gone.
     var lastStart: (at: ContinuousClock.Instant, covered: Bool)?
 }
 
-/// What `ContentModeScripts.probe` answered, in Swift values.
 struct ContentModeProbe: Sendable {
     var hasTypedInput: Bool
     var isEditing: Bool
@@ -114,8 +102,8 @@ struct ContentModeProbe: Sendable {
         anchorText = anchor?["text"] as? String ?? ""
     }
 
-    /// The anchor, for the log: how it is found, never its text or its id (both are the page's
-    /// words, in private tabs too). A debug build names the id, for the fold tests' timeline.
+    /// For the log: how the anchor is found, never its text or its id (both are the page's words,
+    /// in private tabs too). A debug build names the id.
     var anchorLabel: String {
         guard anchorPath != nil else { return isScrolled ? "none (fraction)" : "none (top)" }
         guard let anchorID else { return "by path" }
@@ -126,7 +114,6 @@ struct ContentModeProbe: Sendable {
         #endif
     }
 
-    /// The arguments of `ContentModeScripts.restore`.
     func restoreArguments(top: Double) -> [String: Any] {
         var anchor: Any = NSNull()
         if let anchorPath {
@@ -136,11 +123,10 @@ struct ContentModeProbe: Sendable {
     }
 }
 
-/// One reload in the other mode.
 final class ContentModeSwitch: NSObject {
     let target: ContentMode
     let restore: [String: Any]
-    /// The page was read at its top, so that is where it goes back to (`finishSwitch`).
+    /// Then it goes back to its top (`finishSwitch`).
     let wasAtTop: Bool
     var cover: UIView?
     var deadline: Task<Void, Never>?
@@ -149,14 +135,13 @@ final class ContentModeSwitch: NSObject {
     var navigation: WKNavigation?
     /// The check generation it started in: a pane change since means another check is due.
     let generation: Int
-    /// The picture had to go before the reload finished (the limit): the place is restored later
-    /// only if the user hasn't touched the page since.
+    /// The picture had to go before the reload finished: the place is restored later only if the
+    /// user hasn't touched the page since.
     var isUncovered = false
     private(set) var userScrolled = false
     private weak var watchedPan: UIPanGestureRecognizer?
 
-    /// Watches the page's pan from the moment it is uncovered: a finger on it means the user moved
-    /// on, and the late restore must not yank the page.
+    /// A finger on the uncovered page means the user moved on, and the late restore must not yank it.
     func watchUserScrolling(_ scrollView: UIScrollView) {
         isUncovered = true
         scrollView.panGestureRecognizer.addTarget(self, action: #selector(userPanned))
@@ -188,19 +173,16 @@ final class ContentModeSwitch: NSObject {
 extension WebViewPool {
     nonisolated static let contentModeLogger = Logger(subsystem: "dev.abrahamgonzalez.plainbrowser", category: "contentMode")
 
-    /// Where a switch reads the place and puts it back: the page's own top edge. The page already counts
-    /// from under what covers its top (`obscuredContentInsets`). Added here again, a cover that differs
-    /// between the two widths moved the page by twice the difference, 106 pt with the bars hidden.
+    /// The page's own top edge. The page already counts from under what covers its top
+    /// (`obscuredContentInsets`); added here again, a cover that differs between the two widths
+    /// moves the page by twice the difference.
     private static let switchEdge = 0.0
 
     // MARK: Events from the shell
 
-    /// The first sign that a pane's size is changing, before its web view has the new size: the
-    /// safe area or the layout changed (`BrowserViewController.notePaneSizes`). A fold starts
-    /// this way: the system changes the safe area (and so the page's width) a few frames before
-    /// it announces the window's resize, and a place read after that is the reflowed page's.
-    /// Reads each reader's place and checks the pages once things settle; a resize that follows
-    /// (`panesWillChange()`) holds that check and keeps the place.
+    /// The first sign that a pane's size is changing, before its web view has the new size. A fold
+    /// starts this way: the system changes the safe area (and so the page's width) a few frames
+    /// before it announces the window's resize, and a place read after that is the reflowed page's.
     public func panesMayChange() {
         guard FixedChoices.contentModeFollowsFold else { return }
         readPlaces(notice: "may")
@@ -217,9 +199,8 @@ extension WebViewPool {
         modeChecks.pendingDeadline = nil
     }
 
-    /// The panes have their new sizes (a transition ended, a split or the side pane opened or
-    /// closed). The pages on screen are checked `FixedChoices.contentModeSettleDelay` later, unless
-    /// another change comes first.
+    /// The panes have their new sizes. The pages on screen are checked
+    /// `FixedChoices.contentModeSettleDelay` later, unless another change comes first.
     public func panesDidChange() {
         WebViewPool.contentModeLogger.notice("panes did change (change \(self.modeChecks.changeID))")
         modeChecks.panesChanging = false
@@ -245,7 +226,6 @@ extension WebViewPool {
             try? await Task.sleep(until: deadline, clock: .continuous)
             guard !Task.isCancelled, let self, modeChecks.debounce.isCurrent(generation) else { return }
             modeChecks.pendingDeadline = nil
-            // Settled: the next notice starts another change, with its own places.
             modeChecks.changeOpen = false
             for slot in attachedSlots() {
                 await checkContentMode(of: slot, generation: generation)
@@ -253,10 +233,8 @@ extension WebViewPool {
         }
     }
 
-    /// Where each reader is, before the change reflows the pages: once per change (a fold's
-    /// several notices and passes, a drag, read the place it started from). One message per page
-    /// on screen, sent before the web view gets its new size, so the page answers from the
-    /// layout the reader saw.
+    /// Where each reader is, before the change reflows the pages: once per change, sent before the
+    /// web view gets its new size, so the page answers from the layout the reader saw.
     private func readPlaces(notice: String) {
         if !modeChecks.changeOpen {
             modeChecks.changeOpen = true
@@ -273,7 +251,7 @@ extension WebViewPool {
         }
     }
 
-    /// `mayHold`: false while frameless puts the page back itself (`keepReadingPlace`): one change of size has one keeper.
+    /// `mayHold`: false while frameless puts the page back itself: one change of size has one keeper.
     private func readPlace(of slot: Slot, mayHold: Bool) {
         let webView = slot.webView
         guard let url = webView.url, url.scheme == "http" || url.scheme == "https", !webView.isLoading else { return }
@@ -314,8 +292,6 @@ extension WebViewPool {
         }
     }
 
-    /// The change is over for this page (checked, switched or kept), or its web view goes away:
-    /// the next change reads afresh.
     func forgetPlace(of slot: Slot) {
         slot.contentMode.readsPlace = false
         slot.contentMode.placeToken += 1
@@ -343,17 +319,17 @@ extension WebViewPool {
         )
     }
 
-    /// Whether another page's script wrote the document that shows. WebKit gives such a document its
-    /// writer's address, while the window's history still has the page before it, or nothing; a
-    /// reload loads that instead. A page on its way differs too: that is `isLoading`. Not told: a window
-    /// whose page had its writer's own address, or that gave itself a new one after it was written.
+    /// Whether another page's script wrote the document that shows. WebKit gives such a document
+    /// its writer's address, while the window's history still has the page before it, or nothing; a
+    /// reload loads that instead. Not told: a window whose page had its writer's own address, or
+    /// that gave itself a new one after it was written.
     private func showsWrittenDocument(_ webView: WKWebView) -> Bool {
         !webView.isLoading && webView.url != webView.backForwardList.currentItem?.url
     }
 
     private func checkContentMode(of slot: Slot, generation: Int) async {
-        // A pane change that came while an earlier page was being checked has read new places:
-        // this check is not theirs to use up.
+        // A pane change that came during the check has read new places: they are not this check's
+        // to use up.
         guard modeChecks.debounce.isCurrent(generation) else { return }
         guard let tab = slot.tab, slot.container != nil, slot.contentMode.running == nil, !slot.isRestoring,
               let url = slot.webView.url
@@ -395,7 +371,6 @@ extension WebViewPool {
                 done(((try? result.get()) as? [String: Any]).map(ContentModeProbe.init))
             }
         }
-        // The world may have moved on while the page answered.
         guard modeChecks.debounce.isCurrent(generation), slot.tab === tab, slot.container != nil,
               slot.contentMode.running == nil, webView.url == url
         else { return }
@@ -420,8 +395,7 @@ extension WebViewPool {
             forgetPlace(of: slot)
             kept(reason, slot: slot)
         case .reload(let target):
-            // The place the reader saw before the change, else the one now. A page at its top
-            // has no anchor to find again: `finishSwitch` keeps it there.
+            // A page at its top has no anchor to find again: `finishSwitch` keeps it there.
             let saved = slot.contentMode.placeChange == modeChecks.changeID ? slot.contentMode.placeBeforeChange : nil
             let place = saved ?? answer
             let source = saved != nil ? "read before the change" : "read now"
@@ -439,8 +413,8 @@ extension WebViewPool {
         }
     }
 
-    /// Reads the document's own mode (`navigator.platform` is `MacIntel` only in desktop mode,
-    /// per document) and corrects `Tab.contentMode`. One IPC, after a back or forward only.
+    /// Reads the document's own mode (`navigator.platform` is `MacIntel` only in desktop mode, per
+    /// document) and corrects `Tab.contentMode`.
     private func verifyContentMode(of slot: Slot, tab: Tab) async {
         let webView = slot.webView
         let platform = await withWebKitTimeout(fallback: nil as String?, timeout: FixedChoices.contentModeProbeTimeout) { done in
@@ -487,7 +461,6 @@ extension WebViewPool {
             change.watchUserScrolling(slot.webView.scrollView)
             removeCover(of: change, animated: slot.container != nil)
         }
-        // The navigation delegate gives the reload the mode the pane wants now.
         change.navigation = webView.reload()
         WebViewPool.contentModeLogger.notice("reload start: \(target.rawValue, privacy: .public) covered \(cover != nil)")
         if change.navigation == nil {
@@ -498,8 +471,8 @@ extension WebViewPool {
         }
     }
 
-    /// The reloaded page finished (or the limit passed): reset the zoom WebKit restored from the
-    /// old layout, scroll back to the anchor, then fade the picture.
+    /// Resets the zoom WebKit restored from the old layout, scrolls back to the anchor, then fades
+    /// the picture.
     func finishSwitch(_ slot: Slot, restoring: Bool, outcome: String) async {
         guard let change = slot.contentMode.running else { return }
         change.deadline?.cancel()
@@ -524,9 +497,9 @@ extension WebViewPool {
                     }
                 }
             } else if change.wasAtTop, webView.traitCollection.userInterfaceIdiom == .pad {
-                // WebKit's reload does not always come back to the top: a full-size iPad window made
-                // narrow came back 42 pt down, its heading under the window controls (wide-ipad,
-                // 2026-12-25). It moves the page a few milliseconds after the load's end, so two frames on.
+                // WebKit's reload does not always come back to the top: an iPad window made narrow
+                // came back 42 pt down. It moves the page a few milliseconds after the load's end,
+                // so look two frames on.
                 _ = await withWebKitTimeout(fallback: ()) { done in
                     webView.callAsyncJavaScript(ContentModeScripts.twoFrames, in: nil, in: UserScripts.world) { _ in done(()) }
                 }
@@ -542,14 +515,12 @@ extension WebViewPool {
         change.stopWatching()
         removeCover(of: change, animated: slot.container != nil)
         Signposts.signposter.endInterval(Signposts.contentModeSwitch, change.interval, "\(outcome)")
-        // A fold or another pane change came while it ran: the page may want the other mode again.
+        // The page may want the other mode again.
         if !modeChecks.debounce.isCurrent(change.generation) || modeChecks.panesChanging {
             scheduleContentModeCheck(after: modeChecks.settleDelay)
         }
     }
 
-    /// Ends a switch at once: the tab left the screen, moved to another pane or its web view is
-    /// going away.
     func cancelSwitch(_ slot: Slot) {
         guard let change = slot.contentMode.running else { return }
         change.deadline?.cancel()
@@ -575,15 +546,12 @@ extension WebViewPool {
 
     // MARK: Events from the navigation delegate
 
-    /// A main-frame navigation was allowed with `mode`.
     func contentModeWillNavigate(_ slot: Slot, mode: ContentMode, isBackForward: Bool) {
         slot.contentMode.pending = mode
         slot.contentMode.pendingIsBackForward = isBackForward
     }
 
-    /// The page committed: it is in the mode its navigation was given.
     func contentModeDidCommit(_ slot: Slot) {
-        // A new page (or the switch's own reload) has nothing to do with a place read before.
         if slot.contentMode.running == nil {
             forgetPlace(of: slot)
         } else {
@@ -600,8 +568,7 @@ extension WebViewPool {
     func contentModeDidFinish(_ slot: Slot, navigation: WKNavigation?) {
         let backForward = slot.contentMode.pendingIsBackForward
         slot.contentMode.pendingIsBackForward = false
-        // Back or forward may have shown a cached page in its old mode: the next check, now or when
-        // the tab is shown again, asks the page.
+        // It may have shown a cached page in its old mode: the next check asks the page.
         if backForward { slot.contentMode.needsVerify = true }
         if let change = slot.contentMode.running {
             // Only the reload's own finish ends the switch; another navigation's is not its page.
@@ -613,15 +580,13 @@ extension WebViewPool {
             }
             return
         }
-        // A page that kept its mode while loading can switch now.
         if slot.container != nil, backForward || slot.contentMode.checkWhenLoaded {
             slot.contentMode.checkWhenLoaded = false
             scheduleContentModeCheck(after: FixedChoices.contentModeAttachDelay)
         }
     }
 
-    /// A load failed or was replaced by another navigation (a script, a new page): the switch ends
-    /// without restoring a place that belonged to the page it reloaded.
+    /// The switch ends without restoring a place that belonged to the page it reloaded.
     func contentModeDidFail(_ slot: Slot, navigation: WKNavigation?) {
         guard let change = slot.contentMode.running, change.navigation === navigation else { return }
         Task { [weak self, weak slot] in

@@ -25,7 +25,7 @@ import WebKit
     }
 
     /// The person, or the page, asks for another load: that one ends the stopped load, and Plain
-    /// has nothing left to do. The tab shows loading again when it starts.
+    /// has nothing left to do.
     mutating func newLoadAsked() {
         check?.cancel()
         check = nil
@@ -56,11 +56,11 @@ import WebKit
 //
 // WebKit ends a stopped load by asking its process. When a page of another site is on its way, that
 // process is a new one, and if it dies before the page begins WebKit tells the app nothing: the web
-// view says it is loading for good and `stopLoading()` does nothing (measured on iOS 27.2,
-// docs/decisions.md). Only another load gets it out. A reload would lose what was typed on the page
-// still on screen; a load of its address that is stopped as it starts keeps the page as it is.
+// view says it is loading for good and `stopLoading()` does nothing (iOS 27.2). Only another load
+// gets it out. A reload would lose what was typed on the page still on screen; a load of its
+// address that is stopped as it starts keeps the page as it is.
 extension WebViewPool {
-    /// Stop was tapped, and the web view told. What the tab shows ends here, whatever WebKit does.
+    /// What the tab shows ends here, whatever WebKit does.
     func stopAsked(in tab: Tab) {
         guard let slot = slot(for: tab), !tab.showsPostFrame, slot.webView.isLoading else { return }
         slot.stop.asked(
@@ -89,8 +89,7 @@ extension WebViewPool {
         reapplyContentRules(for: tab, mainFrameURL: page)
         applyInterfaceStyle(to: slot.webView, site: NavigationRules.siteKey(for: page), isPrivate: tab.isPrivate)
         // A form's result is never asked for again, not even for a moment, and nothing is asked for
-        // behind the private lock. The tab works without it: whatever the person loads next ends
-        // the stopped load.
+        // behind the private lock. Whatever the person loads next ends the stopped load.
         guard !(tab.isPrivate && privateTabsAreLocked()), !tab.isFormResult, !tab.isAwaitingResubmit, !slot.holdsForm, NavigationRules.schemeKind(of: page) == .web,
               var address = URLComponents(url: page, resolvingAgainstBaseURL: true) else { return }
         // With its fragment it would be a jump within the page, which ends nothing.

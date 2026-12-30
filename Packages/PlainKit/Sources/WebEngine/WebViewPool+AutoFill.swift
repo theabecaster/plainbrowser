@@ -4,9 +4,9 @@ import os
 import PerfSignposts
 import WebKit
 
-// AutoFill for addresses and cards: the engine's side (docs/decisions.md, "AutoFill";
-// docs/research/autofill.md). The page's script describes and fills (`AutoFillScripts`); every
-// decision is made here, natively, from what WebKit itself says about the frame:
+// AutoFill for addresses and cards: the engine's side (docs/decisions.md, "AutoFill"). The page's
+// script describes and fills (`AutoFillScripts`); every decision is made here, from what WebKit
+// itself says about the frame:
 //
 // - an offer exists only while the user has a recognized field focused;
 // - a card is offered only on an HTTPS page, in an HTTPS frame;
@@ -15,7 +15,6 @@ import WebKit
 //   the frames of its own origin), for the document and the form the offer was made for;
 // - a private tab is never asked for what a form sent.
 
-/// What the shell may offer over the keyboard while a recognized field is focused.
 public struct AutoFillOffer: Sendable, Equatable {
     /// Which focus this is: a fill for an older one is refused.
     public let id: Int
@@ -26,7 +25,6 @@ public struct AutoFillOffer: Sendable, Equatable {
 }
 
 public struct AutoFillOutcome: Sendable, Equatable {
-    /// Fields that took a value.
     public let filled: Int
     /// After a card: the keyboard is on the security code field now.
     public let movedToSecurityCode: Bool
@@ -34,8 +32,7 @@ public struct AutoFillOutcome: Sendable, Equatable {
     public static let nothing = AutoFillOutcome(filled: 0, movedToSecurityCode: false)
 }
 
-/// What the shell does for AutoFill. Every requirement has a default, so a shell without it keeps
-/// compiling.
+/// Every requirement has a default, so a shell without it keeps compiling.
 public protocol AutoFillPresenter: AnyObject {
     /// A recognized field of `tab` took the keyboard (`offer`), or no longer wants a suggestion
     /// (nil: it lost focus, the user typed in it, the page went away).
@@ -50,7 +47,6 @@ extension AutoFillPresenter {
 }
 
 extension Tab {
-    /// The suggestion its focused field can take now, nil for none.
     public var autoFillOffer: AutoFillOffer? { pool?.autoFillOffer(in: self) }
 
     /// Fills the form `offer` was made for. Call it from the user's tap on the suggestion only,
@@ -62,23 +58,22 @@ extension Tab {
 
     /// Keeps `offer`'s form for a fill that comes after the system asked who holds the phone: the
     /// ask can take the keyboard, and with it the focus the offer stood on. The fill still goes
-    /// only to the same document and form, and a new page drops it. False when `offer` is no
-    /// longer the current one.
+    /// only to the same document and form, and a new page drops it. False when `offer` is no longer
+    /// the current one.
     public func holdAutoFill(_ offer: AutoFillOffer) -> Bool {
         pool?.holdAutoFill(offer, in: self) ?? false
     }
 
-    /// Where the page must scroll (`contentOffset.y`) so the focused field, the control after
-    /// it and the form's submit button are clear of the bar over the keyboard (`band`, in the
-    /// page's scroll view's content coordinates): where it is when nothing needs to move, nil
-    /// when the focus changed meanwhile.
+    /// The `contentOffset.y` at which the focused field, the control after it and the form's submit
+    /// button are clear of the bar over the keyboard (`band`): the current one when nothing needs
+    /// to move, nil when the focus changed meanwhile.
     public func autoFillRevealOffset(for offer: AutoFillOffer, band: AutoFillRevealBand) async -> CGFloat? {
         await pool?.autoFillRevealOffset(in: self, for: offer, band: band)
     }
 }
 
-/// Where the AutoFill bar sits over the page, in the page's scroll view's content coordinates:
-/// a small gap above the bar, and the keyboard's top.
+/// In the page's scroll view's content coordinates: a small gap above the bar, and the keyboard's
+/// top.
 public struct AutoFillRevealBand: Sendable, Equatable {
     public var bottom: CGFloat
     public var keyboard: CGFloat
@@ -89,7 +84,6 @@ public struct AutoFillRevealBand: Sendable, Equatable {
     }
 }
 
-/// One tab's AutoFill state, kept on its slot.
 struct SlotAutoFill {
     struct Origin: Equatable {
         let scheme: String
@@ -117,12 +111,10 @@ struct SlotAutoFill {
         var isLoopback: Bool { host == "127.0.0.1" || host == "localhost" || host == "[::1]" }
     }
 
-    /// A form the script described, as the engine read it.
     struct Known {
         let form: AutoFillForm
         let frame: WKFrameInfo
         let origin: Origin
-        /// Cards may be offered to it and kept from it.
         let isSecure: Bool
         let isPageOrigin: Bool
         let document: String
@@ -131,20 +123,19 @@ struct SlotAutoFill {
 
     /// Bumped by every focus, blur and new page: an answer for an older one is dropped.
     var serial = 0
-    /// Main-frame documents committed so far, and when the last one did: a sent form whose page
-    /// has already moved on by the time it is read needs no more waiting.
+    /// Main-frame documents committed so far, and when the last one did: a sent form whose page has
+    /// already moved on needs no more waiting.
     var commits = 0
     var lastCommit: ContinuousClock.Instant?
     /// The origin of the main frame's committed document: what a frame's origin is compared
     /// with. Taken when the document commits and from the main frame's own messages, never from
     /// `WKWebView.url` later, which names a page that is still only loading.
     var pageOrigin: Origin?
-    /// The forms described lately, by document and key, oldest first.
+    /// By document and key, oldest first.
     var known: [(id: String, form: Known)] = []
-    /// The focused field's form and the offer made for it.
     var active: (known: Known, focused: Int, offer: AutoFillOffer?, isShown: Bool)?
     /// The form of an offer the user tapped, kept while the system asks who holds the phone
-    /// (`Tab.holdAutoFill`), until `until`.
+    /// (`Tab.holdAutoFill`).
     var held: (known: Known, focused: Int, offer: AutoFillOffer, siblings: [Known], until: ContinuousClock.Instant)?
     /// Frames of other documents that announced their fields, by document.
     var frames: [String: Known] = [:]
@@ -165,8 +156,7 @@ struct SlotAutoFill {
     }
 }
 
-/// Receives the AutoFill script's messages. The controller keeps it strongly, so it holds the
-/// slot weakly.
+/// The controller keeps it strongly, so it holds the slot weakly.
 final class AutoFillMessageHandler: NSObject, WKScriptMessageHandler {
     private weak var slot: WebViewPool.Slot?
 
@@ -188,8 +178,8 @@ extension WebViewPool {
         return active.offer
     }
 
-    /// A new main-frame document: the old page's offer and frames are gone, and a form it sent
-    /// has been taken somewhere, which is the sign the shell waits for before it offers to save.
+    /// A new main-frame document: the old page's offer and frames are gone, and a form it sent has
+    /// been taken somewhere, the sign the shell waits for before it offers to save.
     func autoFillPageDidCommit(_ slot: Slot, isFormResult: Bool) {
         slot.autoFill.serial += 1
         slot.autoFill.commits += 1
@@ -205,14 +195,13 @@ extension WebViewPool {
         slot.autoFill.pending = []
         for entry in waiting {
             entry.expiry.cancel()
-            // A page that only went away with typed fields in it was not sent: the navigation
-            // must be the form's own.
+            // Typed fields on a page that only went away were not sent: the navigation must be the
+            // form's own.
             if entry.needsFormNavigation, !isFormResult { continue }
             deliverAutoFill(entry.captures, in: slot)
         }
     }
 
-    /// The tab's web view is going away.
     func autoFillDidDiscard(_ slot: Slot) {
         slot.autoFill.pending.forEach { $0.expiry.cancel() }
         let hadOffer = slot.autoFill.active?.offer != nil
@@ -220,7 +209,7 @@ extension WebViewPool {
         if hadOffer, let tab = slot.tab { host?.tab(tab, offersAutoFill: nil) }
     }
 
-    /// The main frame's document, as far as AutoFill knows it (tests).
+    /// For tests.
     func autoFillPageOrigin(in tab: Tab) -> String? {
         slot(for: tab)?.autoFill.pageOrigin?.text
     }
@@ -241,8 +230,7 @@ extension WebViewPool {
             guard let key = body["key"] as? String, key.utf16.count <= 16, let reports = body["fields"] as? [[String: Any]],
                   reports.count <= FixedChoices.autoFillFieldsRead else { return }
             let fields = reports.enumerated().compactMap { AutoFillField(report: $1, index: $0) }
-            // A field the script described that the engine can't read: the snapshot's numbers
-            // would no longer be the script's.
+            // A field the engine can't read: the snapshot's numbers would no longer be the script's.
             guard fields.count == reports.count else { return }
             let isFocus = kind == "focus"
             let focused = body["focused"] as? Int ?? -1
@@ -258,7 +246,6 @@ extension WebViewPool {
             if frame.isMainFrame { slot.autoFill.pageOrigin = origin }
             let page = slot.autoFill.pageOrigin
             Task { [weak self, weak slot, weak tab] in
-                // The classifier's word lists run off the main thread.
                 let form = await Task.detached(priority: .userInitiated) { AutoFillForm(fields: fields) }.value
                 guard let self, let slot, let tab, slot.tab === tab else { return }
                 let known = SlotAutoFill.Known(
@@ -269,8 +256,8 @@ extension WebViewPool {
                 if isFocus {
                     // A blur, a newer focus or a new page came meanwhile.
                     guard slot.autoFill.serial == serial else { return }
-                    // A field inside a frame: the page's own document says whether that frame is
-                    // something a person can see. Nothing is offered into one that is not.
+                    // The page's own document says whether that frame is something a person can
+                    // see. Nothing is offered into one that is not.
                     var isShown = true
                     if !frame.isMainFrame {
                         isShown = await self.frameIsShown(in: slot)
@@ -320,9 +307,9 @@ extension WebViewPool {
         return secure(frame) && secure(page)
     }
 
-    /// Whether the frame that holds the keyboard's field is visible in the page's own document:
-    /// laid out, not transparent, not tiny, not covered (`AutoFillScripts`, `frameShown`). Asked
-    /// of the main frame's script, which a frame's own script can't answer for.
+    /// Whether the frame that holds the focused field is visible in the page's own document: laid
+    /// out, not transparent, not tiny, not covered. Asked of the main frame's script: a frame's own
+    /// script can't answer for it.
     private func frameIsShown(in slot: Slot, again: Bool = false) async -> Bool {
         let answer = try? await slot.webView.callAsyncJavaScript(
             "return globalThis.__plainAutoFill ? __plainAutoFill.frameShown(again) : false", arguments: ["again": again],
@@ -338,7 +325,6 @@ extension WebViewPool {
         let field = known.form.fields[focused]
         var group = field.isVisible && field.isEditable && frameIsShown ? known.form.group(at: focused) : nil
         if group == .card, !known.isSecure { group = nil }
-        // Another site's frame gets a card and nothing else.
         if group == .address, FixedChoices.autoFillOtherSiteFramesGetCardsOnly, !known.isPageOrigin { group = nil }
         if !["http", "https"].contains(known.origin.scheme) { group = nil }
         let offer = group.map {
@@ -382,8 +368,8 @@ extension WebViewPool {
         let frame = known.frame
         let id = known.document + "/" + known.key
         let sent = form
-        // The page may move on before the values are read (a fast server), or have moved on
-        // just before its last words arrived (a cross-site navigation speaks from another process).
+        // The page may move on before the values are read (a fast server), or have moved on just
+        // before its last words arrived (a cross-site navigation speaks from another process).
         let commits = slot.autoFill.commits
         let justCommitted = slot.autoFill.lastCommit.map { ContinuousClock.now - $0 < .seconds(2) } ?? false
         Task { [weak self, weak slot] in
@@ -399,7 +385,7 @@ extension WebViewPool {
             case "submit" where movedOn:
                 self.deliverAutoFill(captures, in: slot)
             case "hide" where movedOn:
-                // The page left with typed fields in it: only a form's own navigation is a send.
+                // Only a form's own navigation is a send.
                 if slot.tab?.isFormResult == true { self.deliverAutoFill(captures, in: slot) }
             default:
                 slot.autoFill.pending.removeAll { entry in
@@ -439,7 +425,6 @@ extension WebViewPool {
 
     func fillAutoFill(_ source: AutoFillSource, offer: AutoFillOffer, in tab: Tab) async -> AutoFillOutcome {
         guard let slot = slot(for: tab), source.group == offer.group else { return .nothing }
-        // The focused form, or the one held for this offer while the system asked.
         let target: (known: SlotAutoFill.Known, focused: Int)
         let siblings: [SlotAutoFill.Known]
         if let held = slot.autoFill.held, held.offer == offer, held.until > ContinuousClock.now {
@@ -458,7 +443,7 @@ extension WebViewPool {
         // Decided again at the fill, from the same facts as the offer.
         if source.group == .card, !known.isSecure { return .nothing }
         if source.group == .address, !known.isPageOrigin { return .nothing }
-        // The page as it is now, before anything is awaited: a new page gets nothing.
+        // Read before anything is awaited: a new page gets nothing.
         let commits = slot.autoFill.commits
         // And the frame is still one a person can see: a page may not hide it after the offer.
         if !known.frame.isMainFrame {
@@ -469,9 +454,9 @@ extension WebViewPool {
         let next = source.group == .card ? known.form.securityCodeField(near: active.focused) : nil
         var outcome = await runFill(instructions, next: next, from: active.focused, in: known, slot: slot)
         // The other frames of the focused frame's own origin (a provider's field-per-frame card
-        // form): each gets the kinds of field the fill has not placed yet, so a card's number is
-        // written once, and nothing goes to any other origin. Only after the focused form took
-        // its fill: a form that refused it speaks for its siblings.
+        // form) each get the kinds of field not placed yet, so a card's number is written once.
+        // Only after the focused form took its fill: a form that refused it speaks for its
+        // siblings.
         var placed = Set(instructions.compactMap { known.form.matches[$0.field]?.kind })
         for sibling in siblings where outcome.filled > 0 && slot.autoFill.commits == commits && slot.tab === tab {
             guard let start = sibling.form.fields.first(where: { sibling.form.group(at: $0.index) == source.group })?.index else { continue }
@@ -519,14 +504,8 @@ extension WebViewPool {
         )
     }
 
-    /// Where the page's scroll view must go (its `contentOffset.y`) so the focused field, the
-    /// control after it and the form's submit button are clear of the bar over the keyboard.
-    /// `band` is in the scroll view's content coordinates, as now: `bottom`, a small gap above
-    /// the bar; `keyboard`, the keyboard's top. Where it is when
-    /// nothing needs to move; nil when the focus or the page changed while the script measured
-    /// (a newer focus measures again). Measures only; the shell moves the page with the bar.
+    /// See `Tab.autoFillRevealOffset`. Measures only; the shell moves the page with the bar.
     func autoFillRevealOffset(in tab: Tab, for offer: AutoFillOffer, band: AutoFillRevealBand) async -> CGFloat? {
-        // Only for the offer on screen, while it is still the slot's current one.
         func current(_ slot: Slot) -> Bool {
             slot.autoFill.serial == offer.id && slot.autoFill.active?.offer == offer
         }
@@ -537,9 +516,8 @@ extension WebViewPool {
         // Content points to document CSS pixels.
         let zoomAt = scrollView.zoomScale
         let zoom = max(zoomAt, 0.01)
-        // The visible page's top: the top bar's edge where one covers the page
-        // (`obscuredContentInsets`; the scroll inset under it rests a page lower), else the
-        // scroll view's own inset (the status bar).
+        // The visible page's top: the top bar's edge where one covers the page (the scroll inset
+        // under it rests a page lower), else the scroll view's own inset.
         let obscured = webView.obscuredContentInsets.top
         let top = scrollView.contentOffset.y + (obscured > 0 ? obscured : scrollView.adjustedContentInset.top)
         let value = try? await webView.callAsyncJavaScript(
@@ -547,16 +525,15 @@ extension WebViewPool {
             arguments: ["top": Double(top / zoom), "bottom": Double(band.bottom / zoom), "keyboard": Double(band.keyboard / zoom)],
             in: nil, contentWorld: AutoFillScripts.world
         )
-        // Only for the field it measured, at the scale it measured: another focus, page or zoom
-        // since then asks again. The script answers -1 when the page's focus is no longer that
-        // field.
+        // Another focus, page or zoom since then asks again. The script answers -1 when the page's
+        // focus is no longer that field.
         guard slot.webView === webView, current(slot), abs(scrollView.zoomScale - zoomAt) < 0.001,
               let css = (value as? NSNumber)?.doubleValue, css.isFinite, css >= 0 else { return nil }
         guard css > 0 else { return scrollView.contentOffset.y }
         // Never more than the page's visible height, whatever the page reported.
         let lift = min(CGFloat(css) * zoom, max(0, band.keyboard - top))
-        // Measured against the page as it was: a scroll since (WebKit's own) counts toward it.
-        // Not held to the scroll range's end: the shell gives a short page the room it needs.
+        // A scroll since the measurement (WebKit's own) counts toward it. Not held to the scroll
+        // range's end: the shell gives a short page the room it needs.
         return max(measuredAt + lift, scrollView.contentOffset.y)
     }
 }

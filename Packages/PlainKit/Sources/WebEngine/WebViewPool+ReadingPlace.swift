@@ -5,14 +5,15 @@ import WebKit
 
 extension WebViewPool {
     /// Keeps the lines being read in place over a change of the page's width that Plain makes by
-    /// itself (the bar's column or the sidebar going away). Call it right before the change: the
-    /// question is on its way before the web view has its new size, so the page answers from the
-    /// layout the reader saw, and the answer puts it back once in the new one. A touch, a wheel or a
-    /// key from the question on is the reader's own, and the place is then theirs.
+    /// itself (the bar's column or the sidebar going away). Call it right before the change, so the
+    /// page answers from the layout the reader saw. A touch, a wheel or a key from then on is the
+    /// reader's own, and the place is then theirs.
     ///
     /// `within`: how long the new width may take, in seconds, where it does not come at once.
-    /// `isBack` runs once: the page shows its lines at their place in the new width, or did not say so in time.
-    /// While the window itself changes size its hold on the line keeps the place, and this does nothing.
+    /// `isBack` runs once: the page shows its lines at their place in the new width, or did not say
+    /// so in time.
+    /// While the window itself changes size its hold on the line keeps the place, and this does
+    /// nothing.
     public func keepReadingPlace(of tab: Tab, within wait: Double? = nil, isBack: @escaping @MainActor () -> Void) {
         guard let slot = attachedSlots().first(where: { $0.tab === tab }) else { return isBack() }
         let webView = slot.webView
@@ -38,7 +39,6 @@ extension WebViewPool {
             if isCurrent() { slot?.contentMode.endFramelessPlace() }
             isBack()
         }
-        // A page too busy to answer is left where it is.
         let asked = ContinuousClock.now
         let limit = (wait ?? 0) + FixedChoices.framelessPageWait
         DispatchQueue.main.asyncAfter(deadline: .now() + limit) { isBack() }
@@ -48,12 +48,12 @@ extension WebViewPool {
         ) { [weak webView] result in
             guard let webView, isCurrent(), webView.url == url, let answer = (try? result.get()) as? [String: Any],
                   !webView.scrollView.isTracking, !webView.scrollView.isDecelerating else { return isBack() }
-            // What is left of it when the page answers, counted on in the page's own time from its answer.
+            // Counted on in the page's own time from its answer.
             let left = limit - (ContinuousClock.now - asked) / .seconds(1)
             let putBack = { @MainActor [weak webView] in
                 guard let webView, isCurrent() else { return isBack() }
-                // The same lines at the same height on screen. The page counts from under what covers its top, and
-                // that may have changed too: the Duo's outer screen has no status items over the page beside its column.
+                // The page counts from under what covers its top, and that may have changed too:
+                // the Duo's outer screen has no status items over the page beside its column.
                 let now = Double(webView.obscuredContentInsets.top / max(webView.scrollView.zoomScale, 0.01))
                 var arguments = ContentModeProbe(answer).restoreArguments(top: top)
                 arguments["shift"] = top - now

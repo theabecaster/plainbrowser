@@ -2,22 +2,18 @@ import Foundation
 
 /// What typed text may go to the search engine's suggestion endpoint.
 ///
-/// Suggestions are for searches. An address on its way to being typed or pasted says where the
-/// user is going, and an intranet name, IP address or `localhost` says something about their
-/// network; none of it is the engine's business. Firefox applies the same rule (bug 1628079).
+/// An address on its way to being typed or pasted says where the user is going, and an intranet
+/// name or IP address says something about their network; none of it is the engine's business.
 public enum SuggestionPolicy {
-    /// True when `text` may be sent to the engine for suggestions. Pure and cheap: it runs on
-    /// every keystroke.
+    /// True when `text` may be sent to the engine for suggestions. Runs on every keystroke.
     ///
     /// Not sent:
-    /// - text that `AddressBarInput` would open as a page (a dotted host with a TLD, `localhost`,
-    ///   an IPv4 address, an explicit `http`/`https`/`about` URL);
-    /// - anything with a scheme (`://`, `about:`, `file:`, `mailto:` …), so pasted URLs never leak;
-    /// - a host still being typed (`github.`, `github.c`, `www.`), a single-label host with a port
-    ///   or a path (`intranet/`, `nas:8080`), an IPv6 literal, and numbers shaped like an IP
-    ///   address (`192.168.`, `10.0.0`).
-    ///
-    /// Text with a space in it is a search, but a pasted URL followed by words is still held back.
+    /// - text that `AddressBarInput` would open as a page;
+    /// - anything with a scheme (`://`, `about:`, `mailto:` …), so pasted URLs never leak, even
+    ///   followed by words;
+    /// - a host still being typed (`github.`, `github.c`), a single-label host with a port or a
+    ///   path (`intranet/`, `nas:8080`), an IPv6 literal, and numbers shaped like an IP address
+    ///   (`192.168.`).
     public static func allowsRemote(_ text: String) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
@@ -28,9 +24,8 @@ public enum SuggestionPolicy {
         if isIPv6(lower) || lower.hasPrefix("[") { return false }
         if let space = lower.firstIndex(where: \.isWhitespace) {
             // Words after an address: still held back when the address names a path, a query, a
-            // port or a local machine ("localhost/admin notes", "example.com?token=x note",
-            // "nas:8080 login", "10.0.0.1 router"). A bare public domain followed by words
-            // ("github.com down") is a search about that site.
+            // port or a local machine ("example.com?token=x note", "nas:8080 login"). A bare public
+            // domain followed by words ("github.com down") is a search about that site.
             let first = String(lower[..<space])
             let hasMore = first.contains { $0 == "/" || $0 == ":" || $0 == "?" || $0 == "#" }
             return !(isLocal(first) || (looksLikeHost(first) && hasMore))
@@ -58,8 +53,7 @@ public enum SuggestionPolicy {
             && address.allSatisfy { $0.isHexDigit || $0 == ":" || $0 == "." }
     }
 
-    /// `scheme:` at the start, as a URL has it: `https://…`, `about:blank`, `mailto:x@y`. A word
-    /// followed by a colon and a space ("note: …") has whitespace and is handled before; a single
+    /// `scheme:` at the start, as a URL has it: `https://…`, `about:blank`, `mailto:x@y`. A single
     /// word with a trailing colon ("define:") is a search.
     private static func hasScheme(_ text: String) -> Bool {
         if text.contains("://") { return true }
@@ -91,9 +85,9 @@ public enum SuggestionPolicy {
         }
 
         if labels.count == 1 {
-            // "intranet/", "wiki/team", "localhost?x", "nas:8080": a word with a port, path, query
-            // or fragment is a host. The one exception is two short words around a slash
-            // ("and/or", "AC/DC", "24/7", "tcp/ip"): common in searches, rare as intranet paths.
+            // A word with a port, path, query or fragment is a host ("intranet/", "wiki/team"). The
+            // one exception is two short words around a slash ("and/or", "24/7"): common in
+            // searches, rare as intranet paths.
             guard hasPort || hasPath else { return false }
             let isShortSlashPair = rest.first == "/" && host.count <= 3 && rest.count - 1 <= 3 && rest.count > 1
                 && !rest.dropFirst().contains { "/?#".contains($0) }
@@ -104,7 +98,7 @@ public enum SuggestionPolicy {
             return labels.count >= 3 || hasPort || hasPath || labels.last?.isEmpty == true
         }
         // "github.", "github.c", "nas.local": dotted names whose last label is letters (or not
-        // typed yet), with the first label naming something. "v1.2" ends in a digit: a search.
+        // typed yet). "v1.2" ends in a digit: a search.
         guard let first = labels.first, !first.isEmpty, let last = labels.last else { return false }
         return last.allSatisfy(\.isLetter) || hasPort || hasPath
     }

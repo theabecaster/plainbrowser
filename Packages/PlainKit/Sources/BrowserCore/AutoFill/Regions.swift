@@ -1,10 +1,9 @@
 import Foundation
 import Synchronization
 
-/// The spellings a form may want for a state or a country: a text field takes what the user
-/// saved, a list of choices may hold the code or the name.
+/// A text field takes what the user saved, a list of choices may hold the code or the name.
 enum Regions {
-    /// US states, DC and the Canadian provinces: the lists most checkout forms carry as a select.
+    /// The lists most checkout forms carry as a select.
     static let states: [(code: String, name: String)] = [
         ("AL", "Alabama"), ("AK", "Alaska"), ("AZ", "Arizona"), ("AR", "Arkansas"), ("CA", "California"),
         ("CO", "Colorado"), ("CT", "Connecticut"), ("DE", "Delaware"), ("DC", "District of Columbia"),
@@ -99,8 +98,7 @@ enum Regions {
         return built
     }
 
-    /// The two-letter code of what the user typed or a form sent ("United States", "usa", "US"),
-    /// nil when Plain doesn't know it.
+    /// Nil when Plain doesn't know the country.
     static func countryCode(for text: String) -> String? {
         let typed = text.trimmingCharacters(in: .whitespaces)
         guard !typed.isEmpty else { return nil }

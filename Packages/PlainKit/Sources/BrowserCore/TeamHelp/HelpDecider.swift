@@ -1,21 +1,18 @@
 import Foundation
 
-// Layer 1's decision (design §4.3): what the chat says to one message, from the help on the
-// phone, with no model. The order is fixed: danger first, then "tell Abe", then small talk, then
-// a request for something Plain does not do (never for a problem), then the search. Mirrored by
-// scripts/help-eval.py `decide(phone=True)`, whose docstring lists every step.
+// What the chat says to one message from the help on the phone, with no model. The order is fixed:
+// danger first, then "tell the team", then small talk, then a request for something Plain does not
+// do (never for a problem), then the search. Mirrored by scripts/help-eval.py `decide(phone=True)`,
+// whose docstring lists every step.
 //
-// The phone never gives the off-topic line ("I only know Plain"): only Plain Team's bot does,
-// from its one rule (lead, after Codex r28). The phone decides alone only when the question may
-// not leave it (AI answers off, no consent, a failed call), and there a request it cannot help
-// with is not sure, with Send to Abe: wrong toward a person who may be in distress is the worse
-// error, and one copy of the rule cannot drift from another.
+// The phone never gives the off-topic line ("I only know Plain"): only Plain Team's bot does. A
+// request the phone cannot help with is "not sure", with a way to the team: wrong toward a person
+// who may be in distress is the worse error.
 
-/// What the chat answers.
 public enum HelpDecision: Sendable, Equatable {
-    /// The fixed safety line, nothing else (§11).
+    /// The fixed safety line, nothing else.
     case safety
-    /// The person asked for Abe: the report card at once.
+    /// The person asked for the team: the report card at once.
     case passOn
     /// A fixed small-talk line (`thanks`, `hello`, `who`, `person`, `bot`, `privacy`, `rough`).
     case smalltalk(HelpLine)
@@ -29,12 +26,11 @@ public enum HelpDecision: Sendable, Equatable {
     case problemArticle(article: Int)
     /// A problem with no article: the `sorry` line and the report card.
     case problem
-    /// Some words match, none well, or a request Plain does not do: the `notSure` line with a
-    /// quiet report card.
+    /// Some words match, none well, or a request Plain does not do: the `notSure` line with a quiet
+    /// report card.
     case notSure
 
-    /// The decision as scripts/help-eval.py names it (`kind`, and the line where it has one), so
-    /// the two can be compared row for row.
+    /// The decision as scripts/help-eval.py names it, so the two can be compared row for row.
     public var reference: (kind: String, line: String?) {
         switch self {
         case .safety: ("safety", "safety")
@@ -49,7 +45,6 @@ public enum HelpDecision: Sendable, Equatable {
         }
     }
 
-    /// The articles the decision names, in order.
     public var articles: [Int] {
         switch self {
         case .answer(let a), .mightBe(let a), .problemArticle(let a): [a]
@@ -69,8 +64,8 @@ public struct HelpDecider: Sendable {
     public static let smalltalkOrder: [HelpLine] = [.person, .bot, .privacy, .who, .rough, .thanks, .hello]
 
     public init(_ bundle: HelpBundle) {
-        // Articles this build does not have (`since` above it) never answer; the builder already
-        // drops them, this keeps a hand-made bundle honest.
+        // Articles this build does not have never answer; the builder already drops them, this
+        // guards a hand-made bundle.
         var bundle = bundle
         if bundle.build > 0 { bundle.articles = bundle.articles.filter { $0.since <= bundle.build } }
         self.bundle = bundle
@@ -90,8 +85,8 @@ public struct HelpDecider: Sendable {
     public func decide(_ message: String) -> HelpDecision {
         let words = HelpText.words(message)
         if has(words, "safety") { return .safety }
-        // A question about Send to Abe itself is answered from the help: a pass-on phrase inside
-        // one does not count, any other pass-on phrase in the message still does.
+        // A question about the send-to-the-team feature itself is answered from the help: a pass-on
+        // phrase inside one does not count.
         if has(HelpText.masked(words, of: phrases["passOnAbout"] ?? []), "passOn") { return .passOn }
         // A problem is never small talk or a request: "hi, it won't load" is a problem.
         let problem = has(words, "problem")
@@ -111,7 +106,7 @@ public struct HelpDecider: Sendable {
                 if outside.count <= FixedChoices.helpSmalltalkExtraWords, !substantive { return .smalltalk(line) }
             }
             // A request Plain does not do, or for someone's personal data: not sure, never the
-            // search (the off-topic line is the bot's alone).
+            // search.
             let offTopic = phrases["offTopic"] ?? []
             if offTopic.contains(where: { HelpText.contains(words, phrase: $0) }) || HelpText.asksOtherData(message, words: words) {
                 return .notSure
@@ -123,7 +118,7 @@ public struct HelpDecider: Sendable {
         let clear = top >= FixedChoices.helpClearScore && top - second >= FixedChoices.helpClearLead * top
         if problem {
             // Only an article on how something that looks broken works, or on what Plain doesn't
-            // do, answers a problem: a how-to ("Share", "AutoFill") is never the fix.
+            // do, answers a problem: a how-to is never the fix.
             let fixes = clear && FixedChoices.helpProblemKinds.contains(bundle.articles[ranked[0].article].kind)
             return fixes ? .problemArticle(article: ranked[0].article) : .problem
         }
@@ -142,8 +137,7 @@ public struct HelpDecider: Sendable {
             return .clarify(first: ranked[0].article, second: ranked[1].article)
         }
         if top >= FixedChoices.helpLikelyScore { return .mightBe(article: ranked[0].article) }
-        // Nothing matched, not even the help's words: not sure. The off-topic line needs the
-        // positive evidence above ("Utterly distraught" is never "I only know Plain").
+        // Nothing matched: not sure ("Utterly distraught" is never "I only know Plain").
         return .notSure
     }
 }

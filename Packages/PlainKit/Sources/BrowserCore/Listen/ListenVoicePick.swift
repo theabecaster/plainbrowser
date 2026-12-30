@@ -1,8 +1,7 @@
 import Foundation
 
-/// Which system voice reads a page (docs/decisions.md, "Listen to Page"): one in the page's
-/// language, in the user's own accent of it where they have one, the best quality installed.
-/// Pure, so it is tested on macOS with made-up voices; the player lists the real ones.
+/// Which system voice reads a page (docs/decisions.md, "Listen to Page"). The player lists the real
+/// voices.
 public enum ListenVoicePick {
     public struct Voice: Sendable, Equatable {
         public var identifier: String
@@ -22,19 +21,18 @@ public enum ListenVoicePick {
         }
     }
 
-    /// The language to read in: what the text itself is in (recognized from it), else what the
-    /// page says it is in. Nil when neither is known: the system's own voice reads it.
+    /// The language to read in: the text's own (recognized), else what the page says. Nil when
+    /// neither is known: the system's own voice reads it.
     public static func language(recognized: String?, page: String?) -> String? {
         if let recognized, !PageLanguage.key(recognized).isEmpty { return recognized }
         if let page, let declared = PageLanguage.declared(page) { return declared }
         return nil
     }
 
-    /// The voice for `language` among `voices`, or nil when none speaks it (the system's default
-    /// voice reads it then). Same language (Chinese: same script); then the page's own region
-    /// ("pt-BR" read in Brazilian Portuguese), else the region of the user's preferred language
-    /// ("en-GB" for a British reader of an English page), else the system's default voice for the
-    /// language (`systemDefault`); then the best quality.
+    /// The voice for `language` among `voices`, or nil when none speaks it. Same language (Chinese:
+    /// same script); then the page's own region, else the region of the user's preferred language
+    /// ("en-GB" for a British reader of an English page), else `systemDefault`; then the best
+    /// quality.
     public static func voice(for language: String?, among voices: [Voice], preferred: [String], systemDefault: String? = nil) -> String? {
         guard let language else { return nil }
         let key = PageLanguage.key(language)

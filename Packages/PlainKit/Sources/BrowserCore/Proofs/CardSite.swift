@@ -1,10 +1,8 @@
 import Foundation
 
-/// The site a card's address is on, read from its host by Plain, never from the page: the mark
-/// and the name a card shows when the address is not a post `SocialLink` recognizes (a profile,
-/// a story, a share link before it is resolved) or is on a site with no post frame (Reddit,
-/// Facebook, Threads, Spotify, Apple Music, Vimeo). A generic SF Symbol, never the site's logo:
-/// Plain ships no one else's marks (docs/research/post-previews.md).
+/// The site a card's address is on, read from its host by Plain, never from the page: the mark and
+/// the name a card shows when the address is not a post `SocialLink` recognizes. A generic SF
+/// Symbol, never the site's logo: Plain ships no one else's marks.
 public struct CardSite: Hashable, Sendable {
     public enum Key: String, Hashable, Sendable, CaseIterable {
         case instagram, tiktok, youtube, x, reddit, facebook, threads, spotify, appleMusic, vimeo
@@ -87,12 +85,11 @@ extension PostCard {
     /// The site of the card's address: the recognized post's platform, else the host's.
     public var site: CardSite? { platform.map(CardSite.init) ?? CardSite(url) }
 
-    /// The SF Symbol on the card: the site's, or a link's.
     public var markSymbol: String { site?.symbolName ?? "link" }
 
-    /// A person's or a page's own address on a social site (`instagram.com/natgeo`,
-    /// `threads.com/@zuck`, `facebook.com/NASA`), not a post: its picture is a profile picture,
-    /// which the card shows small (`FixedChoices.messagesCardProfilePictureSide`).
+    /// A person's or a page's own address on a social site (`instagram.com/natgeo`), not a post:
+    /// its picture is a profile picture, which the card shows small
+    /// (`FixedChoices.messagesCardProfilePictureSide`).
     public var isProfile: Bool {
         guard platform == nil, let key = site?.key, [.instagram, .tiktok, .x, .facebook, .threads].contains(key) else { return false }
         let parts = url.pathComponents.filter { $0 != "/" }
@@ -109,9 +106,8 @@ extension PostCard {
 }
 
 extension PostCard {
-    /// What the sharing app handed over with the link (its title, its preview picture as the
-    /// card builder's JPEG) fills what the page did not give: a title when the card has no
-    /// words, the picture when it has none. What the page gave always wins.
+    /// What the sharing app handed over with the link (its title, its preview picture) fills what
+    /// the page did not give. What the page gave always wins.
     public func filled(title: String?, picture: (jpeg: Data, aspect: Double)?) -> PostCard {
         var card = self
         if card.title == nil, card.caption == nil, let title = CardText.clean(title, limit: 200),
@@ -126,16 +122,13 @@ extension PostCard {
     }
 }
 
-/// What a fetched page says about a link, checked against where the fetch ended. Pure: the
-/// builder does the fetches, the rules are tested on saved pages
-/// (docs/research/post-previews.md).
+/// What a fetched page says about a link, checked against where the fetch ended.
 public enum CardRead {
-    /// The fetch ended on a sign-in, consent or challenge page, or was sent from a post's
-    /// address to the site's front page: what that page says is not about the link, so none of
-    /// it goes on the card.
+    /// The fetch ended on a sign-in, consent or challenge page, or was sent from a post's address
+    /// to the site's front page: none of what that page says goes on the card.
     public static func isWall(original: URL, final: URL?) -> Bool {
         guard let final else { return false }
-        // A front page in a post's place is a wall on the link's own site; a shortener may well
+        // A front page in a post's place is a wall on the link's own site only: a shortener may
         // lead to another site's front page.
         return isWallAddress(final, for: original, frontPageCounts: sameSite(original, final))
     }
@@ -151,13 +144,12 @@ public enum CardRead {
         return !bare(a).isEmpty && bare(a) == bare(b)
     }
 
-    /// The same, and a wall served at the post's own address: the page says it is a sign-in page
-    /// or the front page in its `og:url` ("https://www.facebook.com/login/").
+    /// Also a wall served at the post's own address: the page names a sign-in page or the front
+    /// page in its `og:url`.
     public static func isWall(original: URL, final: URL?, tags: [String: String]) -> Bool {
         if isWall(original: original, final: final) { return true }
         guard let said = tags["og:url"].map(HTMLEntities.decode).flatMap(URL.init(string:)) else { return false }
-        // The front page in a post's place counts only on the sites Plain knows: many other
-        // sites put their front page in every page's `og:url`.
+        // Only on the sites Plain knows: many others put their front page in every page's `og:url`.
         return isWallAddress(said, for: original, frontPageCounts: CardSite(original) != nil)
     }
 
@@ -172,19 +164,17 @@ public enum CardRead {
     }
 
     /// The fetch of a known site's link ended on another site (an outbound link through
-    /// `l.facebook.com`, a profile's link out): that page is not the site's post, so a card
-    /// that keeps the site's mark and address takes nothing from it. A link of no known site (a
-    /// shortener) has no mark to borrow, and reads where it ends.
+    /// `l.facebook.com`): the card keeps the site's mark and address, so it takes nothing from that
+    /// page. A link of no known site (a shortener) reads where it ends.
     public static func leftItsSite(original: URL, final: URL?) -> Bool {
         guard let final, let site = CardSite(original) else { return false }
         return CardSite(final) != site
     }
 
-    /// The post the card is of. The address itself when Plain recognizes it; else where the
-    /// fetch ended (a short or share link's redirect: `youtu.be`, `vm.tiktok.com`); else the
-    /// page's own `og:url`, taken only when it is on the same site as the page that said it
-    /// (Instagram's `/share/` links answer with the post's page under the share address), so a
-    /// page can never claim another site's mark.
+    /// The post the card is of: the address itself when Plain recognizes it; else where the fetch
+    /// ended (a short link's redirect); else the page's own `og:url` (Instagram's `/share/` links),
+    /// taken only when it is on the same site as the page that said it, so a page can never claim
+    /// another site's mark.
     public static func link(original: URL, final: URL?, tags: [String: String]) -> SocialLink? {
         if let link = SocialLink(original) { return link }
         if let final, let link = SocialLink(final) { return link }
@@ -214,8 +204,7 @@ public enum CardRead {
         for character in text.uppercased().dropFirst(2) {
             if character.isASCII, character.isNumber {
                 number.append(character)
-                // Six digits is past any length a card shows: a longer run is not a duration
-                // (and could not overflow below).
+                // Six digits is past any length a card shows, and cannot overflow below.
                 guard number.count <= 6 else { return nil }
             } else if let value = Int(number), let scale = ["H": 3600, "M": 60, "S": 1][character] {
                 total += value * scale
@@ -228,8 +217,8 @@ public enum CardRead {
         return number.isEmpty && total > 0 && total < 360_000 ? total : nil
     }
 
-    /// The picture's shape for a YouTube thumbnail: its oEmbed picture is 4:3 with black bars, so
-    /// the card shows the middle of it at the video's own shape (16:9, or 9:16 for a Short).
+    /// YouTube's oEmbed picture is 4:3 with black bars, so the card shows the middle of it at the
+    /// video's own shape (16:9, or 9:16 for a Short).
     public static func youTubeAspect(_ link: SocialLink) -> Double {
         link.shape == .short ? 9.0 / 16.0 : 16.0 / 9.0
     }

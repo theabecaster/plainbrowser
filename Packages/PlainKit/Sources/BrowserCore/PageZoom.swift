@@ -1,16 +1,13 @@
 import Foundation
 
-/// The page menu's zoom: one step in or out of `FixedChoices.pageZoomSteps`, and its percentage.
-/// Plain values, so the rules test on macOS.
+/// The page menu's zoom: steps in or out of `FixedChoices.pageZoomSteps`.
 public enum PageZoom {
     public static let actualSize = 1.0
 
-    /// The next step above `zoom`, or nil at the largest step.
     public static func zoomedIn(from zoom: Double) -> Double? {
         FixedChoices.pageZoomSteps.first { $0 > zoom + tolerance }
     }
 
-    /// The next step below `zoom`, or nil at the smallest step.
     public static func zoomedOut(from zoom: Double) -> Double? {
         FixedChoices.pageZoomSteps.last { $0 < zoom - tolerance }
     }

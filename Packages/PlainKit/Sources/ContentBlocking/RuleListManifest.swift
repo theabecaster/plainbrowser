@@ -1,28 +1,21 @@
 import CryptoKit
 import Foundation
 
-/// The bundled content-blocking lists, as described by `Resources/manifest.json`.
-///
-/// `tools/blocklists` generates the lists and this manifest at build time. The app never converts
-/// filter lists itself; it only compiles the generated WebKit JSON, and only when a list's content
-/// hash is not in the store yet.
+/// `Resources/manifest.json`, generated with the lists by `tools/blocklists`. The app only compiles
+/// the generated WebKit JSON, and only when a list's content hash is not in the store yet.
 public struct RuleListManifest: Codable, Sendable {
     /// What a list is for, so the blocker can attach it only where its feature is on.
     public enum Kind: String, Codable, Sendable {
         /// Ads and trackers (EasyList, EasyPrivacy): off where Content Blocking is off.
         case blocking
-        /// The EasyList Cookie List's hiding and blocking: off where Cookie Banner Blocking is off.
+        /// Off where Cookie Banner Blocking is off.
         case cookieBanners
-        /// The block rules for pages only (`$document`): off where Content Blocking is off, and on
-        /// a site where the user chose Open Anyway on a page it blocked
-        /// (`ContentBlocker.openPageAnyway`), while the blocking lists stay on there.
+        /// The `$document` rules: off where Content Blocking is off, and where the user chose Open
+        /// Anyway (`ContentBlocker.openPageAnyway`), while the blocking lists stay on there.
         case pages
 
-        /// The kind of a compiled list from its identifier alone, for an older version the
-        /// manifest no longer names (a stand-in during an update): the pages list and the cookie
-        /// lists have names of their own (`blocklist-pages`, `blocklist-cookies-01`, ...).
-        /// Before 2026-12-05 the cookie list was numbered like the others and counts as blocking.
-        /// Only for identifiers of the current format (`isCurrentFormat`).
+        /// From the identifier alone, for a stand-in the manifest no longer names. Only for
+        /// identifiers of the current format (`isCurrentFormat`).
         public init(inferredFrom identifier: String) {
             if identifier.hasPrefix(RuleListManifest.namePrefix + "pages-") {
                 self = .pages
@@ -66,25 +59,22 @@ public struct RuleListManifest: Codable, Sendable {
             kind = try container.decodeIfPresent(Kind.self, forKey: .kind) ?? .blocking
         }
 
-        /// `<name>-f<format>-<hash>`: the name, the manifest format (`formatVersion`) and the first
-        /// 16 hex digits of the file's SHA-256. A changed list gets a new identifier, so it
-        /// compiles once; an unchanged one is looked up. A list `keptIdentifiers` names keeps the
-        /// identifier it had before the last format change.
+        /// `<name>-f<format>-<hash>`, the hash being the first 16 hex digits of the file's SHA-256,
+        /// so only a changed list compiles again. A list in `keptIdentifiers` keeps the identifier
+        /// it had before the last format change.
         public var identifier: String {
             RuleListManifest.keptIdentifiers[KeptKey(name: name, sha256: sha256)]
                 ?? "\(name)-f\(RuleListManifest.formatVersion)-\(sha256.prefix(16))"
         }
     }
 
-    /// Every bundled list's name starts with this. Store entries with this prefix that the
-    /// manifest does not name are old versions and get removed.
+    /// Store entries with this prefix that the manifest does not name are old versions and get
+    /// removed.
     public static let namePrefix = "blocklist-"
 
-    /// The manifest format this app reads, and the `f<format>` in every compiled identifier. 2
-    /// (2026-12-05): the lists never block the page the user opened unless a rule says
-    /// `$document`, and those rules are in the pages list. A list compiled from an older format
-    /// never stands in during an update (`isCurrentFormat`): it could block what the fix opened,
-    /// and its kind is unknown (the cookie list was `blocklist-06`).
+    /// The `f<format>` in every compiled identifier. In format 2 the lists never block the page the
+    /// user opened unless a rule says `$document`, and those rules are in the pages list. An older
+    /// list never stands in during an update (`isCurrentFormat`): it could block such a page.
     public static let formatVersion = 2
 
     /// A list by its name and full SHA-256: the same bytes under the same name.
@@ -93,16 +83,9 @@ public struct RuleListManifest: Codable, Sendable {
         let sha256: String
     }
 
-    /// Lists a format change left byte for byte as they were, with the identifier they were
-    /// compiled under before it: an update that changes the format looks them up instead of
-    /// compiling them again, since the same bytes compile to the same rules. Keyed by name and
-    /// full hash, so a list whose content changes gets the current format's identifier as usual,
-    /// and its entry here is dead (`BundledListTests` asks for it to go).
-    ///
-    /// Format 2 (2026-12-05) changed which pages the network lists may block; the cosmetic list
-    /// (`FixedChoices.cosmeticBlocklist`, element hiding only, which never blocks a page) came
-    /// out identical. Keeping its format-1 copy saves its compile (about 0.8 s on the Duo) on
-    /// the update. A Plain Dev install that already compiled it as format 2 compiles it once more.
+    /// Lists a format change left byte for byte as they were, with their earlier identifier: an
+    /// update looks them up instead of compiling the same bytes again. Keyed by name and full hash,
+    /// so an entry is dead once its list's content changes (`BundledListTests` asks for it to go).
     static let keptIdentifiers: [KeptKey: String] = [
         KeptKey(name: "blocklist-02", sha256: "01780d703678a0d09cbbfd538e80e38da701e019733de3935528f10e8d885937"):
             "blocklist-02-01780d703678a0d0",
@@ -152,11 +135,9 @@ public struct RuleListManifest: Codable, Sendable {
         return try JSONDecoder().decode(RuleListManifest.self, from: data)
     }
 
-    /// Reads one list's JSON for compiling and checks it against the manifest's hash, so a damaged
-    /// file never compiles under the identifier of a good one. Runs off the main thread.
-    ///
-    /// Returns an `NSString` made off the main thread, so WebKit's compile call does not have to
-    /// transcode a Swift string on the main thread.
+    /// Checked against the manifest's hash, so a damaged file never compiles under the identifier
+    /// of a good one. Returns an `NSString` so WebKit's compile call has no Swift string to
+    /// transcode on the main thread.
     @concurrent
     static func readJSON(of list: List, in directory: URL) async throws -> SendableString {
         let data = try Data(contentsOf: directory.appendingPathComponent(list.file), options: .mappedIfSafe)

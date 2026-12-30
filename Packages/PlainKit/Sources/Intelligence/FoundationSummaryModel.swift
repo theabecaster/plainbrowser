@@ -4,20 +4,15 @@ import Foundation
 import FoundationModels
 import os
 
-/// Apple's on-device model (`SystemLanguageModel.default`), never Private Cloud Compute
-/// (`FixedChoices.summariesOnDeviceOnly`). docs/research/browse-for-me.md has the facts this
-/// follows: snapshots stream (not deltas), the context size is read at run time. The answer is
-/// plain text in a fixed line layout (`SummaryPrompt`, read by `SummaryText`), not a generated
-/// type: see `write`.
+/// Apple's on-device model, never Private Cloud Compute (`FixedChoices.summariesOnDeviceOnly`).
 ///
 /// Each request gets a fresh session: a summary has no history, and a used session's transcript
 /// would eat the context. A prewarmed session waits for the request it was made for.
 @available(iOS 27, macOS 27, *)
 public final class FoundationSummaryModel: SummaryModel {
-    /// Summaries transform content the user chose (pages they asked to read), which is what
-    /// Apple's permissive guardrails are for: news about a war or an illness is not refused.
-    /// They apply only to text answers, so `write` asks for text (2026-12-03). Made on first use, after launch: making it reads the device's eligibility (about 5 ms on
-    /// the main thread), which the browser's first frame must not wait for.
+    /// The permissive guardrails are for transforming content the user chose: news about a war or
+    /// an illness is not refused. Made on first use: making it reads the device's eligibility on
+    /// the main thread (about 5 ms), which the first frame must not wait for.
     private lazy var model = SystemLanguageModel(useCase: .general, guardrails: .permissiveContentTransformations)
     private var prewarmed: (kind: SummaryKind, session: LanguageModelSession)?
     private let logger = Logger(subsystem: "dev.abrahamgonzalez.plainbrowser", category: "summary")
@@ -29,8 +24,7 @@ public final class FoundationSummaryModel: SummaryModel {
         return await Task.detached(priority: .utility) { Self.availability(of: model) }.value
     }
 
-    /// The system model's answer, read off the main thread, for screens that come before the
-    /// browser (the first-run intro). The same mapping as a summary's check.
+    /// Read off the main thread, for screens that come before the browser (the first-run intro).
     public nonisolated static func currentAvailability() async -> AIAvailability {
         await Task.detached(priority: .userInitiated) { availability(of: SystemLanguageModel.default) }.value
     }
@@ -86,10 +80,9 @@ public final class FoundationSummaryModel: SummaryModel {
         }
     }
 
-    /// The answer is text, read into a draft by `SummaryText`: Apple's permissive guardrails
-    /// apply only to text answers. With a generated type the default guardrails ran and the
-    /// model refused ordinary news (2026-12-03, docs/decisions.md). The stream is read and each
-    /// snapshot parsed off the main thread; drafts are yielded in order.
+    /// Plain text in a fixed line layout (`SummaryPrompt`), not a generated type: Apple's
+    /// permissive guardrails apply only to text, and the default ones refuse ordinary news. The
+    /// stream is read and parsed off the main thread.
     public func write(_ request: SummaryRequest) -> AsyncThrowingStream<SummaryDraft, any Error> {
         let session = session(for: SummaryKind(request.subject))
         let prompt = SummaryPrompt.prompt(request)
@@ -146,14 +139,13 @@ public final class FoundationSummaryModel: SummaryModel {
             default: return .interrupted
             }
         }
-        // A fresh session per request makes this rare (a prewarmed session reused too soon).
+        // Rare with a fresh session per request (a prewarmed session reused too soon).
         if let error = error as? LanguageModelSession.Error { return error == .concurrentRequests ? .busy : .failed }
         if error is SystemLanguageModel.Error { return .unavailable }
         return .interrupted
     }
 
-    /// The error's domain and code, and those of the errors under it, for the log. Never its
-    /// description, which can quote the request.
+    /// For the log. Never the error's description, which can quote the request.
     nonisolated static func codes(_ error: any Error) -> String {
         let error = error as NSError
         let own = "\(error.domain) \(error.code)"

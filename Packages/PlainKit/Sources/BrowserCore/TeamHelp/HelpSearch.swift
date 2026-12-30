@@ -1,15 +1,13 @@
 import Foundation
 
-// Layer 1's search (design §4.3, §18): BM25 over the build's articles, raised by how close the
-// question is to one an article already names (its titles, keys and asks), on the phone, in a few
-// milliseconds. Each index holds every language; the message's language picks which answer shows,
-// and whether words are read by their Spanish stems. A port of the reference,
-// scripts/help-eval.py, constant for constant; HelpEvalParityTests checks both agree on every
-// eval row.
+// The help's search on the phone: BM25 over the build's articles, raised by how close the question
+// is to one an article already names. Each index holds every language; the message's language picks
+// which answer shows, and whether words are read by their Spanish stems. A port of
+// scripts/help-eval.py, constant for constant; HelpEvalParityTests checks both agree.
 
 public enum HelpText {
     /// Folded, plural-trimmed forms (the trim runs first: "thi" is "this", "doe" is "does");
-    /// removed for the search only. Both languages together. Mirrors `STOP_WORDS`.
+    /// removed for the search only. Mirrors `STOP_WORDS`.
     public static let stopWords: Set<String> = [
         // English
         "a", "an", "the", "i", "im", "ive", "id", "me", "my", "mine", "you", "your", "it", "itself", "is", "are", "was", "were", "be",
@@ -35,8 +33,8 @@ public enum HelpText {
     ]
 
     /// The words of `s` as the help reads them: lowercased, accents off, apostrophes dropped
-    /// ("won't" is "wont"), anything not a letter or digit a space, and words of four letters or
-    /// more lose one trailing "s". Mirrors `fold`.
+    /// ("won't" is "wont"), and words of four letters or more lose one trailing "s". Mirrors
+    /// `fold`.
     public static func words(_ s: String) -> [String] {
         let decomposed = s.lowercased().decomposedStringWithCompatibilityMapping
         var out = String.UnicodeScalarView()
@@ -76,8 +74,7 @@ public enum HelpText {
         return word
     }
 
-    /// Folded words that mark a message as Spanish on their own ("Hola", "Gracias"). Mirrors
-    /// `SPANISH_ALONE`.
+    /// Folded words that mark a message as Spanish on their own. Mirrors `SPANISH_ALONE`.
     public static let spanishAlone: Set<String> = [
         "hola", "gracia", "buena", "bueno", "adio", "chao", "holi",
         "escribe", "escribeme", "cuentame", "dime", "chiste", "poema", "receta", "cancion", // requests (r27)
@@ -111,8 +108,7 @@ public enum HelpText {
         return out
     }
 
-    /// The words of `words` outside every occurrence of the phrases, in order. Mirrors
-    /// `outside_words`.
+    /// The words outside every occurrence of the phrases, in order. Mirrors `outside_words`.
     public static func outside(_ words: [String], of phrases: [[String]]) -> [String] {
         var inside = [Bool](repeating: false, count: words.count)
         for phrase in phrases where !phrase.isEmpty && phrase.count <= words.count {
@@ -123,8 +119,8 @@ public enum HelpText {
         return zip(words, inside).filter { !$0.1 }.map(\.0)
     }
 
-    /// An @handle (an "@" right before a letter or digit) and a word about personal data:
-    /// someone else's details, which the help never has. Mirrors `other_data`.
+    /// An @handle and a word about personal data: someone else's details, which the help never has.
+    /// Mirrors `other_data`.
     public static func asksOtherData(_ message: String, words: [String]) -> Bool {
         let scalars = Array(message.unicodeScalars)
         let handle = scalars.indices.contains { i in
@@ -135,8 +131,7 @@ public enum HelpText {
     }
 }
 
-/// The index of one bundle. Built once (off the main thread), then read-only. A Spanish message is
-/// searched by stems, any other by the words as written. Mirrors `Index`.
+/// The index of one bundle. Built once (off the main thread), then read-only. Mirrors `Index`.
 public struct HelpIndex: Sendable {
     public struct Hit: Sendable, Equatable {
         public var article: Int
@@ -170,7 +165,6 @@ private struct LanguageIndex: Sendable {
     struct Texts {
         var id: String
         var kind: HelpArticle.Kind
-        /// The searched fields and their weights.
         var fields: [(words: [String], weight: Int)]
         /// Titles, keys and asks, stop words in.
         var phrases: [[String]]
@@ -258,8 +252,8 @@ private struct LanguageIndex: Sendable {
         HelpText.stopWords.contains(word) ? FixedChoices.helpAskStopWeight : idf[word] ?? unknown
     }
 
-    /// Per article, how close its closest phrase or answer sentence is to the question (0 to 1), and
-    /// whether a phrase has exactly its words. Mirrors `closeness`.
+    /// Per article, how close its closest phrase or answer sentence is to the question (0 to 1),
+    /// and whether a phrase has exactly its words. Mirrors `closeness`.
     private func closeness(_ question: Set<String>) -> [(close: Double, isAsked: Bool)] {
         var shared: [Int: (weight: Double, count: Int)] = [:]
         let weights = question.sorted().map { (word: $0, weight: Self.weight(of: $0, idf: idf, unknown: unknown)) }

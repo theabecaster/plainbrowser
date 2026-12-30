@@ -1,7 +1,6 @@
 import Foundation
 
-// Add Friends' fixed choices (docs/research/add-friends-redesign.md §3.9). In a file of its own so
-// the Messages lanes never meet in FixedChoices.swift.
+// Add Friends' fixed choices.
 extension FixedChoices {
     /// A typed username is looked up after typing pauses this long: long enough that a word in
     /// the middle of typing is not looked up, short enough to feel like it answers.

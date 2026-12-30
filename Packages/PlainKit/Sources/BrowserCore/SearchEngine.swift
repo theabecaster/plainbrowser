@@ -1,19 +1,13 @@
 import Foundation
 
 /// A search engine, described by a results-page template where `%s` stands for the query.
-///
-/// The catalog (`SearchEngine.catalog`) holds the engines Plain offers in Settings. A custom engine
-/// comes from `SearchEngine.custom(name:template:)`, which validates the template.
 public struct SearchEngine: Hashable, Sendable, Codable, Identifiable {
-    /// Stable identifier, stored in settings. Built-in engines use a fixed slug; custom engines use
-    /// `SearchEngine.customID`.
+    /// Stable identifier, stored in settings.
     public let id: String
     public let name: String
     public let template: String
-    /// Where address-bar suggestions for this engine come from.
     public let suggestionSource: SuggestionSource
 
-    /// The placeholder replaced by the percent-encoded query.
     public static let queryPlaceholder = "%s"
     /// The `id` every custom engine shares. There is only ever one custom engine.
     public static let customID = "custom"
@@ -35,9 +29,8 @@ public struct SearchEngine: Hashable, Sendable, Codable, Identifiable {
     }
 
     /// The query `url` searches for, when it is this engine's results page: same host (`www.`
-    /// aside) and path as the template, with the query in the template's parameter. Nil for any
-    /// other page, so the pill shows the query on results pages only (as Safari does) and the
-    /// host everywhere else.
+    /// aside) and path as the template, with the query in the template's parameter. The pill shows
+    /// the query on results pages only.
     public func query(inResults url: URL) -> String? {
         guard let page = URLComponents(url: url, resolvingAgainstBaseURL: false),
               let form = URLComponents(string: template.replacingOccurrences(of: Self.queryPlaceholder, with: "QUERY")),
@@ -66,7 +59,7 @@ public struct SearchEngine: Hashable, Sendable, Codable, Identifiable {
 // MARK: - Catalog
 
 extension SearchEngine {
-    /// The first-launch default (docs/plan.md, section 11).
+    /// The first-launch default.
     public static let google = SearchEngine(
         id: "google", name: "Google",
         template: "https://www.google.com/search?q=%s", suggestionSource: .google
@@ -75,7 +68,7 @@ extension SearchEngine {
         id: "duckduckgo", name: "DuckDuckGo",
         template: "https://duckduckgo.com/?q=%s", suggestionSource: .duckDuckGo
     )
-    /// Bing's own suggestion endpoint is dead (docs/research/notes.md), so it uses DuckDuckGo's.
+    /// Bing's own suggestion endpoint is dead, so it uses DuckDuckGo's.
     public static let bing = SearchEngine(
         id: "bing", name: "Bing",
         template: "https://www.bing.com/search?q=%s", suggestionSource: .duckDuckGo
@@ -114,7 +107,6 @@ extension SearchEngine {
         .google, .duckDuckGo, .bing, .brave, .kagi, .ecosia, .startpage, .yahoo, .perplexity, .chatGPT,
     ]
 
-    /// The catalog engine with `id`, or nil.
     public static func builtIn(id: String) -> SearchEngine? {
         catalog.first { $0.id == id }
     }
@@ -129,8 +121,8 @@ extension SearchEngine {
         case notAWebURL
     }
 
-    /// A user-defined engine. The template must be an `http` or `https` URL with a host and must
-    /// contain `%s` at least once. Custom engines take their suggestions from DuckDuckGo.
+    /// The template must be an `http` or `https` URL with a host and contain `%s` at least once.
+    /// Custom engines take their suggestions from DuckDuckGo.
     public static func custom(name: String, template: String) throws(TemplateError) -> SearchEngine {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let template = template.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -150,7 +142,6 @@ extension SearchEngine {
 }
 
 extension AddressBarInput {
-    /// The URL to load for this input, searching with `engine` when it is a search.
     public func destination(searchingWith engine: SearchEngine) -> URL? {
         switch self {
         case .url(let url): url

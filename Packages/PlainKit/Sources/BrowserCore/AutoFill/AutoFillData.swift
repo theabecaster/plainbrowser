@@ -1,6 +1,6 @@
 import Foundation
 
-/// A person's contact details for forms: one saved address (docs/decisions.md, "AutoFill").
+/// One saved address (docs/decisions.md, "AutoFill").
 public struct AutoFillAddress: Sendable, Hashable, Codable, Identifiable {
     public var id: UUID
     public var givenName: String
@@ -57,8 +57,8 @@ public struct AutoFillAddress: Sendable, Hashable, Codable, Identifiable {
         return [email, phone].first { !$0.isEmpty && $0 != title } ?? ""
     }
 
-    /// The same details, whatever their capitals and spaces: a form that sends them again is not
-    /// a new address.
+    /// Whatever their capitals and spaces: a form that sends the same details again is not a new
+    /// address.
     public func matches(_ other: AutoFillAddress) -> Bool {
         func key(_ text: String) -> String {
             text.lowercased().filter { $0.isLetter || $0.isNumber }
@@ -70,8 +70,7 @@ public struct AutoFillAddress: Sendable, Hashable, Codable, Identifiable {
             && (key(phone).hasSuffix(key(other.phone).suffix(7)) || key(other.phone).isEmpty)
     }
 
-    /// What Plain keeps for a country the user typed or a form sent: its two-letter code where
-    /// Plain knows the country ("usa" is "US"), else the text as given.
+    /// The two-letter code where Plain knows the country ("usa" is "US"), else the text as given.
     public static func countryCode(_ typed: String) -> String {
         let trimmed = typed.trimmingCharacters(in: .whitespaces)
         return Regions.countryCode(for: trimmed) ?? trimmed
@@ -80,9 +79,8 @@ public struct AutoFillAddress: Sendable, Hashable, Codable, Identifiable {
     /// The country's name for Settings, in the user's language.
     public static func countryName(_ stored: String) -> String { Regions.countryName(stored) }
 
-    /// The text for a field of `kind`, and other spellings a list of choices may use (a state as
-    /// "CA" or "California", a country as "US" or "United States"). Empty when the address has
-    /// nothing for it.
+    /// The text for a field of `kind`, and other spellings a list of choices may use ("CA" or
+    /// "California"). Empty when the address has nothing for it.
     public func values(for kind: AutoFillKind) -> [String] {
         switch kind {
         case .name: [fullName]
@@ -103,8 +101,7 @@ public struct AutoFillAddress: Sendable, Hashable, Codable, Identifiable {
     }
 }
 
-/// A payment card. The security code is not here and never will be: Plain never stores it
-/// (`FixedChoices.autoFillNeverStoresSecurityCode`).
+/// Plain never stores the security code (`FixedChoices.autoFillNeverStoresSecurityCode`).
 public struct PaymentCard: Sendable, Hashable, Codable, Identifiable {
     public var id: UUID
     /// Digits only.
@@ -125,8 +122,7 @@ public struct PaymentCard: Sendable, Hashable, Codable, Identifiable {
     public var brand: CardBrand { CardBrand(number: number) }
     public var lastFour: String { String(number.suffix(4)) }
 
-    /// A number a card can have: the right length for its brand and a valid check digit, and a
-    /// month that exists.
+    /// The right length for its brand, a valid check digit and a month that exists.
     public var isValid: Bool {
         CardNumber.isValid(number) && (1...12).contains(expiryMonth) && (2000...2099).contains(expiryYear)
     }
@@ -213,7 +209,7 @@ public struct PaymentCardSummary: Sendable, Equatable, Codable, Identifiable {
 public enum CardBrand: String, Sendable, Codable, CaseIterable {
     case visa, mastercard, amex, discover, diners, jcb, unionPay, maestro, unknown
 
-    /// From the number's first digits (the issuer ranges of ISO/IEC 7812 as the networks publish them).
+    /// By the issuer ranges of ISO/IEC 7812 as the networks publish them.
     public init(number: String) {
         let digits = number.filter(\.isNumber)
         func prefix(_ count: Int) -> Int { Int(digits.prefix(count)) ?? -1 }
@@ -340,7 +336,7 @@ public enum CardNumber {
         "November", "December",
     ]
 
-    /// Reads an expiry as a person or a form writes it: "03/29", "3 / 2029", "0329", "2029-03".
+    /// Reads "03/29", "3 / 2029", "0329" and "2029-03".
     public static func expiry(from text: String) -> (month: Int, year: Int)? {
         let parts = text.split(whereSeparator: { !$0.isNumber }).map(String.init)
         var month: Int?, year: Int?

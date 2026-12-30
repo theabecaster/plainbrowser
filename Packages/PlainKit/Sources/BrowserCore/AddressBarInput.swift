@@ -1,6 +1,5 @@
 import Foundation
 
-/// What the user meant by the text they submitted in the address bar: a page to open, or a search.
 public enum AddressBarInput: Equatable, Sendable {
     case url(URL)
     case search(String)

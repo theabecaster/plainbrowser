@@ -1,8 +1,8 @@
 import Foundation
 
 /// One event from a calendar file (`.ics`, RFC 5545) a page sent, for the system's Add to Calendar
-/// sheet (docs/decisions.md, "Calendar, contact and AR files"). Plain fills the sheet with it; the
-/// person checks it and taps Add, or Cancel. Nothing is added without that tap.
+/// sheet (docs/decisions.md, "Calendar, contact and AR files"). Nothing is added without the
+/// person's tap on Add.
 public struct CalendarEventDraft: Sendable, Equatable {
     public enum Frequency: Int, Sendable, Equatable {
         // EventKit's `EKRecurrenceFrequency` values.
@@ -18,7 +18,7 @@ public struct CalendarEventDraft: Sendable, Equatable {
         public var frequency: Frequency
         public var interval: Int
         public var end: RecurrenceEnd?
-        /// Weekly only: EventKit's `EKWeekday` values (1 Sunday ... 7 Saturday), in the file's order.
+        /// Weekly only: EventKit's `EKWeekday` values (1 Sunday ... 7 Saturday).
         public var weekdays: [Int]
     }
 
@@ -27,25 +27,24 @@ public struct CalendarEventDraft: Sendable, Equatable {
     /// For an all-day event, the last moment of its last day (EventKit's inclusive end).
     public var end: Date
     public var isAllDay: Bool
-    /// The zone the times were written in; nil for an all-day or a floating event (the device's).
+    /// Nil for an all-day or a floating event (the device's zone).
     public var timeZone: TimeZone?
     public var location: String?
     public var notes: String?
     public var url: URL?
     public var recurrence: Recurrence?
-    /// Alerts, in seconds from the start (negative: before it): with a repeat, before each one.
+    /// In seconds from the start (negative: before it).
     public var alarmOffsets: [TimeInterval]
     /// Alerts at a set moment: once, even when the event repeats (RFC 5545 3.8.6.3).
     public var alarmDates: [Date] = []
 }
 
-/// Reads a calendar file into one `CalendarEventDraft`. Pure and Foundation-only, so it tests on
-/// the Mac; the engine runs it off the main thread.
+/// Runs off the main thread.
 ///
 /// Nil for anything the sheet could not show faithfully, so the file goes to Downloads whole
 /// instead of being added wrong: no event or more than one, a cancellation, a repeat EventKit's
 /// simple rules can't say (exceptions, extra dates, "the second Tuesday"), a time zone Plain can't
-/// name. Downloads opens it in Quick Look, which shows every event.
+/// name.
 public enum CalendarFile {
     public static func event(from data: Data) -> CalendarEventDraft? {
         guard data.count <= FixedChoices.calendarFileMaxBytes, var text = decode(data) else { return nil }
@@ -89,8 +88,8 @@ public enum CalendarFile {
                         zone.standard.insert(offset)
                     } else {
                         zone.daylight.insert(offset)
-                        // Only a daylight time that comes back every year says the zone has one
-                        // now; a past one (Brazil's, until 2019) doesn't.
+                        // A daylight time that doesn't come back every year (Brazil's, until 2019)
+                        // says nothing about now.
                         if observance.repeats { zone.repeatingDaylight.insert(offset) }
                     }
                 }
@@ -100,8 +99,7 @@ public enum CalendarFile {
                 }
             default:
                 if stack.count == 1, stack.last == "VCALENDAR", property.name == "METHOD" {
-                    // An invitation or a published event; a reply, a counter or a cancellation is
-                    // no event to add.
+                    // A reply, a counter or a cancellation is no event to add.
                     guard ["PUBLISH", "REQUEST"].contains(property.value.uppercased()) else { return nil }
                 }
                 if stack.last == "VTIMEZONE", property.name == "TZID" { zoneID = property.value.trimmingCharacters(in: .whitespaces) }
@@ -120,8 +118,7 @@ public enum CalendarFile {
                 }
             }
         }
-        // A file cut short (no END:VCALENDAR) may have lost its end, its exceptions or a
-        // cancellation: not shown.
+        // A file cut short may have lost its end, its exceptions or a cancellation: not shown.
         guard stack.isEmpty, events == 1 else { return nil }
         return draft(from: event, alarms: alarms, zones: zones)
     }
@@ -132,16 +129,13 @@ public enum CalendarFile {
         var daylight: Set<Int> = []
         var repeatingDaylight: Set<Int> = []
         var offsets: Set<Int> { standard.union(daylight) }
-        /// A daylight offset that comes back every year and differs from every standard one
-        /// (Outlook writes a DAYLIGHT part with the same offset for zones without daylight saving).
+        /// Outlook writes a DAYLIGHT part with the same offset for zones without daylight saving.
         var hasDaylight: Bool { !repeatingDaylight.subtracting(standard).isEmpty }
     }
 
-    /// Whether the file's own definition of `tzid` (if it has one) agrees with the system's `zone`
-    /// in the year of `date`: the system's winter and summer offsets are among the file's, and
-    /// both have daylight saving or neither does. A file with no definition of it is trusted (its
-    /// name is a known zone). Plain doesn't run the file's own rules: a file that disagrees goes to
-    /// Downloads.
+    /// Whether the file's own definition of `tzid` agrees with the system's `zone` in the year of
+    /// `date`: the system's offsets are among the file's, and both have daylight saving or neither
+    /// does. A file with no definition is trusted. Plain doesn't run the file's own rules.
     static func zoneAgrees(_ tzid: String?, zone: TimeZone?, at date: Date, in zones: [String: FileZone]) -> Bool {
         guard let tzid, let zone, let file = zones[tzid.trimmingCharacters(in: CharacterSet(charactersIn: "\" "))] else { return true }
         var calendar = Calendar(identifier: .gregorian)
@@ -150,8 +144,8 @@ public enum CalendarFile {
         guard let january = calendar.date(from: DateComponents(year: year, month: 1, day: 1)),
               let next = calendar.date(byAdding: .year, value: 1, to: january)
         else { return false }
-        // The system's offsets that year (winter, summer, the event's own) and whether its clocks
-        // change at all that year (Morocco's change for Ramadan is neither in January nor July).
+        // The event's own offset too: Morocco's clocks change for Ramadan, neither in January nor
+        // July.
         let july = calendar.date(byAdding: .month, value: 6, to: january) ?? january
         let system = Set([january, july, date].map { zone.secondsFromGMT(for: $0) })
         let changes = zone.nextDaylightSavingTimeTransition(after: january).map { $0 < next } ?? false
@@ -182,8 +176,8 @@ public enum CalendarFile {
               zoneAgrees(startProperty.parameters["TZID"], zone: start.isUTC ? nil : start.zone, at: start.date, in: zones)
         else { return nil }
         let isAllDay = start.isDate
-        // Days and weeks are calendar days in the event's zone (RFC 5545 3.3.6): across a
-        // daylight-saving change a day is 23 or 25 hours, so a one-day event stays one day.
+        // Days and weeks are calendar days in the event's zone (RFC 5545 3.3.6): a one-day event
+        // stays one day across a daylight-saving change.
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = start.zone ?? .current
         var end: Date
@@ -208,8 +202,8 @@ public enum CalendarFile {
         guard end >= start.date else { return nil }
         // Alerts "before the end" count from the file's own end (an all-day one's is exclusive).
         let fileEnd = end
-        // EventKit's all-day end is the last day itself: one second before the file's
-        // exclusive end, never before the start.
+        // EventKit's all-day end is the last day itself: one second before the file's exclusive
+        // end.
         if isAllDay { end = max(start.date, end.addingTimeInterval(-1)) }
 
         var recurrence: CalendarEventDraft.Recurrence?
@@ -220,12 +214,11 @@ public enum CalendarFile {
         var offsets: [TimeInterval] = []
         var alarmDates: [Date] = []
         for alarm in alarms {
-            // An email or a program to run can't be a Calendar alert: that alert is left out (the
-            // event itself is the same).
+            // An email or a program to run can't be a Calendar alert, so that alert is left out.
             if let action = alarm.first(where: { $0.name == "ACTION" })?.value.uppercased(), !["DISPLAY", "AUDIO"].contains(action) { continue }
             guard let trigger = alarm.first(where: { $0.name == "TRIGGER" }) else { continue }
             // REPEAT more times, DURATION apart (RFC 5545 3.8.6.2): each one is an alert of its
-            // own. Past `calendarAlarmRepeatsMax` the file is not shown.
+            // own.
             var repeats: [TimeInterval] = []
             if let count = alarm.first(where: { $0.name == "REPEAT" }).map({ Int($0.value.trimmingCharacters(in: .whitespaces)) }) {
                 guard let count, count >= 0, count <= FixedChoices.calendarAlarmRepeatsMax,
@@ -244,9 +237,8 @@ public enum CalendarFile {
                 guard let parts = Self.durationParts(trigger.value) else { return nil }
                 let fromEnd = trigger.parameters["RELATED"]?.uppercased() == "END"
                 let base = fromEnd ? fileEnd : start.date
-                // One event: its days are calendar days, as for its length ("1 day before" at the
-                // same clock time across a daylight-saving change). A repeat's alert is one offset
-                // for every repeat, so a day is 24 hours there, as in Calendar's own alerts.
+                // One event: its days are calendar days, as for its length. A repeat's alert is one
+                // offset for every repeat, so a day is 24 hours there, as in Calendar's own alerts.
                 let shifted = recurrence == nil ? calendar.date(byAdding: .day, value: parts.days, to: base) : nil
                 let when = (shifted ?? base.addingTimeInterval(Double(parts.days) * 86_400)).addingTimeInterval(parts.seconds)
                 let first = when.timeIntervalSince(start.date)
@@ -270,8 +262,8 @@ public enum CalendarFile {
         )
     }
 
-    /// A date or a date-time, and the zone it was written in: UTC for a time ending in `Z`, the
-    /// `TZID`'s zone, or nil for a floating time or a whole day (the device's zone).
+    /// UTC for a time ending in `Z`, the `TZID`'s zone, or nil for a floating time or a whole day
+    /// (the device's zone).
     private struct Moment {
         var date: Date
         var isDate: Bool
@@ -309,9 +301,8 @@ public enum CalendarFile {
         return Moment(date: date, isDate: false, zone: zone, isUTC: utc)
     }
 
-    /// Whether `date` reads back as exactly `components`: February 30 or 25 o'clock would roll
-    /// over into another day, and a time skipped by daylight saving into another hour. Such a
-    /// file goes to Downloads.
+    /// February 30 or 25 o'clock would roll over into another day, and a time skipped by daylight
+    /// saving into another hour.
     private static func isExact(_ date: Date, _ components: DateComponents, in calendar: Calendar) -> Bool {
         let units: Set<Calendar.Component> = components.hour == nil ? [.year, .month, .day] : [.year, .month, .day, .hour, .minute, .second]
         let back = calendar.dateComponents(units, from: date)
@@ -330,7 +321,7 @@ public enum CalendarFile {
     }
 
     /// Outlook's names (Windows' zone ids) for the most used zones, from the Unicode CLDR's
-    /// windowsZones.xml (the "001" territory of each).
+    /// windowsZones.xml.
     private static let windowsZones: [String: String] = [
         "eastern standard time": "America/New_York", "central standard time": "America/Chicago",
         "mountain standard time": "America/Denver", "us mountain standard time": "America/Phoenix",
@@ -399,8 +390,8 @@ public enum CalendarFile {
         return sign < 0 ? (-days, -seconds) : (days, seconds)
     }
 
-    /// `FREQ=WEEKLY;INTERVAL=2;BYDAY=TU,TH;UNTIL=...`: only what EventKit's simple rules say the
-    /// same way. Any other part (a numbered weekday, a month day, a set position) gives nil.
+    /// Only what EventKit's simple rules say the same way. Any other part (a numbered weekday, a
+    /// month day, a set position) gives nil.
     static func recurrence(_ raw: String, start: Date, isAllDay: Bool, zone: TimeZone?) -> CalendarEventDraft.Recurrence? {
         var parts: [String: String] = [:]
         for piece in raw.split(separator: ";") {
@@ -436,9 +427,8 @@ public enum CalendarFile {
                 if !rule.weekdays.contains(value) { rule.weekdays.append(value) }
             }
         }
-        // Every second week (or more) on given days: which weeks count depends on the week's
-        // first day (WKST), which EventKit's rule can't be given, unless the repeat is on the
-        // start's own weekday only. Saved as a download rather than added with the wrong dates.
+        // Which weeks count in "every second week" depends on the week's first day (WKST), which
+        // EventKit's rule can't be given, unless the repeat is on the start's own weekday only.
         if rule.interval > 1, !rule.weekdays.isEmpty {
             var calendar = Calendar(identifier: .gregorian)
             calendar.timeZone = zone ?? .current
@@ -455,7 +445,7 @@ public enum CalendarFile {
         String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1)
     }
 
-    /// Lines with their folds joined (RFC 5545 3.1: a line break then a space or a tab continues).
+    /// RFC 5545 3.1: a line break then a space or a tab continues the line.
     static func unfold(_ text: String) -> [String] {
         var lines: [String] = []
         for raw in text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n").split(separator: "\n", omittingEmptySubsequences: false) {

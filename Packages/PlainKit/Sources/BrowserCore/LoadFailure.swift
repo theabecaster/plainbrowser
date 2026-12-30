@@ -1,9 +1,7 @@
 import Foundation
 
-/// Why a page couldn't load, in the user's terms, and Plain's one sentence for it
-/// (docs/ui-reference.md, "Wording": Plain writes error messages from known cases, never WebKit's
-/// or the server's text). The error page shows the sentence and one button, Reload (for
-/// `blockedByPlain`, Go Back and Open Anyway).
+/// Why a page couldn't load, in the user's terms, and Plain's one sentence for it: never WebKit's
+/// or the server's text (docs/ui-reference.md, "Wording").
 public enum LoadFailure: Equatable, Sendable {
     /// No network: Wi-Fi and cellular are off, or the connection dropped.
     case offline
@@ -23,23 +21,21 @@ public enum LoadFailure: Equatable, Sendable {
     case redirectLoop
     /// The server answered with something that isn't a page.
     case badResponse
-    /// A port the engine never opens (WebKit's restricted ports: 9, 25 and the like), so the
-    /// request never leaves the device.
+    /// A port the engine never opens (WebKit's restricted ports: 9, 25 and the like).
     case blockedPort
-    /// Screen Time or a content filter blocked the site (WebKit's FrameLoadBlockedByContentFilter,
-    /// 105, and FrameLoadBlockedByRestrictions, 106). Where the filter has a page of its own,
+    /// Screen Time or a content filter blocked the site. Where the filter has a page of its own,
     /// WebKit loads it next, which clears this one.
     case restricted
-    /// Plain's own content blocking blocked the page (WebKit's FrameLoadBlockedByContentBlocker,
-    /// 104): a rule meant for this page (`$document`), since the lists never block the page the
-    /// user opened otherwise (docs/decisions.md, "Content blocking lists").
+    /// Plain's own content blocking blocked the page: a rule meant for this page (`$document`),
+    /// since the lists never block the page the user opened otherwise (docs/decisions.md, "Content
+    /// blocking lists").
     case blockedByPlain
     /// Anything else.
     case other
 
-    /// The page could not be reached: only waiting or trying again helps, so its error page has the
-    /// lost page to fly meanwhile. Not where there is a choice to make, a warning to read, or
-    /// something of the page's own to fix.
+    /// Only waiting or trying again helps, so the error page has the lost page to fly meanwhile.
+    /// Not where there is a choice to make, a warning to read, or something of the page's own to
+    /// fix.
     public var isUnreachable: Bool {
         switch self {
         case .offline, .notFound, .refused, .notAnswering, .timedOut: true
@@ -48,12 +44,10 @@ public enum LoadFailure: Equatable, Sendable {
     }
 
     /// Classifies an error by its domain and code. CFNetwork's codes are the same numbers as
-    /// `NSURLError`'s; `underlying` is the error's `NSUnderlyingErrorKey`, checked when the outer
-    /// one is not a known network error (WebKit wraps some). "Can't connect to host" is a refused
-    /// connection, as browsers name it (Chrome's ERR_CONNECTION_REFUSED), unless CFNetwork's
-    /// POSIX code under it (`_kCFStreamErrorCodeKey`, `streamCode`) names another cause, such as
-    /// no route to the host: then the site isn't answering. WebKit's network process does not
-    /// pass that key on (measured: a refused port reached Plain without it), so it is usually nil.
+    /// `NSURLError`'s; `underlying` is the error's `NSUnderlyingErrorKey` (WebKit wraps some).
+    /// "Can't connect to host" is a refused connection, unless CFNetwork's POSIX code under it
+    /// (`_kCFStreamErrorCodeKey`, `streamCode`) names another cause. WebKit's network process does
+    /// not pass that key on, so it is usually nil.
     public init(domain: String, code: Int, underlying: (domain: String, code: Int)? = nil, streamCode: Int? = nil) {
         let networkDomains: Set<String> = [NSURLErrorDomain, "kCFErrorDomainCFNetwork"]
         if domain == Self.webKitDomain, code == Self.webKitRestrictedPort {
@@ -87,15 +81,12 @@ public enum LoadFailure: Equatable, Sendable {
         return streamCode == nil || streamCode == connectionRefused ? .refused : .notAnswering
     }
 
-    /// WebKit's error domain and its "cannot use restricted port" code
-    /// (`WebKitErrorCannotUseRestrictedPort`).
+    /// WebKit's error domain and `WebKitErrorCannotUseRestrictedPort`.
     static let webKitDomain = "WebKitErrorDomain"
     static let webKitRestrictedPort = 103
-    /// WebKit's content blocker code: a `WKContentRuleList` (Plain's own lists) blocked the page.
-    /// WebKit's `WKErrorRef.h`: 104 FrameLoadBlockedByContentBlocker, 105
-    /// FrameLoadBlockedByContentFilter, 106 FrameLoadBlockedByRestrictions.
+    /// From WebKit's `WKErrorRef.h`: 104 FrameLoadBlockedByContentBlocker (a `WKContentRuleList`,
+    /// Plain's own lists), 105 FrameLoadBlockedByContentFilter, 106 FrameLoadBlockedByRestrictions.
     static let webKitContentBlocker = 104
-    /// WebKit's content filter and restrictions codes (Screen Time, parental controls).
     static let webKitContentFilter: Set<Int> = [105, 106]
 
     private static func network(_ code: Int) -> LoadFailure? {
@@ -126,7 +117,6 @@ public enum LoadFailure: Equatable, Sendable {
         }
     }
 
-    /// One plain sentence, sentence case, no jargon.
     public var message: String {
         switch self {
         case .offline: String(localized: "You're offline.")

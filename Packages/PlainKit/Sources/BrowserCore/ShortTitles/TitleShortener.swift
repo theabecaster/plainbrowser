@@ -1,11 +1,8 @@
 import Foundation
 
-/// A page title cut down for a row too narrow for it: the words that tell the page apart, and the
-/// site's name as the title spelled it. The full title stays the truth everywhere else (history,
-/// search, share, VoiceOver); this is only what a cut row shows (docs/decisions.md, "Short tab
-/// titles").
+/// A page title cut down for a row too narrow for it. The full title stays the truth everywhere
+/// else (history, search, share, VoiceOver) (docs/decisions.md, "Short tab titles").
 public struct ShortTitle: Sendable, Equatable, Hashable {
-    /// Who wrote `core`.
     public enum Source: Sendable, Equatable, Hashable {
         /// `TitleShortener`'s rules: no model, the same on every phone.
         case rules
@@ -15,8 +12,7 @@ public struct ShortTitle: Sendable, Equatable, Hashable {
 
     /// The page's own words, without the site's name: "Swift (programming language)".
     public var core: String
-    /// The site's name as the title spelled it ("Wikipedia", "Amazon"), when the title carried
-    /// it; a row with room shows "core – site".
+    /// The site's name as the title spelled it, when the title carried it.
     public var site: String?
     public var source: Source
 
@@ -38,10 +34,8 @@ public struct ShortTitle: Sendable, Equatable, Hashable {
 }
 
 /// Shortens page titles by rule, with no model: the site's name and its separators come off the
-/// ends, boilerplate goes, and an over-long title keeps its first clause. Pure and fast (a few
-/// microseconds), the same on every phone; Apple's model only improves on it where it can run
-/// (`ShortTitles`). Measured on the corpus in `TitleShortenerCorpus` (docs/research/notes.md,
-/// "Short tab titles").
+/// ends, boilerplate goes, and an over-long title keeps its first clause. Fast (a few
+/// microseconds), and the same on every phone.
 public enum TitleShortener {
     /// The separators titles put between the page's words and the site's name, widest first.
     static let separators = [" | ", " – ", " — ", " - ", " · ", " • ", " :: ", " : ", " » ", " // ", " / ", " ~ "]
@@ -57,7 +51,6 @@ public enum TitleShortener {
         return Range(match.range, in: text)
     }
 
-    /// The short title for a page at `url`.
     public static func shorten(_ title: String, url: URL?) -> ShortTitle {
         let path = url?.path() ?? ""
         let isRoot = (path.isEmpty || path == "/") && (url?.query() ?? "").isEmpty
@@ -91,8 +84,7 @@ public enum TitleShortener {
             }
         }
         // Site segments at the end, else at the start, as long as page words remain. A title with
-        // the site at its end has the page's own words first ("Apple Event - September 9 - Apple
-        // Newsroom"), so nothing more comes off its front.
+        // the site at its end has the page's own words first, so nothing more comes off its front.
         var trailing = false
         while segments.count > 1, let last = segments.last, site.matches(last) {
             siteText = siteText ?? site.displayName(last)
@@ -167,9 +159,10 @@ public enum TitleShortener {
         return FixedChoices.shortTitleBoilerplate.contains(key)
     }
 
-    /// A piece of a title that is not the page's words: boilerplate, a news label ("Opinion"), a
-    /// tag in front ("swift - …"; letters only, so "1984 - George Orwell" keeps the book), an author ("by Jane Doe"), an issue or listing number, a repo
-    /// or community name after the title, a keyword list, or an address the row already shows.
+    /// A piece of a title that is not the page's words: boilerplate, a news label, a tag in front
+    /// ("swift - …"; letters only, so "1984 - George Orwell" keeps the book), an author, an issue
+    /// or listing number, a repo or community name after the title, a keyword list, or an address
+    /// the row already shows.
     static func isFurniture(_ segment: String, at index: Int) -> Bool {
         if isBoilerplate(segment) || isAddress(segment) { return true }
         let lower = segment.lowercased()
@@ -184,16 +177,14 @@ public enum TitleShortener {
         return false
     }
 
-    /// An email address or a bare host ("abe@gmail.com", "example.com"): the account or site,
-    /// already shown elsewhere in the row.
+    /// An email address or a bare host: the account or site, already shown elsewhere in the row.
     static func isAddress(_ segment: String) -> Bool {
         !segment.contains(" ") && !segment.contains("/")
             && (segment.contains("@") || (segment.utf8.contains(UInt8(ascii: ".")) && firstRange(of: bareHostRegex, in: segment) != nil))
     }
 
-    /// A parenthesis at the end that only sells ("(Official Music Video)", "(with Pictures)",
-    /// "(Moist and Delicious!)", "(updated prices 2025)") comes off; one that names the thing
-    /// ("(programming language)", "(2024)", "(16 GB)") stays.
+    /// A parenthesis at the end that only sells ("(Official Music Video)", "(updated prices 2025)")
+    /// comes off; one that names the thing ("(programming language)", "(2024)", "(16 GB)") stays.
     static func withoutFillerParenthesis(_ text: String) -> String {
         guard text.hasSuffix(")"), let open = text.range(of: " (", options: .backwards) else { return text }
         let inside = text[open.upperBound..<text.index(before: text.endIndex)].lowercased()
@@ -203,8 +194,8 @@ public enum TitleShortener {
         return head.isEmpty ? text : head
     }
 
-    /// An over-long title (a store's product line, a headline with a dek) keeps its first clause,
-    /// cut at a colon, a comma, " with ", " for " or a dash, when what stays still reads as a name.
+    /// An over-long title keeps its first clause, cut at a colon, a comma, " with ", " for " or a
+    /// dash, when what stays still reads as a name.
     static func firstClause(of text: String) -> String {
         guard wordCount(text) > FixedChoices.shortTitleLongWords else { return text }
         let cuts: [(String, Int)] = [
@@ -256,9 +247,9 @@ struct SiteName {
         text.lowercased().folding(options: .diacriticInsensitive, locale: nil).filter { $0.isLetter || $0.isNumber }
     }
 
-    /// Whether `segment` is the site's name: the name itself ("YouTube", "Amazon.com"), a short
-    /// phrase that starts or ends with it ("Google Search", "BBC News", "The Verge"), or a name
-    /// the host abbreviates ("The New York Times" on nytimes.com).
+    /// Whether `segment` is the site's name: the name itself ("Amazon.com"), a short phrase that
+    /// starts or ends with it ("Google Search"), or a name the host abbreviates ("The New York
+    /// Times" on nytimes.com).
     func matches(_ segment: String) -> Bool {
         guard let name else { return false }
         let key = Self.key(segment)
@@ -294,8 +285,7 @@ struct SiteName {
     private static let tldSuffixRegex = try! NSRegularExpression(pattern: #"\.[a-z]{2,4}(\.[a-z]{2})?$"#, options: [.caseInsensitive])
 
     /// The site's name for the row: "Amazon.com" reads "Amazon", "r/swift on Reddit" reads
-    /// "Reddit", "Wikipedia, la enciclopedia libre" reads "Wikipedia", "Instagram photos and
-    /// videos" reads "Instagram".
+    /// "Reddit", "Wikipedia, la enciclopedia libre" reads "Wikipedia".
     func displayName(_ segment: String) -> String {
         var text = segment
         for joiner in [" on ", " at "] {

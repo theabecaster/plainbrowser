@@ -3,21 +3,14 @@ import os
 import PerfSignposts
 import WebKit
 
-/// Finds a page's main article with Mozilla Readability.
+/// Finds a page's main article with Mozilla Readability, in the reader's own content world
+/// (`ReaderWorld`), so page scripts can neither see nor tamper with it.
 ///
-/// Everything runs in the reader's own `WKContentWorld` (`ReaderWorld`), never the page world, so
-/// page scripts can neither see nor tamper with it.
-///
-/// Two steps, so ordinary browsing pays almost nothing:
-/// 1. **Availability.** `install(in:)` adds only `Readability-readerable.js` (about 4 KB) as a
-///    main-frame user script at document end (DOMContentLoaded). It runs `isProbablyReaderable`
-///    and reports the answer; `onAvailability` hears it, so the shell can offer reader mode.
-/// 2. **Extraction.** `article(in:)`, when the user opens reader mode, injects the full
-///    `Readability.js` (about 90 KB) into that document's reader world and parses a clone of the
-///    page. The page returns one JSON string, decoded off the main thread.
+/// Ordinary browsing pays almost nothing: `install(in:)` adds only `Readability-readerable.js`
+/// (about 4 KB), whose answer goes to `onAvailability`. The full `Readability.js` (about 90 KB) is
+/// injected by `article(in:)`, when the user opens reader mode, and parses a clone of the page.
 @MainActor public final class ReaderExtractor: NSObject, WKScriptMessageHandler {
-    /// Called on the main thread when a page's readerable check reports: `true` when the page
-    /// probably has an article.
+    /// `true` when the page probably has an article. On the main thread.
     public var onAvailability: ((WKWebView, Bool) -> Void)?
 
     private struct Availability {
@@ -29,14 +22,13 @@ import WebKit
     private struct Kept {
         weak var webView: WKWebView?
         let url: URL?
-        /// The document the article came from (`ReaderExtractor.documentToken`), with how many
-        /// times its page had changed by then.
+        /// With how many times its page had changed by then.
         let document: DocumentToken
         let article: ReaderArticle?
     }
 
-    /// Names the document a web view shows (a new document, a reload too, gets a new `id`) and
-    /// how many times its page changed in place since the reader first read it (`changes`).
+    /// A new document (a reload too) gets a new `id`. `changes` counts the page's changes in place
+    /// since the reader first read it.
     private struct DocumentToken: Equatable {
         let id: String
         let changes: String
@@ -52,8 +44,7 @@ import WebKit
 
     // MARK: Availability
 
-    /// Adds the readerable check to `controller`, in the reader world. Call it while building a
-    /// web view's configuration, before its first navigation. Reads the script off the main thread.
+    /// Call it while building a web view's configuration, before its first navigation.
     public func install(in controller: WKUserContentController) async throws {
         try await prepare()
         installPrepared(in: controller)
@@ -62,8 +53,8 @@ import WebKit
     /// The check, once `prepare()` has read it: one script for every tab.
     private var checkScript: WKUserScript?
 
-    /// Reads the readerable check off the main thread, once, so `installPrepared(in:)` can add it
-    /// synchronously while a web view is being made.
+    /// Once, off the main thread, so `installPrepared(in:)` can add the check synchronously while a
+    /// web view is being made.
     public func prepare() async throws {
         guard checkScript == nil else { return }
         let check = try await ReaderResources.readerableScript()
@@ -84,8 +75,8 @@ import WebKit
     /// True once `prepare()` has read the check.
     public var isPrepared: Bool { checkScript != nil }
 
-    /// `install(in:)` without the wait: adds the check if `prepare()` has finished and returns
-    /// whether it did. A script added to a web view that already exists runs from its next page on.
+    /// `install(in:)` without the wait: false when `prepare()` has not finished. A script added to
+    /// a web view that already exists runs from its next page on.
     @discardableResult
     public func installPrepared(in controller: WKUserContentController) -> Bool {
         guard let checkScript else { return false }
@@ -95,10 +86,9 @@ import WebKit
         return true
     }
 
-    /// Asks a page that loaded before its controller had the check: it reports as any page does.
-    /// Nothing for a page that has reported. One still being parsed reports at its end by itself,
-    /// and so does the page a load on its way will bring: `url` is that one's already, so the
-    /// document still there is left alone.
+    /// For a page that loaded before its controller had the check. Nothing for a page that has
+    /// reported, or one still being parsed (it reports by itself). While a load is on its way `url`
+    /// is already the next page's, so the document still there is left alone.
     public func checkLoadedPage(in webView: WKWebView) {
         guard let checkScript, let url = webView.url, isAvailable(in: webView) == nil else { return }
         webView.callAsyncJavaScript(
@@ -106,7 +96,7 @@ import WebKit
             arguments: ["url": url.absoluteString], in: nil, in: world)
     }
 
-    /// The last readerable report for the page `webView` shows now, or `nil` before it reports.
+    /// `nil` before the page `webView` shows now reports.
     public func isAvailable(in webView: WKWebView) -> Bool? {
         guard let entry = availability[ObjectIdentifier(webView)], entry.webView === webView,
               entry.url == webView.url
@@ -124,7 +114,7 @@ import WebKit
         prune()
         availability[key] = Availability(webView: webView, url: webView.url, available: available)
         // Every document reports once, including a reload of the same URL: a new report means the
-        // kept article is out of date. (Hits are also checked against the live document's token.)
+        // kept article is out of date.
         kept[key] = nil
         onAvailability?(webView, available)
     }
@@ -132,16 +122,16 @@ import WebKit
     // MARK: Extraction
 
     #if DEBUG
-    /// How many reads went to the page (Readability ran), not to what was kept: tests count it.
+    /// Reads that ran Readability, for tests.
     private(set) var extractions = 0
     #endif
 
-    /// The page's article, or `nil` when the page isn't readerable. Repeated calls for the same
-    /// document return the article already found (with `install(in:)`, a reload starts over).
-    /// Throws `CancellationError` when the web view navigates away or reloads while extracting.
+    /// `nil` when the page isn't readerable. Repeated calls for the same document return the
+    /// article already found. Throws `CancellationError` when the web view navigates away or
+    /// reloads while extracting.
     ///
-    /// Each document gets a random token in the reader world, which a new document (a reload too)
-    /// never has. A result counts only if the web view still shows the document it came from.
+    /// Each document gets a random token in the reader world: a result counts only if the web view
+    /// still shows the document it came from.
     public func article(in webView: WKWebView) async throws -> ReaderArticle? {
         let signposter = Signposts.signposter
         let state = signposter.beginInterval(Signposts.readerExtract)
@@ -149,8 +139,8 @@ import WebKit
 
         let key = ObjectIdentifier(webView)
         let url = webView.url
-        // Kept only while the page is as it was: one that changed in place (a feed, an app that
-        // swaps its article without a navigation) is read again.
+        // A page that changed in place (a feed, an app that swaps its article without a navigation)
+        // is read again.
         if let entry = kept[key], entry.webView === webView, entry.url == url,
            try await documentToken(in: webView) == entry.document {
             return entry.article
@@ -159,8 +149,8 @@ import WebKit
         extractions += 1
         #endif
         let (document, article) = try await extract(in: webView)
-        // The page navigated or reloaded while extracting: the result belongs to a page no longer
-        // shown. A change in place meanwhile does not count: the next read finds it.
+        // The page navigated or reloaded while extracting. A change in place does not count: the
+        // next read finds it.
         guard webView.url == url, try await documentToken(in: webView)?.id == document.id else {
             throw CancellationError()
         }
@@ -169,7 +159,7 @@ import WebKit
         return article
     }
 
-    /// The token of the document `webView` shows now, or `nil` if extraction never ran in it.
+    /// `nil` if extraction never ran in the document.
     private func documentToken(in webView: WKWebView) async throws -> DocumentToken? {
         let value = try await webView.callAsyncJavaScript(
             "return globalThis.\(Self.tokenName) ? globalThis.\(Self.tokenName) + '\\n' + (globalThis.\(Self.changesName) ?? 0) : null",
@@ -189,9 +179,7 @@ import WebKit
         kept[ObjectIdentifier(webView)] = nil
     }
 
-    /// Runs the check and the parse in the reader world, installing Readability first when this
-    /// document's reader world doesn't have it yet.
-    /// Returns the token of the document it ran in, with the article.
+    /// Installs Readability first when this document's reader world doesn't have it yet.
     private func extract(in webView: WKWebView) async throws -> (DocumentToken, ReaderArticle?) {
         var result = try await callExtract(in: webView)
         if result == Self.missing {
@@ -217,10 +205,9 @@ import WebKit
         return result
     }
 
-    /// A copy of the page in the site's own words, an expression. A translated page (WebEngine's
-    /// `PageTranslation`) puts its original text in place for the copy and its translation back
-    /// inside the two dispatches, before anything paints; an untranslated page just clones. So
-    /// the reader and a reading-list copy keep the original, and the reader follows the
+    /// A copy of the page in the site's own words: a translated page (WebEngine's
+    /// `PageTranslation`) puts its original text in place inside the two dispatches, before
+    /// anything paints. So a reading-list copy keeps the original, and the reader follows the
     /// translation itself.
     static let originalCopy = """
         (() => { document.dispatchEvent(new Event("plain-translate-original"));
@@ -231,19 +218,18 @@ import WebKit
     private static let missing = "missing"
     /// The reader-world global that names the current document.
     private static let tokenName = "__plainReaderDocument"
-    /// The reader-world global that counts the page's changes in place, watched from each read
-    /// until the first change after it (one observer callback, then none).
+    /// Counts the page's changes in place, watched from each read until the first change after it
+    /// (one observer callback, then none).
     private static let changesName = "__plainReaderChanges"
     private static let notReaderable = "none"
 
-    /// The body of an async function run in the reader world. It returns one string: a status,
-    /// or the article as JSON, so the app receives a single value instead of a bridged dictionary.
+    /// Returns one string (a status, or the article as JSON), so the app receives a single value
+    /// instead of a bridged dictionary.
     ///
     /// Readability is not a sanitizer, so the content is cleaned here too, in an inert
-    /// `<template>`: no elements that load, navigate, submit or style (`meta` refresh, `base`,
-    /// frames, plugins, forms, SVG animation), no event handlers or inline styles, and no
-    /// `javascript:`/`data:` URLs except `data:` images. The reader page's CSP and JavaScript-off
-    /// configuration are the second layer.
+    /// `<template>`: no elements that load, navigate, submit or style, no event handlers or inline
+    /// styles, and no `javascript:`/`data:` URLs except `data:` images. The reader page's CSP and
+    /// JavaScript-off configuration are the second layer.
     private static let extractBody = """
         if (typeof Readability !== "function" || typeof isProbablyReaderable !== "function") return "missing";
         const id = globalThis.\(tokenName) ??= Math.random().toString(36).slice(2) + Date.now().toString(36);
@@ -364,8 +350,7 @@ import WebKit
     }
 }
 
-/// `WKUserContentController` keeps its message handlers strongly. This keeps the extractor weakly,
-/// so a long-lived controller never keeps it alive.
+/// `WKUserContentController` keeps its message handlers strongly.
 @MainActor private final class WeakMessageHandler: NSObject, WKScriptMessageHandler {
     private weak var target: (any WKScriptMessageHandler)?
 

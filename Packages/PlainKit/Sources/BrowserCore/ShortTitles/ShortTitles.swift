@@ -1,16 +1,14 @@
 import Foundation
 
-/// Writes a short title with a model. `FoundationTitleWriter` (Intelligence) is Apple's on-device
-/// model; tests use a scripted one.
+/// Writes a short title with a model: `FoundationTitleWriter` (Intelligence), or a scripted one in
+/// tests.
 public protocol ShortTitleWriter: Sendable {
-    /// The model's raw answer for `title`, or nil when it can't run now (unavailable, busy,
-    /// declined). `ShortTitles` checks the answer with `ShortTitleGuard`.
+    /// The model's raw answer for `title`, unchecked; nil when it can't run now.
     func shortTitle(for title: String, host: String?) async -> String?
 }
 
-/// A short title's key: the page, the title it was made from (a new title on the same page is
-/// shortened again) and whether the page is private, so a private row never shares a regular
-/// row's entry (or its model answer).
+/// The page, the title it was made from, and whether the page is private, so a private row never
+/// shares a regular row's entry.
 public struct ShortTitleKey: Hashable, Sendable {
     public let url: String
     public let title: String
@@ -25,17 +23,15 @@ public struct ShortTitleKey: Hashable, Sendable {
 
 /// Short titles for rows too narrow for a page's title (docs/decisions.md, "Short tab titles").
 ///
-/// The rules' result (`TitleShortener`) is made off the main thread the first time a title is
-/// seen; a row asks `improve` only when even that doesn't fit, and Apple's model then writes one
-/// in the background, one request at a time, at most once per title. Rows read `cached` on the
-/// main thread (a dictionary read under a lock) and refit on `didChange`. Results live in memory only
-/// (`FixedChoices.shortTitleCacheLimit`); private pages never reach the model.
+/// The rules' result (`TitleShortener`) is made off the main thread the first time a title is seen;
+/// a row asks `improve` only when even that doesn't fit, and Apple's model then writes one in the
+/// background, one request at a time, at most once per title. Rows read `cached` and refit on
+/// `didChange`. Results live in memory only; private pages never reach the model.
 public final class ShortTitles: @unchecked Sendable {
     /// Whether the model may run now. Read for each request: Low Power Mode and heat change.
     public typealias Conditions = @Sendable () -> Bool
 
-    /// Posted on the main thread, with this object, when a short title changed: lists refit their
-    /// visible rows. Every list that shows titles observes it, so one `ShortTitles` serves them all.
+    /// Posted on the main thread, with this object, when a short title changed.
     public static let didChange = Notification.Name("ShortTitles.didChange")
 
     private struct Entry {
@@ -59,8 +55,6 @@ public final class ShortTitles: @unchecked Sendable {
     private var generation = 0
 
     /// - Parameter writer: Apple's model, or nil where it can't exist (rules only).
-    /// - Parameter conditions: whether the model may run now; by default not in Low Power Mode
-    ///   and not under serious heat (`FixedChoices.shortTitleModelSkipsLowPower`).
     public init(writer: (any ShortTitleWriter)?, conditions: @escaping Conditions = ShortTitles.deviceAllowsModel) {
         self.writer = writer
         self.conditions = conditions
@@ -72,8 +66,7 @@ public final class ShortTitles: @unchecked Sendable {
         return !info.isLowPowerModeEnabled && info.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue
     }
 
-    /// The short title for `key`, if one is ready: the model's when it passed the guard, else the
-    /// rules'. Cheap; safe on the main thread.
+    /// The model's title when it passed the guard, else the rules'. Cheap; safe on the main thread.
     public func cached(_ key: ShortTitleKey) -> ShortTitle? {
         lock.withLock {
             guard let entry = entries[key] else { return nil }
@@ -82,8 +75,8 @@ public final class ShortTitles: @unchecked Sendable {
         }
     }
 
-    /// Makes the rules' short title for `title` off the main thread, if it isn't cached; `didChange`
-    /// follows. Call it for every title a row may show.
+    /// Makes the rules' short title off the main thread, if it isn't cached; `didChange` follows.
+    /// Call it for every title a row may show.
     public func prepare(title: String, url: URL?, isPrivate: Bool) {
         let key = ShortTitleKey(url: url, title: title, isPrivate: isPrivate)
         let started = lock.withLock { () -> Int? in
@@ -99,9 +92,8 @@ public final class ShortTitles: @unchecked Sendable {
         }
     }
 
-    /// The rules' result doesn't fit the row: asks the model for a shorter one, when the page is
-    /// not private, the model exists and may run, the rules left enough words to cut, and it
-    /// wasn't asked before for this title. A no-op otherwise.
+    /// The rules' result doesn't fit the row: asks the model for a shorter one. A no-op for a
+    /// private page, when the model may not run, or when it was asked before for this title.
     public func improve(title: String, url: URL?, isPrivate: Bool) {
         // Low Power Mode or heat: the rules' result stands; a later look asks again.
         guard !isPrivate, writer != nil, conditions() else { return }
@@ -160,8 +152,7 @@ public final class ShortTitles: @unchecked Sendable {
                 }
                 let answer = await writer.shortTitle(for: job.key.title, host: job.host)
                 let accepted = answer.flatMap { ShortTitleGuard.accept($0, original: job.key.title, rules: rules) }
-                // Asked once per title, whatever the answer: a refusal or a busy model is not
-                // worth a second run for polish.
+                // Asked once per title, whatever the answer.
                 let stored = self.store(job.key, from: job.generation) { entry in
                     entry?.modelDone = true
                     entry?.model = accepted
@@ -184,8 +175,7 @@ public final class ShortTitles: @unchecked Sendable {
 
     // MARK: Cache
 
-    /// Applies `change` to `key`'s entry, unless a clear came after the work started at
-    /// `started`. Returns whether it applied.
+    /// Applies `change` to `key`'s entry, unless a clear came after the work started.
     @discardableResult
     private func store(_ key: ShortTitleKey, from started: Int, _ change: (inout Entry?) -> Void) -> Bool {
         lock.withLock {

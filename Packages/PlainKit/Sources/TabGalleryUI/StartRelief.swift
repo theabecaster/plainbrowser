@@ -4,9 +4,9 @@ import QuartzCore
 import UIKit
 
 /// The start screen's parts going into the paper and coming out of it (`StartReliefMotion`), played
-/// by Core Animation: prepared pictures of the light (`StartReliefArt`) over the live views, and
-/// nothing but opacities moving. Every value on the layers is the motion's end, so a motion that is
-/// taken off, or never played, leaves the screen as it should be. At rest its layers are clear.
+/// by Core Animation: prepared pictures of the light (`StartReliefArt`) over the live views, only
+/// opacities moving. Every value on the layers is the motion's end, so a motion that is taken off, or
+/// never played, leaves the screen as it should be.
 @MainActor
 final class StartRelief: PaperMover {
     typealias Part = StartReliefMotion.Part
@@ -15,7 +15,6 @@ final class StartRelief: PaperMover {
     struct Track {
         let layer: CALayer
         var path = "opacity"
-        /// The value of the live view at rest.
         var full: Double = 1
         /// The value as a share of `full`.
         let value: @Sendable (StartReliefMotion.Pose) -> Double
@@ -26,24 +25,22 @@ final class StartRelief: PaperMover {
         }
     }
 
-    /// One shape as the start screen shows it now, in the host's points.
+    /// In the host's points.
     struct Shape {
-        /// What it presses into the paper; read only to make its pictures.
+        /// Read only to make its pictures.
         var art: () -> StartReliefArt.Part?
         var tracks: [Track]
         /// Drawn under the live views: Search's color, filling from its middle.
         var fill: (path: CGPath, color: CGColor)?
     }
 
-    /// The start screen as it is now: what the pictures show, and the layers that move.
     struct Scene {
         var shapes: [Part: Shape]
         /// The words that fade by themselves.
         var words: [Part: [CALayer]]
         var look: StartReliefArt.Look
         var scale: CGFloat
-        /// Regular paper and private's Coal each keep their pictures: a new tab of the other kind is
-        /// made of paper too.
+        /// Regular paper and private's Coal each keep their pictures.
         var isPrivate: Bool
         /// Everything the pictures show, in words.
         var key: String
@@ -69,7 +66,6 @@ final class StartRelief: PaperMover {
     /// The pictures at hand, by kind of paper.
     private var made: [Bool: Made] = [:]
     private var making: [Bool: (key: String, task: Task<Void, Never>)] = [:]
-    /// The pictures whose layers are in place.
     private(set) var key: String?
     var bytes: Int { made.values.reduce(0) { $0 + $1.bytes } }
 
@@ -83,19 +79,18 @@ final class StartRelief: PaperMover {
         host.layer.insertSublayer(over, above: content.layer)
     }
 
-    /// Nothing of it shows, wherever its motion is; the motion goes on.
+    /// The motion goes on.
     var isOutOfSight = false {
         didSet { for layer in [over, under] { layer.mask = isOutOfSight ? CALayer() : nil } }
     }
 
     // MARK: Pictures
 
-    /// Whether there are pictures of exactly `scene`.
     func isReady(for scene: Scene) -> Bool { made[scene.isPrivate]?.key == scene.key }
 
-    /// Makes the pictures `scene` needs, off the main thread, unless they are here or on their way.
-    /// Never while a motion plays: the caller asks at idle. `placing`: the host shows this scene, so
-    /// its layers go in now, clear, and not on the tap.
+    /// Makes the pictures `scene` needs, off the main thread, unless they are here or on their way. The
+    /// caller asks at idle, never while a motion plays. `placing`: the host shows this scene, so its
+    /// layers go in now, clear, and not on the tap.
     func prepare(_ scene: Scene, placing: Bool = true, completion: (() -> Void)? = nil) {
         let kind = scene.isPrivate
         guard scene.key != made[kind]?.key, scene.key != making[kind]?.key else { return }
@@ -131,14 +126,14 @@ final class StartRelief: PaperMover {
         return made
     }
 
-    /// Every picture there is, or is to be, lies outside Plain's memory: nothing to gain by letting go.
+    /// Every picture lies outside Plain's memory: nothing to gain by letting go.
     var isOnDisk: Bool {
         making.isEmpty && !made.isEmpty && made.values.allSatisfy { $0.pictures.values.allSatisfy(\.areOnDisk) }
             // The layers in place hold pictures too: one of these, or none.
             && (key == nil || made.values.contains { $0.key == key })
     }
 
-    /// Lets the pictures go: a memory warning, the background. The live views stand at rest.
+    /// For a memory warning. The live views stand at rest.
     func drop() {
         for own in making.values { own.task.cancel() }
         making = [:]
@@ -156,8 +151,7 @@ final class StartRelief: PaperMover {
         key = nil
     }
 
-    /// Takes the live views of `scene`, at rest, or on the way a motion already has them. False
-    /// without its pictures.
+    /// Takes the live views of `scene`, at rest or on the way. False without its pictures.
     func take(_ scene: Scene) -> Bool {
         guard isReady(for: scene) else { return false }
         if key == scene.key, isPlaying { return true }
@@ -222,12 +216,10 @@ final class StartRelief: PaperMover {
 
     // MARK: Playing
 
-    /// Where `part` is, on the media clock.
     func share(of part: Part, at time: TimeInterval = CACurrentMediaTime()) -> Double {
         ways[part]?.share(at: time) ?? 1
     }
 
-    /// Whether a motion is still on its way, or bound to start.
     var isPlaying: Bool {
         let now = CACurrentMediaTime()
         return ways.values.contains { $0.leg.ends > now }
@@ -238,8 +230,8 @@ final class StartRelief: PaperMover {
     /// Every part is under the paper and none is on its way.
     var isUnder: Bool { !ways.isEmpty && !isPlaying && ways.values.allSatisfy { $0.leg.to == 0 } }
 
-    /// Sends every part up or under at `start` (media time; the sheet's own start), from where it is
-    /// then. A motion under way plays on until that moment. One transaction, no layout, nothing drawn.
+    /// Sends every part up or under at `start` (media time), from where it is then. A motion under way
+    /// plays on until that moment.
     func play(up: Bool, from start: TimeInterval) {
         guard key != nil else { return }
         PaperStage.take(self)
@@ -264,21 +256,17 @@ final class StartRelief: PaperMover {
     /// When the hand may feel `part` on the last way it was sent; nil where it does not pass there.
     func felt(_ part: Part) -> TimeInterval? { ways[part].flatMap { StartReliefMotion.felt(on: $0.leg) } }
 
-    /// Ends what plays where it was going.
     func finish() {
         guard isPlaying, let up = ways.values.first.map({ $0.leg.to == 1 }) else { return }
         settle(up: up)
     }
 
-    /// Ends any motion at once with the parts at rest (`up`) or under the paper.
     func settle(up: Bool) {
         place { _ in up ? 1 : 0 }
     }
 
     #if DEBUG
-    /// Tests: the pictures of that kind of paper are here.
     func isMade(private isPrivate: Bool) -> Bool { made[isPrivate] != nil }
-    /// Tests and stills: every part at one share.
     func debugPlace(_ share: Double) { place { _ in share } }
     #endif
 

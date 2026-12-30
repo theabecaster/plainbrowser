@@ -5,24 +5,16 @@ import os
 import PerfSignposts
 import UIKit
 
-/// Side tabs: the window's tabs in a sidebar (docs/decisions.md, "Duo inner screen: the sidebar").
+/// Side tabs: the window's tabs in a sidebar (docs/decisions.md, "Duo inner screen: the sidebar"), a
+/// rail of site icons that widens to show titles.
 ///
-/// A rail of site icons that widens to show titles: New Tab on top, the tabs, and Show Titles at
-/// the bottom. The content is always laid out at the expanded width and the host sizes the view:
-/// at the rail's width the view clips it to the tiles, so resizing between Hidden, Rail and
-/// Expanded moves one edge and never lays the rows out again; the selection mark and the titles'
-/// opacity follow the width (`visibleWidth`). The host owns the width: a horizontal drag anywhere
-/// on the sidebar reports through `onResize`, the bottom row through `onToggleTitles`, and the
-/// host springs it to a state.
+/// The content is always laid out at the expanded width and the host sizes the view: at the rail's
+/// width the view clips it to the tiles, so resizing moves one edge and never lays the rows out
+/// again. The host owns the width: a horizontal drag reports through `onResize`, the bottom row
+/// through `onToggleTitles`.
 ///
-/// Rows come from `SideTabsDataSource` (the shell's `TabStore`): tap to show a tab in the focused
-/// pane, drag to reorder, close from the row (Expanded) or its menu, New Tab on top (a long press
-/// offers the other kind).
-///
-/// Private is a mode (docs/decisions.md, "Private as a clear mode on wide screens"): the list shows
-/// the shown mode's tabs only, and while private the whole column is Coal, drawn dark. The mode
-/// changes in the tab switcher (its Private | Tabs) or from a menu; the sidebar has no switch of
-/// its own (owner, 2026-11-28: keep the main interface plain).
+/// While private the whole column is Coal, drawn dark. The mode changes in the tab switcher or from a
+/// menu; the sidebar has no switch of its own.
 public final class SideTabsViewController: UIViewController, UICollectionViewDelegate, UICollectionViewDelegateFlowLayout,
     UICollectionViewDragDelegate, UICollectionViewDropDelegate, UIGestureRecognizerDelegate {
     public enum ResizePhase {
@@ -30,8 +22,8 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
     }
 
     let dataSource: any SideTabsDataSource
-    /// A horizontal drag on the sidebar: its phase, the finger's travel since it began and its
-    /// velocity (points per second, positive widens).
+    /// The drag's phase, the finger's travel since it began and its velocity (points per second, positive
+    /// widens).
     public var onResize: ((ResizePhase, CGFloat, CGFloat) -> Void)?
 
     private(set) var collectionView: UICollectionView!
@@ -40,53 +32,43 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
     private let newTabButton = SideActionRow(symbolName: "plus", title: String(localized: "New Tab"), prominent: true)
     private let titlesButton = SideActionRow(symbolName: "sidebar.left", title: String(localized: "Show Titles"), prominent: false)
     private let separator = UIView()
-    /// The footer (owner, 2026-12-01: "the side menus can be used for all tab management"): the
-    /// mode switch, the switcher and the page sheet, which left the skinny bar. Under a hairline,
-    /// above Show Titles.
+    /// The mode switch, the switcher, the page sheet and Show Titles.
     private let footer = UIStackView()
     private let footerRule = UIView()
     private let privateButton = SideActionRow(symbolName: Glyph.privateBrowsing.rawValue, title: GalleryModeSwitch.privateTitle, prominent: false)
     private let allTabsButton = SideActionRow(symbolName: "square.on.square", title: String(localized: "All Tabs"), prominent: false)
     private let moreButton = SideActionRow(symbolName: "ellipsis", title: String(localized: "More"), prominent: false)
-    /// Show Titles (or Hide Titles) was tapped: the host widens the rail or brings it back.
     public var onToggleTitles: (() -> Void)?
-    /// The Private switch was tapped: the host shows the other mode (the switcher's other side).
     public var onTogglePrivate: (() -> Void)?
-    /// A finger came down on it.
     public var onPressPrivate: (() -> Void)?
-    /// All Tabs was tapped: the host opens the switcher.
     public var onShowAllTabs: (() -> Void)?
-    /// More was tapped: the host opens the page sheet from this row.
+    /// The host opens the page sheet from this row.
     public var onMore: ((UIView) -> Void)?
-    /// All Tabs' long press: the tabs menu, as the tabs button's.
     public var allTabsMenu: UIMenu? {
         didSet { allTabsButton.menu = allTabsMenu }
     }
-    /// The context menu interaction backing `allTabsMenu`, so the shell can refresh it while open.
+    /// So the shell can refresh `allTabsMenu` while it is open.
     public var allTabsMenuInteraction: UIContextMenuInteraction? {
         allTabsButton.contextMenuInteraction
     }
-    /// The rows shown, by id: a tab's id, or a split's (one row two tabs tall).
+    /// By id: a tab's, or a split's.
     var items: [UUID: TabListEntry] = [:]
     /// The row a dragged tab is onto now, to become one split with it (`SideTabsCombine`).
     var combineTarget: SidebarCombineTarget?
     /// The split row a pinch is spreading apart now, to separate it (`SideTabsCombine`).
     var separatePinch: SidebarSeparatePinch?
-    /// The separate pinch's delegate, kept alive here (a recognizer holds its delegate weakly).
+    /// Kept alive here: a recognizer holds its delegate weakly.
     var separatePinchGate: SeparatePinchGate?
     /// `reloadTabs` applies the rows without the diffable animation: the caller moves them.
     var rowsMoveThemselves = false
-    /// The row holding the focused pane's tab.
     private var focusedID: UUID?
     private var focusedTabID: UUID?
     private var otherID: UUID?
-    /// The mode the rows shown belong to.
     private(set) var showsPrivate = false
-    /// How many reloads swapped the whole list for the other mode's in a crossfade (tests: a close
-    /// that keeps the window's mode never does).
+    /// How many reloads swapped the whole list for the other mode's (tests).
     private(set) var modeSwaps = 0
-    /// The in-flight `Signposts.tabCloseMotion` interval, with a token per close so a second close
-    /// retargets the first and an earlier completion never ends the newer close's interval.
+    /// A token per close, so a second close retargets the first and an earlier completion never ends the
+    /// newer close's interval.
     private struct CloseMotion {
         let id: UInt64
         let state: OSSignpostIntervalState
@@ -97,10 +79,9 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
 
     private static let regularSection = 0
 
-    /// How much of the rows the host shows now (the sidebar's width): the rail's shows tiles
-    /// only, more brings the titles and close buttons in. Set inside an animation, the selection
-    /// mark and the titles follow the sidebar's spring; under a finger they follow it 1:1. Sets
-    /// frames and opacities on the rows on screen; nothing is laid out again.
+    /// How much of the rows the host shows now (the sidebar's width). Set inside an animation, the
+    /// selection mark and the titles follow the sidebar's spring. Sets frames and opacities on the rows
+    /// on screen; nothing is laid out again.
     public var visibleWidth: CGFloat = SidebarState.rail.width {
         didSet {
             guard visibleWidth != oldValue, isViewLoaded else { return }
@@ -108,7 +89,6 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
         }
     }
 
-    /// The sidebar rests showing titles (Expanded): the bottom row offers to hide them.
     public var showsTitles = false {
         didSet {
             guard showsTitles != oldValue, isViewLoaded else { return }
@@ -116,7 +96,7 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
         }
     }
 
-    /// The rail may widen here (not during a split or a book pose): the bottom row shows.
+    /// Not during a split or a book pose.
     public var canShowTitles = true {
         didSet {
             guard canShowTitles != oldValue, isViewLoaded else { return }
@@ -139,19 +119,18 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
         )
     }
 
-    /// Expanded floats over the page (the page would be too narrow beside it): it casts a shadow.
+    /// Expanded floats over the page: it casts a shadow.
     public var floats = false {
         didSet { view.layer.shadowOpacity = floats ? 0.18 : 0 }
     }
 
-    /// The sidebar came to rest: its shadow takes the shape it has now as a path, so a scroll of
-    /// the list no longer redraws it. On its way it has none and follows the moving edge.
+    /// At rest the shadow takes a path, so a scroll of the list does not redraw it. On its way it has
+    /// none and follows the moving edge.
     public func restShadow() {
         view.layer.shadowPath = floats ? UIBezierPath(rect: view.bounds).cgPath : nil
     }
 
-    /// Tab Layout: Right. The sidebar sits on the trailing side: its edge with the page (and the
-    /// hairline) is its leading one, and it widens toward the page. Rows keep the tile first.
+    /// Tab Layout: Right: the edge with the page is the leading one.
     public var isOnRight = false {
         didSet {
             guard isViewLoaded, isOnRight != oldValue else { return }
@@ -167,11 +146,10 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
     private var contentUnderSafeArea: NSLayoutConstraint!
     private var contentFromTop: NSLayoutConstraint!
 
-    /// Where the first row (New Tab) is centered, from this view's top, or nil for just under the
-    /// safe area. The column runs from the screen's top edge; beside an empty status zone (the
-    /// Duo's inner screen, status items in the other corner) its first row sits on the top bar's
-    /// row, so no empty paper stands above it. `controlsInset`: how much lower the tabs start under
-    /// the safe area, past an iPad window's controls over this column (`WindowControls.topInset`).
+    /// Where the first row is centered, from this view's top, or nil for just under the safe area. The
+    /// column runs from the screen's top edge; beside an empty status zone its first row sits on the top
+    /// bar's row. `controlsInset`: how much lower the tabs start, past an iPad window's controls
+    /// (`WindowControls.topInset`).
     public func setFirstRowCenter(_ center: CGFloat?, controlsInset: CGFloat = 0) {
         loadViewIfNeeded()
         if contentUnderSafeArea.constant != controlsInset { contentUnderSafeArea.constant = controlsInset }
@@ -191,8 +169,7 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
         }
     }
 
-    /// Short forms for the titles rows cut (docs/decisions.md, "Short tab titles"); nil shows
-    /// every title cut. Set by the shell.
+    /// Nil shows every title cut.
     public var shortTitles: ShortTitles? {
         didSet {
             if let shortTitleObserver { NotificationCenter.default.removeObserver(shortTitleObserver) }
@@ -204,8 +181,7 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
         }
     }
     private var shortTitleObserver: (any NSObjectProtocol)?
-    /// Refits the rows' titles when a short title arrives, never under a finger (a scroll, a
-    /// drag to reorder or combine, a separate pinch).
+    /// Refits the rows' titles when a short title arrives, never under a finger.
     private lazy var shortTitleRefresh = ShortTitleRefresh(isTouching: { [weak self] in
         guard let self, isViewLoaded else { return false }
         return collectionView.isTracking || collectionView.isDecelerating || collectionView.hasActiveDrag
@@ -237,7 +213,6 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
         view.layer.shadowOffset = .zero
         view.accessibilityIdentifier = "sideTabs"
 
-        // The content keeps the expanded width; this view clips it.
         let content = UIView()
         content.clipsToBounds = true
         content.translatesAutoresizingMaskIntoConstraints = false
@@ -248,7 +223,6 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
             guard let self else { return }
             dataSource.newTab(private: showsPrivate)
         }, for: .primaryActionTriggered)
-        // The other kind, which a tap does not open.
         newTabButton.menu = UIMenu(children: [
             UIDeferredMenuElement.uncached { [weak self] completion in
                 guard let self else { return completion([]) }
@@ -259,8 +233,7 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
                 ) { [weak self] _ in self?.dataSource.newTab(private: toPrivate) }])
             },
         ])
-        // No Private and Tabs rows (owner, 2026-11-28: keep the main interface plain): the tab
-        // switcher's Private | Tabs is the mode control, and the column's Coal says private.
+        // No Private and Tabs rows: the tab switcher's Private | Tabs is the mode control.
         titlesButton.accessibilityIdentifier = "sideTabs.titles"
         titlesButton.addAction(UIAction { [weak self] _ in self?.onToggleTitles?() }, for: .primaryActionTriggered)
         titlesButton.translatesAutoresizingMaskIntoConstraints = false
@@ -314,9 +287,8 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
         contentUnderSafeArea = content.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor)
         contentFromTop = content.topAnchor.constraint(equalTo: view.topAnchor)
         NSLayoutConstraint.activate([
-            // The column (its paper, separator and shadow) runs to the screen's top edge; the
-            // tabs start under the status bar, the safe area this view gets from its parent, or on
-            // the top bar's row (`setFirstRowCenter`).
+            // The column runs to the screen's top edge; the tabs start under the safe area or on the top bar's
+            // row (`setFirstRowCenter`).
             contentUnderSafeArea,
             content.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             content.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -375,9 +347,7 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
         applyVisibleWidth()
     }
 
-    /// Rows stacked with no gap, each as wide as the titled sidebar. A flow layout, so a row's
-    /// height comes from the row itself (`sizeForItemAt`): a split's row is two tabs tall, and
-    /// stays so while it is dragged to another place.
+    /// A flow layout, so a row's height comes from the row itself (`sizeForItemAt`).
     private static func makeLayout() -> UICollectionViewLayout {
         let layout = SideTabsFlowLayout()
         layout.scrollDirection = .vertical
@@ -391,22 +361,19 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
     public func collectionView(
         _ collectionView: UICollectionView, layout collectionViewLayout: UICollectionViewLayout, sizeForItemAt indexPath: IndexPath
     ) -> CGSize {
-        // Every entry is one row, a split too (owner, 2026-12-01: "the side view tabs should
-        // also only take the same space as a single tab").
+        // Every entry is one row, a split too.
         CGSize(width: SidebarState.expanded.width, height: SideTabMetrics.rowHeight)
     }
 
     // MARK: Tabs
 
-    /// The header's New Tab: there with any number of tabs, none too, and hidden only while the bar
-    /// has its own (docs/state-rules.md, principle 8). The shell decides from its state rules.
+    /// Hidden only while the bar has its own New Tab (docs/state-rules.md, principle 8).
     public func setNewTabShown(_ shown: Bool) {
         loadViewIfNeeded()
         newTabButton.isHidden = !shown
     }
 
-    /// The column's look: Paper, or Coal drawn dark while private, as the top bar's glass, so the
-    /// whole screen says which mode it is in. Set inside the chrome's mode change (`Motion.quick`).
+    /// Paper, or Coal drawn dark while private. Set inside the chrome's mode change.
     public func setPrivate(_ isPrivate: Bool) {
         loadViewIfNeeded()
         let style: UIUserInterfaceStyle = isPrivate ? .dark : .unspecified
@@ -415,8 +382,8 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
         Paper.apply(to: view, private: isPrivate)
     }
 
-    /// Reads the tabs again (a title, a selection, a close elsewhere) and shows what changed. A
-    /// change of mode swaps the whole list in one crossfade.
+    /// Reads the tabs again and shows what changed. A change of mode swaps the whole list in one
+    /// crossfade.
     public func reloadTabs(completion: (() -> Void)? = nil) {
         guard isViewLoaded else {
             completion?()
@@ -463,22 +430,18 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
             }
         }
         if modeChanged, view.window != nil {
-            // The rows of the mode left go in one quick fade, the new ones come in with it.
             modeSwaps += 1
             Motion.crossfadeMode(collectionView) {
                 self.diffable.apply(snapshot, animatingDifferences: false, completion: onDone)
             }
         } else if animated, structural, Motion.prefersCrossfade {
-            // Reduce Motion: a 0.2 s crossfade with no movement; the diff applies at once inside
-            // the transition.
+            // Reduce Motion: the diff applies at once inside the crossfade.
             Motion.crossfade(collectionView, changes: {
                 self.diffable.apply(snapshot, animatingDifferences: false)
             }, completion: onDone)
         } else if animated, structural {
-            // A closed row shrinks to `Motion.closeScale` and fades behind its neighbours while
-            // the rows below rise into its place (`SideTabsFlowLayout`), all on one Core Animation
-            // spring (`Motion.animate(spring:)`, never UIKit's SwiftUI-animation bridge around a
-            // diffable apply).
+            // The rows move as `SideTabsFlowLayout` says, all on one Core Animation spring: never UIKit's
+            // SwiftUI-animation bridge around a diffable apply.
             Motion.animate(spring: Motion.contentSpring, changes: {
                 self.diffable.apply(snapshot, animatingDifferences: true, completion: onDone)
             })
@@ -491,12 +454,10 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
         scrollFocusedIntoViewIfNeeded(animated: animated && !modeChanged && !Motion.prefersCrossfade)
     }
 
-    /// The tab on screen has not been brought into view since the focus moved (or the list was
-    /// built: a rail made while the twentieth tab shows starts on it, not on the first).
+    /// Since the focus moved, or the list was built.
     private var needsFocusScroll = true
 
-    /// Brings the focused tab's row into view when it is not fully there; a row already in view
-    /// stays where it is, so picking a tab never moves the list under the finger.
+    /// A row already in view stays where it is, so picking a tab never moves the list under the finger.
     private func scrollFocusedIntoViewIfNeeded(animated: Bool) {
         guard needsFocusScroll, collectionView.bounds.height > 0, let focusedID,
               let indexPath = diffable.indexPath(for: focusedID) else { return }
@@ -555,8 +516,7 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
         )
     }
 
-    /// Begins a `Signposts.tabCloseMotion` interval for the sidebar; a second close while one is
-    /// still running ends the earlier interval with "retargeted" first.
+    /// A second close while one is still running ends the earlier interval with "retargeted" first.
     private func beginCloseMotion() -> UInt64 {
         let signposter = Signposts.signposter
         if let previous = closeMotion {
@@ -570,16 +530,14 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
         return id
     }
 
-    /// Ends `Signposts.tabCloseMotion` when `id` is still the active close.
     private func endCloseMotion(_ id: UInt64) {
         guard let current = closeMotion, current.id == id else { return }
         closeMotion = nil
         Signposts.signposter.endInterval(Signposts.tabCloseMotion, current.state)
     }
 
-    /// Reloads after a close, ending `token`'s interval when the animated apply finishes (or at
-    /// once if the reload does not animate). If the store already reloaded the sidebar
-    /// synchronously during the close, that apply owns `token`'s completion.
+    /// Ends `token`'s interval when the animated apply finishes. If the store already reloaded the
+    /// sidebar during the close, that apply owns `token`'s completion.
     private func finishCloseReload(_ token: UInt64) {
         if closeMotion?.id == token, closeMotion?.attachedToApply == true {
             reloadTabs()
@@ -603,9 +561,8 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
         }
         // One drop for the landing, however many moves the transaction holds.
         if !moves.isEmpty { Haptic.drop.play(in: view) }
-        // The store may keep pinned tabs first: show its order. After the reorder has been
-        // committed: a snapshot applied inside the handler raises in UIKit (the strip crashed so
-        // on TestFlight).
+        // The store may keep pinned tabs first: show its order. Only after the reorder has been committed: a
+        // snapshot applied inside the handler raises in UIKit.
         DispatchQueue.main.async { [weak self] in self?.reloadTabs() }
     }
 
@@ -653,8 +610,7 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
         }
     }
 
-    /// A row's menu shows and ends: what pops up on its own (the Page Appearance offer) waits
-    /// while it is open (`MenuPresence`).
+    /// What pops up on its own waits while a row's menu is open (`MenuPresence`).
     public func collectionView(
         _ collectionView: UICollectionView, willDisplayContextMenu configuration: UIContextMenuConfiguration,
         animator: (any UIContextMenuInteractionAnimating)?
@@ -669,8 +625,7 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
         MenuPresence.ended(configuration, after: animator)
     }
 
-    /// Close Other Tabs for the row at `indexPath` (a split's: both halves stay), asking first
-    /// from the row when it would close more than one tab.
+    /// Asks first from the row when it would close more than one tab.
     private func closeOthersAction(keeping id: UUID, at indexPath: IndexPath) -> UIAction? {
         let kept = items[id].map { $0.primaryTabID } ?? id
         let targets = dataSource.closeOthersTargets(keeping: kept)
@@ -710,12 +665,10 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
         if TabDrag.isLinkDrop(session, ownTab: { [diffable] in diffable?.indexPath(for: $0) != nil }) {
             return UICollectionViewDropProposal(operation: .copy, intent: .unspecified)
         }
-        // Local moves within the shown list only: the other mode's tabs are never in it, so a
-        // regular tab never becomes private.
+        // Local moves within the shown list only, so a regular tab never becomes private.
         guard let id = session.localDragSession?.items.first?.localObject as? UUID,
               let source = diffable.snapshot().sectionIdentifier(containingItem: id)
         else { return UICollectionViewDropProposal(operation: .forbidden) }
-        // Onto a row's middle: one split with it (`SideTabsCombine`); the rows hold still.
         if let onto = combineProposal(for: session, dragged: id) { return onto }
         guard let destination = destinationIndexPath, destination.section == source
         else { return UICollectionViewDropProposal(operation: .forbidden) }
@@ -727,11 +680,10 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
         return UICollectionViewDropProposal(operation: .move, intent: .insertAtDestinationIndexPath)
     }
 
-    /// Where the tab being dragged would land now, to tick once per new place.
     private var dragDestination: IndexPath?
 
-    /// The diffable data source performs local moves itself (`reorderingHandlers`).
-    /// Links from another app or window open in new tabs.
+    /// The diffable data source performs local moves itself (`reorderingHandlers`): only links are
+    /// handled here.
     public func collectionView(_ collectionView: UICollectionView, performDropWith coordinator: any UICollectionViewDropCoordinator) {
         if coordinator.proposal.intent == .insertIntoDestinationIndexPath, let id = TabDrag.localTab(coordinator.session),
            items[id] != nil {
@@ -773,14 +725,11 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
     }
 }
 
-/// The sidebar's flow layout: a closed row shrinks to `Motion.closeScale` and fades behind its
-/// neighbours (`zIndex = -1`) at its frame while the rows below rise into its place on
-/// `Motion.contentSpring` (docs/ui-motion.md §3). Under Reduce Motion a closed row keeps identity
-/// transform and fades only.
+/// A closed row shrinks to `Motion.closeScale` and fades behind its neighbours while the rows below
+/// rise into its place. Under Reduce Motion it fades only.
 final class SideTabsFlowLayout: UICollectionViewFlowLayout {
     private(set) var deleted: Set<IndexPath> = []
-    /// Unit tests only: receives the final disappearing attributes returned for each index path
-    /// during a collection view update.
+    /// Unit tests only.
     var onDisappearingAttributesForTests: ((IndexPath, UICollectionViewLayoutAttributes?) -> Void)?
 
     override func prepare(forCollectionViewUpdates updateItems: [UICollectionViewUpdateItem]) {
@@ -804,10 +753,8 @@ final class SideTabsFlowLayout: UICollectionViewFlowLayout {
         return result
     }
 
-    /// Computes the disappearing attributes for a row from UIKit's `base`: a deleted row keeps its
-    /// frame size and position, fades to zero, and sits behind its neighbours (`zIndex = -1`);
-    /// unless `reducedMotion`, it also shrinks to `Motion.closeScale` while the rows below rise
-    /// over it.
+    /// A deleted row keeps its frame, fades to zero and sits behind its neighbours; unless
+    /// `reducedMotion`, it also shrinks.
     func disappearingAttributes(
         base attributes: UICollectionViewLayoutAttributes?,
         isDeleted: Bool,

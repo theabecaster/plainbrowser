@@ -4,17 +4,16 @@ import DesignSystem
 import PerfSignposts
 import UIKit
 
-/// The gallery's floating bar, in three pieces of glass: the gallery menu at the leading end, the
-/// Private | Tabs switch on the bar's middle, New Tab and Done at the trailing end. Every control
-/// has one place in every state (docs/decisions.md, "The switcher's bar stands still"): one the
-/// state rules leave out goes with its glass, and nothing else moves. Text is capped at the pill's
-/// size; a long press shows the Large Content Viewer.
+/// The gallery's floating bar, in three pieces of glass: the gallery menu, the Private | Tabs switch
+/// on the bar's middle, New Tab and Done. Every control has one place in every state
+/// (docs/decisions.md, "The switcher's bar stands still"): one the state rules leave out goes with
+/// its glass, and nothing else moves.
 final class GalleryBottomBar: UIView {
     let menuButton = MenuReportingButton(type: .system)
     let modeSwitch = GalleryModeSwitch()
     let newTabButton = UIButton(type: .system)
     let doneButton = UIButton(type: .system)
-    /// Whether the Private | Tabs switch shows (the data source supports private tabs).
+    /// The data source supports private tabs.
     var showsPrivateButton = false {
         didSet {
             modeSwitch.isHidden = !showsPrivateButton
@@ -23,9 +22,8 @@ final class GalleryBottomBar: UIView {
         }
     }
 
-    /// One piece of the bar: its glass, and the paper ground under it, as the shell's bar has: over
-    /// the dense grid (the Duo's inner landscape) the cards' titles and close buttons showed
-    /// through the clear glass.
+    /// One piece of the bar: its glass, and the paper ground under it, without which the cards' titles
+    /// and close buttons show through the clear glass.
     private struct Piece {
         let glass = Glass.makeView(shape: .capsule, tint: Palette.glassTintOnPaper)
         let scrim = ChromeScrim(
@@ -56,31 +54,25 @@ final class GalleryBottomBar: UIView {
     private let leading = Piece()
     private let middle = Piece()
     private let trailing = Piece()
-    /// The trailing glass's place, for the tests.
     var trailingFrame: CGRect { trailing.glass.frame }
     /// The three pieces' glass is drawn as one surface; they stand too far apart to merge.
     private let container = Glass.makeContainer(spacing: 0)
-    /// Holds all the bar draws.
     private let stage = UIView()
-    /// Not drawn yet: an opening switcher's page moves first (`TabGalleryTransition`). Bringing the
-    /// glass on screen costs the main thread some milliseconds, and in the frame that starts the
-    /// zoom the page waited for a bar that is still clear then.
+    /// Not drawn yet: bringing the glass on screen costs the main thread some milliseconds, and the
+    /// opening switcher's page moves first (`TabGalleryTransition`).
     var isHeld: Bool {
         get { stage.isHidden }
         set { if stage.isHidden != newValue { stage.isHidden = newValue } }
     }
-    /// Which of the optional controls show (the private toggle follows `showsPrivateButton`).
     private(set) var showsMenu = true
     private(set) var showsNewTab = true
     private(set) var showsDone = true
-    /// What the trailing glass is as wide as: what it holds, or held last while it fades out.
+    /// What the trailing glass holds, or held last while it fades out.
     private var trailingHolds = (newTab: true, done: true)
 
     private static let height: CGFloat = 52
     private static let padding: CGFloat = 4
-    /// The leading piece: one target.
     private static let leadingWidth = Metrics.tapTarget + padding * 2
-    /// The trailing piece with both of its targets.
     private static let trailingWidth = Metrics.tapTarget * 2 + padding * 2
 
     override init(frame: CGRect) {
@@ -108,8 +100,8 @@ final class GalleryBottomBar: UIView {
         doneButton.accessibilityLabel = String(localized: "Done")
         doneButton.accessibilityIdentifier = "galleryDone"
 
-        // The glyphs are the label color (white on the always-dark gallery), so they read as
-        // active on the dark glass; Done keeps the accent as the bar's one main action.
+        // The label color (white on the always-dark gallery), so the glyphs read as active on the dark glass;
+        // Done keeps the accent as the bar's one main action.
         for button in [menuButton, newTabButton] { button.tintColor = Palette.textPrimary }
         doneButton.tintColor = Palette.accentOnGlass
         for button in [menuButton, newTabButton, doneButton] {
@@ -129,9 +121,8 @@ final class GalleryBottomBar: UIView {
 
     private var glyphSize: CGFloat = 0
 
-    /// The glyphs grow with the text as far as the page's bar's do (`ButtonBar`): past it "+" and
-    /// the check mark meet; a long press shows them large. A size, not a text style: the style's
-    /// symbols grew past the bar's cap.
+    /// The glyphs grow with the text as far as the page's bar's do (`ButtonBar`): past it "+" and the
+    /// check mark meet. A size, not a text style: the style's symbols grow past the bar's cap.
     private func applyGlyphSize() {
         let scaled = UIFontMetrics(forTextStyle: .body).scaledValue(for: 17, compatibleWith: traitCollection)
         let size = min(max(scaled.rounded(), 17), 21)
@@ -143,8 +134,7 @@ final class GalleryBottomBar: UIView {
         }
     }
 
-    /// Puts the optional controls in or out of the bar. Returns whether anything changed; the
-    /// caller then shows it (animated or not, `animateRowChange`).
+    /// Returns whether anything changed; the caller then shows it (`animateRowChange`).
     @discardableResult
     func setShown(menu: Bool, newTab: Bool, done: Bool) -> Bool {
         guard menu != showsMenu || newTab != showsNewTab || done != showsDone else { return false }
@@ -155,11 +145,9 @@ final class GalleryBottomBar: UIView {
         return true
     }
 
-    /// After `setShown`: a control leaving fades where it stands, its glass with it; then one
-    /// arriving fades in at its place, as the trailing glass takes the width of what it holds
-    /// (`layout` lays the bar out in its parent). Without `animated`, or when `canAnimate` says a
-    /// finger is on the gallery by then, everything lands at once. A newer change takes over from
-    /// wherever the last one was.
+    /// After `setShown`: a control leaving fades where it stands, then one arriving fades in at its
+    /// place, as the trailing glass takes the width of what it holds (`layout` lays the bar out in its
+    /// parent). When `canAnimate` says a finger is on the gallery by then, everything lands at once.
     func animateRowChange(animated: Bool, canAnimate: @escaping () -> Bool, layout: @escaping () -> Void) {
         rowGeneration += 1
         let generation = rowGeneration
@@ -231,9 +219,8 @@ final class GalleryBottomBar: UIView {
 
     private var rowGeneration = 0
 
-    /// Only the controls that show. A control left out is hidden, yet stayed in the accessibility
-    /// tree inside the glass (a Done that VoiceOver and UI tests could still reach in a list
-    /// without the tab on screen, 2026-11-28), so the bar names its elements itself.
+    /// Only the controls that show: one left out is hidden, yet stays in the accessibility tree inside
+    /// the glass.
     override var accessibilityElements: [Any]? {
         get { [menuButton, modeSwitch, newTabButton, doneButton].filter { !$0.isHidden } }
         set {}
@@ -244,15 +231,14 @@ final class GalleryBottomBar: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    /// Over the private list the bar is the private chrome's Coal, as the address bar is (design
-    /// review: the blue-grey glass read as borrowed from the regular list).
+    /// Over the private list the bar is the private chrome's Coal, as the address bar is.
     private var glassEffect: UIGlassEffect {
         let effect = UIGlassEffect(style: .regular)
         effect.tintColor = modeSwitch.isPrivate ? Palette.privateGlassTintOnPaper : Palette.glassTintOnPaper
         return effect
     }
 
-    /// The switch's side and counts. Returns whether its width may have changed.
+    /// Returns whether the switch's width may have changed.
     @discardableResult
     func setMode(isPrivate: Bool, regularCount: Int, privateCount: Int) -> Bool {
         let changesMode = isPrivate != modeSwitch.isPrivate
@@ -269,15 +255,14 @@ final class GalleryBottomBar: UIView {
         return changed
     }
 
-    /// What gives way, in order, when the bar is wider than its room (large text, a narrow phone):
-    /// the counts, then the switch's text size. Where the switch still has no room on the bar's
-    /// middle beside New Tab and Done, it stands as near to it as they let it, in every state.
+    /// What gives way, in order, when the bar is wider than its room: the counts, then the switch's text
+    /// size. Where the switch still has no room on the bar's middle, it stands as near to it as the
+    /// trailing piece lets it, in every state.
     enum Form: Int, CaseIterable {
         case counts, plain, small, plainAside, smallAside, smallestAside, tightestAside
         var showsCounts: Bool { self == .counts }
-        /// The switch is on the bar's middle.
         var isCentered: Bool { rawValue <= Form.small.rawValue }
-        /// The switch's own text; nil follows the person's.
+        /// Nil follows the person's.
         var switchText: GalleryModeSwitch.SmallText? {
             switch self {
             case .counts, .plain, .plainAside: nil
@@ -291,12 +276,10 @@ final class GalleryBottomBar: UIView {
     private(set) var form = Form.counts {
         didSet { if form != oldValue { setNeedsLayout() } }
     }
-    /// The space between two pieces: at least so much that they stay apart, at most what reads as
-    /// one bar on a wide screen.
+    /// Between two pieces: they stay apart, and still read as one bar on a wide screen.
     private static let gaps: ClosedRange<CGFloat> = Spacing.s...Spacing.m
 
-    /// The switch's piece in `form`; the width counts a two-digit number on each side, so no count
-    /// moves anything.
+    /// The width counts a two-digit number on each side, so no count moves anything.
     private func middleWidth(_ form: Form) -> CGFloat {
         guard showsPrivateButton else { return 0 }
         return modeSwitch.fittingWidth(showingCounts: form.showsCounts, text: form.switchText) + Self.padding * 2
@@ -311,8 +294,7 @@ final class GalleryBottomBar: UIView {
             : Self.leadingWidth + gap + middle + gap + Self.trailingWidth
     }
 
-    /// Fits the bar into `width` and returns its size, the same in every state. Measured first; the
-    /// switch changes only when the answer does.
+    /// Fits the bar into `width` and returns its size, the same in every state.
     func fit(width available: CGFloat) -> CGSize {
         let next = Form.allCases.first { width($0, gap: Self.gaps.lowerBound) <= available } ?? .tightestAside
         form = next
@@ -332,7 +314,6 @@ final class GalleryBottomBar: UIView {
         placePieces()
     }
 
-    /// Every control at its one place; the trailing glass is as wide as what it holds.
     private func placePieces() {
         let side = Metrics.tapTarget, padding = Self.padding
         let trailingX = bounds.width - Self.trailingWidth
@@ -342,7 +323,6 @@ final class GalleryBottomBar: UIView {
 
         let width = middleWidth(form)
         let centered = (bounds.width - width) / 2
-        // Aside: the room that is left goes to both of its gaps alike.
         let aside = (Self.leadingWidth + trailingX - width) / 2
         middle.place(CGRect(x: form.isCentered ? centered : aside, y: 0, width: width, height: bounds.height))
         modeSwitch.frame = CGRect(x: padding, y: y, width: max(0, width - padding * 2), height: side)
@@ -355,17 +335,12 @@ final class GalleryBottomBar: UIView {
     }
 }
 
-/// The switcher's two lists as one two-state control, Safari's "Private | N Tabs": Private on the
-/// leading side (Safari's order), each side named, with its count. The side shown sits on a
-/// filled capsule: Coal's ink for Private, light for Tabs, so the mode reads from across the room and
-/// the way back is the other word, one tap away (owner, 2026-11-27: "confusing how to turn off
-/// private mode"; NN/g: name the modes, show the active one, keep the exit labelled).
-///
-/// It is the one visible mode control on every screen: the wide screens' strip and sidebar have
-/// none (owner, 2026-11-28: keep the main interface plain; docs/research/private-mode-edges.md).
+/// The switcher's two lists as one two-state control: each side named, with its count, the side shown
+/// on a filled capsule. It is the one visible mode control on every screen: the wide screens' strip
+/// and sidebar have none.
 final class GalleryModeSwitch: UIView {
-    /// The private side's word: the list of private tabs, which Spanish says in the plural
-    /// ("Privadas"), not the one tab's "Private" of the pill.
+    /// The list of private tabs, which Spanish says in the plural ("Privadas"), not the one tab's
+    /// "Private" of the pill.
     nonisolated static let privateTitle = String(
         localized: "gallery.private", defaultValue: "Private", comment: "The tab switcher's side that lists the private tabs (plural in Spanish)"
     )
@@ -381,12 +356,10 @@ final class GalleryModeSwitch: UIView {
     }
     struct SmallText: Equatable {
         let size: UIContentSizeCategory
-        /// The space beside each word.
         let inset: CGFloat
     }
 
-    /// A text size of the bar's choosing, with closer sides: its last way to stay on a narrow
-    /// screen. Nil follows the person's.
+    /// The bar's last way to stay on a narrow screen. Nil follows the person's.
     var smallText: SmallText? {
         didSet {
             guard smallText != oldValue else { return }
@@ -394,10 +367,9 @@ final class GalleryModeSwitch: UIView {
             setNeedsLayout()
         }
     }
-    /// A side was tapped: true for Private.
+    /// True for Private.
     var onSelect: (Bool) -> Void = { _ in }
 
-    /// The two sides' words.
     var words = (private: GalleryModeSwitch.privateTitle, tabs: String(localized: "Tabs")) {
         didSet { applyTitles() }
     }
@@ -409,8 +381,7 @@ final class GalleryModeSwitch: UIView {
 
     init() {
         super.init(frame: .zero)
-        // The bar's cap (AddressPill) would push the capsule off the Duo's outer screen; the Large
-        // Content Viewer shows the words big.
+        // The bar's cap (AddressPill) would push the capsule off the Duo's outer screen.
         maximumContentSizeCategory = .extraLarge
         thumb.layer.cornerCurve = .continuous
         thumb.isUserInteractionEnabled = false
@@ -435,8 +406,7 @@ final class GalleryModeSwitch: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    /// Which side shows, and how many cards each list has. Changes nothing when nothing changed;
-    /// returns whether the switch's width changed (a count gained a digit, or came or went).
+    /// Returns whether the switch's width changed (a count gained a digit, or came or went).
     @discardableResult
     func set(isPrivate: Bool, regularCount: Int, privateCount: Int) -> Bool {
         guard isPrivate != self.isPrivate || regularCount != counts.regular || privateCount != counts.private else { return false }
@@ -449,8 +419,6 @@ final class GalleryModeSwitch: UIView {
         return (fittingWidth(showingCounts: showsCounts), fittingWidth(showingCounts: true)) != before
     }
 
-    /// The text of a side: ink on the filled capsule (Coal's ink, or the light Tabs one), light on
-    /// the gallery's dark glass.
     private func textColor(selected: Bool, privateSide isPrivateSide: Bool) -> UIColor {
         if selected { return isPrivateSide ? Palette.privateSelectionInk : Palette.galleryModeInk }
         return .white
@@ -485,8 +453,7 @@ final class GalleryModeSwitch: UIView {
         thumb.backgroundColor = isPrivate ? Palette.privateSelection : Palette.galleryModeLight
     }
 
-    /// A side's width, with room for a two-digit count whatever it is now, so a tab opened or
-    /// closed moves nothing: only the label inside grows.
+    /// With room for a two-digit count whatever it is now, so a tab opened or closed moves nothing.
     private func sideWidth(privateSide isPrivateSide: Bool, showingCounts: Bool, text: SmallText?) -> CGFloat {
         let count = max(88, isPrivateSide ? counts.private : counts.regular)
         let title = title(privateSide: isPrivateSide, showingCounts: showingCounts, count: count, text: text?.size)
@@ -494,7 +461,6 @@ final class GalleryModeSwitch: UIView {
         return max(text == nil ? minSide : Metrics.tapTarget, width)
     }
 
-    /// The switch's width with or without the counts, measured without changing what it shows.
     func fittingWidth(showingCounts: Bool, text: SmallText? = nil) -> CGFloat {
         sideWidth(privateSide: true, showingCounts: showingCounts, text: text)
             + sideWidth(privateSide: false, showingCounts: showingCounts, text: text)
@@ -504,7 +470,6 @@ final class GalleryModeSwitch: UIView {
         CGSize(width: fittingWidth(showingCounts: showsCounts, text: smallText), height: Metrics.tapTarget)
     }
 
-    /// The filled capsule's height: the gallery's bar less a hair.
     private var thumbHeight: CGFloat { Metrics.tapTarget - 2 * Spacing.xxs }
 
     override func layoutSubviews() {
@@ -522,10 +487,8 @@ final class GalleryModeSwitch: UIView {
     }
 }
 
-/// The grid's pages as dots over the bar (the Duo's inner screen, iPad): with more tabs than a
-/// page holds, nothing else says there is a next page, since a page ends at the screen's edge.
-/// Quiet marks, not a control: a swipe turns the page, and VoiceOver hears the page change from
-/// the scroll itself. Hidden with one page, and in the cascade (its cards peek from both sides).
+/// The grid's pages as dots over the bar: nothing else says there is a next page, since a page ends
+/// at the screen's edge. Not a control: VoiceOver hears the page change from the scroll itself.
 final class GalleryPageDots: UIView {
     static let dot: CGFloat = 6
     private static let gap: CGFloat = 8
@@ -544,7 +507,7 @@ final class GalleryPageDots: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    /// - Returns: whether the number of dots changed (the row needs its place again).
+    /// - Returns: whether the number of dots changed.
     @discardableResult
     func set(pageCount count: Int, currentPage page: Int) -> Bool {
         let shown = count > 1 ? min(count, Self.most) : 0
@@ -563,7 +526,6 @@ final class GalleryPageDots: UIView {
             layer.addSublayer(dot)
             dots.append(dot)
         }
-        // On the always-dark gallery: the page shown is white, the others a third of it.
         for (index, dot) in dots.enumerated() {
             dot.backgroundColor = UIColor(white: 1, alpha: index == current ? 0.9 : 0.3).cgColor
         }
@@ -578,12 +540,11 @@ final class GalleryPageDots: UIView {
     }
 }
 
-/// Shown only when the gallery opens with no tabs. After the last tab closes, the shell goes
-/// straight to the search field instead (docs/ui-reference.md).
+/// Shown only when the gallery opens with no tabs. After the last tab closes, the shell goes straight
+/// to the search field instead.
 final class GalleryEmptyView: UIView {
     let label = UILabel()
     let button = UIButton(type: .system)
-    /// The mark, as on the start screen: a finger can spin it, so the screen is never dead.
     let mark = MarkView()
     private static let markSide: CGFloat = 88
 
@@ -613,7 +574,6 @@ final class GalleryEmptyView: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    /// The sentence and button for regular or private tabs.
     func setPrivate(_ isPrivate: Bool) {
         mark.isPrivate = isPrivate
         label.text = isPrivate
@@ -623,8 +583,7 @@ final class GalleryEmptyView: UIView {
         setNeedsLayout()
     }
 
-    /// The regular list's sentence: the data source's (a profile with no tabs yet), else the
-    /// default.
+    /// The data source's sentence (a profile with no tabs yet), else the default.
     @discardableResult
     func setText(_ text: String?) -> Bool {
         let text = text ?? String(localized: "Your open tabs show up here.")
@@ -661,11 +620,9 @@ extension UIFont {
     }
 }
 
-/// A button whose menu reports its opening and its end to `MenuPresence`, so what pops up on its
-/// own (the Page Appearance offer) waits while the menu is open: the switcher's More and profile
-/// menus.
+/// A button whose menu reports its opening and its end to `MenuPresence`, so what pops up on its own
+/// waits while the menu is open.
 final class MenuReportingButton: UIButton {
-    /// The menu is gone, its choice made.
     var onMenuGone: (() -> Void)?
     private(set) var isMenuOpen = false
 

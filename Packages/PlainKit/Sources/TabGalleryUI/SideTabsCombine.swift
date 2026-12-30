@@ -5,11 +5,9 @@ import os
 import PerfSignposts
 import UIKit
 
-// The sidebar's split gestures (owner, 2026-12-02: "the sidebar mode should allow me to hover a
-// tab over another one and make them one split session as well as some other gesture to split
-// them back into individuals"). A tab dragged onto the middle of another tab's row becomes one
-// split with it; a pinch apart on a split's row separates it. The row's menu (Open in Other Pane,
-// Separate Tabs) and VoiceOver's actions stay the always-there ways.
+// The sidebar's split gestures: a tab dragged onto the middle of another tab's row becomes one split
+// with it; a pinch apart on a split's row separates it. The row's menu and VoiceOver's actions stay
+// the always-there ways.
 
 /// The row a dragged tab is onto: armed once the finger has rested there
 /// (`FixedChoices.sidebarCombineDwell`), refused when the two can't be one split.
@@ -20,7 +18,6 @@ struct SidebarCombineTarget {
     var timer: Timer?
 }
 
-/// A pinch spreading a split's row apart.
 struct SidebarSeparatePinch {
     let split: UUID
     /// The fingers' distance when the pinch began; nil for a trackpad's pinch (a scale only).
@@ -32,9 +29,8 @@ struct SidebarSeparatePinch {
 extension SideTabsViewController {
     // MARK: Combine: a tab dragged onto another's row
 
-    /// The proposal while the dragged tab is onto a row's middle (`SidebarCombine.intent`): a
-    /// move into that row, whose rows hold still, or no drop on a row it can't pair with. Nil
-    /// between rows: the reorder decides, as before.
+    /// The proposal while the dragged tab is onto a row's middle: a move into that row, whose rows hold
+    /// still, or no drop on a row it can't pair with. Nil between rows: the reorder decides.
     func combineProposal(for session: any UIDropSession, dragged id: UUID) -> UICollectionViewDropProposal? {
         let point = session.location(in: collectionView)
         guard let indexPath = collectionView.indexPathForItem(at: point), let rowID = diffable.itemIdentifier(for: indexPath),
@@ -61,8 +57,7 @@ extension SideTabsViewController {
         }
     }
 
-    /// The finger is onto `id`'s row: after the dwell the row arms (a light tick and the row's
-    /// look) or, for a row it can't pair with, says no once.
+    /// After the dwell the row arms or, for a row the tab can't pair with, says no once.
     private func holdCombineTarget(_ id: UUID, refused: Bool) {
         guard combineTarget?.id != id else { return }
         clearCombineTarget()
@@ -96,7 +91,6 @@ extension SideTabsViewController {
         combineTarget = target
     }
 
-    /// The finger left the row (or the drag ended): its look goes back.
     func clearCombineTarget() {
         guard let target = combineTarget else { return }
         target.timer?.invalidate()
@@ -105,9 +99,8 @@ extension SideTabsViewController {
         (collectionView.cellForItem(at: indexPath) as? SideTabCell)?.setCombineArmed(false)
     }
 
-    /// A drop onto a row: an armed row becomes one split with the dragged tab, the lifted row
-    /// landing in the slot its icon takes. Before the row armed (or on a row it can't pair
-    /// with), nothing changes and the row flies back to its place.
+    /// An armed row becomes one split with the dragged tab. Before the row armed, nothing changes and the
+    /// row flies back to its place.
     func performCombine(_ coordinator: any UICollectionViewDropCoordinator, dragged id: UUID) {
         guard let target = combineTarget, target.isArmed, !target.isRefused,
               case .tab(let targetTab) = items[target.id], case .tab(let draggedTab) = items[id],
@@ -119,11 +112,9 @@ extension SideTabsViewController {
         // The row keeps its armed look: it already shows the split's row it becomes.
         target.timer?.invalidate()
         combineTarget = nil
-        // Where the dragged row stood: the rows under it close its gap.
         let gapY = diffable.indexPath(for: id).flatMap { collectionView.layoutAttributesForItem(at: $0) }?.frame.minY
-        // The armed row already shows the split's joined icons, so the split's row takes its place
-        // as is, with no fade (the host reloads the list as the split shows); only the rows under
-        // the dragged one move, up into its place. Under Reduce Motion the list cross-fades.
+        // The armed row already shows the split's joined icons, so the split's row takes its place with no
+        // fade (the host reloads the list as the split shows); only the rows under the dragged one move.
         let moves = gapY != nil && !Motion.prefersCrossfade
         rowsMoveThemselves = moves
         let combined = dataSource.combine(draggedTab.id, onto: targetTab.id)
@@ -144,9 +135,8 @@ extension SideTabsViewController {
 
     // MARK: VoiceOver: Split With…
 
-    /// The tabs `id` can become one split with, as a list to pick from: VoiceOver's and Switch
-    /// Control's way to the drag onto a row. The pick is the dragged one's target: it keeps its
-    /// place on the left, and `id` joins it, focused.
+    /// VoiceOver's and Switch Control's way to the drag onto a row. The pick keeps its place on the left,
+    /// and `id` joins it, focused.
     func offerSplitWith(_ id: UUID) {
         let candidates = dataSource.combineCandidates(for: id).compactMap { candidate -> TabGalleryItem? in
             if case .tab(let item) = items[candidate] { return item }
@@ -178,14 +168,10 @@ extension SideTabsViewController {
 
     // MARK: Separate: a pinch apart on a split's row
 
-    /// Separates the split whose row the pinch spread, handing its two icons to the two rows: the
-    /// left tab's row takes the split's place with its tile growing from the joined left icon,
-    /// the right tab's row comes in under it with its tile from where the fingers left the right
-    /// icon, and the rows below move down one. One picture of each tab the whole way, no fade.
-    /// Under Reduce Motion the list cross-fades.
+    /// Separates the split whose row the pinch spread, handing its two icons to the two rows: one picture
+    /// of each tab the whole way, no fade. Under Reduce Motion the list cross-fades.
     private func separate(_ split: UUID, from cell: SplitSideCell?) {
         guard case .split(_, let left, let right) = items[split] else { return }
-        // Where the two icons stand now, in the list's coordinates.
         let icons = cell.map { $0.iconFrames(in: collectionView) }
         let below = cell.map(\.frame.maxY) ?? 0
         guard let icons, !Motion.prefersCrossfade else {
@@ -257,8 +243,8 @@ extension SideTabsViewController {
                 split: row.id, startSpan: Self.span(of: pinch),
                 interval: signposter.beginInterval(Signposts.sidebarSeparatePinch, id: signposter.makeSignpostID())
             )
-            // Two fingers held on a row past half a second would also lift it for a drag (and
-            // its menu): neither takes the touches from the pinch.
+            // Two fingers held on a row would also lift it for a drag (and its menu): neither takes the touches
+            // from the pinch.
             collectionView.isScrollEnabled = false
             collectionView.dragInteractionEnabled = false
             Haptic.threshold.prepare(in: collectionView)
@@ -278,12 +264,10 @@ extension SideTabsViewController {
                 let travel = max(0, pinch.scale - 1) / arm * CGFloat(FixedChoices.sidebarSeparateTravel)
                 progress = SidebarCombine.spread(travel: travel) / CGFloat(FixedChoices.sidebarSeparateTravel)
             }
-            // The icons follow the fingers; under Reduce Motion they stay, and the tick and the
-            // release say it.
+            // Under Reduce Motion the icons stay, and the tick and the release say it.
             if !Motion.prefersCrossfade { cell.setSeparation(progress) }
             if armed != state.isArmed {
                 cell.setSeparateArmed(armed)
-                // As every threshold: `threshold` crossing in, `selection` crossing back.
                 (armed ? Haptic.threshold : Haptic.selection).play(in: collectionView, at: pinch.location(in: collectionView))
                 state.isArmed = armed
             }
@@ -301,7 +285,7 @@ extension SideTabsViewController {
                 Motion.animate(Motion.cardReturn, changes: { cell?.setSeparation(0) })
                 return
             }
-            // No haptic: the threshold said it while the fingers were down (one per outcome).
+            // No haptic: the threshold said it while the fingers were down.
             separate(state.split, from: cell)
         default:
             break
@@ -309,8 +293,7 @@ extension SideTabsViewController {
     }
 }
 
-/// The separate pinch's delegate: it begins only on a split's row. The sidebar's resize drag
-/// takes one finger only, so two never start it.
+/// The separate pinch begins only on a split's row.
 final class SeparatePinchGate: NSObject, UIGestureRecognizerDelegate {
     private let mayBegin: @MainActor (UIPinchGestureRecognizer) -> Bool
 
@@ -323,8 +306,7 @@ final class SeparatePinchGate: NSObject, UIGestureRecognizerDelegate {
         return MainActor.assumeIsolated { mayBegin(pinch) }
     }
 
-    /// Two fingers on a split's row: the list's own recognizers (the scroll, the drag's lift)
-    /// may hold the touches too; the pinch turns scrolling off once it begins.
+    /// The list's own recognizers may hold the touches too; the pinch turns scrolling off once it begins.
     func gestureRecognizer(
         _ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
     ) -> Bool {

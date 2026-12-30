@@ -1,12 +1,11 @@
 import Foundation
 
-/// One tab as the gallery shows it. A value: the gallery keeps the last list it read and diffs the
-/// next one against it.
+/// A value: the gallery keeps the last list it read and diffs the next one against it.
 public struct TabGalleryItem: Hashable, Sendable, Identifiable {
     public let id: UUID
     /// The page title; empty while a page has none.
     public var title: String
-    /// The page's address, for Copy Link and Share. `nil` for a new tab with no page yet.
+    /// `nil` for a new tab with no page yet.
     public var url: URL?
     public var isPrivate: Bool
     /// Bumps when the tab has a newer thumbnail, so the gallery drops its decoded copy.
@@ -29,22 +28,19 @@ public struct TabGalleryItem: Hashable, Sendable, Identifiable {
         self.faviconRevision = faviconRevision
     }
 
-    /// The host without a leading "www.", for the card and VoiceOver.
     public var host: String? {
         guard let host = url?.host(), !host.isEmpty else { return nil }
         return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
     }
 
-    /// What the card's title row shows: the title, else the host, else "New Tab".
     public var displayTitle: String {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty { return trimmed }
         return host ?? String(localized: "New Tab")
     }
 
-    /// The title for a narrow tab (the strip, the sidebar): without the site's name when the title
-    /// ends with it ("Web browser - Wikipedia" on wikipedia.org reads "Web browser"), since the
-    /// tile already shows the site and the words that tell tabs apart come first.
+    /// The title for a narrow tab: without the site's name when the title ends with it ("Web browser -
+    /// Wikipedia" reads "Web browser"), since the tile already shows the site.
     public var compactTitle: String {
         let full = displayTitle
         guard let site = Self.siteName(of: host) else { return full }
@@ -57,8 +53,8 @@ public struct TabGalleryItem: Hashable, Sendable, Identifiable {
         return full
     }
 
-    /// The site's name from its host, lowercased: "wikipedia" for en.wikipedia.org, "bbc" for
-    /// bbc.co.uk. Nil when the host has no name before its suffix.
+    /// "wikipedia" for en.wikipedia.org, "bbc" for bbc.co.uk. Nil when the host has no name before its
+    /// suffix.
     static func siteName(of host: String?) -> String? {
         guard let host else { return nil }
         var labels = host.lowercased().split(separator: ".").map(String.init)
@@ -86,80 +82,65 @@ public enum GalleryEmptySpaceExit: Equatable {
     case nothing
 }
 
-/// What the gallery needs from the tabs. The shell implements it over `TabStore`; tests and
-/// previews use `TabGalleryDemoData`. The gallery never owns tab state: it reads it from here and
-/// sends every change back here (AGENTS.md, one owner per piece of state).
+/// What the gallery needs from the tabs. The gallery never owns tab state: it reads it from here and
+/// sends every change back here.
 ///
-/// After calling an action the gallery reads `tabs` again, so an action must update the list
-/// before it returns. Changes that start elsewhere (a page title, a new thumbnail) reach the
-/// gallery through `TabGalleryViewController.reloadTabs(animated:)`.
+/// After calling an action the gallery reads `tabs` again, so an action must update the list before
+/// it returns. Changes that start elsewhere reach the gallery through
+/// `TabGalleryViewController.reloadTabs(animated:)`.
 @MainActor
 public protocol TabGalleryDataSource: AnyObject {
-    /// Open tabs, in order.
     var tabs: [TabGalleryItem] { get }
-    /// The tab the page shows, if any.
     var selectedTabID: UUID? { get }
-    /// Whether "Open in Other Pane" applies (a split is possible). The menu hides it otherwise.
+    /// A split is possible.
     var canOpenInOtherPane: Bool { get }
-    /// Whether a closed tab can come back (the gallery menu's "Reopen Closed Tab").
     var canReopenClosedTab: Bool { get }
 
-    /// The tab's page thumbnail, full size. The gallery downsamples and decodes it off the main
-    /// thread. Return `nil` when there is none yet.
+    /// Full size: the gallery downsamples and decodes it off the main thread. `nil` when there is none
+    /// yet.
     func thumbnail(for id: UUID) async -> UIImage?
-    /// The tab's site icon, if known.
     func favicon(for id: UUID) async -> UIImage?
-    /// The tab's site icon read for `pixelSize` pixels square (a card's site icon, larger than a
-    /// title row's). Defaults to `favicon(for:)`.
+    /// For `pixelSize` pixels square. Defaults to `favicon(for:)`.
     func favicon(for id: UUID, pixelSize: Int) async -> UIImage?
-    /// The tab's site icon at `pixelSize` with how it sits on its ground (`SiteIconView` gives a
-    /// one-tone mark a contrast plate only where it would vanish). Defaults to
-    /// `favicon(for:pixelSize:)` as a colored shape (no plate).
+    /// With how the icon sits on its ground. Defaults to `favicon(for:pixelSize:)` as a colored shape (no
+    /// plate).
     func siteIcon(for id: UUID, pixelSize: Int) async -> SiteIcon?
 
-    /// The user opened `id` from the gallery. The shell runs the open transition.
+    /// The shell runs the open transition.
     func selectTab(_ id: UUID)
     func closeTab(_ id: UUID)
     func closeAllTabs()
-    /// The tabs Close Other Tabs on `id` would close now (the rest of its list; a split's partner
-    /// and pinned tabs stay). Empty: the card's menu has no Close Other Tabs.
+    /// The rest of the list; a split's partner and pinned tabs stay. Empty: the card's menu has no Close
+    /// Other Tabs.
     func closeOthersTargets(keeping id: UUID) -> [UUID]
-    /// Close Other Tabs on `id`, already confirmed (`CloseOthersPrompt`): only `targets`, the tabs
-    /// the menu counted. Returns the tabs the Reopen offer brings back (0: nothing to offer).
+    /// Already confirmed (`CloseOthersPrompt`): only `targets`, the tabs the menu counted. Returns the
+    /// tabs the Reopen offer brings back (0: nothing to offer).
     @discardableResult func closeOtherTabs(keeping id: UUID, targets: [UUID]) -> Int
     /// Moves `id` so it sits at `index` in `tabs` after the move.
     func moveTab(_ id: UUID, to index: Int)
-    /// Opens a new tab at once and returns its id. The shell shows the search field for it.
+    /// The shell shows the search field for it.
     @discardableResult func newTab() -> UUID
-    /// Reopens the most recently closed tab, if any, and returns its id.
     @discardableResult func reopenClosedTab() -> UUID?
     func openInOtherPane(_ id: UUID)
 
-    /// Whether the gallery offers private browsing (its private toggle shows).
     var supportsPrivateTabs: Bool { get }
     /// The gallery lists private tabs instead of regular ones; New Tab then opens a private one.
     var isShowingPrivateTabs: Bool { get }
-    /// The private toggle. The gallery reads `tabs` again after it.
+    /// The gallery reads `tabs` again after it.
     func setShowingPrivateTabs(_ isPrivate: Bool)
     /// The private side is locked: the shell has the system ask, and runs `act` after a yes. False: it is
     /// open, and nothing was asked.
     func unlocksFirst(then act: @escaping @MainActor () -> Void) -> Bool
-    /// The switcher turns between the private and a regular list: the shell runs `change`, which puts the
-    /// other list on screen, under its own motion over the whole window. False: it does not and changed
-    /// nothing; the gallery crossfades.
+    /// The shell runs `change`, which puts the other list on screen, under its own motion over the whole
+    /// window. False: it does not and changed nothing; the gallery crossfades.
     func pourList(toPrivate: Bool, _ change: () -> Void) -> Bool
-    /// Cards in the regular list (of the shown profile) or the private one, for the switcher's
-    /// "Private | Tabs" control. Cheap: called on every reload.
+    /// Cheap: called on every reload.
     func cardCount(private isPrivate: Bool) -> Int
 
-    /// Whether the gallery menu offers the archive.
     var canShowArchive: Bool { get }
-    /// "Archived Tabs" from the gallery menu: the shell presents the archive.
     func showArchive()
-    /// Whether the shell can search the shown list's tabs (and its archive): Search Tabs.
     var canSearchTabs: Bool { get }
-    /// "Search Tabs" from the gallery menu or ⌘F: the shell presents the Search Tabs sheet over
-    /// the switcher, for the shown list.
+    /// The shell presents the Search Tabs sheet over the switcher, for the shown list.
     func searchTabs()
     /// How many tabs of the shown list the archive passes moved since the switcher last said so,
     /// clearing it (the "3 tabs archived · Show" notice shows once per pass). 0: nothing to say.

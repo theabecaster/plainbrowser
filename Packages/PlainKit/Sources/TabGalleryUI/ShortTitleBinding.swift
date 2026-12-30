@@ -5,13 +5,11 @@ import PerfSignposts
 import UIKit
 
 /// What one title row shows when the page's title doesn't fit it (docs/decisions.md, "Short tab
-/// titles"): the full title when it fits; else the longest short form that fits ("AirPods Pro –
-/// Amazon", then "AirPods Pro"); else the shortest, cut by the label. Short forms come from
-/// `ShortTitles`; a row asks for the model's only when even the rules' result is cut.
+/// titles"): the longest short form that fits, else the shortest, cut by the label. A row asks for
+/// the model's only when even the rules' result is cut.
 ///
-/// Only the label's text changes: VoiceOver, menus, sharing and the drag's name keep the full
-/// title. A short form that arrives later crossfades in (`Motion.crossfade`), never a jump; the
-/// list holds it while a finger is down (`ShortTitleRefresh`).
+/// Only the label's text changes: VoiceOver, menus, sharing and the drag's name keep the full title.
+/// The list holds a short form that arrives while a finger is down (`ShortTitleRefresh`).
 @MainActor
 final class ShortTitleBinding {
     private weak var label: UILabel?
@@ -20,11 +18,9 @@ final class ShortTitleBinding {
     private var title = ""
     private var url: URL?
     private var isPrivate = false
-    /// The inputs of the last fit, to skip measuring again for the same row.
     private var fitted: (text: String, width: CGFloat, font: UIFont, short: ShortTitle?)?
-    /// The title's room when the row sizes the label to its text (the tab strip centers the
-    /// tile and title as one group, so the label is only as wide as what it shows): the widest
-    /// the label may grow, given by the row's layout. Nil: the label's own width.
+    /// The widest the label may grow, when the row sizes the label to its text (the tab strip centers the
+    /// tile and title as one group). Nil: the label's own width.
     private var room: CGFloat?
 
     init(label: UILabel) {
@@ -34,8 +30,8 @@ final class ShortTitleBinding {
     /// The key the row shows now, for a refresh; nil while it has no title to shorten.
     private(set) var key: ShortTitleKey?
 
-    /// The row's page. `full` is what the row shows when it fits (`displayTitle`, or the sidebar's
-    /// `compactTitle`); `title` is the page's own title (empty: nothing to shorten).
+    /// `full` is what the row shows when it fits; `title` is the page's own title (empty: nothing to
+    /// shorten).
     func show(full: String, title: String, url: URL?, isPrivate: Bool, shortTitles: ShortTitles?) {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         self.full = full
@@ -48,9 +44,8 @@ final class ShortTitleBinding {
         fit(animated: false)
     }
 
-    /// Fits the row again: after layout (`width` changed) without animation, or when a short form
-    /// arrived with the crossfade. `room`: the title's widest, for a row that sizes the label to
-    /// its text (kept for the next fit); nil keeps the last one, or the label's width. True when
+    /// Fits the row again: after layout, or when a short form arrived with the crossfade. `room`: the
+    /// title's widest (kept for the next fit); nil keeps the last one, or the label's width. True when
     /// the label's text changed.
     @discardableResult
     func fit(animated: Bool, room: CGFloat? = nil) -> Bool {
@@ -77,8 +72,7 @@ final class ShortTitleBinding {
         return true
     }
 
-    /// What a row `room` wide shows for `full` in `font`, from what `shortTitles` holds now: the
-    /// same choice `fit` makes, for a place that needs the text before a row lays out (the strip's
+    /// The same choice `fit` makes, for a place that needs the text before a row lays out (the strip's
     /// combine landing). Reads the cache only; never starts a shortening.
     static func shown(
         full: String, title: String, url: URL?, isPrivate: Bool, shortTitles: ShortTitles?, room: CGFloat, font: UIFont
@@ -88,8 +82,8 @@ final class ShortTitleBinding {
         return text(full: full, short: short, width: room) { width(of: $0, font: font) }.shown
     }
 
-    /// The text a row `width` wide shows for `full`, and whether even that is cut. A width of 0
-    /// (not laid out yet) shows `full`.
+    /// The text a row `width` wide shows for `full`, and whether even that is cut. A width of 0 (not laid
+    /// out yet) shows `full`.
     nonisolated static func text(
         full: String, short: ShortTitle?, width: CGFloat, measure: (String) -> CGFloat
     ) -> (shown: String, cut: Bool) {
@@ -105,8 +99,8 @@ final class ShortTitleBinding {
     }
 }
 
-/// Holds short titles that arrive while a finger is on the list and applies them once it lifts,
-/// so a row never changes under the finger.
+/// Holds short titles that arrive while a finger is on the list, so a row never changes under the
+/// finger.
 @MainActor
 final class ShortTitleRefresh {
     private var pending = false
@@ -118,8 +112,8 @@ final class ShortTitleRefresh {
         self.apply = apply
     }
 
-    /// A short title changed: refit now, or when the finger lifts (looked at every 0.25 s; the
-    /// lists have no single "touch ended" moment across scroll, lift, swipe and reorder).
+    /// Refits now, or when the finger lifts (looked at every 0.25 s; the lists have no single "touch
+    /// ended" moment across scroll, lift, swipe and reorder).
     func changed() {
         guard !pending else { return }
         guard isTouching() else {

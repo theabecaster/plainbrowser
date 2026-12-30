@@ -1,7 +1,6 @@
 import os
 
-// The phone bar's grabber and the swipe up's teaching (owner, 2026-12-11; docs/decisions.md,
-// "The phone bar's grabber").
+// The phone bar's grabber and the swipe up's teaching (docs/decisions.md, "The phone bar's grabber").
 extension Signposts {
     /// Interval: the swipe up's first points on the phone bar, from the finger crossing the start
     /// line to the pan taking over ("swipe") or the page going back to rest ("lift", "sideways",

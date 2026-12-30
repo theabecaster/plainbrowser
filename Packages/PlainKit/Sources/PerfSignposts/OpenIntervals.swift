@@ -1,9 +1,9 @@
 import Foundation
 import os
 
-/// Intervals that begin in one call and end when the system says the interaction is done (a tap,
-/// then the keyboard at rest), so a call site adds one line. One interval per name at a time, and
-/// exclusive (no signpost ID) like the other measured intervals, so `XCTOSSignpostMetric` finds it.
+/// Intervals that begin in one call and end when the system says the interaction is done (a tap, then
+/// the keyboard at rest). One per name at a time, with no signpost ID, so `XCTOSSignpostMetric` finds
+/// it.
 @MainActor
 public enum OpenIntervals {
     private struct Open {

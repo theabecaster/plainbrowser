@@ -2,9 +2,8 @@ import os
 
 // Listen to Page (docs/decisions.md, "Listen to Page").
 extension Signposts {
-    /// Interval: from Listen to Page (the page sheet's row) to the first word, the text read and
-    /// cut into sentences and the voice picked off the main thread. Its end message is `spoken`,
-    /// `empty` (no text), `failed` (no audio session) or `replaced`/`stopped` before a word.
+    /// Interval: from Listen to Page to the first word. Its end message is `spoken`, `empty` (no text),
+    /// `failed` (no audio session) or `replaced`/`stopped` before a word.
     public static let listenStart: StaticString = "listen.start"
     /// Event: a control acted (play, pause, back, forward, speed, stop); the message names it and
     /// where it came from (pill, sheet, remote).

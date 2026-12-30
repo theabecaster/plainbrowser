@@ -1,4 +1,4 @@
-/// Site Comments' signposts (docs/research/site-comments.md, "Signposts").
+/// Site Comments' signposts.
 extension Signposts {
     /// Interval: the page sheet's row tapped, until the first rows, the empty state, a failure or
     /// an off state is on screen. `commentsSheet` is its first part, without the network.
@@ -17,9 +17,8 @@ extension Signposts {
     public static let commentsFriends: StaticString = "comments.friends"
     /// Event: a link in a comment was tapped (the new tab's load has its own intervals).
     public static let commentsLink: StaticString = "comments.link"
-    /// Interval: a commenter's username tapped, until their card's first frame (or, for one's
-    /// own, the sign-in and the setup, until the Passport is asked for). Its message names where
-    /// the tap went: `card`, `own`, `signIn`, `setup`.
+    /// Interval: a commenter's username tapped, until their card's first frame (or, for one's own, until
+    /// the Passport is asked for). Its message names where the tap went: `card`, `own`, `signIn`, `setup`.
     public static let commentsPerson: StaticString = "comments.person"
     /// Interval: the hidden row tapped, until the hidden comments, or why not, are on screen.
     public static let commentsHidden: StaticString = "comments.hidden"

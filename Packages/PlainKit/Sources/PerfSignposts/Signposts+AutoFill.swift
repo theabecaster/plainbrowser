@@ -7,9 +7,9 @@ extension Signposts {
     public static let autoFillOffer: StaticString = "autoFill.offer"
     /// Event: the suggestion bar came on screen or left it (show, hide).
     public static let autoFillBar: StaticString = "autoFill.bar"
-    /// Interval: from the tap on a suggestion to the fields filled, the Keychain's ask for a
-    /// card included. Its end message is the group and how many fields took a value, or why not
-    /// (cancelled, failed).
+    /// Interval: from the tap on a suggestion to the fields filled, the Keychain's ask for a card
+    /// included. Its end message is the group and how many fields took a value, or why not (cancelled,
+    /// failed).
     public static let autoFillTap: StaticString = "autoFill.tap"
     /// Interval: the engine's part of a fill, from the plan to the page's answer.
     public static let autoFillFill: StaticString = "autoFill.fill"

@@ -1,4 +1,4 @@
-/// Add Friends' signposts (docs/research/add-friends-redesign.md).
+/// Add Friends' signposts.
 extension Signposts {
     /// Interval: Add Friends asked for, until its first frame (message: where it opened from).
     public static let addFriendsOpen: StaticString = "addFriends.open"

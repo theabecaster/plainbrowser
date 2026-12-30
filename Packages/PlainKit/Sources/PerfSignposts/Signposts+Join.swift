@@ -1,4 +1,4 @@
-// Use Another Device (docs/research/key-recovery-design.md §4): the signposts of its interactions.
+// Use Another Device.
 extension Signposts {
     /// Interval: the new device's code is on screen, from Use Another Device to the screen
     /// closing or the key arriving.

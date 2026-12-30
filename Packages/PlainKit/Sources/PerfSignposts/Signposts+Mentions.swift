@@ -1,7 +1,6 @@
 import Foundation
 
-/// Group mentions (docs/research/group-mentions-design.md; docs/state-rules.md, "Messages:
-/// mentions").
+/// Group mentions (docs/state-rules.md, "Messages: mentions").
 extension Signposts {
     /// The suggestions above the composer: from the keystroke that opened them to their first
     /// frame at rest (interval, with how many people show).

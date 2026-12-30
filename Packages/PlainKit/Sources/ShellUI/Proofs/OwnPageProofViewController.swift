@@ -6,20 +6,18 @@ import UIKit
 import WebEngine
 import WebKit
 
-/// One link's result in the own-page proof (docs/research/messages-proofs.md). Every time is in
-/// ms from the moment the tab was asked to load the post's own page.
+/// One link's result in the own-page proof. Every time is in ms from the moment the tab was asked to load the post's own
+/// page.
 nonisolated struct OwnPageProofResult: Codable, Sendable {
     var url: String
     var platform: String
     var expectedKind: String
     var index: Int
-    /// Whether the plan opens this platform's own page (YouTube), or this is a look at a
-    /// platform that still has the post frame (TikTok): a candidate, never part of §14's pass.
+    /// A look at a platform that has the post frame (TikTok), never part of the pass.
     var candidate: Bool
-    /// played (inline, with sound, no wall seen in the tab's addresses), played-fullscreen, wall,
-    /// fallback (the page never loaded), unclassified. `played` is what the screen can tell: the
-    /// sound may be an advertisement's and a prompt may be drawn over the page, so the summary
-    /// passes a link only once its screenshot has been read (`read-ownpages.txt`).
+    /// played (inline, with sound, no wall seen in the tab's addresses), played-fullscreen, wall, fallback (the page never
+    /// loaded), unclassified. `played` is what the screen can tell: the sound may be an advertisement's and a prompt may be
+    /// drawn over the page, so the summary passes a link only once its screenshot has been read (`read-ownpages.txt`).
     var verdict: String?
     var verdictSource: String?
     var autoVerdict = "none"
@@ -29,12 +27,10 @@ nonisolated struct OwnPageProofResult: Codable, Sendable {
     var loadedMs: Double?
     var firstTapMs: Double?
     var taps = 0
-    /// The first tap until WebKit reported media playing with sound; nil when it never did, or
-    /// when it played before any tap.
+    /// The first tap until WebKit reported media playing with sound; nil when it never did, or played before any tap.
     var tapToPlayMs: Double?
     var playing = false
-    /// Playing with sound before any tap: the page's own choice in a normal tab (a tab holds
-    /// only sound for a touch), recorded, not a failure.
+    /// Playing with sound before any tap: the page's own choice in a normal tab, recorded, not a failure.
     var playedBeforeTap = false
     var enteredFullscreen = false
     var playbackState: String?
@@ -45,14 +41,10 @@ nonisolated struct OwnPageProofResult: Codable, Sendable {
     var context: ProofContext
 }
 
-/// The own-page proof (docs/research/messages.md §4, owner decision of 2026-12-05): a platform
-/// with a good mobile web player opens its own page in the child tab, with no post frame. Each
-/// YouTube link of the corpus opens in a normal tab through the normal tab path (the user's own
-/// protections, the tab's own web view), then the TikTok links as candidates (TikTok keeps the
-/// post frame until a device run shows its page plays signed out with no wall or app prompt).
-/// A small panel over the bottom of the browser shows what the screen saw and takes the verdict;
-/// the page above it is the real tab. Nothing is run in the page: WebKit's playback state, the
-/// tab's address and its full-screen state are all it reads.
+/// The own-page proof: a platform with a good mobile web player opens its own page in the child tab, with no post frame.
+/// Each YouTube link of the corpus opens in a normal tab through the normal tab path, then the TikTok links as candidates.
+/// A small panel over the bottom of the browser shows what the screen saw and takes the verdict. Nothing is run in the
+/// page: WebKit's playback state, the tab's address and its full-screen state are all it reads.
 final class OwnPageProofViewController: UIViewController, UIGestureRecognizerDelegate {
     private weak var browser: BrowserViewController?
     private let proofs: ProofsController
@@ -127,8 +119,8 @@ final class OwnPageProofViewController: UIViewController, UIGestureRecognizerDel
     /// Starts the walk: called once the panel is over the browser.
     func start() {
         guard let browser, tap == nil else { return }
-        // The user's own taps on the page, seen from the browser's view without taking them (the
-        // tab's web view is the pool's: nothing is added to it).
+        // The user's own taps on the page, seen from the browser's view without taking them (the tab's web view is the
+        // pool's: nothing is added to it).
         let tap = PassiveTap(target: self, action: #selector(tapped(_:)))
         browser.view.addGestureRecognizer(tap)
         self.tap = tap
@@ -152,8 +144,7 @@ final class OwnPageProofViewController: UIViewController, UIGestureRecognizerDel
             url: link.url.absoluteString, platform: link.platform.rawValue, expectedKind: link.kind.rawValue, index: next,
             candidate: candidate, verdict: results[next]?.verdict, verdictSource: results[next]?.verdictSource, context: proofs.context()
         )
-        // A normal tab through the browser's own way in for a link (`openInThisWindow`); the
-        // walk's next pages load in that same tab, as a link followed in it would.
+        // A normal tab through the browser's own way in for a link (`openInThisWindow`); the walk's next pages load in it.
         if let id = tabID, let tab = browser.session.tabs.existingTab(id) {
             // Until the tab leaves the last link's page, what it reads is that page's.
             stale = browser.session.pool.webView(for: tab)?.url?.absoluteString
@@ -167,8 +158,7 @@ final class OwnPageProofViewController: UIViewController, UIGestureRecognizerDel
         Signposts.signposter.emitEvent(Signposts.proofOpen, "ownpage \(link.platform.rawValue)")
         browser.view.bringSubviewToFront(view)
         updateMetrics()
-        // The tab's page, read four times a second: its address, its load, WebKit's playback
-        // state and sound, full screen. Up to two minutes a link.
+        // Read four times a second, up to two minutes a link.
         watch = Task { [weak self] in
             for _ in 0..<480 {
                 try? await Task.sleep(for: .milliseconds(250))

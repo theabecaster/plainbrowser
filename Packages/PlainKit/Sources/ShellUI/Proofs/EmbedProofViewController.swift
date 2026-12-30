@@ -7,10 +7,8 @@ import WebEngine
 import os
 import WebKit
 
-/// One link's result in the embed proof (docs/research/messages-proofs.md). Every time is in ms
-/// from the moment the host page was handed to WebKit. `iframeLoadMs` and `measureMs` are
-/// stand-ins for the first paint (WebKit tells no paint inside a cross-origin frame); the lead's
-/// verdict is the visual check.
+/// One link's result in the embed proof. Every time is in ms from the moment the host page was handed to WebKit.
+/// `iframeLoadMs` and `measureMs` stand in for the first paint, which WebKit does not tell inside a cross-origin frame.
 nonisolated struct EmbedProofResult: Codable, Sendable {
     var url: String
     var platform: String
@@ -18,20 +16,17 @@ nonisolated struct EmbedProofResult: Codable, Sendable {
     /// played (inline after one tap), shown (a photo or carousel rendered), wall, fallback; from
     /// the unattended run also played-fullscreen and unclassified (the screenshot decides).
     var verdict: String?
-    /// `lead` (a tap on a verdict) or `auto` (the unattended driver took the screen's own).
+    /// `lead` (a tap on a verdict) or `auto` (the screen's own, taken by the unattended driver).
     var verdictSource: String?
     var autoVerdict: String
-    /// The first frame's stand-in: Instagram's `MEASURE`, else the iframe's load (WebKit tells no
-    /// paint inside a cross-origin frame).
+    /// The first frame's stand-in: Instagram's `MEASURE`, else the iframe's load.
     var firstFrameMs: Double?
     var hostLoadedMs: Double?
     var iframeLoadMs: Double?
     var measureMs: Double?
     var measuredHeight: Double?
     var firstTapMs: Double?
-    /// Taps on the embed: §14 asks for playing after one.
     var taps = 0
-    /// The first tap, until WebKit reported media playing in the page.
     var tapToPlayMs: Double?
     var playing = false
     var enteredFullscreen = false
@@ -42,33 +37,26 @@ nonisolated struct EmbedProofResult: Codable, Sendable {
     var processTerminated = false
     var failure: String?
     var fullSiteOpened = false
-    /// The link's place in the corpus (a walk may start part way: `-PlainProofEmbedStart`).
     var index: Int? = nil
-    /// WebKit's playback state when last asked after the tap (`ProofPlayback.state`): `none`
-    /// means the embed holds no media at all.
+    /// WebKit's playback state when last asked after the tap; `none` means the embed holds no media at all.
     var playbackState: String? = nil
-    /// The signs of Instagram's own notice in place of a video (`updateMetrics`).
     var notice: String?
-    /// The first tap, until the player's own message said it plays (TikTok, YouTube). With
-    /// `playing` false it is a video that runs without sound.
+    /// The first tap, until the player's own message said it plays. With `playing` false it runs without sound.
     var tapToPlayerPlayingMs: Double? = nil
-    /// The player said it plays before any tap: Plain's rule broken (nothing plays untapped).
     var playedBeforeTap: Bool? = nil
     /// TikTok's last word on its mute (`onMute`) and volume (0 to 100).
     var playerMuted: Bool? = nil
     var playerVolume: Int? = nil
     /// The video's clock (ms) when TikTok last told it: it runs, sound or not.
     var playerClockMs: Int? = nil
-    /// Whether WebKit held this embed's media for a touch (`EmbedHostPage.holdsMediaForTap`).
     var holdsMediaForTap: Bool? = nil
     /// The diagnostics probe's lines (`-PlainProofEmbedDiagnostics`), in ms of the frame's own clock.
     var diagnostics: [String]? = nil
     var context: ProofContext
 }
 
-/// The embed proof: one corpus link at a time in Plain's host page, in the pool's embed web view.
-/// The lead taps play (Plain never does), watches, and taps the verdict; the screen records the
-/// times and everything the embed tried. Nothing loads before its link is shown.
+/// The embed proof: one corpus link at a time in Plain's host page, in the pool's embed web view. A person taps play
+/// (Plain never does), then the verdict.
 final class EmbedProofViewController: UIViewController, EmbedObserver {
     private weak var browser: BrowserViewController?
     private let proofs: ProofsController
@@ -126,7 +114,6 @@ final class EmbedProofViewController: UIViewController, EmbedObserver {
         for (title, verdict) in [("Played", "played"), ("Shown", "shown"), ("Wall", "wall"), ("Fallback", "fallback")] {
             verdicts.addArrangedSubview(button(title, id: "verdict.\(verdict)") { [weak self] in self?.record(verdict) })
         }
-        // The unattended driver's verdict: the screen's own, at the moment it is taken.
         verdicts.addArrangedSubview(button("Auto", id: "verdict.auto") { [weak self] in self?.recordAuto() })
         verdicts.distribution = .fillEqually
         verdicts.spacing = Spacing.s
@@ -156,13 +143,11 @@ final class EmbedProofViewController: UIViewController, EmbedObserver {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        // The stage's place, for the unattended driver's tap.
         updateMetrics()
     }
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
-        // Off screen, the embed goes (no web view left behind).
         guard isMovingFromParent || navigationController?.isBeingDismissed == true else { return }
         save()
         tearDown()
@@ -188,21 +173,20 @@ final class EmbedProofViewController: UIViewController, EmbedObserver {
         address.text = link.url.absoluteString
         standIn.text = "\(link.platform.displayName) \(link.kind.rawValue)\nLoading…"
         standIn.isHidden = false
-        // Every look at a link measures afresh; only an earlier verdict stays until changed.
+        // Every look measures afresh; only an earlier verdict stays.
         result = EmbedProofResult(
             url: link.url.absoluteString, platform: link.platform.rawValue, expectedKind: link.kind.rawValue,
             verdict: proofs.embedResults[index]?.verdict, verdictSource: proofs.embedResults[index]?.verdictSource,
             autoVerdict: "none", index: index, context: proofs.context()
         )
-        // X stays out of the proofs' walk, as measured (its embed is checked in the post frame).
+        // X stays out of the walk: its embed is checked in the post frame.
         guard let social = SocialLink(link.url), social.platform != .x else {
             result?.failure = "not an embeddable link"
             updateMetrics()
             return
         }
         var page = EmbedHostPage(social)
-        // A look at the other media rule (the TikTok variants driver): `tap` has WebKit hold the
-        // media for a touch, `free` does not.
+        // `tap` has WebKit hold the media for a touch, `free` does not.
         if social.platform == .tiktok, let rule = ProofsController.value(after: "-PlainProofTikTokMedia") {
             page.holdsMediaForTap = rule == "tap"
         }
@@ -221,7 +205,6 @@ final class EmbedProofViewController: UIViewController, EmbedObserver {
             webView.topAnchor.constraint(equalTo: stage.topAnchor),
             webView.bottomAnchor.constraint(equalTo: stage.bottomAnchor),
         ])
-        // The lead's own taps, seen without taking them from the embed.
         let tap = PassiveTap(target: self, action: #selector(tapped))
         webView.addGestureRecognizer(tap)
         fullscreenObservation = webView.observe(\.fullscreenState, options: [.new]) { [weak self] webView, _ in
@@ -230,8 +213,7 @@ final class EmbedProofViewController: UIViewController, EmbedObserver {
                     self?.result?.enteredFullscreen = true
                     self?.updateMetrics()
                 }
-                // Unattended, a full-screen player would cover the verdicts: it is recorded above,
-                // then closed so the run goes on.
+                // Unattended, a full-screen player would cover the verdicts.
                 if ProofLog.runID != nil, webView.fullscreenState == .inFullscreen {
                     webView.closeAllMediaPresentations()
                 }
@@ -256,7 +238,6 @@ final class EmbedProofViewController: UIViewController, EmbedObserver {
     private func move(by step: Int) {
         let next = min(max(proofs.embedIndex + step, 0), links.count - 1)
         guard next != proofs.embedIndex || webView == nil else { return }
-        // What this link measured is kept even without a verdict.
         save()
         show(next)
     }
@@ -278,8 +259,7 @@ final class EmbedProofViewController: UIViewController, EmbedObserver {
         if proofs.embedIndex < links.count - 1 { move(by: 1) } else { updateMetrics() }
     }
 
-    /// The full site, as the post frame's "Open on <platform>" does: a normal tab with the user's
-    /// own protections. The hub comes back with three fingers.
+    /// The full site in a normal tab, as the post frame opens it.
     private func openFullSite() {
         guard let browser, let link = links[safe: proofs.embedIndex] else { return }
         result?.fullSiteOpened = true
@@ -295,7 +275,6 @@ final class EmbedProofViewController: UIViewController, EmbedObserver {
         guard let result else { return }
         proofs.embedResults[proofs.embedIndex] = result
         let all = proofs.embedResults.sorted { $0.key < $1.key }.map(\.value)
-        // A look at one platform's variants is not the corpus walk: its own file.
         let variant = ProofsController.value(after: "-PlainProofTikTokMedia")
         let name = variant.map { "embedvariant-\($0)-\(proofs.runStamp)" } ?? "embeds-\(proofs.runStamp)"
         Task { [log = proofs.log] in await log.write(all, as: name) }
@@ -315,14 +294,12 @@ final class EmbedProofViewController: UIViewController, EmbedObserver {
         Signposts.signposter.emitEvent(Signposts.proofEmbedTap)
         playInterval = Signposts.signposter.beginInterval(Signposts.proofEmbedPlay)
         let tapAt = ContinuousClock.now
-        // Watches WebKit's own playback state (every frame's media: not paused, and making sound;
-        // `ProofPlayback`), up to 40 s: past the driver's second tap and its waits.
+        // Watches WebKit's own playback state up to 40 s: past the driver's second tap and its waits.
         playWatch = Task { [weak self, weak webView] in
             for _ in 0..<400 {
                 try? await Task.sleep(for: .milliseconds(100))
                 guard let self, let webView, !Task.isCancelled else { return }
                 let playback = await webView.proofPlayback()
-                // Another link may be on screen by now: its result is not this one's.
                 guard !Task.isCancelled, webView === self.webView else { return }
                 result?.playbackState = playback.state
                 if playback.isPlaying {
@@ -369,7 +346,6 @@ final class EmbedProofViewController: UIViewController, EmbedObserver {
                 case .volume:
                     result?.playerVolume = value
                 case .clock:
-                    // Once a second: kept as the last value, not as a line each.
                     result?.playerClockMs = value
                     return
                 case .stateChange where value == 1:
@@ -408,39 +384,30 @@ final class EmbedProofViewController: UIViewController, EmbedObserver {
         updateMetrics()
     }
 
-    /// What the screen saw, with no script in the embed: WebKit's playback state for the whole
-    /// page, the host page's own messages (`MEASURE`, player errors) and the frame's navigations.
-    /// A suggestion for the lead; the unattended run records it (`recordAuto`). What it cannot
-    /// tell apart without looking (a video that loaded but did not play: a wall drawn inside the
-    /// frame, the platform's own label, or a slow start) is `unclassified`, and the run's
-    /// screenshot of the link decides.
+    /// What the screen saw, with no script in the embed: WebKit's playback state, the host page's own messages and the frame's
+    /// navigations. What it cannot tell apart without looking (a video that loaded but did not play) is `unclassified`, and the
+    /// run's screenshot decides.
     private func autoVerdict() -> String {
         guard let result else { return "none" }
         let expectsVideo = links[safe: proofs.embedIndex]?.expectsVideo ?? false
         let walls = ["/accounts/login", "/challenge", "/login", "consent."]
         if result.frameNavigations.dropFirst().contains(where: { url in walls.contains { url.contains($0) } }) { return "wall" }
-        // Nothing plays before the user's tap: a player that says otherwise fails the link.
         if result.playedBeforeTap == true { return "autoplayed" }
-        // An embed that ended (its process) or failed is no pass, whatever played before.
         let playerFailed = result.playerEvents.contains { $0.contains(" \(EmbedMessage.PlayerEvent.error.rawValue) ") || $0.contains(" \(EmbedMessage.PlayerEvent.playerError.rawValue) ") }
         if result.failure != nil || result.processTerminated || playerFailed { return "fallback" }
         if result.playing { return result.enteredFullscreen ? "played-fullscreen" : "played" }
         if result.measuredHeight != nil, !expectsVideo { return "shown" }
-        // Instagram's embed of a post it will not show (deleted, private, age-gated, embedding
-        // off) loads but never sends its height.
+        // Instagram's embed of a post it will not show loads but never sends its height.
         if result.platform == SocialLink.Platform.instagram.rawValue, result.iframeLoadMs != nil, result.measuredHeight == nil,
            ms() - (result.iframeLoadMs ?? 0) > 3000 { return "fallback" }
-        // Nothing came in 15 s: the card stays (Plain's fallback for an embed that never loads).
         if result.iframeLoadMs == nil, ms() > 15000 { return "fallback" }
-        // The player says it plays and WebKit hears no sound: a video running silent (the Duo's
-        // TikTok embeds, 2026-12-05). Not a pass: a person would hear nothing.
+        // A video running silent is not a pass.
         if result.tapToPlayerPlayingMs != nil { return "played-silent" }
         if expectsVideo, result.firstTapMs != nil, result.iframeLoadMs != nil { return "unclassified" }
         return "none"
     }
 
-    /// Whether each tap on this Instagram embed asked to open the post itself on Instagram (a new
-    /// window or a link out to the post's own address) and nothing else left the embed.
+    /// Whether each tap on this Instagram embed asked to open the post itself on Instagram and nothing else left the embed.
     private func asksForOwnPost(_ result: EmbedProofResult) -> Bool {
         guard result.platform == SocialLink.Platform.instagram.rawValue, let link = URL(string: result.url) else { return false }
         let exits = result.leftEmbed.filter { $0.hasPrefix("tap ") }.map { String($0.dropFirst(4)) }
@@ -455,11 +422,9 @@ final class EmbedProofViewController: UIViewController, EmbedObserver {
     private func updateMetrics() {
         guard var result else { return }
         result.autoVerdict = autoVerdict()
-        // What Instagram's own notice in place of a video looks like from here: the post shows (it
-        // sent its height), the embed holds no media at all (WebKit's state is `none`) and every
-        // tap asks for the post's own page on Instagram. A player that never came up reads the
-        // same, so the verdict stays unclassified: the summary counts the link as shown only
-        // once that run's screenshot has been read (the run's `read-notices.txt`, proofs-summary.py).
+        // Instagram's own notice in place of a video: the post shows, the embed holds no media (`none`) and every tap asks
+        // for the post's own page. A player that never came up reads the same, so the verdict stays unclassified until the
+        // screenshot has been read (proofs-summary.py).
         let expectsVideo = links[safe: proofs.embedIndex]?.expectsVideo ?? false
         result.notice = expectsVideo && result.autoVerdict == "unclassified" && result.measuredHeight != nil
             && result.playbackState == "none" && asksForOwnPost(result)
@@ -472,7 +437,6 @@ final class EmbedProofViewController: UIViewController, EmbedObserver {
         out \(result.leftEmbed.count) · refused \(result.refused.count) · frames \(result.frameNavigations.count)\(result.processTerminated ? " · ENDED" : "")
         suggested \(result.autoVerdict) · verdict \(result.verdict ?? "-")\(result.failure.map { " · \($0)" } ?? "")
         """
-        // For the unattended driver: the same, in one line it can parse.
         metrics.accessibilityValue = "index=\(proofs.embedIndex);count=\(links.count);video=\(links[safe: proofs.embedIndex]?.expectsVideo ?? false ? 1 : 0)"
             + ";loaded=\(result.iframeLoadMs != nil || result.failure != nil ? 1 : 0);measured=\(result.measuredHeight != nil ? 1 : 0)"
             + ";tapped=\(result.firstTapMs != nil ? 1 : 0);taps=\(result.taps);playing=\(result.playing ? 1 : 0);auto=\(result.autoVerdict)"
@@ -481,7 +445,7 @@ final class EmbedProofViewController: UIViewController, EmbedObserver {
     }
 }
 
-/// Sees a tap without taking it: the embed gets every touch as if nothing watched.
+/// Sees a tap without taking it.
 final class PassiveTap: UITapGestureRecognizer, UIGestureRecognizerDelegate {
     override init(target: Any?, action: Selector?) {
         super.init(target: target, action: action)
@@ -497,18 +461,14 @@ final class PassiveTap: UITapGestureRecognizer, UIGestureRecognizerDelegate {
 }
 /// What WebKit says of an embed's media, with no script in it.
 nonisolated struct ProofPlayback: Sendable {
-    /// WebKit's public state: `none`, `playing`, `paused` or `suspended`. `playing` alone proves
-    /// nothing: WebKit says it for any page whose media is not paused, so also for a video that
-    /// has not started yet (measured on the Duo simulator: both of the memory proof's embeds
-    /// read `playing` two seconds after loading, before any tap).
+    /// WebKit's public state: `none`, `playing`, `paused` or `suspended`. `playing` alone proves nothing: WebKit says it for
+    /// any page whose media is not paused, so also for a video that has not started yet.
     var state: String
     /// The page is making sound now (WebKit's `_isPlayingAudio`, Debug only like the proofs);
     /// nil when WebKit has no such property.
     var audio: Bool?
 
-    /// Media is really playing: not paused, and the page makes sound. Without the sound signal
-    /// nothing counts as playing (the public state alone is the false positive above): the link
-    /// stays unclassified and its screenshot decides.
+    /// Without the sound signal nothing counts as playing.
     var isPlaying: Bool { state == "playing" && audio == true }
 }
 
@@ -528,7 +488,7 @@ extension WKWebView {
 }
 
 extension UIView {
-    /// `x,y,w,h` in the window, for the unattended drivers' taps (in a proof screen's state).
+    /// `x,y,w,h` in the window, for the unattended drivers' taps.
     var proofFrame: String {
         let frame = convert(bounds, to: nil)
         return [frame.minX, frame.minY, frame.width, frame.height].map { String(Int($0.rounded())) }.joined(separator: ",")

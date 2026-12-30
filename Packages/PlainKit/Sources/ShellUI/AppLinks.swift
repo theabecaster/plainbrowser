@@ -11,8 +11,7 @@ public protocol AppLinkOpening: AnyObject {
     func openInApp(_ url: URL) async -> Bool
 }
 
-/// `UIApplication.open` with `.universalLinksOnly`: the only way to learn whether an app claims
-/// a link is to try (`canOpenURL` is deprecated in iOS 27).
+/// `UIApplication.open` with `.universalLinksOnly`: the only way to learn whether an app claims a link is to try.
 final class LiveAppLinkOpener: AppLinkOpening {
     func openInApp(_ url: URL) async -> Bool {
         await UIApplication.shared.open(url, options: [.universalLinksOnly: true])
@@ -20,8 +19,7 @@ final class LiveAppLinkOpener: AppLinkOpening {
 }
 
 #if DEBUG
-/// `-PlainAppLinkAnswer never` (Debug builds, UI tests): the check never answers, so the
-/// arrival wait's fallback can be seen.
+/// `-PlainAppLinkAnswer never` (Debug builds, UI tests): the check never answers.
 final class SilentAppLinkOpener: AppLinkOpening {
     func openInApp(_ url: URL) async -> Bool {
         await withCheckedContinuation { (_: CheckedContinuation<Void, Never>) in }
@@ -29,8 +27,7 @@ final class SilentAppLinkOpener: AppLinkOpening {
     }
 }
 
-/// `-PlainAppLinkAnswer late` (or `late:<ms>`, e.g. `late:6000`): the check sleeps 1.5 s (or the
-/// given milliseconds) and answers false, so actions taken while iOS answers can be tested.
+/// `-PlainAppLinkAnswer late` (or `late:<ms>`): the check sleeps 1.5 s (or the given milliseconds) and answers false.
 final class LateAppLinkOpener: AppLinkOpening {
     private let delay: Duration
 
@@ -45,10 +42,9 @@ final class LateAppLinkOpener: AppLinkOpening {
 }
 #endif
 
-/// Links that belong to an app, for the whole process (docs/research/app-links.md): the app
-/// check, the hosts handed to apps in the last minute, and the links from other apps waiting for
-/// their answer, in arrival order. One per process, like `CommandInbox`: links arrive at scenes,
-/// and their order and the return list span windows.
+/// Links that belong to an app, for the whole process: the app check, the hosts handed to apps in the last minute, and the
+/// links from other apps waiting for their answer, in arrival order. Links arrive at scenes, and their order and the
+/// return list span windows.
 @MainActor
 public final class AppLinkCenter {
     public static let shared = AppLinkCenter()
@@ -61,16 +57,15 @@ public final class AppLinkCenter {
     private var arrivals: [UUID: Arrival] = [:]
     /// The window the user is in: takes the pending links of a window that closed meanwhile.
     weak var activeBrowser: BrowserViewController?
-    /// For a tab made for a link from outside: the tab that was on screen before it, shown again
-    /// when an app takes the link and the tab closes. Gone with the tab (weak keys).
+    /// For a tab made for a link from outside: the tab that was on screen before it, shown again when an app takes the link
+    /// and the tab closes.
     private let previousTabs = NSMapTable<Tab, NSUUID>.weakToStrongObjects()
 
     private struct Arrival {
         let url: URL
         weak var browser: BrowserViewController?
-        /// Completion policy carrying the receiving window's side-pane ticket when the link arrived,
-        /// so a newer pane request skips only this arrival's pane effect (never its tab) and a late
-        /// answer after timeout cannot double-open or touch the pane again (M1).
+        /// Carries the receiving window's side-pane ticket when the link arrived, so a newer pane request skips only this
+        /// arrival's pane effect (never its tab) and a late answer after timeout cannot open twice or touch the pane again.
         var work: LateWork
         let door: StaticString
         /// Who asked for the page: `.linkFromOutside` for a link that brought Plain forward.
@@ -81,8 +76,8 @@ public final class AppLinkCenter {
         var isLate = false
         var timeoutTask: Task<Void, Never>?
         #if DEBUG
-        /// How many times this arrival actually loaded its tab, and whether a newer pane request
-        /// landed while pending so this arrival's pane effect was dropped (M2).
+        /// How many times this arrival actually loaded its tab, and whether a newer pane request landed while pending, which drops
+        /// this arrival's pane effect.
         var loads = 0
         var droppedPane = false
         #endif
@@ -116,10 +111,9 @@ public final class AppLinkCenter {
 
     // MARK: The check
 
-    /// Offers `url` to the app that claims it, once `scene` is in the foreground and active (iOS
-    /// opens nothing for a scene that is not). A host an app took is remembered for the return
-    /// window. Nothing is opened, and the answer is false, when the scene went away or
-    /// `isWanted` says the link is no longer wanted by the time iOS can be asked.
+    /// Offers `url` to the app that claims it, once `scene` is in the foreground and active (iOS opens nothing for a scene that
+    /// is not). A host an app took is remembered for the return window. The answer is false when the scene went away or
+    /// `isWanted` says the link is no longer wanted by then.
     func check(
         _ url: URL, source: String, in scene: UIScene?, isLate: (() -> Bool)? = nil, isWanted: (() -> Bool)? = nil
     ) async -> Bool {
@@ -133,8 +127,7 @@ public final class AppLinkCenter {
         return opened
     }
 
-    /// The link's host went to an app in the last minute: the user sent it back ("open in
-    /// browser"), so it loads in Plain with no check.
+    /// The link's host went to an app in the last minute: the user sent it back, so it loads in Plain with no check.
     func isReturning(_ url: URL) -> Bool {
         returnList.contains(url)
     }
@@ -172,11 +165,9 @@ public final class AppLinkCenter {
 
     // MARK: Links from other apps
 
-    /// A web link another app handed Plain: no tab until iOS says no app took it. Tabs appear in
-    /// arrival order; a link with no answer after `appLinkArrivalWait` shows its tab unloaded and
-    /// stops holding the links after it. The wait starts when the link arrives, so a scene that
-    /// is slow to become active (or never does) holds nothing back either: its check runs when
-    /// the scene is active, as a late answer.
+    /// A web link another app handed Plain: no tab until iOS says no app took it. Tabs appear in arrival order; a link with no
+    /// answer after `appLinkArrivalWait` shows its tab unloaded and stops holding the links after it. The wait starts when the
+    /// link arrives, so a scene that is slow to become active holds nothing back either.
     func arrive(_ url: URL, in browser: BrowserViewController, ask: PageAsk = .outside, cause: PaneCause) {
         let id = UUID()
         let ticket = cause.ticket ?? browser.sidePaneUI.ticket()
@@ -202,8 +193,7 @@ public final class AppLinkCenter {
                 }
             )
             self.run(self.queue.answer(id, opened: opened))
-            // An app took it: nothing more to do for it. A link no app took stays until its
-            // tab is made (it may still be waiting behind an earlier link).
+            // A link no app took stays until its tab is made (it may be waiting behind an earlier link).
             if opened {
                 if var arrival = self.arrivals.removeValue(forKey: id) {
                     arrival.timeoutTask?.cancel()
@@ -270,7 +260,7 @@ public final class AppLinkCenter {
                         browser.givePageItsRoom(for: ask, cause: .late(ticket, door: door))
                     })
                 } else {
-                    // Fallback window: drop pane effect with signpost, still open held tab content.
+                    // Drops the pane effect with a signpost, still opens the tab's content.
                     _ = arrival.work.timeOut(gate: IntentGate(), content: {
                         let tab = browser.arrivalTabContent()
                         tab.holdForApp(url)
@@ -350,9 +340,8 @@ public final class AppLinkCenter {
         }
     }
 
-    /// The window the link came to, or the one the user is in when that window closed meanwhile
-    /// (a closed scene keeps its views, so the scene itself is asked). Nil with no window left:
-    /// the link is dropped, as a link to an app with no scene is.
+    /// The window the link came to, or the one the user is in when that window closed meanwhile (a closed scene keeps its
+    /// views, so the scene itself is asked). Nil with no window left: the link is dropped.
     private func browser(for arrival: Arrival) -> BrowserViewController? {
         [arrival.browser, activeBrowser].compactMap { $0 }.first(where: isConnected)
     }

@@ -6,17 +6,13 @@ import UIKit
 import WebEngine
 import WebKit
 
-/// Post View, what a post frame shows in its tab (docs/research/post-viewing.md, "Post View";
-/// docs/research/messages.md §4): Plain's header (the platform, who posted, Show Website) over
-/// the platform's embed, on black for a video and on Plain's ground for a post. The stage runs to
-/// the bottom edge behind the bar, as a page does: a post scrolls under the bar and ends above it,
-/// a player stands clear of it. The embed is the platform's, untouched: this view sits around it,
-/// never on it. When the platform will not show
-/// the post, its real page takes this view's place (`PostFrame`); "Tap to reload" when the
-/// embed's web view went.
+/// Post View, what a post frame shows in its tab: Plain's header (the platform, who posted, Show Website) over the
+/// platform's embed. The stage runs to the bottom edge behind the bar: a post scrolls under the bar and ends above it, a
+/// player stands clear of it. The embed is untouched: this view sits around it, never on it. When the platform will not
+/// show the post, its real page takes this view's place (`PostFrame`); "Tap to reload" when the embed's web view went.
 ///
-/// Trust (§4): the platform's name and symbol come from Plain's recognizer; the author's name
-/// and handle come from the card and show as plain text only.
+/// Trust: the platform's name and symbol come from Plain's recognizer; the author's name and handle come from the card and
+/// show as plain text only.
 final class PostFrameView: UIView, PostFrameSurface {
     /// Weak: the frame owns this view (`PostFrame.surface`).
     private weak var postFrame: PostFrame?
@@ -40,9 +36,8 @@ final class PostFrameView: UIView, PostFrameSurface {
     private let fallbackRetry = UIButton(configuration: .plain())
 
     private var platform: String { post.link.platform.displayName }
-    /// The embed plays on black; a post, the fallback and the wait sit on Plain's ground.
-    /// A player that fills the frame stands on black; an embed that keeps its own size (Facebook's
-    /// landscape video) on Plain's ground, as a post does, and so does Spotify's, which is no video.
+    /// A player that fills the frame stands on black. A post, the fallback, the wait, an embed that keeps its own size
+    /// (Facebook's landscape video) and Spotify's, which is no video, sit on Plain's ground.
     private var showsBlackStage: Bool {
         (post.isVideo || post.link.platform == .youtube) && (postFrame?.page.fillsFrame ?? EmbedHostPage(post.link).fillsFrame) && postFrame?.phase != .unavailable
     }
@@ -77,9 +72,7 @@ final class PostFrameView: UIView, PostFrameSurface {
             ? "@\(post.handle ?? "") · \(platform)" : hasName ? platform : nil
         detailLabel.isHidden = detailLabel.text == nil
 
-        // Show Website: the way out of Plain's view to the post's real page, always on screen
-        // and plainly a button (owner, 2026-12-08: "an obvious way to close it and go to the
-        // actual page"). The words of Show Reader's kind (ui-reference: "Show Reader").
+        // Show Website: the way out of Plain's view to the post's real page, always on screen.
         let openTitle = String(localized: "Show Website")
         var website = UIButton.Configuration.tinted()
         website.title = openTitle
@@ -125,20 +118,18 @@ final class PostFrameView: UIView, PostFrameSurface {
         fallbackLabel.text = String(localized: "\(platform) can't show this post here.")
         fallbackOpen.configuration?.title = openTitle
         fallbackOpen.configuration?.cornerStyle = .capsule
-        // The main button of Messages' screens (the Passport's, the empty list's): headline
-        // type and room around it, so it reads as the way out, not a tag.
+        // Headline type and room around it, so it reads as the way out, not a tag.
         fallbackOpen.configuration?.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
             var attributes = attributes
             attributes.font = UIFont.preferredFont(forTextStyle: .headline)
             return attributes
         }
         fallbackOpen.configuration?.contentInsets = NSDirectionalEdgeInsets(top: 14, leading: 28, bottom: 14, trailing: 28)
-        // White words on a filled button: the deeper step of Lagoon keeps them 4.5:1 or more.
+        // White words on a filled button need the deeper step of Lagoon for 4.5:1.
         fallbackOpen.tintColor = Palette.accentFill
         fallbackOpen.accessibilityIdentifier = "postFrame.fallback.open"
         fallbackOpen.addAction(UIAction { [weak self] _ in self?.showWebsite() }, for: .primaryActionTriggered)
         fallbackRetry.configuration?.title = String(localized: "Try Again")
-        // The header's action color: readable on paper, as strong as Open in <platform>.
         fallbackRetry.tintColor = Palette.accentTextOnGlass
         fallbackRetry.accessibilityIdentifier = "postFrame.fallback.retry"
         fallbackRetry.addAction(UIAction { [weak self] _ in self?.postFrame?.reload("retry") }, for: .primaryActionTriggered)
@@ -166,8 +157,7 @@ final class PostFrameView: UIView, PostFrameSurface {
 
     func drawAttentionToWebsite() {
         Haptic.tap.play(in: self)
-        // The pulse of a thing the screen points at (ui-motion §3): out on `quick`, back on
-        // `zoomReturn`, once. Under Reduce Motion the haptic alone.
+        // One pulse: out on `quick`, back on `zoomReturn`. Under Reduce Motion the haptic alone.
         guard !Motion.prefersCrossfade, !openButton.isHidden else { return }
         let button = openButton
         Motion.animate(Motion.quick, changes: {
@@ -191,7 +181,7 @@ final class PostFrameView: UIView, PostFrameSurface {
     // MARK: State
 
     private func update(animated: Bool) {
-        // A stand-in is the frame before its embed: it waits, with no way to reload.
+        // A stand-in is the frame before its embed: it waits.
         let phase = postFrame?.phase ?? .loading
         let webView = postFrame?.webView
         if placedWebView !== webView {
@@ -222,19 +212,16 @@ final class PostFrameView: UIView, PostFrameSurface {
         reloadButton.tintColor = onBlack
         reloadButton.isHidden = phase != .stopped
         fallback.isHidden = phase != .unavailable
-        // The fallback has the button itself: one way out on screen, not two.
+        // The fallback has the button itself.
         openButton.isHidden = phase == .unavailable
         setNeedsLayout()
     }
 
     // MARK: Stand-in
 
-    /// The frame as it will show, for the card-to-tab zoom to land on and to hold until the embed
-    /// is in: the same header and ground, and the card's picture where the post will be (at the
-    /// top of a post's stage; centered on a video's black). The zoom then lands on the frame's own
-    /// layout and colors, not on a page that changes as the frame replaces it. `bottom`: what the
-    /// live frame will keep clear there (a stand-in is laid out before it is in a window).
-    /// `waits`: the post is still to come, so the spinner turns.
+    /// The frame as it will show, for the card-to-tab zoom to land on and to hold until the embed is in: the same header and
+    /// ground, and the card's picture where the post will be. `bottom`: what the live frame will keep clear there (a stand-in is
+    /// laid out before it is in a window). `waits`: the post is still to come, so the spinner turns.
     static func standIn(
         for post: FramedPost, picture: UIImage?, size: CGSize, top: CGFloat, bottom: CGFloat, waits: Bool = true
     ) -> PostFrameView {
@@ -320,8 +307,7 @@ final class PostFrameView: UIView, PostFrameSurface {
             let most = max(Metrics.tapTarget, (right - textLeft) * 2 / 3)
             let size = openButton.sizeThatFits(CGSize(width: most, height: headerHeight))
             let width = min(most, ceil(size.width))
-            // The capsule at its own height, centered in the row; its touch area is 44 pt tall
-            // (`RowTallButton`).
+            // The capsule at its own height, centered in the row; its touch area is 44 pt tall (`RowTallButton`).
             let height = min(headerHeight - Spacing.s, max(Metrics.tapTarget - Spacing.s * 2, ceil(size.height)))
             openButton.bounds = CGRect(x: 0, y: 0, width: width, height: height)
             let frame = placed(CGRect(x: right - width, y: (headerHeight - height) / 2, width: width, height: height))
@@ -343,7 +329,6 @@ final class PostFrameView: UIView, PostFrameSurface {
         )
         placeEmbed()
         placePicture()
-        // What Plain shows in the embed's place centers in the part clear of the bar.
         let clear = clearStage
         spinner.center = CGPoint(x: clear.midX, y: clear.midY)
         reloadButton.frame = clear
@@ -360,9 +345,8 @@ final class PostFrameView: UIView, PostFrameSurface {
 
     // MARK: Show Website
 
-    /// The post's real page, in this tab (or the viewer), through Plain's normal navigation,
-    /// with this view's picture over it until the page has drawn (`WebViewPool.showWebsite`).
-    /// No app is tried here: the link already had its chance at the app before Post View showed.
+    /// The post's real page, in this tab (or the viewer), through Plain's normal navigation, with this view's picture over it
+    /// until the page has drawn (`WebViewPool.showWebsite`). No app is tried here: the link already had its chance.
     private func showWebsite() {
         guard let tab = postFrame?.tab, tab.showsPostFrame else { return }
         Haptic.tap.play(in: self)
@@ -375,8 +359,7 @@ final class PostFrameView: UIView, PostFrameSurface {
     }
 }
 
-/// A capsule drawn at its own height whose touch area is a full tap target (44 pt) tall: the
-/// header's row around it answers too.
+/// A capsule drawn at its own height whose touch area is a full tap target (44 pt) tall.
 private final class RowTallButton: UIButton {
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         let grow = max(0, (Metrics.tapTarget - bounds.height) / 2)

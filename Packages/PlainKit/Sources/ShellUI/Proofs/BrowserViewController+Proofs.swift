@@ -6,13 +6,12 @@ import TabGalleryUI
 import UIKit
 import WebEngine
 
-/// The Messages phase 0 proofs' state on one browser (docs/research/messages-proofs.md). Debug
-/// builds only, and only with `-PlainProofs` in an isolated run (`-PlainTestStore` on the Duo):
-/// without the argument nothing of it exists.
+/// The Messages proofs' state on one browser. Debug builds only, and only with `-PlainProofs` in an isolated run
+/// (`-PlainTestStore` on the Duo).
 final class ProofsController {
     static let argument = "-PlainProofs"
 
-    /// Asked for at launch, in an isolated run (the proofs open tabs; never in the owner's store).
+    /// Asked for at launch, in an isolated run (the proofs open tabs; never in the user's store).
     static var isRequested: Bool {
         ProcessInfo.processInfo.arguments.contains(argument) && TestIsolation.isActive
     }
@@ -28,8 +27,7 @@ final class ProofsController {
 
     let log = ProofLog()
     let network = ProofNetwork()
-    /// The lead's note for this run's results (where, which network), typed in the hub or given
-    /// at launch (`-PlainProofsNote <text>`, the unattended run).
+    /// The note for this run's results (where, which network), typed in the hub or given at launch (`-PlainProofsNote <text>`).
     var note = ProofsController.value(after: "-PlainProofsNote") ?? ""
     /// The unattended driver's case (`-PlainProofCase <name>`), written with each zoom event.
     let caseName = ProofsController.value(after: "-PlainProofCase") ?? "manual"
@@ -41,14 +39,12 @@ final class ProofsController {
     var zoom: TabGalleryTransition?
     /// Bumped when a zoom is replaced, so a late end is ignored.
     var zoomGeneration = 0
-    /// The embed proof's place in the corpus and its results so far. `-PlainProofEmbedStart <n>`
-    /// starts a walk at link n (a part of the corpus, for a second look at some links).
+    /// The embed proof's place in the corpus. `-PlainProofEmbedStart <n>` starts a walk at link n.
     var embedIndex = max(0, Int(ProofsController.value(after: "-PlainProofEmbedStart") ?? "") ?? 0)
     var embedResults: [Int: EmbedProofResult] = [:]
-    /// This launch's stamp, in every result file's name.
+    /// In every result file's name.
     let runStamp = ProofLog.stamp()
     weak var hub: UINavigationController?
-    /// The own-page proof's panel, while it is over the browser.
     weak var ownPages: OwnPageProofViewController?
 
     static func value(after argument: String) -> String? {
@@ -85,8 +81,7 @@ extension BrowserViewController {
         guard ProofsController.isRequested, proofs == nil else { return }
         let proofs = ProofsController()
         self.proofs = proofs
-        // An unattended run on the owner's phone must not lock under it: Plain keeps the screen on
-        // while the proofs run (Plain's own idle timer, not a device setting).
+        // An unattended run on a phone must not lock under it.
         UIApplication.shared.isIdleTimerDisabled = true
         Task { [log = proofs.log] in await log.removeOtherRuns() }
         // A three-finger long press brings the hub back from anywhere.
@@ -130,8 +125,6 @@ extension BrowserViewController {
 
     // MARK: Own pages
 
-    /// The own-page proof: its panel over the bottom of the browser, the posts' own pages in a
-    /// normal tab above it.
     func showProofOwnPages() {
         guard let proofs, proofs.ownPages == nil else { return }
         Signposts.signposter.emitEvent(Signposts.proofOpen, "ownpages")
@@ -179,7 +172,7 @@ extension BrowserViewController {
     func showProofConversation() {
         guard proofs != nil else { return }
         Signposts.signposter.emitEvent(Signposts.proofOpen, "zoom")
-        // The field and its keyboard close: the conversation is the screen.
+        // The field and its keyboard close.
         if isEditingAddress { endAddressEditing() }
         let conversation = proofConversation()
         let fresh = conversation.view.isHidden
@@ -202,8 +195,8 @@ extension BrowserViewController {
 
     // MARK: Card to tab
 
-    /// A card was tapped: its post opens in a new tab that grows out of the card (the switcher's
-    /// card-to-tab zoom). The page's bar comes in over the end of the zoom, as from the switcher.
+    /// A card was tapped: its post opens in a new tab that grows out of the card (the switcher's card-to-tab zoom). The page's
+    /// bar comes in over the end of the zoom.
     func proofOpenPost(_ message: ProofMessage) {
         guard let proofs, let conversation = proofs.conversation, let card = message.card, proofs.zoom == nil,
               !isShowingGallery, presentedViewController == nil else { return }
@@ -269,9 +262,8 @@ extension BrowserViewController {
         }
     }
 
-    /// Keeps the card's picture over the new post tab until its page can take over, never a blank
-    /// page (`PictureHold`, the launch picture's rules): a new tab reads as not loading for a
-    /// moment before its first navigation starts, and a post page often takes longer than that.
+    /// Keeps the card's picture over the new post tab until its page can take over (`PictureHold`): a new tab reads as not
+    /// loading for a moment before its first navigation starts.
     private func holdPostPicture(_ cover: UIView, over tab: Tab) {
         cover.frame = webContainer.bounds
         webContainer.addSubview(cover)
@@ -285,8 +277,7 @@ extension BrowserViewController {
         }
     }
 
-    /// The post as its card shows it, sized like the page: the card's picture pinned under the
-    /// strip a floating bar covers, on paper. The moving page's stand-in until the page paints.
+    /// The post as its card shows it, sized like the page: the moving page's stand-in until the page paints.
     func proofPostPicture(_ image: UIImage?, size: CGSize, top: CGFloat) -> UIView {
         let picture = UIView(frame: CGRect(origin: .zero, size: size))
         picture.backgroundColor = Palette.surface
@@ -325,8 +316,7 @@ extension BrowserViewController {
         proofs?.zoomState.openers[tab.id] != nil
     }
 
-    /// Back on a post tab's first page: the page zooms back into its card, or fades when the card
-    /// is gone (deleted, or the conversation with it).
+    /// Back on a post tab's first page: the page zooms back into its card, or fades when the card is gone.
     func proofBackToConversation(_ tab: Tab) {
         // Busy (a zoom runs, the switcher or a sheet is up, another tab is on screen): nothing.
         guard let proofs, proofs.zoom == nil, !isShowingGallery, presentedViewController == nil, tab === currentTab else { return }

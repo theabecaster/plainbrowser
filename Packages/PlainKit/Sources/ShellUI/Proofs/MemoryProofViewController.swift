@@ -22,8 +22,7 @@ nonisolated struct MemoryProofSummary: Codable, Sendable {
     var minAvailableMB: Double
     var kills: [String]
     var recoveries: [String]
-    /// The embeds (0 YouTube, 1 Instagram) whose process ended, and those that played again after
-    /// "Tap to reload": §14's "a killed embed recovers".
+    /// The embeds (0 YouTube, 1 Instagram) whose process ended, and those that played again after "Tap to reload".
     var killedEmbeds: [Int] = []
     var replayedEmbeds: [Int] = []
     /// The taps on each embed: nothing plays before its first.
@@ -33,11 +32,9 @@ nonisolated struct MemoryProofSummary: Codable, Sendable {
     var context: ProofContext
 }
 
-/// Embeds and memory (docs/research/messages.md §8, "Performance", and §14): ten tabs open, two
-/// embeds playing, the app's memory sampled every second. A killed embed shows its card with
-/// "Tap to reload" and recovers on the user's tap. While it runs a marker file stands; finding it
-/// at the next launch means the app ended under the run (jetsam or a crash). WebKit's own
-/// processes are measured from the Mac (docs/research/messages-proofs.md).
+/// Embeds and memory: ten tabs open, two embeds playing, the app's memory sampled every second. A killed embed shows its
+/// card with "Tap to reload" and recovers on the user's tap. While it runs a marker file stands; finding it at the next
+/// launch means the app ended under the run (jetsam or a crash). WebKit's own processes are measured from the Mac.
 final class MemoryProofViewController: UIViewController, EmbedObserver {
     private weak var browser: BrowserViewController?
     private let proofs: ProofsController
@@ -46,7 +43,6 @@ final class MemoryProofViewController: UIViewController, EmbedObserver {
         URL(string: "https://www.youtube.com/watch?v=9bZkp7q19f0")!,
         URL(string: "https://www.instagram.com/reel/DDmBy_zRria/")!,
     ]
-    /// Ten sites with real pages, for the open tabs.
     private let sites = [
         "https://www.apple.com", "https://en.wikipedia.org/wiki/Moon", "https://www.nytimes.com",
         "https://www.bbc.com/news", "https://github.com", "https://www.nasa.gov", "https://www.theverge.com",
@@ -64,7 +60,6 @@ final class MemoryProofViewController: UIViewController, EmbedObserver {
     private var sampler: Task<Void, Never>?
     private var opening: Task<Void, Never>?
     private var tabsOpened = 0
-    /// The user's taps on each embed.
     private var taps = [0, 0]
     private var summary: MemoryProofSummary?
     private let name: String
@@ -202,7 +197,6 @@ final class MemoryProofViewController: UIViewController, EmbedObserver {
         let header = "t,footprintMB,availableMB,playingA,playingB,liveTabWebViews,liveEmbeds,tapsA,tapsB,stateA,stateB,audioA,audioB"
         let name = name
         sampler = Task { [weak self, log = proofs.log] in
-            // The marker: removed by Stop; still there at the next launch means the app ended.
             await log.write(["started": ProofLog.stamp()], as: "memory-running", in: .state)
             var second = 0
             while !Task.isCancelled {
@@ -266,7 +260,7 @@ final class MemoryProofViewController: UIViewController, EmbedObserver {
         Signposts.signposter.emitEvent(Signposts.proofEmbedKill, "\(index)")
         let slot = slots[index]
         Task { [weak self, pool = browser.session.pool] in
-            // Each way tried and whether WebKit told of the end (the Duo's first run never did).
+            // Each way tried and whether WebKit told of the end.
             let kill = await pool.killEmbedProcess(in: slot)
             self?.summary?.kills.append("\(ProofLog.stamp()) embed \(index) \(kill.ended ? "killed" : "NOT killed"): \(kill.how)")
         }
@@ -303,7 +297,6 @@ final class MemoryProofViewController: UIViewController, EmbedObserver {
         guard let index = slots.firstIndex(of: slot) else { return }
         switch event {
         case .processTerminated:
-            // The card's stand-in with "Tap to reload" (docs/research/messages.md §8).
             covers[index].isHidden = false
             summary?.kills.append("\(ProofLog.stamp()) embed \(index) process ended")
             if summary?.killedEmbeds.contains(index) == false { summary?.killedEmbeds.append(index) }

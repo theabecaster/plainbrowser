@@ -178,8 +178,7 @@ public final class BrowserWindow: UIWindow {
     private var knownTouches = WindowTouches()
     private var fingerLiftWaiters: [() -> Void] = []
 
-    /// An update intro tried again on a return to Plain watches from now: what came before (the
-    /// launch's touches and keys) no longer counts.
+    /// An update intro tried again on a return to Plain watches from now: what came before does not count.
     public func restartLaunchInputWatch() {
         hasBeenTouched = false
         hasBeenPressed = false
@@ -187,8 +186,8 @@ public final class BrowserWindow: UIWindow {
         watchesLaunchInput = true
     }
 
-    /// Calls `body` once no finger is on this window: now, or after the event the last one lifts
-    /// in. Kept whatever the launch does (`QuietMoment`).
+    /// Calls `body` once no finger is on this window: now, or after the event the last one lifts in. Kept whatever the launch
+    /// does (`QuietMoment`).
     public func whenFingersLift(_ body: @escaping () -> Void) {
         guard fingersDown else { return body() }
         fingerLiftWaiters.append(body)
@@ -212,7 +211,7 @@ public final class BrowserWindow: UIWindow {
         }
         if let presses = event as? UIPressesEvent {
             if watchesLaunchInput { hasBeenPressed = true }
-            // A key the person pressed, whatever has the keys, for a mention's tap waiting meanwhile.
+            // For a mention's tap waiting meanwhile, whatever has the keys.
             activityWatcher?.notePresses(presses)
         }
         #if DEBUG

@@ -9,19 +9,15 @@ import SwiftUI
 import UIKit
 import WebEngine
 
-/// What the app gives Site Comments (docs/research/site-comments.md): Messages' service for the
-/// account, the friends, the blocks and the signed-in session, and the two screens Site Comments
-/// opens but does not own. Set once, when Messages is wired to the window.
+/// What the app gives Site Comments: Messages' service, and the two screens Site Comments opens but does not own. Set once,
+/// when Messages is wired to the window.
 @MainActor public struct SiteCommentsHooks {
     /// Nil: no Site Comments in this window (the page sheet has no row).
     public var messages: MessagesService?
-    /// Shows the Passport screen over the given sheet, and calls back when it has closed, signed
-    /// in or not (Site Comments reads the account again).
+    /// Shows the Passport screen over the given sheet, and calls back when it has closed, signed in or not.
     public var showPassport: ((_ over: UIViewController, _ closed: @escaping @MainActor () -> Void) -> Void)?
-    /// Send in Messages: opens Messages' person picker with this card over the given sheet.
     public var sendInMessages: ((_ card: MessageCard, _ over: UIViewController) -> Void)?
-    /// Plain's data folder (the database's; a temporary one in an isolated test run): the liked
-    /// hearts are kept in it. Nil: they are kept in memory only.
+    /// Plain's data folder, where the liked hearts are kept. Nil: in memory only.
     public var dataDirectory: URL?
 
     public init(
@@ -36,23 +32,18 @@ import WebEngine
     }
 }
 
-/// Site Comments' state in a window. Everything is in memory and goes with the app: a draft per
-/// host, and the comment a link was opened from (the thread comes back at it).
+/// Site Comments' state in a window, in memory only.
 @MainActor final class SiteCommentsUIState {
     var hooks = SiteCommentsHooks()
     /// A draft per host, dropped when another account (or none) takes over (`SiteCommentKeptDrafts`).
     var drafts = SiteCommentKeptDrafts()
     var cameFrom: [String: UUID] = [:]
-    /// The last address the pill's glyph asked about and its key (`hasCommentThread`): worked out
-    /// once per address, not on every chrome update.
+    /// The last address the pill's glyph asked about and its key: worked out once per address, not on every chrome update.
     var pillKey: (url: URL?, isPrivate: Bool, key: String?)?
-    /// Created on the first tap on Site Comments: nothing of it exists at launch or on a page load.
+    /// Created on the first tap on Site Comments.
     var client: LiveSiteCommentsClient?
-    /// The open sheet's model, to follow the account while it is open.
     weak var model: SiteCommentsModel?
     var openInterval: OSSignpostIntervalState?
-    /// The calls that fetch the account's liked comments (`refreshSiteCommentLikes`): signed in,
-    /// never a read of a thread.
     var likesClient: CommentsClient?
     var likesRefreshing = false
     /// The account the hearts were last fetched for at a sign-in.
@@ -62,14 +53,12 @@ import WebEngine
     var mentionOpen: CommentMentionSignpost?
     /// What the person started in the window that the pool does not count (`commentMentionActions`).
     var personActions = 0
-    /// Counts the window's taps, keys and typing (`watchPersonActivity`).
     var activityWatcher: PersonActivityWatcher?
     /// Mention routes waiting for the window's ready turn (`whenReadyForCommentMention`).
     var mentionReadyWaiters: [@MainActor () -> Void] = []
 }
 
 extension BrowserViewController {
-    /// The app's wiring for Site Comments (Messages' service, the Passport screen, Send in Messages).
     public var siteCommentsHooks: SiteCommentsHooks {
         get { siteCommentsUI.hooks }
         set {
@@ -82,9 +71,8 @@ extension BrowserViewController {
                 }
             }
             eraseSiteCommentLikesOnSignOut()
-            // The hearts follow the account (FE-136): fetched after launch, at each sign-in and,
-            // at most hourly, when Plain comes to the front. Never when a sheet opens, so the
-            // fetch says nothing about which site is read.
+            // The hearts follow the account: fetched after launch, at each sign-in and, at most hourly, when Plain comes to
+            // the front. Never when a sheet opens, so the fetch says nothing about which site is read.
             refreshSiteCommentLikes(after: FixedChoices.commentsLikesLaunchDelay)
             if siteCommentsUI.foregroundObserver == nil {
                 siteCommentsUI.foregroundObserver = NotificationCenter.default.addObserver(
@@ -96,8 +84,7 @@ extension BrowserViewController {
         }
     }
 
-    /// Fetches the account's liked comments into the hearts' cache (`CommentLikes.refresh`), off
-    /// the main thread. `force`: a sign-in, whatever the last fetch's age.
+    /// Fetches the account's liked comments into the hearts' cache. `force`: a sign-in, whatever the last fetch's age.
     func refreshSiteCommentLikes(force: Bool = false, after delay: Duration? = nil) {
         guard let messages = siteCommentsUI.hooks.messages, !siteCommentsUI.likesRefreshing,
               messages.account.isReady, let account = messages.account.account?.id else { return }
@@ -112,15 +99,12 @@ extension BrowserViewController {
                 await likes.refresh(account: account) { cursor in try await client.liked(cursor: cursor) }
             }
             self?.siteCommentsUI.likesRefreshing = false
-            // The account's own sites, once per phone: a thread then knows its owner with no
-            // request that would name the site read (`SiteClaims`).
+            // Once per phone: a thread then knows its owner with no request that would name the site read.
             await SiteClaims.shared(for: messages).fetchIfUnknown()
         }
     }
 
-    /// Sign Out erases the hearts this phone filled, whether or not Site Comments is open; a
-    /// sign-in fetches the account's. Observation only: nothing is read or sent until the
-    /// account changes.
+    /// Sign Out erases the hearts this phone filled, whether or not Site Comments is open; a sign-in fetches the account's.
     private func eraseSiteCommentLikesOnSignOut() {
         guard let messages = siteCommentsUI.hooks.messages else { return }
         withObservationTracking {
@@ -145,9 +129,8 @@ extension BrowserViewController {
 
     // MARK: The page sheet's row
 
-    /// The thread the tab's page belongs to: its committed address's host key (with Reader open,
-    /// the article's), nil in a private tab. Worked out here, when the page sheet opens: nothing
-    /// about Site Comments runs on navigation.
+    /// The thread the tab's page belongs to: its committed address's host key (with Reader open, the article's), nil in a
+    /// private tab. Worked out when the page sheet opens: nothing about Site Comments runs on navigation.
     func siteCommentsHost(for tab: WebEngine.Tab) -> String? {
         #if DEBUG
         if SiteCommentsFixtures.requested != nil, !tab.isPrivate, tab.url != nil { return Self.fixtureHost }
@@ -155,9 +138,7 @@ extension BrowserViewController {
         return CommentHost.key(for: tab.url, isPrivate: tab.isPrivate)
     }
 
-    /// The tab's address has a thread: the pill's glyph shows (`ControlRules.pillComments`). A
-    /// string check on the address (`CommentHost.key`), once per address; nothing is made or sent
-    /// before the tap.
+    /// The pill's glyph shows. A string check once per address; nothing is made or sent before the tap.
     func hasCommentThread(_ tab: WebEngine.Tab) -> Bool {
         if let last = siteCommentsUI.pillKey, last.url == tab.url, last.isPrivate == tab.isPrivate { return last.key != nil }
         let key = siteCommentsHost(for: tab)
@@ -165,7 +146,6 @@ extension BrowserViewController {
         return key != nil
     }
 
-    /// The launch's stand-in for the last page (never a private one: those leave no hint).
     func hasCommentThread(placeholder url: URL) -> Bool {
         #if DEBUG
         if SiteCommentsFixtures.requested != nil { return true }
@@ -173,9 +153,8 @@ extension BrowserViewController {
         return CommentHost.key(for: url) != nil
     }
 
-    /// The pill's glyph: the thread of the page on screen opens, as the page sheet's row opens it.
-    /// Messages is made first if the tap came in the moment before it was (Site Comments rides on
-    /// its service).
+    /// The pill's glyph: opens the thread of the page on screen. Messages is made first if the tap came in the moment before it
+    /// was.
     func siteCommentsPillTapped() {
         guard presentedViewController == nil, let tab = currentTab, let host = siteCommentsHost(for: tab) else { return }
         if siteCommentsUI.hooks.messages == nil { MessagesEntry.makeService?() }
@@ -187,8 +166,7 @@ extension BrowserViewController {
         showSiteComments(host: host)
     }
 
-    /// The page sheet's chip ("Comments", after Send): the one tap that opens the thread
-    /// (section 8, "Entry"), as the pill's glyph does. `ControlRules.siteComments` decides.
+    /// The page sheet's chip ("Comments", after Send). `ControlRules.siteComments` decides.
     func siteCommentsMenuItem(for tab: WebEngine.Tab, rules: ControlRules) -> UIAction? {
         var isWired = siteCommentsUI.hooks.messages != nil
         #if DEBUG
@@ -204,13 +182,11 @@ extension BrowserViewController {
 
     // MARK: The sheet
 
-    /// A comment card in Messages was tapped (`SiteCommentLink`): a tab after the one on screen
-    /// loads the site, and the thread opens over it at that comment.
+    /// A comment card in Messages was tapped: a tab after the one on screen loads the site, and the thread opens over it at that
+    /// comment.
     ///
-    /// A mention card (comment mentions, design §3, "The card in the chat") passes `mention`:
-    /// its tab loads the kept `page` instead of the site's root, and from the private side the
-    /// window changes to the regular side first, with no opener (Site Comments has no private
-    /// thread).
+    /// A mention card passes `mention`: its tab loads the kept `page` instead of the site's root, and from the private side the
+    /// window changes to the regular side first (Site Comments has no private thread).
     public func openSiteComments(host: String, comment: UUID?, mention: (page: URL?, signpost: CommentMentionSignpost)? = nil) {
         guard CommentHost.isKey(host), siteCommentsUI.hooks.messages != nil,
               let url = mention?.page ?? URL(string: "https://\(host)/") else {
@@ -222,10 +198,8 @@ extension BrowserViewController {
             if self.isShowingGallery { self.dismissGalleryFading() }
             self.endAddressEditing()
             let previous = self.currentTab
-            // A tab with no address of its own, asked to load the page before it shows, as a
-            // mention's route opens one (`openCommentMention`). One made with the address only
-            // restores it: on the warm web view, whose empty page counts as an address, it stayed
-            // blank (owner, TestFlight 2026-12-13), and on a cold one it loaded twice with `load`.
+            // A tab with no address of its own, asked to load the page before it shows. One made with the address only
+            // restores it: on the warm web view, whose empty page counts as an address, it stays blank.
             let tab: WebEngine.Tab
             if mention != nil, previous?.isPrivate == true {
                 tab = self.session.tabs.newTab()
@@ -240,11 +214,10 @@ extension BrowserViewController {
         if presentedViewController != nil { closeSheet(then: open) } else { open() }
     }
 
-    /// The Site Comments sheet for `host`: a page sheet with medium and large detents in a compact
-    /// window (large at once where the window is short: the SE, the Duo's outer screen), a
+    /// The Site Comments sheet for `host`: a page sheet in a compact window (large at once where the window is short), a
     /// centered form sheet in a regular one. The first read starts here, never before.
     func showSiteComments(host: String, openAt: UUID? = nil) {
-        // A mention's tap (comment mentions, design §5): ended with what the sheet found.
+        // A mention's tap: ended with what the sheet found.
         let mentionOpen = siteCommentsUI.mentionOpen
         siteCommentsUI.mentionOpen = nil
         guard presentedViewController == nil else {
@@ -255,16 +228,14 @@ extension BrowserViewController {
         siteCommentsUI.openInterval = signposter.beginInterval(Signposts.commentsOpen, id: signposter.makeSignpostID())
         let sheetInterval = signposter.beginInterval(Signposts.commentsSheet, id: signposter.makeSignpostID())
         if isEditingAddress { endAddressEditing() }
-        // No field of the browser's keeps the keyboard behind the sheet.
         view.window?.endEditing(true)
 
         let model = makeSiteCommentsModel(host: host, openAt: openAt)
         siteCommentsUI.model = model
-        // Comment mentions: Messages' friends, counts and pending Deletes, and this tab's page.
         let wiring = wireCommentMentions(model)
         weak var sheet: UISheetPresentationController?
         let hosting = UIHostingController(rootView: SiteCommentsView(model: model) {
-            // Writing wants the room: the field's focus moves a phone's sheet to large.
+            // Writing wants the room.
             sheet?.animateChanges { sheet?.selectedDetentIdentifier = .large }
         })
         hosting.modalPresentationStyle = .formSheet
@@ -275,7 +246,6 @@ extension BrowserViewController {
             let height = view.window?.bounds.height ?? view.bounds.height
             Self.shape(presentation, compact: traitCollection.horizontalSizeClass == .compact)
             presentation.selectedDetentIdentifier = height < CGFloat(FixedChoices.commentsShortWindow) ? .large : .medium
-            // A fold, an unfold or a resize moves the sheet between its two forms.
             registration = registerForTraitChanges([UITraitHorizontalSizeClass.self]) { (browser: BrowserViewController, _) in
                 guard let sheet else { return }
                 sheet.animateChanges { Self.shape(sheet, compact: browser.traitCollection.horizontalSizeClass == .compact) }
@@ -284,13 +254,12 @@ extension BrowserViewController {
         model.onClosed = { [weak self, weak model] in
             guard let self else { return }
             if let registration { self.unregisterForTraitChanges(registration) }
-            // The draft stays for this host while the app runs; never on disk.
+            // Kept while the app runs; never on disk.
             if let model { self.siteCommentsUI.drafts.keep(model.draft, for: host, owner: model.draftOwner) }
             wiring?.stop()
             self.endSiteCommentsOpen("closed")
             mentionOpen?.end("cancelled")
         }
-        // A scripted model (UI tests) sets its state up at this moment: that runs too.
         let scripted = model.onFirstShown
         model.onFirstShown = { [weak self, weak model] in
             self?.endSiteCommentsOpen("shown")
@@ -300,11 +269,9 @@ extension BrowserViewController {
         model.onDone = { [weak self] in self?.closeSheet() }
         model.onOpenLink = { [weak self] url, comment in
             guard let self else { return }
-            // Reopening the thread starts at the comment the link was in.
             self.siteCommentsUI.cameFrom[host] = comment
             let ticket = self.sidePaneUI.ticket()
-            // The sheet closes as the tab opens: the app first where one claims the link, else a
-            // new tab after the page, through the entry every tapped link uses.
+            // The app first where one claims the link, else a new tab after the page.
             self.closeSheet { [weak self] in
                 Task { await self?.openLink(url, from: .comments, cause: .late(ticket, door: "siteComments.link")) }
             }
@@ -313,8 +280,7 @@ extension BrowserViewController {
             guard let self, let hosting, let showPassport = self.siteCommentsUI.hooks.showPassport else { return }
             showPassport(hosting) { [weak self, weak model] in
                 guard let self, let model else { return }
-                // Signed in: the sheet is as it was and the action that asked happens once.
-                // Cancelled: nothing happens.
+                // Signed in: the action that asked happens once. Cancelled: nothing happens.
                 let account = self.siteCommentsAccount()
                 if case .signedIn = account { model.signedIn(as: account, resuming: intent) } else { model.accountChanged(account) }
             }
@@ -322,15 +288,12 @@ extension BrowserViewController {
         model.onSendInMessages = { [weak self, weak hosting] comment in
             guard let self, var over: UIViewController = hosting, let send = self.siteCommentsUI.hooks.sendInMessages,
                   let url = SiteCommentLink.url(host: host, comment: comment.id) else { return }
-            // Over the hidden comments when it was asked for there.
             while let next = over.presentedViewController, !next.isBeingDismissed { over = next }
-            // An ordinary card, built here: the host as its title, the author, the text. A copy:
-            // deleting the comment later does not change it.
+            // A copy: deleting the comment later does not change it.
             send(MessageCard(url: url, title: host, caption: comment.body, handle: comment.handle), over)
         }
-        // A tap on a commenter (docs/decisions.md, "Site Comments: a tap on a person"): their
-        // person card over the sheet, one's own Passport, or the sign-in first. Message @leo (a
-        // friend) goes straight to the conversation; Add @leo opens the same card.
+        // A tap on a commenter (docs/decisions.md, "Site Comments: a tap on a person"): their person card over the sheet,
+        // one's own Passport, or the sign-in first. A friend's Message goes straight to the conversation.
         var hasPassport = siteCommentsUI.hooks.messages != nil && PassportHost.shared.isInstalled
         #if DEBUG
         // `-PlainTestComments` with `-PlainPassport comments`: the card on the scripted Passport.
@@ -373,7 +336,6 @@ extension BrowserViewController {
             }
         }
         #if DEBUG
-        // Captures of the scripted states show the menu's Add as a signed-in reader sees it.
         if SiteCommentsFixtures.requested != nil, model.onAddFriend == nil { model.onAddFriend = { _ in } }
         #endif
         model.onBlock = { [weak self, weak model] comment in
@@ -393,8 +355,6 @@ extension BrowserViewController {
         DispatchQueue.main.async { signposter.endInterval(Signposts.commentsSheet, sheetInterval) }
     }
 
-    /// What a mention's tap met (design §5): the comment, its "no longer here" line, an off
-    /// state, or a failed read.
     static func mentionOutcome(_ model: SiteCommentsModel) -> String {
         switch model.phase {
         case .off: "off"
@@ -432,7 +392,6 @@ extension BrowserViewController {
         if let messages = siteCommentsUI.hooks.messages {
             let claims = SiteClaims.shared(for: messages)
             model.claims = claims
-            // Asks the server only for a site this account claims.
             Task { await claims.refresh(ifClaims: host) }
         }
         return model
@@ -458,10 +417,8 @@ extension BrowserViewController {
         return client
     }
 
-    /// Ties a live sheet to Messages and to the tab it opened over (comment mentions,
-    /// `SiteCommentsMentionWiring`). The page is the tab's committed address (`savedURL`: a
-    /// navigation that has not committed leaves it), the article's with Reader open; a private
-    /// tab gives none. Nil for a scripted sheet (UI tests), which sets its own.
+    /// Ties a live sheet to Messages and to the tab it opened over. The page is the tab's committed address (`savedURL`), the
+    /// article's with Reader open; a private tab gives none. Nil for a scripted sheet, which sets its own.
     private func wireCommentMentions(_ model: SiteCommentsModel) -> SiteCommentsMentionWiring? {
         #if DEBUG
         if SiteCommentsFixtures.requested != nil { return nil }
@@ -475,8 +432,7 @@ extension BrowserViewController {
         }
     }
 
-    /// Who is looking, from Messages' account: a Passport with a handle writes; a banned account
-    /// reads; anything else (signed out, no handle yet, a session that ended) is offered sign-in.
+    /// A Passport with a handle writes; a banned account reads; anything else is offered sign-in.
     private func siteCommentsAccount() -> SiteCommentsAccount {
         guard let messages = siteCommentsUI.hooks.messages else { return .signedOut }
         switch messages.account {
@@ -487,15 +443,13 @@ extension BrowserViewController {
         case .banned:
             return .banned(rule: messages.bannedRule)
         case .settingUp(let account) where account.handle != nil:
-            // Signed in: the composer says this phone is still setting up (review §4).
             return .settingUp
         case .loading, .signedOut, .needsHandle, .settingUp, .signInAgain, .updateRequired:
             return .signedOut
         }
     }
 
-    /// While the sheet is open, the composer's place follows the account (a sign-out elsewhere, a
-    /// ban, the ban's rule arriving). Skipped for scripted fixtures, which own their account.
+    /// While the sheet is open, the composer's place follows the account. Skipped for scripted fixtures, which own their account.
     private func followSiteCommentsAccount(for model: SiteCommentsModel) {
         #if DEBUG
         if SiteCommentsFixtures.requested != nil { return }
@@ -517,8 +471,8 @@ extension BrowserViewController {
         }
     }
 
-    /// Compact: two heights and the grabber that says so. Regular: the one centered card, as
-    /// Settings and History (with a medium detent a form sheet hangs from the bottom edge).
+    /// Compact: two heights and the grabber. Regular: one centered card (with a medium detent a form sheet hangs from the bottom
+    /// edge).
     private static func shape(_ sheet: UISheetPresentationController, compact: Bool) {
         sheet.detents = compact ? [.medium(), .large()] : [.large()]
         sheet.prefersGrabberVisible = compact
@@ -534,12 +488,10 @@ extension BrowserViewController {
         return arguments[index + 1]
     }
 
-    /// The host a scripted run names (`-PlainTestCommentsHost`): the tests' pages are served from
-    /// this Mac, which has no thread.
+    /// The host a scripted run names (`-PlainTestCommentsHost`): the tests' own pages have no thread.
     private static var fixtureHost: String { fixtureValue(after: "-PlainTestCommentsHost") ?? SiteCommentsFixtures.host }
 
-    /// `-PlainTestCommentsOpen`: the scripted state opens by itself once a page has loaded, for
-    /// captures. Without it, the page sheet's row opens it.
+    /// `-PlainTestCommentsOpen`: the scripted state opens by itself once a page has loaded, for captures.
     func startSiteCommentsFixtureIfRequested() {
         guard SiteCommentsFixtures.requested != nil, ProcessInfo.processInfo.arguments.contains("-PlainTestCommentsOpen") else { return }
         Task { [weak self] in

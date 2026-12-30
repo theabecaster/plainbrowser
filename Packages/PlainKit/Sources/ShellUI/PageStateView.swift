@@ -5,21 +5,19 @@ import FeatureUI
 import UIKit
 import WebEngine
 
-/// What covers the page when it can't show: it crashed again after the engine's reloads, it
-/// failed to load, or a restored form result waits to be sent again. One sentence and one main
-/// button (docs/ui-reference.md, "Empty and first-run states"), in Plain's words, never WebKit's.
+/// What covers the page when it can't show: it crashed again after the engine's reloads, it failed to load, or a restored
+/// form result waits to be sent again. One sentence and one main button (docs/ui-reference.md, "Empty and first-run
+/// states"), never WebKit's words.
 ///
-/// Where the page could not be reached there is also the lost page to fly while waiting
-/// (`LostPageView`): the world lies behind the sentence, Play Instead starts, and the sentence moves
-/// away with the ground until the round is over. Then Play Again starts the next.
+/// Where the page could not be reached there is also the lost page to fly while waiting (`LostPageView`): the sentence
+/// moves away with the ground until the round is over.
 final class PageStateView: UIView {
     struct State {
         var message: String
         var button: String
         var action: () -> Void
-        /// A quieter second button under the main one, only where a page can't show for a reason
-        /// the user can fix in two places (cellular data off for Plain: Open Settings, or join
-        /// Wi-Fi and Reload).
+        /// A quieter second button under the main one, where the user can fix the cause in two places (cellular data off for
+        /// Plain: Open Settings, or join Wi-Fi and Reload).
         var secondary: (title: String, action: () -> Void)?
         /// Which failed load this is, where the lost page may be flown meanwhile; nil for no game.
         /// The same one again leaves a run alone.
@@ -92,7 +90,7 @@ final class PageStateView: UIView {
         secondaryButton.addAction(UIAction { [weak self] _ in self?.secondaryAction?() }, for: .primaryActionTriggered)
 
         playButton.configuration?.cornerStyle = .capsule
-        // The page's own ink: blue words on the blue wash are 3:1.
+        // The page's own ink: blue words on the blue wash are only 3:1.
         playButton.configuration?.baseForegroundColor = Palette.textPrimary
         playButton.tintColor = Palette.accent
         playButton.isHidden = true
@@ -124,7 +122,6 @@ final class PageStateView: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    /// The tab's paper: private's Coal with its own ink, or the regular one.
     func setPrivate(_ isPrivate: Bool) {
         guard traitOverrides.contains(PrivateLook.self) != isPrivate else { return }
         setPrivateLook(isPrivate)
@@ -346,11 +343,9 @@ final class PageStateView: UIView {
         }
     }
 
-    /// A load that failed for want of the network (`LoadFailure.offline`), as opposed to the site
-    /// or its certificate: where cellular data off for Plain is the reason to name.
-    /// `simulated` (Debug's `-PlainSystemAccess cellular=denied`) counts a host that isn't
-    /// answering or can't be found too, so captures can show the cellular page on a simulator
-    /// that is online.
+    /// A load that failed for want of the network (`LoadFailure.offline`), as opposed to the site or its certificate.
+    /// `simulated` (Debug's `-PlainSystemAccess cellular=denied`) counts a host that isn't answering or can't be found too, so
+    /// captures can show the cellular page on a simulator that is online.
     static func isNetworkFailure(_ error: LoadError, simulated: Bool = false) -> Bool {
         switch error.failure {
         case .offline: true
@@ -359,8 +354,8 @@ final class PageStateView: UIView {
         }
     }
 
-    /// Plain's sentence for a failed load, from the known error cases (`LoadFailure`;
-    /// docs/ui-reference.md, "Wording": never the raw WebKit or server text).
+    /// Plain's sentence for a failed load (`LoadFailure`; docs/ui-reference.md, "Wording"), never the raw WebKit or server
+    /// text.
     static func message(for error: LoadError) -> String {
         error.failure.message
     }

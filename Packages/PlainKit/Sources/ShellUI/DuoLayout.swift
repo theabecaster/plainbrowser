@@ -3,9 +3,8 @@ import CoreGraphics
 import Foundation
 import TabGalleryUI
 
-// The Duo layout system (docs/plan.md, section 6) as plain values, free of UIKit so `swift test`
-// checks every state on macOS. The browser feeds it the root view's geometry, size classes and the
-// fold's reserved regions, never the device or the screen, and applies what it returns.
+// The Duo layout system as plain values, free of UIKit so `swift test` checks every state on macOS. The browser feeds it
+// the root view's geometry, size classes and the fold's reserved regions, never the device or the screen.
 
 /// What the layout is decided from. All rects are in the root view's coordinates.
 struct DuoLayoutInput: Equatable {
@@ -24,8 +23,8 @@ struct DuoLayoutInput: Equatable {
     /// two or more.
     var tabCount: Int
     var focusedPane: Int
-    /// The fold's region (`reservedRegions(kind: .division, options: .includeInactive)`): its
-    /// position even when the screen is flat, where its width is zero.
+    /// The fold's region (`reservedRegions(kind: .division, options: .includeInactive)`), even when the screen is flat, where
+    /// its width is zero.
     var division: CGRect?
     /// The fold is active: the screen is partly folded (book pose).
     var isDivisionActive: Bool
@@ -33,15 +32,12 @@ struct DuoLayoutInput: Equatable {
     var occlusions: [CGRect] = []
     /// The vertical band the floating pill and toast occupy, to test against occlusions.
     var chromeBand: ClosedRange<CGFloat> = 0...0
-    /// The vertical band the tab strip occupies under a top bar, to test against occlusions; nil
-    /// to use `chromeBand`. The strip sits under the status items (`TopChromeGeometry.stripTop`),
-    /// so the camera beside the row is not in its way.
+    /// The vertical band the tab strip occupies under a top bar, to test against occlusions; nil to use `chromeBand`. The
+    /// strip sits under the status items (`TopChromeGeometry.stripTop`), so the camera is not in its way.
     var stripBand: ClosedRange<CGFloat>?
-    /// The status items' corner under a top bar (`StatusCorner`), nil elsewhere. The top bar keeps
-    /// clear of it itself (`TopChromeGeometry.rowClearance`, the strip under it), so the
-    /// occlusion regions inside it (the status items' own region, the camera they wrap) cut
-    /// neither lane: their frames pad the items for interactive content, and cutting the lane
-    /// there left Tabs, Share and More and the strip short of the corner (owner, on the device).
+    /// The status items' corner under a top bar (`StatusCorner`), nil elsewhere. The top bar keeps clear of it itself
+    /// (`TopChromeGeometry.rowClearance`), so the occlusion regions inside it cut neither lane: cutting there would leave the
+    /// bar's buttons and the strip short of the corner.
     var statusCorner: CGRect?
     /// The user opened the side pane (Reader, Find, History next to the page) in this window.
     var sidePaneOpen = false
@@ -80,23 +76,19 @@ struct DuoLayoutInput: Equatable {
 
 /// Where everything goes for one `DuoLayoutInput`.
 struct DuoLayout: Equatable {
-    /// Tab Layout applies here: regular in both size classes and a page at least
-    /// `FixedChoices.sideTabsMinimumPageWidth` wide. Elsewhere the app switcher is the only tab
-    /// list (the Settings row says so).
+    /// Tab Layout applies here: regular in both size classes and a page at least `FixedChoices.sideTabsMinimumPageWidth`
+    /// wide. Elsewhere the app switcher is the only tab list.
     var tabLayoutAvailable: Bool
-    /// The layout in effect: the setting, or Above where even the sidebar's rail would leave the
-    /// page too narrow (`FixedChoices.sidebarRailMinimumPageWidth`); nil where Tab Layout does not
-    /// apply. The Duo's inner screen keeps Left and Right in both orientations.
+    /// The layout in effect: the setting, or Above where even the sidebar's rail would leave the page too narrow
+    /// (`FixedChoices.sidebarRailMinimumPageWidth`); nil where Tab Layout does not apply.
     var tabLayout: TabLayout?
     /// The sidebar is in effect (Left or Right, from the first tab); it may rest Hidden.
     var showsSidebar: Bool
     /// The sidebar is on the trailing side (Right).
     var sidebarOnRight: Bool
-    /// The chrome is a top bar (Safari on the Duo's inner screen, iPad): wherever Tab Layout
-    /// applies. Elsewhere it is the bottom pill (and its button bar or the system's vertical bar).
+    /// The chrome is a top bar: wherever Tab Layout applies. Elsewhere it is the bottom pill.
     var chromeOnTop: Bool
-    /// The tab row is on screen under the top bar's controls (Above in effect; one tab too,
-    /// `FixedChoices.tabRowShowsWithOneTab`).
+    /// The tab row is on screen under the top bar's controls (Above in effect).
     var showsStrip: Bool
     /// The state the sidebar rests in now (the request, limited by split and fold).
     var sidebar: SidebarState
@@ -108,39 +100,30 @@ struct DuoLayout: Equatable {
     var sidebarDockWidth: CGFloat
     /// Expanded floats over the page: docked, it would leave the page under the minimum width.
     var sidebarFloats: Bool
-    /// Expanded, the sidebar opens over the top bar's leading end too (the inner screen's
-    /// portrait): beside it the bar would have less than `FixedChoices.topBarMinimumLane`. True
-    /// whatever state the sidebar is in now, so the host can raise it before it widens.
+    /// Expanded, the sidebar opens over the top bar's leading end too: beside it the bar would have less than
+    /// `FixedChoices.topBarMinimumLane`. True whatever state the sidebar is in now, so the host can raise it before it widens.
     var expandedSidebarCoversChrome: Bool
     /// The strip's height. It floats under the top bar, over the pages, and hides with the bar.
     var stripHeight: CGFloat
     /// A split can show here (regular both ways, each pane at least the minimum width).
     var splitAvailable: Bool
-    /// Both panes are on screen. A window with two panes where the split can't show (the outer
-    /// screen, inner portrait) shows only the focused one, and the pair comes back on unfold.
+    /// Both panes are on screen. A window with two panes where the split can't show shows only the focused one.
     var splitShown: Bool
     /// The panes' frames: one, or two side by side (primary, then secondary).
     var paneFrames: [CGRect]
-    /// The horizontal lane for the pill, the search field and toasts: the focused pane (all the
-    /// pages under a top bar, which acts on the focused one), moved off a floating sidebar, an
-    /// active fold and the camera.
+    /// The horizontal lane for the pill, the search field and toasts: the focused pane (all the pages under a top bar), moved
+    /// off a floating sidebar, an active fold and the camera.
     var chromeLane: ClosedRange<CGFloat>
-    /// The tab strip's lane: `chromeLane`, except that only occlusions in the strip's own band
-    /// (`DuoLayoutInput.stripBand`) cut it. Under the top bar the camera sits beside the row,
-    /// above the strip, so the strip runs on under the status items to the screen's margin.
+    /// The tab strip's lane: `chromeLane`, except that only occlusions in the strip's own band (`DuoLayoutInput.stripBand`)
+    /// cut it.
     var stripLane: ClosedRange<CGFloat>
 
-    /// The focused pane's frame.
     var focusedPaneFrame: CGRect
 
-    /// The side pane can open here: wherever the top bar is (both size classes regular, a page of
-    /// at least `FixedChoices.sideTabsMinimumPageWidth`). Elsewhere Reader, Find and History keep
-    /// their full-screen forms.
+    /// The side pane can open here: wherever the top bar is. Elsewhere Reader, Find and History keep their full-screen forms.
     var sidePaneAvailable: Bool
-    /// The column the side pane takes, nil while it is closed or can't show. Beside the page at
-    /// the trailing end of the pages (`FixedChoices.sidePaneFraction`, at least
-    /// `sidePaneMinimumWidth`); in a split, the second pane's place; partly folded, the half after
-    /// the fold, so neither the page nor the pane crosses it.
+    /// The column the side pane takes, nil while it is closed or can't show: beside the page at the trailing end; in a split,
+    /// the second pane's place; partly folded, the half after the fold, so neither the page nor the pane crosses it.
     var sidePaneColumn: CGRect?
     /// How far the side pane pushes the pages' trailing edge in (0 when it covers a split's second
     /// pane).
@@ -169,23 +152,18 @@ struct DuoLayout: Equatable {
             tabLayout = input.tabLayout
         }
         chromeOnTop = tabLayoutAvailable
-        // The tab row under a top bar is part of the bar and shows with one tab too (D7 A, below);
-        // so does the sidebar, the skinny bar's tab half (it holds New Tab).
         let listsTabs = input.tabCount > 1
-        // The sidebar is the skinny bar's tab half (New Tab lives there): from the first tab
-        // (owner, 2026-12-01; `FixedChoices.sidebarShowsWithOneTab`).
+        // The sidebar holds New Tab, so it shows from the first tab.
         showsSidebar = (tabLayout?.isSidebar ?? false) && (FixedChoices.sidebarShowsWithOneTab || listsTabs)
         sidebarOnRight = tabLayout == .right
-        // D7 A (owner, 2026-11-30): the row is part of the bar, so it shows with one tab too. With
-        // no tabs it has nothing to list and goes (owner, 2026-12-07; an empty band, 2026-12-22).
+        // The row is part of the bar, so it shows with one tab too. With no tabs it has nothing to list.
         showsStrip = tabLayout == .above && input.tabCount > 0 && (FixedChoices.tabRowShowsWithOneTab || listsTabs)
         stripHeight = showsStrip ? CGFloat(FixedChoices.tabStripHeight) : 0
 
         let vertical = input.division.flatMap { Self.verticalFold($0) }
         let minimumPane = CGFloat(FixedChoices.splitMinimumPaneWidth)
-        // A split needs two panes of the minimum width beside the narrowest docked sidebar.
-        // With one tab the rail is not on screen yet, but the split's second page brings it: it
-        // counts already, so Open in Other Pane is never offered for a split that cannot show.
+        // A split needs two panes of the minimum width beside the narrowest docked sidebar. The rail counts even while it
+        // is not on screen: the split's second page brings it.
         let widthForPanes = area.width - ((tabLayout?.isSidebar ?? false) ? rail : 0)
         splitAvailable = regular && widthForPanes >= 2 * minimumPane
         splitShown = splitAvailable && input.paneCount > 1
@@ -271,8 +249,7 @@ struct DuoLayout: Equatable {
             focusedPaneFrame = panes
         }
 
-        // The pane with the whole width (a drag past the page's minimum, or its expand button): it
-        // covers the pages, which keep their frames out of sight, and the top bar spans it.
+        // The pane with the whole width covers the pages, which keep their frames out of sight.
         sidePaneDivider = divider
         sidePaneTakesOver = divider != nil && input.sidePaneTakesOver
         if sidePaneTakesOver { sidePaneColumn = allPanes }
@@ -296,14 +273,12 @@ struct DuoLayout: Equatable {
         }
         var strip = lane
         let corner = chromeOnTop ? input.statusCorner : nil
-        // Only regions within the status zone (above the pages' top) that meet the corner are the
-        // bar's own to clear; anything reaching below it still moves the lanes.
-        // (`FixedChoices.statusZoneRounding`: the region ends at the safe area's top, 81 or 82 pt).
+        // Only regions within the status zone that meet the corner are the bar's own to clear; anything reaching below it
+        // still moves the lanes (`FixedChoices.statusZoneRounding`: the region ends at the safe area's top, 81 or 82 pt).
         let statusZoneBottom = input.pageArea.minY + CGFloat(FixedChoices.statusZoneRounding)
         let occlusions = input.occlusions.filter { region in
-            // A region as wide as the pages leaves no side to keep to, so it moves no lane: an iPad
-            // window short of its screen reports the status bar so (0–756 x 0–32), over the top
-            // bar's row, and the bar had no width (card-side-close, 2026-12-21).
+            // A region as wide as the pages leaves no side to keep to, so it moves no lane: an iPad window short of its screen
+            // reports the status bar so, over the top bar's row, and the bar would have no width.
             if region.minX <= area.minX + 0.5, region.maxX >= area.maxX - 0.5 { return false }
             guard let corner, region.maxY <= statusZoneBottom else { return true }
             return !region.intersects(corner)
@@ -326,9 +301,8 @@ struct DuoLayout: Equatable {
         division.height > division.width ? division : nil
     }
 
-    /// `lane` off an active fold, with `FixedChoices.chromeCreaseClearance` more room on the side
-    /// that faces it (the lane's own margin applies at both ends on top), so the pill and toasts
-    /// keep clearly to their half. A lane that doesn't reach the fold is left as it is.
+    /// `lane` off an active fold, with `FixedChoices.chromeCreaseClearance` more room on the side that faces it. A lane that
+    /// doesn't reach the fold is left as it is.
     static func lane(_ lane: ClosedRange<CGFloat>, clearing fold: CGRect) -> ClosedRange<CGFloat> {
         let off = Self.lane(lane, avoiding: fold.minX...fold.maxX)
         let clearance = CGFloat(FixedChoices.chromeCreaseClearance)

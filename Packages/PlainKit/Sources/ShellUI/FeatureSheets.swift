@@ -11,43 +11,32 @@ import WebEngine
 import WebKit
 #endif
 
-/// The low-frequency screens the shell presents as sheets: Settings, History and the favorites
-/// editor (FeatureUI, SwiftUI). It builds each screen's model over the database and wraps the
-/// view in a hosting controller; the browser presents it.
-///
-/// Like `LiveAddressBarData`, it works before the database opens: until `attach`, it has no
-/// screens to offer and the menu items that open them are disabled.
+/// The low-frequency screens the shell presents as sheets (FeatureUI, SwiftUI): it builds each screen's model over the
+/// database and wraps the view in a hosting controller. Until `attach` it has no screens to offer.
 public final class FeatureSheets {
     private let addressBar: LiveAddressBarData
     private var database: AppDatabase?
-    /// The window's profile, and its history database once open (the main one for Personal).
     private var profile = Profile.defaultID
     private var profileDatabase: AppDatabase?
-    /// Every profile's history database, and the profile list, for Clear History and Data.
     private var profiles: (databases: ProfileDatabases, ids: () -> [ProfileID])?
-    /// Kept across presentations, so a save still queued from the last visit is written (and
-    /// read back) before anything the next visit does.
+    /// Kept across presentations, so a save still queued from the last visit is written before anything the next visit does.
     private var settingsModel: SettingsModel?
     private var favoritesModel: FavoritesModel?
-    /// The Reading List on screen, if any, so pages kept from another app show as they arrive.
+    /// Kept so pages from another app show as they arrive.
     private weak var readingListModel: ReadingListModel?
-    /// Archived Tabs on screen, if any, so it follows the archive (`archiveChanged()`).
     private weak var archiveModel: ArchiveModel?
-    /// The saved packages of the window's profile (tracking-codes), kept while it is the window's:
-    /// the chats' strips, the page sheet's row and the Packages place all read this one.
+    /// The saved packages of the window's profile: the chats' strips, the page sheet's row and the Packages place read this one.
     private var packagesModel: (database: AppDatabase, model: PackagesModel)?
-    /// The window's packages changed owner (a profile change, the database opening).
     var packagesChanged: ((PackagesModel?) -> Void)?
     #if os(iOS)
     /// Settings > AutoFill, over the app's one store; the shell sets it.
     var autoFillModel: AutoFillSettingsModel?
     #endif
-    /// The window's import, kept so leaving its screen never stops it (docs/research/import.md).
+    /// Kept so leaving its screen never stops it.
     private var importModel: ImportModel?
-    /// The database the running (or last) import writes into, fixed as Import is tapped.
+    /// Fixed as Import is tapped.
     private var importTarget: AppDatabase?
-    /// Where an import goes now (the window's profile, private or not), read each time the screen
-    /// opens; the shell sets it.
+    /// Where an import goes now, read each time the screen opens; the shell sets it.
     var importDestination: () -> ImportModel.Destination = { .init(profileName: nil, fromPrivateWindow: false) }
     /// Wires a new import model's actions (the file picker, the system's sheet) to the window.
     var prepareImport: (ImportModel) -> Void = { _ in }
@@ -63,8 +52,7 @@ public final class FeatureSheets {
         packagesChanged?(packages())
     }
 
-    /// Runs after Clear History and Data has cleared Plain's own data: the app empties what the
-    /// system holds for it (Spotlight, saved activities).
+    /// Runs after Clear History and Data: the app empties what the system holds for it (Spotlight, saved activities).
     public var didClearBrowsingData: @Sendable () async -> Void = {}
 
     /// A setting was saved here: the app hands it to its other windows' address bars.
@@ -74,13 +62,11 @@ public final class FeatureSheets {
         await didClearBrowsingData()
     }
 
-    /// The profiles the window has, for Clear History and Data.
     func attachProfiles(_ databases: ProfileDatabases, ids: @escaping () -> [ProfileID]) {
         profiles = (databases, ids)
     }
 
-    /// History and favorites now show `id`'s, from `database` (nil while it opens: the sheets
-    /// wait rather than show another profile's).
+    /// `database` is nil while it opens: the sheets wait rather than show another profile's.
     func useProfile(_ id: ProfileID, database: AppDatabase?) {
         guard id != profile || database !== profileDatabase else { return }
         profile = id
@@ -89,13 +75,12 @@ public final class FeatureSheets {
         packagesChanged?(packages())
     }
 
-    /// Reads the packages again if they were ever read (a return to the app: iCloud may have
-    /// brought some). Off the main thread, like every read.
+    /// Reads the packages again if they were ever read: iCloud may have brought some.
     func refreshPackages() {
         packagesModel?.model.refresh()
     }
 
-    /// The window's profile's saved packages, read once when made; nil while its database opens.
+    /// Nil while the profile's database opens.
     func packages() -> PackagesModel? {
         guard let database = activeDatabase else { return nil }
         if let packagesModel, packagesModel.database === database { return packagesModel.model }
@@ -113,16 +98,14 @@ public final class FeatureSheets {
     }
 
     #if DEBUG
-    /// `-PlainPackagesRenameFails`, isolated Debug runs only: every rename is refused, so captures
-    /// show "Couldn't save.".
+    /// `-PlainPackagesRenameFails`, isolated Debug runs only: every rename is refused.
     private static func packagesStoreForCaptures(_ database: AppDatabase) -> any PackagesStoring {
         let arguments = ProcessInfo.processInfo.arguments
         guard TestIsolation.mode(for: arguments) != .off, arguments.contains("-PlainPackagesRenameFails") else { return database }
         return RenameRefusingStore(base: database)
     }
 
-    /// `-PlainPackagesSeed <count>`, isolated Debug runs only: that many saved packages across
-    /// the carriers, a few received, so captures show the place with one package and with many.
+    /// `-PlainPackagesSeed <count>`, isolated Debug runs only: that many saved packages across the carriers.
     private static func seedPackagesForCaptures(_ model: PackagesModel) {
         let arguments = ProcessInfo.processInfo.arguments
         guard TestIsolation.mode(for: arguments) != .off, let index = arguments.firstIndex(of: "-PlainPackagesSeed"),
@@ -146,10 +129,8 @@ public final class FeatureSheets {
     }
     #endif
 
-    /// The window's import over its profile's data; nil while that is not open.
-    ///
-    /// One per window, whatever its profile: each import writes into the profile the window shows
-    /// when Import is tapped (a running one keeps the database it started with).
+    /// One per window, whatever its profile: each import writes into the profile the window shows when Import is tapped. Nil
+    /// while its data is not open.
     func makeImportModel() -> ImportModel? {
         guard activeDatabase != nil else { return nil }
         if let importModel {
@@ -160,7 +141,6 @@ public final class FeatureSheets {
             destination: importDestination(), offersSystemImport: BrowserDataImport.isAvailable,
             read: { try await ImportReader.read($0) },
             write: { [weak self] contents, source, progress in
-                // Fixed as Import was tapped (`willImport`): the profile the screen named.
                 guard let database = await self?.importTarget else { throw ImportFailure.unreadable }
                 return try await BrowserImporter.run(contents, historySource: source, into: database, progress: progress)
             }
@@ -174,12 +154,10 @@ public final class FeatureSheets {
         return model
     }
 
-    /// The window's profile's history and favorites.
     private var activeDatabase: AppDatabase? {
         profile == Profile.defaultID ? database : profileDatabase.flatMap { database != nil ? $0 : nil }
     }
 
-    /// Every profile but Personal with its history database, read when a clear runs.
     private func otherProfileDatabases() async -> [(ProfileID, AppDatabase)] {
         guard let profiles else { return [] }
         return await profiles.databases.openDatabases(of: profiles.ids())
@@ -187,15 +165,12 @@ public final class FeatureSheets {
 
     var isReady: Bool { activeDatabase != nil }
 
-    /// Writes every visit the shell has queued; history reads and deletes wait for it, so a
-    /// page just visited shows and a cleared visit can't land late.
+    /// Writes every visit the shell has queued; history reads and deletes wait for it, so a cleared visit can't land late.
     private var settleHistory: @MainActor @Sendable () async -> Void {
         { [addressBar] in await addressBar.flush() }
     }
 
-    /// The default page appearance from outside Settings (Use for All Sites, the suggestion),
-    /// through the same owner and write queue as Settings itself: saved,
-    /// applied here and handed to every other window, and an open (or later) Settings sheet shows it.
+    /// The default page appearance from outside Settings, through the same owner and write queue as Settings itself.
     func setDefaultPageAppearance(_ appearance: PageAppearance) async {
         guard let model = makeSettingsModel() else { return }
         await model.setDefaultPageAppearance(appearance)
@@ -208,8 +183,7 @@ public final class FeatureSheets {
             addressBar.apply(settings)
             self?.settingsSaved?(settings)
         }
-        // Read when the clear runs: the model is kept, and the hook and the profiles may be set
-        // after it was made.
+        // Read when the clear runs: the hook and the profiles may be set after the model was made.
         let clearer = LiveBrowsingDataClearer(
             database: database, settle: settleHistory,
             otherProfiles: { [weak self] in await self?.otherProfileDatabases() ?? [] },
@@ -225,7 +199,6 @@ public final class FeatureSheets {
     }
 
     #if os(iOS)
-    /// Settings, with a single Done button.
     /// - Parameter isTabLayoutAvailable: a tab list fits here; otherwise Settings has no Tab
     ///   Layout row.
     ///   - passport: the account and the way to the Passport, for Settings' first row; nil where
@@ -242,8 +215,8 @@ public final class FeatureSheets {
         return Self.sheet(view, identifier: "settingsSheet")
     }
 
-    /// The suggestion bar's Add Card: the card editor alone, with the camera up where the device
-    /// has one that reads text. `onSaved` gets the card once it is in the Keychain.
+    /// The card editor alone, with the camera up where the device has one that reads text. `onSaved` gets the card once it is in
+    /// the Keychain.
     func addCard(startsScanning: Bool, onSaved: @escaping (PaymentCard) -> Void) -> UIViewController? {
         guard let autoFillModel else { return nil }
         return Self.sheet(
@@ -252,25 +225,23 @@ public final class FeatureSheets {
         )
     }
 
-    /// The window's profile's Privacy Report, after the trackers the shell has queued are written.
+    /// After the trackers the shell has queued are written.
     func makePrivacyReportStore() -> ShellPrivacyReportStore? {
         activeDatabase.map { ShellPrivacyReportStore(database: $0, settle: settleHistory) }
     }
 
-    /// A page's Privacy Report; `showsLast30Days` is false in a private tab, which never shows them.
+    /// `showsLast30Days` is false in a private tab, which never shows them.
     func pagePrivacyReport(_ page: PageTrackersReport, showsLast30Days: Bool, onDone: @escaping () -> Void) -> UIViewController? {
         let model = showsLast30Days ? makePrivacyReportStore().map(PrivacyReportModel.init(store:)) : nil
         return Self.sheet(PagePrivacyReportView(page: page, model: model, onDone: onDone), identifier: "privacyReportSheet")
     }
 
-    /// History. `onOpen` gets the page the user tapped.
     func history(onOpen: @escaping (URL) -> Void, onDone: @escaping () -> Void) -> UIViewController? {
         guard let store = makeHistoryStore() else { return nil }
         let model = HistoryModel(store: store)
         return Self.sheet(HistoryView(model: model, onOpen: onOpen, onDone: onDone), identifier: "historySheet")
     }
 
-    /// History for the side pane: the same screen without Done (the pane has its own close).
     func historyPane(onOpen: @escaping (URL) -> Void) -> UIViewController? {
         guard let store = makeHistoryStore() else { return nil }
         let host = UIHostingController(rootView: HistoryView(model: HistoryModel(store: store), onOpen: onOpen, isInPane: true))
@@ -279,8 +250,6 @@ public final class FeatureSheets {
         return host
     }
 
-    /// The Packages sheet over the window's profile's packages, at a package's detail when
-    /// `opening` names one; nil while the database opens.
     func packagesSheet(opening: String?, adding: PackageAddSeed? = nil, actions: PackagesActions, onDone: @escaping () -> Void) -> UIViewController? {
         guard let model = packages() else { return nil }
         return Self.sheet(
@@ -288,8 +257,7 @@ public final class FeatureSheets {
         )
     }
 
-    /// The reading list of the window's profile. `onOpen` gets the page the user tapped (already
-    /// marked read).
+    /// `onOpen` gets the page the user tapped, already marked read.
     func readingList(onOpen: @escaping (URL) -> Void, onDone: @escaping () -> Void) -> UIViewController? {
         guard let database = activeDatabase else { return nil }
         let model = ReadingListModel(store: database)
@@ -297,8 +265,7 @@ public final class FeatureSheets {
         return Self.sheet(ReadingListView(model: model, onOpen: onOpen, onDone: onDone), identifier: "readingListSheet")
     }
 
-    /// Pages kept from another app's share sheet reached the store: an open Reading List or
-    /// Favorites sheet reads it again (each read waits for the edits already made there).
+    /// Pages kept from another app's share sheet reached the store: an open sheet reads it again.
     func shareSavesArrived() {
         let lists = (readingListModel, favoritesModel)
         Task { @MainActor in
@@ -307,8 +274,7 @@ public final class FeatureSheets {
         }
     }
 
-    /// The Favorites sheet: a tap opens a favorite; `startsEditing` opens it with the reorder
-    /// handles showing.
+    /// `startsEditing` opens it with the reorder handles showing.
     func favoritesEditor(
         startsEditing: Bool, onOpen: @escaping (URL) -> Void, onImport: (() -> Void)? = nil, onDone: @escaping () -> Void
     ) -> UIViewController? {
@@ -319,8 +285,7 @@ public final class FeatureSheets {
         return Self.sheet(view, identifier: "favoritesSheet")
     }
 
-    /// Import from Another Browser as a sheet of its own (the start screen, the empty Favorites
-    /// sheet, the system's import), with what `received` holds when the system delivered data.
+    /// `received` in the model holds what the system's import delivered, if anything.
     func importSheet(onDone: @escaping () -> Void) -> UIViewController? {
         guard let model = makeImportModel() else { return nil }
         return Self.sheet(ImportView(model: model, isSheet: true, onDone: onDone), identifier: "importSheet")
@@ -341,13 +306,11 @@ public final class FeatureSheets {
         return Self.sheet(ArchiveView(model: model, footer: footer, onDone: onDone), identifier: "archiveSheet")
     }
 
-    /// The archive changed (`EngineTabs.onArchiveChange`): Archived Tabs, when up, reads it again.
     func archiveChanged() {
         archiveModel?.archiveChanged()
     }
 
-    /// Search Tabs over the switcher: the shown list's open tabs and, for a regular list, `shown`'s
-    /// archive. Opens and restores go to the shell.
+    /// Search Tabs over the switcher: the shown list's open tabs and, for a regular list, `shown`'s archive.
     func tabSearch(
         private isPrivate: Bool, of shown: ProfileID, openTabs: @escaping () -> [OpenTabSearch.Candidate],
         onOpen: @escaping (TabID) -> Void, onRestore: @escaping (ArchivedTab) -> Void, onDone: @escaping () -> Void
@@ -364,14 +327,11 @@ public final class FeatureSheets {
         return (controller, model)
     }
 
-    /// Downloads in progress and finished ones, from the engine's coordinator.
     func downloads<Source: DownloadListSource>(source: Source, onDone: @escaping () -> Void) -> UIViewController {
         Self.sheet(DownloadsView(source: source, onDone: onDone), identifier: "downloadsSheet")
     }
 
-    /// A form sheet: a page sheet in compact width (every screen is a list that wants the room),
-    /// a centered card of the system's form size in a regular window (the Duo's inner screen, an
-    /// iPad), never a phone sheet stretched across a wide screen.
+    /// A page sheet in compact width, a centered card of the system's form size in a regular window.
     private static func sheet(_ view: some View, identifier: String) -> UIViewController {
         let host = UIHostingController(rootView: view)
         host.modalPresentationStyle = .formSheet
@@ -406,9 +366,8 @@ nonisolated struct LiveSettingsStore: SettingsStoring {
     }
 }
 
-/// History for the History screen: `AppDatabase`'s, after the visits the shell has queued are
-/// written. Without that, a page visited a moment ago would be missing, and a visit still on its
-/// way to the recorder could land after a delete and bring the page back.
+/// `AppDatabase`'s history, after the visits the shell has queued are written: a visit still on its way could land after a
+/// delete and bring the page back.
 nonisolated struct ShellHistoryStore: HistoryStoring {
     let database: AppDatabase
     let settle: @MainActor @Sendable () async -> Void
@@ -429,7 +388,6 @@ nonisolated struct ShellHistoryStore: HistoryStoring {
     }
 }
 
-/// The Privacy Report's last 30 days of the window's profile, read off the main thread.
 nonisolated struct ShellPrivacyReportStore: PrivacyReportStoring {
     let database: AppDatabase
     let settle: @MainActor @Sendable () async -> Void
@@ -440,26 +398,19 @@ nonisolated struct ShellPrivacyReportStore: PrivacyReportStoring {
     }
 }
 
-/// Settings > Clear History and Data: history (after the visits the shell has queued, through
-/// the one history writer), cached site icons, every site's remembered choices (permissions,
-/// desktop or mobile, zoom, blocking and cookie banners off, page appearance, pop-ups allowed;
-/// docs/privacy.md), then every cookie, cache and storage entry in the website data store the web
-/// views share, then what the system holds for Plain (`cleared`). Open tabs, favorites and the
+/// Settings > Clear History and Data (docs/privacy.md): history, site icons, every site's remembered choices, then the
+/// website data store the web views share, then what the system holds for Plain (`cleared`). Open tabs, favorites and the
 /// reading list stay.
 nonisolated struct LiveBrowsingDataClearer: BrowsingDataClearing {
-    /// Posted on the main thread once the stored site choices are gone: the in-memory site stores
-    /// and the content blocker empty themselves (`SiteStores`, `BrowserSession`), each behind its
-    /// own queued writes, so no choice outlives its row.
+    /// Posted on the main thread once the stored site choices are gone: the in-memory site stores and the content blocker empty
+    /// themselves, each behind its own queued writes, so no choice outlives its row.
     static let siteSettingsCleared = Notification.Name("plain.siteSettings.cleared")
 
     let database: AppDatabase
     let settle: @MainActor @Sendable () async -> Void
-    /// Every profile but Personal, with its history database: they are cleared too.
     var otherProfiles: @MainActor @Sendable () async -> [(ProfileID, AppDatabase)] = { [] }
     var cleared: @Sendable () async -> Void = {}
-    /// Messages' comment mentions on this phone (docs/research/comment-mentions-design.md §2.2):
-    /// the delivery rows, the take-backs and the Remove My Name marks. Messages' own service.
-    /// False when they could not be removed.
+    /// Messages' comment mentions on this phone. False when they could not be removed.
     var clearCommentMentions: @MainActor @Sendable () async -> Bool = {
         #if canImport(UIKit)
         return await MessagesEntry.service?.clearCommentMentions() ?? true
@@ -468,10 +419,8 @@ nonisolated struct LiveBrowsingDataClearer: BrowsingDataClearing {
         #endif
     }
 
-    /// The comment mentions Messages keeps could not be removed: the clear did not finish.
     struct CommentMentionsNotCleared: Error {}
-    /// Where the clear's notices go (`siteSettingsCleared`, the site icons' pair): `.default` in
-    /// the app; a test's own center, so its clear reaches only its own stores and icon services.
+    /// Where the clear's notices go; a test's own center reaches only its own stores and icon services.
     var notices: NotificationCenter = .default
 
     func clearHistoryAndData() async throws {
@@ -492,7 +441,6 @@ nonisolated struct LiveBrowsingDataClearer: BrowsingDataClearing {
             try await history.clearHistory(since: nil)
             try await history.clearFavicons()
         }
-        // The site choices live in the main database only.
         try await database.clearSiteSettings()
         // Pop-ups' allowed sites live in the settings table (`SiteSettings.swift`).
         try await database.savePopupsAllowedSites([])
@@ -500,18 +448,14 @@ nonisolated struct LiveBrowsingDataClearer: BrowsingDataClearing {
         #if os(iOS)
         await Self.removeWebsiteData(profiles: others.map(\.0))
         #endif
-        // The hearts this phone filled in Site Comments.
         await CommentLikes.shared.erase()
-        // The comment mentions Messages keeps for this phone: a failure fails the clear, as any
-        // other part's does, so it is never reported done while they remain.
+        // A failure fails the clear, so it is never reported done while they remain.
         guard await clearCommentMentions() else { throw CommentMentionsNotCleared() }
         await cleared()
     }
 
     #if os(iOS)
-    /// The stores the tabs use (`AppWebsiteData`): Personal's and each profile's. In an isolated
-    /// test run those are throwaway stores, so clearing never reaches the owner's cookies and
-    /// logins.
+    /// The stores the tabs use; throwaway ones in an isolated test run, so clearing never reaches the user's cookies.
     @MainActor
     private static func removeWebsiteData(profiles: [ProfileID]) async {
         await AppWebsiteData.removeAllData(profiles: profiles)
@@ -519,7 +463,6 @@ nonisolated struct LiveBrowsingDataClearer: BrowsingDataClearing {
     #endif
 }
 
-/// The archive screen's rows: the window's profile's archived tabs only.
 nonisolated struct ProfileArchive: ArchiveStoring {
     let database: AppDatabase
     let profile: ProfileID

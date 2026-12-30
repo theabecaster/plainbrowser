@@ -8,14 +8,12 @@ nonisolated struct SplashError: Error, CustomStringConvertible {
     let description: String
 }
 
-/// What the dive needs that doesn't depend on the screen's size: device, compiled pipelines, the
-/// splash's pictures as textures. Built once, off the main thread, as
-/// the app launches.
+/// What the dive needs that doesn't depend on the screen's size: device, compiled pipelines,
+/// the splash's pictures as textures. Built once, off the main thread, as the app launches.
 ///
-/// `@unchecked Sendable`: every property is a `let` set in `init`, and the kit then moves from
-/// the build queue to the renderer's builder to the render thread, one owner at a time. The
-/// textures are only read; the Metal device, queue, pipeline and sampler
-/// objects are thread-safe.
+/// `@unchecked Sendable`: every property is a `let` set in `init`, and the kit then moves
+/// from the build queue to the renderer's builder to the render thread, one owner at a time.
+/// The Metal device, queue, pipeline and sampler objects are thread-safe.
 nonisolated final class SplashKit: @unchecked Sendable {
     static let sampleCount = 4
 
@@ -31,21 +29,17 @@ nonisolated final class SplashKit: @unchecked Sendable {
     let field: MTLTexture
     let dawn: MTLTexture
     let grain: MTLTexture?
-    /// The fold: its own shaders and pictures, built only for a splash that folds (not under Reduce Motion).
     let fold: SplashFoldKit?
-    /// Library compile, pipeline creation, combined shader compile, and the whole build, in seconds.
     let libraryTime: CFTimeInterval
     let pipelineTime: CFTimeInterval
     let compileTime: CFTimeInterval
     let buildTime: CFTimeInterval
-    /// True when every dive pipeline was satisfied directly from the binary archive without recompiling.
     let archiveHit: Bool
 
     /// `art` is asked for after the shaders are compiled: the pictures are drawn meanwhile.
-    /// `fold`: the fold's pictures, likewise; nil when the splash does not fold (Reduce Motion
-    /// crossfades with no renderer; the iris-only debug path), which compiles and uploads nothing of the fold's.
-    /// `wantsFold` is asked once the dive's part is built: false (the fold's pictures missed the
-    /// first frame, so this launch has no fold) skips the fold's part, so the dive never waits for it.
+    /// `fold`: likewise; nil when the splash does not fold. `wantsFold` is asked once the dive's
+    /// part is built: false (the fold's pictures missed the first frame) skips the fold's part,
+    /// so the dive never waits for it.
     init(art: () -> SplashArt?, fold foldArt: (() -> SplashFoldArt?)? = nil, wantsFold: () -> Bool = { true },
          cacheDirectory: URL? = nil) throws {
         let start = CACurrentMediaTime()
@@ -100,7 +94,6 @@ nonisolated final class SplashKit: @unchecked Sendable {
         buildTime = CACurrentMediaTime() - start
     }
 
-    /// One of the splash's pictures as a texture, read only by the shaders.
     static func texture(_ bitmap: SplashBitmap, device: MTLDevice, queue: MTLCommandQueue) throws -> MTLTexture {
         guard let bytes = bitmap.bytes else { throw SplashError(description: "no texture") }
         return try PaperMetal.texture(bytes: bytes, width: bitmap.width, height: bitmap.height, bytesPerRow: bitmap.bytesPerRow,
@@ -108,8 +101,8 @@ nonisolated final class SplashKit: @unchecked Sendable {
     }
 }
 
-/// The fold's part of the kit (`splashFoldShaderSource`): its pipelines and its pictures. Built with the
-/// kit, off the main thread, for a splash that folds.
+/// The fold's part of the kit: its pipelines and its pictures, built only for a splash that
+/// folds.
 ///
 /// `@unchecked Sendable`: every property is a `let` set in `init` and only read after it.
 nonisolated final class SplashFoldKit: @unchecked Sendable {
@@ -149,15 +142,14 @@ nonisolated final class SplashFoldKit: @unchecked Sendable {
     }
 }
 
-/// Draws one frame of the splash, the fold or the dive, into a texture. The renderer calls it for each
-/// frame on its own thread; tests call it off screen, on a Mac too.
+/// Draws one frame of the splash, the fold or the dive, into a texture; tests call it off
+/// screen, on a Mac too.
 ///
 /// Not thread-safe: one thread at a time has it, as it has the renderer.
 nonisolated final class SplashPainter {
     let kit: SplashKit
     let timeline: SplashTimeline
     private let fold: SplashFoldKit?
-    /// It draws the fold before the dive.
     var folds: Bool { fold != nil }
     private var msaa: MTLTexture?
 
@@ -167,8 +159,8 @@ nonisolated final class SplashPainter {
         timeline = SplashTimeline(layout: layout, theme: kit.art.theme, textured: grained && kit.grain != nil)
     }
 
-    /// One frame: what is in the opening, then the sheet over it, then the corner while it turns.
-    /// `t = .infinity` draws nothing (a clear frame); `t < 0` the still splash, and before that the fold.
+    /// `t = .infinity` draws nothing (a clear frame); `t < 0` the still splash, and before that
+    /// the fold.
     func encode(t: Double, into target: MTLTexture) -> MTLCommandBuffer? {
         guard let cb = kit.queue.makeCommandBuffer() else { return nil }
         if msaa?.width != target.width || msaa?.height != target.height {
@@ -193,7 +185,6 @@ nonisolated final class SplashPainter {
         return cb
     }
 
-    /// The opening and the sheet, wearing `mark`.
     private func encodeSheet(_ uniforms: SplashUniforms, mark: MTLTexture, into enc: MTLRenderCommandEncoder) {
         var u = uniforms
         let size = MemoryLayout<SplashUniforms>.stride
@@ -215,7 +206,7 @@ nonisolated final class SplashPainter {
     }
 
     /// The corner at `progress` of its turn, over the ring that is already drawn: the paper that
-    /// faces the viewer, the shadows on it and on the ring, then the paper that hangs over them.
+    /// faces the viewer, the shadows, then the paper that hangs over them.
     private func encodeCorner(_ fold: SplashFoldKit, at progress: Double, into enc: MTLRenderCommandEncoder) {
         let layout = timeline.layout, unit = Float(layout.unit)
         let shape = SplashFold.shape(progress, unit: layout.unit)
@@ -253,8 +244,8 @@ nonisolated final class SplashPainter {
 nonisolated enum SplashPipelineCache {
     static let archiveVersion: UInt32 = 1
 
-    /// Attempts a strict archive lookup using `.failOnBinaryArchiveMiss` so incomplete or
-    /// mismatched archives are detected and rebuilt instead of silently compiling every launch.
+    /// Looks up with `.failOnBinaryArchiveMiss`, so an incomplete archive is detected and rebuilt
+    /// instead of silently compiling every launch.
     static func makePipeline(
         device: MTLDevice,
         descriptor: MTLRenderPipelineDescriptor,
@@ -347,8 +338,8 @@ nonisolated enum SplashPipelineCache {
 
     static func saveAsync(device: MTLDevice, descriptors: [MTLRenderPipelineDescriptor], url: URL, kind: String) {
         #if targetEnvironment(simulator)
-        // iOS Simulator's virtual Metal driver aborts inside MTLLoader sliceIDForDevice: when
-        // serializing an MTLBinaryArchive. Real iOS devices cache the compiled pipelines normally.
+        // The Simulator's Metal driver aborts inside MTLLoader sliceIDForDevice: when serializing an
+        // MTLBinaryArchive.
         return
         #else
         let pending = PendingSave(device: device, descriptors: descriptors, url: url, kind: kind)

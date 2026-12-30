@@ -44,10 +44,9 @@ nonisolated struct SplashTimeline: Sendable {
     static let diveStart = 0.10
     static let depthIn = 0.10
     static let depthOut = diveStart + (duration - diveStart) * 0.5
-    /// How much nearer the dawn comes as it clears.
     static let dawnZoom: Float = 0.3
-    /// The cut edge's width (points), and how it narrows on the sheet as the camera closes in: by the zoom
-    /// to this power, so it stays the thickness of paper and never becomes a rim.
+    /// The cut edge's width (points), and how it narrows on the sheet as the camera closes in: by
+    /// the zoom to this power, so it never becomes a rim.
     static let edgeWidth: Float = 0.9
     static let edgeNarrows: Float = 0.45
     /// The sheet's shadow in the opening (points), as the Core Animation iris draws it.
@@ -56,32 +55,27 @@ nonisolated struct SplashTimeline: Sendable {
 
     let layout: SplashLayout
     let theme: SplashTheme
-    /// The field has the paper's grain.
     var textured = false
 
-    /// The zoom at `t`. Zooming reads as constant speed when the scale moves evenly in log space,
-    /// so the exponent eases (smoothstep): the opening grows gently, rushes through the screen's
-    /// edges, then lands.
+    /// Zooming reads as constant speed when the scale moves evenly in log space, so the exponent
+    /// eases (smoothstep).
     static func zoom(at t: Double, end: Double) -> Double {
         let u = smooth((t - diveStart) / (duration - diveStart))
         return exp(log(max(end, 1)) * u)
     }
 
-    /// The zoom's keyframes for Core Animation, `steps + 1` of them, evenly spaced over the dive.
     static func zoomKeyframes(end: Double, steps: Int = 48) -> [Double] {
         (0...steps).map { i in
             zoom(at: diveStart + (duration - diveStart) * Double(i) / Double(steps), end: end)
         }
     }
 
-    /// How strong the opening's depth is at `t`: in as the dawn clears, out as the hole opens.
     static func depth(at t: Double) -> Double {
         let rise = smooth(t / depthIn)
         let u = clamp((t - diveStart) / (depthOut - diveStart))
         return rise * (1 - u * u)
     }
 
-    /// How much of the dawn is left at `t`.
     static func dawn(at t: Double) -> Double { 1 - smooth(t / dawnClear) }
 
     static func clamp(_ x: Double) -> Double { min(max(x, 0), 1) }
@@ -90,7 +84,6 @@ nonisolated struct SplashTimeline: Sendable {
         return u * u * (3 - 2 * u)
     }
 
-    /// Uniforms for time `t`; before 0 nothing has moved.
     func uniforms(at t: Double) -> SplashUniforms {
         let still = t < 0
         let time = max(t, 0)
@@ -120,28 +113,24 @@ nonisolated struct SplashTimeline: Sendable {
     }
 }
 
-/// The fold before the dive, on every splash (docs/decisions.md, "Launch splash: the fold first",
-/// "the fold on every splash"): the ring's cut corner lies flat as paper on the first frame, turns over about
-/// the crease, coral side up, and lands as the icon's fold; a beat later the dive starts as on
-/// a splash without the fold. Pure math: Core Animation plays it from these values, on the render
-/// server, and the haptics are scheduled from the same numbers.
+/// The fold before the dive, on every splash (docs/decisions.md, "Launch splash: the fold
+/// first"): the ring's cut corner lies flat on the first frame, turns over about the crease,
+/// coral side up, and lands as the icon's fold. Pure math: Core Animation plays it from these
+/// values, and the haptics are scheduled from the same numbers.
 nonisolated enum SplashFold {
     static let duration = FixedChoices.splashFoldDuration
     static let settle = FixedChoices.splashFoldSettle
-    /// How much later the dive starts on a launch with the fold.
     static var added: Double { duration + settle }
     /// The turn's curve: symmetric, so the roll travels evenly and is seen rolling, not a flap
-    /// that appears and then creeps to rest (design review; the intro mark's (0.5, 0, 0.2, 1) put
-    /// most of the shape change in a few frames).
+    /// that appears and then creeps to rest.
     static let curve: (x1: Double, y1: Double, x2: Double, y2: Double) = (0.33, 0, 0.67, 1)
-    /// The turn counts as landed this close to flat: the paper is within 2 degrees of the ring,
-    /// which no eye separates from lying on it. The tap plays here.
+    /// The turn counts as landed this close to flat: the paper is within 2 degrees of the ring.
+    /// The tap plays here.
     static let landedProgress = 0.99
-    /// The eye's distance for the turn's perspective, in points: the intro mark's (1500 canvas
-    /// units), so the corner rises toward the viewer by the same amount.
+    /// The eye's distance for the turn's perspective, in points (1500 canvas units).
     static let eye = Double(1500 * SplashLayout.unit)
 
-    /// How far the turn has got at `t` seconds after it starts, 0 to 1, on `curve`.
+    /// 0 to 1, at `t` seconds after the turn starts, on `curve`.
     static func progress(at t: Double) -> Double {
         let x = min(max(t / duration, 0), 1)
         // Solve the curve's x(s) = x for s by bisection (x(s) rises monotonically), then y(s).
@@ -159,7 +148,7 @@ nonisolated enum SplashFold {
         return bezier(s, curve.y1, curve.y2)
     }
 
-    /// When the turn lands (`landedProgress`), in seconds after it starts.
+    /// In seconds after the turn starts.
     static let landTime: Double = {
         var lo = 0.0, hi = duration
         for _ in 0..<50 {
@@ -170,16 +159,15 @@ nonisolated enum SplashFold {
     }()
 }
 
-/// The mark straining up under its paper before it breaks through (owner: "it should make it feel like
-/// crumbling paper and then the burst"). One table for the hand and the eye: every grain is a dry crackle
-/// and one uneven step up, a stronger grain a higher one, so the two cannot drift apart. The hand has a
-/// scale of its own (`felt`), so its strength is tuned without moving the picture. Set by hand and the
-/// same at every launch. Seconds from the press's start.
+/// The mark straining up under its paper before it breaks through. One table for the hand and
+/// the eye: every grain is a dry crackle and one uneven step up, so the two cannot drift
+/// apart. The hand has a scale of its own (`felt`), so its strength is tuned without moving
+/// the picture. Seconds from the press's start.
 nonisolated enum SplashPress {
     typealias Grain = (time: Double, intensity: Double, sharpness: Double)
 
-    // To tune the crackle's rhythm and the picture's steps, change these; how strongly it is felt,
-    // `FixedChoices.splashCrackleHapticIntensity`. Gaps of 12 to 45 ms, closer and stronger toward the end.
+    // To tune how strongly it is felt, change `FixedChoices.splashCrackleHapticIntensity`, not
+    // these. Gaps of 12 to 45 ms, closer and stronger toward the end.
     static let grains: [Grain] = [
         (0.000, 0.17, 0.95),
         (0.043, 0.22, 0.70),
@@ -197,16 +185,14 @@ nonisolated enum SplashPress {
     ]
     /// Silence before the mark breaks free, so the hand hears the crackle stop, then the hit.
     static let gap = 0.05
-    /// The weakest and the strongest grain of the table, which `felt` puts on the hand's scale.
+    /// The range that `felt` puts on the hand's scale.
     static let weakest = 0.15, strongest = 0.45
 
-    /// How strongly a grain is felt: its place in the table's range, on the crackle's own scale.
     static func felt(_ grain: Grain) -> Double {
         let scale = FixedChoices.splashCrackleHapticIntensity
         return scale.from + (scale.to - scale.from) * (grain.intensity - weakest) / (strongest - weakest)
     }
 
-    /// From the first grain to the burst.
     static let length = grains[grains.count - 1].time + gap
 
     /// A step is taken in one frame at 120 Hz, then the paper gives back this much of it.
@@ -236,11 +222,11 @@ nonisolated enum SplashPress {
     }
 }
 
-/// What is felt with the fold and the dive (docs/decisions.md, "Launch splash: the fold first").
-/// Times are from each animation's own start, on its own clock, so feel and sight match.
+/// What is felt with the fold and the dive. Times are from each animation's own start, on its
+/// own clock, so feel and sight match.
 nonisolated enum SplashHaptics {
-    /// The paper crackling as the mark strains under it (`SplashPress`). Whole or not at all: an engine
-    /// that is late starts with the burst, not with the end of a crackle.
+    /// The paper crackling as the mark strains under it (`SplashPress`). Whole or not at all: an
+    /// engine that is late starts with the burst.
     static func press(slow k: Double = 1) -> HapticCue {
         HapticCue("splashPress", taps: SplashPress.grains.map { .init(time: $0.time * k, intensity: SplashPress.felt($0), sharpness: $0.sharpness) }, whole: true)
     }
@@ -254,14 +240,13 @@ nonisolated enum SplashHaptics {
         ])
     }
 
-    /// One crisp tap as the corner lands.
     static func fold(slow k: Double = 1) -> HapticCue {
         let tap = FixedChoices.splashFoldHaptic
         return HapticCue("splashFold", taps: [.init(time: SplashFold.landTime * k, intensity: tap.intensity, sharpness: tap.sharpness)])
     }
 
-    /// The build-up: taps from the camera's first movement to the opening clearing the screen,
-    /// closer together and stronger each time, the last and strongest as the zoom completes.
+    /// Taps from the camera's first movement to the opening clearing the screen, closer together
+    /// and stronger each time.
     static func dive(slow k: Double = 1) -> HapticCue {
         let n = max(FixedChoices.splashDiveHapticTaps, 2)
         let span = SplashTimeline.duration - SplashTimeline.diveStart

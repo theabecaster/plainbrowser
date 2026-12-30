@@ -1,10 +1,7 @@
 import DesignSystem
 
-/// What the splash's renderer and the Passport card's turn share (below). The light is plain text,
-/// so the splash's shader source, which uses it, is the same on every platform.
 nonisolated enum PaperMetal {
-    /// The dive's light on paper whose unit normal is `n` (`PaperLight`, shared with pictures made
-    /// ahead on the CPU).
+    /// The dive's light on paper whose unit normal is `n` (`PaperLight`).
     static let lightSource = PaperLight.source
 }
 
@@ -12,15 +9,13 @@ nonisolated enum PaperMetal {
 import Metal
 import QuartzCore
 
-/// What the splash's renderer and the Passport card's turn (`PaperCardKit`) share: paper lit by the
-/// one light, pipelines set up one way, pictures uploaded one way, multisampled targets that never
-/// leave the GPU's tile memory, and the `vertex_id`-indexed grid bent paper is drawn on. Built here once so
-/// they cannot drift apart. The splash uses no depth and no grid, and
-/// `PaperMetalTests.theSplashShadersAreUnchanged` pins its shaders.
+/// What the splash's renderer and the Passport card's turn share, built once here so they
+/// cannot drift apart: the light, pipelines, picture uploads, multisampled targets and the
+/// `vertex_id`-indexed grid. The splash uses no depth and no grid.
 nonisolated extension PaperMetal {
 
-    /// A render pipeline as the splash makes them: 4x MSAA, depth unless told otherwise, premultiplied blending into
-    /// `bgra8Unorm` (gamma space, as Core Animation composes), from the archive when it has it.
+    /// 4x MSAA, depth unless told otherwise, premultiplied blending into `bgra8Unorm` (gamma
+    /// space, as Core Animation composes), from the archive when it has it.
     static func pipeline(
         device: MTLDevice, library: MTLLibrary, vertex: String, fragment: String, archive: (any MTLBinaryArchive)?,
         blend: MTLBlendOperation = .add, samples: Int = SplashKit.sampleCount, depth: Bool = true
@@ -63,8 +58,7 @@ nonisolated extension PaperMetal {
         return s
     }
 
-    /// A picture as a texture the shaders only read. `mipmapped`: its smaller levels made on the GPU
-    /// (shadows blur by reading them).
+    /// `mipmapped`: its smaller levels made on the GPU (shadows blur by reading them).
     static func texture(
         bytes: UnsafeRawPointer, width: Int, height: Int, bytesPerRow: Int, format: MTLPixelFormat = .bgra8Unorm,
         device: MTLDevice, queue: MTLCommandQueue, mipmapped: Bool = false
@@ -83,7 +77,7 @@ nonisolated extension PaperMetal {
         return texture
     }
 
-    /// Multisampled color or depth the size of `like`, never stored: tile memory only on Apple GPUs.
+    /// Never stored: tile memory only on Apple GPUs.
     static func multisampleTarget(device: MTLDevice, _ format: MTLPixelFormat, like: MTLTexture, samples: Int = SplashKit.sampleCount) -> MTLTexture? {
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: like.width, height: like.height, mipmapped: false)
         if samples > 1 {
@@ -99,9 +93,8 @@ nonisolated extension PaperMetal {
         return device.makeTexture(descriptor: d)
     }
 
-    /// Triangles over a `columns` x `rows` grid of vertices numbered row by row, clockwise on screen
-    /// while flat (y down), so the printed side is the front face. The fold's corner is the square
-    /// case.
+    /// Triangles over a `columns` x `rows` grid of vertices numbered row by row, clockwise on
+    /// screen while flat (y down), so the printed side is the front face.
     static func gridIndices(columns: Int, rows: Int) -> [UInt16] {
         var idx: [UInt16] = []
         idx.reserveCapacity((columns - 1) * (rows - 1) * 6)

@@ -4,12 +4,11 @@ import DesignSystem
 import Foundation
 
 /// The splash's field is paper the color of the chosen icon: the start screen's own grain
-/// (`PaperTexture`), as one tile that lightens or darkens whatever field lies under it. It is laid
-/// from the mark's corner, so the pressed-up fibres of the imprint are the fibres that are seen.
+/// (`PaperTexture`), as one tile laid from the mark's corner, so the pressed-up fibres of the
+/// imprint are the fibres that are seen.
 nonisolated enum SplashGrain {
     static let side = PaperTexture.side
 
-    /// The sheet whose grain an icon's field takes: night's quiet one on a dark field.
     static func sheet(for theme: SplashTheme) -> PaperTexture.Sheet { isDark(theme) ? .night : .day }
 
     static func isDark(_ theme: SplashTheme) -> Bool { (theme.field[0].luminance + theme.field[1].luminance) / 2 < 0.1 }
@@ -17,7 +16,7 @@ nonisolated enum SplashGrain {
     /// Bumped with the paper's recipe or the light on a field, so kept tiles are made again.
     static let cacheRecipeVersion: UInt32 = 1
 
-    /// The tile of `theme`'s field on this screen, kept between starts in `directory`.
+    /// Kept between starts in `directory`.
     static func tile(theme: SplashTheme, layout: SplashLayout, in directory: URL? = nil, reads: Bool = true, writeSynchronously: Bool = false) -> SplashBitmap? {
         SplashDiskCache.kept(
             "grain", theme: theme, layout: layout, recipeVersion: cacheRecipeVersion, sizes: [(side, side)], in: directory, reads: reads,
@@ -38,8 +37,8 @@ nonisolated enum SplashGrain {
         let most: Float = sheet == .day ? 6 : 3.5
         let tint = SplashImprintLook.lit(field)
         let mean = max((field.x + field.y + field.z) / 3, 0.2)
-        // Where fibres cross, a fleck stands out that the eye finds again one tile over: held down. So
-        // does a patch a little darker than the next: only what is finer than a fibre's length stays.
+        // Where fibres cross, a fleck stands out that the eye finds again one tile over: held down,
+        // as is a patch a little darker than the next.
         let levels = fine((0 ..< side * side).map { min(max((Float(pixels[$0 * 4 + 1]) - base) / step, -most), most) })
         var bytes = [UInt8](repeating: 0, count: side * side * 4)
         for i in 0 ..< side * side {
@@ -60,7 +59,6 @@ nonisolated enum SplashGrain {
     private static func fine(_ levels: [Float], reach: Int = 10) -> [Float] {
         let last = side - 1, width = Float(2 * reach + 1)
         var soft = levels, line = [Float](repeating: 0, count: side)
-        // Along the rows, then along the columns.
         for (step, next) in [(1, side), (side, 1)] {
             for row in 0 ..< side {
                 let at = row * next
@@ -76,10 +74,10 @@ nonisolated enum SplashGrain {
     }
 }
 
-/// How the light looks on paper of any color: the start screen's cream and night paper
-/// (`StartReliefArt.Look`), carried over to a field's own color. The shade takes the field's weakest
-/// channel first, so a shadow stays the field's hue; the lit edge is the field's own light tone; and
-/// its strength is worked out so that the relief stands as deep to the eye as it does on cream.
+/// How the light looks on paper of any color: the start screen's (`StartReliefArt.Look`),
+/// carried over to a field's own color. The shade takes the field's weakest channel first, so
+/// a shadow stays the field's hue; its strength makes the relief stand as deep to the eye as
+/// on cream.
 nonisolated struct SplashImprintLook: Sendable, Equatable {
     var shade: SIMD3<Float>, foot: SIMD3<Float>
     var sheenGain: Float
@@ -111,13 +109,12 @@ nonisolated struct SplashImprintLook: Sendable, Equatable {
         return (base * (1 + 1.1 * missing)).clamped(lowerBound: .zero, upperBound: SIMD3(repeating: 1.35))
     }
 
-    /// The light tone of a color: nearly white on a pale one, its own hue on a dark one.
+    /// Nearly white on a pale color, its own hue on a dark one.
     static func lit(_ c: SIMD3<Float>) -> SIMD3<Float> {
         let white = 0.6 + 0.35 * min(lightness(c) / 95, 1)
         return c / max(c.max(), 0.01) * (1 - white) + white
     }
 
-    /// CIE L* of an sRGB color.
     static func lightness(_ c: SIMD3<Float>) -> Float {
         func linear(_ v: Float) -> Float { v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
         let y = 0.2126 * linear(c.x) + 0.7152 * linear(c.y) + 0.0722 * linear(c.z)
@@ -125,10 +122,9 @@ nonisolated struct SplashImprintLook: Sendable, Equatable {
     }
 }
 
-/// What the light does to the mark pressed up from under paper, without any color: made ahead of
-/// time by `make` (the start screen's own relief, `StartReliefArt`) and shipped in the app, one for
-/// each grain and screen scale, so that no start draws it, the very first one included.
-/// `SplashImprintTests` holds the files to the code.
+/// What the light does to the mark pressed up from under paper, without any color: made ahead
+/// of time by `make` and shipped in the app, one for each grain and screen scale, so that no
+/// start draws it. `SplashImprintTests` holds the files to the code.
 nonisolated struct SplashImprintMap: Sendable, Equatable {
     var width: Int, height: Int
     /// Three bytes a pixel: turned from the light, toward it, in a wall's foot.
@@ -145,8 +141,7 @@ nonisolated struct SplashImprintMap: Sendable, Equatable {
     /// The mark as the splash's first frame has it, its corner lying flat, in points from its corner.
     static func part(_ sheet: PaperTexture.Sheet) -> StartReliefArt.Part {
         // Night's light shows every step. On a paler field the window lies deeper and the dawn in it
-        // stands higher than on the start screen, or its horizon is a scratch; the ring stays the
-        // strongest line.
+        // stands higher, or its horizon is a scratch.
         let low: CGFloat = sheet == .day ? 0.12 : 0.30, sun: CGFloat = sheet == .day ? 0.62 : 0.34, land: CGFloat = sheet == .day ? 0.70 : 0.62
         let g = StemGeometry(), box = StemGeometry.box, u = SplashLayout.unit
         var place = CGAffineTransform(scaleX: u, y: u).translatedBy(x: -box.minX, y: -box.minY)
@@ -187,7 +182,7 @@ nonisolated struct SplashImprintMap: Sendable, Equatable {
 
     static func fileName(_ sheet: PaperTexture.Sheet, scale: Int) -> String { "imprint-\(sheet == .day ? "day" : "night")-\(scale)x" }
 
-    /// The shipped map; nil when there is none for this scale, or it is not whole.
+    /// Nil when there is none for this scale, or it is not whole.
     static func shipped(_ sheet: PaperTexture.Sheet, scale: CGFloat) -> SplashImprintMap? {
         guard scale == scale.rounded(),
               let url = Bundle.module.url(forResource: fileName(sheet, scale: Int(scale)), withExtension: "bin", subdirectory: "SplashImprint"),
@@ -220,14 +215,13 @@ nonisolated struct SplashImprintMap: Sendable, Equatable {
     }
 }
 
-/// The mark pressed into the chosen icon's own field: two pictures of the light over it, the shade
-/// and the lit edge, as the start screen has them. Colored off the main thread as the scene connects.
+/// The mark pressed into the chosen icon's own field: two pictures of the light over it, the
+/// shade and the lit edge. Colored off the main thread as the scene connects.
 nonisolated struct SplashImprintArt: Sendable {
     let pictures: StartReliefArt.Pictures
     /// Bumped with the shipped maps or the light on a field, so kept pictures are made again.
     static let cacheRecipeVersion: UInt32 = 1
 
-    /// The pictures on this screen, kept between starts in `directory`.
     static func draw(theme: SplashTheme, layout: SplashLayout, in directory: URL?, reads: Bool = true, writeSynchronously: Bool = false) -> SplashImprintArt? {
         let frame = SplashImprintMap.part(SplashGrain.sheet(for: theme)).pictureFrame(scale: layout.scale)
         let size = (width: Int((frame.width * layout.scale).rounded()), height: Int((frame.height * layout.scale).rounded()))
@@ -240,8 +234,7 @@ nonisolated struct SplashImprintArt: Sendable {
         }.map { SplashImprintArt(frame: frame, bitmaps: $0) }
     }
 
-    /// The mark with its corner flat, in the icon's canvas: what throws the rise's shadow. Made with the
-    /// pictures, off the main thread.
+    /// The mark with its corner flat, in the icon's canvas: what throws the rise's shadow.
     nonisolated(unsafe) static let flat: CGPath = {
         let stem = StemGeometry()
         return stem.paper.union(stem.cap)
@@ -267,7 +260,6 @@ nonisolated struct SplashImprintArt: Sendable {
         return draw(map, sheet: SplashGrain.sheet(for: theme), layout: layout) { field.color(at: $0, in: layout.size) }
     }
 
-    /// `field`: the paper's color at a place on the screen.
     static func draw(_ map: SplashImprintMap, sheet: PaperTexture.Sheet, layout: SplashLayout, field: (CGPoint) -> SIMD3<Float>) -> SplashImprintArt? {
         let frame = SplashImprintMap.part(sheet).pictureFrame(scale: layout.scale)
         let width = map.width, height = map.height
@@ -316,7 +308,7 @@ nonisolated struct SplashImprintArt: Sendable {
         return SplashImprintArt(frame: frame, bitmaps: [dark, bright])
     }
 
-    /// How much of the lit edge goes as the color comes in: as on the start screen's paper.
+    /// How much of the lit edge goes as the color comes in.
     static func sheenLeaves(_ theme: SplashTheme) -> Double {
         // A light that suits pale paper is too much on Paper's ink ring.
         theme.hasInkRing ? 1 : (SplashGrain.isDark(theme) ? StartReliefArt.Look.night : .day).sheenLeaves
@@ -324,12 +316,12 @@ nonisolated struct SplashImprintArt: Sendable {
 }
 
 /// The imprint as iOS's launch screen has it (`LaunchMark` in Plain/Assets.xcassets, over
-/// `LaunchBackground`): the same mark, as large and in the same place as on the splash's first
-/// frame, pressed into plain paper, so the P is there from the icon's tap and iOS's fade brings only
-/// the color in under it. The app never draws it: `scripts/make-splash-imprint.sh` makes the files and
-/// `SplashImprintTests` holds them to the code.
+/// `LaunchBackground`): in the same place as on the splash's first frame, so iOS's fade
+/// brings only the color in under it. The app never draws it:
+/// `scripts/make-splash-imprint.sh` makes the files and `SplashImprintTests` holds them to
+/// the code.
 nonisolated enum SplashLaunchImage {
-    /// iOS lays the picture around the screen's centre. Points; even in pixels at every scale.
+    /// Points, around the screen's centre; even in pixels at every scale.
     static let side: CGFloat = 200
     static let files: [(sheet: PaperTexture.Sheet, scale: Int)] = SplashImprintMap.files
 
@@ -358,7 +350,7 @@ nonisolated enum SplashLaunchImage {
     }
 }
 
-/// The icon's field as numbers: its picture, small, read where a place on the screen shows it.
+/// The icon's field as numbers: read where a place on the screen shows it.
 nonisolated struct SplashField {
     private let bitmap: SplashBitmap
     private static let side = 64
@@ -380,10 +372,10 @@ nonisolated struct SplashField {
     }
 }
 
-/// The mark coming up out of its imprint, before the fold (owner: "the logo bursts through"): it strains
-/// at the paper in the small steps of `SplashPress`, breaks free at full speed, stands off the paper for a
-/// moment, larger and over a wider shadow, and settles onto it, once. Its color comes with the first part
-/// of the way up. Pure math, in seconds after the press starts; Core Animation plays it from these values.
+/// The mark coming up out of its imprint, before the fold: it strains at the paper in the
+/// small steps of `SplashPress`, breaks free, stands off the paper for a moment, larger and
+/// over a wider shadow, and settles onto it. Pure math, in seconds after the press starts;
+/// Core Animation plays it from these values.
 nonisolated enum SplashRise {
     /// It breaks free.
     static let burst = SplashPress.length
@@ -391,12 +383,10 @@ nonisolated enum SplashRise {
     static let top = burst + 0.08
     /// It lies flat.
     static let duration = burst + 0.25
-    /// How much larger the mark is at the top: it is nearer.
     static let scale = 1.08
     /// How much of that height the paper gives before it breaks.
     static let strained = 0.4
 
-    /// How high the mark stands: 0 on the paper, 1 at the top.
     static func height(at t: Double) -> Double {
         if t <= 0 || t >= duration { return 0 }
         if t < burst { return strained * SplashPress.strain(at: t) }
@@ -404,31 +394,29 @@ nonisolated enum SplashRise {
         return t < top ? from + (1 - from) * sin(.pi / 2 * (t - burst) / (top - burst)) : (1 + cos(.pi * (t - top) / (duration - top))) / 2
     }
 
-    /// The ring and its flat corner: there within three frames, so none shows it half clear and still.
+    /// There within three frames, so none shows it half clear and still.
     static func ring(at t: Double) -> Double { StartReliefMotion.ramp(t, burst, burst + 0.05) }
     /// The dawn goes on under the ring, so it waits until the ring all but covers it.
     static func dawn(at t: Double) -> Double { StartReliefMotion.ramp(t, burst + 0.04, burst + 0.08) }
 
-    /// The light on the pressed paper: as strong as the start screen's blank imprint, stronger as the paper
-    /// is pulled tighter, and gone little by little as the mark comes down, the fibres it shows on the mark
-    /// with it.
+    /// The light on the pressed paper: stronger as the paper is pulled tighter, and gone little
+    /// by little as the mark comes down.
     static func relief(at t: Double) -> Double {
         // The imprint's last moment before its color.
         let blank = StartReliefMotion.pose(StartReliefMotion.breaks / StartReliefMotion.rests).relief
         return (blank + (1 - blank) * min(SplashPress.strain(at: min(t, burst)), 1)) * (1 - StartReliefMotion.ramp(t, burst + 0.02, burst + 0.2))
     }
 
-    /// The same light once more on top of `relief`, while the paper is pulled: the edges deepen step by
-    /// step and flinch with every grain, so the eye sees at real size what the hand feels (the size alone
-    /// was not seen). None on the imprint at rest, and gone as the ring covers the paper.
+    /// The same light once more on top of `relief`, while the paper is pulled, so the eye sees at
+    /// real size what the hand feels. None on the imprint at rest, and gone as the ring covers
+    /// the paper.
     static func pull(at t: Double) -> Double {
         let p = min(t, burst)
         return min(0.6 * SplashPress.strain(at: p) + 0.4 * SplashPress.flinch(at: p), 1) * (1 - StartReliefMotion.ramp(t, burst, burst + 0.05))
     }
 
-    /// What the mark throws on the paper round it while it is up, on top of its own shadow at rest: down
-    /// and to the right, away from the light, wider and softer the higher it stands. Points. Under the
-    /// strained paper it is already most of what it is at the top: it says how hard the mark pushes.
+    /// What the mark throws on the paper round it while it is up, on top of its own shadow at
+    /// rest: wider and softer the higher it stands. Points.
     static func shadow(at t: Double) -> (offset: CGSize, radius: CGFloat, opacity: Double) {
         func thrown(_ height: Double, _ opacity: Double) -> (CGSize, CGFloat, Double) {
             (CGSize(width: 4 * height, height: 11 * height), 2 + 8 * height, opacity)

@@ -1,26 +1,23 @@
 import Foundation
 import SwiftUI
 
-/// The Passport card's turn as numbers (docs/decisions.md, "Passport: the card turns as paper"):
-/// the angle a drag gives, where a release goes, and the settle spring, in degrees. Pure: the
-/// render thread and the tests read it.
+/// The Passport card's turn as numbers: the angle a drag gives, where a release goes, and the
+/// settle spring, in degrees. Pure: the render thread and the tests read it.
 ///
-/// The angle is signed: positive turns the card's left edge toward the eye and right, as a finger
-/// moving right does. Rest is a multiple of 180; the front is up where cos is positive. A tap always
-/// turns the positive way; a drag follows the finger either way.
+/// The angle is signed: positive turns the card's left edge toward the eye and right, as a
+/// finger moving right does. Rest is a multiple of 180; the front is up where cos is
+/// positive. A tap always turns the positive way.
 nonisolated enum PaperCardMotion {
-    /// The front is up at `degrees`.
     static func frontIsUp(_ degrees: Double) -> Bool {
         cos(degrees * .pi / 180) > 0
     }
 
-    /// The rest nearest `degrees`.
     static func nearestRest(_ degrees: Double) -> Double {
         (degrees / 180).rounded() * 180
     }
 
-    /// Where a drag starting at `start` may go: half a turn either way from a face at rest, and
-    /// between the two faces it lies between when caught in the middle of a turn.
+    /// Where a drag starting at `start` may go: half a turn either way from a face at rest, else
+    /// between the two faces it was caught between.
     static func range(from start: Double) -> ClosedRange<Double> {
         let rest = nearestRest(start)
         if abs(start - rest) < 0.001 { return (rest - 180)...(rest + 180) }
@@ -28,8 +25,7 @@ nonisolated enum PaperCardMotion {
         return low...(low + 180)
     }
 
-    /// The angle under a finger `translation` points from where the drag began: the card's width is
-    /// half a turn, 1:1, from the first frame.
+    /// The card's width is half a turn, 1:1, from the first frame.
     static func dragged(from start: Double, translation: Double, width: Double) -> Double {
         let r = range(from: start)
         return min(max(start + translation / max(width, 1) * 180, r.lowerBound), r.upperBound)
@@ -43,7 +39,7 @@ nonisolated enum PaperCardMotion {
         return translation >= 0 ? -180 : 180
     }
 
-    /// A flick: fast and far enough to mean it (today's rule).
+    /// A flick: fast and far enough to mean it.
     static func isFlick(translation: Double, velocity: Double) -> Bool {
         abs(velocity) > 600 && abs(translation) > 12
     }
@@ -60,8 +56,8 @@ nonisolated enum PaperCardMotion {
         return min(max(nearestRest(angle), r.lowerBound), r.upperBound)
     }
 
-    /// The face a tap turns to, the positive way: from the front's rest to the back, from the back's
-    /// to the front. Mid-turn, the other face from the one the turn heads for, the nearer way round.
+    /// The face a tap turns to, the positive way. Mid-turn, the other face from the one the turn
+    /// heads for, the nearer way round.
     static func tapTarget(angle: Double, heading: Double?) -> Double {
         guard let heading else {
             let rest = nearestRest(angle)
@@ -78,13 +74,11 @@ nonisolated enum PaperCardMotion {
         min(abs(angle - origin), 180)
     }
 
-    /// The finger's speed in points a second as the turn's in degrees a second.
     static func angularVelocity(_ velocity: Double, width: Double) -> Double {
         velocity / max(width, 1) * 180
     }
 }
 
-/// A settle on `Motion.sidePaneSettle`, sampled at any time on any thread.
 nonisolated struct PaperCardSpring: Sendable, Equatable {
     var from: Double
     var target: Double

@@ -3,17 +3,14 @@ import Metal
 import QuartzCore
 import Synchronization
 
-/// A layer drawn from its own thread, at the time each frame will be seen, so the shell's work in the
-/// tap's turn (bars, a sidebar, a layout) holds none of it back: the frame round the page
-/// (`FrameFoldRenderer`) and the ink's surface (`InkFillRenderer`). A subclass says what a frame shows.
+/// A layer drawn from its own thread, at the time each frame will be seen, so the shell's
+/// work in the tap's turn holds none of it back. A subclass says what a frame shows.
 ///
-/// The link, the subclass's targets and the last frame belong to the render thread, which holds the
-/// renderer until it has cleaned up after itself: nobody waits for it.
+/// The link, the subclass's targets and the last frame belong to the render thread, which
+/// holds the renderer until it has cleaned up after itself: nobody waits for it.
 nonisolated class PaperLinkRenderer: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sendable {
-    /// What was drawn, for the signpost.
     struct Record: Sendable {
         var frames = 0
-        /// Media time the first frame was for.
         var first = 0.0
         var last = 0.0
         /// The longest wait between two frames, and how many came more than half a frame late.
@@ -21,7 +18,6 @@ nonisolated class PaperLinkRenderer: NSObject, CAMetalDisplayLinkDelegate, @unch
         var late = 0
         var encodeMost = 0.0
         var encodeSum = 0.0
-        /// The slowest frame on the GPU, and all of them.
         var gpuMost = 0.0
         var gpuSum = 0.0
     }
@@ -50,8 +46,8 @@ nonisolated class PaperLinkRenderer: NSObject, CAMetalDisplayLinkDelegate, @unch
         layer.colorspace = SplashColor.space
         layer.isOpaque = false
         layer.framebufferOnly = true
-        // Three: with two, the frame's way back missed two single frames on the test iPhone (120 Hz),
-        // always the ones where the paper first shows.
+        // Three: with two, single frames were missed at 120 Hz, always the ones where the paper first
+        // shows.
         layer.maximumDrawableCount = 3
         layer.contentsScale = scale
     }
@@ -59,7 +55,6 @@ nonisolated class PaperLinkRenderer: NSObject, CAMetalDisplayLinkDelegate, @unch
     /// Draws one frame, on the render thread. False: nothing to show.
     func draw(into target: MTLTexture, at time: Double, with cb: MTLCommandBuffer) -> Bool { false }
 
-    /// The last thing on the render thread: what `draw` made goes.
     func cleanUp() {}
 
     var record: Record { recorded.withLock { $0 } }

@@ -2,7 +2,6 @@ import CoreGraphics
 import DesignSystem
 import Foundation
 
-/// An sRGB color with alpha, as the icon's generator writes them.
 nonisolated struct SplashColor: Equatable, Sendable {
     var r, g, b: Double
     var a: Double = 1
@@ -35,12 +34,10 @@ nonisolated struct SplashColor: Equatable, Sendable {
 
 /// One app icon's world, for the launch splash: the icon's field, its bloom, the paper of the
 /// ring, the fold and the dawn in the window. The values are the generator's
-/// (Brand/tools/gen_icon.py: `FILL`, `BLOOM`, `PAPER`, `CURL`, `SCENE`, `COLORWAYS`), so the
-/// splash is the icon the user tapped. A test holds them to the generator's file.
+/// (Brand/tools/gen_icon.py: `FILL`, `BLOOM`, `PAPER`, `CURL`, `SCENE`, `COLORWAYS`); a test
+/// holds them to that file.
 ///
-/// One world per icon, light and dark alike, as the Home Screen shows it: the icons' dark fill is
-/// their default one (Brand/tools/gen_icon.py), so the icon, the picker's preview and the splash
-/// are one picture (docs/decisions.md, "App icons: the Home Screen shows the picker's art").
+/// One world per icon, light and dark alike, as the Home Screen shows it.
 nonisolated struct SplashTheme: Equatable, Sendable {
     /// The field's gradient, from (0.2, 0) to (0.8, 1) of the screen, as in the icon.
     var field: [SplashColor]
@@ -52,7 +49,7 @@ nonisolated struct SplashTheme: Equatable, Sendable {
     /// The paper's warm lower right, and the flap's contact shadow on it.
     var paperWarm: SplashColor
     var flapShade: SplashColor
-    /// The paper's top-left light (an ink ring takes much less).
+    /// An ink ring takes much less light.
     var highlight: Double
     /// The fold: crease to free edge, at `curlStops`.
     var curl: [SplashColor]
@@ -81,11 +78,9 @@ nonisolated struct SplashTheme: Equatable, Sendable {
     }
 
     private static let paperLight = [SplashColor(0xFFFDF8), SplashColor(0xFFF6E6), SplashColor(0xFFE6D2)]
-    /// Night's warmer, dimmer paper.
     private static let paperDark = [SplashColor(0xFFF8EE), SplashColor(0xF7EAD8), SplashColor(0xEED8C2)]
     private static let coralCurl = [SplashColor(0xFFB096), SplashColor(0xFF9174), SplashColor(0xFF6E5E), SplashColor(0xEC4A57)]
 
-    /// The app icon: a Lagoon field, cream paper, the coral fold and the dawn.
     static let dawn = SplashTheme(
         field: [SplashColor(r: 0.20, g: 0.86, b: 0.78), SplashColor(r: 0.16, g: 0.45, b: 1.0)],
         bloomNear: SplashColor(0xB8FFE0, alpha: 0.9), bloomFar: SplashColor(0x6B4BFF, alpha: 0.85),
@@ -96,7 +91,6 @@ nonisolated struct SplashTheme: Equatable, Sendable {
         sun: [SplashColor(0xFFF8E8), SplashColor(0xFF9A78), SplashColor(0xFF5A4C)], glow: 1.0
     )
 
-    /// Deep Lagoon at night: the paper ring around a violet night sky and a pale moon.
     static let night: SplashTheme = {
         var t = dawn
         t.field = [SplashColor(r: 0.04, g: 0.12, b: 0.25), SplashColor(r: 0.10, g: 0.06, b: 0.31)]
@@ -113,7 +107,6 @@ nonisolated struct SplashTheme: Equatable, Sendable {
         return t
     }()
 
-    /// Curl Coral as the field, with the fold turned Lagoon Blue.
     static let coral: SplashTheme = {
         var t = dawn
         t.field = [SplashColor(r: 1.0, g: 0.62, b: 0.50), SplashColor(r: 0.93, g: 0.29, b: 0.34)]
@@ -123,7 +116,6 @@ nonisolated struct SplashTheme: Equatable, Sendable {
         return t
     }()
 
-    /// Cream paper as the field, the ring in Night Lagoon ink, the coral fold and the dawn.
     static let paper: SplashTheme = {
         var t = dawn
         t.field = [SplashColor(r: 1.0, g: 0.97, b: 0.92), SplashColor(r: 0.95, g: 0.88, b: 0.78)]
@@ -138,7 +130,6 @@ nonisolated struct SplashTheme: Equatable, Sendable {
 }
 
 extension SplashTheme {
-    /// This icon's sun as `SunArt` draws it (the splash's dawn, the intro's mark).
     nonisolated var sunColors: SunArt.Colors {
         SunArt.Colors(sun.map(\.cgColor), glow: CGFloat(glow))
     }

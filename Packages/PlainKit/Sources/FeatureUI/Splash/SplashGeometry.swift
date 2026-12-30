@@ -3,11 +3,8 @@ import CoreGraphics
 import Foundation
 
 /// The P's counter, the hole the launch dives through, in the icon's 1024 canvas
-/// (`StemGeometry`): the ring's window, less the part the coral fold lies over.
-///
-/// The fold is the ring's own edge turned in over the window's top right, so the opening is a
-/// circle with a bite out of it, and the dive goes through what is left. All of it is known in
-/// closed form, which is what lets the renderer draw the opening's edge sharp at any zoom.
+/// (`StemGeometry`): the ring's window, less the part the coral fold lies over. Known in
+/// closed form, which lets the renderer draw the opening's edge sharp at any zoom.
 nonisolated enum SplashGeometry {
     /// The crease's unit normal, pointing out of the ring (up and right; y runs down).
     static let normal: CGPoint = {
@@ -20,8 +17,8 @@ nonisolated enum SplashGeometry {
         (q.x - StemGeometry.center.x) * normal.x + (q.y - StemGeometry.center.y) * normal.y
     }
 
-    /// Whether the folded flap covers `q`: the flap is the cap the crease cut off the ring,
-    /// mirrored over the crease, so `q` is on it when its mirror image is in the cap.
+    /// The flap is the cap the crease cut off the ring, mirrored over the crease, so `q` is on it
+    /// when its mirror image is in the cap.
     static func flapContains(_ q: CGPoint) -> Bool {
         let a = along(q)
         guard a <= StemGeometry.creaseDistance else { return false }
@@ -30,13 +27,12 @@ nonisolated enum SplashGeometry {
         return hypot(mirrored.x - StemGeometry.center.x, mirrored.y - StemGeometry.center.y) <= StemGeometry.outer
     }
 
-    /// Whether `q` is in the opening: inside the window and clear of the flap.
     static func opens(at q: CGPoint) -> Bool {
         hypot(q.x - StemGeometry.center.x, q.y - StemGeometry.center.y) < StemGeometry.inner && !flapContains(q)
     }
 
-    /// The half of the canvas on one side of a line parallel to the crease, `at` from the ring's centre
-    /// along the crease's normal: a rectangle far larger than the mark.
+    /// The half of the canvas on one side of a line parallel to the crease, `at` from the ring's
+    /// centre: a rectangle far larger than the mark.
     static func side(of at: CGFloat, outward: Bool) -> [CGPoint] {
         let axis = CGPoint(x: -normal.y, y: normal.x), far: CGFloat = 2000, deep = outward ? far : -far
         let on = StemGeometry.center + normal * at
@@ -44,7 +40,7 @@ nonisolated enum SplashGeometry {
     }
 
     /// The flap's nearest point to the ring's centre, along the normal: the cap's far edge
-    /// (the ring's outer radius) mirrored over the crease.
+    /// mirrored over the crease.
     static let flapReach = 2 * StemGeometry.creaseDistance - StemGeometry.outer
 
     /// The centre and radius of the largest circle in the opening: it touches the window's far
@@ -56,13 +52,10 @@ nonisolated enum SplashGeometry {
         return CGPoint(x: StemGeometry.center.x + normal.x * shift, y: StemGeometry.center.y + normal.y * shift)
     }()
 
-    /// How far the opening reaches from the pivot before its edge is first met, in
-    /// `extent.count` evenly spaced directions: entry `i` looks along the angle `2π i / count`,
-    /// from the x axis toward the y axis, which points down.
-    ///
-    /// Closed form, a few hundred operations: a ray from the pivot leaves the opening where it
-    /// first meets the window's circle from inside or the flap's inner edge from outside (the
-    /// ring's outer circle mirrored over the crease). The crease itself lies outside the window.
+    /// How far the opening reaches from the pivot in `extent.count` evenly spaced directions:
+    /// entry `i` looks along the angle `2π i / count`, from the x axis toward the y axis, which
+    /// points down. A ray leaves the opening where it first meets the window's circle from inside
+    /// or the flap's inner edge from outside.
     static let extent: [CGFloat] = {
         let count = 180
         let c = StemGeometry.center
@@ -87,8 +80,8 @@ nonisolated enum SplashGeometry {
         }
     }()
 
-    /// The scale at which the opening, grown around `pivot`, has cleared `bounds`: in every
-    /// direction the scaled opening reaches the screen's edge. `extent` is in `bounds`' units.
+    /// The scale at which the opening, grown around `pivot`, has cleared `bounds`. `extent` is in
+    /// `bounds`' units.
     static func clearingScale(pivot: CGPoint, in bounds: CGRect, extent: [CGFloat]) -> CGFloat {
         var most: CGFloat = 1
         for (i, reach) in extent.enumerated() where reach > 0 {
@@ -101,7 +94,6 @@ nonisolated enum SplashGeometry {
     /// Past the exact fit, so the edge's soft shadow is off the screen too.
     static let clearingMargin: CGFloat = 1.08
 
-    /// From a point inside `bounds` to its edge along a direction.
     static func edgeDistance(from p: CGPoint, in bounds: CGRect, dx: CGFloat, dy: CGFloat) -> CGFloat {
         let tx = dx > 0 ? (bounds.maxX - p.x) / dx : dx < 0 ? (bounds.minX - p.x) / dx : .infinity
         let ty = dy > 0 ? (bounds.maxY - p.y) / dy : dy < 0 ? (bounds.minY - p.y) / dy : .infinity
@@ -113,27 +105,23 @@ nonisolated enum SplashGeometry {
 /// pixel grid, and its pictures (`SplashArt`) are placed from the mark's corner in whole pixels,
 /// so they depend only on the screen's scale: they are drawn before the window has a size.
 nonisolated struct SplashLayout: Equatable, Sendable {
-    /// Clear space around the mark in its picture, for its shadow on the field. Whole points, so
-    /// whole pixels at any scale.
+    /// Clear space around the mark in its picture, for its shadow. Whole points, so whole pixels
+    /// at any scale.
     static let tileMargin: CGFloat = 32
-    /// The dawn is drawn this far past the window's edge (canvas units), under the ring, so
-    /// no edge of it shows while it comes nearer. Less than the ring's width.
+    /// The dawn is drawn this far past the window's edge (canvas units), under the ring, so no
+    /// edge of it shows while it comes nearer.
     static let viewOverscan: CGFloat = 60
 
     let size: CGSize
     let scale: CGFloat
     /// Points per canvas unit.
     let unit: CGFloat
-    /// The mark's box (ring, stem and its drop) on the screen.
     let markRect: CGRect
-    /// The mark's picture and the dawn's, on the screen.
     let tileRect: CGRect
     let viewRect: CGRect
-    /// The ring's centre, the opening's pivot and the window's radius.
     let center: CGPoint
     let pivot: CGPoint
     let holeRadius: CGFloat
-    /// The scale at which the opening has cleared the screen.
     let zoomEnd: CGFloat
 
     static let unit = CGFloat(FixedChoices.splashMarkWidth) / StemGeometry.box.width

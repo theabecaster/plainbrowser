@@ -3,20 +3,17 @@ import Foundation
 import MessagesCore
 import Network
 
-/// People Nearby over Wi-Fi (docs/research/nearby.md): this phone advertises Plain's Bonjour
-/// service under its token and browses for the service, on the Wi-Fi network and on Apple's
-/// peer-to-peer Wi-Fi, both only while the Passport's nearby view is open and the app is in
-/// front. Bonjour on Network.framework, not Bluetooth (WebKit turns off a browser's page scripts
-/// when its Info.plist has a Bluetooth usage string) and not Multipeer Connectivity (deprecated
-/// in iOS 27, and its peer name and discovery info would add nothing the token doesn't carry).
+/// People Nearby over Wi-Fi: this phone advertises Plain's Bonjour service under its token and
+/// browses for the service, on the Wi-Fi network and on Apple's peer-to-peer Wi-Fi, only while the
+/// Passport's nearby view is open and the app is in front. Not Bluetooth: WebKit turns off a
+/// browser's page scripts when its Info.plist has a Bluetooth usage string. Not Multipeer
+/// Connectivity: deprecated in iOS 27.
 ///
-/// What anyone around can see is the service's instance name: a random 22-character token,
-/// never a handle or an account id. No TXT record. Each token gets a fresh listener, so a fresh
-/// port. Bonjour keeps a phone that walked off in its list for minutes, so a found phone counts
-/// as here only while it answers a bare connection (a handshake, no data) every
-/// `nearbyProbeInterval`. Everything a crowd or a flood of fake services could grow is bounded:
-/// phones followed, checks at once and their time, connections taken per second, and how often
-/// the browser's list is read.
+/// Anyone around can see only the service's instance name: a random 22-character token, never a
+/// handle or an account id. No TXT record. Each token gets a fresh listener, so a fresh port.
+/// Bonjour keeps a phone that walked off in its list for minutes, so a found phone counts as here
+/// only while it answers a bare connection (a handshake, no data) every `nearbyProbeInterval`.
+/// Everything a crowd or a flood of fake services could grow is bounded.
 public final class BonjourNearbyTransport: NearbyTransport, @unchecked Sendable {
     /// Plain's People Nearby service. Info.plist must list it under NSBonjourServices: iOS
     /// refuses to advertise or browse a type it doesn't list.
@@ -24,18 +21,16 @@ public final class BonjourNearbyTransport: NearbyTransport, @unchecked Sendable 
     /// Set once the person has continued past the explanation: iOS has asked, or will on start.
     static let askedKey = "PlainNearbyLocalNetworkAsked"
 
-    /// True when this app may use the service: the Local Network usage string and the service
-    /// in NSBonjourServices are both in its Info.plist.
+    /// True when this app may use the service: the Local Network usage string and the service in
+    /// NSBonjourServices are both in its Info.plist.
     public static func isAvailable(in bundle: Bundle = .main) -> Bool {
         bundle.object(forInfoDictionaryKey: "NSLocalNetworkUsageDescription") != nil
             && (bundle.object(forInfoDictionaryKey: "NSBonjourServices") as? [String])?.contains(serviceType) == true
     }
 
-    /// How a followed phone has answered its checks.
     struct Standing: Equatable, Sendable {
         var lastProbe: TimeInterval = -.infinity
         var lastAnswer: TimeInterval = -.infinity
-        /// Checks missed in a row.
         var misses = 0
         var probing = false
     }
@@ -48,9 +43,9 @@ public final class BonjourNearbyTransport: NearbyTransport, @unchecked Sendable 
         var attempt = 0
     }
 
-    /// The phones to check now, in order: first those that answered lately (so people on the
-    /// list never go for want of a slot), then new ones, then those that keep missing, which are
-    /// checked only every `nearbyProbeBackoff`; the oldest check first within each.
+    /// The phones to check now, in order: first those that answered lately (so people on the list never
+    /// go for want of a slot), then new ones, then those that keep missing, checked only every
+    /// `nearbyProbeBackoff`; the oldest check first within each.
     static func due(_ standings: [String: Standing], now t: TimeInterval) -> [String] {
         func rank(_ s: Standing) -> Int {
             if t - s.lastAnswer <= FixedChoices.nearbyForget { 0 } else if s.misses < FixedChoices.nearbyProbeMisses { 1 } else { 2 }
@@ -73,7 +68,6 @@ public final class BonjourNearbyTransport: NearbyTransport, @unchecked Sendable 
     private let defaults: UserDefaults
     private let stack: BonjourStack
     private let clock: @Sendable () -> TimeInterval
-    /// Every wait is multiplied by this (tests run the rules in milliseconds).
     private let timeScale: Double
     // Everything below is confined to `queue`.
     let queue = DispatchQueue(label: "dev.abrahamgonzalez.plainbrowser.nearby", qos: .userInitiated)
@@ -88,8 +82,8 @@ public final class BonjourNearbyTransport: NearbyTransport, @unchecked Sendable 
     private var listenerAttempt = 0
     private var pathWatch: (any BonjourPathWatching)?
     private var broadcast: String?
-    /// This phone's own last names, kept across sessions: the browser finds them too, and
-    /// Bonjour can keep a rotated one, so they are never checked or heard.
+    /// This phone's own last names, kept across sessions: Bonjour can keep a rotated one, and the
+    /// browser finds them too, so they are never checked or heard.
     private var ownNames: [String] = []
     private var peers: [String: Peer] = [:]
     private var lastIngest: TimeInterval = -.infinity
@@ -99,14 +93,10 @@ public final class BonjourNearbyTransport: NearbyTransport, @unchecked Sendable 
     private var lastRadio: NearbyRadio?
     private var runs = 0
 
-    /// - Parameter defaults: where the "asked" mark lives.
     public convenience init(defaults: UserDefaults = .standard) {
         self.init(defaults: defaults, stack: .network)
     }
 
-    /// - Parameters:
-    ///   - stack: the Network.framework parts (scripted in tests).
-    ///   - clock: monotonic seconds.
     init(
         defaults: UserDefaults, stack: BonjourStack,
         clock: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }, timeScale: Double = 1
@@ -117,8 +107,8 @@ public final class BonjourNearbyTransport: NearbyTransport, @unchecked Sendable 
         self.timeScale = timeScale
     }
 
-    /// iOS has no call that says whether Local Network is allowed (TN3179): the explanation shows
-    /// until the person has continued once, and a refusal shows up as `.radio(.unauthorized)`.
+    /// iOS has no call that says whether Local Network is allowed (TN3179): the explanation shows until
+    /// the person has continued once, and a refusal shows up as `.radio(.unauthorized)`.
     public var authorization: NearbyAuthorization {
         defaults.bool(forKey: Self.askedKey) ? .allowed : .notDetermined
     }
@@ -192,8 +182,7 @@ public final class BonjourNearbyTransport: NearbyTransport, @unchecked Sendable 
         emit(.radio(radio))
     }
 
-    /// Runs `work` after `delay` on the queue, unless the transport stopped (or stopped and
-    /// started again) in between.
+    /// Runs `work` after `delay` on the queue, unless the transport stopped in between.
     private func later(_ delay: TimeInterval, _ work: @escaping @Sendable () -> Void) {
         let run = runs
         queue.asyncAfter(deadline: .now() + delay * timeScale) { [weak self] in
@@ -216,7 +205,6 @@ public final class BonjourNearbyTransport: NearbyTransport, @unchecked Sendable 
         browser.start(queue: queue)
     }
 
-    /// A fresh browser after `delay`: a refused or failed one never comes back by itself.
     private func restartBrowser(after delay: TimeInterval) {
         browser?.cancel()
         browser = nil
@@ -236,10 +224,9 @@ public final class BonjourNearbyTransport: NearbyTransport, @unchecked Sendable 
             // Local Network is allowed now: advertising can't be refused any more.
             applyAdvertising()
         case .waiting(denied: true), .failed(denied: true):
-            // Local Network is off, or iOS's alert is still up and the system refused before the
-            // person answered (TN3179). Asked again every few seconds with a fresh browser, so an
-            // Allow (in the alert or in Settings) takes effect without closing the view; nothing
-            // is advertised meanwhile.
+            // Local Network is off, or iOS's alert is still up and the system refused before the person
+            // answered (TN3179). Asked again every few seconds with a fresh browser, so an Allow takes effect
+            // without closing the view; nothing is advertised meanwhile.
             report(.unauthorized)
             restartBrowser(after: FixedChoices.nearbyDeniedRetry)
         case .waiting(denied: false):
@@ -261,9 +248,8 @@ public final class BonjourNearbyTransport: NearbyTransport, @unchecked Sendable 
         registered = false
     }
 
-    /// Advertises the current token once the browser has shown Local Network is allowed. A
-    /// listener made while iOS's alert was still up was refused and never retried by itself: the
-    /// phone listed nobody and nobody listed it (the owner's test, 2026-12-07).
+    /// Advertises the current token, only once the browser has shown Local Network is allowed: a
+    /// listener made while iOS's alert is still up is refused and never retries by itself.
     private func applyAdvertising() {
         guard isStarted, browserReady, let broadcast else {
             stopListener()
@@ -271,8 +257,7 @@ public final class BonjourNearbyTransport: NearbyTransport, @unchecked Sendable 
         }
         if listener != nil {
             guard listenerName != broadcast else { return }
-            // A rotated token gets a fresh listener, so a fresh port: the old name is withdrawn
-            // with the old listener, and the two are not tied by a port.
+            // A rotated token gets a fresh listener, so a fresh port that doesn't tie the two names.
             stopListener()
         }
         guard let listener = stack.listener(broadcast) else { return report(.unsupported) }
@@ -284,7 +269,6 @@ public final class BonjourNearbyTransport: NearbyTransport, @unchecked Sendable 
             guard let self, let listener, listener === self.listener else { return }
             switch state {
             case .ready:
-                // Registered within a few seconds, or made again.
                 later(FixedChoices.nearbyRegisterTimeout) { [weak self] in
                     guard let self, listenerAttempt == attempt, !registered else { return }
                     advertiseAgain(after: 0)
@@ -303,14 +287,13 @@ public final class BonjourNearbyTransport: NearbyTransport, @unchecked Sendable 
         listener.start(queue: queue)
     }
 
-    /// The listener is made again, under the current token.
     private func advertiseAgain(after delay: TimeInterval) {
         stopListener()
         later(delay) { [weak self] in self?.applyAdvertising() }
     }
 
-    /// Reads the browser's list now, or a second after the last read: a list that changes all the
-    /// time (fake services coming and going) is read at most once a second.
+    /// Reads the browser's list now, or a second after the last read: a list that changes all the time is
+    /// read at most once a second.
     private func ingestSoon() {
         guard !ingestScheduled else { return }
         ingestScheduled = true
@@ -327,7 +310,7 @@ public final class BonjourNearbyTransport: NearbyTransport, @unchecked Sendable 
     private func ingest() {
         guard isStarted, let browser else { return }
         lastIngest = now
-        // Bounded: the followed phones' names and a few hundred more (each has up to a few ways in).
+        // Bounded: each phone has up to a few ways in.
         let results = browser.results(limit: FixedChoices.nearbyPeersAtMost * 8)
         var listed: [String: [NWEndpoint]] = [:]
         for result in results {
@@ -369,13 +352,11 @@ public final class BonjourNearbyTransport: NearbyTransport, @unchecked Sendable 
         peers.removeAll()
     }
 
-    /// Once a second: tops up the listener's connection budget and runs the checks that are due.
     private func tick() {
         listener?.connectionLimit = FixedChoices.nearbyConnectionsPerSecond
         probeDue()
     }
 
-    /// Starts the checks that are due, a few at a time (`due`).
     private func probeDue() {
         guard isStarted, lastRadio == .ready else { return }
         let running = peers.values.count { $0.probe != nil }

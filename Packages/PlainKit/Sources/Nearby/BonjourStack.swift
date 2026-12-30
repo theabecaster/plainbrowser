@@ -1,21 +1,18 @@
 import Foundation
 import Network
 
-// The parts of Network.framework People Nearby's Wi-Fi transport uses, behind small protocols so
-// the transport's rules (what it does when Local Network is refused, when the alert is still up,
-// when a listener dies) run in tests against scripted parts. `BonjourStack.network` is the real
-// one; every callback arrives on the queue the part was started on.
+// The parts of Network.framework People Nearby's Wi-Fi transport uses, behind small protocols so the
+// transport's rules run in tests against scripted parts. `BonjourStack.network` is the real one; every
+// callback arrives on the queue the part was started on.
 
-/// A browser's or a listener's state, as the transport needs it.
 enum BonjourPartState: Equatable, Sendable {
     case ready
-    /// Waiting for a network. `denied`: Local Network is off for the app, or its alert is still
-    /// up (kDNSServiceErr_PolicyDenied, TN3179).
+    /// Waiting for a network. `denied`: Local Network is off for the app, or its alert is still up
+    /// (kDNSServiceErr_PolicyDenied, TN3179).
     case waiting(denied: Bool)
     case failed(denied: Bool)
 }
 
-/// One service the browser lists: its instance name and where to reach it.
 struct BonjourFound: Sendable {
     var name: String
     var endpoint: NWEndpoint
@@ -23,10 +20,8 @@ struct BonjourFound: Sendable {
 
 protocol BonjourBrowsing: AnyObject {
     var onState: ((BonjourPartState) -> Void)? { get set }
-    /// The list changed. Nothing is read here: a list that changes all the time is read at
-    /// most once a second (`results`), so a flood of fake services costs one read a second.
+    /// The list changed. Nothing is read here; call `results`, at most once a second.
     var onResultsChanged: (() -> Void)? { get set }
-    /// The list now, at most `limit` services.
     func results(limit: Int) -> [BonjourFound]
     func start(queue: DispatchQueue)
     func cancel()
@@ -34,7 +29,6 @@ protocol BonjourBrowsing: AnyObject {
 
 protocol BonjourListening: AnyObject {
     var onState: ((BonjourPartState) -> Void)? { get set }
-    /// The service is registered: phones around can find it now.
     var onRegistered: (() -> Void)? { get set }
     /// Connections it takes before it stops taking more (topped up each second).
     var connectionLimit: Int { get set }
@@ -50,8 +44,8 @@ protocol BonjourProbing: AnyObject {
     func cancel()
 }
 
-/// The local network the phone is on right now (Wi-Fi or wired, not a phone's hotspot): its
-/// subnet, as "192.168.1.0/24" or an IPv6 /64; nil when there is none.
+/// The local network the phone is on right now (Wi-Fi or wired, not a phone's hotspot): its subnet, as
+/// "192.168.1.0/24" or an IPv6 /64; nil when there is none.
 protocol BonjourPathWatching: AnyObject {
     var onChange: ((String?) -> Void)? { get set }
     func start(queue: DispatchQueue)
@@ -60,7 +54,6 @@ protocol BonjourPathWatching: AnyObject {
 
 struct BonjourStack: Sendable {
     var browser: @Sendable () -> any BonjourBrowsing
-    /// A listener advertising this name; nil when the system can't make one.
     var listener: @Sendable (_ name: String) -> (any BonjourListening)?
     var probe: @Sendable (NWEndpoint) -> any BonjourProbing
     var path: @Sendable () -> any BonjourPathWatching
@@ -195,8 +188,7 @@ private final class NetworkPath: BonjourPathWatching, @unchecked Sendable {
 
     func start(queue: DispatchQueue) {
         monitor.pathUpdateHandler = { [weak self] path in
-            // A local network: Wi-Fi or wired (the simulator's network is the Mac's). Never
-            // cellular or a phone's hotspot, where one public address is shared by strangers.
+            // Never cellular or a phone's hotspot, where one public address is shared by strangers.
             guard path.status == .satisfied, !path.isExpensive else { return (self?.onChange?(nil)) ?? () }
             let local = path.availableInterfaces.filter { $0.type == .wifi || $0.type == .wiredEthernet }.map(\.name)
             self?.onChange?(local.lazy.compactMap(Self.subnet).first)

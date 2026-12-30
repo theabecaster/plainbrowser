@@ -30,12 +30,11 @@ public enum NearbyFailure: Error, Equatable, Sendable {
     case unsupported
 }
 
-/// The server's side of People Nearby: publish this phone's token, ask about heard ones, end.
 public protocol NearbyDirectory: Sendable {
     func publish(id: Data, card: Data) async throws(NearbyFailure)
     func resolve(_ ids: [Data]) async throws(NearbyFailure) -> [NearbyEntry]
-    /// Who else is on the view behind this phone's network address (the caller's own live `id`).
-    /// The cards in the answer stay sealed: only a heard token opens one.
+    /// Who else is on the view behind this phone's network address (the caller's own live `id`). The cards in
+    /// the answer stay sealed: only a heard token opens one.
     /// - Parameter lan: this phone's local network key (`NearbyCard.lanKey`).
     func around(id: Data, lan: String) async throws(NearbyFailure) -> [NearbyEntry]
     /// This phone's meet code for a published id: an Add that carries it shows here live.
@@ -44,19 +43,16 @@ public protocol NearbyDirectory: Sendable {
     func end(id: Data) async
 }
 
-/// Messages' signed-in session, as People Nearby uses it.
 public protocol NearbyAPI: Sendable {
     var apiBaseURL: URL { get }
     var clientHeader: String { get }
     func authorizedData(for request: URLRequest) async throws -> (Data, HTTPURLResponse)
-    /// An Add from People Nearby that carries this code shows live (a `CodeScan` from People
-    /// Nearby), for `FixedChoices.nearbyCodeLife`.
+    /// An Add from People Nearby that carries this code shows live, for `FixedChoices.nearbyCodeLife`.
     func allowNearbyMeetCode(_ code: String) async
 }
 
 extension MessagesService: NearbyAPI {}
 
-/// `PUT /v1/nearby`, `POST /v1/nearby/resolve` and `DELETE /v1/nearby` over Messages' session.
 public struct NearbyServerDirectory: NearbyDirectory {
     let api: any NearbyAPI
 

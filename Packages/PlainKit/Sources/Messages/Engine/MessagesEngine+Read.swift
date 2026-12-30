@@ -3,13 +3,12 @@ import Foundation
 import MessagesCore
 import PlainSQLite
 
-// The store read as the UI's value types (docs/messages-storage.md §8, §9): the conversation
-// list, requests, friends, blocks, and one conversation's window of messages.
+// The store read as the UI's value types (docs/messages-storage.md §8, §9).
 extension MessagesEngine {
     private static func date(_ ms: Int64) -> Date { Date(timeIntervalSince1970: Double(ms) / 1000) }
 
-    /// What the list's line (and a quote) says for a hidden message: never its words, its
-    /// caption, a file's name or a card's title (docs/decisions.md, "Hidden messages").
+    /// What the list's line (and a quote) says for a hidden message: never its words, its caption,
+    /// a file's name or a card's title (docs/decisions.md, "Hidden messages").
     nonisolated static func hiddenText(kind: Int64, marked: Bool, attachments: [Int64] = []) -> String {
         if marked { return HiddenLines.message }
         switch StoredMessageKind(rawValue: kind) {
@@ -20,14 +19,13 @@ extension MessagesEngine {
         }
     }
 
-    /// The photo and video kinds of a media message without a caption, for its line; empty for
-    /// any other message (one indexed read, only when the line needs it).
+    /// The photo and video kinds of a media message without a caption, for its line; empty for any
+    /// other message.
     private nonisolated static func mediaKinds(kind: Int64, body: String?, message: Int64, in db: Database) throws -> [Int64] {
         guard StoredMessageKind(rawValue: kind) == .media, body == nil else { return [] }
         return try Int64.fetchAll(db, sql: "SELECT kind FROM attachment WHERE message_id = ? AND kind IN (0, 1)", arguments: [message])
     }
 
-    /// Whether a message of this kind is hidden by its chat's Hide Media.
     nonisolated static func mediaKind(_ kind: Int64) -> Bool {
         switch StoredMessageKind(rawValue: kind) {
         case .card, .media, .file: true
@@ -35,9 +33,9 @@ extension MessagesEngine {
         }
     }
 
-    /// A photo message's line ("2 Photos") is made here, in the reader's language, from its
-    /// attachments' kinds (0 photo, 1 video): the stored title was written in the language Plain
-    /// had when the message arrived, and is used only when the kinds are not known.
+    /// A photo message's line ("2 Photos") in the reader's language, from its attachments' kinds (0
+    /// photo, 1 video). The stored title is in the language Plain had when the message arrived:
+    /// used only when the kinds are not known.
     private nonisolated static func previewText(
         kind: Int64, state: Int64, body: String?, cardTitle: String?, cardCaption: String?, cardURL: String?, mediaKinds: [Int64] = []
     ) -> String {
@@ -55,9 +53,8 @@ extension MessagesEngine {
         }
     }
 
-    /// Undo Send: 2 minutes from the send (`unsendWindowMs`); a message the server never
-    /// confirmed (still going up, or "Not Delivered" though it may have arrived) can be taken back
-    /// for as long as a recipient takes an unsend (`unsendAcceptWindowMs`).
+    /// 2 minutes from the send (`unsendWindowMs`); a message the server never confirmed can be
+    /// taken back for as long as a recipient takes an unsend (`unsendAcceptWindowMs`).
     nonisolated static func canUnsend(age: UInt64, confirmed: Bool) -> Bool {
         age <= MessagesRules.unsendWindowMs || (!confirmed && age <= MessagesRules.unsendAcceptWindowMs)
     }
@@ -70,33 +67,25 @@ extension MessagesEngine {
         }
     }
 
-    /// Reads and publishes every list; called after any change. It returns once a round that
-    /// began after the call has ended.
+    /// Reads and publishes every list; called after any change. It returns once a round that began
+    /// after the call has ended.
     ///
-    /// Rounds run one at a time, in one task (the pump). A read suspends, and so does the work
-    /// between a read and its lists going out, so two rounds side by side could send the older
-    /// read last: a photo just fetched, or a name just changed, stayed unseen until the next
-    /// change (the cause of the profile photo tests' timeouts under load). Numbering the calls
-    /// alone does not fix that: which data a call holds depends on when its read runs.
+    /// Rounds run one at a time, in one task (the pump): side by side, the older read could go out
+    /// last. A round covers every call made before it began, so the lists sent last are never older
+    /// than the last call whose round could read. A round whose read fails sends nothing and still
+    /// ends the wait of the calls it covered.
     ///
-    /// Each call takes a number. The pump runs rounds while a call is not covered; a round
-    /// covers every call made before it began, and its read starts after them. So the lists
-    /// sent last are never older than the last call whose round could read (a round whose read
-    /// fails sends nothing, and still ends the wait of the calls it covered: the next call
-    /// publishes). A caller waits for at most the round under way and one more, never for calls
-    /// that come after it. A call made from inside a round (a round's own work reaches back
-    /// here, through the trust snapshot) only asks for another round and returns: waiting
-    /// there would wait for itself. For the same reason a round's work must never await a
-    /// detached task that calls this: that task does not carry the round's mark, so it would
-    /// wait for a round that cannot start until the one awaiting it ends.
+    /// A call from inside a round (its own work reaches back here through the trust snapshot) only
+    /// asks for another round: waiting there would wait for itself. For the same reason a round's
+    /// work must never await a detached task that calls this: that task does not carry the round's
+    /// mark.
     func publishAll() async {
         guard !signOutQuarantined, let s = scope else { return }
         let key = s.key
         s.publishRequested &+= 1
         let mine = s.publishRequested
-        // The pump runs if it does not: a task started during a round carries the round's mark
-        // with it (`Task {}` inherits it) and may call this long after that round and the pump
-        // ended. The mark only means "do not wait".
+        // A task started during a round inherits its mark and may call this long after that round
+        // and the pump ended: the mark only means "do not wait".
         if s.publishPump == nil {
             s.publishPump = Self.$bound.withValue(key) {
                 LifecycleGateContext.$heldEngines.withValue([]) {
@@ -108,7 +97,6 @@ extension MessagesEngine {
         await withCheckedContinuation { s.publishWaiters.append((target: mine, done: $0)) }
     }
 
-    /// The pump of `publishAll`: rounds, one after another, until every call is covered.
     private func pumpPublishes() async {
         while let s = scope, s.publishCovered < s.publishRequested {
             let target = s.publishRequested
@@ -122,7 +110,6 @@ extension MessagesEngine {
         scope?.publishPump = nil
     }
 
-    /// One round of `publishAll`: one read transaction, then its lists.
     private func publishOnce() async {
         guard !signOutQuarantined, let s = scope, let startStore = s.store, let own = s.own else { return }
         if let hook = publishHook, await hook(.beforeRead) == false { return }
@@ -135,23 +122,21 @@ extension MessagesEngine {
             var friends: [Friend] = []
             var blocked: Set<String> = []
             var unsent = 0
-            /// Friends' photos as stored: account id and file name.
             var photos: [(account: String, file: String)] = []
             /// Changed contacts with an active conversation that has no waiting row yet.
             var keyRowMissing: Set<String> = []
-            /// The quick reactions' row (`ReactionUses.quickRow`).
             var quickReactions: (revision: UInt64, rows: QuickReactions) = (0, .defaults)
         }
         let waits = waitsSQL()
-        // Countdowns are read against server time, shown on this phone's clock (§14 G2).
+        // Countdowns are read against server time, shown on this phone's clock.
         let serverNow = serverNowMs
         let wallNow = nowMs
         let ownAccount = own.account
         let lists = try? await readStore.read { db -> Lists in
             var out = Lists()
-            // Chats that may have a running countdown: only those are folded for their row. The
-            // longest a countdown can run is its length plus every +5 Min; a provisional own send
-            // has no server time yet.
+            // Only chats that may have a running countdown are folded for their row. The longest
+            // one can run is its length plus every +5 Min; a provisional own send has no server
+            // time yet.
             let maxExtendMs = Int64(MessagesRules.countdownMaxExtensions) * Int64(MessagesRules.countdownExtendSeconds) * 1000
             let countdownChats = try Int64.fetchSet(
                 db,
@@ -161,7 +146,7 @@ extension MessagesEngine {
                     """,
                 arguments: [StoredMessageState.unsent.rawValue, maxExtendMs, Int64(clamping: serverNow)]
             )
-            // Others' Read shows only while this account sends its own (plan §5, M18).
+            // Others' Read shows only while this account sends its own.
             let receiptsOn = try Self.readReceiptsOn(db)
             out.blocked = try String.fetchSet(db, sql: "SELECT account_id FROM block")
             out.quickReactions = try Self.quickReactions(in: db, nowMs: wallNow)
@@ -170,12 +155,10 @@ extension MessagesEngine {
                 db,
                 sql: "SELECT c.account_id, a.file_name FROM contact c JOIN attachment a ON a.id = c.avatar_attachment_id WHERE a.state = 2 AND a.file_name IS NOT NULL"
             ).map { (account: $0["account_id"], file: $0["file_name"]) }
-            // Groups' photos, each under its own key (`ProfilePhotos.groupKey`: never a person's).
-            // Only an accepted group this account is in: a request shows none until Accept (as
-            // a stranger's own photo never shows in a request), and a group left or deleted
-            // shows none. And only the picture the newest word names: every phone that holds
-            // the same word shows the same thing. The one before it stays on screen only while
-            // the new one is on its way; once that fails for good, the group shows none.
+            // Groups' photos, each under its own key (`ProfilePhotos.groupKey`). Only an accepted
+            // group this account is in: a request, a group left or deleted shows none. And only the
+            // picture the newest word names; the one before it stays on screen only while the new
+            // one is on its way.
             out.photos += try Row.fetchAll(
                 db,
                 sql: """
@@ -220,8 +203,7 @@ extension MessagesEngine {
                     """,
                 arguments: [me, me]
             )
-            // Members whose key change waits for Accept, by conversation (few: a scan of the
-            // changed contacts only).
+            // Members whose key change waits for Accept, by conversation.
             var keyChanged = [Int64: [Friend]]()
             for r in try Row.fetchAll(
                 db,
@@ -252,7 +234,7 @@ extension MessagesEngine {
                     arguments: [me]
                 )
             }
-            // Hidden marks, by chat (few: what the person hid by hand).
+            // What the person hid by hand, by chat.
             var hiddenMarks = [String: Set<String>]()
             for r in try Row.fetchAll(db, sql: "SELECT conversation, message FROM hidden_mark") {
                 hiddenMarks[r["conversation"], default: []].insert(r["message"])
@@ -282,7 +264,7 @@ extension MessagesEngine {
                     let kinds = try Int64.fetchAll(db, sql: "SELECT kind FROM attachment WHERE message_id = ? AND kind IN (0, 1)", arguments: [r["m_id"] as Int64])
                     preview = Self.hiddenText(kind: r["m_kind"], marked: lastMarked, attachments: kinds)
                 } else if hasMessage {
-                    // A countdown's words without the line old builds read (§14 G10).
+                    // A countdown's words without the line old builds read.
                     let shownBody = (r["m_body"] as String?).map { body in
                         (r["m_countdown_line"] as Int64?).map { CountdownBody.display(body, line: $0 == 0 ? nil : Int($0)) } ?? body
                     }
@@ -300,16 +282,15 @@ extension MessagesEngine {
                     if isGroup, let adder: String = r["adder_account"] {
                         from = Friend(id: adder, handle: r["adder_handle"] ?? "", name: r["adder_name"], isBlocked: out.blocked.contains(adder))
                     }
-                    // A request from a blocked account is not shown (the server holds its rows too).
+                    // A request from a blocked account is not shown (the server holds its rows
+                    // too).
                     guard let from, !from.isBlocked else { continue }
                     var request = FriendRequest(
                         id: id, direction: .incoming, from: from, preview: preview, receivedAt: Self.date(r["last_activity_at"]), isGroup: isGroup,
                         groupTitle: isGroup ? (r["title"] as String?) : nil
                     )
-                    // A link's card shows as a card, its picture with it once fetched (owner,
-                    // 2026-12-07: a request's card shows its picture before the accept).
-                    // A DM's only: its one message is the request's, while a group invite's
-                    // latest message is anyone's in the group, and stays a line of text.
+                    // A request's card shows its picture before the accept. A DM's only: a group
+                    // invite's latest message is anyone's in the group, and stays a line of text.
                     if !isGroup, (r["m_kind"] as Int64?) == StoredMessageKind.card.rawValue, (r["m_state"] as Int64?) != StoredMessageState.unsent.rawValue,
                        let messageID = r["m_id"] as Int64?, let url = (r["card_url"] as String?).flatMap(URL.init(string:)) {
                         let extras = (r["card_data"] as Data?).flatMap { try? JSONDecoder().decode(StoredCardData.self, from: $0) }
@@ -349,8 +330,8 @@ extension MessagesEngine {
                 summary.hidesMedia = hidesMedia
                 summary.previewMessageID = lastClient
                 summary.previewIsHidden = previewIsHidden
-                // Deleted before, here or by another phone of the account (the account's record of
-                // the delete reaches a phone that never held the chat: lead, 2026-12-16).
+                // Deleted before, here or by another phone of the account (its record reaches a
+                // phone that never held the chat).
                 summary.wasCleared = (r["cleared"] as Int64? ?? 0) > 0 || (r["deleted_before"] as Int64? ?? 0) == 1
                 // Plain Team's mark on the last message (stored for its account only): its kind.
                 if hasMessage, !own, !lastUnsent, !previewIsHidden, let team = r["m_team"] as String? {
@@ -361,8 +342,8 @@ extension MessagesEngine {
                 if state == .unverifiable {
                     summary.readOnlyReason = .unverifiable
                 } else if state == .left {
-                    // Out of the group by this account's own leave (from another of its devices),
-                    // or by an admin's remove: the last change's actor says which.
+                    // Out of the group by this account's own leave, or by an admin's remove: the
+                    // last change's actor says which.
                     summary.readOnlyReason = (r["self_acted_last"] as Int64?) == 1 ? .left : .removed
                 }
                 summary.isAdmin = isGroup && (r["my_role"] as Int64?) == 1
@@ -395,8 +376,8 @@ extension MessagesEngine {
             out.requests.sort { a, b in
                 a.direction != b.direction ? a.direction == .incoming : a.receivedAt > b.receivedAt
             }
-            // The account's friends with no active DM here (a chat deleted, here or on another
-            // phone; a new phone): still friends (api §8 "Friends"), with no chat to open.
+            // Friends with no active DM here: still friends (wire §8 "Friends"), with no chat to
+            // open.
             for f in try Row.fetchAll(
                 db,
                 sql: """
@@ -418,10 +399,10 @@ extension MessagesEngine {
         }
         guard let lists else { return }
         if let hook = publishHook { _ = await hook(.afterRead) }
-        // A waiting key change has its Accept row wherever it is shown (cheap: only while one waits).
+        // A waiting key change has its Accept row wherever it is shown.
         await reconcileKeyNotices(lists.keyRowMissing)
         // The extension's snapshot first: once the list says a chat hides more and its delivered
-        // rows go, a push the extension starts reads that already (Codex code round 6).
+        // rows go, a push the extension starts reads that already.
         await writeTrustSnapshotIfNeeded()
         // Signed out meanwhile: nothing of that account goes out.
         guard s.live, !signOutQuarantined, startStore.sameLease(s.store) else { return }
@@ -455,14 +436,13 @@ extension MessagesEngine {
             journalEntries = []
         }
         let now = nowMs
-        // Countdowns read against server time, shown on this phone's clock (chat-timer-plan §14 G2).
+        // Countdowns are read against server time, shown on this phone's clock.
         let serverNow = serverNowMs
         let sampledNow = sampledServerNowMs
         let wallNow = now
-        // HTTP `Date` headers have whole-second resolution, so an in-sync clock naturally differs by
-        // up to ~1 s between responses. Apply the wall-clock shift only when server and wall clocks
-        // genuinely diverge (beyond `CountdownChoices.dueWindowMs`, §13.4's 2 s tolerance) so a
-        // countdown's displayed end never jitters on every response.
+        // `Date` headers have whole-second resolution: the wall clock is shifted only when the
+        // clocks differ by more than `CountdownChoices.dueWindowMs`, so a countdown's displayed end
+        // never jitters.
         let skewMs: UInt64 = serverNow >= wallNow ? serverNow - wallNow : wallNow - serverNow
         let shift: Bool = skewMs > CountdownChoices.dueWindowMs
         let wall: @Sendable (UInt64) -> UInt64 = { serverMs in
@@ -482,8 +462,8 @@ extension MessagesEngine {
                     """,
                 arguments: [conversationID]
             ) else { return ([], false, 0, nil) }
-            // Comment mentions (design §2.1, rule c): a card is a mention card only in an
-            // accepted DM, not a request either way, whose peer is not blocked.
+            // A mention card only in an accepted DM, not a request either way, whose peer is not
+            // blocked.
             let mentionCards = CommentMentionRules.isMentionCard(
                 isDM: (conversation["kind"] as Int64) == 0, isAccepted: (conversation["state"] as Int64) == StoredConversationState.active.rawValue,
                 isRequest: (conversation["outgoing_request"] as Int64) == 1, senderBlocked: (conversation["peer_blocked"] as Int64) == 1
@@ -510,8 +490,8 @@ extension MessagesEngine {
             let hasEarlier = rows.count > limit
             let window = rows.prefix(limit).reversed()
             let ids = window.map { $0["id"] as Int64 }
-            // A group's joins and leaves, from its stored membership changes (their `seq` is the
-            // conversation's): the ones inside the window, after this account came in.
+            // A group's joins and leaves inside the window, after this account came in (their `seq`
+            // is the conversation's).
             var notices: [(sortKey: Int64, item: MessageItem)] = []
             if (conversation["kind"] as Int64) == 1 {
                 let from = hasEarlier ? (window.first?["seq"] as Int64?) ?? Int64.max : 0
@@ -557,7 +537,7 @@ extension MessagesEngine {
                 if let shown: String = r["shown"] { leftOut[r["message_id"], default: []].append(shown) }
             }
             let media = try Self.attachments(of: ids, directory: attachments, in: db)
-            // Countdowns on this page (chat-timer-plan §13): the fold for each, and who the people are.
+            // The fold for each countdown on this page, and who the people are.
             let countdowns = try Self.readCountdowns(
                 ids,
                 conversationRow: conversationRow,
@@ -569,8 +549,8 @@ extension MessagesEngine {
                 wallNowMs: wallNow,
                 in: db
             )
-            // Change messages (+5, cancel) on this page: drawn as a line only when their countdown's
-            // fold accepted them (§13.1); any other stays the reply it is.
+            // Change messages (+5, cancel) are drawn as a line only when their countdown's fold
+            // accepted them; any other stays the reply it is.
             var changes = [Int64: CountdownChange]()
             let changeRows = try Row.fetchAll(
                 db,
@@ -602,7 +582,6 @@ extension MessagesEngine {
             ) {
                 files[r["message_id"]] = (r["file_name"], r["state"])
             }
-            // Quotes: the targets that are still here.
             let replyIDs = window.compactMap { $0["reply_to_id"] as Int64? }
             var quotes = [Int64: MessageItem.ReplyQuote]()
             if !replyIDs.isEmpty {
@@ -624,7 +603,7 @@ extension MessagesEngine {
                         sender: .init(accountID: account, handle: r["handle"], name: r["display_name"], isMe: account == me),
                         text: unsent ? nil : Self.previewText(
                             kind: r["kind"], state: r["state"],
-                            // A countdown's words without the line old builds read (chat-timer-plan §14 T21).
+                            // A countdown's words without the line old builds read.
                             body: (r["body"] as String?).map { CountdownBody.display($0, line: (r["countdown_line"] as Int64?).map { Int($0) }) },
                             cardTitle: r["card_title"], cardCaption: r["card_caption"], cardURL: r["card_url"],
                             mediaKinds: try Self.mediaKinds(kind: r["kind"], body: r["body"], message: r["id"], in: db)
@@ -637,13 +616,12 @@ extension MessagesEngine {
             let waiting = (conversation["outgoing_request"] as Int64) == 1
             var items = [MessageItem]()
             items.reserveCapacity(ids.count)
-            // Where a face can stand: a message that left, with its place (group-seen). An unsent
-            // or unsupported message holds its place with no face (`item` nil).
+            // Where a face can stand. An unsent or unsupported message holds its place with no face
+            // (`item` nil).
             var places: [(seq: Int64, item: Int?)] = []
             var sortKeys = [Int64]()
             sortKeys.reserveCapacity(ids.count)
-            // Someone changing the group's photo several times in a row is one line, the last:
-            // a photo line directly followed by the same person's next one is left out.
+            // Several photo changes in a row by one person are one line, the last.
             var coalesced = Set<Int64>()
             var lastPhotoLine: (id: Int64, account: String, sortKey: Int64)?
             for r in window {
@@ -736,7 +714,6 @@ extension MessagesEngine {
                 let held = (r["outbox_state"] as Int64?) == StoredOutboxState.waiting.rawValue
                 var reply = (r["reply_to_id"] as Int64?).flatMap { quotes[$0] }
                 if reply == nil, let target = ID16(blob: r["reply_to_client_id"] as Data?) {
-                    // "Original message not available".
                     reply = MessageItem.ReplyQuote(messageID: target.uuidString, sender: nil, text: nil)
                 }
                 items.append(MessageItem(
@@ -780,9 +757,9 @@ extension MessagesEngine {
                         return m
                     }
                 }
-                // A bubble takes faces; "Message unsent" and "Update Plain to see this message." are
-                // lines, and a face whose place is one of them shows nowhere: it never steps back
-                // onto an older message.
+                // A bubble takes faces; "Message unsent" and "Update Plain to see this message."
+                // are lines, and a face whose place is one of them shows nowhere: it never steps
+                // back onto an older message.
                 if let seq = r["seq"] as Int64? {
                     switch content {
                     case .notice: break
@@ -794,15 +771,15 @@ extension MessagesEngine {
             }
             // Where one page would begin: the first message at or after the page's oldest stored
             // row (a run of photo changes counts its rows; joins, leaves and key changes count
-            // none, and those before it are left to the read). Only when there is more than a page.
+            // none). Only when there is more than a page.
             var newestPage: String?
             let pageRows = min(limit, pageSize)
             if pageRows > 0, rows.count > pageRows {
                 let boundary: Int64 = rows[pageRows - 1]["sort_key"]
                 if let first = sortKeys.firstIndex(where: { $0 >= boundary }) { newestPage = items[first].id }
             }
-            // A group's faces: each member under the last message they read (group-seen). Read
-            // Receipts off: nobody's (protocol §9B).
+            // Each member under the last message they read. Read Receipts off: nobody's (protocol
+            // §9B).
             if (conversation["kind"] as Int64) == 1, receiptsOn, !places.isEmpty {
                 try Self.placeFaces(conversationRow: conversationRow, me: me, places: places, items: &items, in: db)
             }
@@ -826,10 +803,9 @@ extension MessagesEngine {
         return page ?? ([], false, 0, nil)
     }
 
-    /// The user's answer as their reaction from the tap on (answers-as-reactions): an answer still
-    /// waiting in the countdown runner's journal (a held clock, a read gate) has no reaction row
-    /// yet, so its emoji stands in for the stored one until it drains: the chip is there at once
-    /// and the capsules hand over to it. Only on someone else's countdown that runs.
+    /// An answer still waiting in the countdown runner's journal has no reaction row yet: its emoji
+    /// stands in for the stored one until it drains, so the chip is there at once. Only on someone
+    /// else's countdown that runs.
     nonisolated static func withPendingAnswer(_ reactions: [MessageItem.Reaction], of countdown: MessageCountdown, me: String) -> [MessageItem.Reaction] {
         guard !countdown.isMine, countdown.phase == .running else { return reactions }
         let stored = reactions.first { $0.includesMe }?.emoji
@@ -858,11 +834,9 @@ extension MessagesEngine {
 
     /// Puts each member's face under the last message in `places` (ascending `seq`) at or before
     /// their read position: the higher of what their receipts said (`read_seq`) and the newest
-    /// message they wrote (writing it, they read up to it). Read from the
-    /// messages here, so a message from the queue, the log, a snapshot or an unsent place counts
-    /// the same on every phone. A position before the window (earlier pages) shows nothing here;
-    /// one at the member's own message shows nothing either (their bubble says it). Not this
-    /// account, nobody who left, nobody it blocked.
+    /// message they wrote. A position before the window shows nothing here; nor does one at the
+    /// member's own message (their bubble says it). Not this account, nobody who left, nobody it
+    /// blocked.
     nonisolated static func placeFaces(
         conversationRow: Int64, me: String, places: [(seq: Int64, item: Int?)], items: inout [MessageItem], in db: Database
     ) throws {
@@ -902,9 +876,8 @@ extension MessagesEngine {
         }
     }
 
-    /// The key change rows of a conversation with `sort_key` at or above `from`, oldest first.
-    /// A row waits for Accept while it is the newest of its person's and their contact is still
-    /// `changed`; any other is settled.
+    /// The rows with `sort_key` at or above `from`, oldest first. A row waits for Accept while it
+    /// is the newest of its person's and their contact is still `changed`; any other is settled.
     nonisolated static func keyNotices(
         conversationRow: Int64, conversationID: String, from: Int64, in db: Database
     ) throws -> [(sortKey: Int64, item: MessageItem)] {
@@ -939,15 +912,14 @@ extension MessagesEngine {
         list.flatMap(SignedBlob.decode).map { Base64URL.encode(Crypto.sha256($0.0 + $0.1).raw) }
     }
 
-    /// A key change row's id: stable, and never a client id (those carry their time in the first
-    /// 48 bits, which are zero here).
+    /// Stable, and never a client id (those carry their time in the first 48 bits, which are zero
+    /// here).
     nonisolated static func keyNoticeID(_ row: Int64) -> String {
         String(format: "00000000-0000-4000-8000-%012llx", UInt64(row))
     }
 
-    /// The notice rows of a group's membership changes with `seq` at or above `from`, oldest
-    /// first: who made it, who joined, who left or was removed. Changes before the last one that
-    /// brought this account in are not shown (they were before its time).
+    /// The notice rows of a group's membership changes with `seq` at or above `from`, oldest first.
+    /// Changes before the last one that brought this account in are not shown.
     nonisolated static func membershipNotices(
         conversationRow: Int64, conversationID: String, own: ID16, from: Int64, in db: Database
     ) throws -> [(sortKey: Int64, item: MessageItem)] {
@@ -999,12 +971,10 @@ extension MessagesEngine {
     }
 }
 
-// Notification rows the extension could not open (review N3).
 extension MessagesEngine {
-    /// The conversation whose push ref is `thread` (wire §13), found in the store: computed here,
-    /// off the main thread, once the engine has booted (a cold launch's tap or reply can come
-    /// before anything else). A conversation whose first message came by push is not stored yet:
-    /// the queue is read once, then the store again.
+    /// The conversation whose push ref is `thread` (wire §13), once the engine has booted. One
+    /// whose first message came by push is not stored yet: the queue is read once, then the store
+    /// again.
     func conversationID(forPushThread thread: String) async -> String? {
         await boot()
         return await withSession(orElse: nil) {
@@ -1023,8 +993,8 @@ extension MessagesEngine {
         }
     }
 
-    /// The message at `seq` of a chat, for a push that could not be opened: that one or none.
-    /// Hidden here, by its own mark or by its chat's Hide Media, it is named without its line.
+    /// The message at `seq` of a chat, for a push that could not be opened. Hidden here, by its own
+    /// mark or by its chat's Hide Media, it is named without its line.
     func pushedMessage(conversationID: String, seq: UInt64) async -> PushedMessage {
         await withSession(orElse: .missing) {
             guard let store, let seq = Int64(exactly: seq) else { return .missing }
@@ -1069,8 +1039,7 @@ extension MessagesEngine {
         }
     }
 
-    /// A notification reply waiting for its conversation (kept in the store, like everything
-    /// this device holds, and erased with it).
+    /// A notification reply waiting for its conversation, erased with the store.
     struct WaitingReply: Codable, Sendable {
         var thread: String
         var text: String
@@ -1079,10 +1048,10 @@ extension MessagesEngine {
 
     static let waitingRepliesKey = "notification.replies"
 
-    /// Keeps an inline reply that could not be stored as a message, so it is never lost: the
-    /// conversation's draft, after any draft there, in one transaction. A reply whose conversation
-    /// is not known yet (offline at a cold launch) waits in the store and becomes the draft once
-    /// a connection finds it (`adoptWaitingReplies`). False when there is no store to keep it in.
+    /// Keeps an inline reply that could not be stored as a message: the conversation's draft, after
+    /// any draft there, in one transaction. One whose conversation is not known yet waits in the
+    /// store until a connection finds it (`adoptWaitingReplies`). False when there is no store to
+    /// keep it in.
     func keepNotificationReply(_ text: String, conversationID: String?, pushThread: String) async -> Bool {
         await boot()
         return await withSession(orElse: false) {
@@ -1115,9 +1084,8 @@ extension MessagesEngine {
         }
     }
 
-    /// An inline reply from a notification (notifications §5, review N3, design §14): bound to
-    /// one live session from start to finish. A notification carrying no origin account, or made
-    /// for another account, returns `.stale` at once without sending or keeping a draft.
+    /// Bound to one live session from start to finish. A notification with no origin account, or
+    /// made for another one, returns `.stale` at once without sending or keeping a draft.
     func replyFromNotification(
         _ text: String, conversationID direct: String?, pushThread: String, originAccount: String?, answering: NotificationRows.Made? = nil,
         within seconds: TimeInterval
@@ -1131,8 +1099,8 @@ extension MessagesEngine {
             else { return .stale }
             let found: String? = if let direct { direct } else { await conversationID(forPushThread: pushThread) }
             guard s.live else { return .stale }
-            // A reply to Plain Team from a notification is never a message (§2.1): it waits in the
-            // chat's field, to be asked there.
+            // A reply to Plain Team is never a message: it waits in the chat's field, to be asked
+            // there.
             if let found, let conversation = ID16(uuidString: found), await isPlainTeamDM(conversation) {
                 guard s.live else { return .stale }
                 return await keepNotificationReply(text, conversationID: found, pushThread: pushThread) ? .keptAsDraft(conversationID: found) : .notKept
@@ -1170,13 +1138,13 @@ extension MessagesEngine {
         }
     }
 
-    /// Replies kept for a conversation not known yet become its draft once it is here (after a
-    /// connection has read the queue). One whose conversation never comes goes after
-    /// `FixedChoices.messagesWaitingReplyKeep`, as the queue row that named it does.
+    /// Kept replies become their conversation's draft once it is here. One whose conversation never
+    /// comes goes after `FixedChoices.messagesWaitingReplyKeep`, as the queue row that named it
+    /// does.
     func adoptWaitingReplies() async {
         guard let s = scope, let store = s.store, let secret = (try? config.secrets.read(.pushSecret)) ?? nil else { return }
         let now = nowMs
-        // Drafts the store does not have yet go in ahead of the replies, as in `keepNotificationReply`.
+        // Drafts the store does not have yet go in ahead of the replies.
         let unsaved = s.unsavedDrafts
         for conversation in unsaved.keys { holdDraftRetry(conversation, by: 1) }
         defer { for conversation in unsaved.keys { holdDraftRetry(conversation, by: -1) } }
@@ -1212,7 +1180,6 @@ extension MessagesEngine {
         await publishAll()
     }
 
-    /// Adds `text` after the conversation's draft (a line apart), or makes it the draft.
     nonisolated static func appendDraft(_ text: String, conversationRow: Int64, nowMs: UInt64, in db: Database) throws {
         try db.execute(
             sql: """

@@ -62,7 +62,6 @@ import Testing
     @Test func existingDataMergesAndAnEditElsewhereWinsOverIt() async throws {
         let a = try FakeDevice("A", server: server)
         let b = try FakeDevice("B", server: server)
-        // Both had data before sync (an update): A's favorite title is old, B renames it after.
         try await a.database.addFavorite(url: url("page"), title: "Old")
         await a.start()
         await a.sync(server)
@@ -81,7 +80,6 @@ import Testing
         let three = try await a.database.favorite(for: url("three"))!
         try await a.database.moveFavorite(id: three.id!, to: 0)
         await a.send(to: server)
-        // The order first, then each favorite on its own.
         let unseen = server.takeUnseen("B")
         let order = unseen.modified.filter { $0.recordType == SyncRecordType.favoritesOrder }
         await b.coordinator.fetched(modifications: order, deletions: [])
@@ -163,11 +161,9 @@ import Testing
         try await workDatabase.addFavorite(url: url("work-old"), title: "Old")
         await a.start(account: "first")
         await a.coordinator.stop()
-        // The switch: Work's database doesn't open this launch.
         a.host.setUnavailable(work, true)
         await a.start(account: "second")
         await a.send(to: server)
-        // Relaunch, Work opens now.
         a.host.setUnavailable(work, false)
         let relaunched = SyncCoordinator(main: a.database, host: a.host, device: SyncDeviceInfo(name: "A", kind: .phone))
         let transport = FakeTransport()
@@ -243,7 +239,6 @@ import Testing
         await a.start(account: "first")
         await a.coordinator.stop()
         await a.start(account: "second")
-        // B, on the second account, clears all history: its record reaches A.
         await b.start(account: "second")
         try await b.database.clearHistory(since: nil)
         await b.sync(server)
@@ -251,8 +246,8 @@ import Testing
         #expect(try await a.database.recentVisits(limit: 10).map(\.url) == [url("kept")])
         let picks = try await a.database.writer.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM inputHistory") }
         #expect(picks == 1)
-        // A visit made under the new account is cleared by its next clear.
-        // (After the switch, before the clear: a clear covers what was made until it.)
+        // A clear covers what was made until it, so the visit comes after the switch and before the
+        // clear.
         let fresh = Date()
         try await a.database.apply([.visit(HistoryVisit(url: url("new"), title: "New", visitedAt: fresh))])
         try await Task.sleep(for: .milliseconds(10))
@@ -291,7 +286,6 @@ import Testing
         #expect(visits.count == 1)
         #expect(visits.allSatisfy { abs($0.date.timeIntervalSince(visited)) < 0.01 })
         #expect(page.encryptedValues["title"] == nil)
-        // The account's clear leaves the kept visit here.
         let b = try FakeDevice("B", server: server)
         await b.start(account: "second")
         try await b.database.clearHistory(since: nil)
@@ -300,7 +294,6 @@ import Testing
         #expect(try await a.database.recentVisits(limit: 10).map(\.title) == ["Kept"])
     }
 
-    /// The account holds the same page without a note: the note kept here stays here.
     @Test func aNoteKeptAtAnAccountChangeStaysOnTheDevice() async throws {
         let a = try FakeDevice("A", server: server)
         let b = try FakeDevice("B", server: server)
@@ -340,7 +333,6 @@ import Testing
         try await a.database.deleteHistory(for: url("page"))
         await a.send(to: server)
         #expect(server.records(ofType: SyncRecordType.historyClear).isEmpty)
-        // Nor when everything is sent again.
         try await a.database.markEverythingForSync()
         await a.send(to: server)
         #expect(server.records(ofType: SyncRecordType.historyClear).isEmpty)
@@ -353,14 +345,13 @@ import Testing
     @Test func deletingAPageVisitedBeforeAndAfterTheChangeReachesTheAccount() async throws {
         let a = try await afterAccountChange(url("page"))
         try await a.database.apply([.visit(HistoryVisit(url: url("page"), title: "New", visitedAt: Date()))])
-        // Before its visit was ever sent.
         try await a.database.deleteHistory(for: url("page"))
         await a.send(to: server)
         #expect(clearedPages == [url("page").absoluteString])
     }
 
-    /// A page fetched from the account, with a visit older than the change, also once its record
-    /// is gone from iCloud (past the sync window).
+    /// The visit is older than the account change. Also once the record is gone from iCloud (past
+    /// the sync window).
     @Test(arguments: [false, true]) func deletingAFetchedPageReachesTheAccount(recordGone: Bool) async throws {
         let a = try await afterAccountChange(url("other"))
         let b = try FakeDevice("B", server: server)
@@ -380,8 +371,8 @@ import Testing
         #expect(try await b.database.recentVisits(limit: 10).isEmpty)
     }
 
-    /// Deleted while nothing goes out, before the account's copy of the page was fetched, also
-    /// with a sign-out between: it goes once the account proves to hold the page.
+    /// Deleted while nothing goes out, before the account's copy of the page was fetched, also with
+    /// a sign-out between: it goes once the account proves to hold the page.
     @Test(arguments: [false, true]) func aDeleteMadeBeforeTheFetchReachesTheAccount(signsOut: Bool) async throws {
         let b = try FakeDevice("B", server: server)
         await b.start(account: "second")
@@ -404,7 +395,6 @@ import Testing
         #expect(try await b.database.recentVisits(limit: 10).isEmpty)
     }
 
-    /// A delete held while signed out, of a page visited after the change, goes on the return.
     @Test func aHeldDeleteOfAPageTheAccountHoldsGoesOnTheReturn() async throws {
         let a = try await afterAccountChange(url("page"))
         try await a.database.apply([.visit(HistoryVisit(url: url("page"), title: "New", visitedAt: Date()))])
@@ -416,8 +406,8 @@ import Testing
         #expect(clearedPages == [url("page").absoluteString])
     }
 
-    /// Back on an earlier account: a page visited under it reaches it when deleted, also when its
-    /// record is past the sync window; one visited under another account, or signed out, stays.
+    /// A page visited under an earlier account reaches it when deleted, also when its record is
+    /// past the sync window; one visited under another account, or signed out, stays.
     @Test func deletesAfterAReturnGoToTheAccountThePageWasVisitedUnder() async throws {
         let a = try FakeDevice("A", server: server)
         let old = Date().addingTimeInterval(-40 * 86_400)
@@ -439,7 +429,6 @@ import Testing
         #expect(try await a.database.recentVisits(limit: 10).isEmpty)
     }
 
-    /// Deleting other kept things sends nothing to an account that never held them.
     @Test func deletingOtherKeptThingsSendsNothing() async throws {
         let a = try FakeDevice("A", server: server)
         let work = UUID()
@@ -483,9 +472,8 @@ import Testing
         let item = try #require(try await b.database.readingListItem(for: url("article")))
         #expect(!item.isRead)
         #expect(!item.hasCopy) // The offline copy stays on the device that saved it.
-        // Change times have millisecond resolution, and this whole exchange can take less than
-        // one: two edits in the same millisecond tie, and the tie goes by fingerprint, not to the
-        // later edit. Real devices are never that close; let the clock move on.
+        // Change times have millisecond resolution and a tie goes by fingerprint, not to the later
+        // edit. This exchange can take less than a millisecond, so let the clock move on.
         try await Task.sleep(for: .milliseconds(2))
         try await b.database.markReadingListRead(url: url("article"))
         await b.sync(server)
@@ -550,7 +538,6 @@ import Testing
         let devices = try await b.database.otherDevices()
         #expect(devices.map(\.name) == ["A"])
         #expect(devices.first?.tabs.map(\.url) == [url("open")])
-        // A device never lists itself.
         #expect(try await a.database.otherDevices().isEmpty)
         // Every page-naming field is encrypted.
         let record = try #require(server.records(ofType: SyncRecordType.device).first)
@@ -584,7 +571,6 @@ import Testing
         try await aWork.addFavorite(url: url("work-fav"), title: "Work Fav")
         await a.send(to: server)
 
-        // Deliver the profile's data BEFORE its profile record in the same fetch batch.
         let unseenB = server.takeUnseen("B")
         let dataFirst = unseenB.modified.filter { $0.recordType != SyncRecordType.profile }
             + unseenB.modified.filter { $0.recordType == SyncRecordType.profile }
@@ -594,8 +580,8 @@ import Testing
         let bWork = try #require(await b.host.database(for: work))
         #expect(try await bWork.favorites().map(\.url) == [url("work-fav")])
 
-        // When the new profile's database fails to open, installing the profile first ensures
-        // `unavailable()` recognizes it and sets `mustRefetch` instead of silently skipping.
+        // The profile is installed before its data, so `unavailable()` recognizes it and sets
+        // `mustRefetch` instead of skipping the data.
         c.host.setUnavailable(work, true)
         let unseenC = server.takeUnseen("C")
         await c.coordinator.fetched(modifications: unseenC.modified, deletions: [])
@@ -615,7 +601,6 @@ import Testing
         await a.sync(server)
         await b.sync(server)
         #expect(try await b.database.favorites().map(\.url) == [url("good")])
-        // The undecodable reading-list item stays queued rather than being dropped or stalling favorites.
         let remainingKinds = try await a.database.syncOutbox().map(\.entity.kind)
         #expect(remainingKinds.contains(.readingItem))
     }
@@ -628,12 +613,11 @@ import Testing
         await a.start(account: "first")
         await a.coordinator.stop()
         await a.start(account: "second")
-        // Nothing of the first account's data; only this device's own entry, which a start sends
-        // to an account it never reached (`refreshDeviceIfDue`).
+        // Only this device's own entry, which a start sends to an account it never reached
+        // (`refreshDeviceIfDue`).
         #expect(try await a.database.syncOutbox().map(\.entity) == [SyncEntity(.device, "")])
         try await a.database.addFavorite(url: url("new"), title: "New")
         #expect(try await a.database.syncOutbox().map(\.entity.key).contains(url("new").absoluteString))
-        // Signing out keeps the data.
         await a.coordinator.stop()
         #expect(try await a.database.favorites().count == 2)
         #expect(!a.database.isSyncTracking)
@@ -656,7 +640,6 @@ import Testing
         let mine = try #require(await a.coordinator.record(for: serverRecord.recordID))
         let error = CKError(.serverRecordChanged, userInfo: [CKRecordChangedErrorServerRecordKey: serverRecord])
         await a.coordinator.sent(saved: [], failedSaves: [(mine, error)], deleted: [], failedDeletes: [])
-        // B's rename is the newer one: it wins on A too, and A sends nothing more for it.
         #expect(try await a.database.favorite(for: url("c"))?.title == "B2")
         await a.coordinator.pushOutbox()
         #expect(try await a.database.syncOutbox().isEmpty)

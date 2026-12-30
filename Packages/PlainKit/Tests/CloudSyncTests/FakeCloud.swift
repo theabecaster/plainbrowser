@@ -7,19 +7,18 @@ import PlainSQLite
 import Synchronization
 
 /// A stand-in for iCloud's private database: records by id, and the changes each device has not
-/// fetched yet. No real iCloud in tests.
+/// fetched yet.
 final class FakeServer: Sendable {
     private struct State {
         var records: [CKRecord.ID: CKRecord] = [:]
         var saveCounts: [CKRecord.ID: Int] = [:]
         var zones: Set<CKRecordZone.ID> = []
-        /// Per device: modifications and deletions not fetched yet.
         var unseen: [String: (modified: [CKRecord.ID], deleted: [(CKRecord.ID, String)])] = [:]
     }
     private let state = Mutex(State())
 
-    /// `fetchesAll`: the device's first fetch brings every record there is, as a new install's
-    /// does; otherwise only changes made after this.
+    /// `fetchesAll`: the device's first fetch brings every record, as a new install's does;
+    /// otherwise only changes made after this.
     func register(_ device: String, fetchesAll: Bool = false) {
         state.withLock { $0.unseen[device] = (fetchesAll ? Array($0.records.keys) : [], []) }
     }
@@ -111,8 +110,8 @@ final class FakeTransport: SyncTransport, Sendable {
     var zoneDeletes: [CKRecordZone.ID] { state.withLock { $0.zoneDeletes } }
     var fetchRequests: Int { state.withLock { $0.fetchRequests } }
 
-    /// One send that iCloud refuses: every pending save is built, as the engine does, then
-    /// reported failed with `code`. Returns the records that failed.
+    /// One send that iCloud refuses: every pending save is built, then reported failed with `code`.
+    /// Returns the records that failed.
     @discardableResult
     func failSends(_ coordinator: SyncCoordinator, with code: CKError.Code) async -> [CKRecord] {
         let saves = state.withLock { state in
@@ -127,8 +126,8 @@ final class FakeTransport: SyncTransport, Sendable {
         return failed
     }
 
-    /// The first half of a send that is still on its way: every pending save is taken and built,
-    /// as the engine builds a batch. `land` ends it.
+    /// The first half of a send: every pending save is taken and built, as the engine builds a
+    /// batch. `land` ends it.
     func takeOff(_ coordinator: SyncCoordinator) async -> [CKRecord] {
         let saves = state.withLock { state in
             defer { state.saves = [] }
@@ -142,7 +141,7 @@ final class FakeTransport: SyncTransport, Sendable {
     }
 
     /// The batch `takeOff` built reaches iCloud. As the engine may, it drops every pending save of
-    /// those records (one queued while they flew included) before it reports them saved.
+    /// those records, ones queued meanwhile included, before it reports them saved.
     func land(_ records: [CKRecord], _ coordinator: SyncCoordinator, to server: FakeServer, as device: String) async {
         for record in records { server.save(record, from: device) }
         let ids = Set(records.map(\.recordID))
@@ -174,7 +173,6 @@ final class FakeTransport: SyncTransport, Sendable {
     }
 }
 
-/// The app's side for one device: its profile list and databases.
 final class FakeHost: SyncHost, Sendable {
     private struct State {
         var profiles: [ProfileID] = [Profile.defaultID]
@@ -305,7 +303,6 @@ final class FakeInstallID: SyncInstallIDStore {
     }
 }
 
-/// A clock the test moves.
 final class FakeClock: Sendable {
     private let date = Mutex(Date())
     var now: Date { date.withLock { $0 } }
@@ -313,7 +310,6 @@ final class FakeClock: Sendable {
     func set(_ newDate: Date) { date.withLock { $0 = newDate } }
 }
 
-/// One simulated device: its database, coordinator and engine stand-in.
 struct FakeDevice {
     let name: String
     let database: AppDatabase
@@ -338,7 +334,6 @@ struct FakeDevice {
         await coordinator.start(account: account)
     }
 
-    /// Pushes the outbox and sends it.
     func send(to server: FakeServer) async {
         await coordinator.pushOutbox(deviceNow: true)
         await transport.send(coordinator, to: server, as: name)
@@ -349,13 +344,11 @@ struct FakeDevice {
         await coordinator.fetched(modifications: unseen.modified, deletions: unseen.deleted)
     }
 
-    /// A fetch's end, the Plain zone fetched (`failed`: with an error).
     func endFetch(plainZoneFailed failed: Bool = false) async {
         await coordinator.fetchedZone(SyncZone.plain, failed: failed)
         await coordinator.didFetch()
     }
 
-    /// A full round: send, then fetch.
     func sync(_ server: FakeServer) async {
         await send(to: server)
         await fetch(from: server)

@@ -6,15 +6,13 @@ import PlainSQLite
 @testable import Storage
 import Testing
 
-/// Sync data-loss cases from the pre-submission bug audit (build/bug-audit-proof/findings.md:
-/// D2, D4, D5, D8, D9): each fails without its fix.
 @Suite struct SyncIntegrityTests {
     let server = FakeServer()
 
     private func url(_ path: String) -> URL { URL(string: "https://example.com/\(path)")! }
 
     /// Change times have millisecond resolution and a tie goes by fingerprint, not to the later
-    /// edit: the next edit waits for the clock to move on (no fixed sleep).
+    /// edit, so the next edit waits for the clock to move on.
     private func nextMillisecond() async {
         let start = Date()
         while Date().timeIntervalSince(start) < 0.002 { await Task.yield() }
@@ -28,7 +26,6 @@ import Testing
         return (a, b)
     }
 
-    /// D2: a rename undone while the rename's upload is on its way still reaches iCloud.
     @Test func anEditUndoneWhileItsSendIsOnItsWayStillGoes() async throws {
         let (a, b) = try await pair()
         try await a.database.addFavorite(url: url("page"), title: "A")
@@ -51,7 +48,6 @@ import Testing
         #expect(try await a.database.syncOutbox().isEmpty)
     }
 
-    /// D4: a page's delete whose address can't be read is dropped, not taken for a clear of all.
     @Test func aPageDeleteWithAnUnreadableAddressClearsNothing() async throws {
         let a = try FakeDevice("A", server: server)
         await a.start()
@@ -77,8 +73,8 @@ import Testing
         #expect(try await a.database.recentVisits(limit: 10).isEmpty)
     }
 
-    /// D5: history cleared offline, then iCloud turned off and on again for the same account: the
-    /// clear still goes, and iCloud's copy of the visits never comes back.
+    /// History cleared offline, then iCloud turned off and on for the same account: the clear still
+    /// goes, and iCloud's copy of the visits never comes back.
     @Test func aClearNotSentWhenSyncStopsGoesWhenTheAccountComesBack() async throws {
         let a = try FakeDevice("A", server: server)
         await a.start()
@@ -88,13 +84,12 @@ import Testing
         try await a.database.clearHistory(since: nil)
         await a.coordinator.stop()
         await a.start()
-        // The engine's state went with the stop: the next fetch brings everything there is.
+        // The engine's state went with the stop: the next fetch brings everything.
         server.register("A", fetchesAll: true)
         await a.fetch(from: server)
         #expect(try await a.database.recentVisits(limit: 10).isEmpty)
         await a.send(to: server)
         #expect(server.records(ofType: SyncRecordType.historyClear).count == 1)
-        // Another device that fetches it all clears its copy of the visits too.
         let b = try FakeDevice("B", server: server, fetchesAll: true)
         try await b.database.apply([.visit(HistoryVisit(url: url("x"), title: "X", visitedAt: Date().addingTimeInterval(-60)))])
         await b.start()
@@ -102,7 +97,6 @@ import Testing
         #expect(try await b.database.recentVisits(limit: 10).isEmpty)
     }
 
-    /// D5: a clear held for one account never reaches another.
     @Test func aHeldClearNeverGoesToAnotherAccount() async throws {
         let a = try FakeDevice("A", server: server)
         await a.start(account: "first")
@@ -112,14 +106,13 @@ import Testing
         await a.start(account: "second")
         await a.send(to: server)
         #expect(server.records(ofType: SyncRecordType.historyClear).isEmpty)
-        // Back on the first account, it goes.
         await a.coordinator.stop()
         await a.start(account: "first")
         await a.send(to: server)
         #expect(server.records(ofType: SyncRecordType.historyClear).count == 1)
     }
 
-    /// D8: a note longer than iCloud's copy of it survives a round trip (marked read elsewhere).
+    /// The note is longer than iCloud's copy of it.
     @Test func aLongNoteSurvivesAnEditOnAnotherDevice() async throws {
         let (a, b) = try await pair()
         let note = String(repeating: "note ", count: 300)
@@ -137,8 +130,7 @@ import Testing
         #expect(try await a.database.syncOutbox().isEmpty)
     }
 
-    /// D9: the `plain` zone reset alone keeps the record names of the profile zone, so a favorite
-    /// deleted offline is still deleted in iCloud.
+    /// The `plain` zone reset alone keeps the record names of the profile zone.
     @Test func aResetOfThePlainZoneKeepsAFavoritesPendingDelete() async throws {
         let a = try FakeDevice("A", server: server)
         await a.start()

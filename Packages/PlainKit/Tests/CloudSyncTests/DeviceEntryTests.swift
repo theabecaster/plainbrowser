@@ -7,9 +7,8 @@ import PlainSQLite
 import Synchronization
 import Testing
 
-/// "On Other Devices" lists only devices that exist: a reinstall takes over its earlier entry,
-/// and an entry nothing refreshes hides on its own (owner, 2026-12-12: earlier installs on the
-/// same phone stayed as separate devices for good).
+/// "On Other Devices" lists only devices that exist: a reinstall takes over its earlier entry, and
+/// an entry nothing refreshes hides on its own.
 @Suite struct DeviceEntryTests {
     private final class FailOnce: Sendable {
         private let armed = Mutex(true)
@@ -79,8 +78,8 @@ import Testing
         await other.sync(server)
         #expect(try await other.database.otherDevices().count == 1)
 
-        // Plain deleted and installed again: a new database, the same Keychain; its first fetch
-        // brings every record, as a new install's does.
+        // A reinstall: a new database, the same Keychain, and a first fetch that brings every
+        // record.
         let again = try FakeDevice("A again", server: server, installID: keychain, fetchesAll: true)
         await again.start()
         try await again.database.insertTestTab(url: url("after"), title: "After")
@@ -90,9 +89,7 @@ import Testing
         let devices = try await other.database.otherDevices()
         #expect(devices.map(\.name) == ["A again"])
         #expect(devices.first?.tabs.map(\.url) == [url("after")])
-        // One record per install on iCloud: A's (taken over) and B's.
         #expect(deviceRecords.count == 2)
-        // The phone never lists its own earlier install as another device.
         #expect(try await again.database.otherDevices().map(\.name) == ["B"])
     }
 
@@ -122,7 +119,6 @@ import Testing
         #expect(snapshot.systemFields != nil)
         #expect(try await again.database.otherDevices().isEmpty)
 
-        // The retry carries the server record's system fields and the reinstall's own tabs.
         let rebuilt = try #require(await again.coordinator.record(for: id))
         #expect(SyncRecordCodec.encodeSystemFields(rebuilt) == SyncRecordCodec.encodeSystemFields(earlier))
         #expect(rebuilt.recordID == earlier.recordID)
@@ -165,8 +161,8 @@ import Testing
         let b = try FakeDevice("B", server: server, now: { clock.now })
         await b.start()
 
-        // State left by a shipped pre-fix build: an uppercase device id in syncState and
-        // syncRecord, and its uppercase Device record in iCloud, already fetched by B.
+        // What an older build left: an uppercase device id in syncState and syncRecord, and its
+        // uppercase Device record in iCloud, already fetched by B.
         let database = try AppDatabase.inMemory()
         let oldID = "A1B2C3D4-E5F6-4789-ABCD-EF0123456789"
         let oldRecordID = CKRecord.ID(recordName: oldID, zoneID: SyncZone.plain)
@@ -188,8 +184,8 @@ import Testing
         await b.endFetch()
         #expect(try await b.database.otherDevices(now: clock.now).map(\.id) == [oldID])
 
-        // Relaunch on the same database with a Keychain store: the uppercase record moves once to
-        // a lowercase name, and the old uppercase name is never re-created.
+        // With a Keychain store, the uppercase record moves once to a lowercase name, and the old
+        // name is never created again.
         let keychain = FakeInstallID()
         let updated = try FakeDevice("A", server: server, installID: keychain, database: database, now: { clock.now })
         await updated.start()
@@ -255,7 +251,6 @@ import Testing
         #expect(try await b.database.otherDevices(now: clock.now).map(\.name) == ["idle a week"])
         #expect(b.transport.pendingDeletes.isEmpty)
 
-        // Past 14 days, local rows are pruned while iCloud receives no deletes for other devices.
         clock.advance(10 * day)
         await b.coordinator.noteServerTime(clock.now)
         await b.endFetch()
@@ -313,12 +308,10 @@ import Testing
         await b.endFetch(plainZoneFailed: true)
         #expect(b.transport.pendingDeletes.isEmpty)
         #expect(try await b.database.writer.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM syncDevice") } == 1)
-        // A fetch that never reached the Plain zone prunes nothing either.
         await b.coordinator.willFetch()
         await b.coordinator.didFetch()
         #expect(b.transport.pendingDeletes.isEmpty)
         #expect(try await b.database.writer.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM syncDevice") } == 1)
-        // One that brought it whole prunes the local row without queuing any iCloud delete.
         await b.coordinator.willFetch()
         await b.endFetch()
         #expect(b.transport.pendingDeletes.isEmpty)
@@ -352,7 +345,7 @@ import Testing
         let clock = FakeClock()
         let b = try FakeDevice("B", server: server, now: { clock.now })
         let tabs = try JSONEncoder().encode([DeviceTab(url: url("old"), title: "Old", profileID: Profile.defaultID, lastActiveAt: clock.now)])
-        // Rows as a build before this one stored them: pre-fix (non-lowercase-UUID) ids.
+        // Rows an older build stored, with ids that are not lowercase UUIDs.
         try await b.database.startSyncTracking(account: "account-1", now: clock.now)
         try await b.database.writer.write { db in
             for (id, days) in [("fifteen-days", 15.0), ("three-days", 3.0), ("one-day", 1.0)] {
@@ -507,8 +500,8 @@ import Testing
         clock.advance(15 * 24 * 3600)
         await b.coordinator.noteServerTime(clock.now)
 
-        // Force inserts into syncDevice to fail while leaving reads and deletes intact, so only
-        // the !mustRefetch guard keeps pruneOtherDevices from deleting the stale cached row.
+        // Inserts into syncDevice fail while reads and deletes work, so only the !mustRefetch guard
+        // keeps pruneOtherDevices from deleting the stale row.
         try await b.database.writer.write { db in
             try db.execute(sql: """
                 CREATE TRIGGER fail_syncDevice_insert BEFORE INSERT ON syncDevice
@@ -548,7 +541,6 @@ import Testing
         #expect(try await b.database.otherDevices(now: clock.now).map(\.name) == ["A"])
         #expect(try await b.database.writer.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM syncDevice") } == 1)
 
-        // Once the server clock catches up, the 20-day-old entry hides and prunes locally, with no iCloud delete.
         await b.coordinator.noteServerTime(clock.now)
         await b.endFetch()
         #expect(b.transport.pendingDeletes.isEmpty)
@@ -1094,9 +1086,8 @@ import Testing
         }
         #expect(afterSwitch == 0)
 
-        // Relaunch on a database whose stored account is "account-1" with cached rows on disk:
-        // holding as the app does when the database opens hides them before start, and starting as "account-2"
-        // removes them before releasing the hold.
+        // The app holds the list when the database opens, so cached rows of another account stay
+        // hidden until the start removes them.
         let c = try FakeDevice("C", server: server, now: { clock.now })
         await c.start(account: "account-1")
         await c.coordinator.fetched(modifications: [record], deletions: [])
@@ -1112,7 +1103,6 @@ import Testing
         }
         #expect(afterRelaunch == 0)
 
-        // Once the hold is released for the new account, its own fetched devices list normally.
         let secondID = UUID().uuidString.lowercased()
         let secondRecord = CKRecord(
             recordType: SyncRecordType.device,
@@ -1171,14 +1161,12 @@ import Testing
         #expect(deviceRecords.isEmpty)
         #expect(try await b.database.pendingSyncChange(SyncEntity(.device, "")) == nil)
 
-        // Relaunch on the same database and start again: still no record for B.
         let relaunched = try FakeDevice("B", server: server, installID: keychain, database: b.database, now: { clock.now })
         await relaunched.start()
         await relaunched.transport.send(relaunched.coordinator, to: server, as: relaunched.name)
         #expect(deviceRecords.isEmpty)
         #expect(try await relaunched.database.pendingSyncChange(SyncEntity(.device, "")) == nil)
 
-        // A real tab change sends B's record again and clears the purge marker.
         try await relaunched.database.insertTestTab(url: url("after"), title: "After")
         await relaunched.send(to: server)
         let sent = try #require(deviceRecords.first)
@@ -1186,7 +1174,6 @@ import Testing
         let sentAt = try #require(sent["modifiedAt"] as? Date)
         #expect(try await relaunched.database.syncState(AppDatabase.syncDevicePurgedKey) == nil)
 
-        // A further day later, backgrounding refreshes normally.
         clock.advance(FixedChoices.otherDeviceRefreshInterval + 3600)
         await relaunched.coordinator.willEnterBackground()
         await relaunched.transport.send(relaunched.coordinator, to: server, as: relaunched.name)
@@ -1205,7 +1192,6 @@ import Testing
         let savesBefore = server.saveCount(for: id)
         #expect(savesBefore == 1)
 
-        // The user deletes Plain's iCloud data and CKSyncEngine delivers `.purged` before start.
         server.deleteZone(SyncZone.plain, from: "elsewhere")
         let relaunched = try FakeDevice("B", server: server, installID: keychain, database: b.database, now: { clock.now })
         await relaunched.coordinator.purged()
@@ -1221,7 +1207,7 @@ import Testing
         #expect(server.saveCount(for: id) == savesBefore)
         #expect(deviceRecords.isEmpty)
 
-        // A later launch with a fresh coordinator still sees the durable marker even though sentAt is set.
+        // A new coordinator still sees the durable marker even though sentAt is set.
         let afterRelaunch = try FakeDevice("B", server: server, installID: keychain, database: b.database, now: { clock.now })
         await afterRelaunch.start()
         await afterRelaunch.coordinator.willEnterBackground()
@@ -1250,7 +1236,6 @@ import Testing
             SyncRecordCodec.encodeSystemFields(oldRecord), recordName: oldID, hash: payload.fingerprint, modifiedAt: clock.now)
         try await database.markSyncSent(SyncEntity(.device, ""), revision: nil)
 
-        // The user deletes Plain's iCloud data and CKSyncEngine delivers `.purged` before start.
         server.deleteZone(SyncZone.plain, from: "elsewhere")
         let keychain = FakeInstallID()
         let updated = try FakeDevice("A", server: server, installID: keychain, database: database, now: { clock.now })
@@ -1273,7 +1258,6 @@ import Testing
         #expect(server.saveCount(for: newRecordID) == 0)
         #expect(deviceRecords.isEmpty)
 
-        // A real tab change sends the new lowercase device record and clears the purge marker.
         try await updated.database.insertTestTab(url: url("after"), title: "After")
         await updated.send(to: server)
         #expect(server.saveCount(for: newRecordID) == 1)
@@ -1315,7 +1299,8 @@ import Testing
         await b.coordinator.purged()
 
         #expect(await b.coordinator.mustRefetch)
-        // Main's purge write failed, so it fell back to stopSyncTracking() and dropped the queued save.
+        // The purge write failed, so it fell back to stopSyncTracking() and dropped the queued
+        // save.
         #expect(try await b.database.syncDeviceSentAt() == nil)
         #expect(try await b.database.syncState(AppDatabase.syncDevicePurgedKey) == nil)
         #expect(!b.transport.pendingSaves.contains(id))
@@ -1379,7 +1364,6 @@ import Testing
         #expect(try await database.pendingSyncChange(SyncEntity(.device, "")) != nil)
         #expect(server.saveCount(for: newRecordID) == 0)
 
-        // The user deletes Plain's iCloud data and a new coordinator gets `.purged` before start.
         server.deleteZone(SyncZone.plain, from: "elsewhere")
         do {
             let purged = try FakeDevice("A", server: server, installID: keychain, database: database, now: { clock.now })
@@ -1388,7 +1372,6 @@ import Testing
         #expect(try await database.syncState(AppDatabase.syncDevicePurgedKey) != nil)
         #expect(try await database.pendingSyncChange(SyncEntity(.device, "")) == nil)
 
-        // Relaunch twice, starting and backgrounding each time: no device save reaches the server.
         var latest: FakeDevice?
         for _ in 0..<2 {
             clock.advance(FixedChoices.otherDeviceRefreshInterval + 3600)
@@ -1402,7 +1385,6 @@ import Testing
             latest = relaunched
         }
 
-        // After a tab change, the record is saved and the purge marker clears.
         let active = try #require(latest)
         try await database.insertTestTab(url: url("after"), title: "After")
         await active.send(to: server)
@@ -1419,7 +1401,6 @@ import Testing
         try await a.database.insertTestTab(url: url("before"), title: "Before")
         await a.sync(server)
 
-        // The user deletes Plain's iCloud data and CKSyncEngine delivers `.purged` before start.
         server.deleteZone(SyncZone.plain, from: "elsewhere")
         let relaunched = try FakeDevice("A", server: server, installID: keychain, database: a.database, now: { clock.now })
         await relaunched.coordinator.purged()
@@ -1471,7 +1452,6 @@ import Testing
         #expect(!b.transport.pendingSaves.contains(id))
         #expect(deviceRecords.isEmpty)
 
-        // After a tab change, building the device record succeeds again.
         try await b.database.insertTestTab(url: url("after"), title: "After")
         #expect(try await b.database.pendingSyncChange(SyncEntity(.device, "")) != nil)
         let rebuilt = try #require(await relaunched.record(for: id))
@@ -1499,7 +1479,6 @@ import Testing
         #expect(server.saveCount(for: id) == savesBefore)
         #expect(deviceRecords.isEmpty)
 
-        // Before start on a relaunch, an own-record deletion still queues nothing.
         let relaunched = try FakeDevice("B", server: server, installID: keychain, database: b.database, now: { clock.now })
         await relaunched.coordinator.fetched(modifications: [], deletions: [(id, SyncRecordType.device)])
         await relaunched.start()
@@ -1510,7 +1489,6 @@ import Testing
         #expect(server.saveCount(for: id) == savesBefore)
         #expect(deviceRecords.isEmpty)
 
-        // A tab change sends B's record again and clears the purge marker.
         try await b.database.insertTestTab(url: url("after"), title: "After")
         await relaunched.send(to: server)
         #expect(server.saveCount(for: id) == savesBefore + 1)

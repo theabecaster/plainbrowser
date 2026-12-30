@@ -355,4 +355,30 @@ extension MessagesEngine {
         #expect(try await ben.engine.storedChain(of: dm)?.receive.count == 2)
         await stop(ben, cat)
     }
+
+    // MARK: A long gap
+
+    /// More commits than 50 pages hold: all of them are read, and the row applies.
+    @Test func aRowAfterALongGapApplies() async throws {
+        let g = try await group()
+        let state = try #require(await g.engine.chain(of: g.id)).receiveState
+        var version = state.version, hash = state.hash, commits = [SignedCommit]()
+        for step in 0..<5002 {
+            let role: MemberRole = step % 2 == 0 ? .admin : .member
+            let next = try SignedCommit(
+                signing: Commit(
+                    conversationID: g.id, kind: .group, predVersion: version, predHash: hash, op: role == .admin ? .promote : .demote,
+                    actorAccount: g.ben.account, actorDevice: g.ben.device, issuedAt: g.pair.clock.now, targets: [g.ana.account],
+                    members: state.members.map { Member(account: $0.account, role: $0.account == g.ana.account ? role : .admin) }
+                ), with: g.ben.key
+            )
+            commits.append(next)
+            version = next.commit.newVersion
+            hash = next.commitHash
+        }
+        await g.pair.server.injectGap(g.id, missing: Array(commits.dropLast()), row: try #require(commits.last), to: "ben")
+        #expect(await g.engine.drainQueue())
+        #expect(await g.version() == version)
+        await g.pair.stop()
+    }
 }

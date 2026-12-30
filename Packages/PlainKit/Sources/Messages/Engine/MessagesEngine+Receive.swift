@@ -1143,13 +1143,14 @@ extension MessagesEngine {
     private func fetchCommits(_ conversation: ID16, after: UInt64, through: UInt64?) async throws(APIError) -> [MembershipChain.Fetched] {
         var out = [MembershipChain.Fetched]()
         var cursor = after
-        for _ in 0..<50 {
+        // Every page: with one left out, the row that asked would be filed and never applied.
+        while true {
             let path = "/v1/conversations/\(conversation.uuidString)/commits?after=\(cursor)&limit=100" + (through.map { "&through=\($0)" } ?? "")
             let page: Wire.CommitsResponse = try await authed { token throws(APIError) in try await self.api.call("GET", path, token: token) }
             let parsed = page.commits.compactMap { c in (try? c.parsed()).map { MembershipChain.Fetched(seq: c.seq, commit: $0) } }
             out += parsed
-            guard page.commits.count == 100, let last = parsed.last else { break }
-            cursor = last.commit.commit.newVersion
+            guard page.commits.count == 100, let last = parsed.last?.commit.commit.newVersion, last > cursor else { break }
+            cursor = last
         }
         return out
     }

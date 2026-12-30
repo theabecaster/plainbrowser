@@ -494,7 +494,9 @@ extension ConversationViewController {
     /// without asking.
     func raiseSwitcherCover() {
         guard FixedChoices.messagesHiddenCoverInSwitcher, switcherCover == nil, isShowing || isUnderSheet,
-              hiddenVisit.mayShow || hiddenVisit.showsAny || (hidesMedia && viewsPicked), let window = shownWindow else { return }
+              hiddenVisit.mayShow || hiddenVisit.showsAny || (hidesMedia && viewsPicked)
+                // A file sent on this visit may be open.
+                || (isUnderSheet && !hiddenVisit.sentHere.isEmpty), let window = shownWindow else { return }
         // Over the whole window, above anything presented.
         let cover = UIView(frame: window.bounds)
         cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]

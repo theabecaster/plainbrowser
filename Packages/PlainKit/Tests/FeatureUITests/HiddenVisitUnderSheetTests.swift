@@ -36,8 +36,11 @@ import UIKit
     @Test func aChatLeftUnderASheetEndsItsVisit() async throws {
         let popped = try await Chat(conversation)
         try popped.cover()
+        popped.controller.raiseSwitcherCover()
+        #expect(popped.controller.switcherCover != nil, "the app switcher shows nothing of the open file")
         popped.navigation.setViewControllers([popped.list], animated: false)
         await popped.until("the visit's end") { !popped.controller.hiddenVisit.showsAny }
+        #expect(popped.controller.switcherCover == nil, "no cover outlives its chat")
         #expect(!popped.controller.hiddenVisit.mayShow && !popped.controller.hiddenVisit.showsAny, "another screen took its place")
         popped.end()
 
@@ -123,7 +126,10 @@ import UIKit
         /// A poll inside a bounded wait (docs/testing.md).
         func until(_ what: String, _ done: () -> Bool) async {
             let deadline = ContinuousClock.now + .seconds(30)
-            while !done(), ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(20)) }
+            while !done(), ContinuousClock.now < deadline {
+                await Task.yield()
+                window.layoutIfNeeded()
+            }
             #expect(done(), "\(what)")
         }
 

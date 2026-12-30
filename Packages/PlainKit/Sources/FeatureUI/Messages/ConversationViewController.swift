@@ -915,6 +915,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         hasLeftNavigation = parent == nil
         placeMoved()
         endVisitIfLeft()
+        // Gone while Plain is away, it is in no window to hear of the return, and its cover would stay up.
+        if hasLeftNavigation { lowerSwitcherCover() }
     }
 
     /// A fold or a turn may take the screen out and put it back in one pass: leaving counts only once

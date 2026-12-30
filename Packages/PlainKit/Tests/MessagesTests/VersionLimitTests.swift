@@ -39,11 +39,11 @@ import Testing
         func held() async -> Int64 { await int("SELECT count(*) FROM held_envelope") }
     }
 
-    private struct Made {
+    private struct Made: Sendable {
         let header: EnvelopeHeader
         let body: Data
         let key: DeviceKey
-        let row: [String: Any]
+        let row: [String: any Sendable]
     }
 
     private func group() async throws -> Group {
@@ -58,7 +58,7 @@ import Testing
     }
 
     /// Ana's message to Ben that names `version`.
-    private func made(_ g: Group, version: UInt64) async throws -> Made {
+    private func made(_ g: Group, version: UInt64, hash: Bytes32? = nil, text: String = "far") async throws -> Made {
         let state = try #require(await g.ben.engine.chain(of: g.id)).receiveState
         let ana = try #require(await g.pair.ana.engine.own), ben = try #require(await g.ben.engine.own)
         // One the server holds: a key it does not know goes at the next start.
@@ -66,9 +66,9 @@ import Testing
         let prekey = try #require(try ids.last.flatMap { try g.ben.secrets.prekey($0) })
         let now = g.pair.clock.now
         let client = Identifiers.makeClientID(nowMs: now)
-        let body = Data(#"{"t":"text","text":"far","mentions":[]}"#.utf8)
+        let body = Data(#"{"t":"text","text":"\#(text)","mentions":[]}"#.utf8)
         let header = EnvelopeHeader(
-            envelopeClass: .message, notify: .normal, conversationID: g.id, membershipVersion: version, membershipHash: state.hash,
+            envelopeClass: .message, notify: .normal, conversationID: g.id, membershipVersion: version, membershipHash: hash ?? state.hash,
             senderAccount: ana.account, senderDevice: ana.device, recipientAccount: ben.account, recipientDevice: ben.device,
             prekeyID: prekey.prekeyID, clientID: client, senderTs: now, reply: nil, bodyLen: UInt32(body.count), bodyHash: Crypto.sha256(body)
         )
@@ -190,13 +190,95 @@ import Testing
     @Test func onlyTheServersOwnRefusalEndsTheWait() {
         func http(_ status: Int, _ code: String) -> APIError { .http(status: status, code: code, body: Data(), retryAfter: nil) }
         for error in [http(400, "malformed"), http(403, "forbidden"), http(404, "not_found")] {
-            #expect(MessagesEngine.refusesCommits(error))
+            #expect(error.isFinalRefusal)
         }
         for error in [http(400, "http_400"), http(403, "http_403"), http(404, "http_404"), http(403, "account_banned"), http(502, "malformed"),
                       http(401, "session_invalid"), http(426, "upgrade_required"), http(429, "rate_limited"), http(0, "decode"), .transport,
                       .notStored, .noLocalToken] {
-            #expect(!MessagesEngine.refusesCommits(error))
+            #expect(!error.isFinalRefusal)
         }
+    }
+
+    // MARK: The list of a commit's actor
+
+    /// Two messages of Ana's at a version her new phone made, `steps` lists after the one Ben holds.
+    /// No row told him of either.
+    private func fromANewPhone(_ g: Group, steps: Int = 1) async throws -> [Made] {
+        let ana = try #require(await g.pair.ana.engine.own).account
+        let signer = try #require(try g.pair.ana.secrets.accountKey(ana))
+        var head = try #require(await g.pair.ana.engine.pin(of: ana)).head
+        var lists: [SignedDeviceList] = [], phone = (id: ID16.random(), key: DeviceKey())
+        for _ in 0..<steps {
+            phone = (ID16.random(), DeviceKey())
+            let next = try DeviceListBuilder.next(after: head, adding: [(phone.id, phone.key.publicKey)], nowMs: g.pair.clock.now)
+            head = try SignedDeviceList(signing: next, with: signer)
+            lists.append(head)
+        }
+        await g.pair.server.publishLists("ana", lists)
+        let state = try #require(await g.ben.engine.chain(of: g.id)).receiveState
+        let ben = try #require(await g.ben.engine.own).account
+        let commit = try SignedCommit(
+            signing: Commit(
+                conversationID: g.id, kind: .group, predVersion: state.version, predHash: state.hash, op: .promote,
+                actorAccount: ana, actorDevice: phone.id, issuedAt: g.pair.clock.now, targets: [ben],
+                members: state.members.map { Member(account: $0.account, role: .admin) }
+            ), with: phone.key
+        )
+        await g.pair.server.showCommit(g.id, commit)
+        let version = commit.commit.newVersion, hash = commit.commitHash
+        return [try await made(g, version: version, hash: hash), try await made(g, version: version, hash: hash, text: "after")]
+    }
+
+    private func lists(_ g: Group) async throws -> String {
+        "GET /v1/accounts/\(try #require(await g.pair.ana.engine.own).account.uuidString)/devices"
+    }
+
+    /// An answer that may pass: the row waits, opens after it, and the rows behind come.
+    @Test(arguments: [(503, "unavailable"), (403, "http_403"), (426, "upgrade"), (429, "rate_limited")], [1, 3])
+    func aCommitWaitsForItsActorsList(_ answer: (status: Int, code: String), _ steps: Int) async throws {
+        let g = try await group()
+        try await g.ben.engine.closeForTest()
+        let far = try await fromANewPhone(g, steps: steps)
+        // Three lists on, the pages between are what cannot be read.
+        let path = steps == 1 ? try await lists(g) : "/devices/history"
+        await g.pair.server.refuse(path, times: 1000, status: answer.status, code: answer.code)
+        for next in far { await g.pair.server.injectNext(g.id, next.row, to: "ben") }
+        #expect(await g.ben.engine.drainQueue() == false)
+        #expect(await g.failures().isEmpty)
+        #expect(await g.held() == 0)
+        #expect(await g.ben.texts(in: g.text).last == "before")
+        await g.pair.server.refuse(path, times: 0, status: answer.status, code: answer.code)
+        #expect(await g.ben.engine.drainQueue())
+        #expect(await g.failures().isEmpty)
+        #expect(await g.ben.texts(in: g.text).suffix(3) == ["before", "far", "after"])
+        await g.pair.stop()
+    }
+
+    /// The server's own refusal ends the row, and the rows behind come.
+    @Test func aRefusedActorsListFailsTheRowAlone() async throws {
+        let g = try await group()
+        try await g.ben.engine.closeForTest()
+        let far = try await fromANewPhone(g)[0], next = try await made(g, version: 1, text: "after")
+        await g.pair.server.refuse(try await lists(g), times: 1000, status: 404, code: "not_found")
+        await g.pair.server.injectNext(g.id, far.row, to: "ben")
+        await g.pair.server.injectNext(g.id, next.row, to: "ben")
+        #expect(await g.ben.engine.drainQueue())
+        #expect(await g.failures() == [5])
+        #expect(await g.ben.texts(in: g.text).suffix(2) == ["before", "after"])
+        await g.pair.stop()
+    }
+
+    @Test func aHeldEnvelopeWaitsForItsActorsListToo() async throws {
+        let g = try await group()
+        try await g.ben.engine.closeForTest()
+        try await hold(try await fromANewPhone(g)[0], g, reason: 1)
+        await g.pair.server.refuse(try await lists(g), times: 1, status: 503, code: "unavailable")
+        await g.ben.engine.resumeHeld(from: nil)
+        #expect(await g.held() == 1)
+        await g.ben.engine.resumeHeld(from: nil)
+        #expect(await g.held() == 0)
+        #expect(await g.ben.texts(in: g.text).last == "far")
+        await g.pair.stop()
     }
 
     // MARK: Envelopes that are held

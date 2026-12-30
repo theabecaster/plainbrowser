@@ -625,8 +625,9 @@ because something failed for a moment:
 - Exception: a `device_list` or `account_deleted` row the store refuses waits like any other
   failure. Passing it over could leave a removed device trusted.
 - The commits an envelope names are refused for good with 400 `malformed`, 403 `forbidden` or 404
-  `not_found`: the envelope is filed the same way. A bare status without the server's own code, and
-  `account_banned`, are any other failure.
+  `not_found`: the envelope is filed the same way. Refused so, the device list of a commit's actor
+  stays as it is known here, and the commit is judged by that. A bare status without the server's
+  own code, and `account_banned`, are any other failure.
 - Any other failure (no network, 5xx, 401, 426, 429, a full or locked store) keeps the row and
   every row after it unacknowledged, and is tried again with the backoff of client rule 6.
 - A page whose rows move the cursor nowhere and do not reach `head` ends the paging. The next try

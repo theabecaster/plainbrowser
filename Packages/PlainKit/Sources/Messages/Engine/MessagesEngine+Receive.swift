@@ -932,15 +932,6 @@ extension MessagesEngine {
         return [SQLITE_CONSTRAINT, SQLITE_MISMATCH, SQLITE_TOOBIG].contains(error.resultCode)
     }
 
-    /// The server's own refusal of the commits an envelope names: asking again meets it again. A bare
-    /// status (something in front of the server answered) carries no such code, and may pass.
-    nonisolated static func refusesCommits(_ error: APIError) -> Bool {
-        switch (error.status, error.code) {
-        case (400, "malformed"), (403, "forbidden"), (404, "not_found"): true
-        default: false
-        }
-    }
-
     /// `handle`; a row refused for good is filed as processed, so the rows behind it go on
     /// (protocol §11). A message then leaves the placeholder of one that could not be opened.
     private func handleOrFile(_ row: Wire.QueueRow) async throws -> ID16? {
@@ -1185,7 +1176,7 @@ extension MessagesEngine {
             // Commits fetched outside the queue: their actors by the current lists only. One whose
             // actor waits on an identity change waits with it, and so does this row.
             let version = chain.receiveState.version
-            guard await prepareOutOfBandActors(missing.map(\.commit).filter { $0.commit.newVersion > version }) else { return nil }
+            guard try await prepareOutOfBandActors(missing.map(\.commit).filter { $0.commit.newVersion > version }) else { return nil }
             if chain.fillGap(missing, before: seq, actorKey: { [trust] a, d in trust[a]?.currentDeviceKey(d) }) {
                 outcome = chain.applyCommitRow(commit, seq: seq, actorKey: actorKey, admitted: admitted)
             } else {
@@ -1593,14 +1584,14 @@ extension MessagesEngine {
             do {
                 missing = try await fetchCommits(conversation, after: c.receiveState.version, through: plaintext.header.membershipVersion)
             } catch {
-                guard Self.refusesCommits(error) else { throw error }
+                guard error.isFinalRefusal else { throw error }
                 try await recordFailure(row, result: 0, placeholder: row.envelopeClass == .message && sender != own.account)
                 return conversation
             }
             // Their actors by the current lists only. An actor that waits on an identity change
             // keeps the envelope waiting with it, re-checked after the Accept.
             let version = c.receiveState.version
-            guard await prepareOutOfBandActors(missing.map(\.commit).filter { $0.commit.newVersion > version }) else {
+            guard try await prepareOutOfBandActors(missing.map(\.commit).filter { $0.commit.newVersion > version }) else {
                 try await holdEnvelope(row, plaintext, reason: 2)
                 return nil
             }
@@ -1990,16 +1981,17 @@ extension MessagesEngine {
                 let mayEnd = held.reason != 2
                 let missing: [MembershipChain.Fetched]
                 do { missing = try await fetchCommits(conversation, after: c.receiveState.version, through: h.membershipVersion) } catch {
-                    if mayEnd, Self.refusesCommits(error), s.live {
+                    if mayEnd, error.isFinalRefusal, s.live {
                         await end(0)
                         touched.insert(conversation)
                     }
                     continue
                 }
                 // Its commits expired from the queue (rule 4): fetched and checked, their actors by
-                // the current lists only, then it is. Behind a pending identity change it stays.
+                // the current lists only, then it is. Behind a pending identity change, or a list
+                // that cannot be read now, it stays.
                 let version = c.receiveState.version
-                guard await prepareOutOfBandActors(missing.map(\.commit).filter { $0.commit.newVersion > version }) else { continue }
+                guard (try? await prepareOutOfBandActors(missing.map(\.commit).filter { $0.commit.newVersion > version })) == true else { continue }
                 guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else { return }
                 if c.fillGap(missing, before: held.seq, actorKey: { [trust] a, d in trust[a]?.currentDeviceKey(d) }) {
                     let moved = c, account = own.account

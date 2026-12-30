@@ -404,9 +404,7 @@ extension MessagesEngine {
     private func fetchFor(_ need: TrustDecision.Need, of account: ID16) async -> Result<FetchedLists, APIError> {
         let after: UInt64 = switch need { case .lists(let version): version; case .fullChain: 0 }
         do { return .success(.lists(try await fetchListHistory(account, after: after))) } catch {
-            // Without a status nothing answered (signed out meanwhile included).
-            if error.mustWait || error.status == nil { return .failure(error) }
-            return .success(.refused)
+            return error.isFinalRefusal ? .success(.refused) : .failure(error)
         }
     }
 

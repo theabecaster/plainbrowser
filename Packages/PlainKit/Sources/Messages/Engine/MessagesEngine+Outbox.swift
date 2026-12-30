@@ -690,7 +690,7 @@ extension MessagesEngine {
                     // change waits for its Accept.
                     let head = wire.membershipVersion ?? 0
                     let newer = commits.filter { $0.commit.newVersion > chain.sendState.version }
-                    let ready = await prepareOutOfBandActors(newer)
+                    let ready = (try? await prepareOutOfBandActors(newer)) == true
                     guard s.live, s.token == token else { return .stop }
                     if !ready || newer.contains(where: { currentActorKey($0.commit.actorAccount, $0.commit.actorDevice) == nil }) {
                         _ = await drainQueue()

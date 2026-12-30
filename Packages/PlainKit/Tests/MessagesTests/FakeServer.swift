@@ -506,6 +506,16 @@ actor FakeServer: MessagesTransport {
         }
     }
 
+    /// Shown only by `GET .../commits`, at the next `seq`: its row expired from the queue.
+    func showCommit(_ conversation: ID16, _ commit: SignedCommit) {
+        guard var c = conversations[conversation] else { return }
+        c.seq += 1
+        conversations[conversation] = c
+        extraCommits[conversation, default: []].append((c.seq, commit.commit.newVersion, [
+            "seq": c.seq, "commit": Base64URL.encode(commit.c), "sig": Base64URL.encode(commit.sig),
+        ]))
+    }
+
     func rememberList(of name: String) { remembered[name] = accounts[name]?.list }
 
     /// The server goes back to the list `rememberList` kept.

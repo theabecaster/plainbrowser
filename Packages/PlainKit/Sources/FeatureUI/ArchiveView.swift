@@ -1,9 +1,8 @@
 #if os(iOS)
 import SwiftUI
 
-/// The Archive sheet: tabs Plain moved out of the way after the Archive Tabs interval, newest
-/// first in sections by when they moved (Today, Yesterday, This Week, Earlier), searchable. Tap a
-/// row to bring the tab back; swipe to delete it for good. They leave by themselves after 30 days.
+/// The Archive sheet: tabs moved out of the way after the Archive Tabs interval, newest first in
+/// sections by period, searchable. Tap a row to bring the tab back; swipe to delete it for good.
 public struct ArchiveView: View {
     @Bindable private var model: ArchiveModel
     private let onDone: (() -> Void)?
@@ -42,7 +41,7 @@ public struct ArchiveView: View {
                     } header: {
                         Text(section.title)
                     } footer: {
-                        // Once, under the oldest section: when tabs come here and when they leave.
+                        // Only once, under the oldest section.
                         if section.id == model.sections.last?.id, model.query.isEmpty {
                             Text(footer).foregroundStyle(.secondary)
                         }

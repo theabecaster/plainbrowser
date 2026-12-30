@@ -2,13 +2,13 @@ import BrowserCore
 import Foundation
 import Storage
 
-// What the FeatureUI screens need from the rest of the app. The models take these through their
-// initializers; the app passes `AppDatabase` (conformances below) or a small adapter.
+// What the FeatureUI screens need from the rest of the app. The app passes `AppDatabase`
+// (conformances below) or a small adapter to the models' initializers.
 //
 // Every requirement is async and nonisolated, so the database work runs on Storage's queues and
 // never on the main thread.
 
-/// Reads and saves the three stored settings.
+/// Reads and saves the stored settings.
 public nonisolated protocol SettingsStoring: Sendable {
     func settings() async throws -> BrowserSettings
     func saveSettings(_ settings: BrowserSettings) async throws
@@ -28,8 +28,8 @@ extension SettingsStoring {
     }
 }
 
-/// Clears history, cookies, caches and website data. The app wires it to the history recorder,
-/// the database and `WKWebsiteDataStore`, which FeatureUI can't import.
+/// Clears history, cookies, caches and website data. The app wires it to what FeatureUI can't
+/// import.
 public nonisolated protocol BrowsingDataClearing: Sendable {
     func clearHistoryAndData() async throws
 }
@@ -42,7 +42,6 @@ public nonisolated protocol FavoritesStoring: Sendable {
     func moveFavorite(id: Int64, to index: Int) async throws
 }
 
-/// How much history a "Clear" action removes.
 public enum HistoryClearRange: Hashable, Sendable, CaseIterable {
     case lastHour
     case today
@@ -58,10 +57,9 @@ public enum HistoryClearRange: Hashable, Sendable, CaseIterable {
     }
 }
 
-/// History visits for the History screen.
 public nonisolated protocol HistoryStoring: Sendable {
-    /// The newest visits first. An empty `query` means every visit; otherwise only visits whose
-    /// title or address match it, using the history full-text index.
+    /// The newest visits first. An empty `query` means every visit; otherwise only visits whose title
+    /// or address match it.
     func visits(matching query: String, limit: Int) async throws -> [HistoryVisit]
     /// Removes every visit to `url`. Goes through `HistoryRecorder`, the one owner of history writes.
     func deleteHistory(for url: URL) async throws
@@ -71,6 +69,6 @@ public nonisolated protocol HistoryStoring: Sendable {
 
 extension AppDatabase: SettingsStoring {}
 extension AppDatabase: FavoritesStoring {}
-// In an extension, not on the declaration: the declaration form trips a compiler bug. History
-// deletes go through `AppDatabase.historyRecorder`, the one writer of history.
+// In an extension because the declaration form trips a compiler bug. History deletes go through
+// `AppDatabase.historyRecorder`, the one writer of history.
 extension AppDatabase: HistoryStoring {}

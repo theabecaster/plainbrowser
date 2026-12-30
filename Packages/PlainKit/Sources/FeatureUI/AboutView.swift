@@ -25,7 +25,6 @@ public struct AboutView: View {
             }
 
             Section {
-                // Sharing acts on the app, and About is the app's own page (share-plain §2).
                 SharePlainRow()
                 linkRow("Source Code", info.sourceURL)
                 linkRow("Privacy Policy", info.privacyPolicyURL, id: "aboutPrivacy")
@@ -60,8 +59,8 @@ public struct AboutView: View {
     }
 }
 
-/// A row's name with a symbol that says what a tap does, at the row's edge at every text size
-/// (`LabeledContent` puts it under the name at the large ones).
+/// A row's name with a symbol at the row's edge at every text size (`LabeledContent` puts it
+/// under the name at the large ones).
 struct EdgeSymbolLabel: View {
     let title: Text
     let symbol: String
@@ -74,8 +73,7 @@ struct EdgeSymbolLabel: View {
     }
 }
 
-/// Credits as rows, in the Source Code row's style: what it is, where it is from and its license,
-/// and the source's page one tap away.
+/// Credits as rows: what it is, where it is from, its license, and a link to the source's page.
 struct CreditsView: View {
     let title: String
     let credits: [AboutInfo.Credit]
@@ -85,8 +83,7 @@ struct CreditsView: View {
             Section {
                 ForEach(credits) { credit in
                     Link(destination: credit.url) {
-                        // The arrow keeps its place at the trailing edge, centered on the row,
-                        // however long the source line wraps.
+                        // The arrow stays at the trailing edge, centered, however long the source line wraps.
                         HStack(spacing: 12) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(credit.part)

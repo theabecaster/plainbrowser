@@ -3,9 +3,8 @@ import SwiftUI
 import UIKit
 
 extension View {
-    /// Runs `action` once this screen has arrived: after the push (or the sheet's rise) that
-    /// brings it in has finished, at once when nothing is moving. For what must not start
-    /// mid-transition, as a keyboard rising during a push drops frames (packages-polish).
+    /// Runs `action` once the push or sheet that brings this screen in has finished, at once when
+    /// nothing is moving. For what drops frames mid-transition, as a rising keyboard does in a push.
     func onArrival(perform action: @escaping @MainActor () -> Void) -> some View {
         background(ArrivalProbe(action: action).frame(width: 0, height: 0).accessibilityHidden(true))
     }
@@ -32,8 +31,8 @@ private struct ArrivalProbe: UIViewRepresentable {
         override func didMoveToWindow() {
             super.didMoveToWindow()
             guard window != nil, action != nil else { return }
-            // The next turn of the run loop: by then the push that adds this view has begun and
-            // its coordinator is there to wait on.
+            // The next turn of the run loop: only then does the push that adds this view have a
+            // coordinator to wait on.
             DispatchQueue.main.async { [weak self] in self?.arrive() }
         }
 

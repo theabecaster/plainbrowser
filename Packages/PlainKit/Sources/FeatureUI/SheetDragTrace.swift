@@ -3,36 +3,29 @@ import BrowserCore
 import QuartzCore
 import UIKit
 
-/// A frame-by-frame record of a sheet being dragged, for the drag's cost with the keyboard up
-/// (docs/decisions.md, "The keyboard sheet holds still while it is dragged"): where the sheet
-/// showed, the content's height, the main thread's busy time since the last frame, and how many
-/// times the screen's SwiftUI bodies ran and the sheet laid out. A dragged sheet should move as
-/// one picture: no new content height and no body while it moves.
+/// A frame-by-frame record of a sheet being dragged with the keyboard up (docs/decisions.md, "The
+/// keyboard sheet holds still while it is dragged"): where the sheet showed, the content's height,
+/// the main thread's busy time, and how often SwiftUI bodies ran and the sheet laid out. A dragged
+/// sheet should move as one picture: no new content height and no body while it moves.
 ///
-/// A run stops at the keyboard's own move: a keyboard that goes or comes as the sheet settles (a
-/// sprung-back drag can end editing, on origin/dev too) relays the page out once for its new
-/// room, which is the keyboard's change and not the drag's. The summary says so:
-/// `keyboardMoved=1` once the sheet had stopped, `2` while it still moved or when it moved after
-/// (a test fails that), unless it had come back to where the drag took it from: an iPad's form
-/// sheet goes lower once the keyboard has gone, and that move is the keyboard's.
+/// A run stops at the keyboard's own move, whose relayout is not the drag's. `keyboardMoved=1`:
+/// the sheet had stopped; `2` (a test fails it): it still moved, or moved after, unless it had
+/// come back to where the drag took it from (an iPad's form sheet goes lower as the keyboard goes).
 ///
-/// The page's scroll is recorded too. On a short screen the page stands scrolled to keep the
-/// focused field above the keyboard, and a drag down then takes the page back to its top before
-/// the sheet itself moves (UIKit's sheet and scroll view, as everywhere in iOS): that drag is a
-/// run of its own, with `sheetTravel` near 0 and `scrollTravel` above it, and `scrollFrom` (where
-/// the page stood as the run began, 0 at its top) above 0.
+/// The page's scroll is recorded too: on a short screen a drag down first takes the page back to
+/// its top, a run with `sheetTravel` near 0 and `scrollTravel` and `scrollFrom` (where the page
+/// stood as the run began) above 0.
 ///
 /// Off in a normal launch and in Release builds: with `-PlainSheetTrace` in an isolated test run,
 /// each drag's summary and table become the value of a hidden accessibility element
-/// (`plainSheetTrace`) once the sheet is back at rest, which a UI test reads. Nothing is written
-/// on the phone.
+/// (`plainSheetTrace`) once the sheet is back at rest.
 @MainActor
 enum SheetDragTrace {
     static let argument = "-PlainSheetTrace"
     static let isOn = TestIsolation.isActive && ProcessInfo.processInfo.arguments.contains(argument)
     static let identifier = "plainSheetTrace"
-    /// "recording" while a run is under way, "idle" between runs: a test waits for idle before
-    /// it reads the last run and drags.
+    /// "recording" while a run is under way, "idle" between runs; a test waits for idle before it
+    /// reads the last run.
     static let stateIdentifier = "plainSheetTraceState"
 
     /// A body of the traced screen ran (counted by name).
@@ -91,8 +84,8 @@ enum SheetDragTrace {
         self.link = link
     }
 
-    /// Stops recording, when `sheet` is the one recorded (a sheet over it, such as a report over
-    /// the Passport, never ends the Passport's recording).
+    /// Stops recording, only when `sheet` is the one recorded: a sheet over it never ends its
+    /// recording.
     static func detach(sheet: UIViewController) {
         guard self.sheet === sheet || self.sheet == nil else { return }
         link?.invalidate()
@@ -174,8 +167,8 @@ enum SheetDragTrace {
     }
 
     private static func tick(_ link: CADisplayLink) {
-        // The main thread's open awake span counts toward this frame, so work that runs across
-        // frames lands in the frames it ran in.
+        // The main thread's open awake span counts toward this frame, so work that runs across frames
+        // lands in the frames it ran in.
         if busySince > 0 {
             let now = CACurrentMediaTime()
             busy += now - busySince
@@ -197,7 +190,7 @@ enum SheetDragTrace {
         busy = 0
         bodies = [:]
         layouts = 0
-        // At rest while no drag runs: the place it returns to.
+        // At rest while no drag runs.
         guard let rest = restY else {
             restY = y
             restScrollY = scrollY
@@ -216,9 +209,8 @@ enum SheetDragTrace {
         frames.append(frame)
         stillFrames = still ? stillFrames + 1 : 0
         if !still { stillSince = nil } else if stillSince == nil { stillSince = frames[frames.count - 2].time }
-        // Still for a quarter second (by the clock, not a count of frames, which a loaded Mac
-        // delivers late): the drag, with its return, is over, and where the sheet stands is its
-        // rest.
+        // Still for a quarter second (by the clock: a loaded Mac delivers frames late): the drag and
+        // its return are over, and the sheet is at rest.
         if let stillSince, frame.time - stillSince >= 0.25, stillFrames >= 3 {
             let from = (rest, restScrollY, restHeight)
             restY = y
@@ -229,8 +221,7 @@ enum SheetDragTrace {
         }
     }
 
-    /// The page's scroll view: the largest one that shows in `window` (no hidden or transparent
-    /// view above it, and on the screen).
+    /// The page's scroll view: the largest one visible on the screen in `window`.
     private static func pageScroll(in view: UIView, window: UIWindow) -> UIScrollView? {
         var queue = [view]
         var best: UIScrollView?
@@ -252,17 +243,15 @@ enum SheetDragTrace {
     }
 
     private static func finish(in view: UIView, from rest: (sheetY: CGFloat, scrollY: CGFloat, height: CGFloat)) {
-        // `run`: the frames that moved (its length and late frames). `all`: those and the still
-        // quarter second after them, whose work (a relayout as the finger lifts) counts too. Both
-        // end where the keyboard began to move.
+        // `run`: the frames that moved. `all`: those and the still quarter second after them, whose
+        // work (a relayout as the finger lifts) counts too. Both end where the keyboard began to move.
         let cut = min(keyboardMovedAt ?? frames.count, frames.count)
         let all = Array(frames.prefix(cut))
         let run = all.prefix(max(0, min(cut, frames.count - stillFrames)))
-        // 0: the keyboard stood still; 1: it moved once the sheet had stopped; 2: while the
-        // sheet still moved, or the sheet moved after it (its scroll may follow the keyboard).
-        // A sheet that the drag moved and that had come back to where it was taken from was done:
-        // a move after that is the keyboard's own (UIKit sets a form sheet lower once the keyboard
-        // goes, on an iPad). One that never left (the page's scroll alone moved) was not.
+        // 0: the keyboard stood still; 1: it moved once the sheet had stopped; 2: while the sheet
+        // still moved, or the sheet moved after it. A sheet that had come back to where the drag took
+        // it from was done: a move after that is the keyboard's own (UIKit sets an iPad's form sheet
+        // lower once the keyboard goes). One that never left (only the page's scroll moved) was not.
         let sheetMovedAfter = cut < frames.count && frames[cut...].contains { abs($0.sheetY - frames[cut - 1].sheetY) > 0.5 }
         let sheetLeft = all.contains { abs($0.sheetY - rest.sheetY) > 0.5 }
         let backAtRest = sheetLeft && abs(frames[cut - 1].sheetY - rest.sheetY) <= 0.5
@@ -271,8 +260,8 @@ enum SheetDragTrace {
         stillFrames = 0
         stillSince = nil
         keyboardMovedAt = nil
-        // Every run is published, a single moving frame too: the test tells an undersampled
-        // drag (a starved Mac) from no drag at all.
+        // A single moving frame is published too: the test tells an undersampled drag (a starved Mac)
+        // from no drag at all.
         guard !run.isEmpty else { return }
         runs += 1
         var heightChanges = 0

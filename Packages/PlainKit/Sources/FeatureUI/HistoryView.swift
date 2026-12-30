@@ -5,8 +5,8 @@ import SwiftUI
 
 /// The History sheet: visits grouped by day, searchable, swipe a row to delete it, tap to open it.
 ///
-/// `onOpen` gets the page to open; the presenter decides where and dismisses the sheet. In the
-/// side pane (`isInPane`) there is nothing to dismiss: no Done button, the pane has its own close.
+/// `onOpen` gets the page to open; the presenter decides where and dismisses the sheet. The side
+/// pane (`isInPane`) has its own close, so it shows no Done button.
 public struct HistoryView: View {
     @Bindable private var model: HistoryModel
     private let onOpen: (URL) -> Void
@@ -40,20 +40,17 @@ public struct HistoryView: View {
         }
     }
 
-    /// The sheet: a pinned header with Clear, the title and Done; the search field is the list's
-    /// first row and scrolls away with the rows.
+    /// The sheet: a pinned header; the search field is the list's first row and scrolls away.
     private var sheetBody: some View {
         NavigationStack {
             list(searchRow: true)
                 .sheetTitle(String(localized: "History"), onDone: onDone) {
-                    // An empty history has nothing to search or clear: the empty state alone.
                     if !isEmptyHistory { clearMenu.menuStyle(.button).buttonStyle(SheetHeaderButtonStyle(alignment: .leading)) }
                 }
         }
     }
 
-    /// The side pane: no bar (the pane's picker says where you are, its x closes it), one compact
-    /// row with the search field and Clear on the same paper as the rows.
+    /// The side pane: no bar, one compact row with the search field and Clear on the rows' paper.
     private var paneBody: some View {
         VStack(spacing: 8) {
             if !isEmptyHistory { paneSearchRow }
@@ -63,8 +60,7 @@ public struct HistoryView: View {
         .background { PaperBackground().ignoresSafeArea() }
     }
 
-    /// From the pane's edges to the search row and the cards: the side pane's one margin. Clear…
-    /// sat 12 pt from the edge while the cards under it ended further in.
+    /// From the pane's edges to the search row and the cards: the side pane's one margin.
     static let paneMargin = CGFloat(FixedChoices.sidePaneMargin)
 
     /// No history at all (not a search that found nothing): no search field and no Clear.
@@ -88,8 +84,8 @@ public struct HistoryView: View {
         .padding(.horizontal, Self.paneMargin)
     }
 
-    /// Clear the last hour, today or everything, each confirmed from the Clear button that asked
-    /// (on a wide screen, a popover pointing at it; on the whole screen it came up at the top).
+    /// Clear the last hour, today or everything, each confirmed from the Clear button, so a wide
+    /// screen's popover points at it.
     private var clearMenu: some View {
         Menu("Clear…") {
             Button("Last Hour") { pendingClear = .lastHour }

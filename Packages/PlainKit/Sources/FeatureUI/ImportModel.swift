@@ -6,11 +6,11 @@ import Observation
 import PerfSignposts
 import Storage
 
-/// The import screen's state (docs/research/import.md): choose a file (or the system's import
-/// sheet), read it off the main thread, show what it holds, import it into the window's profile.
+/// The import screen's state: choose a file (or the system's import sheet), read it off the main
+/// thread, show what it holds, import it into the window's profile.
 ///
-/// The shell keeps one per window, so leaving the screen never stops an import: it shows its
-/// progress again when reopened. Only Cancel stops it, between batches; what was written stays.
+/// The shell keeps one per window, so leaving the screen never stops an import. Only Cancel stops
+/// it, between batches; what was written stays.
 @Observable
 public final class ImportModel {
     public enum Phase: Equatable {
@@ -44,8 +44,7 @@ public final class ImportModel {
     public var historySource: HistorySource.ID?
     /// The share written so far, 0 to 1.
     public private(set) var progress = 0.0
-    /// A read or an import has taken longer than `FixedChoices.importProgressDelay`: its row
-    /// shows. A quick one never flashes a bar.
+    /// A read or an import has taken longer than `FixedChoices.importProgressDelay`: its row shows.
     public private(set) var showsProgress = false
     /// Why the last read or import failed, one sentence; nil otherwise.
     public private(set) var failure: String?
@@ -58,14 +57,14 @@ public final class ImportModel {
     @ObservationIgnored public var chooseFiles: () -> Void = {}
     @ObservationIgnored public var chooseFromBrowser: () -> Void = {}
     @ObservationIgnored public var openSafariExport: () -> Void = {}
-    /// Where an import would go now (the window's profile can change while the screen is kept):
-    /// read when the summary shows and when Import starts.
+    /// Where an import would go now, read when the summary shows and when Import starts: the
+    /// window's profile can change while the screen is kept.
     @ObservationIgnored public var currentDestination: (() -> Destination)?
-    /// Runs as Import is tapped, before the write starts: the shell fixes the database the write
-    /// goes to at the same moment as the destination the screen names.
+    /// Runs as Import is tapped, before the write starts: the shell fixes the database at the same
+    /// moment as the destination the screen names.
     @ObservationIgnored public var willImport: (() -> Void)?
-    /// Runs when an import ends: the shell reads what the profile keeps again, so the favorites
-    /// above the keyboard and the start screen are current before the sheet closes.
+    /// Runs when an import ends: the shell reloads what the profile keeps, so the favorites above
+    /// the keyboard and the start screen are current before the sheet closes.
     @ObservationIgnored public var didImport: ((ImportResult) -> Void)?
 
     public typealias Reader = @Sendable ([URL]) async throws -> ImportContents
@@ -83,7 +82,7 @@ public final class ImportModel {
         self.write = write
     }
 
-    /// The window closed: an import still running stops between batches (what was written stays).
+    /// The window closed: an import still running stops between batches.
     isolated deinit {
         task?.cancel()
         progressDelay?.cancel()
@@ -120,8 +119,8 @@ public final class ImportModel {
         }
     }
 
-    /// What the system's import stream delivered (another browser's data): the same summary,
-    /// nothing written before Import.
+    /// What the system's import stream delivered (another browser's data): shows the same summary,
+    /// and writes nothing before Import.
     public func receive(_ contents: ImportContents) {
         guard !isBusy else {
             failure = Wording.importBusy
@@ -134,7 +133,7 @@ public final class ImportModel {
         }
     }
 
-    /// The stream failed or had nothing: said like a file that couldn't be read.
+    /// The stream failed or had nothing: the same message as a file that couldn't be read.
     public func receiveFailed() {
         guard !isBusy else { return }
         fail(Wording.importUnreadable)
@@ -227,7 +226,6 @@ public final class ImportModel {
         if result.historyCleared {
             Haptic.failed.play()
         } else if !result.stopped {
-            // It worked and ended a wait: the success tick (docs/ui-reference.md, "Haptics").
             Haptic.success.play()
         }
     }
@@ -259,7 +257,7 @@ public final class ImportModel {
 
     // MARK: Words
 
-    /// The summary's rows: what the files hold, kinds with nothing left out.
+    /// The summary's rows, one for each kind the files hold.
     public var summary: [SummaryRow] {
         guard let contents else { return [] }
         var rows: [SummaryRow] = []
@@ -329,14 +327,13 @@ extension Wording {
     static let importStoppedNothing = String(localized: "Import stopped before anything was added.")
     static let importStoppedByClear = String(localized: "The import stopped because history was cleared.")
     static func importAdded(_ list: String) -> String { String(localized: "Added \(list).") }
-    /// One plural key: "1 was already in Plain." comes from the catalog's one form.
+    /// One plural key, so the singular comes from the catalog.
     static func importAlreadyThere(_ count: Int) -> String {
         String(localized: "\(count) were already in Plain.")
     }
 
-    /// "212 Favorites", "1 History Page"; in a sentence, lowercase: "212 favorites" (Title Case
-    /// labels, sentence case in a sentence: docs/ui-reference.md, "Wording"). One plural key each:
-    /// the singular comes from the catalog's one form.
+    /// "212 Favorites" as a label, "212 favorites" in a sentence (docs/ui-reference.md, "Wording").
+    /// One plural key each, so the singular comes from the catalog.
     static func importCount(_ count: Int, _ kind: ImportModel.SummaryRow.Kind, sentence: Bool = false) -> String {
         switch (kind, sentence) {
         case (.favorites, false): String(localized: "\(count) Favorites")

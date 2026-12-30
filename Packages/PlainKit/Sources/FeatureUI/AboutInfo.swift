@@ -8,8 +8,8 @@ public nonisolated struct AboutInfo: Sendable {
         /// Where the text is. Found only when the document is opened, off the main thread.
         public enum Source: Sendable, Hashable {
             case file(URL)
-            /// The intro music's credits: `introMusicCredits`, shown as rows. The same list ships
-            /// as text with the clips (the Soundtrack module's NOTICE.txt).
+            /// The intro music's credits (`introMusicCredits`) as rows. The same list ships as text with
+            /// the clips (the Soundtrack module's NOTICE.txt).
             case introMusic
         }
 
@@ -28,8 +28,8 @@ public nonisolated struct AboutInfo: Sendable {
         }
     }
 
-    /// One source of the intro's recording: what it is in the music, where it comes from, its
-    /// license, and the page that says so.
+    /// One source of the intro's recording: its part in the music, its origin, its license, and the
+    /// page that says so.
     public struct Credit: Sendable, Hashable, Identifiable {
         public var part: String
         public var source: String
@@ -38,10 +38,9 @@ public nonisolated struct AboutInfo: Sendable {
         public var id: String { part }
     }
 
-    /// Everything the intro's music was recorded from, and nothing else: every instrument's
-    /// sample library (CC0 ones too, as a courtesy), the room, and the measurements that time
-    /// the guitar. jRhodes3d and GuitarSet are CC BY 4.0 and ask for this credit.
-    /// `docs/research/intro-sound.md` §9.
+    /// Everything the intro's music was recorded from: every instrument's sample library (CC0 ones
+    /// too, as a courtesy), the room, and the measurements that time the guitar. jRhodes3d and
+    /// GuitarSet are CC BY 4.0 and require this credit.
     public static let introMusicCredits: [Credit] = [
         Credit(part: String(localized: "Guitar"), source: "Spanish Classical Guitar, FreePats", license: "CC0 1.0",
                url: URL(string: "https://freepats.zenvoid.org/Guitar/acoustic-guitar.html")!),
@@ -92,7 +91,7 @@ public nonisolated struct AboutInfo: Sendable {
     /// Plain is AGPL-3.0, so its source is always one tap away.
     public static let sourceURL = URL(string: "https://github.com/theabecaster/plainbrowser")!
 
-    /// The main bundle's name and version. The app adds its license documents with `documents`.
+    /// The main bundle's name and version. The app adds its license documents.
     public static var current: AboutInfo {
         let info = Bundle.main.infoDictionary ?? [:]
         return AboutInfo(

@@ -4,8 +4,8 @@ import Foundation
 import Observation
 import PerfSignposts
 
-/// State for the Settings sheet: the four stored settings, the custom search engine form and the
-/// Clear History and Data action. Every change is saved at once; there is no Save button.
+/// State for the Settings sheet: the stored settings, the custom search engine form and Clear
+/// History and Data. Every change is saved at once.
 @Observable
 public final class SettingsModel {
     /// The current settings. Shows the defaults until `load()` finishes; `isLoaded` says which.
@@ -20,8 +20,8 @@ public final class SettingsModel {
     /// Why the typed custom address was rejected, as a sentence for the footer.
     public private(set) var customError: String?
     public private(set) var isClearing = false
-    /// A tab list fits here (the Duo's inner screen). Elsewhere the Tab Layout row is disabled and
-    /// its footer says why; the stored choice stays, so it comes back on a wide window.
+    /// A tab list fits here (the Duo's inner screen). Elsewhere the Tab Layout row is left out; the
+    /// stored choice stays for when a wide window returns.
     public var isTabLayoutAvailable = true
     /// A one-sentence error for an alert, or nil.
     public var errorMessage: String?
@@ -31,8 +31,7 @@ public final class SettingsModel {
     private let store: any SettingsStoring
     private let clearer: any BrowsingDataClearing
     private let writes = WriteQueue()
-    /// Bumped by every change the user makes, so a read that started before it is not applied
-    /// over it.
+    /// Bumped by every edit, so a read that started before an edit is not applied over it.
     private var edits = 0
 
     public init(store: any SettingsStoring, clearer: any BrowsingDataClearing, about: AboutInfo = .current) {
@@ -41,8 +40,8 @@ public final class SettingsModel {
         self.about = about
     }
 
-    /// Reads the stored settings. Safe to call more than once. The choices stay disabled until
-    /// the first read finishes, so a change can never save defaults over the stored values.
+    /// Reads the stored settings; repeat calls are safe. The choices stay disabled until the first
+    /// read finishes, so a change can never save defaults over the stored values.
     public func load() async {
         let editsAtStart = edits
         let store = store
@@ -53,7 +52,7 @@ public final class SettingsModel {
                 async let custom = store.savedCustomSearchEngine()
                 return try await (settings, custom)
             }
-            // A change made while reading is newer than what was read.
+            // An edit made while reading is newer than what was read.
             guard edits == editsAtStart else { return }
             self.settings = loaded
             customEngine = savedCustom ?? (loaded.searchEngine.isCustom ? loaded.searchEngine : nil)
@@ -75,7 +74,6 @@ public final class SettingsModel {
         guard isLoaded, engine != settings.searchEngine else { return }
         settings.searchEngine = engine
         save { $0.searchEngine = engine }
-        // The checkmark moved: a tick (docs/ui-reference.md, "Haptics").
         Haptic.selection.play()
     }
 
@@ -98,16 +96,14 @@ public final class SettingsModel {
         save { $0.appearance = appearance }
     }
 
-    /// Settings > Page Appearance: the default for every website (each site's own choice stays).
-    /// Saved like the rest; the shell applies it to every page as the save is handed to it.
+    /// Settings > Page Appearance: the default for every website; each site's own choice stays.
     public func setPageAppearance(_ appearance: PageAppearance) {
         guard isLoaded, appearance != settings.pageAppearance else { return }
         settings.pageAppearance = appearance
         save { $0.pageAppearance = appearance }
     }
 
-    /// The same from outside Settings (Use for All Sites, the suggestion). Loads first when
-    /// Settings never opened.
+    /// The same from outside Settings (Use for All Sites, the suggestion). Loads first if needed.
     public func setDefaultPageAppearance(_ appearance: PageAppearance) async {
         if !isLoaded { await load() }
         guard isLoaded, appearance != settings.pageAppearance else { return }
@@ -116,8 +112,8 @@ public final class SettingsModel {
         await waitForSaves()
     }
 
-    /// Validates the typed address and, when it is good, makes it the search engine. Returns
-    /// whether it was accepted; otherwise `customError` says why.
+    /// Makes the typed address the search engine if it is valid. Returns whether it was accepted;
+    /// otherwise `customError` says why.
     @discardableResult
     public func useCustomTemplate() -> Bool {
         guard isLoaded else { return false }
@@ -131,14 +127,13 @@ public final class SettingsModel {
             return true
         } catch {
             customError = Wording.message(for: error)
-            // Refused at once, and the footer says why.
             Haptic.nothingThere.play()
             return false
         }
     }
 
-    /// A custom engine from a typed results-page address. The name is the site's host, so the
-    /// user types one thing. An address without a scheme gets `https://`.
+    /// A custom engine from a typed results-page address, named after the site's host. An address
+    /// without a scheme gets `https://`.
     nonisolated static func customEngine(from typed: String) throws(SearchEngine.TemplateError) -> SearchEngine {
         var template = typed.trimmingCharacters(in: .whitespacesAndNewlines)
         if !template.isEmpty, !template.contains("://") { template = "https://" + template }
@@ -161,7 +156,6 @@ public final class SettingsModel {
         let state = Signposts.signposter.beginInterval(Signposts.clearBrowsingData)
         do {
             try await clearer.clearHistoryAndData()
-            // It worked, and the wait is over (a failure's alert is its own feedback).
             Haptic.success.play()
         } catch {
             errorMessage = Wording.clearFailed
@@ -173,8 +167,7 @@ public final class SettingsModel {
     // MARK: Saving
 
     /// Saves one change over what is stored now, in one transaction, not this model's whole copy:
-    /// another window's Settings, or the Dark Pages suggestion, may have saved a different setting
-    /// meanwhile.
+    /// another window may have saved a different setting meanwhile.
     private func save(_ change: @escaping @Sendable (inout BrowserSettings) -> Void) {
         edits += 1
         Signposts.signposter.emitEvent(Signposts.settingsChange)
@@ -187,14 +180,14 @@ public final class SettingsModel {
         }
     }
 
-    /// Re-reads the store after every queued write and shows it, unless the user changed
-    /// something since; then it tries again after that change's write.
+    /// Shows what the store holds after every queued write; if the user edits meanwhile, tries again
+    /// after that edit's write.
     private func reconcile() {
         let mark = edits
         let store = store
         writes.enqueue({ [weak self] in
             let stored = try await store.settings()
-            // Unread, the custom engine on offer stays as it is; the settings still come back.
+            // If this read fails, the custom engine on offer stays; the settings still come back.
             let savedCustom: SearchEngine?? = try? await store.savedCustomSearchEngine()
             await self?.apply(stored, customEngine: savedCustom, ifUnchangedSince: mark)
         }, onError: { _ in })
@@ -203,8 +196,7 @@ public final class SettingsModel {
     private func apply(_ stored: BrowserSettings, customEngine savedCustom: SearchEngine??, ifUnchangedSince mark: Int) {
         guard edits == mark else { return reconcile() }
         settings = stored
-        // A custom engine whose save failed leaves the choices, and the stored one comes back
-        // (bug audit W11).
+        // A custom engine whose save failed leaves the choices, and the stored one comes back.
         if let savedCustom {
             customEngine = savedCustom ?? (stored.searchEngine.isCustom ? stored.searchEngine : nil)
         } else if stored.searchEngine.isCustom {
@@ -219,7 +211,6 @@ public final class SettingsModel {
 }
 
 extension PageAppearance {
-    /// The picker's and the menus' word for it.
     public var title: String {
         switch self {
         case .off: String(localized: "Off")
@@ -229,8 +220,7 @@ extension PageAppearance {
     }
 
     /// Settings' word for it, where it stands as a value with no page beside it: "Off" there
-    /// doesn't say what is off (polish backlog, 2026-12-09), so the choice that changes nothing
-    /// is named for what the pages show.
+    /// doesn't say what is off.
     public var settingsTitle: String {
         switch self {
         case .off: String(localized: "Original")
@@ -263,9 +253,8 @@ extension ArchiveAfter {
         }
     }
 
-    /// The Archive screen's footer: when tabs move there under this choice, and that they leave
-    /// after the archive's 30 days (`FixedChoices.archivedTabLifetime`). With Never, nothing moves
-    /// there, so it says only how long tabs already there stay.
+    /// The Archive screen's footer: when tabs move there under this choice, and that they leave after
+    /// `FixedChoices.archivedTabLifetime`. With Never, only how long tabs already there stay.
     public var archiveFooter: String {
         switch self {
         case .twelveHours: String(localized: "Tabs you haven't opened in 12 hours move here and are deleted after 30 days.")

@@ -4,8 +4,8 @@ import Observation
 import PerfSignposts
 import Storage
 
-/// Reads the archive for the Archive screen. `AppDatabase` has it; deletes and restores go
-/// through the shell's `TabStore`, the one owner of tabs, so they are callbacks, not store calls.
+/// Reads the archive for the Archive screen. Deletes and restores are callbacks to the shell's
+/// `TabStore`, the one owner of tabs.
 public nonisolated protocol ArchiveStoring: Sendable {
     /// Archived tabs whose title or address matches `query`, newest first; all of them (up to
     /// `limit`) for an empty query.
@@ -18,7 +18,6 @@ extension AppDatabase: ArchiveStoring {
     }
 }
 
-/// One row on the Archive screen.
 public nonisolated struct ArchiveRow: Hashable, Sendable, Identifiable {
     public var id: TabID { tab.id }
     public var tab: ArchivedTab
@@ -84,13 +83,12 @@ public nonisolated struct ArchiveSection: Hashable, Sendable, Identifiable {
     public var title: String { period.title }
 }
 
-/// State for the Archive screen: archived tabs, newest first, in sections by when they were
-/// archived (Today, Yesterday, This Week, Earlier), searched by title and address. Restoring and
-/// deleting are the shell's (`onRestore`, `onDelete`); the row leaves the list at once.
+/// State for the Archive screen: archived tabs in sections by period, searched by title and
+/// address. The shell restores and deletes (`onRestore`, `onDelete`); the row leaves the list at once.
 @Observable
 public final class ArchiveModel {
     public private(set) var sections: [ArchiveSection] = []
-    /// Every row, in order (tests; the screen walks `sections`).
+    /// Every row, in order, for tests.
     public var rows: [ArchiveRow] { sections.flatMap(\.rows) }
     /// Nothing to show: no section is ever left empty.
     public var isEmpty: Bool { sections.isEmpty }
@@ -137,8 +135,8 @@ public final class ArchiveModel {
         await reload()
     }
 
-    /// The archive changed outside this screen (another window restored, deleted or archived
-    /// tabs): the list is read again at once, so a row that left it is never offered.
+    /// The archive changed outside this screen (another window): reads the list again at once, so
+    /// a row that left it is never offered.
     public func archiveChanged() {
         loadTask?.cancel()
         loadTask = Task { [weak self] in await self?.reload() }
@@ -171,8 +169,7 @@ public final class ArchiveModel {
         }
     }
 
-    /// Returns once the search last scheduled has ended (tests: a fixed wait for the pause raced
-    /// a loaded Mac).
+    /// Returns once the last scheduled search has ended, for tests.
     func searchSettled() async {
         await loadTask?.value
     }
@@ -191,8 +188,8 @@ public final class ArchiveModel {
         let current = generation
         let state = Signposts.signposter.beginInterval(Signposts.archiveLoad)
         defer { Signposts.signposter.endInterval(Signposts.archiveLoad, state) }
-        // The whole archive with no query (it holds at most `archivedTabLimit`), so every section
-        // is complete; a search shows its best matches.
+        // With no query, the whole archive (at most `archivedTabLimit`), so every section is
+        // complete; a search shows its best matches.
         let isSearch = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let limit = isSearch ? FixedChoices.archiveSearchLimit : FixedChoices.archivedTabLimit
         do {
@@ -200,8 +197,7 @@ public final class ArchiveModel {
             guard current == generation, !Task.isCancelled else { return }
             let grouped = await Self.group(tabs, now: now(), calendar: calendar)
             guard current == generation, !Task.isCancelled else { return }
-            // Rows deleted or restored here, before or while the read and the grouping ran, stay
-            // gone (their deletes may not be written yet).
+            // Rows deleted or restored here while this ran stay gone: their deletes may not be written yet.
             sections = deleted.isEmpty ? grouped : Self.removing(deleted, from: grouped)
             loadFailed = false
         } catch {

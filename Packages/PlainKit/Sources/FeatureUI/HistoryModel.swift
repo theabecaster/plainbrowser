@@ -42,9 +42,8 @@ public final class HistoryModel {
     public var errorMessage: String?
     /// The last read failed: the screen says so with Try Again, never as the empty state.
     public private(set) var loadFailed = false
-    /// Whether there is any history at all, whatever the search shows. Clear dims only when there
-    /// is known to be none (docs/state-rules.md §6, Sheets), so it starts true and a failed read
-    /// leaves it as it was.
+    /// Whether there is any history at all, whatever the search shows. Clear dims only when there is
+    /// known to be none (docs/state-rules.md), so it starts true and a failed read leaves it as it was.
     public private(set) var hasHistory = true
 
     public var isEmpty: Bool { days.isEmpty }
@@ -96,7 +95,7 @@ public final class HistoryModel {
     private var limit = FixedChoices.historyPageSize
     /// Whether the last load filled `limit`, so there may be more to load.
     private var mayHaveMore = false
-    /// Prefix state for incremental page appending (validated off-main before appending the tail).
+    /// What the loaded rows were built from: a page is appended only while this still matches.
     private var loadedPrefix: [VisitKey] = []
     private var loadedEnvironment: GroupingEnvironment?
     private var loadTask: Task<Void, Never>?
@@ -183,7 +182,6 @@ public final class HistoryModel {
             cleared = false
         }
         await reload(append: false)
-        // With the rows gone: "All History" can take a moment, and the dialog asked first.
         if cleared { Haptic.success.play() }
     }
 
@@ -194,15 +192,14 @@ public final class HistoryModel {
         loadedEnvironment = nil
     }
 
-    /// Returns once the search or page load last scheduled has ended (tests: a fixed wait for the
-    /// pause raced a loaded Mac).
+    /// Returns once the last scheduled search or page load has ended, for tests.
     func searchSettled() async {
         await loadTask?.value
     }
 
     private func scheduleReload(after delay: Duration?, append: Bool) {
         loadTask?.cancel()
-        // Results for the old query or page are stale from now on, even if they arrive first.
+        // Results for the old query or page are stale from now on.
         generation += 1
         loadTask = Task { [weak self] in
             if let delay {
@@ -225,8 +222,8 @@ public final class HistoryModel {
         let (snapshotCalendar, snapshotLocale) = Self.snapshot(calendar: calendarProvider(), locale: localeProvider())
         do {
             let visits = try await store.visits(matching: query, limit: limit)
-            // A search that finds nothing says nothing about the rest of history: one more read of
-            // a single visit tells whether there is any.
+            // A search that finds nothing says nothing about the rest of history: read a single visit
+            // to tell whether there is any.
             let anyHistory = if visits.isEmpty, !query.isEmpty {
                 try await !store.visits(matching: "", limit: 1).isEmpty
             } else {
@@ -292,8 +289,8 @@ public final class HistoryModel {
         return (concreteCalendar, concreteLocale)
     }
 
-    /// Validates the full loaded prefix off the main thread and either appends only the new tail
-    /// or regroups everything when any existing visit or the date environment changed.
+    /// Validates the loaded prefix off the main thread, then appends only the new tail, or regroups
+    /// everything when an existing visit or the date environment changed.
     @concurrent
     private nonisolated static func resolveGrouping(
         visits: [HistoryVisit],

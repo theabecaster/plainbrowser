@@ -44,7 +44,6 @@ type fakeServer struct {
 	srv         *httptest.Server
 }
 
-// sse writes events to one stream.
 type sse struct {
 	w   http.ResponseWriter
 	ctx context.Context

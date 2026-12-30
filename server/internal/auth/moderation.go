@@ -170,7 +170,6 @@ func (s *Service) Ban(ctx context.Context, id ids.ID, rule int, report *Evidence
 	return res, err
 }
 
-// ban is Ban's transaction.
 func (s *Service) ban(ctx context.Context, tx pgx.Tx, resp *BanResult, touched *bool, id ids.ID, rule int, report *Evidence, rev *int, gen *string,
 	basis, by string, claim func(context.Context, pgx.Tx) error, fence func(context.Context) error, log func(context.Context, pgx.Tx) error) error {
 	var res BanResult
@@ -480,7 +479,6 @@ func (s *Service) Unban(ctx context.Context, id ids.ID, u Unbanning) (UnbanResul
 	return res, err
 }
 
-// unban is Unban's transaction.
 func (s *Service) unban(ctx context.Context, tx pgx.Tx, resp *UnbanResult, touched *bool, id ids.ID, u Unbanning) error {
 	var res UnbanResult
 	defer func() { *resp = res }()

@@ -338,7 +338,6 @@ func (e *env) post(u *user, body string) ids.ID {
 	return id
 }
 
-// report files a comment report by u.
 func (e *env) report(u *user, comment ids.ID) ids.ID {
 	e.t.Helper()
 	e.clock.Advance(time.Second)

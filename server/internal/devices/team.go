@@ -34,7 +34,6 @@ import (
 //   - `plain-server team backfill`, and the team_backfill job each hour, greet
 //     existing accounts. The watchdog reads TeamProblems.
 
-// Greeting limits.
 const (
 	greetRetryAfter = time.Hour
 	greetRetries    = 3

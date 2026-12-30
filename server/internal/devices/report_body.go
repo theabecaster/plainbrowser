@@ -92,7 +92,6 @@ func b64Len(v any, n int) bool {
 	return err == nil && len(raw) == n
 }
 
-// attachmentRef checks one attachment ref.
 func attachmentRef(v any) bool {
 	m, isObject := v.(map[string]any)
 	if !isObject {

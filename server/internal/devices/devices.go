@@ -155,7 +155,6 @@ func versionConflict(dl, sig []byte) *httpx.Error {
 		With("list", SignedList{DL: dl, Sig: sig})
 }
 
-// identity is an account_identity row.
 type identity struct {
 	Key     []byte
 	Version uint64
@@ -203,7 +202,6 @@ func currentList(ctx context.Context, q db.Querier, account ids.ID, version uint
 	return dl, sig, err
 }
 
-// publishKind says which endpoint is publishing.
 type publishKind int
 
 const (

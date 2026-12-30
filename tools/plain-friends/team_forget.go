@@ -96,7 +96,6 @@ func (s *sendsOnTheWay) add(account string, cancel context.CancelFunc) func() {
 	}
 }
 
-// stop cancels account's sends under way.
 func (s *sendsOnTheWay) stop(account string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

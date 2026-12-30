@@ -236,7 +236,6 @@ func (e *env) secret(s string) string {
 	return s
 }
 
-// resp is a decoded answer.
 type resp struct {
 	Status int
 	Body   map[string]any
@@ -518,7 +517,6 @@ func (p *passkey) attestation(rp string) []byte {
 	return append(out, ad...)
 }
 
-// assertion signs authenticator data and client data.
 func (p *passkey) assertion(rp string, cd []byte) (authData, sig []byte) {
 	authData = append([]byte{}, rpHash(rp)...)
 	authData = append(authData, p.flags, byte(p.counter>>24), byte(p.counter>>16), byte(p.counter>>8), byte(p.counter))
@@ -591,7 +589,6 @@ func (e *env) passkeyReauth(p *passkey, token string) {
 	e.want(e.passkeyFinish(p, e.want(e.passkeyBegin("reauth", token), 200, ""), token, nil), 204, "")
 }
 
-// run runs a job by name.
 func (e *env) run(job string) {
 	e.t.Helper()
 	if err := e.app.Jobs.RunNow(context.Background(), job); err != nil {

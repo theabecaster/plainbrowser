@@ -398,7 +398,6 @@ func TestRegistrationChecks(t *testing.T) {
 	if _, err := VerifyRegistration(prod, h, cred, cd(v5ClientData), att(append(ad, 0x00))); code(err) != Malformed {
 		t.Errorf("extensions not a map: %v", err)
 	}
-	// Sizes.
 	if CheckRegistrationSizes(cred, make([]byte, 2049), nil) == nil || CheckRegistrationSizes(cred, nil, make([]byte, 4097)) == nil ||
 		CheckRegistrationSizes(nil, nil, nil) == nil || CheckRegistrationSizes(make([]byte, 1024), nil, nil) == nil {
 		t.Error("size limits")
@@ -517,7 +516,6 @@ func TestAssertionChecks(t *testing.T) {
 	if a, err := VerifyAssertion(prod, kc, false, cd, okAD, sign(okAD)); err != nil || a.BS {
 		t.Errorf("device-bound key: %v", err)
 	}
-	// Sizes.
 	if CheckAssertionSizes([]byte{1}, cd, ad, sig) != nil {
 		t.Error("vector sizes refused")
 	}

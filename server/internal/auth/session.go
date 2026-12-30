@@ -268,7 +268,6 @@ func BindSession(ctx context.Context, tx pgx.Tx, session, device ids.ID, now tim
 	return nil
 }
 
-// passkeyMethod is a session's auth_method for a passkey row.
 func passkeyMethod(rowID int64) string { return "passkey:" + strconv.FormatInt(rowID, 10) }
 
 // The devices layer (wire §4) runs inside auth's rules through these.

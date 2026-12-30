@@ -98,7 +98,6 @@ func TestHistoryLog(t *testing.T) {
 	if n := e.count(`SELECT count(*) FROM history_records WHERE record_id = $1 AND blob = $2`, two.id, two.blob); n != 1 {
 		t.Fatalf("first copy replaced")
 	}
-	// Paging.
 	got, _, _ = e.histPage(a2.token, 1, 1)
 	if len(got) != 1 || got[0] != b(two.id) {
 		t.Fatalf("page: %v", got)

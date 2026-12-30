@@ -72,7 +72,6 @@ func TestAStaleGenerationIsRefusedOnEveryPath(t *testing.T) {
 	e.refused("not as you read it", "unban", "@ben", "--generation", readBen)
 }
 
-// stderrProbe calls f at each write.
 type stderrProbe struct{ f func() }
 
 func (p stderrProbe) Write(b []byte) (int, error) { p.f(); return len(b), nil }

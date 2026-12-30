@@ -152,7 +152,6 @@ func header(sender *person, sd *device, recipient ids.ID, conv ids.ID, at time.T
 	return headerOf(protocol.ClassMessage, protocol.NotifyNormal, sender, sd, recipient, conv, at, body)
 }
 
-// headerOf is header for another class and notify value.
 func headerOf(class, notify uint8, sender *person, sd *device, recipient ids.ID, conv ids.ID, at time.Time, body []byte) (h, sig []byte) {
 	client := ids.NewV7(at)
 	h = []byte{1, class, notify}

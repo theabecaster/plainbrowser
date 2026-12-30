@@ -49,7 +49,6 @@ import (
 // JSON object (--json): the caller exits non-zero and prints nothing more.
 var ErrReported = errors.New("the error was printed as JSON on stdout")
 
-// codedError is an error with its contract code.
 type codedError struct{ code, msg string }
 
 func (e *codedError) Error() string { return e.msg }
@@ -520,7 +519,6 @@ func (e *Env) withOp(ctx context.Context, token string, fn func(used bool) error
 	return fn(used)
 }
 
-// logEntry is one row of `log`.
 type logEntry struct {
 	ID       int64   `json:"id"`
 	At       jtime   `json:"at"`
@@ -553,7 +551,6 @@ func scanLogEntry(row pgx.Row) (*logEntry, error) {
 	return &x, err
 }
 
-// line is the entry as `log` prints it.
 func (x *logEntry) line() string {
 	line := fmt.Sprintf("%6d  %s  %s", x.ID, x.at.UTC().Format(time.RFC3339), x.Command)
 	if x.Account != nil {

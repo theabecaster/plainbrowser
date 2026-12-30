@@ -420,7 +420,6 @@ func TestE10Silent(t *testing.T) {
 	d := e.post(ana, "held first")
 	e.mustOps("comments", "hold", d.String(), "--account", "@ana")
 	e.refused("its author may have seen", "comments", "remove", d.String(), "--account", "@ana", "--rule", "6", "--rev", "1", "--silent", "--reason", "x")
-	// Unsilence.
 	e.refused("pass --rev 1", "comments", "unsilence", c.String(), "--account", "@ana")
 	e.mustOps("comments", "unsilence", c.String(), "--account", "@ana", "--rev", "1")
 	ev = e.commentEvent(c)

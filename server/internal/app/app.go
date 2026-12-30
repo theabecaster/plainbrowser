@@ -661,7 +661,6 @@ func pushOffCheck(env string, configured bool) health.Check {
 	}
 }
 
-// reviewSignIns hands config's review sign-ins to auth.
 func reviewSignIns(cfg config.Config) []auth.ReviewSignIn {
 	var out []auth.ReviewSignIn
 	for _, r := range cfg.Review {

@@ -45,7 +45,6 @@ type Mention struct {
 	Name      *string `json:"name,omitempty"`
 }
 
-// mentionIn is a mention as a post names it.
 type mentionIn struct {
 	AccountID ids.ID  `json:"account_id"`
 	S         int     `json:"s"`

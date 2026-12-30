@@ -70,7 +70,6 @@ func cleanNote(raw string, own string) (*string, error) {
 // is sent.
 const noteWarning = "Shown to the person. Never name anyone or quote anyone else."
 
-// appealsRun dispatches `appeals ...`.
 func (e *Env) appealsRun(ctx context.Context, pos []string, flags map[string]string) error {
 	arg := func(i int) string {
 		if i < len(pos) {
@@ -89,7 +88,6 @@ func (e *Env) appealsRun(ctx context.Context, pos []string, flags map[string]str
 	return errors.New("unknown command\n" + Usage)
 }
 
-// appealRow is the contract's Appeal.
 type appealRow struct {
 	EventID     ids.ID      `json:"event_id"`
 	Rev         int         `json:"rev"`
@@ -179,7 +177,6 @@ func (e *Env) appealsList(ctx context.Context) error {
 	return nil
 }
 
-// historyRow is one decision in a history.
 type historyRow struct {
 	EventID     ids.ID  `json:"event_id"`
 	Kind        string  `json:"kind"`
@@ -845,7 +842,6 @@ func (e *Env) eventPin(ctx context.Context, comment ids.ID) (*eventPin, error) {
 	return &eventPin{ID: ev.ID, Rev: ev.Rev, Phase: ev.Phase, State: ev.State, Silent: ev.Silent, ShownAt: jtp(ev.ShownAt), CanRetract: can}, nil
 }
 
-// appealsSummary is reports summary's "appeals" and silent removals.
 func (e *Env) appealsSummary(ctx context.Context) (waiting int, oldest *time.Time, overdue, silent30 int, err error) {
 	now := e.Clock.Now()
 	err = e.Pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM mod_appeals WHERE state = 'waiting'),

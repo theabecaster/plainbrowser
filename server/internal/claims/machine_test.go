@@ -24,7 +24,6 @@ func claim(id byte, state string, created time.Time) Claim {
 	return c
 }
 
-// verdicts maps a claim's id byte to its verdict; others Unknown.
 func verdicts(m map[byte]Verdict) func(*Claim) Verdict {
 	return func(c *Claim) Verdict { return m[c.ID[0]] }
 }

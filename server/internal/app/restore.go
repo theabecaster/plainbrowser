@@ -45,7 +45,6 @@ func (a *App) checkDatabase(ctx context.Context) (code string, err error) {
 	err = a.Pool.QueryRow(ctx, `SELECT db_host, restore_id, tick FROM server_state`).Scan(&dbHost, &restoreID, &tick)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
-		// A new database.
 		_, err = a.Pool.Exec(ctx, `INSERT INTO server_state (db_host, restore_id, tick) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`, host, want, now)
 		return "", err
 	case err != nil:

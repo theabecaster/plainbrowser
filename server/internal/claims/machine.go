@@ -30,7 +30,6 @@ const (
 	Banned         = "banned"
 )
 
-// The clocks.
 const (
 	Lease         = 72 * time.Hour      // L10
 	Effects       = 7 * 24 * time.Hour  // L11

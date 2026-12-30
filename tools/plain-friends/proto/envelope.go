@@ -109,7 +109,6 @@ func (h *Header) Encode() []byte {
 	return w.B
 }
 
-// readHeader parses H from r.
 func readHeader(r *Reader) *Header {
 	if r.U8() != 1 {
 		r.Fail()

@@ -631,7 +631,6 @@ func TestBlocks(t *testing.T) {
 	if last := e.lastRow(btok); last["kind"] != "envelope" || last["sender_account"] != ana.account.String() {
 		t.Fatalf("%v", last)
 	}
-	// Refusals.
 	e.want(e.call("PUT", "/v1/blocks/"+ben.account.String(), btok, nil), 400, "malformed")
 	e.want(e.call("PUT", "/v1/blocks/"+ids.NewV4().String(), btok, nil), 404, "not_found")
 	e.want(e.call("PUT", "/v1/blocks/x", btok, nil), 404, "not_found")
@@ -804,7 +803,6 @@ func TestUnreadReadAndMute(t *testing.T) {
 	if badge, _ := e.unread(btok); badge != 4 {
 		t.Fatal(badge)
 	}
-	// Shapes.
 	e.want(mute(btok, dm, map[string]any{}), 400, "malformed")
 	e.want(mute(btok, dm, map[string]any{"until": 0}), 400, "malformed")
 	e.want(mute(btok, dm, map[string]any{"until": "x"}), 400, "malformed")

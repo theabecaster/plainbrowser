@@ -90,7 +90,6 @@ type Service struct {
 
 func (s *Service) now() time.Time { return s.Clock.Now() }
 
-// row is a claim as stored.
 type row struct {
 	Claim
 	Host     string
@@ -867,7 +866,6 @@ func (s *Service) apply(ctx context.Context, host string, seq int64, l Lookup, l
 				}
 			}
 		}
-		// The schedule.
 		today := now.Truncate(24 * time.Hour)
 		if retryDay == nil || !retryDay.Equal(today) {
 			retries = 0

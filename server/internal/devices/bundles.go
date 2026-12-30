@@ -44,7 +44,6 @@ var (
 	errNotMember      = httpx.E(http.StatusForbidden, "not_member", "not a member of the conversation")
 )
 
-// wireEnvelope is one envelope of a bundle on the wire.
 type wireEnvelope struct {
 	DeviceID ids.ID `json:"device_id"`
 	PrekeyID B64    `json:"prekey_id"`
@@ -281,7 +280,6 @@ func lockIdentities(ctx context.Context, tx pgx.Tx, accounts []ids.ID) error {
 	return err
 }
 
-// changedAccount is one entry of devices_changed.
 type changedAccount struct {
 	AccountID ids.ID        `json:"account_id"`
 	List      *SignedList   `json:"list"`

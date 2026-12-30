@@ -191,7 +191,6 @@ func (g *replicaGate) shadow() (string, []walFile, error) {
 	return gen, files, nil
 }
 
-// mark commits a new marker for tk.
 func (g *replicaGate) mark(ctx context.Context, tk *replicaTicket) error {
 	gen, files, err := g.shadow()
 	if err != nil {

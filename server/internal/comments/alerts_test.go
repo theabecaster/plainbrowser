@@ -32,7 +32,6 @@ func newAlertEnv(t *testing.T, rec *mail.Recorder, change func(*config.ReportAle
 	})
 }
 
-// tryJob runs a job and returns its error.
 func (e *env) tryJob(name string) error {
 	return e.app.Jobs.RunNow(context.Background(), name)
 }

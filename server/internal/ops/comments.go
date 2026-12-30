@@ -20,7 +20,6 @@ import (
 // writes an ops_log row; the row names the comment or the host, never a
 // comment's text.
 
-// commentsRun dispatches `comments ...`.
 func (e *Env) commentsRun(ctx context.Context, pos []string, flags map[string]string) error {
 	arg := func(i int) string {
 		if i < len(pos) {
@@ -363,7 +362,6 @@ func (e *Env) commentsShow(ctx context.Context, s string) error {
 	return e.logRow(ctx, "comments show", nil, nil, nil, id.String())
 }
 
-// commentReport is a stored comment report.
 type commentReport struct {
 	ID       ids.ID
 	Comment  ids.ID
@@ -438,7 +436,6 @@ func (e *Env) commentReportsList(ctx context.Context) error {
 	return nil
 }
 
-// commentReportShow is `reports show` for a comment report.
 func (e *Env) commentReportShow(ctx context.Context, r *commentReport) error {
 	now := e.Clock.Now()
 	e.printf("Comment report %s  %s  rev %d  category %d  received %s ago\n", r.ID, r.status(), r.Rev, r.Category, age(now, r.Created))
@@ -469,7 +466,6 @@ func (e *Env) commentReportShow(ctx context.Context, r *commentReport) error {
 	return e.logRow(ctx, "reports show", nil, &r.ID, nil, "")
 }
 
-// commentReportClose is `reports close` for a comment report.
 func (e *Env) commentReportClose(ctx context.Context, r *commentReport, outcome, text string, rev *int) error {
 	if outcome == "banned" {
 		banned := 0

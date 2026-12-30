@@ -56,7 +56,6 @@ import (
 	"plainbrowser.com/plain-friends/proto"
 )
 
-// Exit codes.
 const (
 	exitOK       = 0
 	exitUsage    = 1
@@ -132,7 +131,6 @@ type agentSent struct {
 	Countdown bool     `json:"countdown,omitempty"` // a countdown: only these take answers
 }
 
-// agentRecord is one line of log.jsonl.
 type agentRecord struct {
 	ID     int64    `json:"id"`
 	At     int64    `json:"at"`

@@ -45,7 +45,6 @@ import (
 	"plainbrowser.com/plain-friends/evalwire"
 )
 
-// Exit codes.
 const (
 	exitPass    = 0
 	exitFail    = 1

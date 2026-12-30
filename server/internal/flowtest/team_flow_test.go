@@ -412,7 +412,6 @@ func TestTeamSignIn(t *testing.T) {
 	// A fresh device id: an unbound session, to enroll it.
 	r = e.want(call("", team.account, ids.NewV4(), secret), 200, "")
 	e.want(e.call("GET", "/v1/queue?after=0", e.secret(r.str("session_token")), nil), 403, "device_required")
-	// Refusals.
 	wrong := b(bytes.Repeat([]byte{1}, 32))
 	e.want(call("", team.account, td.id, wrong), 401, "team_secret_wrong")
 	e.want(call("", ids.NewV4(), td.id, secret), 401, "team_secret_wrong")

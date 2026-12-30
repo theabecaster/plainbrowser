@@ -86,7 +86,6 @@ type recentAnswers struct {
 	m  map[string]*recentAnswer
 }
 
-// note records an AI answer to account.
 func (r *recentAnswers) note(account string, a recentAnswer) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

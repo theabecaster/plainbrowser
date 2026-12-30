@@ -102,7 +102,6 @@ func (e *Env) heldBy(ctx context.Context, comment ids.ID) (string, *time.Time, e
 	return "operator", &at, nil
 }
 
-// commentRef is a comment report's "comment".
 type commentRef struct {
 	ID       ids.ID  `json:"id"`
 	Host     string  `json:"host"`
@@ -193,7 +192,6 @@ func (e *Env) aiReportJSON(ctx context.Context, r *aiReport) reportJSON {
 		AI: &aiRef{Feature: r.Feature, Model: devices.Safe(r.Model), Platform: r.Platform}}
 }
 
-// reportsListJSON is `reports list --json`.
 func (e *Env) reportsListJSON(ctx context.Context) error {
 	rows, err := e.Pool.Query(ctx, `SELECT `+reportColumns+` FROM reports WHERE state = 'open' OR hold
 		ORDER BY least(category, 3), received_at`)
@@ -245,7 +243,6 @@ func merge(j reportJSON, extra map[string]any) (map[string]any, error) {
 	return m, nil
 }
 
-// reportsShowJSON is `reports show <id> --json`.
 func (e *Env) reportsShowJSON(ctx context.Context, id, kind string) error {
 	now := e.Clock.Now()
 	var m map[string]any
@@ -383,7 +380,6 @@ func (e *Env) reportsShowJSON(ctx context.Context, id, kind string) error {
 	return e.printJSON(m)
 }
 
-// commentJSON is the contract's Comment.
 type commentJSON struct {
 	ID        ids.ID  `json:"id"`
 	Host      string  `json:"host"`
@@ -435,7 +431,6 @@ func (e *Env) commentJSON(ctx context.Context, id ids.ID) (*commentJSON, error) 
 	return &c, nil
 }
 
-// commentsShowJSON is `comments show <id> --json`.
 func (e *Env) commentsShowJSON(ctx context.Context, s string) error {
 	id, err := ids.Parse(s)
 	if err != nil {

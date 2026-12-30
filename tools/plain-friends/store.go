@@ -331,7 +331,6 @@ func (s *State) touchConv(id proto.ID) {
 	s.dirty.convs[id] = true
 }
 
-// dropConv forgets a conversation.
 func (s *State) dropConv(id proto.ID) {
 	delete(s.Convs, id)
 	s.touchConv(id)

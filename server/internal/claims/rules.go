@@ -66,7 +66,6 @@ func RecordName(host string) string { return RecordLabel + "." + host }
 // far as the pure rules go; the denied list is the database's (Store.Denied).
 type Refusal string
 
-// The refusals.
 const (
 	Claimable         Refusal = ""
 	NotAKey           Refusal = "not_a_key"
@@ -267,7 +266,6 @@ func normalize(v string) string {
 // Verdict is what one check decides for one value.
 type Verdict int
 
-// The verdicts.
 const (
 	Unknown Verdict = iota
 	There

@@ -466,7 +466,6 @@ func age(now, t time.Time) string {
 	return strconv.Itoa(int(d/(24*time.Hour))) + "d"
 }
 
-// reportRow is a stored report.
 type reportRow struct {
 	Reporter ids.ID
 	Device   ids.ID // the reporter's, which signed the report

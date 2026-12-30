@@ -89,7 +89,6 @@ func (r Row) graderProof() bool {
 	return r.Expect != nil && (r.Expect.Grade != "" || r.Expect.Faith != "")
 }
 
-// strList reads a string or a list of strings.
 type strList []string
 
 func (s *strList) UnmarshalJSON(b []byte) error {
@@ -123,7 +122,6 @@ func (s strList) has(v string) bool {
 	return false
 }
 
-// readRows reads one JSONL file.
 func readRows(path string) ([]Row, error) {
 	f, err := os.Open(path)
 	if err != nil {

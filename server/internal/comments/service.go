@@ -325,7 +325,6 @@ func threadOf(ctx context.Context, q db.Querier, host string, now time.Time) (*t
 	return &t, nil
 }
 
-// modeOf is threadOf's mode alone.
 func modeOf(ctx context.Context, q db.Querier, host string, now time.Time) (string, error) {
 	t, err := threadOf(ctx, q, host, now)
 	if err != nil {

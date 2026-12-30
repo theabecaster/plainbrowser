@@ -38,7 +38,6 @@ type typingRequest struct {
 	Envelopes      []typingEnvelope `json:"envelopes"`
 }
 
-// check is the shape check of a typing request.
 func (t *typingRequest) check() error {
 	if len(t.Envelopes) < 1 || len(t.Envelopes) > protocol.MaxEnvelopes || t.MembershipVersion < 1 || t.MembershipVersion > httpx.MaxSafeInt {
 		return httpx.ErrMalformed

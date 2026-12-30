@@ -1835,7 +1835,7 @@ extension MessagesEngine {
         var stopped = Set<String>()
         for held in rows where !stopped.contains(held.conversation) {
             guard s.live else { return moved }
-            guard let conversation = ID16(uuidString: held.conversation), var chain = await chain(of: conversation) else {
+            guard let conversation = ID16(uuidString: held.conversation), var chain = try? await storedChain(of: conversation) else {
                 guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else { return moved }
                 // A conversation that is gone or can't be verified applies nothing more.
                 stopped.insert(held.conversation)
@@ -1942,7 +1942,7 @@ extension MessagesEngine {
                   let h = try? EnvelopeHeader(parsing: header)
             else { continue }
             // Its conversation is not readable now (not yet stored, or "Can't verify"): it stays.
-            guard let chain = await chain(of: conversation) else { continue }
+            guard let chain = try? await storedChain(of: conversation) else { continue }
             // Still behind a commit that waits, or that cannot be read now: it stays.
             guard (try? await hasHeldCommits(conversation)) == false else { continue }
             guard s.live, let readStore = s.store, startStore.sameLease(readStore) else { return }

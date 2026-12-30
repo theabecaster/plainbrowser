@@ -448,12 +448,15 @@ extension MessagesEngine {
         try await readLists(of: missing)
     }
 
-    /// Cached, else rebuilt from the stored commits.
-    func chain(of conversation: ID16) async -> MembershipChain? { try? await storedChain(of: conversation) }
+    /// Cached, else rebuilt from the stored commits. For showing and sending: offline, it is built
+    /// from the keys known here.
+    func chain(of conversation: ID16) async -> MembershipChain? { try? await buildChain(of: conversation, isForRow: false) }
 
-    /// Throws when the store could not be read: a queue row then waits, and is never judged as one
-    /// of a conversation this device does not hold.
-    func storedChain(of conversation: ID16) async throws -> MembershipChain? {
+    /// Throws when the store, or an actor's lists, could not be read: a queue row then waits, and is
+    /// never judged as one of a conversation this device does not hold.
+    func storedChain(of conversation: ID16) async throws -> MembershipChain? { try await buildChain(of: conversation, isForRow: true) }
+
+    private func buildChain(of conversation: ID16, isForRow: Bool) async throws -> MembershipChain? {
         if let c = chains[conversation] { return c }
         guard let store else { return nil }
         let loaded = try await store.read { db -> (rows: [(seq: UInt64, change: Data, received: Bool)], ingest: UInt64, state: Int64)? in
@@ -471,8 +474,10 @@ extension MessagesEngine {
             return (row.seq, commit, row.received)
         }
         guard let first = commits.first else { return nil }
-        try await requirePins(commits.map(\.commit.commit.actorAccount))
-        await learnEarlierDevices(commits.map { ($0.commit.commit.actorAccount, $0.commit.commit.actorDevice) })
+        let actors = commits.map { (account: $0.commit.commit.actorAccount, device: $0.commit.commit.actorDevice) }
+        if isForRow { try await requirePins(actors.map(\.account)) } else { await loadPins(actors.map(\.account)) }
+        let isAnswered = await learnEarlierDevices(actors)
+        if isForRow, !isAnswered { throw APIError.transport }
         var chain: MembershipChain?
         if first.commit.commit.kind == .dm {
             guard let key = historicalKey(first.commit.commit.actorAccount, first.commit.commit.actorDevice) else { return nil }
@@ -494,34 +499,39 @@ extension MessagesEngine {
         }
         guard var chain else { return nil }
         if loaded.ingest > chain.lastRowSeq { _ = chain.admit(rowSeq: loaded.ingest) }
-        chains[conversation] = chain
+        // One built without a key it needs is never kept for the queue.
+        if isForRow || actors.allSatisfy({ historicalKey($0.account, $0.device) != nil }) { chains[conversation] = chain }
         return chain
     }
 
     /// A commit signed by a device no list here holds (a phone since replaced): the account's
     /// earlier lists are fetched once a run and stored, so the chain can be built again after a
-    /// relaunch too. A fetch that did not answer is tried again at the next need.
-    func learnEarlierDevices(_ actors: [(account: ID16, device: ID16)]) async {
-        await withSession(orElse: ()) {
+    /// relaunch too. A fetch that did not answer is tried again at the next need. False: one did not.
+    @discardableResult
+    func learnEarlierDevices(_ actors: [(account: ID16, device: ID16)]) async -> Bool {
+        await withSession(orElse: false) {
+            var isAnswered = true
             let missing = Set(actors.filter { historicalKey($0.account, $0.device) == nil }.map(\.account))
             for account in missing where trust[account] != nil && !listHistoryDone.contains(account) {
-                guard let s = scope else { return }
+                guard let s = scope else { return false }
                 let key = s.key
                 let fetch = s.listHistoryFetches[account] ?? Self.$bound.withValue(key) {
                     Task { await self.keepEarlierLists(of: account) }
                 }
                 s.listHistoryFetches[account] = fetch
                 let done = await fetch.value
-                guard let s = scope else { return }
+                guard let s = scope else { return false }
                 if s.listHistoryFetches[account] == fetch { s.listHistoryFetches[account] = nil }
-                if done { s.listHistoryDone.insert(account) }
+                if done { s.listHistoryDone.insert(account) } else { isAnswered = false }
             }
+            return isAnswered
         }
     }
 
-    /// False when the server did not answer.
+    /// False when the server did not answer, or the store did not take the lists.
     private func keepEarlierLists(of account: ID16) async -> Bool {
-        guard let lists = try? await fetchListHistory(account, after: 0) else { return false }
+        let lists: [SignedDeviceList]
+        do { lists = try await fetchListHistory(account, after: 0) } catch { return error.isFinalRefusal }
         return (try? await addEarlierLists(lists, to: account)) != nil
     }
 

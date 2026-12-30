@@ -283,4 +283,76 @@ extension MessagesEngine {
         #expect(await ben.engine.chain(of: try #require(ID16(uuidString: id))) == nil)
         await stop(ben, cat, cat2)
     }
+
+    /// `person`'s pin on Ben's phone starts at a list without the phone that signed so far.
+    private func startPinLater(_ person: TestDevice, name: String, at ben: TestDevice, on server: FakeServer) async throws {
+        let old = try await own(person), key = try #require(try person.secrets.accountKey(old.account))
+        let next = try DeviceListBuilder.next(
+            after: try #require(await ben.engine.pin(of: old.account)).head, adding: [(ID16.random(), DeviceKey().publicKey)],
+            removing: [old.device], nowMs: UInt64(Date().timeIntervalSince1970 * 1000)
+        )
+        let list = try SignedDeviceList(signing: next, with: key)
+        await server.publishLists(name, [list])
+        await ben.engine.storePin(try ContactTrust(firstContact: list))
+    }
+
+    /// The group's maker signed with a phone since replaced, whose lists cannot be read now: another
+    /// member's message waits. Refused for good, the queue goes on.
+    @Test(arguments: [(503, "unavailable"), (404, "not_found")])
+    func aMessageWaitsForItsChatsEarlierLists(_ status: Int, _ code: String) async throws {
+        let pair = try await Pair.make()
+        let clock = pair.clock
+        let cat = await TestDevice.make(transport: pair.server, baseURL: Pair.base, secret: "x", sleep: pair.sleep, now: { clock.now })
+        try await cat.signUp(name: "cat", handle: "cat")
+        await cat.engine.setActive(true)
+        let id = try await pair.ana.engine.createGroup(name: "Trip", memberAccountIDs: [await pair.ben.accountID, await cat.accountID])
+        let group = try #require(ID16(uuidString: id))
+        for d in [pair.ben, cat] {
+            try await eventually("the group") { await d.engine.chain(of: group) != nil }
+            if await d.probe.requests.contains(where: { $0.id == id }) { try await d.engine.accept(requestID: id) }
+        }
+        try await pair.ben.engine.closeForTest()
+        #expect(await pair.ben.engine.drainQueue())
+        _ = await cat.send("hello", in: id)
+        try await eventually("sent") { await cat.item("hello", in: id)?.delivery ?? .sending >= .sent }
+        try await startPinLater(pair.ana, name: "ana", at: pair.ben, on: pair.server)
+        await pair.ben.engine.forgetChainForTest(group)
+        await pair.server.refuse("/devices/history", times: 1000, status: status, code: code)
+        #expect(await pair.ben.engine.drainQueue() == (status == 404))
+        #expect(await pair.ben.engine.chain(of: group) == nil)
+        if status != 404 {
+            await pair.server.refuse("/devices/history", times: 0, status: status, code: code)
+            #expect(await pair.ben.engine.drainQueue())
+            #expect(await pair.ben.said(in: id) == ["hello"])
+        }
+        await stop(cat)
+        await pair.stop()
+    }
+
+    /// Offline, what only shows or sends has the part of a DM's chain that can be checked; it is
+    /// never kept for the queue.
+    @Test func aChainBuiltInPartIsNotKept() async throws {
+        let (server, ben, cat, account) = try await known()
+        let id = try await ben.engine.openConversation(withAccount: account.uuidString)
+        let dm = try #require(ID16(uuidString: id))
+        #expect(await ben.engine.drainQueue())
+        let first = try #require(await ben.engine.chain(of: dm)), signer = try await own(cat)
+        let again = try SignedCommit(
+            signing: Commit(
+                conversationID: dm, kind: .dm, predVersion: 0, predHash: .zero, op: .create, actorAccount: account,
+                actorDevice: signer.device, issuedAt: UInt64(Date().timeIntervalSince1970 * 1000), targets: [], members: first.receiveState.members
+            ), with: signer.key
+        )
+        await server.injectCommit(dm, commit: again, to: "ben")
+        #expect(await ben.engine.drainQueue())
+        #expect(await ben.engine.chain(of: dm)?.receive.count == 2)
+        try await startPinLater(cat, name: "cat", at: ben, on: server)
+        await ben.engine.forgetChainForTest(dm)
+        await server.refuse("/devices/history", times: 1000, status: 503, code: "unavailable")
+        #expect(await ben.engine.chain(of: dm)?.receive.count == 1)
+        await #expect(throws: (any Error).self) { try await ben.engine.storedChain(of: dm) }
+        await server.refuse("/devices/history", times: 0, status: 503, code: "unavailable")
+        #expect(try await ben.engine.storedChain(of: dm)?.receive.count == 2)
+        await stop(ben, cat)
+    }
 }

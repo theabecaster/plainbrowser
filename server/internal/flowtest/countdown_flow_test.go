@@ -1,10 +1,8 @@
 package flowtest_test
 
-// Countdowns tier B (docs/research/chat-timer-plan.md §5.3, §14 rows marked
-// (C), §14.7, §14.8 R7, R13, R15): the server's part, end to end through
-// the real HTTP routes, the real devices layer, the fake APNs with its
-// channel side, and the jobs run by hand. Test names follow the plan's GO.*
-// rows: GO.tokenLifecycle is TestCountdownTokenLifecycle, and so on.
+// Countdowns: the server's part, end to end through the real HTTP routes, the
+// real devices layer, the fake APNs with its channel side, and the jobs run by
+// hand.
 
 import (
 	"context"
@@ -38,9 +36,9 @@ func (e *env) registerActivity(token string, fill byte, env string, activity any
 	return e.registerActivityBuild(token, fill, env, activity, false)
 }
 
-// registerActivityBuild is registerActivity for a build that does (inPlace,
-// b77 on) or does not (older builds) send activity_in_place: its Live
-// Activity follows the content state's "k".
+// registerActivityBuild is registerActivity for a build that does (inPlace) or
+// does not (older builds) send activity_in_place: its Live Activity follows the
+// content state's "k".
 func (e *env) registerActivityBuild(token string, fill byte, env string, activity any, inPlace bool) string {
 	e.t.Helper()
 	raw := make([]byte, 32)
@@ -174,10 +172,10 @@ func pushFor(t *testing.T, got []pushed, token string) pushed {
 	return out[0]
 }
 
-// Fan-out (§5.3), the passive message push and the push-to-start's headers
-// and payload. In a group: ben gets the activity; cat muted, dan blocked
-// the sender, eve has no activity token, fred's membership is a request
-// (GO.unknownMembers… P15), and the sender's own device gets nothing.
+// Fan-out, the passive message push and the push-to-start's headers and
+// payload. In a group: ben gets the activity; cat muted, dan blocked the
+// sender, eve has no activity token, fred's membership is a request, and the
+// sender's own device gets nothing.
 func TestCountdownFanOut(t *testing.T) {
 	e := newDeviceEnv(t)
 	e.gateOff()
@@ -263,10 +261,9 @@ func TestCountdownFanOut(t *testing.T) {
 	}
 }
 
-// GO.zeroJobFollowsChanges, GO.zeroUpdateSent: +5 moves zero and the end;
-// zero sends "z": 1; a change after zero is skipped; the end goes 15 min
-// after zero with an immediate dismissal; three extensions at most; then
-// GO.sweepDeletesExpired at the start + 8 h.
+// +5 moves zero and the end; zero sends "z": 1; a change after zero is skipped;
+// the end goes 15 min after zero with an immediate dismissal; three extensions
+// at most; the sweep deletes the channel at the start + 8 h.
 func TestCountdownZeroFollowsChanges(t *testing.T) {
 	e := newDeviceEnv(t)
 	e.gateOff()
@@ -348,8 +345,8 @@ func TestCountdownZeroFollowsChanges(t *testing.T) {
 	}
 }
 
-// GO.unsendEndsChannel, cancel, replacement, and changes only by the
-// countdown's sender (ownership) and in seq order.
+// Unsend, cancel and replacement end the channel; changes only by the
+// countdown's sender and in seq order.
 func TestCountdownCancelUnsendReplace(t *testing.T) {
 	e := newDeviceEnv(t)
 	e.gateOff()
@@ -388,9 +385,8 @@ func TestCountdownCancelUnsendReplace(t *testing.T) {
 		t.Fatal("a second end")
 	}
 
-	// One running countdown per chat, and a sender replaces their own (owner, 2026-12-15): a
-	// newer countdown by ana while hers runs is accepted and ends hers as replaced (its card's
-	// end goes now).
+	// A newer countdown by ana while hers runs is accepted and ends hers as
+	// replaced (its card's end goes now).
 	_, k1, _ := c.start(ana, atok, 600)
 	e.cdRun()
 	r2, k2, s2 := c.start(ana, atok, 900)
@@ -440,9 +436,8 @@ func TestCountdownCancelUnsendReplace(t *testing.T) {
 	}
 }
 
-// GO.bundleNeverRejectedForCountdown (R13), GO.unknownMembersIgnored (S20)
-// and the ownership check: every bad countdown member is skipped, and the
-// message is delivered.
+// Every bad countdown member is skipped, and the message is delivered;
+// ownership is checked.
 func TestCountdownBundleNeverRejected(t *testing.T) {
 	e := newDeviceEnv(t)
 	e.gateOff()
@@ -523,9 +518,8 @@ func TestCountdownBundleNeverRejected(t *testing.T) {
 	_ = ctok
 }
 
-// The quotas (§5.3): 2 running per sender, no hourly or daily cap per sender
-// (owner, 2026-12-15), 6 starts an hour per recipient device, and the
-// breaker at 8,000 channels.
+// The quotas: 2 running per sender, no hourly or daily cap per sender, 6 starts
+// an hour per recipient device, and the breaker at 8,000 channels.
 func TestCountdownQuotas(t *testing.T) {
 	e := newDeviceEnv(t)
 	e.gateOff()
@@ -550,8 +544,8 @@ func TestCountdownQuotas(t *testing.T) {
 		}
 	}
 
-	// One running countdown per chat (owner, 2026-12-14): each start below cancels the one
-	// before it in that chat first, so the quotas are what decides.
+	// One countdown runs per chat: each start below cancels the one before it
+	// first, so the quotas are what decides.
 	cancel := func(c *chat, p *person, tok, key string) {
 		t.Helper()
 		if r := c.change(p, tok, map[string]any{"key": key, "cancel": true}); answer(r) != "accepted" {
@@ -559,7 +553,7 @@ func TestCountdownQuotas(t *testing.T) {
 		}
 	}
 
-	// No hourly cap per chat (owner, 2026-12-15): a fifth start in the hour starts its card.
+	// No hourly cap per chat: a fifth start in the hour starts its card.
 	var last string
 	for i := 0; i < 5; i++ {
 		if last != "" {
@@ -579,8 +573,8 @@ func TestCountdownQuotas(t *testing.T) {
 	if r, k, _ := ad2.start(ana, atok, 3600); answer(r) != "skipped" || e.count(`SELECT count(*) FROM countdown_targets WHERE key = $1`, k) != 0 {
 		t.Fatal("a third running card")
 	}
-	// No daily cap (owner, 2026-12-15): 5 (ab) + 1 (ac) so far; ab and ac
-	// again each hour, then one more in the day still starts its cards.
+	// No daily cap: 5 (ab) + 1 (ac) so far; ab and ac again each hour, then one
+	// more in the day still starts its cards.
 	for h := 1; h <= 2; h++ {
 		e.clock.Advance(61 * time.Minute)
 		bindAll()
@@ -650,11 +644,10 @@ func TestCountdownQuotas(t *testing.T) {
 	}
 }
 
-// GO.tokenLifecycle, GO.nullTokenClears, GO.tokenFollowsEnvironment (S16,
-// S17, S2): absent keeps, null clears, a string sets; a bad value is
-// malformed; the start goes to the device's environment, one channel per
-// environment used; a 410 clears only the activity token and only if it is
-// still the one that failed; DELETE push clears it.
+// Absent keeps, null clears, a string sets; a bad value is malformed; the start
+// goes to the device's environment, one channel per environment used; a 410
+// clears only the activity token and only if it is still the one that failed;
+// DELETE push clears it.
 func TestCountdownTokenLifecycle(t *testing.T) {
 	e := newDeviceEnv(t)
 	e.gateOff()
@@ -759,8 +752,8 @@ func TestCountdownTokenLifecycle(t *testing.T) {
 	}
 }
 
-// GO.accountDeleteEndsChannels (P10): the sender's countdowns go at once;
-// each channel gets its end and is deleted at APNs.
+// The sender's countdowns go at once; each channel gets its end and is deleted
+// at APNs.
 func TestCountdownAccountDeleteEndsChannels(t *testing.T) {
 	e := newDeviceEnv(t)
 	e.gateOff()
@@ -791,8 +784,8 @@ func TestCountdownAccountDeleteEndsChannels(t *testing.T) {
 	}
 }
 
-// GO.storedFieldsInventory (V2): exactly these fields are stored for tier B.
-// A new column here is a privacy policy question first.
+// Exactly these fields are stored for countdowns. A new column here is a
+// privacy policy question first.
 func TestCountdownStoredFieldsInventory(t *testing.T) {
 	e := newDeviceEnv(t)
 	rows, err := e.app.Pool.Query(context.Background(), `SELECT table_name || '.' || column_name FROM information_schema.columns
@@ -813,9 +806,11 @@ func TestCountdownStoredFieldsInventory(t *testing.T) {
 	want := []string{
 		"countdown_channels.id", "countdown_channels.key", "countdown_channels.environment", "countdown_channels.channel_id",
 		"countdown_channels.created_at", "countdown_channels.expires_at", "countdown_channels.ended_at", "countdown_channels.final_w",
-		// Anonymous countdown key kept through teardown so purges run under the publish lock (plan §13.5 row 9), never an account id.
+		// Anonymous countdown key kept through teardown so purges run under the
+		// publish lock, never an account id.
 		"countdown_channels.publish_key",
-		// Stored end's content (e, z) kept for retries across teardown (plan §13.5 row 9), no account data.
+		// Stored end's content (e, z) kept for retries across teardown, no
+		// account data.
 		"countdown_channels.final_e", "countdown_channels.final_z",
 		"countdown_device_starts.device_id", "countdown_device_starts.at",
 		"countdown_jobs.id", "countdown_jobs.key", "countdown_jobs.channel", "countdown_jobs.kind", "countdown_jobs.due_at",
@@ -828,11 +823,12 @@ func TestCountdownStoredFieldsInventory(t *testing.T) {
 		"countdowns.key", "countdowns.conversation_id", "countdowns.sender", "countdowns.seq", "countdowns.at", "countdowns.duration_s",
 		"countdowns.extensions", "countdowns.ends_at", "countdowns.state", "countdowns.pushes", "countdowns.expires_at",
 		"countdowns.published_e", "countdowns.published_z", "countdowns.published_w",
-		// Holds whether the stored published tuple is the final end for retries (plan §13.5 row 9), no account data.
+		// Whether the stored published tuple is the final end for retries, no
+		// account data.
 		"countdowns.published_end",
-		// The replaced countdown whose channel this one took (owner, 2026-12-15), an anonymous key.
+		// The replaced countdown whose channel this one took, an anonymous key.
 		"countdowns.inherits",
-		// Whether this install's Live Activity follows "k" (owner, 2026-12-15), no account data.
+		// Whether this install's Live Activity follows "k", no account data.
 		"devices.activity_token", "devices.activity_token_at", "devices.activity_tag", "devices.activity_in_place",
 		"sent_bundles.countdown",
 	}
@@ -841,9 +837,9 @@ func TestCountdownStoredFieldsInventory(t *testing.T) {
 	}
 }
 
-// GO.noTokensInLogs (V4): a full lifecycle with failures leaves no key,
-// token, channel id or account id in the log. (Every test also runs the
-// harness's X1 scan over the secrets it registered.)
+// A full lifecycle with failures leaves no key, token, channel id or account id
+// in the log. (Every test also runs the harness's scan over the secrets it
+// registered.)
 func TestCountdownNoTokensInLogs(t *testing.T) {
 	e := newDeviceEnv(t)
 	e.gateOff()
@@ -880,9 +876,7 @@ func TestCountdownNoTokensInLogs(t *testing.T) {
 	}
 }
 
-// Review round 1 (Codex 1, 6) and J1b item 8 (plan §13.5 rows 6-7, "The
-// publisher" step 1): a zero refused by APNs is retried with "z": 1 past the
-// old five-attempt / seven-minute give-up while before settle; once settle
+// A zero refused by APNs is retried with "z": 1 until settle; once settle
 // passes the target is the stored end (carrying "z": 1), the pending zero is
 // dropped, and no zero update follows it.
 func TestCountdownZeroRetried(t *testing.T) {
@@ -903,8 +897,8 @@ func TestCountdownZeroRetried(t *testing.T) {
 		return apns.Result{Status: map[string]int{"create": 201, "delete": 204, "broadcast": 200}[op.Kind]}, nil
 	})
 
-	// Part 1: zero refused past the old 5-attempt (~7 min) give-up still
-	// succeeds with "z": 1 when APNs recovers before settle.
+	// Part 1: zero refused for over 7 minutes still succeeds with "z": 1 when
+	// APNs recovers before settle.
 	start1 := e.clock.Now()
 	r1, k1, _ := c.start(ana, atok, 300)
 	if answer(r1) != "accepted" {
@@ -936,9 +930,8 @@ func TestCountdownZeroRetried(t *testing.T) {
 	e.clock.Set(end1.Add(countdowns.Settle))
 	e.cdRun()
 
-	// Part 2: zero refused all the way through settle keeps retrying with
-	// "z": 1 before settle; once settle passes the end ("z": 1) is sent, the
-	// pending zero job is dropped, and no zero update follows it.
+	// Part 2: zero refused all the way through settle: the end ("z": 1) is sent
+	// and the pending zero job is dropped.
 	bcBefore := len(e.chanOps("broadcast"))
 	fail = true
 	start2 := e.clock.Now()
@@ -987,8 +980,8 @@ func TestCountdownZeroRetried(t *testing.T) {
 	}
 }
 
-// Review round 1 (Codex 7): a ban cancels the sender's running countdowns;
-// a start not sent yet never goes, and a live card gets its end.
+// A ban cancels the sender's running countdowns; a start not sent yet never
+// goes, and a live card gets its end.
 func TestCountdownBanEnds(t *testing.T) {
 	e := newDeviceEnv(t)
 	e.gateOff()
@@ -1020,10 +1013,9 @@ func TestCountdownBanEnds(t *testing.T) {
 	}
 }
 
-// Review round 1 (Codex 4, 8, 10): the reconcile job deletes a channel APNs
-// holds that the database does not; the sweep clears the bundle's marker
-// and the start log's conversation; a sender's deletion does not refund a
-// recipient device's hourly cap.
+// The reconcile job deletes a channel APNs holds that the database does not;
+// the sweep clears the bundle's marker and the start log's conversation; a
+// sender's deletion does not refund a recipient device's hourly cap.
 func TestCountdownRetention(t *testing.T) {
 	e := newDeviceEnv(t)
 	e.gateOff()

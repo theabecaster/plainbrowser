@@ -10,17 +10,15 @@ import (
 	"plainbrowser.com/server/internal/config"
 )
 
-// App Review's sign-in (auth/review.go, ops/review.go; decisions "App
-// Review: the review accounts").
+// App Review's sign-in (docs/decisions.md, "App Review: the review accounts").
 
 const (
 	reviewEmail = "review-k3x9@plainbrowser.com"
 	teamEmail   = "team-q7w2@plainbrowser.com"
 )
 
-// withReview restarts the server with both review sign-ins set and
-// returns their codes. The codes and addresses are secrets: no log may
-// hold them (X1).
+// withReview restarts the server with both review sign-ins set and returns
+// their codes. The codes and addresses are secrets: no log may hold them.
 func (e *env) withReview() (reviewCode, teamCode string) {
 	e.t.Helper()
 	reviewCode, teamCode = e.secret("480613"), e.secret("926175")
@@ -46,8 +44,8 @@ func (e *env) reviewFinish(email, code string, status int, want string) resp {
 	return e.want(e.call("POST", "/v1/auth/email/finish", "", map[string]any{"email": email, "code": code}), status, want)
 }
 
-// RV1: the code signs in only to the accounts the review command made; it
-// never makes one, never emails, and nothing else takes it.
+// The code signs in only to the accounts the review command made; it never
+// makes one, never emails, and nothing else takes it.
 func TestReviewSignIn(t *testing.T) {
 	e := newEnv(t)
 	code, teamCode := e.withReview()
@@ -132,8 +130,8 @@ func TestReviewSignIn(t *testing.T) {
 	}
 }
 
-// RV2: a review setting that names someone's real address never signs in
-// to that account, and the command refuses to adopt it.
+// A review setting that names someone's real address never signs in to that
+// account, and the command refuses to adopt it.
 func TestReviewNeverTakesOver(t *testing.T) {
 	e := newEnv(t)
 	// A person signed up with the address before it was configured.
@@ -166,8 +164,8 @@ func TestReviewNeverTakesOver(t *testing.T) {
 	}
 }
 
-// RV3: wrong codes share one budget a day across every source; the
-// address's start limits hold; neither is the email budget.
+// Wrong codes share one budget a day across every source; the address's start
+// limits hold.
 func TestReviewLimits(t *testing.T) {
 	e := newEnv(t)
 	code, _ := e.withReview()
@@ -213,8 +211,8 @@ func TestReviewLimits(t *testing.T) {
 	}
 }
 
-// RV4: finishes sent at once cannot pass the wrong-code budget together: it
-// is checked and counted under the code row's lock. unlock clears it.
+// Finishes sent at once cannot pass the wrong-code budget together: it is
+// checked and counted under the code row's lock. unlock clears it.
 func TestReviewLimitsConcurrent(t *testing.T) {
 	e := newEnv(t)
 	code, _ := e.withReview()

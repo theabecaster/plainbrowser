@@ -16,10 +16,10 @@ import (
 	"plainbrowser.com/server/internal/ids"
 )
 
-// Owner always gets one more (owner, 2026-12-10; docs/messages-auth.md
-// §7.8): after 3 Start Freshes in 24 hours, one more is allowed to a phone
-// whose Messages the first Start Fresh of the run ended. Whoever made that
-// first one, and every session that came later, cannot qualify.
+// The owner always gets one more (docs/messages-auth.md §7.8): after 3 Start
+// Freshes in 24 hours, one more is allowed to a phone whose Messages the first
+// Start Fresh of the run ended. Whoever made that first one, and every session
+// that came later, cannot qualify.
 
 // signInLater signs the address in again 20 minutes on, inside the
 // address's 5 codes an hour.

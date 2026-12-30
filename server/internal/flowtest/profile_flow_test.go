@@ -122,8 +122,8 @@ func TestAccountProfileLimits(t *testing.T) {
 	e.want(e.call("GET", "/v1/account/profile", tok, nil), 429, "rate_limited")
 }
 
-// Wire §4A: a profile write tells the account's other devices with a `profile` event (review
-// round 2, N9), never the writer's own stream; a repeated write tells no one.
+// Wire §4A: a profile write tells the account's other devices with a `profile`
+// event, never the writer's own stream; a repeated write tells no one.
 func TestAccountProfileEvent(t *testing.T) {
 	e := newDeviceEnv(t)
 	e.gateOff()

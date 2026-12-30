@@ -163,8 +163,8 @@ func TestPasskeyChallenges(t *testing.T) {
 	}), 401, "passkey_challenge")
 
 	e.resetLimits()
-	// P12: a reauth challenge finished with another session or none; a
-	// purpose in the finish body is ignored.
+	// A reauth challenge finished with another session or none; a purpose in
+	// the finish body is ignored.
 	tok2, _ := e.passkeySignIn(p)
 	begin = e.passkeyBegin("reauth", tok)
 	e.want(e.passkeyFinish(p, begin, tok2, nil), 401, "passkey_challenge")

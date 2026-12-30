@@ -89,8 +89,8 @@ func TestDeleteAccount(t *testing.T) {
 	}
 	e.hooks.mu.Unlock()
 
-	// D6: a repeat with the same dead token confirms; another dead token
-	// (of the same deleted account, or a random one) is session_invalid.
+	// A repeat with the same dead token confirms; another dead token (of the
+	// same deleted account, or a random one) is session_invalid.
 	e.want(e.call("POST", "/v1/account/delete", tok, map[string]any{}), 200, "")
 	e.want(e.call("POST", "/v1/account/delete", tok2, map[string]any{}), 401, "session_invalid")
 	e.want(e.call("POST", "/v1/account/delete", b(make([]byte, 32)), map[string]any{}), 401, "session_invalid")
@@ -296,10 +296,9 @@ func TestInviteRedemptionAtCommit(t *testing.T) {
 		t.Fatal("invited_by not recorded")
 	}
 
-	// Two first handles at max_accounts − 1 (M20: the cap counts accounts
-	// with a handle): both count, under the counter's lock, and the cap
-	// then closes sign-up. Activation itself is never refused, so nobody
-	// is left without a handle half-way.
+	// Two first handles at max_accounts − 1: both count, under the counter's
+	// lock, and the cap then closes sign-up. Activation itself is never
+	// refused, so nobody is left without a handle half-way.
 	e.setHandle(inviterTok, "inviter")
 	e.setHandle(tok, "invited")
 	e.exec(`UPDATE settings SET max_accounts = 3`)
@@ -323,8 +322,8 @@ func TestInviteRedemptionAtCommit(t *testing.T) {
 	}
 }
 
-// L1 and I3: limits at their number and one past; failures survive a
-// rollback; retry_after_s; the 500-a-day delay.
+// Limits at their number and one past; failures survive a rollback;
+// retry_after_s; the 500-a-day delay.
 func TestRateLimits(t *testing.T) {
 	e := newEnv(t)
 	e.limitsOn()
@@ -390,7 +389,7 @@ func TestRateLimits(t *testing.T) {
 	e.want(e.call("PUT", "/v1/account/handle", tok, map[string]any{"handle": "ana"}), 429, "rate_limited")
 
 	// Delete: 3 a day per account, counting only attempts that got past the
-	// re-check (N16). Refused or cancelled re-checks never lock it.
+	// re-check. Refused or cancelled re-checks never lock it.
 	for i := 0; i < 5; i++ {
 		e.want(e.call("POST", "/v1/account/delete", tok, map[string]any{}), 403, "reauth_required")
 	}

@@ -11,12 +11,11 @@ import (
 	"plainbrowser.com/server/internal/protocol"
 )
 
-// App Review tests Messages in Plain Team's chat (owner, 2026-12-20). In
-// production PLAIN_TEAM_ACCOUNT is the @plain.team account `review setup`
-// made, so the reviewer is greeted like any new account: at the first
-// identity its phone publishes, after `review setup` and after a reset
-// (Delete Account, then setup). The bot's hello opens the DM, so
-// GET /v1/friends lists @plain.team, and the reviewer can write to it. A
+// App Review tests Messages in Plain Team's chat. In production
+// PLAIN_TEAM_ACCOUNT is the @plain.team account `review setup` made, so the
+// reviewer is greeted like any new account: at the first identity its phone
+// publishes, after `review setup` and after a reset. The bot's hello opens the
+// DM, so GET /v1/friends lists @plain.team, and the reviewer can write to it. A
 // block still cancels the greeting.
 func TestReviewerGreetedByPlainTeam(t *testing.T) {
 	e := newDeviceEnv(t)

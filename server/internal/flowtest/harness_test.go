@@ -121,8 +121,8 @@ type env struct {
 	hooks  *hooks
 	logs   *syncBuffer
 	base   string
-	// secrets collects every token, nonce, challenge, code, credential id
-	// and sub the tests used; test X1 scans the log for them.
+	// secrets collects every token, nonce, challenge, code, credential id and
+	// sub the tests used; each test's end scans the log for them.
 	secrets []string
 	codeN   int
 	mu      sync.Mutex
@@ -356,8 +356,7 @@ func (e *env) count(sql string, args ...any) int {
 
 func (e *env) gateOff() { e.exec(`UPDATE settings SET invite_gate = false`) }
 
-// gateOn turns the invite gate back on: sign-up is open by default
-// (migration 0012), and these tests cover the gate the owner can restore.
+// gateOn turns the invite gate on: sign-up is open by default (migration 0012).
 func (e *env) gateOn() { e.exec(`UPDATE settings SET invite_gate = true`) }
 
 // invite mints an owner code.
@@ -633,9 +632,8 @@ func (e *env) bindAlive(token string) {
 }
 
 // withTarget adds what an operator reads before a change: --account (the
-// comment's author, or the account) and --rev when there is a decision.
-// reports close gets the report's --rev. Tests of the target check pass
-// their own; the others predate it.
+// comment's author, or the account) and --rev when there is a decision. reports
+// close gets the report's --rev. Tests of the target check pass their own.
 func withTarget(q interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }, args []string) []string {

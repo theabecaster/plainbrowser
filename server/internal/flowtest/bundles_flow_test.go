@@ -397,8 +397,9 @@ func TestPingCap(t *testing.T) {
 	}
 }
 
-// The hourly ping cap (group mentions): 10 pinging messages a clock hour per sender per
-// conversation; a message the minute cap lowered does not count toward the hour.
+// The hourly ping cap: 10 pinging messages a clock hour per sender per
+// conversation; a message the minute cap lowered does not count toward the
+// hour.
 func TestPingHourCap(t *testing.T) {
 	e := newDeviceEnv(t)
 	e.gateOff()

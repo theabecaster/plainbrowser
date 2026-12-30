@@ -47,8 +47,8 @@ func (s *Service) HandleAccountStatus(w http.ResponseWriter, r *http.Request) er
 		return err
 	}
 	if sess.Banned {
-		// The rule and since (Unix milliseconds) from one read, so an unban or a new ban since
-		// the session was read never mixes the two (7.4).
+		// One read gives the rule and since (Unix milliseconds), so an unban or
+		// a new ban never mixes the two (7.4).
 		var since *time.Time
 		var rule *int
 		if err := s.Pool.QueryRow(r.Context(), `SELECT banned_at, ban_rule FROM accounts WHERE id = $1`, sess.Account).Scan(&since, &rule); err != nil && !errors.Is(err, pgx.ErrNoRows) {
@@ -63,12 +63,9 @@ func (s *Service) HandleAccountStatus(w http.ResponseWriter, r *http.Request) er
 			return nil
 		}
 	}
-	// team_assist is "on" wherever there is a Plain Team (team.go); the app
-	// reads it when the help chat opens (TeamAssistFor). team_ai_provider is
-	// the provider's id: the app ties the person's yes to it, so a new
-	// provider asks again, and never shows it. No company's name goes to the
-	// app (owner, 2026-12-10, "No name, link to privacy"): the policy page
-	// names the processor (web, from the same configuration).
+	// The app ties the person's yes to the provider's id, so a new provider
+	// asks again. It never shows the id, and no company's name goes to it: the
+	// policy page names the processor.
 	out := map[string]any{"state": "active"}
 	assist, provider := s.TeamAssistFor(r.Context())
 	out["team_assist"] = assist
@@ -157,8 +154,8 @@ func (s *Service) HandleSignOut(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// handleTaken reports rule 8: held by another account, active or released
-// less than 30 days ago.
+// handleTaken reports rule 8: held by another account, active or released under
+// 30 days ago.
 func handleTaken(ctx context.Context, q db.Querier, handle string, account ids.ID, now time.Time) (bool, error) {
 	var taken bool
 	err := q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM handles WHERE handle = $1
@@ -263,9 +260,8 @@ func (s *Service) HandleHandleSet(w http.ResponseWriter, r *http.Request) error 
 					Message: "one handle change per 7 days", Details: map[string]any{"retry_after_s": retry}}
 			}
 		}
-		// Free an expired hold, then take the handle: its own held handle
-		// comes back, anything else live is taken. The primary key settles
-		// a race.
+		// Its own held handle comes back; anything else live is taken. The
+		// primary key settles a race.
 		if _, err := tx.Exec(ctx, `DELETE FROM handles WHERE handle = $1 AND NOT active AND held_until <= $2`, h, now); err != nil {
 			return err
 		}
@@ -284,8 +280,8 @@ func (s *Service) HandleHandleSet(w http.ResponseWriter, r *http.Request) error 
 		if tag.RowsAffected() != 1 {
 			return e409("handle_taken")
 		}
-		// The first handle activates the account and counts it against the
-		// service's daily limit (review N19); a later one is a change.
+		// The first handle activates the account and counts against the
+		// service's daily limit; a later one is a change.
 		var changed *time.Time
 		if a.State == "active" {
 			changed = &now
@@ -306,9 +302,8 @@ func (s *Service) HandleHandleSet(w http.ResponseWriter, r *http.Request) error 
 	return nil
 }
 
-// putObject writes a deletion-list object with the 3-second timeout
-// (operations 6.2). Without a 2xx answer the caller rolls back and answers
-// 503 unavailable.
+// putObject writes a deletion-list object with the 3-second timeout (operations
+// 6.2). On an error the caller rolls back and answers 503 unavailable.
 func (s *Service) putObject(ctx context.Context, key string, v any) error {
 	b, err := json.Marshal(v)
 	if err != nil {
@@ -345,9 +340,9 @@ func (s *Service) HandleRemovePasskey(w http.ResponseWriter, r *http.Request) er
 	return s.removeMethod(w, r, cred)
 }
 
-// removeMethod removes a sign-in method (auth §5.5): guarded, under the
-// account lock, never the last one. The removed/ object is written after
-// the grant is consumed and before the row goes.
+// removeMethod removes a sign-in method (auth §5.5): guarded, under the account
+// lock, never the last one. The removed/ object is written after the grant is
+// consumed and before the row goes.
 func (s *Service) removeMethod(w http.ResponseWriter, r *http.Request, credentialID []byte) error {
 	ctx := r.Context()
 	sess, err := s.Authenticate(ctx, r, NeedAccount)

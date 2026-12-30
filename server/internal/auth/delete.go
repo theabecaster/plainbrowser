@@ -41,13 +41,10 @@ func (s *Service) HandleDelete(w http.ResponseWriter, r *http.Request) error {
 		}
 		return err
 	}
-	// The limit counts only deletions that got past the re-check (review
-	// N16): a refused or cancelled re-check, the usual first try, never
-	// locks Delete. Past it, each attempt reserves one use before the bucket
-	// write, in its own committed statement, so a rollback (the bucket, the
-	// database) keeps it and concurrent attempts never pass the limit. A
-	// deletion that commits leaves no account to limit. The check up front
-	// refuses early.
+	// The limit counts only deletions that got past the re-check, so a refused
+	// or cancelled re-check never locks Delete. Each attempt then reserves one
+	// use in its own committed statement before the bucket write, so a rollback
+	// keeps it and concurrent attempts never pass the limit.
 	key := accountKey(sess.Account)
 	if err := s.check(ctx, limDelete, key); err != nil {
 		return err
@@ -67,9 +64,8 @@ func (s *Service) HandleDelete(w http.ResponseWriter, r *http.Request) error {
 		} else if !live {
 			return errSessionInvalid
 		}
-		// Guarded while the account has a method to re-authenticate with. A
-		// dev account's only method is its dev sign-in, whose secret is the
-		// proof: on the dev server it deletes without a second step.
+		// Guarded while the account has a method to re-authenticate with. A dev
+		// account has none: its secret is the proof.
 		if n, err := methodCount(ctx, tx, a.ID); err != nil {
 			return err
 		} else if dev, err := s.devOnly(ctx, tx, a.ID); err != nil {
@@ -101,11 +97,10 @@ func (s *Service) HandleDelete(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// lockForDelete takes the locks of a deletion in auth §6.6's order: the
-// account counter (1), then every account row the deletion writes, in
-// ascending id order (3): the account itself and the accounts it invited,
-// whose invited_by it clears. The set cannot grow in between: invited_by
-// is set only at account creation, which waits on the counter.
+// lockForDelete takes a deletion's locks in auth §6.6's order: the account
+// counter (1), then in ascending id order (3) the account and the accounts it
+// invited, whose invited_by it clears. That set cannot grow: invited_by is set
+// only at account creation, which waits on the counter.
 func lockForDelete(ctx context.Context, tx pgx.Tx, id ids.ID) (*account, error) {
 	if _, err := tx.Exec(ctx, `SELECT 1 FROM account_counter FOR UPDATE`); err != nil {
 		return nil, err
@@ -121,9 +116,8 @@ func lockForDelete(ctx context.Context, tx pgx.Tx, id ids.ID) (*account, error) 
 	if err != nil {
 		return nil, err
 	}
-	// The deletion deletes the account's decisions, which writes the
-	// revision floor: its lock after the accounts rows, before anything
-	// else (modevents' order, after 2).
+	// Deleting the account's decisions writes the revision floor: its lock
+	// comes after the accounts rows, before anything else (modevents' order).
 	return a, modevents.LockFloor(ctx, tx)
 }
 
@@ -136,9 +130,9 @@ func (s *Service) afterDelete() {
 	}
 }
 
-// deleteAccountTx is auth §8 steps 1 to 6. The caller holds the account
-// counter and the account row FOR UPDATE and has written the deleted/
-// object. tokenHash is nil for a deletion no session asked for.
+// deleteAccountTx is auth §8 steps 1 to 6. The caller holds the account counter
+// and the account row FOR UPDATE and has written the deleted/ object. tokenHash
+// is nil for a deletion no session asked for.
 func (s *Service) deleteAccountTx(ctx context.Context, tx pgx.Tx, a *account, tokenHash []byte, now time.Time) error {
 	// 1. Moderation's preservation, before any identity row goes.
 	tags, subs, err := s.methodTags(ctx, tx, a.ID)
@@ -166,8 +160,8 @@ func (s *Service) deleteAccountTx(ctx context.Context, tx pgx.Tx, a *account, to
 	if _, err := tx.Exec(ctx, `DELETE FROM passkeys WHERE account_id = $1`, a.ID); err != nil {
 		return err
 	}
-	// The email address: kept only to sign in. A code still out is left to expire (at most 10
-	// minutes): deleting it here would take its row lock after the account's, the reverse of
+	// A code still out is left to expire (at most 10 minutes): deleting it here
+	// would take its row lock after the account's, the reverse of
 	// email/finish's order.
 	if _, err := tx.Exec(ctx, `DELETE FROM email_identities WHERE account_id = $1`, a.ID); err != nil {
 		return err
@@ -197,13 +191,13 @@ func (s *Service) deleteAccountTx(ctx context.Context, tx pgx.Tx, a *account, to
 		sessions = append(sessions, e.id)
 		hashes = append(hashes, e.hash)
 	}
-	// Every phone still signed in learns that the account is gone and
-	// erases what it holds (auth §7.6, review M14).
+	// Every phone still signed in learns that the account is gone and erases
+	// what it holds (auth §7.6).
 	if err := recordEnded(ctx, tx, hashes, nil, EndDeleted, nil, now); err != nil {
 		return err
 	}
-	// A phone another phone signed out earlier ("Sign in again") still holds
-	// its old token: its next check learns of the deletion too (review N15).
+	// A phone signed out earlier still holds its old token: its next check
+	// learns of the deletion too.
 	if err := endedAccountDeleted(ctx, tx, a.ID, now); err != nil {
 		return err
 	}
@@ -215,8 +209,8 @@ func (s *Service) deleteAccountTx(ctx context.Context, tx pgx.Tx, a *account, to
 			return err
 		}
 	}
-	// Its invites go, used ones too, and an invite it used forgets it: no
-	// row links it to the people it invited or who invited it.
+	// Its invites go, used ones too, and an invite it used forgets it: no row
+	// links it to the people it invited or who invited it.
 	if _, err := tx.Exec(ctx, `DELETE FROM invites WHERE inviter = $1`, a.ID); err != nil {
 		return err
 	}
@@ -226,8 +220,7 @@ func (s *Service) deleteAccountTx(ctx context.Context, tx pgx.Tx, a *account, to
 	if _, err := tx.Exec(ctx, `UPDATE accounts SET invited_by = NULL WHERE invited_by = $1`, a.ID); err != nil {
 		return err
 	}
-	// 4. The handle is held, unlinked: for good if banned, else 30 days.
-	// Handles the account itself was still holding are freed on schedule.
+	//   4. The handle is held, unlinked: for good if banned, else 30 days.
 	var hold *time.Time
 	if !a.Banned {
 		t := now.Add(handleHold)
@@ -252,26 +245,24 @@ func (s *Service) deleteAccountTx(ctx context.Context, tx pgx.Tx, a *account, to
 	if _, err := tx.Exec(ctx, `DELETE FROM accounts WHERE id = $1`, a.ID); err != nil {
 		return err
 	}
-	// Its moderation decisions and appeals go (design §9): a waiting appeal
-	// ends unanswered. The ban record (tombstones, sanctions, the banned/
-	// object) stays. After the row: a reporter's entry being written holds
-	// the row (FOR KEY SHARE) until it commits, so this sees it.
+	// Its decisions and appeals go; the ban record (tombstones, sanctions, the
+	// banned/ object) stays. After the account row: a reporter's entry being
+	// written holds that row FOR KEY SHARE until it commits, so this sees it.
 	if err := modevents.DeleteAccount(ctx, tx, a.ID); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(ctx, `UPDATE account_counter SET n = n - 1`); err != nil {
 		return err
 	}
-	// Last, its lock the deletion's last: the log's comment and appeal rows
-	// no longer name the account, one written beside this one included.
+	// Last, as its lock is the deletion's last: the log's comment and appeal
+	// rows no longer name the account.
 	return modevents.ClearAccountLog(ctx, tx, a.ID)
 }
 
-// DeleteWithoutSession deletes an account no session asked to delete:
-// Apple's account-delete notice, the 30-day pending_handle expiry and the
-// reconcile. With writeObject it writes the deleted/ object first; the
-// reconcile passes false because the object already exists. tokenHash is
-// the hash from the object, if any.
+// DeleteWithoutSession deletes an account no session asked to delete: Apple's
+// account-delete notice, the 30-day pending_handle expiry and the reconcile.
+// With writeObject it writes the deleted/ object first; the reconcile passes
+// false, as the object exists. tokenHash is the hash from the object, if any.
 func (s *Service) DeleteWithoutSession(ctx context.Context, id ids.ID, writeObject bool, tokenHash []byte, onlyIf func(*account) bool) error {
 	now := s.now()
 	err := db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {

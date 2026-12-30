@@ -39,9 +39,8 @@ func (s *Service) HandleAppleNonce(w http.ResponseWriter, r *http.Request) error
 		}
 		sessionID = &sess.ID
 	case "link":
-		// Linking is a guarded action: the nonce consumes the
-		// re-authentication and stores the account's auth_version, as
-		// passkey register/begin does (auth §5.5).
+		// Linking is a guarded action: the nonce consumes the re-authentication
+		// and stores the account's auth_version (auth §5.5).
 		sess, err := s.Authenticate(ctx, r, NeedAccount)
 		if err != nil {
 			return err
@@ -178,8 +177,8 @@ func (s *Service) apple(ctx context.Context, r *http.Request, req *appleRequest)
 	if err != nil {
 		return nil, 0, err
 	}
-	// The purpose comes from the claimed row; a body that disagrees with it
-	// is presenting the nonce for something it was not issued for.
+	// The purpose comes from the claimed row: a body that disagrees presents
+	// the nonce for something it was not issued for.
 	if c == nil || c.Purpose != req.Purpose {
 		return nil, 0, e401("apple_nonce")
 	}
@@ -237,8 +236,8 @@ func (s *Service) appleSignIn(ctx context.Context, r *http.Request, id *apple.Id
 			return nil, 0, err
 		}
 		if g.on && !g.closed() {
-			// One Apple sheet covers the normal case: the verified token and
-			// the code wait in a ticket while the user types the invite.
+			// The verified token and the code wait in a ticket while the person
+			// types the invite, so one Apple sheet is enough.
 			ticket := randomBytes(32)
 			expires := now.Add(4 * time.Minute)
 			if codeEnd := id.IssuedAt.Add(5 * time.Minute); codeEnd.Before(expires) {
@@ -288,13 +287,12 @@ func (s *Service) busy(ctx context.Context, q db.Querier, sub string, now time.T
 	return nil
 }
 
-// withSubLock runs fn while holding the session-level advisory lock of one
-// Apple subject on a dedicated pooled connection (auth §4.5), so an
-// exchange with its adoption and a revocation for one sub never overlap.
+// withSubLock runs fn holding the session-level advisory lock of one Apple
+// subject (auth §4.5), so an exchange with its adoption and a revocation for
+// one sub never overlap.
 //
-// fn gets that connection and does all its database work on it, so one
-// Apple operation never needs a second connection from the pool: a small
-// pool cannot deadlock on it.
+// fn must do all its database work on the connection it gets: with one
+// connection per Apple operation, a small pool cannot deadlock.
 func (s *Service) withSubLock(ctx context.Context, sub string, fn func(conn *pgxpool.Conn) error) error {
 	key := db.AdvisoryKey(db.AdvisoryPrefixAppleSub, []byte(s.Cfg.Env), []byte{0}, []byte(sub))
 	conn, err := s.Pool.Acquire(ctx)
@@ -314,10 +312,10 @@ func (s *Service) withSubLock(ctx context.Context, sub string, fn func(conn *pgx
 	return fn(conn)
 }
 
-// exchange trades the code and checks the answer's id_token (auth §4.5).
-// On success the refresh token is first written, committed, as a held
-// revocation due in 10 minutes; the account transaction that adopts it
-// deletes that row. It returns "" when the exchange failed.
+// exchange trades the code and checks the answer's id_token (auth §4.5). The
+// refresh token is first committed as a held revocation due in 10 minutes; the
+// account transaction that adopts it deletes that row. It returns "" when the
+// exchange failed.
 func (s *Service) exchange(ctx context.Context, conn *pgxpool.Conn, sub, aud, nonce, code string, now time.Time) string {
 	if code == "" {
 		return ""
@@ -339,16 +337,14 @@ func (s *Service) exchange(ctx context.Context, conn *pgxpool.Conn, sub, aud, no
 }
 
 // appleAdopt is the one path that turns a verified Apple subject into a
-// session: under the per-sub lock it exchanges the code, then signs in to
-// the subject's account or creates one. inviteHash is the redeemed code on
-// the signup path.
+// session: under the per-sub lock it exchanges the code, then signs in or
+// creates the account. inviteHash is the redeemed code on the signup path.
 func (s *Service) appleAdopt(ctx context.Context, sub, aud, nonce string, iat time.Time, code string, inviteHash, addrKey []byte, allowCreate bool, now time.Time) (*signedIn, error) {
 	var out *signedIn
 	err := s.withSubLock(ctx, sub, func(conn *pgxpool.Conn) error {
-		// Under the lock: a subject whose identity is gone and whose old
-		// token still waits for revocation must wait (auth §4.5). Checked
-		// here, not only before the lock, so a removal that committed in
-		// between is seen.
+		// A subject whose identity is gone and whose old token still waits for
+		// revocation must wait (auth §4.5). Checked under the lock, to see a
+		// removal that committed since the earlier check.
 		if err := s.busy(ctx, conn, sub, now); err != nil {
 			return err
 		}
@@ -413,13 +409,12 @@ func (s *Service) appleAdoptTx(ctx context.Context, tx pgx.Tx, sub, aud string, 
 	if !allowCreate {
 		return nil, errNoAccount
 	}
-	// Creation needs the refresh token: Delete Account must be able to
-	// revoke it (auth §4.5).
+	// Delete Account must be able to revoke the refresh token (auth §4.5).
 	if refresh == "" {
 		return nil, errAppleUnavailable()
 	}
-	// A deletion or removal that committed since the check under the lock
-	// left a due revocation: the new identity must wait for it.
+	// A deletion or removal that committed since the check under the lock left
+	// a due revocation: the new identity must wait for it.
 	var due bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM apple_revocations WHERE sub = $1 AND state = 'due')`, sub).Scan(&due); err != nil {
 		return nil, err
@@ -483,8 +478,8 @@ func (s *Service) HandleSignup(w http.ResponseWriter, r *http.Request) error {
 	}
 	normal, ok := NormalizeInvite(req.Code)
 	if ok {
-		// A cheap look before the exchange, so a mistyped code does not
-		// spend the Apple code. The real check is at commit.
+		// A cheap look, so a mistyped code does not spend the Apple code. The
+		// real check is at commit.
 		var live bool
 		if err := s.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM invites WHERE code_hash = $1 AND used_at IS NULL
 			AND revoked_at IS NULL AND expires_at > $2 AND (reserved_until IS NULL OR reserved_until <= $2))`,
@@ -585,9 +580,8 @@ func (s *Service) appleLink(ctx context.Context, sess *Session, c *claimed, id *
 			if c.AuthVersion == nil || *c.AuthVersion != a.AuthVersion {
 				return errReauthRequired
 			}
-			// An identity removed since the check under the subject lock
-			// left a due revocation: the link must wait for it, as a new
-			// account does (auth §4.5).
+			// An identity removed since the check under the subject lock left a
+			// due revocation: the link must wait for it (auth §4.5).
 			var due bool
 			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM apple_revocations WHERE sub = $1 AND state = 'due')`, id.Sub).Scan(&due); err != nil {
 				return err

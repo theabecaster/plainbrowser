@@ -10,11 +10,10 @@ import (
 	"plainbrowser.com/server/internal/ids"
 )
 
-// Dev accounts: list and delete real accounts, and release a deleted one's held username, on the dev server, so the
-// owner can test sign-up from a clean slate (owner, 2026-12-05: "clear my
-// account ... I want to be able to properly test it"). Served under the same
-// condition as dev sign-in (the dev environment with its secret); prod never
-// registers it. The test friends (dev: subs) are never listed or deleted.
+// Dev accounts: list and delete accounts and release a deleted one's held
+// username, to test sign-up from a clean slate. Served under the same condition
+// as dev sign-in; prod never registers it. The test friends (dev: subs) are
+// never listed or deleted.
 
 type devAccountsRequest struct {
 	Secret string `json:"secret"`
@@ -102,8 +101,8 @@ func (s *Service) HandleDevAccounts(w http.ResponseWriter, r *http.Request) erro
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"deleted": id})
 		return nil
 	case "release":
-		// A deleted account's username is held so nobody can take it over (auth §6.5). On dev
-		// that hold is only in the way of a clean sign-up test: free a held, unlinked one.
+		// Frees the hold on a deleted account's username (auth §6.5), only
+		// where it is unlinked.
 		handle := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(req.Handle), "@"))
 		if handle == "" {
 			return errBadRequest

@@ -48,16 +48,15 @@ func (s *Service) check(ctx context.Context, rule ratelimit.Rule, key []byte) er
 	return ratelimit.Check(ctx, s.Pool, s.now(), rule, key)
 }
 
-// fail counts a failure in its own committed statement, so a rollback of
-// the account transaction never erases it (auth §6.6).
+// fail counts a failure in its own committed statement, so a rollback of the
+// account transaction never erases it (auth §6.6).
 func (s *Service) fail(ctx context.Context, rule ratelimit.Rule, key []byte) {
 	if err := ratelimit.Add(context.WithoutCancel(ctx), s.Pool, s.now(), rule, key); err != nil {
 		s.Log.Error("rate limit write failed", "bucket", rule.Bucket)
 	}
 }
 
-// count counts one use in its own committed statement, without refusing:
-// for a rule checked before the action and counted only once it happened.
+// count counts one use in its own committed statement, without refusing.
 func (s *Service) count(ctx context.Context, rule ratelimit.Rule, key []byte) {
 	if err := ratelimit.Add(context.WithoutCancel(ctx), s.Pool, s.now(), rule, key); err != nil {
 		s.Log.Error("rate limit write failed", "bucket", rule.Bucket)
@@ -66,9 +65,9 @@ func (s *Service) count(ctx context.Context, rule ratelimit.Rule, key []byte) {
 
 func accountKey(id ids.ID) []byte { return id[:] }
 
-// finishGuard is the limit every sign-in, sign-up and finish endpoint
-// shares: 10 a minute per address, and no more once the address has 30
-// failures in the hour.
+// finishGuard is the limit every sign-in, sign-up and finish endpoint shares:
+// 10 a minute per address, and none once the address has 30 failures in the
+// hour.
 func (s *Service) finishGuard(ctx context.Context, r *http.Request) error {
 	key := s.addrKey(r)
 	if err := s.check(ctx, limFinishFail, key); err != nil {
@@ -77,9 +76,8 @@ func (s *Service) finishGuard(ctx context.Context, r *http.Request) error {
 	return s.hit(ctx, key, limFinishMin)
 }
 
-// finishOutcome counts a refused finish against the address's "failures
-// only" bucket: every 4xx refusal, whatever its status, except a request
-// a rate limit already refused.
+// finishOutcome counts every 4xx refusal of a finish against the address's
+// failure limit, except one a rate limit made.
 func (s *Service) finishOutcome(ctx context.Context, r *http.Request, err error) {
 	var he *httpx.Error
 	if errors.As(err, &he) && he.Status >= 400 && he.Status < 500 && he.Status != http.StatusTooManyRequests {
@@ -92,9 +90,8 @@ func (s *Service) finishFailed(ctx context.Context, r *http.Request) {
 	s.fail(ctx, limFinishFail, s.addrKey(r))
 }
 
-// finishBody reads a finish endpoint's body. A body that cannot be decoded
-// is a refused finish like any other: it counts against the address's
-// failure limit, and once that limit is reached it is refused by it.
+// finishBody reads a finish endpoint's body. One that cannot be decoded counts
+// against the address's failure limit too.
 func (s *Service) finishBody(w http.ResponseWriter, r *http.Request, v any) error {
 	err := body(w, r, v)
 	if err == nil {

@@ -16,12 +16,10 @@ import (
 )
 
 // storeChallenge creates one challenge (auth §5.2): 32 random bytes with an
-// opaque 16-byte id, 5 minutes. At most 20 unconsumed challenges per
-// source address: one more evicts that address's oldest.
-//
-// The eviction and the insert run in one transaction under a per-address
-// advisory lock, so concurrent begins cannot pass the cap together. q is
-// a transaction, or the pool (a transaction is then made for it).
+// opaque 16-byte id, 5 minutes. A source address holds at most 20 unconsumed
+// ones: one more evicts its oldest. Both steps run in one transaction under a
+// per-address advisory lock, so concurrent begins cannot pass the cap. q is a
+// transaction, or the pool.
 func (s *Service) storeChallenge(ctx context.Context, q db.Querier, id, challenge []byte, kind, purpose string, session *ids.ID, userID []byte, authVersion *int, addr []byte, now time.Time) error {
 	if _, inTx := q.(pgx.Tx); !inTx {
 		return db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
@@ -94,13 +92,13 @@ func (s *Service) HandlePasskeySignInBegin(w http.ResponseWriter, r *http.Reques
 	return nil
 }
 
-// credentialKey is the rate-limit key of a credential id: a hash, so an
-// unknown credential id is never stored.
+// credentialKey is the rate-limit key of a credential id: a hash, so an unknown
+// credential id is never stored.
 func credentialKey(id []byte) []byte { return sha(append([]byte("cred\x00"), id...)) }
 
-// credentialOutcome counts a refused passkey finish against the address
-// and against the credential (auth §11: 10 failures an hour per
-// credential, for both finish endpoints).
+// credentialOutcome counts a refused passkey finish against the address and the
+// credential (auth §11: 10 failures an hour per credential, for both finish
+// endpoints).
 func (s *Service) credentialOutcome(ctx context.Context, r *http.Request, credKey []byte, err error) {
 	var he *httpx.Error
 	if errors.As(err, &he) && he.Status >= 400 && he.Status < 500 && he.Status != http.StatusTooManyRequests {
@@ -298,9 +296,8 @@ func (s *Service) HandlePasskeyRegisterBegin(w http.ResponseWriter, r *http.Requ
 			}
 			break
 		}
-		// The code is validated and reserved before any passkey exists, so
-		// a refused code never leaves an orphan passkey. Failures count
-		// before any challenge exists.
+		// The code is validated and reserved before any passkey exists, so a
+		// refused code never leaves an orphan passkey.
 		if err := s.inviteAttempt(ctx, addr, ""); err != nil {
 			return err
 		}
@@ -473,8 +470,8 @@ func (s *Service) passkeyRegisterClaimed(ctx context.Context, r *http.Request, c
 				addrKey: s.addrKey(r), tag: tag, userID: c.UserID, method: insert}, now)
 			return err2
 		}
-		// Link: under the account lock, only if the session is the one that
-		// asked and is live, and auth_version is unchanged.
+		// Only if the session is the one that asked and is live, and
+		// auth_version is unchanged.
 		a, err := lockAccount(ctx, tx, sess.Account)
 		if err != nil {
 			return err

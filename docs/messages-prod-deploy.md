@@ -392,7 +392,7 @@ list change.
 A later commit swaps the embedded file for a small generic default. Promote it as in section 9; its
 step 5 (`check-config`) is required for this promotion.
 Proof: the same `word list` line (the list comes from the variable, so the hash does not
-change); live, the canary and one word that is in the private list and **not** in the new
+change); live, the canary (a made-up token that only the private list holds) and one word that is in the private list and **not** in the new
 built-in list are both refused. **Back out:** revert that commit and promote.
 
 ### Step 4: change the private list
